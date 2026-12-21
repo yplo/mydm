@@ -79,6 +79,7 @@ Lifecycle diagrams by feature: [enrollment and device records](ARCHITECTURE.md#7
 | --- | --- |
 | [The web admin console](docs/WEB-ADMIN.md) | Signing in (single sign-on, local accounts with TOTP or security keys), every console page: devices, policies, groups, apps, enrollment, keys, access, audit |
 | [Ransomware protection](docs/RANSOMWARE-PROTECTION.md) | Stopping programs that destroy files: reporting first, allowed programs, decoy files, cutting a device off, incidents and what to do after an attack |
+| [Antivirus products](docs/ANTIVIRUS.md) | PCs protected by Norton, Kaspersky, ClamAV or another product than Defender: what MyDM shows, the compliance rule, suites with their own firewall, when a product blocks the agent |
 | [Windows service hardening](docs/SERVICE-HARDENING.md) | Turning Windows services off with templates or by hand, overrides per group, protected and critical services, safe apply, the fleet's services and their findings, protecting the MyDM agent |
 | [The admin command line](docs/ADMIN-CLI.md) | `mydmctl`: sign in, manage devices, groups, policies and templates, enrollment, apps, updates, network boot, users and settings from a terminal or script |
 | [Enrolling Android devices](docs/ANDROID-ENROLLMENT.md) | QR code on a factory-reset phone, adb for the lab, what happens after enrollment, troubleshooting |
@@ -90,13 +91,15 @@ Lifecycle diagrams by feature: [enrollment and device records](ARCHITECTURE.md#7
 | [App store management](docs/APP-STORE.md) | Adding apps from Chocolatey, NuGet, winget, apt repositories, yum/dnf (rpm) repositories, Alpine (apk) repositories, FreeBSD (pkg) repositories, F-Droid and Google Play; searching feeds and type-ahead suggestions (`zip` finds NanaZip, 7-Zip…); offering apps in the store; what users see while an app installs on Windows, GNOME, KDE Plasma, Xfce and Android |
 | [First start and demo mode](docs/FIRST-RUN.md) | What a new server sets up by itself, the signing keys and the rest you set up, demo mode's two stages and following or resuming them |
 | [Agent and server updates](docs/UPDATES.md) | The publisher's agent index, signed agent releases, rollout per group, trial, A/B test, Promote and stages, server image updates |
-| [Driver updates](docs/DRIVER-UPDATES.md) | Drivers for Windows PCs from the Microsoft Update Catalog through MyDM: approve, offer or roll back per group, add by hand |
+| [Driver updates](docs/DRIVER-UPDATES.md) | Drivers for Windows PCs from the Microsoft Update Catalog through MyDM: approve, offer, roll back or block per group, add by hand |
 | [Branch sites and edges](docs/BRANCH-SITES.md) | Content caches on branch networks: sites, adding and running an edge, reports from devices and revoking |
+| [Ports and firewall](docs/PORTS.md) | Every port, opening only PXE, HTTPS and MQTT, custom ports, what happens when one is closed |
 | [Behind your own reverse proxy](docs/REVERSE-PROXY.md) | Console and devices on port 443 through Nginx Proxy Manager |
 | [Web apps](docs/WEB-APPS.md) | Web sites installed as apps: the catalogue, icons, the Web app setting, what devices do |
 | [Scripts and commands](docs/SCRIPTS.md) | The script library with versions and second-admin approval, running scripts and free commands on devices and groups, policy scripts at startup, sign-in or on a schedule, run history and output |
 | [Settings sync](docs/USER-SYNC.md) | Letting people sync their own settings, bookmarks and developer logins between their devices, end-to-end encrypted: policy, linking, limits, conflicts, resets, `mydmctl user-sync` |
 | [Offline codes and break-glass codes](docs/OFFLINE-CODES.md) | Leaving a kiosk or unenrolling with no network and a wrong clock: codes for the challenge, break-glass codes in the vault |
+| [Replacing and resetting devices](docs/REPLACE-AND-RESET.md) | Moving a person to a new PC or phone with the same setup, clearing an old one: wiping a phone, Reset this PC on Windows, reinstalling from the network, what to save first |
 | [Kiosks](docs/KIOSK.md) | Locking Windows, Linux and Android devices to one app or a few: templates, the kiosk settings, who gets the kiosk, automatic sign-in, leaving a kiosk from the console or offline with a code, troubleshooting |
 | [Application allow and block lists](docs/APP-CONTROL.md) | Allow and block lists per policy, training on a group or one device to get a suggested list, approving and linking apps, keeping listed apps updated through the feeds, notifications and exceptions |
 | [CIS hardening templates](docs/CIS-HARDENING.md) | The CIS Level 1 and Level 2, Microsoft baseline, NIST SP 800-53, PCI DSS and DISA STIG templates per platform, what they enforce and what they only check, and merging two so the stricter value wins |
@@ -132,22 +135,20 @@ cosign verify ghcr.io/yplo/mydm:26.12.2 \
 
 | Port | Protocol | Who connects | What it carries |
 | --- | --- | --- | --- |
-| 8080 | TCP (HTTP) | Admins' browsers, `mydmctl`, scripts | Web console and the admin API `/api/v1`; the status page while the server starts. Put a TLS reverse proxy in front outside a lab, and list it in `MDM_TRUSTED_PROXIES` |
-| 8081 | TCP (HTTP) | Devices, PXE clients, Windows Update | Enrollment scripts `/mdm/install.sh` and `install.ps1` (hash-checked), `/device/discovery`, agent and app downloads by SHA-256, network boot files `/boot/v1`, the built-in WSUS endpoint |
-| 8443 | TCP (HTTPS, client certificates) | Devices | The device API `/device/v1` over TLS pinned to your root CA: enrollment, sync, reports, recovery |
-| 8883 | TCP (MQTT over TLS) | Devices | Push nudges, so commands arrive in seconds; devices also poll, so this port is optional |
+| 8080 | TCP (HTTP) | Admins' browsers and `mydmctl`, through a TLS reverse proxy outside a lab | Web console, first-run wizard and the admin API `/api/v1`; the status page while the server starts |
+| 8081 | TCP (HTTP) | The reverse proxy, PXE clients, Windows Update | Enrollment scripts and agent downloads, certificate and revocation list addresses, network boot files `/boot/v1`, the built-in WSUS endpoint |
+| 8443 | TCP (HTTPS, client certificates) | Devices, branch edges, remote staging | The device API over TLS pinned to your root CA: enrollment, sync, app downloads, reports, recovery. Not needed when devices come through your reverse proxy on 443 |
+| 8883 | TCP (MQTT over TLS) | Devices | Push, so changes arrive in seconds. Optional: without it devices ask every 5 minutes |
 | 69 | UDP (TFTP) | PXE clients | Network boot loaders and menus, only when `MDM_NETBOOT_TFTP_LISTEN` is set |
 | 5432 | TCP | The `mdm` container only | PostgreSQL; never expose it |
+
+**To open only PXE, HTTPS and MQTT,** put a reverse proxy in front and open 443 and 8883, plus 69/udp and 8081 on the network you install machines on. 8080 and 8443 then stay internal, and the first run and web admin work over HTTPS: [how to set it up](docs/PORTS.md#only-pxe-https-and-mqtt). The same guide has a diagram of what happens [when a port is closed](docs/PORTS.md#when-a-port-is-closed).
 
 MyDM doesn't run DHCP: for network boot, point your DHCP server's PXE options (next-server and boot file) at the MyDM host ([guide](docs/NETBOOT.md)). The server never calls the internet, except `mdm-staging` (with `MDM_STAGING=connected`) reaching app feeds, the Microsoft Update Catalog and the agent index over HTTPS (443), directly or through a proxy.
 
 ### Custom ports
 
-Every port can move. Inside the container each listener is an environment variable: `MDM_PUBLIC_LISTEN` (console, `0.0.0.0:8080`), `MDM_DEVICE_LISTEN` (`0.0.0.0:8081`), `MDM_DEVICE_TLS_LISTEN` (`0.0.0.0:8443`), `MDM_BROKER_LISTEN` (`0.0.0.0:8883`) and `MDM_NETBOOT_TFTP_LISTEN`. When only the host side of a port changes (`-p 9443:8443`), tell devices the outside address:
-
-- `MDM_PUBLIC_URL` (enrollment and sync, e.g. `https://mdm.example:9443`), `MDM_BOOTSTRAP_URL` (install scripts), `MDM_NETBOOT_URL` (network boot), `MDM_WSUS_URL` (Windows Update) and `MDM_CONSOLE_URL` (security-key sign-in) carry the port in the address.
-- The push port is the setting **Push port (MQTT)** (`agent.mqtt_port`, Settings page, per device group too; default 8883). Devices learn it in their next policy. Agents older than the release that adds this setting keep using 8883 and fall back to polling if it is closed.
-- TFTP stays on 69/udp on the host side, because PXE firmware always asks there; inside the container it can listen anywhere.
+Every port can move, except that TFTP stays on 69/udp outside, because PXE firmware always asks there. When only the host side changes (`-p 9443:8443`), tell MyDM the outside address: `MDM_PUBLIC_URL` for the device API, `MDM_CONSOLE_URL` for the console, the setting **Push port (MQTT)** for push. Devices keep the address they enrolled with, so move the device port before you enroll them or keep the old one open. Every port with its variables: [Custom ports](docs/PORTS.md#custom-ports).
 
 ### Docker Compose
 
@@ -180,6 +181,11 @@ services:
       MDM_CONSOLE_URL: ${MDM_CONSOLE_URL:-}        # e.g. https://mdm.example
       MDM_TLS_NAMES: ${MDM_TLS_NAMES:-}            # e.g. mdm.example
       MDM_DEVICE_TLS_LISTEN: 0.0.0.0:8443
+      # Behind a reverse proxy (HTTPS for the console and devices on 443): its address, or it gets no answer
+      MDM_TRUSTED_PROXIES: ${MDM_TRUSTED_PROXIES:-}
+      MDM_BOOTSTRAP_URL: ${MDM_BOOTSTRAP_URL:-}
+      MDM_DEVICE_PROXY_KEYS: ${MDM_DEVICE_PROXY_KEYS:-}
+      MDM_DEVICE_PROXY_CERT_DIR: ${MDM_DEVICE_PROXY_CERT_DIR:-}
       # Optional: app feeds, driver lookups and agent downloads from GitHub releases
       MDM_STAGING: ${MDM_STAGING:-off}             # connected
       MDM_DEFAULT_FEEDS: ${MDM_DEFAULT_FEEDS:-all} # new installation: every public feed preset; none
@@ -211,7 +217,7 @@ MDM_PUBLIC_URL=https://mdm.example:8443
 docker compose --env-file mdm.env up -d               # or: podman compose --env-file mdm.env up -d
 ```
 
-Then open `http://<host>:8080`: a new installation shows the **first-run wizard**, which asks for the setup code from the container's log and creates the first administrator ([first start guide](docs/FIRST-RUN.md#the-first-run-wizard)). Sign in with that account ([web admin guide](docs/WEB-ADMIN.md)), then set up the offline trust root, signing keys and certificates ([server README, "Keys and secrets"](server/README.md#keys-and-secrets)). The published image already carries the publisher's agent-index key, so **Settings → Agent and server updates** can fetch agent packages from GitHub releases when staging is connected; offline sites use the `-agents` image or upload a bundle from the release page.
+Then open `http://<host>:8080`, or your `https://` address if a reverse proxy is in front ([set `MDM_TRUSTED_PROXIES` first](docs/PORTS.md#first-run-and-web-admin-over-https)): a new installation shows the **first-run wizard**, which asks for the setup code from the container's log and creates the first administrator ([first start guide](docs/FIRST-RUN.md#the-first-run-wizard)). Sign in with that account ([web admin guide](docs/WEB-ADMIN.md)), then set up the offline trust root, signing keys and certificates ([server README, "Keys and secrets"](server/README.md#keys-and-secrets)). The published image already carries the publisher's agent-index key, so **Settings → Agent and server updates** can fetch agent packages from GitHub releases when staging is connected; offline sites use the `-agents` image or upload a bundle from the release page.
 
 ### First start
 

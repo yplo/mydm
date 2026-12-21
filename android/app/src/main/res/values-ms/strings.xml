@@ -42,6 +42,7 @@
     <string name="setting_android_restrictions">Sekatan peranti</string>
     <string name="setting_android_system_update">Kemas kini sistem</string>
     <string name="setting_android_wifi">Rangkaian Wi-Fi</string>
+    <string name="setting_android_time">Masa dan zon waktu</string>
     <string name="setting_android_ca_certificate">Sijil dipercayai</string>
     <string name="setting_android_applications">Aplikasi terurus</string>
     <string name="setting_android_kiosk">Mod kiosk</string>
@@ -272,6 +273,7 @@
     </plurals>
     <string name="usersync_copied">Disalin. Ia dikosongkan daripada papan keratan dalam 60 saat.</string>
     <string name="setting_mdm_download_rules">Muat turun semasa perayauan dan pada rangkaian bermeter</string>
+    <string name="setting_android_compliance_profile">Semakan pematuhan</string>
     <string name="setting_mdm_agent_storage">Belanjawan storan ejen</string>
     <string name="section_downloads">Muat turun</string>
     <string name="key_downloads">Muat turun aplikasi</string>
@@ -302,4 +304,26 @@
     <string name="work_apps_resumed_body">Peranti ini memenuhi keperluan organisasi anda semula, dan apl kerja anda telah kembali.</string>
     <string name="wp_signin_title">Log masuk untuk selesai menyediakan apl kerja</string>
     <string name="wp_signin_body">Organisasi anda meminta anda log masuk sebelum apl kerja telefon ini disediakan. Ketik untuk log masuk; halaman itu menunjukkan kod %1$s.</string>
+    <string name="reenroll_title">Pendaftaran semula diperlukan</string>
+    <string name="reenroll_body">Peranti ini terlalu lama tidak berhubung dan tidak dapat menyambung semula sendiri. Tetapan anda kekal berkuat kuasa. Minta jabatan IT anda mendaftarkannya semula.</string>
+    <string name="setting_mdm_install_prompts">Tanya sebelum kemas kini dan mula semula</string>
+    <string name="prompt_channel">Kemas kini dan mula semula</string>
+    <string name="prompt_updates_title">Kemas kini sudah sedia</string>
+    <string name="prompt_restart_title">Telefon anda perlu dimulakan semula</string>
+    <string name="prompt_updates_text">Pemasangan menutup apl ini jika sedang dibuka. Tanpa jawapan, ia berlaku selewat-lewatnya pada %1$s.</string>
+    <string name="prompt_restart_text">Simpan kerja anda dahulu. Tanpa jawapan, ia berlaku selewat-lewatnya pada %1$s.</string>
+    <string name="prompt_countdown_updates">Apl ini akan ditutup dan dikemas kini pada %1$s. Simpan kerja anda.</string>
+    <string name="prompt_countdown_restart">Telefon anda akan dimulakan semula pada %1$s. Simpan kerja anda.</string>
+    <string name="prompt_power_title">Cas telefon anda untuk mula semula</string>
+    <string name="prompt_power_text">Telefon akan dimulakan semula sendiri apabila sedang dicas atau bateri mencapai %1$d%%.</string>
+    <string name="prompt_install_now">Pasang sekarang</string>
+    <string name="prompt_restart_now">Mulakan semula sekarang</string>
+    <string name="prompt_later">Kemudian</string>
+    <string name="prompt_one_hour">Dalam 1 jam</string>
+    <string name="prompt_four_hours">Dalam 4 jam</string>
+    <string name="prompt_tomorrow">Esok pada %1$s</string>
+    <string name="prompt_restart_item">Mulakan semula telefon</string>
+    <plurals name="prompt_left">
+        <item quantity="other">Anda boleh menangguhkannya %1$d kali lagi.</item>
+    </plurals>
 </resources>

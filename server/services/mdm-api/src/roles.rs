@@ -79,6 +79,11 @@ pub const PERMISSIONS: &[(&str, &str, &str)] = &[
         "Reset local account passwords and phone passcodes",
     ),
     (
+        "device.reconnect",
+        "Devices",
+        "Let a device with an ended certificate back into its record",
+    ),
+    (
         "device.setup",
         "Devices",
         "Approve installing packages that settings need",

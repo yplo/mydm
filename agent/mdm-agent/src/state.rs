@@ -130,6 +130,10 @@ pub struct State {
     pub last_ok_started: Option<i64>,
     #[serde(default)]
     pub last_error: Option<String>,
+    /// Since when the server says this device must be enrolled again: its certificate expired
+    /// longer ago than the grace window. The next full round clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reenroll_since: Option<DateTime<Utc>>,
     /// Each setting's state from the last time the policy was applied (online or offline), for
     /// the user's apps over the local socket (`crate::local`).
     #[serde(default)]

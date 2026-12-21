@@ -39,9 +39,12 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `backend/AppProvenance.java` | Reads what `Provenance` compares: who started each install, the signing certificate, and the permissions and roles each app holds. |
 | `backend/BrandingManager.java` | `android.branding@1`: the organization's home and lock screen wallpaper (PLAN.md, "Branding images"). |
 | `backend/ChromeBookmarks.java` | Puts the person's synced bookmarks into Chrome as its read-only managed bookmarks (docs/design/user-settings-sync.md, "Bookmarks on Android"), through Chrome's managed configuration key `ManagedBookmarks` (a JSON string), set by the agent … |
+| `backend/ComplianceManager.java` | `android.compliance_profile@1` (docs/contracts/v1.md §55): tests the phone against the profile after the other settings of a round, and in enforce mode adds the fixes of failing rules to the settings, so they are applied, kept and undone … |
+| `backend/CompliancePhone.java` | The facts of compliance checks as Android tells them (`ComplianceFacts`, contract §55.2). |
 | `backend/DownloadGate.java` | Roaming, metered networks and the user's pause on Android (`mdm.download_rules@1`; docs/contracts/v1.md §45). |
 | `backend/DpcBackend.java` | Offline mode: the agent is device owner (or profile owner) and applies AMAPI-shaped settings with DevicePolicyManager (PLAN.md, "Google Android Management API (AMAPI) compatibility"). |
 | `backend/HomeScreens.java` | The agent's home apps: lost mode, the sign-in screen and the two kiosk screens. |
+| `backend/InstallPromptReceiver.java` | The install prompt's <b>now</b> button in the notification and the alarm for its next step (`mdm.install_prompts@1`, contract §56). |
 | `backend/InstallResultReceiver.java` | Result of a silent install or uninstall. |
 | `backend/InstallSource.java` | Where an installed app came from (docs/design/app-provenance-tracing.md, "Step 1"): this agent, Google Play or something else, as Android recorded it, and the catalog app a held setting names for what this agent installed. |
 | `backend/KioskHomeGuard.java` | The agent's side of the kiosk home screen (docs/design/android-kiosk-launcher3.md): writes the configuration the Launcher3 fork reads, switches the fork's activity on and off, and falls back to the basic grid (`KioskActivity`) after … |
@@ -53,11 +56,14 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `backend/PlanGate.java` | Install plans on Android (`mdm.install_plan@1`, docs/contracts/v1.md §38): before the first new APK version of a round is installed, the agent asks the server once about every app the policy names that needs installing (installed version … |
 | `backend/PlayApps.java` | `android.play_app@1` in offline mode (PLAN.md, "App catalog import from Google Play and F-Droid"): an app the device gets from the Google Play Store, never from the MDM. |
 | `backend/PolicyBackend.java` | Where settings and commands are carried out (PLAN.md, "One app, two backends"). |
+| `backend/PromptGate.java` | Asking the person before an update closes an app or the phone restarts (`mdm.install_prompts@1`, docs/contracts/v1.md §56; the rules are in `InstallPrompts`). |
 | `backend/SigninManager.java` | `android.user_signin@1` in offline mode (PLAN.md, "User sign-in on enrolled devices and kiosk hardening"). |
 | `backend/StorageJob.java` | The agent's storage job on Android, `mdm.agent_storage@1` (docs/design/storage-limits-and-logging-controls.md, "Agent storage job", "Android"). <p>Runs at the end of a round, at most once an hour. |
 | `backend/StoreIconOverrides.java` | The admin's own icon pictures and icon package (owner, 5 Dec 2026; `mdm.agent_ui@1 store_icon_overrides` and `store_icon_pack`): each is downloaded by its SHA-256 from the content store during the sync (checked by `HttpClient#download`) … |
+| `backend/TimeSettings.java` | `android.time@1` (docs/design/certificates-and-wpa-enterprise-802-1x-radius.md, "Build spec"): automatic date and time, and a fixed time zone. |
 | `backend/UpdateGate.java` | Business hours and activity holds on Android (`mdm.update_schedule@1`; docs/design/business-hours-and-activity-aware-updates.md). |
 | `backend/WebAppShortcuts.java` | `android.web_app@1` in offline mode (contract §28.4): a home screen shortcut with the web app's own icon that opens `WebAppActivity`. |
+| `backend/WifiCertificate.java` | The phone's network certificate for company Wi-Fi with EAP-TLS (docs/contracts/v1.md §54). |
 | `backend/WorkAppsPause.java` | Pausing work apps while a device is not compliant: the `pause_work_apps` command (docs/design/compliance-configuration.md, "How actions are built"; contract command@1). |
 | `backend/WorkProfileManager.java` | `android.work_profile@1` (docs/design/android-management-modes.md, "Build spec: work profiles"; contract §31): copy and paste and sharing between the work profile and the personal side, work contacts on the personal side, the names Android … |
 | `location/LocationReceiver.java` | The location alarm, movement fixes, network changes and shutdown (contract §42.1). |
@@ -86,6 +92,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `ui/AgentActivity.java` | Base of the agent's screens: Material 3 (AppCompat, which Material Components need), dynamic colour from the wallpaper on Android 12+ where the device offers it (the brand colours otherwise), and the top app bar wired up. |
 | `ui/IconPacks.java` | The built-in icon sets, shipped as packages in the APK's assets (`icon-packs/<set>.mdmicons`, copied from `ui/assets/icon-packs` by the build; owner, 5 Dec 2026), read once per set and decoded per icon with a small memory cache. |
 | `ui/InstallNotifications.java` | App installs as a notification with a progress bar (PLAN.md, "Progress and notifications on devices"): downloading with sizes from Android's own `Formatter`, then checking and installing with an indeterminate bar, and a short result for … |
+| `ui/InstallPromptActivity.java` | Which app updates wait and whether the phone restarts, with <b>now</b>, <b>Later</b> and the deadline (`mdm.install_prompts@1`, contract §56). |
 | `ui/KioskActivity.java` | Kiosk home screen of single-app kiosks, and the basic grid of multi-app kiosks whose Launcher3 home screen kept crashing (docs/design/android-kiosk-launcher3.md, "Fallback to the basic grid"). |
 | `ui/KioskTopBar.java` | The title bar of the kiosk home screen (docs/design/android-kiosk-launcher3.md, "Top bar"), shown by the Launcher3 fork in place of its search bar (`res/layout/search_container_workspace.xml`). |
 | `ui/Labels.java` | Plain-language names for setting types and states, the same words as the Windows and Linux tray (mdm_core::local::setting_title, mdm-ui-core text.rs), in the agent's language (res/values*). |
@@ -93,6 +100,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `ui/LostModeActivity.java` | The lost-mode screen (docs/contracts/v1.md §42.2): the message from IT, the phone number with a call button, and nothing else. |
 | `ui/Notifications.java` | Native notifications for admin messages (PLAN.md, "Progress and notifications on devices") and the agent's own reminders. |
 | `ui/PasswordChange.java` | Changing the person's own passwords from the status screen (docs/contracts/v1.md §19, 5 Dec 2026): the screen lock goes to Android's own screen (`#screenLock`), and the MyDM password of the person who signed in with `android.user_signin@1` … |
+| `ui/PauseEndWatch.java` | Redraws a screen that shows the person's download pause (contract §45.3) when the pause ends while the screen is in front, so it offers Pause again instead of a Resume that no longer applies: at the pause's end (a timer, which runs on … |
 | `ui/PausePicker.java` | The person's download pause (contract §45.3), shared by the status screen and the store: pick 1 hour, 1 day, 3 days or 7 days, as far as the setting's longest pause allows. |
 | `ui/SigninActivity.java` | Sign in with a MyDM account (`android.user_signin@1`; PLAN.md, "User sign-in on enrolled devices and kiosk hardening"). |
 | `ui/StatusActivity.java` | The agent's home screen (PLAN.md, "Optional settings view and app store"): whether the device meets the organization's policy, when it last synced, each setting's state, and this device's details, with "Sync now" and "App store" when the … |

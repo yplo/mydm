@@ -46,7 +46,8 @@ if [ "$(uname -s)" = FreeBSD ]; then
   case "$(uname -m)" in
     amd64) arch=x86_64 ;;
     arm64) arch=aarch64 ;;
-    *) fail "unsupported architecture $(uname -m) (supported on FreeBSD: amd64, arm64)" ;;
+    i386) arch=i686 ;;
+    *) fail "unsupported architecture $(uname -m) (supported on FreeBSD: amd64, arm64, i386)" ;;
   esac
   version="$(freebsd-version -u 2>/dev/null || uname -r)"
   log "FreeBSD $version (pkg, $arch)"
@@ -163,6 +164,12 @@ case "$DESKTOP" in
   no) ;;
   *) has_desktop && desk=1 ;;
 esac
+# "no" is remembered, or the agent would add the tray with its next update (desktops get it).
+if [ "$DESKTOP" = no ]; then
+  mkdir -p /var/lib/mydm && chmod 0700 /var/lib/mydm && : > /var/lib/mydm/no-desktop-addon
+else
+  rm -f /var/lib/mydm/no-desktop-addon
+fi
 pkgs="$pkg"
 if [ -n "$desk" ] && [ "$pkgtype" != static ]; then
   dsha=""

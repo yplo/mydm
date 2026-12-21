@@ -52,6 +52,8 @@ describe("compliance profile editor", () => {
     expect(describeCheck(profile.rules[0].check)).toBe("[System Access] MinimumPasswordLength ≥ 14");
     expect(describeCheck(profile.rules[1].check)).toBe("HKLM\\SOFTWARE\\Policies\\Microsoft\\WindowsFirewall\\EnableFirewall = 1");
     expect(describeCheck(profile.rules[2].check)).toBe("telnet not installed");
+    expect(describeCheck({ type: "antimalware" })).toBe("any anti-malware on");
+    expect(describeCheck({ type: "antimalware", expect: { products: ["norton"] } })).toBe("anti-malware on: norton");
   });
 
   it("turns a rule off and back on, keeping only real deviations", () => {

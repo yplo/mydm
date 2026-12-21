@@ -37,7 +37,7 @@ The console's port (8080) is answered by the supervisor while the services start
 
 ## The first-run wizard
 
-Open `http://<host>:8080` (or your console address) once the status page says the server runs. A new installation (no console account, device, group or policy) shows the wizard; everything else shows the sign-in page.
+Open the console once the status page says the server runs: `https://<console name>` through your reverse proxy, or `http://<host>:8080` in a lab without one. HTTPS is enough for the whole first run, but the container has no HTTPS of its own on 8080, and the proxy must be listed in `MDM_TRUSTED_PROXIES` before you open the page. Otherwise it shows "502 Bad Gateway" ([why](PORTS.md#first-run-and-web-admin-over-https)). A new installation (no console account, device, group or policy) shows the wizard; everything else shows the sign-in page.
 
 1. **Setup code.** The server writes a one-time code to its log at every start until setup is done, in a line like `first-run setup: open the console and enter the setup code ABCD-EFGH-JKLM`. In Podman Desktop or Docker Desktop open the container and its **Logs** tab; on the command line `docker logs mdm` (or `podman logs mdm`). A restart makes a new code. The code never appears on the status page or in an address. For appliances and labs you can preset it with `MDM_SETUP_CODE` (12 to 64 letters or digits) instead. A preset code is never in the log, and the wizard says so: look it up where it was set, usually the `.env` file beside the compose file. Wrong codes count as failed sign-ins: a few in a row block your address for a while.
 
@@ -93,12 +93,12 @@ A real server never makes or holds its offline keys: the trust root, which signs
 
 ![Key setup on the Settings page, before the keys are made](images/console-key-setup.png)
 
-1. Choose the organization name for the root CA and the certificate authorities (device identity and server TLS always; edge, staging and network only if you need them), and whether you want a release key of your own.
+1. Choose the organization name for the root CA and the certificate authorities (device identity and server TLS always; edge, staging and network only if you need them), and whether you want a release key of your own. To keep a root CA your organization already has, open **Use a root CA you already have** and pick its P12 file, or a PEM file with the certificate and its private key: an ECDSA one (P-256 or P-384) for agents, an RSA one (4096 bits or more) for clients that take only RSA. The page makes the one you don't bring. The key goes into the recovery kit and is never sent.
 2. Type a **kit passphrase** twice (at least 16 characters; it never leaves the browser) and select **Make the keys and download the kit**. The browser makes the keys and downloads the **recovery kit**, `mydm-recovery-kit-<organization>-<date>.age`: an encrypted file holding the private keys.
 3. **Check the kit**: pick the downloaded file and type the passphrase again. Only when it opens to the same keys does the page register anything: the public trust root, the policy, command and vault keys the server makes, the key manifest signed in the browser, the two root CA certificates (ECDSA P-384, and RSA 4096 for clients that take only RSA), and each certificate authority's certificate, signed in the browser from the server's request (the server TLS one twice, once per root).
 4. The page reloads itself so no private key stays in the tab, and shows the root CA hash devices pin. The device API and MQTT start their TLS listeners within 15 seconds; no restart is needed.
 
-Keep the kit offline (a USB stick, a password manager), away from the server. You need it to rotate the trust root, to sign a new certificate authority and to recover. `age -d` opens it on any machine, and `mydmctl keytool kit-open --in <kit> --out <folder>` turns it into the files the other `keytool` commands use (the passphrase comes from standard input or `MYDMCTL_KIT_PASSPHRASE`, never the command line).
+Keep the kit offline (a USB stick, a password manager), away from the server. You need it to rotate the trust root, to [replace the root CA](WEB-ADMIN.md#certificate-authorities) or sign a new certificate authority in the browser, and to recover. Replacing the root CA gives you a new kit, which takes the place of this one. `age -d` opens it on any machine, and `mydmctl keytool kit-open --in <kit> --out <folder>` turns it into the files the other `keytool` commands use (the passphrase comes from standard input or `MYDMCTL_KIT_PASSPHRASE`, never the command line).
 
 If the tab closes in the middle, open Key setup again: it asks for the kit and carries on with what is missing. A kit from another server is refused.
 

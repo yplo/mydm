@@ -37,6 +37,7 @@ pub const KEEP_ON_UNENROLL: &[&str] = &[
     "desktop.time",
     "desktop.compliance_profile",
     "linux.sysctl",
+    "linux.systemd_unit",
     "windows.registry",
     "windows.group_policy",
     "windows.admin_templates",

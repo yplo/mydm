@@ -288,6 +288,8 @@ export interface Device {
   status: string;
   hostname?: string;
   serial?: string;
+  /** Where the serial comes from when the firmware has none of its own (contract §44.7). */
+  serial_source?: "baseboard" | "system_uuid" | string;
   os_version?: string;
   agent_version?: string;
   device_group_id?: string;

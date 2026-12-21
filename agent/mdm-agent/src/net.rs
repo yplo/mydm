@@ -436,6 +436,36 @@ impl std::fmt::Display for Busy {
 
 impl std::error::Error for Busy {}
 
+/// The server refused a request: its status, and the code and message of its answer. The code says
+/// why in a form the agent can act on (`reenrollment_needed`); the message is for people.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refused {
+    pub status: StatusCode,
+    pub code: Option<String>,
+    pub message: String,
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "server answered {}: {}", self.status, self.message)
+    }
+}
+
+impl std::error::Error for Refused {}
+
+/// Whether an error is the server refusing with this code.
+pub fn refused_with(e: &anyhow::Error, code: &str) -> bool {
+    e.chain()
+        .filter_map(|c| c.downcast_ref::<Refused>())
+        .any(|r| r.code.as_deref() == Some(code))
+}
+
+fn retry_after(h: &header::HeaderMap) -> Option<u64> {
+    h.get(header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(mdm_core::backoff::parse_retry_after)
+}
+
 /// The `Busy` answer somewhere in an error's chain.
 pub fn busy_in(e: &anyhow::Error) -> Option<Busy> {
     e.chain().find_map(|c| c.downcast_ref::<Busy>().copied())
@@ -460,16 +490,22 @@ impl Resp {
             }
             .into());
         }
-        let msg = serde_json::from_slice::<serde_json::Value>(&self.body)
-            .ok()
-            .and_then(|v| v["error"]["message"].as_str().map(String::from))
+        let answer = serde_json::from_slice::<serde_json::Value>(&self.body).unwrap_or_default();
+        let message = answer["error"]["message"]
+            .as_str()
+            .map(String::from)
             .unwrap_or_else(|| {
                 String::from_utf8_lossy(&self.body)
                     .chars()
                     .take(300)
                     .collect()
             });
-        bail!("server answered {}: {msg}", self.status)
+        Err(Refused {
+            status: self.status,
+            code: answer["error"]["code"].as_str().map(String::from),
+            message,
+        }
+        .into())
     }
 }
 
@@ -596,6 +632,7 @@ impl Client {
             .await
             .with_context(|| format!("cannot reach {}", self.base))?;
         let status = resp.status();
+        let retry_after = retry_after(resp.headers());
         if !status.is_success() {
             let body = resp.bytes().await.unwrap_or_default().to_vec();
             // Not 2xx, so this is the server's error.
@@ -603,7 +640,7 @@ impl Client {
                 status,
                 etag: None,
                 body,
-                retry_after: None,
+                retry_after,
                 next_check_in: None,
             }
             .ok()
@@ -627,11 +664,13 @@ impl Client {
 
     /// Like [`Client::download`], but written to `out` as it arrives (packages can be larger than
     /// memory should hold, e.g. graphics drivers over 1 GB), hashing as it goes. Returns the
-    /// SHA-256 (hex) and the size.
+    /// SHA-256 (hex) and the size. `may_wait`: the server may answer [`Busy`] instead when too
+    /// many devices download at once (contract §37.1).
     pub async fn download_to(
         &self,
         path: &str,
         max: u64,
+        may_wait: bool,
         out: &mut std::fs::File,
         mut progress: impl FnMut(u64, Option<u64>),
     ) -> Result<(String, u64)> {
@@ -645,6 +684,9 @@ impl Client {
                 "Mdm-Agent-Version",
                 format!("{AGENT_VERSION}; device-api=1"),
             );
+        if may_wait {
+            r = r.header("Mdm-Download", "scheduled");
+        }
         if let Some(t) = &self.bearer {
             r = r.bearer_auth(t);
         }
@@ -653,13 +695,14 @@ impl Client {
             .await
             .with_context(|| format!("cannot reach {}", self.base))?;
         let status = resp.status();
+        let retry_after = retry_after(resp.headers());
         if !status.is_success() {
             let body = resp.bytes().await.unwrap_or_default().to_vec();
             return Resp {
                 status,
                 etag: None,
                 body,
-                retry_after: None,
+                retry_after,
                 next_check_in: None,
             }
             .ok()

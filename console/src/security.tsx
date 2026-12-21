@@ -26,6 +26,8 @@ export interface SecurityTool {
   signatures?: { version?: string; updated_at?: string; up_to_date?: boolean };
   sources?: string[];
   mode?: string;
+  /** Windows Security Center's state: on, off, snoozed or expired (newer agents). */
+  protection?: string;
   tamper_protected?: boolean;
 }
 
@@ -101,7 +103,9 @@ export function signatureState(t: SecurityTool, staleDays: number): "current" | 
   return s.up_to_date ? "current" : null;
 }
 
-function RunState({ running, enabled, mode }: { running?: boolean; enabled?: boolean; mode?: string }) {
+function RunState({ running, enabled, mode, protection }: { running?: boolean; enabled?: boolean; mode?: string; protection?: string }) {
+  if (protection === "expired") return <Status value="off" label={t("Protection expired")} />;
+  if (protection === "snoozed") return <Status value="off" label={t("Protection paused")} />;
   if (running === false) return <Status value="stopped" />;
   // Defender steps back to passive mode when another anti-malware is active: expected, not a fault.
   if (enabled === false && mode && /passive/i.test(mode)) return <Status value="not_reported" label={t("Passive")} />;
@@ -162,7 +166,7 @@ export function DeviceSecurityTools({ section }: { section: unknown }) {
               ))}
             </td>
             <td>
-              <RunState running={tool.running} enabled={tool.enabled} mode={tool.mode} />
+              <RunState running={tool.running} enabled={tool.enabled} mode={tool.mode} protection={tool.protection} />
             </td>
             <td>
               <Signatures tool={tool} staleDays={staleDays} />

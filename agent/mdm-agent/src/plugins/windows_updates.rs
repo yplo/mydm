@@ -12,7 +12,7 @@
 //! sessions). For an approved update the scan reports missing, the agent hands its files to
 //! Windows Update (`IUpdate.CopyToCache` on the bundled updates, from a staging folder with the
 //! files' original names) and installs it with Windows Update's own installer, so it shows in
-//! Windows Update history (client "MyDM agent") like any update. A scan only reads; results are
+//! Windows Update history (client "MyDM Agent") like any update. A scan only reads; results are
 //! reused until the catalog or the approvals change or `scan_every_hours` passes.
 //!
 //! Deferral (docs/contracts/v1.md §17): an approved update waits `defer_days` (default 3, or the
@@ -39,7 +39,7 @@ $sm = New-Object -ComObject Microsoft.Update.ServiceManager
 $svc = $sm.AddScanPackageService('MyDM offline catalog', $env:MDM_CATALOG, 1)
 try {
   $session = New-Object -ComObject Microsoft.Update.Session
-  $session.ClientApplicationID = 'MyDM agent'
+  $session.ClientApplicationID = 'MyDM Agent'
   $s = $session.CreateUpdateSearcher()
   $s.ServerSelection = 3
   $s.ServiceID = $svc.ServiceID

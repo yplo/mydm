@@ -2,7 +2,7 @@
 <!-- Application manifest for mdm-agent.exe, embedded by build.rs (Windows targets only). -->
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0" xmlns:asmv3="urn:schemas-microsoft-com:asm.v3">
   <assemblyIdentity type="win32" name="MyDM.Agent" version="0.0.0.0" processorArchitecture="*" />
-  <description>MyDM device management agent</description>
+  <description>MyDM Device Management Agent</description>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
       <requestedPrivileges>

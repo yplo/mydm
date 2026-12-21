@@ -10,7 +10,11 @@
 
 use crate::{ingest, AppState, AuthedDevice};
 use axum::{extract::State, Json};
-use mdm_core::compliance::setting::{trim_report, ResultsRequest, ResultsResponse, MAX_RULES};
+use mdm_core::android_privacy;
+use mdm_core::compliance::setting::{
+    is_profile_setting, trim_report, ComplianceSetting, ResultsRequest, ResultsResponse, MAX_RULES,
+};
+use mdm_db::devices;
 use mdm_http::{ApiError, ApiResult};
 use sha2::{Digest, Sha256};
 use sqlx::PgConnection;
@@ -47,6 +51,7 @@ pub async fn results(
         return Err(bad("`report.profile_version` is out of range"));
     }
     trim_report(&mut r.report);
+    strip_personal(&st, &dev, &mut r).await?;
     let kind = mdm_db::ingest::Kind::ComplianceResults;
     if let ingest::Admit::Now(mut tx) =
         ingest::admit(&st, &dev, kind, Some(&r.setting_id), &r, false).await?
@@ -55,6 +60,34 @@ pub async fn results(
         tx.commit().await?;
     }
     Ok(Json(ResultsResponse { accepted: true }))
+}
+
+/// A personal phone's results keep only what its policy may ask there (contract §55.4).
+async fn strip_personal(
+    st: &AppState,
+    dev: &devices::DeviceIdentity,
+    r: &mut ResultsRequest,
+) -> ApiResult<()> {
+    let mode = {
+        let mut conn = st.pool.acquire().await?;
+        devices::management_mode(&mut conn, dev.id).await?
+    };
+    if !android_privacy::is_personal(mode.as_deref()) {
+        return Ok(());
+    }
+    let device = devices::get(&st.pool, dev.tenant_id, dev.id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let profile = crate::user_signin::merged_settings(st, dev.tenant_id, &device)
+        .await?
+        .into_iter()
+        .find(|s| is_profile_setting(&s.setting_type) && s.id == r.setting_id)
+        .and_then(|s| serde_json::from_value::<ComplianceSetting>(s.value).ok())
+        .map(|s| s.profile);
+    if android_privacy::strip_compliance(mode.as_deref(), profile.as_ref(), &mut r.report) {
+        tracing::warn!(device = %dev.id, "personal phone sent compliance results it must not");
+    }
+    Ok(())
 }
 
 /// Store checked and trimmed results.

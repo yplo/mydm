@@ -573,9 +573,13 @@ namespace MyDMStore
     FrameworkElement StoreWindow::Icon(JsonObject const& a)
     {
         std::wstring id = Str(a, L"id");
-        std::wstring name = Str(a, L"name");
-        if (!Bool(a, L"has_icon"))
-            return Letter(name);
+        // The agent answers with the app's category icon when it has none of its own.
+        return Icon(id, Str(a, L"name"));
+    }
+
+    // The icon the agent has for `id`; until it is there, and with an older agent, the first letter.
+    FrameworkElement StoreWindow::Icon(std::wstring const& id, std::wstring const& name)
+    {
         Grid host;
         host.Width(48);
         host.Height(48);
@@ -801,7 +805,7 @@ namespace MyDMStore
             act.MinWidth(96);
             act.Click([this, c](auto&&, auto&&) { Ask(c); });
         }
-        return Card(Letter(nm), info, act);
+        return Card(Icon(L"kind:apps", nm), info, act);
     }
 
     fire_and_forget StoreWindow::Ask(JsonObject c)

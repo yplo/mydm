@@ -14,8 +14,6 @@ use serde_json::Value;
 use sqlx::{FromRow, PgConnection, PgPool};
 use uuid::Uuid;
 
-const PROFILE_TYPE: &str = "desktop.compliance_profile@";
-
 struct Ref {
     profile_id: String,
     profile_version: i64,
@@ -33,7 +31,7 @@ fn refs_of(payload: &Value) -> Vec<Ref> {
     for s in payload["settings"].as_array().into_iter().flatten() {
         if !s["type"]
             .as_str()
-            .is_some_and(|t| t.starts_with(PROFILE_TYPE))
+            .is_some_and(mdm_core::compliance::setting::is_profile_setting)
         {
             continue;
         }
@@ -156,24 +154,36 @@ pub async fn backfill(pool: &PgPool) -> sqlx::Result<usize> {
     }
 }
 
-/// The latest per-rule results of in-scope, non-retired devices joined with the references.
-/// `$1` tenant, `$2` group scope (NULL = all).
+/// The latest stored results of in-scope, non-retired devices: device, setting, time and
+/// profile. `$1` tenant, `$2` group scope (NULL =
+/// all), `$3` one device (NULL = all).
+///
+/// Like `compliance::failing_rules` it starts from `device_compliance` (one row per device and
+/// setting) and finds each newest result through `compliance_results_device_idx`, so older
+/// results are never read and one device costs one device.
 const LATEST: &str = "
-    latest AS (
-        SELECT r.device_id, r.setting_id, max(r.checked_at) AS at FROM compliance_results r
-          JOIN devices d ON d.id = r.device_id
-         WHERE r.tenant_id = $1 AND d.status <> 'retired'
+    latest AS MATERIALIZED (
+        SELECT c.device_id, c.setting_id, x.at, x.profile_id, x.profile_version
+          FROM device_compliance c
+          JOIN devices d ON d.id = c.device_id
+          CROSS JOIN LATERAL (
+              SELECT r.checked_at AS at, r.profile_id, r.profile_version FROM compliance_results r
+               WHERE r.device_id = c.device_id AND r.setting_id = c.setting_id
+               ORDER BY r.checked_at DESC LIMIT 1) x
+         WHERE c.tenant_id = $1 AND d.status <> 'retired'
            AND ($2::uuid[] IS NULL OR d.device_group_id = ANY($2))
-         GROUP BY 1, 2),
-    res AS (
-        SELECT DISTINCT r.device_id, r.rule_id, r.outcome, r.actual, f.framework, f.release,
-               f.ref_id, f.title, f.expected
-          FROM compliance_results r
-          JOIN latest l ON l.device_id = r.device_id AND l.setting_id = r.setting_id
-                       AND l.at = r.checked_at
-          JOIN compliance_rule_refs f ON f.tenant_id = r.tenant_id AND f.profile_id = r.profile_id
-                       AND f.profile_version = r.profile_version AND f.rule_id = r.rule_id
-         WHERE r.tenant_id = $1)";
+           AND ($3::uuid IS NULL OR c.device_id = $3))";
+
+/// `latest` ([`LATEST`]) joined back to its results.
+const RESULTS: &str = "
+      FROM latest l
+      JOIN compliance_results r ON r.device_id = l.device_id AND r.setting_id = l.setting_id
+           AND r.checked_at = l.at AND r.tenant_id = $1";
+
+/// The references of the results `r` of [`RESULTS`].
+const REFS: &str = "
+      JOIN compliance_rule_refs f ON f.tenant_id = r.tenant_id AND f.profile_id = r.profile_id
+           AND f.profile_version = r.profile_version AND f.rule_id = r.rule_id";
 
 /// One framework release across the fleet.
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -198,12 +208,44 @@ pub async fn frameworks(
 ) -> sqlx::Result<Vec<FrameworkSummary>> {
     sqlx::query_as(&format!(
         "WITH {LATEST},
+         refs AS MATERIALIZED (
+            SELECT DISTINCT framework, release, profile_id, profile_version, rule_id, ref_id
+              FROM compliance_rule_refs WHERE tenant_id = $1),
+         rules AS MATERIALIZED (
+            SELECT DISTINCT framework, release, profile_id, profile_version, rule_id FROM refs),
+         -- What the fleet reported per rule, then per control: a few hundred rows to join, not
+         -- one per device and rule.
+         reported AS (
+            SELECT r.profile_id, r.profile_version, r.rule_id, bool_or(r.outcome = 'fail') AS fail
+              {RESULTS} GROUP BY 1, 2, 3),
+         per_control AS (
+            SELECT framework, release, count(DISTINCT ref_id) AS controls,
+                   count(DISTINCT ref_id) FILTER (WHERE fail) AS failing_controls
+              FROM refs JOIN reported USING (profile_id, profile_version, rule_id) GROUP BY 1, 2),
+         bad AS (
+            SELECT framework, release, count(DISTINCT x.device_id) AS failing
+              FROM (SELECT r.device_id, r.profile_id, r.profile_version, r.rule_id
+                      {RESULTS} WHERE r.outcome = 'fail') x
+              JOIN rules USING (profile_id, profile_version, rule_id) GROUP BY 1, 2),
+         -- Devices with a result for at least one of its rules.
+         reporting AS MATERIALIZED (
+            SELECT DISTINCT p.framework, p.release, l.device_id
+              FROM (SELECT DISTINCT framework, release, profile_id, profile_version FROM rules) p
+              JOIN latest l USING (profile_id, profile_version)
+             WHERE EXISTS (
+                SELECT 1 FROM compliance_results r
+                  JOIN rules f ON f.framework = p.framework AND f.release = p.release
+                       AND f.profile_id = r.profile_id AND f.profile_version = r.profile_version
+                       AND f.rule_id = r.rule_id
+                 WHERE r.device_id = l.device_id AND r.setting_id = l.setting_id
+                   AND r.checked_at = l.at AND r.tenant_id = $1)),
          per AS (
-            SELECT framework, release, count(DISTINCT device_id) AS devices,
-                   count(DISTINCT device_id) FILTER (WHERE outcome = 'fail') AS failing,
-                   count(DISTINCT ref_id) AS controls,
-                   count(DISTINCT ref_id) FILTER (WHERE outcome = 'fail') AS failing_controls
-              FROM res GROUP BY 1, 2),
+            SELECT c.framework, c.release, n.devices, coalesce(b.failing, 0) AS failing,
+                   c.controls, c.failing_controls
+              FROM per_control c
+              JOIN (SELECT framework, release, count(*) AS devices FROM reporting GROUP BY 1, 2) n
+                   ON n.framework = c.framework AND n.release = c.release
+              LEFT JOIN bad b ON b.framework = c.framework AND b.release = c.release),
          expected AS (
             SELECT DISTINCT f.framework, f.release, d.id AS device_id
               FROM compliance_rule_refs f
@@ -214,7 +256,7 @@ pub async fn frameworks(
                AND ($2::uuid[] IS NULL OR d.device_group_id = ANY($2))),
          silent AS (
             SELECT e.framework, e.release, count(*) AS n FROM expected e
-             WHERE NOT EXISTS (SELECT 1 FROM res r WHERE r.device_id = e.device_id
+             WHERE NOT EXISTS (SELECT 1 FROM reporting r WHERE r.device_id = e.device_id
                                  AND r.framework = e.framework AND r.release = e.release)
              GROUP BY 1, 2)
          SELECT k.framework, k.release, coalesce(p.devices, 0) AS devices,
@@ -229,6 +271,7 @@ pub async fn frameworks(
     ))
     .bind(tenant_id)
     .bind(groups)
+    .bind(None::<Uuid>)
     .fetch_all(pool)
     .await
 }
@@ -257,17 +300,20 @@ pub async fn controls(
 ) -> sqlx::Result<Vec<ControlRow>> {
     sqlx::query_as(&format!(
         "WITH {LATEST}
-         SELECT release, ref_id, min(title) AS title, min(expected) AS expected,
-                count(DISTINCT device_id) FILTER (WHERE outcome = 'fail') AS failing,
-                count(DISTINCT device_id) FILTER (WHERE outcome = 'pass') AS passing,
-                array_agg(DISTINCT rule_id) AS rule_ids
-           FROM res WHERE framework = $3 AND ($4::text IS NULL OR release = $4)
+         SELECT f.release, f.ref_id, min(f.title) AS title, min(f.expected) AS expected,
+                count(DISTINCT r.device_id) FILTER (WHERE r.outcome = 'fail') AS failing,
+                count(DISTINCT r.device_id) FILTER (WHERE r.outcome = 'pass') AS passing,
+                array_agg(DISTINCT f.rule_id) AS rule_ids
+           {RESULTS}
+           {REFS}
+          WHERE f.framework = $4 AND ($5::text IS NULL OR f.release = $5)
           GROUP BY 1, 2
-         HAVING NOT $5 OR count(*) FILTER (WHERE outcome = 'fail') > 0
-          ORDER BY 5 DESC, 1, 2 LIMIT $6"
+         HAVING NOT $6 OR count(*) FILTER (WHERE r.outcome = 'fail') > 0
+          ORDER BY 5 DESC, 1, 2 LIMIT $7"
     ))
     .bind(tenant_id)
     .bind(groups)
+    .bind(None::<Uuid>)
     .bind(framework)
     .bind(release)
     .bind(only_failing)
@@ -299,9 +345,12 @@ pub async fn device_controls(
 ) -> sqlx::Result<Vec<DeviceControlRow>> {
     sqlx::query_as(&format!(
         "WITH {LATEST}
-         SELECT release, ref_id, rule_id, title, outcome, expected, actual FROM res
-          WHERE device_id = $3 AND framework = $4 AND ($5::text IS NULL OR release = $5)
-            AND (NOT $6 OR outcome = 'fail')
+         SELECT release, ref_id, rule_id, title, outcome, expected, actual FROM (
+            SELECT DISTINCT f.release, f.ref_id, r.rule_id, f.title, r.outcome, f.expected, r.actual
+              {RESULTS}
+              {REFS}
+             WHERE f.framework = $4 AND ($5::text IS NULL OR f.release = $5)
+               AND (NOT $6 OR r.outcome = 'fail')) x
           ORDER BY (outcome = 'fail') DESC, release, ref_id, rule_id"
     ))
     .bind(tenant_id)

@@ -2,7 +2,7 @@
   "template_format": 1,
   "id": "nist-800-53r5-windows11",
   "name": "Windows 11 (NIST SP 800-53 Rev. 5 aligned)",
-  "description": "For Windows 11 PCs. Covers the controls of the NIST SP 800-53 Rev. 5 Moderate baseline that a setting or a check on the device can help meet. NIST leaves values such as password length to your organization; this template uses the CIS Benchmark values, so change them to your own. 277 checks for 49 controls are reported on the Compliance page: 274 enforced by the settings of this policy, 3 report-only (no MyDM setting changes them). 6 more values are enforced without a test. Passing every check doesn't make you compliant: most of the standard is about processes, people and networks, and disk encryption, updates and malware protection products have their own policies in MyDM. Not produced, certified or endorsed by NIST. Try it on a test group first.",
+  "description": "For Windows 11 PCs. Covers the controls of the NIST SP 800-53 Rev. 5 Moderate baseline that a setting or a check on the device can help meet. NIST leaves values such as password length to your organization; this template uses the CIS Benchmark values, so change them to your own. 278 checks for 49 controls are reported on the Compliance page: 274 enforced by the settings of this policy, 4 report-only (no MyDM setting changes them). 6 more values are enforced without a test. Passing every check doesn't make you compliant: most of the standard is about processes, people and networks, and disk encryption, updates and malware protection products have their own policies in MyDM. Not produced, certified or endorsed by NIST. Try it on a test group first.",
   "category": "Security",
   "platforms": [
     "windows"
@@ -11783,6 +11783,25 @@
                 {
                   "framework": "nist_800_53r5",
                   "id": "SI-2"
+                }
+              ]
+            },
+            {
+              "id": "antimalware-on",
+              "title": "Anti-malware protection is on and up to date (Microsoft Defender or another product)",
+              "reference": "SI-3",
+              "severity": "high",
+              "check": {
+                "type": "antimalware",
+                "expect": {
+                  "enabled": true,
+                  "signatures_current": true
+                }
+              },
+              "references": [
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "SI-3"
                 }
               ]
             }

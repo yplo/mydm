@@ -31,6 +31,19 @@ public class StoreIconsTest {
         assertEquals("apps", StoreIcons.kindFor(null));
     }
 
+    /** The same examples as the Rust twin (schema/app-icons/checks.json). */
+    @Test
+    public void wellKnownAppsGetAFittingIcon() throws Exception {
+        java.nio.file.Path file = java.nio.file.Paths.get(System.getProperty("mdm.vectors"), "..", "app-icons", "checks.json");
+        String text = new String(java.nio.file.Files.readAllBytes(file), java.nio.charset.StandardCharsets.UTF_8);
+        com.github.openjson.JSONArray checks = new com.github.openjson.JSONArray(text);
+        for (int i = 0; i < checks.length(); i++) {
+            com.github.openjson.JSONObject c = checks.getJSONObject(i);
+            String category = c.isNull("category") ? null : c.getString("category");
+            assertEquals(c.toString(), c.getString("kind"), StoreIcons.kindForApp(c.getString("name"), category));
+        }
+    }
+
     @Test
     public void autoIsMaterialOnAndroid() {
         assertEquals("material", StoreIcons.resolve("auto"));

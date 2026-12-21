@@ -431,13 +431,15 @@ pub async fn live_device_cert(pool: &PgPool, sha: &str) -> sqlx::Result<Option<I
     .await
 }
 
+/// Revoke everything MyDM issued to a device: its identity and its network certificates.
 pub async fn revoke_device(
     conn: &mut PgConnection,
     device_id: Uuid,
     reason: &str,
 ) -> sqlx::Result<u64> {
     Ok(sqlx::query(
-        "UPDATE issued_certs SET revoked_at = now(), revocation_reason = $2 WHERE device_id = $1 AND revoked_at IS NULL",
+        "UPDATE issued_certs SET revoked_at = now(), revocation_reason = $2
+          WHERE (device_id = $1 OR network_device_id = $1) AND revoked_at IS NULL",
     )
     .bind(device_id)
     .bind(reason)
@@ -511,7 +513,7 @@ pub async fn any_tenant(pool: &PgPool, id: Uuid) -> sqlx::Result<Option<(Uuid, C
     }
 }
 
-/// How the certificates MyDM issued stand, per kind of holder (`device`, `edge`, `staging`):
+/// How the certificates MyDM issued stand, per kind of holder (`device`, `edge`, `staging`, `network`):
 /// each holder's newest certificate that isn't revoked, of holders still in use (devices not
 /// retired, edges and staging machines not revoked). A holder renews before its certificate ends,
 /// so an ending or ended one usually means a device that hasn't been online for a long time
@@ -536,15 +538,16 @@ pub async fn issued_health(
         "WITH held AS (
             SELECT CASE WHEN c.device_id IS NOT NULL THEN 'device'
                         WHEN c.edge_id IS NOT NULL THEN 'edge'
-                        WHEN c.staging_id IS NOT NULL THEN 'staging' END AS kind,
-                   coalesce(c.device_id, c.edge_id, c.staging_id) AS holder,
+                        WHEN c.staging_id IS NOT NULL THEN 'staging'
+                        WHEN c.network_device_id IS NOT NULL THEN 'network' END AS kind,
+                   coalesce(c.device_id, c.edge_id, c.staging_id, c.network_device_id) AS holder,
                    c.not_after
               FROM issued_certs c
-              LEFT JOIN devices d ON d.id = c.device_id
+              LEFT JOIN devices d ON d.id = coalesce(c.device_id, c.network_device_id)
               LEFT JOIN edges e ON e.id = c.edge_id
               LEFT JOIN staging_machines s ON s.id = c.staging_id
              WHERE c.tenant_id = $1 AND c.revoked_at IS NULL
-               AND (c.device_id IS NULL OR d.status <> 'retired')
+               AND (d.id IS NULL OR d.status <> 'retired')
                AND (c.edge_id IS NULL OR e.revoked_at IS NULL)
                AND (c.staging_id IS NULL OR s.revoked_at IS NULL)),
          newest AS (
@@ -607,9 +610,8 @@ pub async fn devices_with_live_certs(
     ca_id: Uuid,
 ) -> sqlx::Result<i64> {
     sqlx::query_scalar(
-        "SELECT count(DISTINCT device_id) FROM issued_certs
-          WHERE tenant_id = $1 AND ca_id = $2 AND revoked_at IS NULL AND not_after > now()
-            AND device_id IS NOT NULL",
+        "SELECT count(DISTINCT coalesce(device_id, network_device_id)) FROM issued_certs
+          WHERE tenant_id = $1 AND ca_id = $2 AND revoked_at IS NULL AND not_after > now()",
     )
     .bind(tenant_id)
     .bind(ca_id)
@@ -631,6 +633,143 @@ pub async fn revoke_issued_by(
     .bind(tenant_id)
     .bind(ca_id)
     .bind(reason)
+    .execute(conn)
+    .await?
+    .rows_affected())
+}
+
+/// A device's status, its row locked for this transaction.
+pub async fn lock_device(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    device_id: Uuid,
+) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar("SELECT status FROM devices WHERE tenant_id = $1 AND id = $2 FOR UPDATE")
+        .bind(tenant_id)
+        .bind(device_id)
+        .fetch_optional(conn)
+        .await
+}
+
+/// The device's current network certificate (SHA-256): live, and not replaced by a newer one.
+pub async fn network_cert(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    device_id: Uuid,
+) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar(
+        "SELECT sha256 FROM issued_certs
+          WHERE tenant_id = $1 AND network_device_id = $2 AND revoked_at IS NULL
+            AND replaced_at IS NULL AND not_after > now()
+          ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(tenant_id)
+    .bind(device_id)
+    .fetch_optional(pool)
+    .await
+}
+
+pub async fn network_certs_today(conn: &mut PgConnection, device_id: Uuid) -> sqlx::Result<i64> {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM issued_certs
+          WHERE network_device_id = $1 AND created_at > now() - interval '1 day'",
+    )
+    .bind(device_id)
+    .fetch_one(conn)
+    .await
+}
+
+/// Record a network certificate and mark the device's earlier ones as replaced. It never goes in
+/// `device_id`: a certificate there signs the device in to MyDM.
+#[allow(clippy::too_many_arguments)]
+pub async fn record_network_cert(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    ca_id: Uuid,
+    device_id: Uuid,
+    sha: &str,
+    serial_hex: &str,
+    not_before: DateTime<Utc>,
+    not_after: DateTime<Utc>,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE issued_certs SET replaced_at = now()
+          WHERE network_device_id = $1 AND revoked_at IS NULL AND replaced_at IS NULL",
+    )
+    .bind(device_id)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query(
+        "INSERT INTO issued_certs (sha256, tenant_id, ca_id, network_device_id, serial_hex, subject, not_before, not_after)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+    )
+    .bind(sha)
+    .bind(tenant_id)
+    .bind(ca_id)
+    .bind(device_id)
+    .bind(serial_hex)
+    .bind(device_id.to_string())
+    .bind(not_before)
+    .bind(not_after)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Revoke network certificates a newer one replaced before `before`.
+pub async fn revoke_replaced_network_certs(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    before: DateTime<Utc>,
+) -> sqlx::Result<u64> {
+    Ok(sqlx::query(
+        "UPDATE issued_certs SET revoked_at = now(), revocation_reason = 'superseded'
+          WHERE tenant_id = $1 AND network_device_id IS NOT NULL AND revoked_at IS NULL
+            AND replaced_at < $2",
+    )
+    .bind(tenant_id)
+    .bind(before)
+    .execute(pool)
+    .await?
+    .rows_affected())
+}
+
+/// A device with a live network certificate.
+#[derive(Debug, Clone, FromRow)]
+pub struct NetworkCertHolder {
+    pub device_id: Uuid,
+    pub device_group_id: Option<Uuid>,
+    pub management_mode: Option<String>,
+}
+
+pub async fn network_cert_holders(
+    pool: &PgPool,
+    tenant_id: Uuid,
+) -> sqlx::Result<Vec<NetworkCertHolder>> {
+    sqlx::query_as(
+        "SELECT d.id AS device_id, d.device_group_id, d.management_mode FROM devices d
+          WHERE d.tenant_id = $1 AND EXISTS (
+                SELECT 1 FROM issued_certs c
+                 WHERE c.network_device_id = d.id AND c.revoked_at IS NULL AND c.not_after > now())
+          ORDER BY d.id",
+    )
+    .bind(tenant_id)
+    .fetch_all(pool)
+    .await
+}
+
+/// Revoke a device's network certificates issued before `before`.
+pub async fn revoke_network_certs(
+    conn: &mut PgConnection,
+    device_id: Uuid,
+    before: DateTime<Utc>,
+) -> sqlx::Result<u64> {
+    Ok(sqlx::query(
+        "UPDATE issued_certs SET revoked_at = now(), revocation_reason = 'cessation_of_operation'
+          WHERE network_device_id = $1 AND revoked_at IS NULL AND created_at < $2",
+    )
+    .bind(device_id)
+    .bind(before)
     .execute(conn)
     .await?
     .rows_affected())

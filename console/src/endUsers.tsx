@@ -13,6 +13,8 @@ import { fail, Msg, useServerPage, useLoad, type Flash } from "./pages";
 import { InnerLink, PlatformIcon, Empty, nice, Note, ObjLink, Section, Status } from "./ui";
 import { usersFromCsv, type UserRow } from "./endUsersCsv";
 import { t, tn } from "./i18n";
+import { formChanges } from "./changes";
+import { SaveBar } from "./saveBar";
 
 type Go = (route: string) => void;
 
@@ -320,6 +322,9 @@ function DevicePicker({ onPick }: { onPick: (d: Device) => void }) {
   );
 }
 
+/** The details form as it opens. */
+const rowOf = (u: EndUser): UserRow => ({ username: u.username, display_name: u.display_name, email: u.email ?? "", department: u.department ?? "", employee_id: u.employee_id ?? "", notes: u.notes ?? "" });
+
 export function EndUserDetail({ id, go, canManage, canResetFactors = false, canSeeSso = false, canEndSso = false, canSeeSync = false, canManageSync = false }: { id: string; go: Go; canManage: boolean; canResetFactors?: boolean; canSeeSso?: boolean; canEndSso?: boolean; canSeeSync?: boolean; canManageSync?: boolean }) {
   const [u, err, reload] = useLoad<EndUser>(`/end-users/${id}`);
   const [devs, , reloadDevs] = useLoad<{ items: Device[] }>(`/devices?limit=200&hide_retired=true&primary_user_id=${id}`);
@@ -327,7 +332,7 @@ export function EndUserDetail({ id, go, canManage, canResetFactors = false, canS
   const [msg, setMsg] = useState<Flash>(null);
   const [assigning, setAssigning] = useState(false);
   useEffect(() => {
-    if (u) setForm({ username: u.username, display_name: u.display_name, email: u.email ?? "", department: u.department ?? "", employee_id: u.employee_id ?? "", notes: u.notes ?? "" });
+    if (u) setForm(rowOf(u));
   }, [u]);
   const act = async (fn: () => Promise<unknown>, ok: Flash) => {
     try {
@@ -341,6 +346,7 @@ export function EndUserDetail({ id, go, canManage, canResetFactors = false, canS
   };
   if (!u || !form) return err ? <Note tone="bad">{err}</Note> : null;
   const n = devs?.items.length ?? 0;
+  const changes = formChanges(rowOf(u), form, { ...Object.fromEntries(FIELDS), notes: t("Notes") });
   return (
     <>
       <div className="crumbs">
@@ -356,7 +362,12 @@ export function EndUserDetail({ id, go, canManage, canResetFactors = false, canS
           <Status value={u.disabled_at ? "disabled" : "active"} />
         </div>
       </section>
-      <Msg msg={msg} />
+      <SaveBar title={userLabel(u)} open={canManage && changes.length > 0} changes={changes} onDiscard={() => setForm(rowOf(u))} msg={msg} onCloseMsg={() => setMsg(null)}>
+        <button className="primary" disabled={!form.username.trim()} onClick={() => act(() => api.patch(`/end-users/${id}`, form), t("Saved."))}>
+          <Save aria-hidden="true" />
+          {t("Save")}
+        </button>
+      </SaveBar>
       <Section
         title={t("Devices")}
         icon={Laptop}
@@ -430,10 +441,6 @@ export function EndUserDetail({ id, go, canManage, canResetFactors = false, canS
           <>
             <UserFields value={form} onChange={setForm} />
             <div className="buttons">
-              <button className="primary" disabled={!form.username.trim()} onClick={() => act(() => api.patch(`/end-users/${id}`, form), t("Saved."))}>
-                <Save aria-hidden="true" />
-                {t("Save")}
-              </button>
               <button onClick={() => act(() => api.patch(`/end-users/${id}`, { disabled: !u.disabled_at }), u.disabled_at ? t("Enabled.") : t("Disabled."))}>
                 {u.disabled_at ? <CircleCheck aria-hidden="true" /> : <Ban aria-hidden="true" />}
                 {u.disabled_at ? t("Enable") : t("Disable")}

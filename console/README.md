@@ -67,6 +67,12 @@ Navigation shows only what the signed-in role may use (`GET /api/v1/me`); the se
   and `offset` and answers `{items, total}`. Use one of them on every list that can grow.
 - **Ticked rows** of a paged list are kept with `pickRows` and shown in the `SelectionBar` (`src/selection.tsx`):
   the selection survives a page change, and every action covers all of it, never only the rows on screen.
+- **Unsaved changes** show in the `SaveBar` (`src/saveBar.tsx`): it goes into the `SaveDock` at the end of
+  `<main>`, so it stays in sight while the page scrolls, and it holds the count, **Show changes**, Discard,
+  the page's save buttons and the result message. The list comes from `src/changes.ts`: `formChanges` for a
+  form (name each field; mark a secret `secret: true` so its value never shows), `policyChanges` for policy
+  settings (labels, units and choices from the schema). A form that is always open uses it instead of a
+  Save button of its own; one that is opened and closed again keeps **Save** and **Cancel**.
 - **Translations:** wrap new text in `t()` / `tn()` from `src/i18n.ts` (English text is the key).
   Until `feature/i18n` lands, `src/i18n.ts` on main is an English-only stand-in with the same functions.
 - **Themes:** light and dark, following the system unless the user picks one (switch at the bottom

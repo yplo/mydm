@@ -42,6 +42,7 @@
     <string name="setting_android_restrictions">裝置限制</string>
     <string name="setting_android_system_update">系統更新</string>
     <string name="setting_android_wifi">Wi-Fi 網路</string>
+    <string name="setting_android_time">時間與時區</string>
     <string name="setting_android_ca_certificate">受信任的憑證</string>
     <string name="setting_android_applications">受管理的應用程式</string>
     <string name="setting_android_kiosk">Kiosk 模式</string>
@@ -272,6 +273,7 @@
     </plurals>
     <string name="usersync_copied">已複製。60 秒後將從剪貼簿清除。</string>
     <string name="setting_mdm_download_rules">漫遊和計量付費網路下的下載</string>
+    <string name="setting_android_compliance_profile">合規檢查</string>
     <string name="setting_mdm_agent_storage">代理程式儲存空間預算</string>
     <string name="section_downloads">下載</string>
     <string name="key_downloads">應用程式下載</string>
@@ -302,4 +304,26 @@
     <string name="work_apps_resumed_body">此裝置已再次符合貴組織的要求，您的工作應用程式已恢復。</string>
     <string name="wp_signin_title">登入以完成工作應用程式設定</string>
     <string name="wp_signin_body">您的組織要求您先登入，才能設定這支手機的工作應用程式。輕觸即可登入；頁面會顯示代碼 %1$s。</string>
+    <string name="reenroll_title">需要重新註冊</string>
+    <string name="reenroll_body">此裝置失去聯繫的時間過長，無法自行重新連線。您的設定仍然有效。請聯絡 IT 部門重新註冊此裝置。</string>
+    <string name="setting_mdm_install_prompts">更新和重新啟動前詢問</string>
+    <string name="prompt_channel">更新和重新啟動</string>
+    <string name="prompt_updates_title">更新已準備就緒</string>
+    <string name="prompt_restart_title">您的手機需要重新啟動</string>
+    <string name="prompt_updates_text">安裝時會關閉這些使用中的應用程式。如果沒有回應，最遲會在%1$s進行。</string>
+    <string name="prompt_restart_text">請先儲存您的工作。如果沒有回應，最遲會在%1$s進行。</string>
+    <string name="prompt_countdown_updates">這些應用程式將在%1$s關閉並更新。請儲存您的工作。</string>
+    <string name="prompt_countdown_restart">您的手機將在%1$s重新啟動。請儲存您的工作。</string>
+    <string name="prompt_power_title">請為手機充電以便重新啟動</string>
+    <string name="prompt_power_text">手機開始充電或電量達到 %1$d%% 後會自動重新啟動。</string>
+    <string name="prompt_install_now">立即安裝</string>
+    <string name="prompt_restart_now">立即重新啟動</string>
+    <string name="prompt_later">稍後</string>
+    <string name="prompt_one_hour">1 小時後</string>
+    <string name="prompt_four_hours">4 小時後</string>
+    <string name="prompt_tomorrow">明天 %1$s</string>
+    <string name="prompt_restart_item">重新啟動手機</string>
+    <plurals name="prompt_left">
+        <item quantity="other">您還可以延後 %1$d 次。</item>
+    </plurals>
 </resources>

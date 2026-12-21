@@ -83,7 +83,7 @@ public final class PolicyMerge {
         public final long policyVersion;
         public final int priority;
 
-        Merged(Setting s, String policyId, long policyVersion, int priority) {
+        public Merged(Setting s, String policyId, long policyVersion, int priority) {
             this.setting = s;
             this.policyId = policyId;
             this.policyVersion = policyVersion;

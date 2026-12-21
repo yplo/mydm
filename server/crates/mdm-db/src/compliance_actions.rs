@@ -337,7 +337,8 @@ pub async fn lookup(
                        AND lower(regexp_replace(x->>'mac', '[^0-9A-Fa-f]', '', 'g')) = $2))
               OR ($3::text IS NOT NULL AND EXISTS (
                     SELECT 1 FROM issued_certs c
-                     WHERE c.tenant_id = $1 AND c.device_id = d.id AND c.sha256 = $3))
+                     WHERE c.tenant_id = $1 AND c.sha256 = $3
+                       AND (c.device_id = d.id OR c.network_device_id = d.id)))
               OR ($4::text IS NOT NULL AND d.serial = $4))
           ORDER BY d.last_seen DESC NULLS LAST LIMIT 5",
     )

@@ -60,6 +60,8 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `lib.rs` | Device API, `/device/v1` (PLAN.md, REST API: "Devices use a separate path"). |
 | `locations.rs` | `POST /device/v1/locations` (docs/contracts/v1.md §42.3): a device's location reports, idempotent per (device, at, trigger). |
 | `main.rs` | Binary entry point: reads the environment and starts the program. |
+| `network_certs.rs` | Network certificates (docs/contracts/v1.md §54): a phone whose policy has a company Wi-Fi with EAP-TLS gets a certificate from the `network` CA for a key it made itself. |
+| `pacing.rs` | Download pacing (docs/design/scalability-device-side-decisions-queues-and-server-pools.md, "Build spec: download pacing per group"; docs/contracts/v1.md §37.1): how many package downloads this process serves at once, in all and per device … |
 | `pass_through.rs` | Pass-through downloads on the device API (PLAN.md, "Pass-through downloads (proxy instead of storing)"): a blob that lives upstream (`content_blobs.location = 'upstream'`) is fetched through staging's fetch endpoint … |
 | `password_resets.rs` | Device side of the remote password reset (docs/contracts/v1.md §40): the answer to `reset_password` moves the reset to `set` or `failed`, and `POST /device/v1/password-resets/report` says what became of the temporary password. |
 | `proxy_tls.rs` | The server certificate a reverse proxy presents to devices when it ends TLS for them (docs/design/device-api-behind-a-reverse-proxy.md): devices trust only the tenant's root CA, so a public certificate doesn't do. |
@@ -154,6 +156,7 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/device/v1/edge-reports` | POST | `edge` |
 | `/device/v1/offline-secret/rotate` | POST | `sync` |
 | `/device/v1/certificate/renew` | POST | `certs` |
+| `/device/v1/network-certificate` | GET/POST | `network_certs` |
 | `/device/v1/credentials/escrow` | POST | `vault` |
 | `/device/v1/credentials/applied` | POST | `vault` |
 | `/device/v1/credentials/status` | POST | `vault` |

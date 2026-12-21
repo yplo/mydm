@@ -102,6 +102,7 @@ pub const APPROVAL_PERMISSIONS: &[(&str, &str)] = &[
     ("app_control", "app_control.view"),
     ("settings", "setting.view"),
     ("script", "script.approve"),
+    ("reconnect", "device.reconnect"),
 ];
 
 /// Approval kinds that only exist while a two-admin rule is on: with the rule off nothing new
@@ -287,10 +288,11 @@ mod tests {
                 "credential_view",
                 "store",
                 "app_control",
-                "settings"
+                "settings",
+                "reconnect"
             ]
         );
-        assert_eq!(visible_kinds(|p| Role::Owner.grants(p)).len(), 6);
+        assert_eq!(visible_kinds(|p| Role::Owner.grants(p)).len(), 7);
     }
 
     fn row(platform: &str, compliance: Option<&str>, seen: &str, devices: i64) -> db::DeviceCount {

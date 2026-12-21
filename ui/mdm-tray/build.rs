@@ -13,7 +13,7 @@ fn main() {
         manifest: "mdm-tray.manifest",
         assets: "../assets",
         product: "MyDM",
-        description: "MyDM tray",
+        description: "MyDM Tray",
         original: "mydm-tray.exe",
     }) {
         compile_windows_resources(res, "mdm-tray");

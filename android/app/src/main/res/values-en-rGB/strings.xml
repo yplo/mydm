@@ -31,4 +31,6 @@
     <string name="work_apps_paused_body">Your work apps are paused because this device doesn\'t meet your organisation\'s requirements. Open MyDM to see what to fix.</string>
     <string name="work_apps_resumed_body">This device meets your organisation\'s requirements again, and your work apps are back.</string>
     <string name="wp_signin_body">Your organisation asks you to sign in before this phone\'s work apps are set up. Tap to sign in; the page shows the code %1$s.</string>
+    <string name="reenroll_title">Re-enrolment needed</string>
+    <string name="reenroll_body">This device was out of contact for too long to reconnect by itself. Your settings stay in force. Ask your IT department to enrol it again.</string>
 </resources>

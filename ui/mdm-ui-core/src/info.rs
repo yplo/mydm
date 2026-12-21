@@ -229,6 +229,14 @@ fn status_tab(status: Option<&Status>, now: DateTime<Utc>) -> Tab {
     let mut rows = vec![];
     let mut buttons = vec![];
     if let Some(s) = status.filter(|s| s.enrolled) {
+        if s.reenrollment_needed.is_some() {
+            rows.push(Row {
+                switch: None,
+                label: tr("Re-enrollment needed"),
+                value: text::reenroll_body(),
+                tone: Some(tone(Tone::Attention)),
+            });
+        }
         rows.push(Row {
             switch: None,
             label: tr("Last sync"),

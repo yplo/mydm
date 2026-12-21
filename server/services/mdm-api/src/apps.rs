@@ -122,6 +122,9 @@ pub struct UploadedDesktopPackage {
     info: mdm_pkginfo::PkgInfo,
     /// Authenticode signing of an EXE or MSI that came unsigned (docs/design/code-signing.md).
     signature: crate::codesign::SignOutcome,
+    /// The icon found in the package (a PNG in the content store), which an App Store offer of it
+    /// shows; null without one.
+    icon_sha256: Option<String>,
     /// A ready `desktop.applications@1` value for a policy that installs this package. For an EXE
     /// the installer isn't recognised (`info.installer` empty), add the silent switches and check
     /// the installed name before publishing.
@@ -250,6 +253,7 @@ pub async fn upload_desktop_package(
     } else {
         blob
     };
+    let icon_sha256 = crate::package_icons::icon_of(&st, &blob.sha256).await;
     let setting = suggested_setting(
         &info,
         &blob,
@@ -263,6 +267,7 @@ pub async fn upload_desktop_package(
             blob,
             info,
             signature,
+            icon_sha256,
             setting,
         }),
     ))
@@ -381,6 +386,8 @@ pub async fn upload_android_app(
         }
     };
     tx.commit().await?;
+    // Before the app is read again, so the answer shows the icon.
+    crate::package_icons::icon_of(&st, &version.sha256).await;
     let app = apps::get_app(&st.pool, st.tenant_id, app.id)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -1341,7 +1348,7 @@ fn caller_groups() -> Option<Vec<Uuid>> {
 
 /// `GET /api/v1/installed-apps`: every app installed on the fleet, collated by platform, with
 /// device counts and versions (inventory, PLAN.md Device inventory). Scoped callers see only
-/// their device groups.
+/// their device groups. System packages are left out without `include_os`.
 pub async fn installed_apps(
     State(st): State<AppState>,
     Query(q): Query<InstalledQuery>,
@@ -1357,6 +1364,7 @@ pub async fn installed_apps(
             q.q.as_deref().map(str::trim).filter(|s| !s.is_empty()),
             q.include_os,
             q.not_in_catalog,
+            crate::app_family::known_linux_packages(),
             q.limit.unwrap_or(2000).clamp(1, 10_000),
         )
         .await?,
@@ -1475,8 +1483,9 @@ pub async fn installed_app_devices(
 }
 
 /// `GET /api/v1/apps/{id}/icon`: the app's icon (copied from its feed by staging, PLAN.md
-/// "Installed apps linked to feed packages"). Only raster images are stored; sent with
-/// `nosniff` and a CSP that allows nothing, so a file can't act as a page.
+/// "Installed apps linked to feed packages", or read from its package), else the one for its
+/// category or its well-known name from the App Store's icon set for its platform, as devices show it. Only raster images
+/// are stored; sent with `nosniff` and a CSP that allows nothing, so a file can't act as a page.
 pub async fn app_icon(
     State(st): State<AppState>,
     axum::extract::Path(id): axum::extract::Path<Uuid>,
@@ -1484,14 +1493,25 @@ pub async fn app_icon(
     use axum::http::header;
     use axum::response::IntoResponse;
     use tokio::io::AsyncReadExt;
-    let (sha, kind) = mdm_db::app_updates::app_icon(&st.pool, st.tenant_id, id)
-        .await?
-        .ok_or(ApiError::NotFound)?;
-    let mut f = store(&st)?.open(&sha).await.ok_or(ApiError::NotFound)?;
-    let mut bytes = Vec::new();
-    f.read_to_end(&mut bytes)
-        .await
-        .map_err(|e| ApiError::Internal(e.into()))?;
+    let own = mdm_db::app_updates::app_icon(&st.pool, st.tenant_id, id).await?;
+    let (tag, kind, bytes) = if let Some((sha, kind)) = own {
+        let mut f = store(&st)?.open(&sha).await.ok_or(ApiError::NotFound)?;
+        let mut bytes = Vec::new();
+        f.read_to_end(&mut bytes)
+            .await
+            .map_err(|e| ApiError::Internal(e.into()))?;
+        (sha, kind, bytes)
+    } else {
+        let app = apps::get_app(&st.pool, st.tenant_id, id)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        let (set, kind, png) = generic_icon(&app.platform, &app.name, app.category.as_deref());
+        (
+            format!("{set}-{kind}"),
+            "image/png".to_string(),
+            png.to_vec(),
+        )
+    };
     Ok((
         [
             (header::CONTENT_TYPE, kind),
@@ -1501,11 +1521,28 @@ pub async fn app_icon(
                 "default-src 'none'".to_string(),
             ),
             (header::CACHE_CONTROL, "private, max-age=86400".to_string()),
-            (header::ETAG, format!("\"{sha}\"")),
+            (header::ETAG, format!("\"{tag}\"")),
         ],
         bytes,
     )
         .into_response())
+}
+
+/// The icon for an app without its own: (set, kind, PNG).
+fn generic_icon(
+    platform: &str,
+    name: &str,
+    category: Option<&str>,
+) -> (&'static str, &'static str, &'static [u8]) {
+    use mdm_core::store_icons;
+    let platform = match platform {
+        "android" => Platform::Android,
+        "linux" | "freebsd" => Platform::Linux,
+        _ => Platform::Windows,
+    };
+    let set = store_icons::resolve("auto", platform, 0);
+    let kind = store_icons::kind_for_app(name, category);
+    (set, kind, store_icons::png_in(set, kind))
 }
 
 #[cfg(test)]

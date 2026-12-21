@@ -36,7 +36,7 @@ yocto/
 ## Adding the agent to a product image
 
 1. Build the agent binary for the target architecture: `sh agent/packaging/build.sh linux`
-   writes `agent/dist/mydm-agent-<version>-x86_64`; CI builds the same file for releases.
+   writes `agent/dist/mydm-agent-<version>-linux-x86_64`; CI builds the same file for releases.
    AArch64 binaries are not built yet (see "Not yet"), although the recipe already takes them.
 2. Add the layer (`bitbake-layers add-layer .../yocto/meta-mydm`, or a kas `repos` entry) and in
    `local.conf` or your distro configuration:
@@ -44,7 +44,7 @@ yocto/
    ```
    IMAGE_INSTALL:append = " mydm-agent"
    MDM_AGENT_VERSION = "0.3.1"
-   MDM_AGENT_SHA256 = "<sha256 of mydm-agent-0.3.1-<arch>>"
+   MDM_AGENT_SHA256 = "<sha256 of mydm-agent-0.3.1-linux-<arch>>"
    # Where the binary is (default: agent/dist next to the layer), or fetch it:
    # MDM_AGENT_DIST = "/path/to/dist"
    # MDM_AGENT_URI = "https://files.example/mdm-agent-0.3.1-aarch64;downloadfilename=${MDM_AGENT_FILE}"
@@ -59,7 +59,7 @@ yocto/
 | --- | --- | --- |
 | `MDM_AGENT_VERSION` | `0.0.0` | Agent version (the package version and the binary's file name) |
 | `MDM_AGENT_SHA256` | (required) | SHA-256 of the binary; checked in `do_install` |
-| `MDM_AGENT_DIST` | `<layer>/../../agent/dist` | Directory with `mydm-agent-<version>-<arch>` |
+| `MDM_AGENT_DIST` | `<layer>/../../agent/dist` | Directory with `mydm-agent-<version>-linux-<arch>` |
 | `MDM_AGENT_URI` | `file://${MDM_AGENT_FILE}` | Any fetcher URI instead (then also checked by the fetcher) |
 | `MDM_STATE_DIR` | `/var/lib/mydm` (`/var/lib/mdm` links to it) | Enrollment, device key, held policy. Must be writable and persistent; when it is elsewhere, `/var/lib/mdm` becomes a link to it |
 | `MDM_SERVER`, `MDM_CA_SHA256`, `MDM_ENROLL_TOKEN` | empty | Optional enrollment baked into the package `mydm-agent-enroll` (`/etc/mydm/enroll.conf`) |

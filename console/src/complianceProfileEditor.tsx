@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
-// The compliance profile editor (x-editor "compliance_profile" on desktop.compliance_profile@1's
+// The compliance profile editor (x-editor "compliance_profile" on desktop.compliance_profile@1's and android.compliance_profile@1's
 // `profile`): the profile's rules as a searchable, filterable table where an admin turns a rule off
 // or changes its expected value, each with a reason (tailoring). Rules come from a template or an
 // import; the JSON stays one click away for anything else.

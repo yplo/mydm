@@ -15,6 +15,10 @@ pub struct Device {
     pub status: String,
     pub hostname: Option<String>,
     pub serial: Option<String>,
+    /// Where `serial` comes from when the firmware has no system serial number: `baseboard` or
+    /// `system_uuid` (contract §44.7); absent for the system serial number.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub serial_source: Option<String>,
     pub os_version: Option<String>,
     pub agent_version: Option<String>,
     pub device_group_id: Option<Uuid>,
@@ -43,7 +47,7 @@ pub struct Device {
 }
 
 const COLS: &str =
-    "id, platform, status, hostname, serial, os_version, agent_version, device_group_id, enrollment_token_id, enrollment_detected, enrolled_at, last_seen, management_mode, merged_policy_sha256, compliance, last_report_at, asset_tag, asset_tag_source, imeis, primary_user_id, work_off_since, work_profile_likely_removed_at,
+    "id, platform, status, hostname, serial, serial_source, os_version, agent_version, device_group_id, enrollment_token_id, enrollment_detected, enrolled_at, last_seen, management_mode, merged_policy_sha256, compliance, last_report_at, asset_tag, asset_tag_source, imeis, primary_user_id, work_off_since, work_profile_likely_removed_at,
      (SELECT COALESCE(NULLIF(u.display_name, ''), u.username) FROM end_users u WHERE u.id = devices.primary_user_id) AS primary_user_name";
 
 pub struct NewDevice<'a> {
@@ -51,6 +55,7 @@ pub struct NewDevice<'a> {
     pub platform: &'a str,
     pub hostname: Option<&'a str>,
     pub serial: Option<&'a str>,
+    pub serial_source: Option<&'a str>,
     pub os_version: Option<&'a str>,
     pub agent_version: Option<&'a str>,
     pub device_group_id: Option<Uuid>,
@@ -63,8 +68,9 @@ pub async fn insert(conn: &mut PgConnection, d: &NewDevice<'_>) -> sqlx::Result<
     sqlx::query_as(&format!(
         "INSERT INTO devices
            (id, tenant_id, platform, status, hostname, serial, os_version, agent_version,
-            device_group_id, enrollment_token_id, credential_hash, enrollment_detected, last_seen)
-         VALUES ($1, $2, $3, 'active', $4, $5, $6, $7, $8, $9, $10, $11, now())
+            device_group_id, enrollment_token_id, credential_hash, enrollment_detected, serial_source,
+            last_seen)
+         VALUES ($1, $2, $3, 'active', $4, $5, $6, $7, $8, $9, $10, $11, $12, now())
          RETURNING {COLS}"
     ))
     .bind(Uuid::now_v7())
@@ -78,6 +84,7 @@ pub async fn insert(conn: &mut PgConnection, d: &NewDevice<'_>) -> sqlx::Result<
     .bind(d.enrollment_token_id)
     .bind(d.credential_hash)
     .bind(&d.enrollment_detected)
+    .bind(d.serial_source)
     .fetch_one(conn)
     .await
 }
@@ -118,16 +125,19 @@ pub struct DeviceFilter<'a> {
     pub no_profile_results: bool,
     /// Only live devices counted by this number of the Services tile
     /// ([`crate::services::device_conditions`]): `reporting`, `finding`, `failed`,
-    /// `rolled_back` or `pending_reboot`.
+    /// `rolled_back` or `pending_reboot`; of Linux with `platform` = `linux`, else of Windows.
     pub services: Option<&'a str>,
     /// Only live devices counted by this number of the security tools coverage
     /// ([`crate::security_tools::device_conditions`]), stale signatures against `stale_cutoff`.
     pub security: Option<&'a str>,
     /// Signatures older than this are stale (the page's `stale_days`), read only with `security`.
     pub stale_cutoff: Option<chrono::DateTime<chrono::Utc>>,
+    /// Only live devices asking to come back after their certificate ended
+    /// ([`crate::reconnect::WAITING_SQL`]).
+    pub reconnect_waiting: bool,
 }
 
-/// The filter of [`list`] and [`counts`]: `$2`–`$20` bound by [`bind_filter`] (`$5` cursor,
+/// The filter of [`list`] and [`counts`]: `$2`–`$21` bound by [`bind_filter`] (`$5` cursor,
 /// `$6` limit and `$12` offset are used by `list` only). The state and last-contact filters are
 /// the home page's own expressions, so a list opened from a tile counts what the tile counted.
 static FILTER: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
@@ -138,12 +148,15 @@ static FILTER: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
             AND ($16::uuid[] IS NULL OR device_group_id = ANY($16))
             AND (NOT $17 OR ({}))
             AND {}
-            AND {}",
+            AND {}
+            AND (NOT $21 OR (status <> 'retired' AND EXISTS (
+                 SELECT 1 FROM device_reconnects r WHERE r.device_id = devices.id AND {})))",
         crate::dashboard::STATE_SQL,
         crate::dashboard::seen_sql("$15"),
         crate::compliance::NO_RESULTS_SQL,
-        crate::services::device_filter_sql("$18"),
+        crate::services::device_filter_sql("$18", "$2"),
         crate::security_tools::device_filter_sql("$19", "$20"),
+        crate::reconnect::WAITING_SQL,
     )
 });
 
@@ -189,6 +202,7 @@ fn bind_filter<'q, O>(
         .bind(f.services)
         .bind(f.security)
         .bind(f.stale_cutoff)
+        .bind(f.reconnect_waiting)
 }
 
 pub async fn list(
@@ -433,24 +447,7 @@ pub async fn set_management_mode(
 
 /// Whether a reported serial identifies the hardware (not empty or a vendor placeholder).
 pub fn meaningful_serial(serial: &str) -> bool {
-    let s = serial.trim().to_ascii_lowercase();
-    s.len() >= 4
-        && ![
-            "none",
-            "unknown",
-            "default string",
-            "to be filled by o.e.m.",
-            "system serial number",
-            "0123456789",
-            "not specified",
-            "not applicable",
-            "no asset tag",
-            "asset tag",
-            "no asset information",
-            "chassis asset tag",
-        ]
-        .contains(&s.as_str())
-        && !s.chars().all(|c| c == '0' || c == ' ')
+    serial.trim().len() >= 4 && !mdm_core::firmware::is_placeholder_serial(serial)
 }
 
 /// Retire a device (unenrolled, wiped or replaced): it can no longer sign in, and is hidden from
@@ -465,45 +462,72 @@ pub async fn retire(conn: &mut PgConnection, tenant_id: Uuid, id: Uuid) -> sqlx:
         > 0)
 }
 
-/// Earlier, not yet retired records of the same hardware (same platform and serial), for retiring
-/// when it enrolls again.
+/// Earlier, not yet retired records of the same hardware (same platform, serial and kind of
+/// serial: a mainboard's number is never compared with a system serial number), for retiring when
+/// it enrolls again.
 pub async fn earlier_records(
     conn: &mut PgConnection,
     tenant_id: Uuid,
     platform: &str,
     serial: &str,
+    serial_source: Option<&str>,
     new_id: Uuid,
 ) -> sqlx::Result<Vec<Uuid>> {
     sqlx::query_scalar(
-        "SELECT id FROM devices WHERE tenant_id = $1 AND platform = $2 AND serial = $3 AND id <> $4 AND status <> 'retired'",
+        "SELECT id FROM devices WHERE tenant_id = $1 AND platform = $2 AND serial = $3
+            AND serial_source IS NOT DISTINCT FROM $4 AND id <> $5 AND status <> 'retired'",
     )
     .bind(tenant_id)
     .bind(platform)
     .bind(serial)
+    .bind(serial_source)
     .bind(new_id)
     .fetch_all(conn)
     .await
 }
 
-/// Identity facts reported by the device: serial (kept if already known), IMEIs, and the asset tag
-/// read from the hardware unless an admin has set one.
+/// Whether a reported serial replaces the one on record: when that one is missing or a
+/// placeholder, or comes from a lesser source (a firmware update filled in the system serial).
+fn better_serial(held: (Option<&str>, Option<&str>), new: (&str, Option<&str>)) -> bool {
+    use mdm_core::firmware::source_rank;
+    match held.0.filter(|s| meaningful_serial(s)) {
+        None => meaningful_serial(new.0),
+        Some(_) => meaningful_serial(new.0) && source_rank(new.1) < source_rank(held.1),
+    }
+}
+
+/// Identity facts reported by the device: serial with its source (a usable one on record is kept),
+/// IMEIs, and the asset tag read from the hardware unless an admin has set one.
 pub async fn update_identity(
     conn: &mut PgConnection,
     id: Uuid,
-    serial: Option<&str>,
+    serial: Option<(&str, Option<&str>)>,
     imeis: Option<&[String]>,
     asset_tag: Option<&str>,
 ) -> sqlx::Result<()> {
+    if let Some(new) = serial {
+        let held: Option<(Option<String>, Option<String>)> =
+            sqlx::query_as("SELECT serial, serial_source FROM devices WHERE id = $1 FOR UPDATE")
+                .bind(id)
+                .fetch_optional(&mut *conn)
+                .await?;
+        if held.is_some_and(|(s, from)| better_serial((s.as_deref(), from.as_deref()), new)) {
+            sqlx::query("UPDATE devices SET serial = $2, serial_source = $3 WHERE id = $1")
+                .bind(id)
+                .bind(new.0)
+                .bind(new.1)
+                .execute(&mut *conn)
+                .await?;
+        }
+    }
     sqlx::query(
         "UPDATE devices SET
-             serial = COALESCE(NULLIF(serial, ''), $2, serial),
-             imeis = COALESCE($3, imeis),
-             asset_tag = CASE WHEN asset_tag_source IS DISTINCT FROM 'admin' AND $4::text IS NOT NULL THEN $4 ELSE asset_tag END,
-             asset_tag_source = CASE WHEN asset_tag_source IS DISTINCT FROM 'admin' AND $4::text IS NOT NULL THEN 'device' ELSE asset_tag_source END
+             imeis = COALESCE($2, imeis),
+             asset_tag = CASE WHEN asset_tag_source IS DISTINCT FROM 'admin' AND $3::text IS NOT NULL THEN $3 ELSE asset_tag END,
+             asset_tag_source = CASE WHEN asset_tag_source IS DISTINCT FROM 'admin' AND $3::text IS NOT NULL THEN 'device' ELSE asset_tag_source END
          WHERE id = $1",
     )
     .bind(id)
-    .bind(serial)
     .bind(imeis)
     .bind(asset_tag)
     .execute(conn)
@@ -563,6 +587,30 @@ pub async fn set_primary_user(
     .await
 }
 
+/// An admin's replacement (contract §43.3): the new record takes the replaced device's user even
+/// when it has one already, which it gets from its own hardware's earlier record when a spare
+/// PC is reused. Returns the user it took over, when that changed anything.
+pub async fn take_primary_user(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    new_id: Uuid,
+    old_id: Uuid,
+) -> sqlx::Result<Option<Uuid>> {
+    sqlx::query_scalar(
+        "UPDATE devices d SET primary_user_id = o.primary_user_id
+           FROM devices o
+          WHERE d.tenant_id = $1 AND d.id = $2
+            AND d.primary_user_id IS DISTINCT FROM o.primary_user_id
+            AND o.tenant_id = $1 AND o.id = $3 AND o.primary_user_id IS NOT NULL
+          RETURNING d.primary_user_id",
+    )
+    .bind(tenant_id)
+    .bind(new_id)
+    .bind(old_id)
+    .fetch_optional(conn)
+    .await
+}
+
 /// A record that replaces an older one of the same hardware (re-enrollment, reinstall) keeps the
 /// older one's device user, unless it has one already. Returns the user it took over.
 pub async fn inherit_primary_user(
@@ -583,4 +631,32 @@ pub async fn inherit_primary_user(
     .bind(old_id)
     .fetch_optional(conn)
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A placeholder on record gives way; a usable serial stays until a better source is reported.
+    #[test]
+    fn serials_only_get_better() {
+        use mdm_core::firmware::{BASEBOARD, SYSTEM_UUID};
+        let board = ("K7BSC784042A1040988", Some(BASEBOARD));
+        assert!(better_serial((None, None), board));
+        assert!(better_serial((Some("Default string"), None), board));
+        assert!(!better_serial((Some("PF3ABC12"), None), board));
+        assert!(better_serial(
+            (
+                Some("b7686c80-7088-11ee-8cdc-9a61a00c4700"),
+                Some(SYSTEM_UUID)
+            ),
+            board
+        ));
+        assert!(better_serial((Some(board.0), board.1), ("PF3ABC12", None)));
+        assert!(!better_serial(
+            (Some(board.0), board.1),
+            ("K7BSC000000000000", Some(BASEBOARD))
+        ));
+        assert!(!better_serial((None, None), ("Default string", None)));
+    }
 }

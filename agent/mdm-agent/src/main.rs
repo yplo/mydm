@@ -486,7 +486,10 @@ async fn main_inner() -> Result<()> {
                 Err(e) => println!("first sync failed ({e:#}); the service will retry"),
             }
         }
-        Cmd::Run => agent::run(&store, &sys).await?,
+        Cmd::Run => {
+            mdm_agent::tray_start::start_once(&store.dir);
+            agent::run(&store, &sys).await?
+        }
         Cmd::Sync | Cmd::Update => {
             if matches!(cli.cmd, Cmd::Update) {
                 let _lock = store.lock()?;

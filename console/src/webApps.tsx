@@ -12,6 +12,8 @@ import { api, fetchBlob } from "./api";
 import { fail, Msg, useServerPage, type Flash } from "./pages";
 import { Empty, Note, Section } from "./ui";
 import { t } from "./i18n";
+import { formChanges } from "./changes";
+import { SaveBar } from "./saveBar";
 
 export interface IconRef {
   sha256: string;
@@ -245,6 +247,7 @@ function Editor({ w, onDone, onIcon }: { w: WebApp; onDone: (msg: Flash) => void
     try {
       const out = await api.patch<WebApp>(`/web-apps/${cur.id}`, bodyOf(d));
       setCur(out);
+      setD(draftOf(out));
       setMsg(t("Saved. Devices get the change with the next version of each policy that uses it."));
     } catch (e) {
       setMsg(fail(e));
@@ -269,6 +272,18 @@ function Editor({ w, onDone, onIcon }: { w: WebApp; onDone: (msg: Flash) => void
       setMsg(fail(e));
     }
   };
+  const changes = formChanges(draftOf(cur), d, {
+    name: t("Name"),
+    start_url: t("Start address"),
+    short_name: t("Short name"),
+    publisher: t("Publisher"),
+    category: t("Category"),
+    scope: t("Scope"),
+    display: { label: t("Window"), text: (v) => ({ standalone: t("Its own window"), "minimal-ui": t("Own window with back and reload buttons"), browser: t("Normal browser window") })[String(v)] ?? String(v) },
+    theme_color: t("Theme color"),
+    background_color: t("Background color"),
+    description: t("Description"),
+  });
   return (
     <Section
       title={cur.name}
@@ -309,13 +324,12 @@ function Editor({ w, onDone, onIcon }: { w: WebApp; onDone: (msg: Flash) => void
       </p>
       <p className="mono small-text">{t("Web app ID: {id}", { id: cur.id })} · v{cur.version}</p>
       <Fields d={d} set={setD} />
-      <div className="row">
+      <SaveBar title={cur.name} open={changes.length > 0} changes={changes} onDiscard={() => setD(draftOf(cur))} msg={msg} onCloseMsg={() => setMsg(null)}>
         <button className="primary" disabled={!draftValid(d)} onClick={save}>
           <Save aria-hidden="true" />
           {t("Save")}
         </button>
-      </div>
-      <Msg msg={msg} />
+      </SaveBar>
     </Section>
   );
 }

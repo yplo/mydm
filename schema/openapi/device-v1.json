@@ -1064,6 +1064,76 @@
     }
    }
   },
+  "/device/v1/network-certificate": {
+   "get": {
+    "operationId": "network_certs.status",
+    "summary": "Which CA issues now, and the certificate the server counts as the device's.",
+    "tags": [
+     "/device/v1/network-certificate"
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/core.network_access.NetworkCertificateStatus"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "operationId": "network_certs.issue",
+    "summary": "A new network certificate for the key in the request; the one before it ends a few days later.",
+    "tags": [
+     "/device/v1/network-certificate"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/core.network_access.NetworkCertificateRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/core.network_access.NetworkCertificateResponse"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/device/v1/offline-secret/rotate": {
    "post": {
     "operationId": "sync.rotate_offline_secret",
@@ -1269,7 +1339,7 @@
   "/device/v1/recover/renew": {
    "post": {
     "operationId": "recover.renew",
-    "summary": "A new certificate for an expired one, within the grace window.",
+    "summary": "A new certificate for an expired one, within the grace window or when an admin let the device back in.",
     "tags": [
      "/device/v1/recover"
     ],
@@ -4950,6 +5020,77 @@
       }
      }
     }
+   },
+   "core.network_access.NetworkCertificateRequest": {
+    "description": "`POST /device/v1/network-certificate`: only the key of the request is used.",
+    "type": "object",
+    "properties": {
+     "csr": {
+      "type": "string",
+      "description": "PKCS#10, PEM or base64 DER."
+     }
+    },
+    "required": [
+     "csr"
+    ]
+   },
+   "core.network_access.NetworkCertificateResponse": {
+    "type": "object",
+    "properties": {
+     "certificate_chain": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "The certificate, then the CA that issued it (PEM)."
+     },
+     "sha256": {
+      "type": "string"
+     },
+     "issuer_sha256": {
+      "type": "string",
+      "description": "The issuing CA's certificate, as [`NetworkCertificateStatus::issuer_sha256`] names it."
+     },
+     "not_before": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "not_after": {
+      "type": "string",
+      "format": "date-time"
+     }
+    },
+    "required": [
+     "certificate_chain",
+     "sha256",
+     "issuer_sha256",
+     "not_before",
+     "not_after"
+    ]
+   },
+   "core.network_access.NetworkCertificateStatus": {
+    "description": "`GET /device/v1/network-certificate`: whether the device should ask for a new one.",
+    "type": "object",
+    "properties": {
+     "issuer_sha256": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The CA that issues now; null while the installation has none."
+     },
+     "certificate_sha256": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The device's current certificate; null when it has none that is still accepted."
+     }
+    },
+    "required": [
+     "issuer_sha256",
+     "certificate_sha256"
+    ]
    },
    "core.password_reset.Outcome": {
     "description": "What became of a temporary password after it was set.",

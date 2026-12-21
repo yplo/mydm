@@ -4,7 +4,7 @@
 // The home page's counts (dashboard.tsx; docs/design/compliance-configuration.md, "Fleet dashboard").
 import { describe, expect, it } from "vitest";
 import { renderToString } from "react-dom/server";
-import { type Dashboard, DashboardView, inState, stateLabel } from "./dashboard";
+import { Attention, type Dashboard, DashboardView, inState, stateLabel } from "./dashboard";
 import { devicesHref, parseDeviceFilter, type DeviceFilter } from "./deviceFilters";
 import { setLinkPermissions } from "./navTree";
 
@@ -55,7 +55,7 @@ const full: Dashboard = {
       { key: "not_reporting", devices: 2 },
       { key: "non_compliant", devices: 1 },
     ],
-    not_seen: 0,
+    not_seen: 1,
     never_seen: 2,
   },
   compliance: {
@@ -91,9 +91,12 @@ describe("dashboard links", () => {
     expect(filters((f) => f.compliance === "pending")).toHaveLength(2);
   });
 
-  it("keeps tiles showing 0 as links", () => {
-    const zero = links({ ...full, devices: { ...full.devices, not_seen: 0 } });
-    expect(zero.map((l) => l.href)).toContain(devicesHref({ seen: "not_seen" }));
+  it("hides the device tiles that count nothing, but always shows the total", () => {
+    const none = links({ ...full, devices: { total: 0, by_platform: [], by_compliance: [], not_seen: 0, never_seen: 0 } });
+    expect(none.filter((l) => l.href.startsWith("#/devices")).map((l) => l.href)).toEqual(["#/devices"]);
+    const seen = links({ ...full, devices: { ...full.devices, not_seen: 0 } }).map((l) => l.href);
+    expect(seen).not.toContain(devicesHref({ seen: "not_seen" }));
+    expect(seen).toContain(devicesHref({ seen: "never" }));
   });
 
   it("opens each compliance profile at its platform", () => {
@@ -114,5 +117,33 @@ describe("dashboard links", () => {
     for (const f of cases) expect(parseDeviceFilter(devicesHref(f).slice(2))).toEqual(f);
     expect(parseDeviceFilter("devices?compliance=failed&seen=soon&platform=amiga")).toEqual({});
     expect(parseDeviceFilter("devices")).toEqual({});
+  });
+});
+
+describe("needs attention", () => {
+  const html = (part: Partial<Dashboard>) => renderToString(<Attention d={{ ...d, ...part }} />);
+  const hrefs = (h: string) => [...h.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
+  const quiet: Partial<Dashboard> = {
+    certificates: { authorities: [{ warn: false }], keys: [{ warn: false }], issued: [{ kind: "device", ending_soon: 0, ended: 0 }] },
+    approvals: [{ kind: "store", waiting: 0 }, { kind: "script", waiting: 0 }],
+    failed_commands: { days: 7, commands: 0, by_type: [] },
+  };
+
+  it("shows only what has something to review", () => {
+    const h = html({ ...quiet, approvals: [{ kind: "store", waiting: 0 }, { kind: "script", waiting: 2 }] });
+    expect(hrefs(h)).toEqual(["#/scripts"]);
+    expect(h).not.toContain("Nothing needs your attention.");
+    expect(hrefs(html({ ...quiet, certificates: { ...quiet.certificates!, keys: [{ warn: true }] } }))).toEqual(["#/settings/signing-keys"]);
+    expect(hrefs(html({ ...quiet, failed_commands: { days: 7, commands: 1, by_type: [] } }))).toEqual(["#/failed-commands"]);
+  });
+
+  it("says so when nothing is left", () => {
+    const h = html(quiet);
+    expect(hrefs(h)).toEqual([]);
+    expect(h).toContain("Nothing needs your attention.");
+  });
+
+  it("shows no section when the caller may see none of it", () => {
+    expect(html({})).toBe("");
   });
 });

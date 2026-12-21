@@ -13,6 +13,8 @@
 //!
 //! Permissions: reading needs `app.view`; approving needs `app.update.approve`, and for one group
 //! also `policy.publish` and `group.assign` in the caller's scope (as other update approvals).
+//! Blocks (`driver_blocks`) win over approvals: a blocked driver isn't counted, can't be approved
+//! for those groups and leaves their policies, and Windows Update installs no drivers there.
 //! An install approval is refused when the driver would take the cache over `drivers.cache_max_gb`
 //! or is larger than `drivers.cache_max_file_mb`.
 //!
@@ -75,8 +77,12 @@ fn scope_groups(q: Option<Uuid>) -> ApiResult<Option<Vec<Uuid>>> {
 #[derive(Serialize)]
 pub struct DriverRow {
     driver: db::DriverUpdate,
-    /// Devices that have the hardware and run an older driver.
+    /// Devices that have the hardware and run an older driver, without those it is blocked for.
     devices_needing: usize,
+    /// Devices it would be an update for, if it weren't blocked for their group.
+    devices_blocked: usize,
+    /// Blocked for every group, or for the group asked about (`group_id`).
+    blocked: bool,
     approvals: Vec<update_approvals::Approval>,
 }
 
@@ -121,6 +127,8 @@ pub struct DriverList {
     /// PCs use the organization's own WSUS server: no lookups, downloads or approvals here.
     own_wsus: bool,
     catalog: CatalogState,
+    /// Drivers devices don't get, whatever is approved.
+    blocks: Vec<db::Block>,
 }
 
 /// `GET /api/v1/drivers`: candidates with how many devices each is an update for, their
@@ -149,9 +157,10 @@ pub async fn list(
         10_000,
     )
     .await?;
+    let blocks = db::blocks(&st.pool, st.tenant_id).await?;
     let mut out = Vec::new();
     for d in db::list(&st.pool, st.tenant_id).await? {
-        let needing = db::devices_needing(&fleet, &d);
+        let (stopped, needing) = split_blocked(&fleet, &blocks, &d);
         if q.needed && needing.is_empty() {
             continue;
         }
@@ -162,6 +171,8 @@ pub async fn list(
                 .cloned()
                 .collect(),
             devices_needing: needing.len(),
+            devices_blocked: stopped.len(),
+            blocked: db::blocked(&blocks, &d, q.group_id),
             driver: d,
         });
     }
@@ -195,7 +206,176 @@ pub async fn list(
             changed_at: catalog.changed_at,
             error: catalog.changed_error,
         },
+        blocks: visible(blocks),
     }))
+}
+
+/// The devices a driver is an update for: those it is blocked for, and the others.
+fn split_blocked(
+    fleet: &[db::DeviceHardware],
+    blocks: &[db::Block],
+    d: &db::DriverUpdate,
+) -> (Vec<Uuid>, Vec<Uuid>) {
+    let group: std::collections::HashMap<Uuid, Option<Uuid>> = fleet
+        .iter()
+        .map(|h| (h.device_id, h.device_group_id))
+        .collect();
+    db::devices_needing(fleet, d)
+        .into_iter()
+        .partition(|id| db::blocked(blocks, d, group.get(id).copied().flatten()))
+}
+
+/// The blocks a caller may see: those for every group and for the groups of their scope.
+fn visible(blocks: Vec<db::Block>) -> Vec<db::Block> {
+    let scope = crate::rbac::scope();
+    blocks
+        .into_iter()
+        .filter(|b| match (&scope, b.device_group_id) {
+            (Some(s), Some(g)) => s.contains(&g),
+            _ => true,
+        })
+        .collect()
+}
+
+#[derive(Serialize)]
+pub struct BlockList {
+    blocks: Vec<db::Block>,
+}
+
+/// `GET /api/v1/drivers/blocks`: the drivers devices don't get, whatever is approved.
+pub async fn blocks(State(st): State<AppState>) -> ApiResult<Json<BlockList>> {
+    Ok(Json(BlockList {
+        blocks: visible(db::blocks(&st.pool, st.tenant_id).await?),
+    }))
+}
+
+#[derive(Deserialize)]
+pub struct NewBlock {
+    /// The device group; every group when absent.
+    #[serde(default)]
+    group_id: Option<Uuid>,
+    /// Only this driver (its catalog update ID). Not with `driver_class` or `provider`.
+    #[serde(default)]
+    update_id: Option<String>,
+    /// Drivers of this class, e.g. `Display`.
+    #[serde(default)]
+    driver_class: Option<String>,
+    /// Drivers of this provider, e.g. `NVIDIA`.
+    #[serde(default)]
+    provider: Option<String>,
+    /// Every driver: required when nothing else says what to block.
+    #[serde(default)]
+    all_drivers: bool,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+/// `POST /api/v1/drivers/blocks`: block one driver, a class and/or provider, or every driver, for
+/// a group or for all. Blocked drivers leave the groups' Drivers policies and can't be approved
+/// there; installed drivers stay. Windows Update installs no drivers on those devices either:
+/// Windows can only turn its driver updates off as a whole.
+pub async fn add_block(
+    State(st): State<AppState>,
+    Json(b): Json<NewBlock>,
+) -> ApiResult<(StatusCode, Json<db::Block>)> {
+    may_approve_for(b.group_id)?;
+    let text = |name: &str, v: &Option<String>, max: usize| -> ApiResult<Option<String>> {
+        let v = v.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        if v.is_some_and(|s| s.chars().count() > max) {
+            return Err(ApiError::BadRequest(format!(
+                "{name} is at most {max} characters"
+            )));
+        }
+        Ok(v.map(str::to_string))
+    };
+    let class = text("driver_class", &b.driver_class, 200)?;
+    let provider = text("provider", &b.provider, 200)?;
+    let reason = text("reason", &b.reason, 500)?;
+    let update_id = b.update_id.as_deref().map(guid).transpose()?;
+    let kinds = [
+        update_id.is_some(),
+        class.is_some() || provider.is_some(),
+        b.all_drivers,
+    ];
+    if kinds.iter().filter(|k| **k).count() != 1 {
+        return Err(ApiError::BadRequest(
+            "say what to block: update_id, driver_class and/or provider, or all_drivers".into(),
+        ));
+    }
+    let driver = match &update_id {
+        Some(id) => Some(
+            db::get(&st.pool, st.tenant_id, id)
+                .await?
+                .ok_or(ApiError::NotFound)?,
+        ),
+        None => None,
+    };
+    let actor = crate::rbac::actor();
+    let mut tx = st.pool.begin().await?;
+    if let Some(g) = b.group_id {
+        if !groups::exists(&mut tx, st.tenant_id, g).await? {
+            return Err(ApiError::NotFound);
+        }
+    }
+    let new = db::NewBlock {
+        device_group_id: b.group_id,
+        driver_class: class.as_deref(),
+        provider: provider.as_deref(),
+        update_id: update_id.as_deref(),
+        reason: reason.as_deref(),
+    };
+    let row = db::add_block(&mut tx, st.tenant_id, &new, &actor)
+        .await?
+        .ok_or_else(|| ApiError::Conflict("these drivers are blocked there already".into()))?;
+    audit::append(
+        &mut tx,
+        st.tenant_id,
+        &actor,
+        "driver.block",
+        &format!("driver_block:{}", row.id),
+        json!({"group_id": b.group_id, "update_id": update_id, "driver_class": class,
+               "provider": provider, "all_drivers": b.all_drivers, "reason": reason,
+               "title": driver.map(|d| d.title)}),
+    )
+    .await?;
+    tx.commit().await?;
+    if let Err(e) = sync_all(&st, &actor).await {
+        tracing::warn!(error = ?e, "driver policies not brought up to date");
+    }
+    Ok((StatusCode::CREATED, Json(row)))
+}
+
+/// `DELETE /api/v1/drivers/blocks/{id}`: lift a block. Drivers approved for the group are
+/// delivered again.
+pub async fn remove_block(
+    State(st): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<StatusCode> {
+    let row = visible(db::blocks(&st.pool, st.tenant_id).await?)
+        .into_iter()
+        .find(|b| b.id == id)
+        .ok_or(ApiError::NotFound)?;
+    may_approve_for(row.device_group_id)?;
+    let actor = crate::rbac::actor();
+    let mut tx = st.pool.begin().await?;
+    if !db::remove_block(&mut tx, st.tenant_id, id).await? {
+        return Err(ApiError::NotFound);
+    }
+    audit::append(
+        &mut tx,
+        st.tenant_id,
+        &actor,
+        "driver.unblock",
+        &format!("driver_block:{id}"),
+        json!({"group_id": row.device_group_id, "update_id": row.update_id,
+               "driver_class": row.driver_class, "provider": row.provider}),
+    )
+    .await?;
+    tx.commit().await?;
+    if let Err(e) = sync_all(&st, &actor).await {
+        tracing::warn!(error = ?e, "driver policies not brought up to date");
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Serialize)]
@@ -245,18 +425,16 @@ pub async fn get(
         .ok_or(ApiError::NotFound)?;
     let groups = scope_groups(None)?;
     let fleet = db::fleet_hardware(&st.pool, st.tenant_id, groups.as_deref()).await?;
-    let needing = db::devices_needing(&fleet, &d);
+    let blocks = db::blocks(&st.pool, st.tenant_id).await?;
+    let (_, needing) = split_blocked(&fleet, &blocks, &d);
     let devices = fleet
         .iter()
         .filter(|h| needing.contains(&h.device_id))
         .map(|h| {
-            let hit = h.devices.iter().find(|x| {
-                mdm_core::drivers::is_update_for(
-                    x,
-                    &d.hardware_ids,
-                    d.version.as_deref().unwrap_or_default(),
-                )
-            });
+            let hit = h
+                .devices
+                .iter()
+                .find(|x| db::is_update(x, &d, d.version.as_deref().unwrap_or_default()));
             NeedingDevice {
                 device_id: h.device_id,
                 device_group_id: h.device_group_id,
@@ -422,14 +600,16 @@ pub async fn inspect(
         })
         .map(|h| h.device_id)
         .collect();
+    let package_date = package.date.as_ref().map(|d| d.to_string());
     let needing = package.version.as_deref().map(|v| {
         fleet
             .iter()
             .filter(|h| fits.contains(&h.device_id))
             .filter(|h| {
-                h.devices
-                    .iter()
-                    .any(|d| mdm_core::drivers::is_update_for(d, &package.hardware_ids, v))
+                h.devices.iter().any(|d| {
+                    let ids = &package.hardware_ids;
+                    mdm_core::drivers::is_update_for(d, ids, v, package_date.as_deref())
+                })
             })
             .count()
     });
@@ -641,6 +821,12 @@ pub async fn approve(
         .await?
         .ok_or(ApiError::NotFound)?;
     if b.action != "uninstall" {
+        if db::blocked(&db::blocks(&st.pool, st.tenant_id).await?, &d, b.group_id) {
+            return Err(ApiError::Conflict(
+                "this driver is blocked there (Driver updates, Blocked drivers): lift the block first"
+                    .into(),
+            ));
+        }
         let values = st.settings.get(&st.pool, st.tenant_id).await?;
         let max = values.int("drivers.cache_max_gb") << 30;
         if max == 0 {
@@ -727,10 +913,10 @@ pub async fn approve(
     Ok((StatusCode::CREATED, Json(row)))
 }
 
-/// The `windows.driver_updates@1` value for a group: its effective driver approvals, installs only
-/// once their file is kept, sorted by update ID so the value (and the policy) only changes when an
+/// The `windows.driver_updates@1` value for a group: its effective driver approvals without blocked
+/// drivers (their rollbacks stay), installs only once their file is kept, sorted by update ID so the value (and the policy) only changes when an
 /// approval or file does.
-pub async fn group_value(st: &AppState, group_id: Uuid) -> ApiResult<Value> {
+async fn group_value(st: &AppState, group_id: Uuid, blocks: &[db::Block]) -> ApiResult<Value> {
     let mut conn = st.pool.acquire().await?;
     let approvals: Vec<update_approvals::Approval> =
         update_approvals::active_for_groups(&mut conn, st.tenant_id, &[group_id])
@@ -747,6 +933,9 @@ pub async fn group_value(st: &AppState, group_id: Uuid) -> ApiResult<Value> {
         let Some(version) = d.version.clone() else {
             continue;
         };
+        if a.action != "uninstall" && db::blocked(blocks, &d, Some(group_id)) {
+            continue;
+        }
         let mut item = json!({
             "update_id": d.update_id,
             "title": d.title,
@@ -754,6 +943,10 @@ pub async fn group_value(st: &AppState, group_id: Uuid) -> ApiResult<Value> {
             "hardware_ids": d.hardware_ids,
             "action": a.action,
         });
+        // Agents compare it with the date of the driver in use; older ones only the version.
+        if let Some(day) = d.version_date {
+            item["version_date"] = json!(day.to_string());
+        }
         if let Some(c) = &d.driver_class {
             item["class"] = json!(c);
         }
@@ -785,16 +978,23 @@ async fn lock_group(conn: &mut sqlx::PgConnection, group_id: Uuid) -> ApiResult<
 }
 
 /// Bring one group's Drivers policy in line with its approvals: created the first time the group
-/// has an approved driver to deliver, a new signed version when the list changed, kept assigned
-/// at priority 0.
+/// has an approved driver to deliver or a block, a new signed version when the list changed, kept
+/// assigned at priority 0. A policy made only for a block lets Windows Update install drivers again
+/// once no block is left; one that delivered drivers keeps that off, as it always did.
 pub async fn sync_group(st: &AppState, group_id: Uuid, actor: &str) -> ApiResult<bool> {
-    let value = group_value(st, group_id).await?;
+    let mut blocks = db::blocks(&st.pool, st.tenant_id).await?;
+    blocks.retain(|b| b.applies_to(Some(group_id)));
+    let mut value = group_value(st, group_id, &blocks).await?;
     let mut conn = st.pool.acquire().await?;
     let existing = db::managed_policy(&mut conn, st.tenant_id, group_id).await?;
     drop(conn);
     let empty = value["drivers"].as_array().is_none_or(|a| a.is_empty());
-    if existing.is_none() && empty {
+    if existing.is_none() && empty && blocks.is_empty() {
         return Ok(false);
+    }
+    let for_block = empty && existing.as_ref().is_none_or(|m| m.for_block);
+    if for_block && blocks.is_empty() {
+        value["exclude_from_windows_update"] = json!(false);
     }
     if st.signer.is_none() {
         return Err(ApiError::Unavailable(
@@ -803,7 +1003,7 @@ pub async fn sync_group(st: &AppState, group_id: Uuid, actor: &str) -> ApiResult
     }
     let policy_id = match &existing {
         Some(m) => m.policy_id,
-        None => create_managed(st, group_id, actor).await?,
+        None => create_managed(st, group_id, for_block, actor).await?,
     };
     let mut tx = st.pool.begin().await?;
     lock_group(&mut tx, group_id).await?;
@@ -830,7 +1030,15 @@ pub async fn sync_group(st: &AppState, group_id: Uuid, actor: &str) -> ApiResult
                 .await?
                 .version
         };
-        db::store_managed_policy(&mut tx, st.tenant_id, group_id, policy_id, &value).await?;
+        db::store_managed_policy(
+            &mut tx,
+            st.tenant_id,
+            group_id,
+            policy_id,
+            &value,
+            for_block,
+        )
+        .await?;
         version = Some(v);
     }
     let version = version.unwrap_or_default();
@@ -851,7 +1059,12 @@ pub async fn sync_group(st: &AppState, group_id: Uuid, actor: &str) -> ApiResult
     Ok(changed)
 }
 
-async fn create_managed(st: &AppState, group_id: Uuid, actor: &str) -> ApiResult<Uuid> {
+async fn create_managed(
+    st: &AppState,
+    group_id: Uuid,
+    for_block: bool,
+    actor: &str,
+) -> ApiResult<Uuid> {
     let name = groups::list(&st.pool, st.tenant_id)
         .await?
         .into_iter()
@@ -881,7 +1094,15 @@ async fn create_managed(st: &AppState, group_id: Uuid, actor: &str) -> ApiResult
             Err(e) => return Err(e.into()),
         }
     };
-    db::store_managed_policy(&mut tx, st.tenant_id, group_id, p.id, &Value::Null).await?;
+    db::store_managed_policy(
+        &mut tx,
+        st.tenant_id,
+        group_id,
+        p.id,
+        &Value::Null,
+        for_block,
+    )
+    .await?;
     audit::append(
         &mut tx,
         st.tenant_id,

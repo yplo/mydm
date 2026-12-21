@@ -5,10 +5,12 @@
 //! enforce mode (PLAN.md, Compliance configuration: "Two modes per assignment").
 
 use super::{
-    compile_pattern, parse_mode, AuditExpect, Check, Exception, Expect, FileExpect, ModuleExpect,
-    MountExpect, Profile, RegistryHive, Rule, Scalar, ServiceExpect, ServiceState, StartMode,
+    compile_pattern, parse_mode, AntimalwareExpect, AuditExpect, Check, Exception, Expect,
+    FileExpect, ModuleExpect, MountExpect, Profile, RegistryHive, Rule, Scalar, ServiceExpect,
+    ServiceState, StartMode,
 };
 use crate::platform::Platform;
+use crate::security_tools::{Category, SecurityTool, SignatureState, DEFAULT_STALE_DAYS};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -176,6 +178,23 @@ pub trait Probe {
     fn kernel_module(&mut self, _name: &str) -> Result<ModuleInfo, ProbeError> {
         Err(ProbeError::Unsupported("kernel module checks".into()))
     }
+    /// What an Android phone says about itself; `None`: the app isn't there.
+    fn android(&mut self, _fact: &str) -> Result<Option<Observed>, ProbeError> {
+        Err(ProbeError::Unsupported("Android checks".into()))
+    }
+    fn antimalware(&mut self) -> Result<AntimalwareInfo, ProbeError> {
+        Err(ProbeError::Unsupported("anti-malware checks".into()))
+    }
+}
+
+/// What the agent found about the device's anti-malware.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AntimalwareInfo {
+    /// The products of the inventory section `security_tools`.
+    pub tools: Vec<SecurityTool>,
+    /// Windows Security Center answered. It knows every product that protects a Windows client, so
+    /// a product it says nothing about doesn't count there, whatever its service does.
+    pub security_center: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -217,6 +236,38 @@ pub struct Counts {
     pub not_applicable: u32,
     pub unsupported: u32,
     pub disabled: u32,
+}
+
+impl Counts {
+    pub fn of(results: &[RuleResult]) -> Counts {
+        let mut c = Counts::default();
+        for r in results {
+            *match r.outcome {
+                RuleOutcome::Pass => &mut c.pass,
+                RuleOutcome::Fail => &mut c.fail,
+                RuleOutcome::Error => &mut c.error,
+                RuleOutcome::Exempt => &mut c.exempt,
+                RuleOutcome::NotApplicable => &mut c.not_applicable,
+                RuleOutcome::Unsupported | RuleOutcome::Unknown => &mut c.unsupported,
+                RuleOutcome::Disabled => &mut c.disabled,
+            } += 1;
+        }
+        c
+    }
+
+    /// The score and the state these results make.
+    pub fn summary(&self) -> (Option<u8>, ProfileState) {
+        let scored = self.pass + self.fail;
+        let score = (scored > 0).then(|| (self.pass * 100 / scored) as u8);
+        let state = if self.fail > 0 {
+            ProfileState::NonCompliant
+        } else if self.error > 0 {
+            ProfileState::Unknown
+        } else {
+            ProfileState::Compliant
+        };
+        (score, state)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -264,7 +315,6 @@ pub fn evaluate(
         .map(|r| (r.id.clone(), r))
         .collect();
     let mut results = Vec::with_capacity(profile.rules.len());
-    let mut counts = Counts::default();
     for original in &profile.rules {
         let result = match tailored.get(&original.id) {
             Some(rule) if !disabled.contains(original.id.as_str()) => {
@@ -277,26 +327,10 @@ pub fn evaluate(
                 detail: None,
             },
         };
-        match result.outcome {
-            RuleOutcome::Pass => counts.pass += 1,
-            RuleOutcome::Fail => counts.fail += 1,
-            RuleOutcome::Error => counts.error += 1,
-            RuleOutcome::Exempt => counts.exempt += 1,
-            RuleOutcome::NotApplicable => counts.not_applicable += 1,
-            RuleOutcome::Unsupported | RuleOutcome::Unknown => counts.unsupported += 1,
-            RuleOutcome::Disabled => counts.disabled += 1,
-        }
         results.push(result);
     }
-    let scored = counts.pass + counts.fail;
-    let score = (scored > 0).then(|| (counts.pass * 100 / scored) as u8);
-    let state = if counts.fail > 0 {
-        ProfileState::NonCompliant
-    } else if counts.error > 0 {
-        ProfileState::Unknown
-    } else {
-        ProfileState::Compliant
-    };
+    let counts = Counts::of(&results);
+    let (score, state) = counts.summary();
     Report {
         profile_id: profile.id.clone(),
         profile_version: profile.version,
@@ -332,7 +366,7 @@ fn evaluate_rule(
         result.outcome = RuleOutcome::NotApplicable;
         return result;
     }
-    let (verdict, actual) = run_check(&rule.check, probe);
+    let (verdict, actual) = run_check(&rule.check, probe, now);
     result.actual = actual;
     match verdict {
         Verdict::Pass => {}
@@ -372,7 +406,11 @@ fn probe_err(e: ProbeError) -> Verdict {
     }
 }
 
-fn run_check(check: &Check, probe: &mut dyn Probe) -> (Verdict, Option<String>) {
+fn run_check(
+    check: &Check,
+    probe: &mut dyn Probe,
+    now: DateTime<Utc>,
+) -> (Verdict, Option<String>) {
     match check {
         Check::Registry {
             hive,
@@ -446,8 +484,71 @@ fn run_check(check: &Check, probe: &mut dyn Probe) -> (Verdict, Option<String>) 
             Ok(m) => module_verdict(expect, m),
             Err(e) => (probe_err(e), None),
         },
+        Check::Android { fact, expect } => match probe.android(fact) {
+            Ok(v) => scalar_verdict(expect, v.as_ref()),
+            Err(e) => (probe_err(e), None),
+        },
+        Check::Antimalware { expect } => match probe.antimalware() {
+            Ok(i) => antimalware_verdict(expect, &i, now),
+            Err(e) => (probe_err(e), None),
+        },
         Check::Unknown => (Verdict::Unsupported("unknown check type".into()), None),
     }
+}
+
+/// Passes when one product meets every expectation; otherwise says what each one lacks.
+fn antimalware_verdict(
+    expect: &AntimalwareExpect,
+    info: &AntimalwareInfo,
+    now: DateTime<Utc>,
+) -> (Verdict, Option<String>) {
+    let mut found = vec![];
+    let mut why = vec![];
+    for t in info.tools.iter().filter(|t| t.has(Category::Antimalware)) {
+        let on = match t.enabled {
+            Some(on) => on,
+            None => t.running == Some(true) && !info.security_center,
+        };
+        let state = match t.extra.get("protection").and_then(|p| p.as_str()) {
+            Some("expired") => "expired",
+            Some("snoozed") => "paused",
+            _ if on => "on",
+            _ => "off",
+        };
+        let sig = t.signature_state(now, DEFAULT_STALE_DAYS);
+        let definitions = match sig {
+            SignatureState::Current => "definitions current",
+            SignatureState::Stale => "definitions out of date",
+            SignatureState::Unknown => "definitions not reported",
+        };
+        let seen = format!("{}: {state}, {definitions}", t.name);
+        let mut lacks = vec![];
+        if !expect.products.is_empty() && !expect.products.contains(&t.product_key) {
+            lacks.push("not an accepted product");
+        }
+        if expect.enabled && !on {
+            lacks.push(match state {
+                "expired" => "expired",
+                "paused" => "paused",
+                _ => "off",
+            });
+        }
+        if expect.signatures_current && sig == SignatureState::Stale {
+            lacks.push("definitions out of date");
+        }
+        if lacks.is_empty() {
+            return (Verdict::Pass, Some(seen));
+        }
+        why.push(format!("{}: {}", t.name, lacks.join(", ")));
+        found.push(seen);
+    }
+    if found.is_empty() {
+        return (
+            Verdict::Fail("no anti-malware product found".into()),
+            Some("none".into()),
+        );
+    }
+    (Verdict::Fail(why.join("; ")), Some(found.join("; ")))
 }
 
 fn audit_verdict(expect: &AuditExpect, v: Option<u8>) -> (Verdict, Option<String>) {
@@ -927,9 +1028,15 @@ mod tests {
         sysctl: HashMap<String, String>,
         packages: HashMap<String, String>,
         fail_sysctl: bool,
+        antimalware: Option<AntimalwareInfo>,
     }
 
     impl Probe for FakeProbe {
+        fn antimalware(&mut self) -> Result<AntimalwareInfo, ProbeError> {
+            self.antimalware
+                .clone()
+                .ok_or_else(|| ProbeError::Unsupported("nothing reports it".into()))
+        }
         fn registry(
             &mut self,
             hive: RegistryHive,
@@ -984,6 +1091,80 @@ mod tests {
 
     fn outcome(r: &Report, id: &str) -> RuleOutcome {
         r.results.iter().find(|x| x.rule_id == id).unwrap().outcome
+    }
+
+    #[test]
+    fn any_antimalware_that_protects_passes() {
+        let run = |check: serde_json::Value, info: Option<AntimalwareInfo>| {
+            let p: Profile = serde_json::from_value(json!({"id": "p", "version": 1, "name": "P",
+                "rules": [{"id": "av", "title": "Anti-malware is on", "check": check}]}))
+            .unwrap();
+            p.validate().unwrap();
+            let mut probe = FakeProbe {
+                antimalware: info,
+                ..Default::default()
+            };
+            evaluate(&p, Platform::Windows, &mut probe, &[], now()).results[0].clone()
+        };
+        let any = json!({"type": "antimalware"});
+        let info = |tools: serde_json::Value, security_center: bool| {
+            Some(AntimalwareInfo {
+                tools: serde_json::from_value(tools).unwrap(),
+                security_center,
+            })
+        };
+        let defender = json!({"product_key": "microsoft-defender", "name": "Defender",
+            "categories": ["antimalware"], "running": true, "enabled": false, "mode": "Passive Mode"});
+        let other = |state: &str, current: bool| {
+            json!({"product_key": "norton", "name": "Norton", "categories": ["antimalware"],
+                "enabled": state == "on", "protection": state, "signatures": {"up_to_date": current}})
+        };
+
+        let r = run(
+            any.clone(),
+            info(json!([defender, other("on", true)]), true),
+        );
+        assert_eq!(r.outcome, RuleOutcome::Pass);
+        assert_eq!(r.actual.as_deref(), Some("Norton: on, definitions current"));
+        for (state, word) in [
+            ("off", "off"),
+            ("snoozed", "paused"),
+            ("expired", "expired"),
+        ] {
+            let r = run(
+                any.clone(),
+                info(json!([defender, other(state, true)]), true),
+            );
+            assert_eq!(r.outcome, RuleOutcome::Fail);
+            assert_eq!(r.detail, Some(format!("Defender: off; Norton: {word}")));
+        }
+        let r = run(any.clone(), info(json!([other("on", false)]), true));
+        assert_eq!(r.outcome, RuleOutcome::Fail);
+        assert_eq!(r.detail.as_deref(), Some("Norton: definitions out of date"));
+        let only = json!({"type": "antimalware", "expect": {"products": ["microsoft-defender"]}});
+        let r = run(only, info(json!([other("on", true)]), true));
+        assert_eq!(r.detail.as_deref(), Some("Norton: not an accepted product"));
+        assert_eq!(
+            run(any.clone(), info(json!([]), true)).outcome,
+            RuleOutcome::Fail
+        );
+
+        // Only its service is known: enough where nothing else can tell, not where Security
+        // Center answers and doesn't name it.
+        let service = json!([{"product_key": "clamav", "name": "ClamAV",
+            "categories": ["antimalware"], "running": true}]);
+        let r = run(any.clone(), info(service.clone(), false));
+        assert_eq!(r.outcome, RuleOutcome::Pass);
+        assert_eq!(
+            r.actual.as_deref(),
+            Some("ClamAV: on, definitions not reported")
+        );
+        assert_eq!(
+            run(any.clone(), info(service, true)).outcome,
+            RuleOutcome::Fail
+        );
+        // Nothing can tell: never a failure.
+        assert_eq!(run(any, None).outcome, RuleOutcome::Unsupported);
     }
 
     #[test]

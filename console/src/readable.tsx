@@ -46,6 +46,8 @@ function labels(): Record<string, string> {
     brand: t("Brand"),
     device: t("Device code name"),
     serial: t("Serial number"),
+    serial_source: t("Serial number taken from"),
+    product_name: t("Hardware name"),
     asset_tag: t("Asset tag"),
     cpu: t("Processor"),
     cpu_count: t("Logical processors"),
@@ -126,6 +128,44 @@ const ENUM_KEYS = new Set(["management_mode", "encryption", "selinux", "source",
 const MONO_KEYS = /(^|_)(id|ids|key|kid|mac|serial|sha256|hash|fingerprint|build_id|app_key|product_code|package|path|addresses|imeis)$/;
 const DATE_KEYS = /(_at|_time|_date|^at|^date|^since|^until|^expires)$/;
 
+/** Where a serial number comes from when the firmware has no system serial number; "" otherwise. */
+export function serialSourceText(source: string | undefined): string {
+  if (!source) return "";
+  return { baseboard: t("Mainboard serial number"), system_uuid: t("System UUID") }[source] ?? nice(source);
+}
+
+/** Texts makers leave in firmware fields they never filled in (as `mdm_core::firmware`). */
+const PLACEHOLDERS =
+  /^(default( string)?|\$\(default_string\)|to be filled by o\.e\.m\.?|tbd by oem|o\.e\.m\.|oem|system (product name|manufacturer|version|serial number)|(base board |board |chassis )?serial number|serial|(no |chassis )?asset tag|no asset information|asset-1234567890|all series|not (applicable|available|specified)|n\/a|none|null|empty|invalid|undefined|unknown)$/i;
+
+/** Whether a firmware text says nothing: empty, a maker's placeholder or one character repeated. */
+export function isPlaceholder(v: unknown): boolean {
+  if (v === null || v === undefined) return true;
+  if (typeof v !== "string") return false;
+  const s = v.trim();
+  return PLACEHOLDERS.test(s) || /^(\S)?(\s|\1)*$/.test(s);
+}
+
+/** A `hardware` section without the fields that say nothing; older agents still send placeholders. */
+export function withoutPlaceholders(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(withoutPlaceholders);
+  if (!isObj(v)) return v;
+  return Object.fromEntries(
+    Object.entries(v)
+      .filter(([, x]) => !isPlaceholder(x))
+      .map(([k, x]) => [k, withoutPlaceholders(x)]),
+  );
+}
+
+/** Maker and hardware name from the `hardware` inventory section, the maker once. */
+export function hardwareName(hw: unknown): string {
+  if (!isObj(hw)) return "";
+  const s = (v: unknown) => (typeof v === "string" && !isPlaceholder(v) ? v.trim() : "");
+  const maker = s(hw.manufacturer);
+  const name = s(hw.product_name) || s(hw.model);
+  return name.toLowerCase().startsWith(maker.toLowerCase()) ? name : [maker, name].filter(Boolean).join(" ");
+}
+
 /** The text one scalar field shows: sizes, dates and yes/no formatted by the field's name. */
 export function scalarText(key: string, v: unknown): string {
   if (v === null || v === undefined || v === "") return "—";
@@ -141,6 +181,7 @@ export function scalarText(key: string, v: unknown): string {
   if (typeof v === "string") {
     if (DATE_KEYS.test(key) && /^\d{4}-\d{2}-\d{2}T/.test(v)) return fmtDateTime(v);
     if (key === "source" && v in sourceLabels()) return sourceLabels()[v];
+    if (key === "serial_source") return serialSourceText(v);
     if (ENUM_KEYS.has(key) && /^[a-z0-9_]+$/.test(v)) return nice(v);
     return v;
   }
@@ -392,6 +433,7 @@ function sectionTitle(name: string): string {
     containers: t("Containers"),
     image: t("Device image"),
     services: t("Windows services"),
+    systemd_units: t("Linux services"),
     agent_protection: t("MyDM agent protection"),
   };
   return titles[name] ?? nice(name);
@@ -848,7 +890,7 @@ export function Inventory({ sections, json, skip = [] }: { sections: Record<stri
               <h3>{sectionTitle(name)}</h3>
               {row?.observed_at && <span className="muted small-text">{t("Reported {when}", { when: fmtDateTime(row.observed_at) })}</span>}
             </header>
-            <InventorySection name={name} data={row?.data} />
+            <InventorySection name={name} data={name === "hardware" ? withoutPlaceholders(row?.data) : row?.data} />
           </div>
         );
       })}

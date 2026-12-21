@@ -200,6 +200,14 @@ public final class HttpClient implements SyncEngine.Http {
      * check it), then the server; the hash decides, wherever the bytes came from.
      */
     public void download(String sha256, java.io.File dest, long maxBytes, Progress progress) throws IOException {
+        download(sha256, dest, maxBytes, progress, false);
+    }
+
+    /**
+     * As above. {@code mayWait}: the server may answer that too many devices download at once
+     * (contract §37.1), which is thrown as {@link SyncEngine.Busy}; nothing is wrong then.
+     */
+    public void download(String sha256, java.io.File dest, long maxBytes, Progress progress, boolean mayWait) throws IOException {
         for (String edge : edges) {
             synchronized (EDGE_REPORTS) {
                 if (BAD_EDGES.contains(edge)) continue;
@@ -229,6 +237,7 @@ public final class HttpClient implements SyncEngine.Http {
         }
         HttpURLConnection c = open("/device/v1/content/" + sha256);
         c.setRequestMethod("GET");
+        if (mayWait) c.setRequestProperty("Mdm-Download", "scheduled");
         downloadFrom(c, sha256, dest, maxBytes, progress);
     }
 
@@ -236,7 +245,10 @@ public final class HttpClient implements SyncEngine.Http {
             throws IOException {
         int status = c.getResponseCode();
         if (status != 200) {
+            long retryAfter = net.yplo.mydm.core.Backoff.parseRetryAfter(c.getHeaderField("Retry-After"));
             c.disconnect();
+            SyncEngine.Busy busy = SyncEngine.Busy.of(new SyncEngine.Response(status, "", null, retryAfter));
+            if (busy != null) throw busy;
             throw new IOException("download " + sha256 + ": HTTP " + status);
         }
         java.security.MessageDigest md;

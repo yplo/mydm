@@ -8,8 +8,8 @@ use chrono::{DateTime, Utc};
 use mdm_core::{
     api::{InventoryReport, InventoryReportResponse},
     inventory::{
-        diff_apps, diff_containers, diff_object, diff_tools, hash_value, is_known_section,
-        normalize_section, parse_apps, AppEntry, APPS_SECTION,
+        diff_apps, diff_containers, diff_section, diff_tools, hash_value, is_known_section,
+        normalize_section, parse_apps, same_disks, AppEntry, APPS_SECTION,
     },
     security_tools::{self, SecurityTool},
 };
@@ -193,6 +193,15 @@ pub async fn apply_report(
                 None => None,
             };
             mdm_core::inventory::diff_services(old_s.as_ref(), &new_s)
+        } else if name == mdm_core::systemd_units::SECTION {
+            let new_s = mdm_core::systemd_units::parse(&value).map_err(anyhow::Error::msg)?;
+            let old_s = match prev {
+                Some(p) => {
+                    Some(mdm_core::systemd_units::parse(&p.data).map_err(anyhow::Error::msg)?)
+                }
+                None => None,
+            };
+            mdm_core::inventory::diff_units(old_s.as_ref(), &new_s)
         } else if name == mdm_core::containers::SECTION {
             let new_c = mdm_core::containers::parse(&value).map_err(anyhow::Error::msg)?;
             let old_c = match prev {
@@ -205,13 +214,17 @@ pub async fn apply_report(
             // don't belong in a history without their retention.
             Vec::new()
         } else {
-            diff_object(prev.map(|p| &p.data), &value)
+            diff_section(name, prev.map(|p| &p.data), &value)
         };
         let mut changes = changes;
         if name == HARDWARE_SECTION {
-            changes.extend(
-                sync_hardware(&mut *conn, tenant_id, device_id, &value, observed_at).await?,
-            );
+            let mut parts =
+                sync_hardware(&mut *conn, tenant_id, device_id, &value, observed_at).await?;
+            // The total of the same disks only moves where a file system counts what is in use.
+            if same_disks(name, prev.map(|p| &p.data), &value) {
+                parts.retain(|c| c.kind.as_str() != "changed" || c.item != "disk:total:");
+            }
+            changes.extend(parts);
         }
         // The section's full value, for the as-of view (§44.3).
         sqlx::query(
@@ -545,6 +558,23 @@ const CHANGE_KIND: &str = "CASE WHEN section = 'apps' THEN 'apps'
                                                  'disk_encryption') THEN 'security'
                                 ELSE 'inventory' END";
 
+/// Report events the timeline shows: download pauses (contract §45.4) and install prompts (§56.4).
+const TIMELINE_EVENTS: [&str; 5] = [
+    mdm_core::downloads::EVENT_PAUSE_STARTED,
+    mdm_core::downloads::EVENT_PAUSE_ENDED,
+    mdm_core::install_prompts::EVENT_SHOWN,
+    mdm_core::install_prompts::EVENT_ANSWERED,
+    mdm_core::install_prompts::EVENT_DEADLINE,
+];
+
+/// Finds the reports with such an event through the index on `device_reports.events`.
+fn timeline_event_filters() -> Vec<Value> {
+    TIMELINE_EVENTS
+        .iter()
+        .map(|t| serde_json::json!([{"type": t}]))
+        .collect()
+}
+
 /// How many rows [`timeline_rows`] finds without a limit.
 async fn timeline_count(
     pool: &PgPool,
@@ -577,16 +607,14 @@ async fn timeline_count(
         total += sqlx::query_scalar::<_, i64>(
             "SELECT count(*) FROM device_reports r, jsonb_array_elements(r.events) e
               WHERE r.tenant_id = $1 AND r.device_id = $2
-                AND (r.events @> $3::jsonb OR r.events @> $4::jsonb)
-                AND e->>'type' IN ($5, $6)
-                AND ($7::timestamptz IS NULL OR (e->>'at')::timestamptz < $7)",
+                AND r.events @> ANY($3)
+                AND e->>'type' = ANY($4)
+                AND ($5::timestamptz IS NULL OR (e->>'at')::timestamptz < $5)",
         )
         .bind(tenant_id)
         .bind(device_id)
-        .bind(serde_json::json!([{"type": mdm_core::downloads::EVENT_PAUSE_STARTED}]))
-        .bind(serde_json::json!([{"type": mdm_core::downloads::EVENT_PAUSE_ENDED}]))
-        .bind(mdm_core::downloads::EVENT_PAUSE_STARTED)
-        .bind(mdm_core::downloads::EVENT_PAUSE_ENDED)
+        .bind(timeline_event_filters())
+        .bind(TIMELINE_EVENTS)
         .bind(before)
         .fetch_one(pool)
         .await?;
@@ -658,23 +686,21 @@ async fn timeline_rows(
         );
     }
     if kinds.iter().any(|k| k == "management") {
-        // Download pauses the person started and ended on the device (contract §45.4), from
-        // the report events; no other report event is shown here.
+        // What the person did on the device ([`TIMELINE_EVENTS`]), from the report events; no
+        // other report event is shown here.
         let events: Vec<(DateTime<Utc>, String, Value)> = sqlx::query_as(
             "SELECT (e->>'at')::timestamptz AS at, e->>'type', coalesce(e->'data', 'null'::jsonb)
                FROM device_reports r, jsonb_array_elements(r.events) e
               WHERE r.tenant_id = $1 AND r.device_id = $2
-                AND (r.events @> $3::jsonb OR r.events @> $4::jsonb)
-                AND e->>'type' IN ($5, $6)
-                AND ($7::timestamptz IS NULL OR (e->>'at')::timestamptz < $7)
-              ORDER BY 1 DESC, r.id DESC, 2 LIMIT $8",
+                AND r.events @> ANY($3)
+                AND e->>'type' = ANY($4)
+                AND ($5::timestamptz IS NULL OR (e->>'at')::timestamptz < $5)
+              ORDER BY 1 DESC, r.id DESC, 2 LIMIT $6",
         )
         .bind(tenant_id)
         .bind(device_id)
-        .bind(serde_json::json!([{"type": mdm_core::downloads::EVENT_PAUSE_STARTED}]))
-        .bind(serde_json::json!([{"type": mdm_core::downloads::EVENT_PAUSE_ENDED}]))
-        .bind(mdm_core::downloads::EVENT_PAUSE_STARTED)
-        .bind(mdm_core::downloads::EVENT_PAUSE_ENDED)
+        .bind(timeline_event_filters())
+        .bind(TIMELINE_EVENTS)
         .bind(before)
         .bind(fetch)
         .fetch_all(pool)
@@ -941,6 +967,9 @@ pub struct InstalledApp {
 
 /// Installed apps collated across the tenant's live devices (retired ones left out), optionally
 /// limited to some device groups, a platform, a name search, or without OS packages.
+/// Desktop agents report every app as `os`, so that word alone only counts on Android: a Windows
+/// entry is always an app (agents leave system components out), and a Linux or FreeBSD package is
+/// one when it is in `known_packages`, or a catalog app or a link names it.
 /// `not_in_catalog` keeps only apps no catalog app stands for (none with that identifier or
 /// name on the platform) and that aren't linked to a feed package.
 #[allow(clippy::too_many_arguments)]
@@ -952,6 +981,7 @@ pub async fn installed_apps(
     q: Option<&str>,
     include_os: bool,
     not_in_catalog: bool,
+    known_packages: &[String],
     limit: i64,
 ) -> sqlx::Result<Vec<InstalledApp>> {
     sqlx::query_as(
@@ -962,7 +992,14 @@ pub async fn installed_apps(
                AND ($2::uuid[] IS NULL OR d.device_group_id = ANY($2))
                AND ($3::text IS NULL OR d.platform = $3)
                AND ($4::text IS NULL OR a.name ILIKE '%' || $4 || '%' OR a.app_key ILIKE '%' || $4 || '%' OR a.publisher ILIKE '%' || $4 || '%')
-               AND ($5 OR a.source IS DISTINCT FROM 'os')
+               AND ($5 OR a.source IS DISTINCT FROM 'os' OR d.platform = 'windows'
+                    OR (d.platform IN ('linux', 'freebsd')
+                        AND (lower(a.name) = ANY($8)
+                             OR EXISTS (SELECT 1 FROM app_inventory_links l
+                                         WHERE l.tenant_id = $1 AND l.platform = d.platform AND l.app_key = a.app_key)
+                             OR EXISTS (SELECT 1 FROM apps c
+                                         WHERE c.tenant_id = $1 AND c.platform = d.platform
+                                           AND c.identifier IN (a.app_key, a.name)))))
                AND (NOT $7 OR (
                     NOT EXISTS (SELECT 1 FROM app_inventory_links l
                                  WHERE l.tenant_id = $1 AND l.platform = d.platform AND l.app_key = a.app_key)
@@ -990,6 +1027,44 @@ pub async fn installed_apps(
     .bind(include_os)
     .bind(limit)
     .bind(not_in_catalog)
+    .bind(known_packages)
+    .fetch_all(pool)
+    .await
+}
+
+/// What devices report about one app: its name and publisher, and the version most of them have.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct InstalledIdentity {
+    pub platform: String,
+    pub app_key: String,
+    pub name: String,
+    pub publisher: Option<String>,
+    pub version: Option<String>,
+}
+
+/// The identities of these (platform, app key) pairs on live devices; unknown ones are left out.
+pub async fn installed_identities(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    groups: Option<&[Uuid]>,
+    apps: &[(String, String)],
+) -> sqlx::Result<Vec<InstalledIdentity>> {
+    let (platforms, keys): (Vec<&str>, Vec<&str>) =
+        apps.iter().map(|(p, k)| (p.as_str(), k.as_str())).unzip();
+    sqlx::query_as(
+        "SELECT d.platform, a.app_key, max(a.name) AS name, max(a.publisher) AS publisher,
+                mode() WITHIN GROUP (ORDER BY a.version) AS version
+           FROM device_apps a JOIN devices d ON d.id = a.device_id
+          WHERE d.tenant_id = $1 AND d.status <> 'retired'
+            AND ($2::uuid[] IS NULL OR d.device_group_id = ANY($2))
+            AND (d.platform, a.app_key) IN (SELECT * FROM UNNEST($3::text[], $4::text[]))
+          GROUP BY d.platform, a.app_key
+          ORDER BY d.platform, a.app_key",
+    )
+    .bind(tenant_id)
+    .bind(groups)
+    .bind(platforms)
+    .bind(keys)
     .fetch_all(pool)
     .await
 }

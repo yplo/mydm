@@ -2,7 +2,7 @@
   "template_format": 1,
   "id": "cis-rhel9-workstation-l1",
   "name": "RHEL 9 family workstation hardening (CIS Level 1 aligned)",
-  "description": "Hardening for Red Hat Enterprise Linux 9 and AlmaLinux 9 desktops following CIS Level 1 Workstation: kernel network parameters and password, history and lockout rules are enforced; kernel modules, partitions, services, SSH, sudo, file permissions and logging are tested. IPv4 forwarding is turned off, which breaks container hosts and routers: there, remove net.ipv4.ip_forward and the net.ipv4.conf forwarding values from the kernel parameters setting and turn their rules off by tailoring. 144 recommendations are tested and reported on the Compliance page: 40 enforced by the settings of this policy, 104 report-only (no MyDM setting changes them; fix them by hand or with your own tools). 1 more are enforced without a test (per-user policies). Based on the CIS Red Hat Enterprise Linux 9 Benchmark v3.0.0, Level 1 - Workstation; rule titles and checks are MyDM's own, each names its CIS recommendation number so you can look it up in your copy of the benchmark. Not produced, certified or endorsed by CIS. Hardening can lock people or services out: assign it to a test group first, and turn rules off with tailoring where your site needs them.",
+  "description": "Hardening for Red Hat Enterprise Linux 9 and AlmaLinux 9 desktops following CIS Level 1 Workstation: kernel network parameters and password, history and lockout rules are enforced; the cron daemon is kept on, and services the benchmark doesn't want are turned off where they are installed; kernel modules, partitions, SSH, sudo, the firewall, file permissions and logging are tested. A desktop that needs one of these services loses it as soon as the policy arrives: first remove that service's setting from the policy and turn its rule off by tailoring. IPv4 forwarding is turned off, which breaks container hosts and routers: there, remove net.ipv4.ip_forward and the net.ipv4.conf forwarding values from the kernel parameters setting and turn their rules off by tailoring. 144 recommendations are tested and reported on the Compliance page: 56 enforced by the settings of this policy, 88 report-only (no MyDM setting changes them; fix them by hand or with your own tools). 1 more are enforced without a test (per-user policies). Based on the CIS Red Hat Enterprise Linux 9 Benchmark v3.0.0, Level 1 - Workstation; rule titles and checks are MyDM's own, each names its CIS recommendation number so you can look it up in your copy of the benchmark. Not produced, certified or endorsed by CIS. Hardening can lock people or services out: assign it to a test group first, and turn rules off with tailoring where your site needs them.",
   "category": "Security",
   "platforms": [
     "linux"
@@ -58,6 +58,166 @@
       ],
       "value": {
         "idle_lock_secs": 900
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "dhcpd.service",
+      "value": {
+        "name": "dhcpd.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "named.service",
+      "value": {
+        "name": "named.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "dnsmasq.service",
+      "value": {
+        "name": "dnsmasq.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "vsftpd.service",
+      "value": {
+        "name": "vsftpd.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "dovecot.service",
+      "value": {
+        "name": "dovecot.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "nfs-server.service",
+      "value": {
+        "name": "nfs-server.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "rpcbind.service",
+      "value": {
+        "name": "rpcbind.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "rsyncd.service",
+      "value": {
+        "name": "rsyncd.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "smb.service",
+      "value": {
+        "name": "smb.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "snmpd.service",
+      "value": {
+        "name": "snmpd.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "telnet.socket",
+      "value": {
+        "name": "telnet.socket",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "tftp.socket",
+      "value": {
+        "name": "tftp.socket",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "squid.service",
+      "value": {
+        "name": "squid.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "httpd.service",
+      "value": {
+        "name": "httpd.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "nginx.service",
+      "value": {
+        "name": "nginx.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "crond.service",
+      "value": {
+        "name": "crond.service",
+        "startup": "enabled",
+        "state": "running",
+        "absent": "ok"
       }
     },
     {

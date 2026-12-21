@@ -4,7 +4,7 @@
 import { oneLinerRows, unsignedState, type OneLinerCommands, type WindowsAgent } from "./oneLiners";
 import { UnsignedAgentNote } from "./unsignedAgent";
 import { deviceFilterQuery, devicesHref, filterChips, filtered, parseDeviceFilter, PLATFORMS, SEEN, seenLabel, stateLabel, STATES, type DeviceFilter } from "./deviceFilters";
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   ArrowLeftRight,
   CloudCog,
@@ -75,7 +75,7 @@ import { InnerLink, PlatformIcon, platformLabel, Platforms, LinkStat, Empty, nic
 import { DeviceReinstall } from "./netboot";
 import { CredentialVault, RecoveryKeySearch } from "./vault";
 import { DeviceSecurityTools } from "./security";
-import { DeviceServices, isServiceSetting, ServicePicker, ServiceSettingInfo, serviceSettingId } from "./services";
+import { DeviceServices, isServiceSetting, serviceOs, type ServiceOs, ServicePicker, ServiceSettingInfo, serviceSettingId } from "./services";
 import { DeviceCompliance } from "./compliance";
 import { DeviceAdminRights } from "./adminAccess";
 import { DeviceScripts, type ScriptPerms } from "./scripts";
@@ -88,20 +88,25 @@ import { keptFromDetail, UnenrollPanel } from "./unenroll";
 import { NarrowFold } from "./narrow";
 import { ReplacePanel } from "./replace";
 import { DeviceLocation } from "./location";
+import { ReconnectNotice } from "./reconnect";
 import { RansomwareIncidents } from "./ransomware";
 import { downloadsLine, heldText, type DownloadsSection } from "./downloads";
 import { Pager } from "./pager";
-import { Inventory, JsonSwitch, JsonToggle, usePageSize, usePaged } from "./readable";
+import { Inventory, JsonSwitch, JsonToggle, hardwareName, serialSourceText, usePageSize, usePaged } from "./readable";
 import { asOfParam, DeviceTimeline } from "./timeline";
 
 import { fmtDateTime, t, tn, tj } from "./i18n";
+import { formChanges, policyChanges } from "./changes";
+import { SaveBar } from "./saveBar";
 import { ExportButtons } from "./exportButtons";
 import { settingsSheet } from "./settingsExport";
 import { ALL_PLATFORMS, defaultPlatforms, narrowerPlatforms, platformsOf, settingPlatforms } from "./settingPlatforms";
 import { saveSheets } from "./sheet";
 import { filterGroups, TreeLayout, type SideGroup, type SideNode } from "./sideTree";
+import { PackageIcon } from "./appIcon";
 import { EffectivePolicyView } from "./effectivePolicyView";
 import { PolicyApps, PolicyGroups } from "./policyApps";
+import { GroupPacing } from "./groupPacing";
 import { OTHER, SettingPicker } from "./settingPicker";
 import { PolicyReadiness } from "./readinessView";
 import { appCategoryKey, appCategoryLabel, categoryCounts, ofCategory } from "./packageCategories";
@@ -512,9 +517,9 @@ export function sectionData(inv: { sections?: Record<string, unknown> } | null, 
 }
 
 /** Inventory sections the device page shows as sections of their own. */
-const INVENTORY_ELSEWHERE = ["security_tools", "services"]; // i18n-ignore
+const INVENTORY_ELSEWHERE = ["security_tools", "services", "systemd_units"]; // i18n-ignore
 
-export function DeviceDetail({ id, canAssign = false, canSeeUsers = false, canResetFactors = false, canResetPasswords = false, canSeeSync = false, canManageSync = false, canManageBoot = false, canLocate = false, canLostMode = false, canSetup = false, canSeeRansomware = false, canManageRansomware = false, tab = "overview", scriptPerms, go }: { id: string; canAssign?: boolean; canSeeUsers?: boolean; canResetFactors?: boolean; canResetPasswords?: boolean; canSeeSync?: boolean; canManageSync?: boolean; canManageBoot?: boolean; canLocate?: boolean; canLostMode?: boolean; canSetup?: boolean; canSeeRansomware?: boolean; canManageRansomware?: boolean; tab?: string; scriptPerms?: ScriptPerms; go?: Go }) {
+export function DeviceDetail({ id, canAssign = false, canSeeUsers = false, canResetFactors = false, canResetPasswords = false, canSeeSync = false, canManageSync = false, canManageBoot = false, canLocate = false, canLostMode = false, canSetup = false, canReconnect = false, canSeeRansomware = false, canManageRansomware = false, tab = "overview", scriptPerms, go }: { id: string; canAssign?: boolean; canSeeUsers?: boolean; canResetFactors?: boolean; canResetPasswords?: boolean; canSeeSync?: boolean; canManageSync?: boolean; canManageBoot?: boolean; canLocate?: boolean; canLostMode?: boolean; canSetup?: boolean; canReconnect?: boolean; canSeeRansomware?: boolean; canManageRansomware?: boolean; tab?: string; scriptPerms?: ScriptPerms; go?: Go }) {
   const [d, err, reload] = useLoad<Device>(`/devices/${id}`);
   const [q, setQ] = useState("");
   const [cmds, , reloadCmds] = useLoad<Command[]>(`/devices/${id}/commands?limit=20`);
@@ -620,8 +625,17 @@ export function DeviceDetail({ id, canAssign = false, canSeeUsers = false, canRe
             <dd>
               {canSeeUsers ? <DeviceOwner device={d} canManage={canAssign} onSaved={reload} /> : (d.primary_user_name ?? "—")}
             </dd>
+            <dt>{t("Hardware")}</dt>
+            <dd>{hardwareName(sectionData(inv, "hardware")) || "—"}</dd>
             <dt>{t("Serial number")}</dt>
-            <dd className="mono">{d.serial ?? "—"}</dd>
+            <dd>
+              <span className="mono">{d.serial ?? "—"}</span>
+              {d.serial && d.serial_source && (
+                <div className="muted small-text">
+                  {t("{source}: the firmware has no system serial number", { source: serialSourceText(d.serial_source) })}
+                </div>
+              )}
+            </dd>
             <dt>{t("Asset tag")}</dt>
             <dd>
               <AssetTag device={d} onSaved={reload} />
@@ -755,8 +769,8 @@ export function DeviceDetail({ id, canAssign = false, canSeeUsers = false, canRe
       </Section>
     ),
     services: () => (
-      <Section title={t("Windows services")} icon={Cog}>
-        <DeviceServices section={sectionData(inv, "services")} report={report} />
+      <Section title={d?.platform === "linux" ? t("Linux services") : t("Windows services")} icon={Cog}>
+        <DeviceServices os={d?.platform === "linux" ? "linux" : "windows"} section={sectionData(inv, d?.platform === "linux" ? "systemd_units" : "services")} report={report} />
       </Section>
     ),
     "app-origins": () => (
@@ -887,6 +901,7 @@ export function DeviceDetail({ id, canAssign = false, canSeeUsers = false, canRe
         ...node("security-tools", t("Security tools"), ShieldCheck),
         ...node("ransomware", t("Ransomware"), FileWarning, canSeeRansomware && (d.platform === "windows" || d.platform === "linux")),
         ...node("services", t("Windows services"), Cog, d.platform === "windows" && sectionData(inv, "services") !== undefined),
+        ...node("services", t("Linux services"), Cog, d.platform === "linux" && sectionData(inv, "systemd_units") !== undefined),
         ...node("app-control", t("App control"), ShieldBan, live),
         ...node("app-origins", t("Where apps came from"), Route),
       ],
@@ -953,6 +968,7 @@ export function DeviceDetail({ id, canAssign = false, canSeeUsers = false, canRe
         </div>
         <Msg msg={msg} />
       </section>
+      {d.status !== "retired" && <ReconnectNotice deviceId={id} canReconnect={canReconnect} />}
       {replacing && (
         <ReplacePanel
           deviceId={d.id}
@@ -1176,6 +1192,7 @@ export function Groups({ id: sel, go }: { id?: string; go: Go }) {
           )}
         </Section>
       )}
+      {sel && groupView === "assign" && <GroupPacing key={sel} groupId={sel} />}
     </TreeLayout>
   );
 }
@@ -1441,8 +1458,10 @@ function PolicyPlatforms({ id, version }: { id: string; version?: number }) {
 }
 
 function PolicyInfo({ id, name, description, platforms, onSaved }: { id: string; name: string; description?: string; platforms: string[]; onSaved: () => void }) {
-  const [f, setF] = useState({ name, description: description ?? "" });
+  const saved = { name, description: description ?? "" };
+  const [f, setF] = useState(saved);
   const [msg, setMsg] = useState<Flash>(null);
+  const changes = formChanges(saved, f, { name: t("Name"), description: t("Description") });
   return (
     <>
       <p className="applies">
@@ -1458,22 +1477,23 @@ function PolicyInfo({ id, name, description, platforms, onSaved }: { id: string;
         </span>
         <textarea rows={2} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
       </label>
-      <button
-        disabled={f.name === name && f.description === (description ?? "")}
-        onClick={async () => {
-          try {
-            await api.patch(`/policies/${id}`, { name: f.name, description: f.description });
-            setMsg(t("Saved."));
-            onSaved();
-          } catch (e) {
-            setMsg(fail(e));
-          }
-        }}
-      >
-        <Save aria-hidden="true" />
-        {t("Save name and description")}
-      </button>
-      <Msg msg={msg} />
+      <SaveBar title={t("Name and description")} open={changes.length > 0} changes={changes} onDiscard={() => setF(saved)} msg={msg} onCloseMsg={() => setMsg(null)}>
+        <button
+          className="primary"
+          onClick={async () => {
+            try {
+              await api.patch(`/policies/${id}`, { name: f.name, description: f.description });
+              setMsg(t("Saved."));
+              onSaved();
+            } catch (e) {
+              setMsg(fail(e));
+            }
+          }}
+        >
+          <Save aria-hidden="true" />
+          {t("Save name and description")}
+        </button>
+      </SaveBar>
     </>
   );
 }
@@ -1570,9 +1590,15 @@ export function PolicyEditor({ id, canPublish = true }: { id: string; canPublish
   // editor holds changes not saved in it yet.
   const [draft, setDraft] = useState<PolicyDraft | null>(null);
   const [dirty, setDirty] = useState(false);
+  // The settings as last saved (the draft, else the latest version) and as published: what
+  // Discard goes back to, and what the list of changes compares with.
+  const [saved, setSaved] = useState<Setting[]>([]);
+  const [published, setPublished] = useState<Setting[] | null>(null);
   const edit = (next: Setting[]) => {
     setSettings(next);
     setDirty(true);
+    // "Saved" no longer holds; an error stays until it is closed or the next try.
+    setMsg((m) => (typeof m === "string" ? null : m));
   };
   const [loadedFrom, setLoadedFrom] = useState<number | null>(null);
   const [msg, setMsg] = useState<Flash>(null);
@@ -1583,14 +1609,14 @@ export function PolicyEditor({ id, canPublish = true }: { id: string; canPublish
     const x = supportFor(type);
     return !!x && x.reporting > 0 && x.unsupported === x.reporting;
   };
-  const [servicePicker, setServicePicker] = useState(false);
+  const [servicePicker, setServicePicker] = useState<ServiceOs | null>(null);
   const [picking, setPicking] = useState(false);
   const [navQ, setNavQ] = useState("");
   const [closed, setClosed] = useState<string[]>([]);
   const addType = (x: SettingType) => {
     setPicking(false);
     if (x.schema["x-editor"] === "services") {
-      setServicePicker(true);
+      setServicePicker(serviceOs(x.type));
       return;
     }
     const next = [...settings, { type: x.type, id: "default", platforms: defaultPlatforms(x.schema), value: initialValue(x.schema) }];
@@ -1613,22 +1639,30 @@ export function PolicyEditor({ id, canPublish = true }: { id: string; canPublish
   useEffect(() => {
     if (!detail || loadedFrom === (detail.latest_version ?? 0)) return;
     const latest = detail.latest_version ?? 0;
+    const version = () => api.get<{ policy: { settings: Setting[] } }>(`/policies/${id}/versions/${latest}`).then((v) => v.policy.settings);
     api
       .get<PolicyDraft>(`/policies/${id}/draft`)
       .then((d) => {
         setDraft(d);
         setSettings(d.settings);
+        setSaved(d.settings);
         setDirty(false);
         setLoadedFrom(latest);
+        if (latest) version().then(setPublished, () => setPublished(null));
+        else setPublished([]);
       })
       .catch(() => {
         setDraft(null);
         if (!latest) {
+          setSaved([]);
+          setPublished([]);
           setLoadedFrom(0);
           return;
         }
-        api.get<{ policy: { settings: Setting[] } }>(`/policies/${id}/versions/${latest}`).then((v) => {
-          setSettings(v.policy.settings);
+        version().then((v) => {
+          setSettings(v);
+          setSaved(v);
+          setPublished(v);
           setDirty(false);
           setLoadedFrom(latest);
         });
@@ -1636,11 +1670,19 @@ export function PolicyEditor({ id, canPublish = true }: { id: string; canPublish
   }, [detail, id, loadedFrom]);
 
   const schemaFor = (t: string) => types?.items.find((x) => x.type === t)?.schema;
-  const cleaned = () =>
-    settings.map((s) => {
+  const clean = (list: Setting[]) =>
+    list.map((s) => {
       const sch = schemaFor(s.type);
       return { ...s, value: sch ? (prune(s.value as Json, sch) ?? {}) : s.value };
     });
+  const cleaned = () => clean(settings);
+  const changes = useMemo(
+    () => ((dirty || draft) && published && types ? policyChanges(clean(published), clean(settings), schemaFor) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [dirty, !!draft, published, settings, types],
+  );
+  // Edits put back by hand leave nothing to save.
+  const pending = !!detail && !detail.deleted_at && !detail.managed_group_id && !detail.root_policy && (!!draft || (dirty && changes?.length !== 0));
   /** Save the editor's settings as the draft. `quiet`: an autosave, no message on success. */
   const saveDraft = async (quiet = false, rebase = false): Promise<PolicyDraft | null> => {
     try {
@@ -1651,6 +1693,7 @@ export function PolicyEditor({ id, canPublish = true }: { id: string; canPublish
         draft ? { "If-Match": `"${draft.etag}"` } : {},
       );
       setDraft(d);
+      setSaved(d.settings);
       setDirty(false);
       if (!quiet) setMsg(d.problems.length ? t("Draft saved. Fix the problems listed above before it can be published.") : t("Draft saved. Devices get nothing until it is published."));
       return d;
@@ -1662,11 +1705,17 @@ export function PolicyEditor({ id, canPublish = true }: { id: string; canPublish
   };
   // Autosave the draft every 30 seconds while there are unsaved changes.
   useEffect(() => {
-    if (!dirty || detail?.managed_group_id || detail?.deleted_at) return;
+    if (!dirty || !pending) return;
     const timer = setTimeout(() => void saveDraft(true), 30_000);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dirty, settings]);
+  }, [dirty, pending, settings]);
+  const discardEdits = () => {
+    if (!confirm(draft ? t("Discard the changes that are not saved yet? The editor goes back to the saved draft.") : t("Discard the changes that are not saved yet? The editor goes back to the latest published version."))) return;
+    setSettings(saved);
+    setDirty(false);
+    setMsg(null);
+  };
   const discardDraft = async () => {
     if (!confirm(t("Discard the draft? The editor goes back to the latest published version."))) return;
     try {
@@ -1711,6 +1760,21 @@ export function PolicyEditor({ id, canPublish = true }: { id: string; canPublish
     .map((c) => [c, listed.filter((x) => (x.sch?.["x-category"] ?? OTHER) === c)] as const);
 
   if (!detail) return <Err msg={err} />;
+  // In the save bar while there are changes, else under the settings.
+  const saveButtons = (
+    <>
+      <button onClick={() => void saveDraft()} disabled={!!draft && !dirty} title={t("Keep these changes without sending them to devices")}>
+        <Save aria-hidden="true" />
+        {dirty || !draft ? t("Save draft") : t("Draft saved")}
+      </button>
+      {canPublish && (
+        <button className="primary" onClick={publish} disabled={!!draft && (draft.outdated || (!dirty && draft.problems.length > 0))}>
+          <ShieldCheck aria-hidden="true" />
+          {t("Publish and sign v{version}", { version: String((detail.latest_version ?? 0) + 1) })}
+        </button>
+      )}
+    </>
+  );
   return (
     <>
       <div className="crumbs">
@@ -1884,7 +1948,7 @@ export function PolicyEditor({ id, canPublish = true }: { id: string; canPublish
                 )}
                 {sch?.description && <p className="hint">{sch.description}</p>}
                 <UnsupportedNote item={supportFor(s.type)} />
-                {isServiceSetting(s.type) && <ServiceSettingInfo value={s.value} />}
+                {isServiceSetting(s.type) && <ServiceSettingInfo type={s.type} value={s.value} />}
                 {sch ? (
                   <FromApp.Provider value={appIdOf(s.value)}>
                     <SchemaField
@@ -1892,8 +1956,8 @@ export function PolicyEditor({ id, canPublish = true }: { id: string; canPublish
                       schema={sch}
                       value={s.value as Json}
                       onChange={(v) => {
-                        // A Windows service setting's id is its service name (contract §26.1).
-                        const sid = isServiceSetting(s.type) ? serviceSettingId(v) : null;
+                        // A service setting's id is its service name (contract §26.1, §52.1).
+                        const sid = isServiceSetting(s.type) ? serviceSettingId(s.type, v) : null;
                         update(i, sid ? { value: v ?? {}, id: sid } : { value: v ?? {} });
                       }}
                     />
@@ -1923,38 +1987,43 @@ export function PolicyEditor({ id, canPublish = true }: { id: string; canPublish
                   })}
                 </Note>
               ) : (
-                !detail.deleted_at && (
-                  <>
-                    <button onClick={() => void saveDraft()} title={t("Keep these changes without sending them to devices")}>
-                      <Save aria-hidden="true" />
-                      {dirty || !draft ? t("Save draft") : t("Draft saved")}
-                    </button>
-                    {canPublish && (
-                      <button className="primary" onClick={publish} disabled={!!draft && (draft.outdated || (!dirty && draft.problems.length > 0))}>
-                        <ShieldCheck aria-hidden="true" />
-                        {t("Publish and sign v{version}", { version: String((detail.latest_version ?? 0) + 1) })}
-                      </button>
-                    )}
-                  </>
-                )
+                !detail.deleted_at && !pending && saveButtons
               )}
             </div>
             {picking && types && <SettingPicker items={types.items.filter((x) => showAllTypes || !noneCanRun(x.type))} unsupported={(x) => supportFor(x)?.unsupported ?? 0} onPick={addType} onClose={() => setPicking(false)} />}
             {servicePicker && (
               <ServicePicker
+                os={servicePicker}
                 existing={settings}
-                onClose={() => setServicePicker(false)}
+                onClose={() => setServicePicker(null)}
                 onAdd={(added) => {
                   const next = [...settings, ...added];
                   edit(next);
-                  setServicePicker(false);
+                  setServicePicker(null);
                   setOnly("");
                   if (added.length) setTimeout(() => scrollToId(settingAnchor(settings.length)), 50);
                 }}
               />
             )}
-            <Msg msg={msg} />
           </Section>
+          <SaveBar
+            title={detail.name}
+            open={pending}
+            changes={changes}
+            status={
+              !changes
+                ? undefined
+                : dirty
+                  ? tn(changes.length, "{n} unpublished change, not saved yet", "{n} unpublished changes, not saved yet")
+                  : tn(changes.length, "{n} unpublished change, saved as a draft", "{n} unpublished changes, saved as a draft")
+            }
+            onDiscard={dirty ? discardEdits : discardDraft}
+            discardLabel={dirty ? undefined : t("Discard draft")}
+            msg={msg}
+            onCloseMsg={() => setMsg(null)}
+          >
+            {saveButtons}
+          </SaveBar>
           {!detail.deleted_at && (
             <div id="policy-readiness" className="anchor">
               <PolicyReadiness policyId={id} settings={cleaned()} />
@@ -2247,7 +2316,7 @@ export function signatureText(s: SignOutcome): string {
  * version, and returns a ready desktop.applications@1 value. */
 function DesktopPackages() {
   const [msg, setMsg] = useState<Flash>(null);
-  const [res, setRes] = useState<{ info: PkgInfo; setting: Record<string, unknown>; signature?: SignOutcome } | null>(null);
+  const [res, setRes] = useState<{ info: PkgInfo; setting: Record<string, unknown>; signature?: SignOutcome; icon_sha256?: string | null } | null>(null);
   const [allUsers, setAllUsers] = useState(true);
   const [noShortcuts, setNoShortcuts] = useState(false);
   const upload = async (file: File | undefined) => {
@@ -2256,7 +2325,7 @@ function DesktopPackages() {
     setRes(null);
     try {
       const q = `?scope=${allUsers ? "machine" : "package"}&remove_desktop_shortcuts=${noShortcuts}`;
-      const r = await api.upload<{ info: PkgInfo; setting: Record<string, unknown>; signature?: SignOutcome }>(`/apps/desktop${q}`, file, { "X-Filename": file.name });
+      const r = await api.upload<{ info: PkgInfo; setting: Record<string, unknown>; signature?: SignOutcome; icon_sha256?: string | null }>(`/apps/desktop${q}`, file, { "X-Filename": file.name });
       setRes(r);
       setMsg(t("Uploaded {name}.", { name: file.name }));
     } catch (e) {
@@ -2295,7 +2364,7 @@ function DesktopPackages() {
           <table>
             <tbody>
               <tr><th>{t("Format")}</th><td>{res.info.format.toUpperCase()}{res.info.installer && ` (${INSTALLER[res.info.installer] ?? res.info.installer})`}</td></tr>
-              {res.info.name && <tr><th>{t("Name")}</th><td>{res.info.name}</td></tr>}
+              {res.info.name && <tr><th>{t("Name")}</th><td>{res.icon_sha256 && <><PackageIcon sha={res.icon_sha256} size={20} /> </>}{res.info.name}</td></tr>}
               {res.info.version && <tr><th>{t("Version")}</th><td>{res.info.version}</td></tr>}
               {res.info.product_code && <tr><th>{t("MSI product code")}</th><td className="mono">{res.info.product_code}</td></tr>}
               {res.info.install_scope && <tr><th>{t("Package installs for")}</th><td>{MSI_SCOPE[res.info.install_scope] ?? res.info.install_scope}</td></tr>}
@@ -2448,7 +2517,40 @@ export interface InstalledApp {
   versions: { version: string; devices: number }[];
 }
 
-/** Every app installed across the fleet, by platform (from device inventory). */
+/** What `POST /installed-apps/matches` says an installed app is: a feed package, a catalog app, or neither. */
+export interface InstalledMatch {
+  platform: string;
+  app_key: string;
+  package: { feed_id: string; feed_name: string; package_id: string; name: string; version?: string | null; score: number; source_id?: string | null; blocked?: string | null } | null;
+  catalog: { app_id: string; name: string } | null;
+}
+
+const appRef = (a: { platform: string; app_key: string }) => `${a.platform}/${a.app_key}`;
+
+/** The matches of the rows on screen, asked for 100 at a time; `null` until they are there. */
+function useMatches(rows: InstalledApp[], enabled: boolean): [Map<string, InstalledMatch> | null, () => void] {
+  const [found, setFound] = useState<Map<string, InstalledMatch> | null>(null);
+  const [round, setRound] = useState(0);
+  const keys = enabled ? rows.map(appRef).join("\n") : "";
+  useEffect(() => {
+    if (!keys) return;
+    let live = true;
+    const apps = rows.map((a) => ({ platform: a.platform, app_key: a.app_key }));
+    const parts = Array.from({ length: Math.ceil(apps.length / 100) }, (_, i) => apps.slice(i * 100, i * 100 + 100));
+    Promise.all(parts.map((p) => api.post<InstalledMatch[]>("/installed-apps/matches", { apps: p })))
+      .then((r) => live && setFound(new Map(r.flat().map((m) => [appRef(m), m]))))
+      // Without matches the list still works: **Link to package** searches the feeds.
+      .catch(() => live && setFound(new Map()));
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [keys, round]);
+  return [found, () => setRound((n) => n + 1)];
+}
+
+/** Every app installed across the fleet, by platform (from device inventory), with the tracked app or
+ * feed package each one is, so it can be tracked from here. */
 export function InstalledApps(_: { go?: Go }) {
   const [platform, setPlatform] = useState("");
   const [q, setQ] = useState("");
@@ -2477,6 +2579,25 @@ export function InstalledApps(_: { go?: Go }) {
   const categories = rows && links?.some((l) => appCategoryKey(l.category)) ? categoryCounts(rows, categoryOf, appCategoryLabel(links, (l) => l.category)) : [];
   const shown = ofCategory(rows?.filter((a) => !untracked || (linkable(a) && !linkOf(a))) ?? [], categories.length > 0 ? category : "", categoryOf);
   const [holders] = useLoad<{ device_id: string; hostname?: string; platform: string; version?: string }[]>(open ? `/installed-apps/devices?app_key=${encodeURIComponent(open)}` : null);
+  const paged = usePaged(shown, "installedApps");
+  const [matches, reloadMatches] = useMatches(paged.page, !!links);
+  const [busy, setBusy] = useState("");
+  const [msg, setMsg] = useState<Flash>(null);
+  // Nothing to show: say so when devices did report packages, only none that counts as an app.
+  const [system] = useLoad<InstalledApp[]>(rows?.length === 0 && !os && !search ? `/installed-apps?include_os=true&limit=1${platform ? `&platform=${platform}` : ""}` : null);
+  const track = async (a: InstalledApp, body: Record<string, unknown>) => {
+    setBusy(appRef(a));
+    try {
+      const r = await api.post<{ source: { name: string }; tracked_now: boolean }>("/installed-apps/links", { platform: a.platform, app_key: a.app_key, ...body });
+      setMsg(r.tracked_now ? t("Now tracking {name}: new versions wait out the quarantine, then follow its approval setting.", { name: r.source.name }) : t("Linked to {name}.", { name: r.source.name }));
+      reloadLinks();
+      reloadMatches();
+    } catch (e) {
+      setMsg(fail(e));
+    } finally {
+      setBusy("");
+    }
+  };
   const platforms = ["", "android", "windows", "linux"];
   const counts = (p: string) => rows?.filter((r) => !p || r.platform === p).length ?? 0;
   return (
@@ -2522,6 +2643,8 @@ export function InstalledApps(_: { go?: Go }) {
         )}
       </div>
       <Err msg={err} />
+      <Msg msg={msg} />
+      <div className="table-scroll">
       <table>
         <thead>
           <tr>
@@ -2533,7 +2656,7 @@ export function InstalledApps(_: { go?: Go }) {
           </tr>
         </thead>
         <tbody>
-          {shown?.map((a) => (
+          {paged.page.map((a) => (
             <Fragment key={a.platform + a.app_key}>
               <tr className="click" onClick={() => setOpen(open === a.app_key ? null : a.app_key)}>
                 <td>
@@ -2573,12 +2696,48 @@ export function InstalledApps(_: { go?: Go }) {
                             )}
                           </>
                         );
-                      return linkable(a) ? (
-                        <button onClick={() => setLinking(linking?.app_key === a.app_key ? null : a)}>
-                          <Link2 size={16} aria-hidden="true" /> {t("Link to package")}
-                        </button>
-                      ) : (
-                        <span className="muted">—</span>
+                      const m = matches?.get(appRef(a));
+                      const pkg = m?.package;
+                      const inCatalog = m?.catalog && (
+                        <div className="small-text">
+                          {tj("In the catalog as {name}", { name: <a href={`#/app/${m.catalog.app_id}`}>{m.catalog.name}</a> })}
+                        </div>
+                      );
+                      if (!linkable(a)) return inCatalog || <span className="muted">—</span>;
+                      return (
+                        <>
+                          {pkg ? (
+                            <div className="small-text">
+                              {pkg.source_id ? tj("Same as the tracked app {name}", { name: <strong>{pkg.name}</strong> }) : tj("Looks like {name}", { name: <strong>{pkg.name}</strong> })}
+                              <div className="muted">
+                                {pkg.package_id} · {pkg.feed_name}
+                                {pkg.version ? ` · ${pkg.version}` : ""}
+                              </div>
+                            </div>
+                          ) : (
+                            inCatalog
+                          )}
+                          <div className="row">
+                            {pkg?.blocked ? (
+                              <span className="muted" title={t("Blocklist: {blocked}", { blocked: pkg.blocked })}>
+                                {t("Blocked")}
+                              </span>
+                            ) : (
+                              pkg && (
+                                <button
+                                  className="primary"
+                                  disabled={busy === appRef(a)}
+                                  onClick={() => void track(a, pkg.source_id ? { source_id: pkg.source_id } : { feed_id: pkg.feed_id, package_id: pkg.package_id })}
+                                >
+                                  {pkg.source_id ? t("Link") : t("Track")}
+                                </button>
+                              )
+                            )}
+                            <button onClick={() => setLinking(linking && appRef(linking) === appRef(a) ? null : a)}>
+                              <Link2 size={16} aria-hidden="true" /> {pkg ? t("Other package") : t("Link to package")}
+                            </button>
+                          </div>
+                        </>
                       );
                     })()}
                   </td>
@@ -2592,6 +2751,7 @@ export function InstalledApps(_: { go?: Go }) {
                       onDone={() => {
                         setLinking(null);
                         reloadLinks();
+                        reloadMatches();
                       }}
                     />
                   </td>
@@ -2612,7 +2772,22 @@ export function InstalledApps(_: { go?: Go }) {
           ))}
         </tbody>
       </table>
-      {rows?.length === 0 && <Empty icon={Package}>{t("No apps reported yet.")}</Empty>}
+      </div>
+      {paged.pager}
+      {rows?.length === 0 && (
+        <Empty icon={Package}>
+          {system?.length ? (
+            <>
+              {t("Devices report only system packages here.")} <button onClick={() => setOs(true)}>{t("Include system packages")}</button>
+            </>
+          ) : search ? (
+            t("No apps match.")
+          ) : (
+            t("No apps reported yet.")
+          )}
+        </Empty>
+      )}
+      {!!rows?.length && shown.length === 0 && <Empty icon={Package}>{t("No apps match.")}</Empty>}
     </Section>
   );
 }

@@ -2,7 +2,7 @@
   "template_format": 1,
   "id": "cis-ubuntu2604-server-l2",
   "name": "Ubuntu 26.04 server hardening (CIS Level 2 aligned)",
-  "description": "Hardening for Ubuntu 26.04 LTS servers following CIS Level 2 Server (all of Level 1 plus it, including auditd, separate partitions and more kernel modules off): kernel network parameters and password, history and lockout rules are enforced; kernel modules, partitions, services, SSH, sudo, file permissions and logging are tested. IPv4 forwarding is turned off, which breaks container hosts and routers: there, remove net.ipv4.ip_forward and the net.ipv4.conf forwarding values from the kernel parameters setting and turn their rules off by tailoring. 193 recommendations are tested and reported on the Compliance page: 42 enforced by the settings of this policy, 151 report-only (no MyDM setting changes them; fix them by hand or with your own tools). Based on the CIS Ubuntu Linux 26.04 LTS Benchmark v1.0.0, Level 2 - Server; rule titles and checks are MyDM's own, each names its CIS recommendation number so you can look it up in your copy of the benchmark. Not produced, certified or endorsed by CIS. Hardening can lock people or services out: assign it to a test group first, and turn rules off with tailoring where your site needs them.",
+  "description": "Hardening for Ubuntu 26.04 LTS servers following CIS Level 2 Server (all of Level 1 plus it, including auditd, separate partitions and more kernel modules off): kernel network parameters and password, history and lockout rules are enforced; the cron daemon and auditd are kept on, and services the benchmark doesn't want are turned off where they are installed; kernel modules, partitions, SSH, sudo, the firewall, file permissions and logging are tested. A server that needs one of these services (web, DNS, file, mail, NFS) loses it as soon as the policy arrives: first remove that service's setting from the policy and turn its rule off by tailoring. IPv4 forwarding is turned off, which breaks container hosts and routers: there, remove net.ipv4.ip_forward and the net.ipv4.conf forwarding values from the kernel parameters setting and turn their rules off by tailoring. 193 recommendations are tested and reported on the Compliance page: 67 enforced by the settings of this policy, 126 report-only (no MyDM setting changes them; fix them by hand or with your own tools). Based on the CIS Ubuntu Linux 26.04 LTS Benchmark v1.0.0, Level 2 - Server; rule titles and checks are MyDM's own, each names its CIS recommendation number so you can look it up in your copy of the benchmark. Not produced, certified or endorsed by CIS. Hardening can lock people or services out: assign it to a test group first, and turn rules off with tailoring where your site needs them.",
   "category": "Security",
   "platforms": [
     "linux"
@@ -52,6 +52,236 @@
       }
     },
     {
+      "type": "linux.systemd_unit@1",
+      "id": "apport.service",
+      "value": {
+        "name": "apport.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "autofs.service",
+      "value": {
+        "name": "autofs.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "avahi-daemon.service",
+      "value": {
+        "name": "avahi-daemon.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "isc-dhcp-server.service",
+      "value": {
+        "name": "isc-dhcp-server.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "named.service",
+      "value": {
+        "name": "named.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "dnsmasq.service",
+      "value": {
+        "name": "dnsmasq.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "vsftpd.service",
+      "value": {
+        "name": "vsftpd.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "slapd.service",
+      "value": {
+        "name": "slapd.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "dovecot.service",
+      "value": {
+        "name": "dovecot.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "nfs-server.service",
+      "value": {
+        "name": "nfs-server.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "ypserv.service",
+      "value": {
+        "name": "ypserv.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "cups.service",
+      "value": {
+        "name": "cups.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "rpcbind.service",
+      "value": {
+        "name": "rpcbind.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "rsync.service",
+      "value": {
+        "name": "rsync.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "smbd.service",
+      "value": {
+        "name": "smbd.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "snmpd.service",
+      "value": {
+        "name": "snmpd.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "tftpd-hpa.service",
+      "value": {
+        "name": "tftpd-hpa.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "squid.service",
+      "value": {
+        "name": "squid.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "apache2.service",
+      "value": {
+        "name": "apache2.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "nginx.service",
+      "value": {
+        "name": "nginx.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "xinetd.service",
+      "value": {
+        "name": "xinetd.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "cron.service",
+      "value": {
+        "name": "cron.service",
+        "startup": "enabled",
+        "state": "running",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "bluetooth.service",
+      "value": {
+        "name": "bluetooth.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
       "type": "desktop.password@1",
       "id": "cis-password",
       "platforms": [
@@ -65,6 +295,26 @@
         "history": 24,
         "max_age_days": 365,
         "min_age_days": 1
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "auditd.service",
+      "value": {
+        "name": "auditd.service",
+        "startup": "enabled",
+        "state": "running",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "kea-dhcp4-server.service",
+      "value": {
+        "name": "kea-dhcp4-server.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
       }
     },
     {

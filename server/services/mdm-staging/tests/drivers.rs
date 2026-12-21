@@ -45,6 +45,10 @@ struct Catalog {
     downloads: Mutex<usize>,
     /// Serve a page the reader doesn't know (the catalog's layout changed).
     broken: std::sync::atomic::AtomicBool,
+    /// Answer searches for hardware other than the known-good one with "no results" ...
+    no_driver: std::sync::atomic::AtomicBool,
+    /// ... or every search (the catalog has a bad moment).
+    nothing: std::sync::atomic::AtomicBool,
 }
 
 async fn search(State(c): State<Arc<Catalog>>, Query(q): Query<HashMap<String, String>>) -> String {
@@ -52,6 +56,10 @@ async fn search(State(c): State<Arc<Catalog>>, Query(q): Query<HashMap<String, S
     c.searches.lock().unwrap().push(q.clone());
     if c.broken.load(std::sync::atomic::Ordering::SeqCst) {
         return "<html><body><div id=\"newCatalog\">Results</div></body></html>".into();
+    }
+    let on = |b: &std::sync::atomic::AtomicBool| b.load(std::sync::atomic::Ordering::SeqCst);
+    if on(&c.nothing) || (on(&c.no_driver) && q != mdm_feeds::msucatalog::CANARY_QUERY) {
+        return page("empty.html");
     }
     // This year has nothing; last year has the driver.
     if q.ends_with(&Utc::now().format("%Y").to_string()) {
@@ -103,6 +111,8 @@ async fn catalog(cab: Vec<u8>) -> Arc<Catalog> {
         searches: Mutex::default(),
         downloads: Mutex::default(),
         broken: Default::default(),
+        no_driver: Default::default(),
+        nothing: Default::default(),
     });
     let app = Router::new()
         .route("/Search.aspx", get(search))
@@ -183,6 +193,33 @@ async fn looks_up_fleet_hardware_and_keeps_approved_drivers(pool: PgPool) {
     assert!(l[0].checked_at.is_none() && l[0].error.is_some(), "{l:?}");
     // Back to normal (a reader update): the same lookup runs at the next round.
     cat.broken.store(false, std::sync::atomic::Ordering::SeqCst);
+
+    // The catalog answers nothing at all, not even for a known driver: the lookup stays due.
+    cat.nothing.store(true, std::sync::atomic::Ordering::SeqCst);
+    let s = staging.driver_round_with(Utc::now(), &roots).await.unwrap();
+    assert_eq!((s.lookups, s.found, s.errors), (1, 0, 1), "{s:?}");
+    let l = mdm_db::drivers::lookups(&pool, DEFAULT_TENANT_ID)
+        .await
+        .unwrap();
+    assert!(l[0].checked_at.is_none() && l[0].error.is_some(), "{l:?}");
+    cat.nothing
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+
+    // Really no driver for this hardware (the known one is found): recorded as checked.
+    cat.no_driver
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let s = staging.driver_round_with(Utc::now(), &roots).await.unwrap();
+    assert_eq!((s.lookups, s.found, s.errors), (1, 0, 0), "{s:?}");
+    let l = mdm_db::drivers::lookups(&pool, DEFAULT_TENANT_ID)
+        .await
+        .unwrap();
+    assert!(l[0].checked_at.is_some() && l[0].error.is_none(), "{l:?}");
+    cat.no_driver
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    sqlx::query("UPDATE driver_lookups SET checked_at = NULL")
+        .execute(&pool)
+        .await
+        .unwrap();
     cat.searches.lock().unwrap().clear();
 
     // Discovery: one lookup, this year then last year, three candidates, nothing downloaded.

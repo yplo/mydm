@@ -60,3 +60,68 @@ When updates or apps are ready and need the user's timing (a restart, or closing
 - Before restarting, apps are asked to close gracefully so users can save work.
 - The interaction level per group is one of: silent and automatic, notify only, prompt with deadline (default), or prompt without deadline.
 - The console shows each prompt, the user's choice and snooze history per device; all values above are settings in the registry.
+
+## Build spec: install prompts on Android
+
+Status: approved by the owner and built 20 Dec 2026, with the defaults below. Phase 3 ("UI"); branch `feature/install-prompts`. Contract section: §56. No migration, no new route.
+
+Lab results (21 Dec 2026): `android/scripts/install-prompts-emulator-test.py` against `lab.sh up prompts` passed 44 of 44 on the API 35 emulator: the question and its notification, **Later** with the screen off, a critical update going ahead, **Install now**, the deadline countdown without snoozes, business hours first, quiet installs on a phone nobody uses, a restart waiting for an unlocked phone and the charger, and nothing left once the setting is dropped. The earlier failures were the test's: Android groups an app's notifications and may show the prompt collapsed, without its buttons, under a group summary on the same channel.
+
+**What is missing today.** An app update installs as soon as the phone has the package, and closes the app if the person is using it. [Business hours](business-hours-and-activity-aware-updates.md) can hold it back while the phone is in use, but nobody is told, and when the longest wait is over the update comes without warning. The same goes for a restart sent as **Restart when allowed**.
+
+**Setting `mdm.install_prompts@1`** (Android first; `x-platforms` widened when Windows and Linux follow). A type of its own, so older agents report it `unsupported`, which counts as compliant, and go on as today. Without the setting nothing changes.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `max_snoozes` | 3 | How often the person can put off what is waiting (0 to 10; 0 = the prompt has no **Later**) |
+| `deadline_hours` | 72 | Hours after the first prompt at which it happens anyway (1 to 720) |
+| `countdown_minutes` | 15 | The last warning before that, which can't be put off (1 to 60) |
+| `restart_min_battery` | 30 | A restart needs the charger or at least this much battery, in percent (0 to 100) |
+
+**What asks.**
+
+| Waiting | Asks? |
+| --- | --- |
+| A newer version of a required app that is installed | Yes, while the phone is in use. When its screen has been off or locked for 10 minutes it installs quietly, since nothing is interrupted |
+| A restart sent as **Restart when allowed** | Yes, always, and it never happens unasked before the deadline: until somebody unlocks a restarted phone, its alarms, calls by name and messages don't work |
+| First install of an app, an install asked for in the App Store, a removal | No |
+| An app marked critical or sent with **Force now** | No: it installs at once, as today |
+| **Restart** without "when allowed", a wipe, a security command | No |
+| A phone in a kiosk or in lost mode | No: what is waiting follows the schedule only |
+
+**With business hours.** The schedule is asked first. During business hours, outside a maintenance window or in a call there is no prompt and the deadline doesn't start. A hold because the phone is in use or on battery no longer delays an app update silently: the person is asked instead. The schedule's own longest wait stays in force; when it ends while the phone is in use, the countdown comes first.
+
+**The prompt.** One for everything that is waiting, never one per app:
+
+- A notification in its own channel ("Updates ready: Zoom and 2 more"), with **Install now** and **Later**; for a restart **Restart now** and **Later**. Tapping it opens a screen with the list, the deadline and how many times it can still be put off.
+- **Later** offers 1 hour, 4 hours and tomorrow at 08:00, only those before the deadline. A snooze holds everything in the prompt until it ends, also while the phone is locked. Something new that starts waiting during a snooze joins it and gets no deadline of its own that is later than the first.
+- The countdown opens the screen by itself on a company-owned phone, with the time left and **Now**. In a work profile the agent may not open a screen by itself, so the countdown is the notification.
+- With notifications switched off for the agent nobody can be asked: updates install when the phone isn't in use, and at the deadline.
+
+```mermaid
+stateDiagram-v2
+  [*] --> waiting: update downloaded, or restart asked for
+  waiting --> prompted: schedule allows it and the phone is in use, or it is a restart
+  waiting --> done: app update, phone not in use
+  prompted --> done: Install now, or app update and phone not in use
+  prompted --> snoozed: Later, snoozes left
+  snoozed --> prompted: snooze over
+  prompted --> countdown: deadline near
+  snoozed --> countdown: deadline near
+  countdown --> done: Now, or time is up
+  done --> [*]
+```
+
+The states are the decisions of `core/InstallPrompts.decide` (`ask`, `snoozed`, `countdown`, `go`; a restart may also be `needs_power`), kept and shown by `PromptGate`.
+
+**Time.** Deadline and snooze are kept in the agent's own file (`install_prompts`) and survive a restart. A clock moved forward ends a snooze early; one moved back can't extend it beyond what was chosen (as for the pause in contract §45.3).
+
+**What the server sees.** The app's setting stays `pending` with `waiting for the person (put off 1 of 3 times, until 14:00; deadline 22 Dec 09:00)`. Report events `install_prompt_shown`, `install_prompt_answered` (`now` or `later` with the chosen time) and `install_prompt_deadline` go to the device's timeline with the names of the apps. On a personal phone only what concerns the work profile is ever asked or reported, and restarts don't exist there.
+
+**Code.** The decision (ask, install, wait, count down) is a pure function in `mdm_core::install_prompts` with its Java twin `core/InstallPrompts`, held together by `schema/test-vectors/install-prompts.json`, so Windows and Linux can use it later. Android: `backend/PromptGate` asked by `AppInstaller` and the restart after `UpdateGate`, `ui/InstallPromptActivity` and a receiver for the buttons (not exported). The texts in every language.
+
+**Left out.** **Update all** in the App Store (a separate item), "Install at next shutdown" (Android can't), the interaction levels "silent" and "notify only" (silent is what happens without the setting), Windows and Linux.
+
+**Tests.** The decision table in both languages. Emulator: an update of an app in use asks and doesn't install; **Later** holds it, also while locked; **Install now** installs; not in use installs quietly; no snooze left shows no **Later**; the countdown at the deadline; a restart waits for an answer; a critical update installs at once; business hours show no prompt; everything gone with the policy. An older agent reports the setting `unsupported` and stays compliant.
+
+**Chosen by the owner.** The defaults (3 times, 72 hours, 15 minutes), and that a restart waits for an answer or the deadline instead of happening while the phone lies locked, as **Restart when allowed** does today.

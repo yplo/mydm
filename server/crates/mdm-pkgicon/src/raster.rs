@@ -1,0 +1,301 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+//! Pictures from packages and sites: PNG, WebP, `.ico`, bitmaps and SVG read into pixels, with every
+//! size checked before anything is decoded, and the finished icon written as a new PNG.
+
+use resvg::tiny_skia::{ColorU8, FilterQuality, Pixmap, PixmapPaint, Transform};
+
+/// Largest side of a picture that is decoded.
+pub const MAX_PX: u32 = 2048;
+/// Smallest side that still makes an icon.
+pub const MIN_PX: u32 = 16;
+/// Largest side of the PNG handed out.
+pub const OUT_PX: u32 = 256;
+const MAX_SVG: usize = 512 << 10;
+
+pub fn is_png(b: &[u8]) -> bool {
+    b.starts_with(b"\x89PNG\r\n\x1a\n")
+}
+
+fn fits(w: u32, h: u32) -> bool {
+    w.max(h) <= MAX_PX && w.min(h) >= 1
+}
+
+fn png(b: &[u8]) -> Option<Pixmap> {
+    let n = |i: usize| Some(u32::from_be_bytes(b.get(i..i + 4)?.try_into().ok()?));
+    if !is_png(b) || b.get(12..16)? != b"IHDR" || !fits(n(16)?, n(20)?) {
+        return None;
+    }
+    Pixmap::decode_png(b).ok()
+}
+
+fn webp(b: &[u8]) -> Option<Pixmap> {
+    let mut d = image_webp::WebPDecoder::new(std::io::Cursor::new(b)).ok()?;
+    d.set_memory_limit(64 << 20);
+    let (w, h) = d.dimensions();
+    if !fits(w, h) {
+        return None;
+    }
+    let mut buf = vec![0; d.output_buffer_size()?];
+    d.read_image(&mut buf).ok()?;
+    let each = if d.has_alpha() { 4 } else { 3 };
+    let mut out = Pixmap::new(w, h)?;
+    for (p, c) in out.pixels_mut().iter_mut().zip(buf.chunks_exact(each)) {
+        let a = c.get(3).copied().unwrap_or(255);
+        *p = ColorU8::from_rgba(c[0], c[1], c[2], a).premultiply();
+    }
+    Some(out)
+}
+
+/// The largest readable image of a `.ico` (PNG or bitmap entries), of several the one with the most
+/// colours: older icons hold each size in 256, 16 and 2 colours as well.
+pub fn ico(b: &[u8]) -> Option<Pixmap> {
+    let u16_at = |i: usize| Some(u16::from_le_bytes(b.get(i..i + 2)?.try_into().ok()?) as usize);
+    let u32_at = |i: usize| Some(u32::from_le_bytes(b.get(i..i + 4)?.try_into().ok()?) as usize);
+    let mut best: Option<((u32, u16), Pixmap)> = None;
+    for i in 0..u16_at(4)?.min(64) {
+        let e = 6 + 16 * i;
+        let (Some(len), Some(at)) = (u32_at(e + 8), u32_at(e + 12)) else {
+            break;
+        };
+        let Some(data) = at.checked_add(len).and_then(|end| b.get(at..end)) else {
+            continue;
+        };
+        if let Some(p) = png(data).or_else(|| bitmap(data)) {
+            let bits = match data.get(14..16) {
+                Some(b) if !is_png(data) => u16::from_le_bytes([b[0], b[1]]),
+                _ => 32,
+            };
+            let worth = (p.width(), bits);
+            if best.as_ref().is_none_or(|b| worth > b.0) {
+                best = Some((worth, p));
+            }
+        }
+    }
+    best.map(|b| b.1)
+}
+
+/// A picture file, by its first bytes. Not SVG: see [`svg`].
+pub fn picture(b: &[u8]) -> Option<Pixmap> {
+    if is_png(b) {
+        png(b)
+    } else if b.starts_with(b"RIFF") {
+        webp(b)
+    } else if b.starts_with(&[0, 0, 1, 0]) {
+        ico(b)
+    } else {
+        None
+    }
+}
+
+/// An SVG from a package drawn at [`OUT_PX`]; see [`crate::svg`] for what is refused.
+pub fn svg(b: &[u8]) -> Option<Pixmap> {
+    if b.len() > MAX_SVG {
+        return None;
+    }
+    draw_svg(std::str::from_utf8(b).ok()?, OUT_PX, OUT_PX)
+}
+
+/// Draw an SVG scaled into `w` x `h`, centred.
+pub(crate) fn draw_svg(text: &str, w: u32, h: u32) -> Option<Pixmap> {
+    let tree = crate::svg::read(text, crate::svg::From::Outside).ok()?;
+    let (sw, sh) = (tree.size().width(), tree.size().height());
+    let k = (w as f32 / sw).min(h as f32 / sh);
+    let mut out = Pixmap::new(w, h)?;
+    resvg::render(
+        &tree,
+        Transform::from_scale(k, k)
+            .post_translate((w as f32 - sw * k) / 2.0, (h as f32 - sh * k) / 2.0),
+        &mut out.as_mut(),
+    );
+    Some(out)
+}
+
+/// `p` drawn into the box (`x`, `y`, `w`, `h`) of `out`, stretched to fill it.
+pub(crate) fn place(out: &mut Pixmap, p: &Pixmap, x: f32, y: f32, w: f32, h: f32) {
+    let mut cur = p.clone();
+    while cur.width() as f32 > w * 2.0 && cur.height() as f32 > h * 2.0 {
+        cur = scaled(&cur, (cur.width() / 2).max(1), (cur.height() / 2).max(1));
+    }
+    out.draw_pixmap(
+        0,
+        0,
+        cur.as_ref(),
+        &PixmapPaint {
+            quality: FilterQuality::Bicubic,
+            ..PixmapPaint::default()
+        },
+        Transform::from_scale(w / cur.width() as f32, h / cur.height() as f32).post_translate(x, y),
+        None,
+    );
+}
+
+fn scaled(p: &Pixmap, w: u32, h: u32) -> Pixmap {
+    let mut out = Pixmap::new(w, h).expect("a size above zero");
+    out.draw_pixmap(
+        0,
+        0,
+        p.as_ref(),
+        &PixmapPaint {
+            quality: FilterQuality::Bilinear,
+            ..PixmapPaint::default()
+        },
+        Transform::from_scale(w as f32 / p.width() as f32, h as f32 / p.height() as f32),
+        None,
+    );
+    out
+}
+
+/// The icon as it is stored: a square PNG of at most [`OUT_PX`] pixels. `None` for a picture too
+/// small to be one or with nothing on it.
+pub fn finish(p: &Pixmap) -> Option<Vec<u8>> {
+    let side = p.width().max(p.height());
+    if side < MIN_PX || p.pixels().iter().all(|x| x.alpha() < 8) {
+        return None;
+    }
+    let n = side.min(OUT_PX);
+    let k = n as f32 / side as f32;
+    let (w, h) = (p.width() as f32 * k, p.height() as f32 * k);
+    let mut out = Pixmap::new(n, n)?;
+    place(
+        &mut out,
+        p,
+        ((n as f32 - w) / 2.0).round(),
+        ((n as f32 - h) / 2.0).round(),
+        w,
+        h,
+    );
+    out.encode_png().ok()
+}
+
+/// Refuse anything an SVG could use to reach outside itself or run code. Strict on purpose: an
+/// icon needs none of it.
+pub fn check_svg(text: &str) -> Result<(), &'static str> {
+    let t = text.to_ascii_lowercase();
+    for (needle, what) in [
+        ("<script", "a script"),
+        ("<foreignobject", "foreign content"),
+        ("<image", "an embedded image"),
+        ("<text", "text (no fonts on the server)"),
+        ("<!entity", "an entity declaration"),
+        ("@import", "a style sheet import"),
+        ("javascript:", "a script address"),
+    ] {
+        if t.contains(needle) {
+            return Err(what);
+        }
+    }
+    // Every reference must point inside the file (`#id`).
+    for key in ["href", "url("] {
+        let mut rest = t.as_str();
+        while let Some(i) = rest.find(key) {
+            rest = &rest[i + key.len()..];
+            let v = rest.trim_start_matches(|c: char| {
+                c.is_whitespace() || c == '=' || c == '"' || c == '\''
+            });
+            if !v.starts_with('#') {
+                return Err("a reference outside the file");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A device-independent bitmap as `.ico` files hold them: uncompressed, bottom-up, followed by a
+/// 1-bit mask of transparent pixels.
+pub fn bitmap(d: &[u8]) -> Option<Pixmap> {
+    let u32_at = |i: usize| Some(u32::from_le_bytes(d.get(i..i + 4)?.try_into().ok()?));
+    let header = u32_at(0)? as usize;
+    let (w, h) = (u32_at(4)? as usize, u32_at(8)? as usize / 2);
+    let bpp = u16::from_le_bytes([*d.get(14)?, *d.get(15)?]) as usize;
+    if header < 40 || u32_at(16)? != 0 || !(1..=256).contains(&w) || !(1..=256).contains(&h) {
+        return None;
+    }
+    let colours = match bpp {
+        1 | 4 | 8 => match u32_at(32)? as usize {
+            0 => 1 << bpp,
+            n if n <= 1 << bpp => n,
+            _ => return None,
+        },
+        24 | 32 => 0,
+        _ => return None,
+    };
+    let palette = d.get(header..header.checked_add(4 * colours)?)?;
+    let pixels = &d[header + 4 * colours..];
+    let stride = (w * bpp).div_ceil(32) * 4;
+    let mask_stride = w.div_ceil(32) * 4;
+    let mask = pixels.get(stride * h..).unwrap_or_default();
+    let mut rgba = vec![[0u8; 4]; w * h];
+    for y in 0..h {
+        let row = pixels.get(stride * y..stride * (y + 1))?;
+        for x in 0..w {
+            let (c, a) = match bpp {
+                32 => (&row[4 * x..], row[4 * x + 3]),
+                24 => (&row[3 * x..], 255),
+                _ => {
+                    let bit = x * bpp;
+                    let i = (row[bit / 8] as usize >> (8 - bpp - bit % 8)) & ((1 << bpp) - 1);
+                    (palette.get(4 * i..4 * i + 4)?, 255)
+                }
+            };
+            rgba[(h - 1 - y) * w + x] = [c[2], c[1], c[0], a];
+        }
+    }
+    // Old 32-bit icons leave the alpha channel empty and only use the mask.
+    let use_mask = bpp != 32 || rgba.iter().all(|p| p[3] == 0);
+    let mut out = Pixmap::new(w as u32, h as u32)?;
+    for y in 0..h {
+        for x in 0..w {
+            let i = (h - 1 - y) * w + x;
+            let [r, g, b, mut a] = rgba[i];
+            if use_mask {
+                let hidden = mask
+                    .get(mask_stride * y + x / 8)
+                    .is_some_and(|m| m >> (7 - x % 8) & 1 == 1);
+                a = if hidden { 0 } else { 255 };
+            }
+            out.pixels_mut()[i] = ColorU8::from_rgba(r, g, b, a).premultiply();
+        }
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    /// An image of 16 x 16 pixels in one colour, as `.ico` files hold them.
+    fn image(bits: u16, palette: &[[u8; 4]], row: &[u8]) -> Vec<u8> {
+        let mut b = vec![];
+        for n in [40u32, 16, 32] {
+            b.extend(n.to_le_bytes());
+        }
+        b.extend([1, 0]);
+        b.extend(bits.to_le_bytes());
+        b.extend([0; 16]);
+        b.extend((palette.len() as u32).to_le_bytes());
+        b.extend([0; 4]);
+        b.extend(palette.iter().flatten());
+        b.extend(row.repeat(16));
+        b.extend([0; 4 * 16]);
+        b
+    }
+
+    #[test]
+    fn of_one_size_the_picture_with_the_most_colours() {
+        let red = image(24, &[], &[0, 0, 255].repeat(16));
+        let black = image(1, &[[0; 4], [255; 4]], &[0; 4]);
+        for images in [[&red, &black], [&black, &red]] {
+            let mut ico = vec![0, 0, 1, 0, 2, 0];
+            let mut at = 6 + 2 * 16;
+            for i in images {
+                ico.extend([16, 16, 0, 0, 1, 0, 0, 0]);
+                ico.extend((i.len() as u32).to_le_bytes());
+                ico.extend((at as u32).to_le_bytes());
+                at += i.len();
+            }
+            images.iter().for_each(|i| ico.extend(*i));
+            let p = super::ico(&ico).unwrap().pixel(0, 0).unwrap();
+            assert_eq!((p.red(), p.green(), p.blue(), p.alpha()), (255, 0, 0, 255));
+        }
+    }
+}

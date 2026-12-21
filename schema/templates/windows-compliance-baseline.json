@@ -2,7 +2,7 @@
   "template_format": 1,
   "id": "windows-compliance-baseline",
   "name": "Compliance baseline (Windows)",
-  "description": "Tests Windows PCs for common hardening controls: password and lockout policy, the Guest account, NTLMv2, screen lock, UAC, sign-in and policy-change auditing, the firewall, Remote Desktop NLA, Remote Registry and SMBv1. Each rule names the CIS recommendation (where the number is the same across benchmark versions), the PCI DSS 4.0 requirement and the NIST SP 800-53 Rev. 5 control it supports. Audit mode: nothing changes until you switch the setting to enforce; rules with a fix then apply it through the matching setting. This is a starting point written for MyDM, not a CIS Benchmark: import your own CIS, ComplianceAsCode or STIG content on the Compliance page for full coverage.",
+  "description": "Tests Windows PCs for common hardening controls: password and lockout policy, the Guest account, NTLMv2, screen lock, UAC, sign-in and policy-change auditing, the firewall, Remote Desktop NLA, Remote Registry, SMBv1 and anti-malware protection (Microsoft Defender or another product). Each rule names the CIS recommendation (where the number is the same across benchmark versions), the PCI DSS 4.0 requirement and the NIST SP 800-53 Rev. 5 control it supports. Audit mode: nothing changes until you switch the setting to enforce; rules with a fix then apply it through the matching setting. This is a starting point written for MyDM, not a CIS Benchmark: import your own CIS, ComplianceAsCode or STIG content on the Compliance page for full coverage.",
   "category": "Security",
   "platforms": [
     "windows"
@@ -551,6 +551,28 @@
                 {
                   "framework": "nist_800_53r5",
                   "id": "CM-7"
+                }
+              ]
+            },
+            {
+              "id": "antimalware-on",
+              "title": "Anti-malware protection is on and up to date (Microsoft Defender or another product)",
+              "severity": "high",
+              "check": {
+                "type": "antimalware",
+                "expect": {
+                  "enabled": true,
+                  "signatures_current": true
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "5.2.1"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "SI-3"
                 }
               ]
             }

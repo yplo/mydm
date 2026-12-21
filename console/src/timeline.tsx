@@ -43,6 +43,9 @@ function short(v: unknown): string {
   if (typeof v !== "object") return String(v);
   const o = v as Record<string, unknown>;
   if (typeof o.version === "string") return o.version;
+  // A replaced device: its name and serial number.
+  const ids = [o.hostname, o.serial].filter((x) => typeof x === "string" && x !== "");
+  if ("device_id" in o && ids.length > 0) return ids.join(", ");
   const parts = [o.model, typeof o.capacity === "number" ? bytes(o.capacity) : null].filter((p) => p !== null && p !== undefined && p !== "");
   if (parts.length > 0) return parts.join(" ");
   return JSON.stringify(v);
@@ -67,12 +70,85 @@ export function changeText(c: Change): string {
   return t("{item}: {old} → {new}", { item, old: short(c.old), new: short(c.new) });
 }
 
+/** Asking before updates and restarts (contract §56.4): what was asked about, and the answer. */
+function promptText(r: TimelineRow): { title: string; lines: string[] } {
+  const p = r.params ?? {};
+  const names = (Array.isArray(p.names) ? p.names : []).filter((n): n is string => typeof n === "string");
+  if (p.restart === true) names.push(t("Restart"));
+  const lines = names.length ? [names.join(", ")] : [];
+  if (typeof p.until === "string") lines.push(t("until {when}", { when: fmtDateTime(p.until) }));
+  const title =
+    r.title_key === "event.install_prompt_shown"
+      ? t("Asked the user before updating or restarting")
+      : r.title_key === "event.install_prompt_deadline"
+        ? t("Went ahead at the deadline")
+        : p.answer === "later"
+          ? t("Put off by the user")
+          : t("Started by the user");
+  return { title, lines };
+}
+
+type Part = { name: string; text: string };
+
+/** The /64 an IPv6 address is in, as the server compares it; other addresses as they are. */
+function network(a: string): string {
+  const ip = a.split("/")[0];
+  if (!ip.includes(":")) return ip;
+  const [head, tail] = ip.split("::");
+  const left = head ? head.split(":") : [];
+  const right = tail ? tail.split(":") : [];
+  const all = tail === undefined ? left : [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill("0"), ...right];
+  return `${all.slice(0, 4).map((x) => x.replace(/^0+(?=.)/, "")).join(":")}::/64`;
+}
+
+/** The disks or network interfaces of a section, each with what is worth showing of it. */
+function parts(item: string, v: unknown): Part[] | null {
+  if (!Array.isArray(v)) return null;
+  const list = v.filter((x): x is Record<string, unknown> => typeof x === "object" && x !== null);
+  if (item === "disks") {
+    return list
+      .filter((d) => d.fs !== "overlay")
+      .map((d) => ({
+        name: String(d.mount ?? ""),
+        text: [d.fs, typeof d.total_bytes === "number" && d.fs !== "zfs" ? bytes(d.total_bytes) : null].filter(Boolean).join(", "),
+      }));
+  }
+  if (item === "interfaces") {
+    return list
+      .filter((i) => !/^(veth|cali|rmnet|r_rmnet|v4-rmnet|ccmni)/.test(String(i.name ?? "")))
+      .map((i) => {
+        const mac = typeof i.mac === "string" && i.mac !== "00:00:00:00:00:00" ? i.mac : "";
+        const all = Array.isArray(i.addresses) ? i.addresses.map(String) : [];
+        const shown = [...new Set(all.filter((a) => !/^(127\.|169\.254\.|fe[89ab]|::1(\/|$))/i.test(a)).map(network))].sort();
+        return { name: String(i.name ?? ""), text: [...shown, mac].filter(Boolean).join(", ") };
+      })
+      .filter((p) => p.text !== "");
+  }
+  return null;
+}
+
+/** The lines of one change: for the disks and the network interfaces only the ones that differ. */
+export function changeLines(c: Change): string[] {
+  const old = parts(c.item, c.old);
+  const now = parts(c.item, c.new);
+  if (c.change !== "changed" || !old || !now) return [changeText(c)];
+  const names = [...new Set([...old, ...now].map((p) => p.name))];
+  const lines = names.flatMap((name) => {
+    const a = old.find((p) => p.name === name);
+    const b = now.find((p) => p.name === name);
+    if (!a) return [t("{item} added", { item: b?.text ? `${name} (${b.text})` : name })];
+    if (!b) return [t("{item} removed", { item: name })];
+    return a.text === b.text ? [] : [t("{item}: {old} → {new}", { item: name, old: a.text || "—", new: b.text || "—" })];
+  });
+  return lines.length > 0 ? lines : [nice(c.item)];
+}
+
 /** Title and detail lines of one row. */
 export function rowText(r: TimelineRow): { title: string; lines: string[] } {
   if (r.title_key === "inventory.changed") {
     const n = Number(r.params.count ?? 0);
     const changes = (r.params.changes as Change[] | undefined) ?? [];
-    const lines = changes.map(changeText);
+    const lines = changes.flatMap(changeLines);
     if (n > changes.length) lines.push(t("… and {n} more", { n: n - changes.length }));
     return { title: tn(n, "{section}: {n} change", "{section}: {n} changes", { section: nice(String(r.params.section ?? "")) }), lines };
   }
@@ -83,6 +159,7 @@ export function rowText(r: TimelineRow): { title: string; lines: string[] } {
   if (r.title_key === "event.download_pause_ended") {
     return { title: r.params?.who === "expired" ? t("Download pause ended") : t("Downloads resumed by the user"), lines: [] };
   }
+  if (r.title_key.startsWith("event.install_prompt_")) return promptText(r);
   const action = r.title_key.startsWith("audit.") ? r.title_key.slice(6) : r.title_key;
   return { title: nice(action.replace(/\./g, " ")), lines: r.actor ? [t("by {actor}", { actor: r.actor })] : [] };
 }

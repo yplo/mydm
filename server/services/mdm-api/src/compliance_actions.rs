@@ -594,7 +594,11 @@ pub async fn lookup(
         st.tenant_id,
         mac.as_deref(),
         cert.as_deref(),
-        q.serial.as_deref(),
+        // Many PCs share a placeholder: it must never name one of them.
+        q.serial
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| mdm_db::devices::meaningful_serial(s)),
     )
     .await?;
     let mut hit = None;
@@ -670,7 +674,8 @@ pub async fn quarantined(State(st): State<AppState>) -> ApiResult<Json<Items<Qua
             .collect();
         let certs: Vec<String> = sqlx::query_scalar(
             "SELECT sha256 FROM issued_certs
-              WHERE tenant_id = $1 AND device_id = $2 AND revoked_at IS NULL AND not_after > now()",
+              WHERE tenant_id = $1 AND (device_id = $2 OR network_device_id = $2)
+                AND revoked_at IS NULL AND not_after > now()",
         )
         .bind(st.tenant_id)
         .bind(s.device_id)

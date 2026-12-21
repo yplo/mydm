@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
 # SPDX-License-Identifier: LGPL-3.0-only
 # Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
-SUMMARY = "MyDM device management agent"
+SUMMARY = "MyDM Device Management Agent"
 DESCRIPTION = "Enrolls the device with a MyDM server, applies signed policies, runs signed \
 commands and reports inventory. The same static (musl) binary the MDM ships for every Linux \
 distribution, with a service for systemd or SysV init and enrollment from a provisioning file."
@@ -11,15 +11,22 @@ LICENSE = "LGPL-3.0-only"
 LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/LGPL-3.0-only;md5=bfccfe952269fff2b407dd11f2f3083b"
 
 # ---- Which agent goes into the image (yocto/README.md) ----
-# The static binary from `sh agent/packaging/build.sh linux` (agent/dist/mydm-agent-<version>-<arch>; mdm-agent-<version>-<arch> before 2 Dec 2026, set
-# MDM_AGENT_FILE for those),
+# The static binary from `sh agent/packaging/build.sh linux` (agent/dist/mydm-agent-<version>-linux-<arch>; releases up to
+# 26.12.16 are named mydm-agent-<version>-<arch>, which is taken when only that file is there),
 # the package the MDM lists as flavour static-<arch>. Its SHA-256 is required and checked.
 MDM_AGENT_VERSION ??= "0.0.0"
 MDM_AGENT_SHA256 ??= ""
 MDM_AGENT_ARCH = "${TARGET_ARCH}"
 MDM_AGENT_DIST ??= "${MYDM_LAYERDIR}/../../agent/dist"
-MDM_AGENT_FILE ??= "mydm-agent-${MDM_AGENT_VERSION}-${MDM_AGENT_ARCH}"
-# Or fetch it, e.g. "https://files.example/mydm-agent-0.3.1-x86_64;downloadfilename=${MDM_AGENT_FILE}".
+def mydm_agent_file(d):
+    import os
+    version, arch = d.getVar('MDM_AGENT_VERSION'), d.getVar('MDM_AGENT_ARCH')
+    name, old = f'mydm-agent-{version}-linux-{arch}', f'mydm-agent-{version}-{arch}'
+    dist = d.getVar('MDM_AGENT_DIST')
+    only_old = os.path.exists(os.path.join(dist, old)) and not os.path.exists(os.path.join(dist, name))
+    return old if only_old else name
+MDM_AGENT_FILE ??= "${@mydm_agent_file(d)}"
+# Or fetch it, e.g. "https://files.example/mydm-agent-0.3.1-linux-x86_64;downloadfilename=${MDM_AGENT_FILE}".
 MDM_AGENT_URI ??= "file://${MDM_AGENT_FILE}"
 
 # ---- Device settings ----

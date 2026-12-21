@@ -703,3 +703,151 @@ async fn approved_driver_reaches_the_group_once_kept(
     let (_, m) = admin(&l, Method::GET, &format!("/api/v1/drivers/{id}"), None).await;
     assert_eq!(m["driver"]["file_sha256"], cab);
 }
+
+/// Blocks win over approvals, per group and for all; lifting one brings the approved driver back,
+/// and a policy that exists only for a block lets Windows Update install drivers again. A driver
+/// dated before the one in use isn't an update, whatever its version number.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn blocked_drivers_stay_away(opts: PgPoolOptions, connect: PgConnectOptions) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let l = setup(&pool).await;
+    let mut groups = vec![];
+    for name in ["Laptops", "Workstations"] {
+        let body = json!({"name": name});
+        let (_, g) = admin(&l, Method::POST, "/api/v1/device-groups", Some(body)).await;
+        groups.push(g);
+    }
+    let laptops = groups[0]["id"].clone();
+    let mut a = enroll_windows(&l, &groups[0], "W1").await;
+    let mut b = enroll_windows(&l, &groups[1], "W2").await;
+    for x in [&a, &b] {
+        report_hardware(&l, x, "12.19.2.66").await;
+    }
+    let mut conn = pool.acquire().await.unwrap();
+    let mut c = candidate(DRIVER, "Intel Net Driver Update", "12.19.2.68", 1000);
+    c.version_date = chrono::NaiveDate::from_ymd_opt(2026, 6, 3);
+    mdm_db::drivers::upsert(&mut conn, DEFAULT_TENANT_ID, &c, NIC)
+        .await
+        .unwrap();
+    let sha = "ab".repeat(32);
+    mdm_db::drivers::set_file(&mut conn, DEFAULT_TENANT_ID, DRIVER, "u", None, &sha, 1000)
+        .await
+        .unwrap();
+    let approve = format!("/api/v1/drivers/{DRIVER}/approve");
+    let blocks = "/api/v1/drivers/blocks";
+    let (s, v) = admin(&l, Method::POST, &approve, Some(json!({}))).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let v = drivers_setting(&sync(&l, &mut a).await, &a).unwrap();
+    assert_eq!(v["drivers"][0]["version_date"], "2026-06-03");
+
+    // What to block must be said, once.
+    for bad in [
+        json!({}),
+        json!({"update_id": DRIVER, "provider": "Intel"}),
+        json!({"driver_class": "Net", "all_drivers": true}),
+    ] {
+        let (s, v) = admin(&l, Method::POST, blocks, Some(bad)).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    }
+
+    // Network drivers from Intel, for one group: the catalog says "Networking", the admin "Net".
+    let one = json!({"group_id": laptops, "driver_class": "Net", "provider": "intel",
+        "reason": "maker's own drivers"});
+    let (s, block) = admin(&l, Method::POST, blocks, Some(one.clone())).await;
+    assert_eq!(s, StatusCode::CREATED, "{block}");
+    let (s, _) = admin(&l, Method::POST, blocks, Some(one)).await;
+    assert_eq!(s, StatusCode::CONFLICT, "already blocked");
+    let v = drivers_setting(&sync(&l, &mut a).await, &a).unwrap();
+    assert_eq!(v["drivers"], json!([]));
+    assert_eq!(v["exclude_from_windows_update"], true);
+    let v = drivers_setting(&sync(&l, &mut b).await, &b).unwrap();
+    assert_eq!(
+        v["drivers"][0]["update_id"], DRIVER,
+        "the other group keeps it"
+    );
+    let (_, list) = admin(&l, Method::GET, "/api/v1/drivers", None).await;
+    let row = &list["drivers"][0];
+    assert_eq!(
+        (&row["devices_needing"], &row["devices_blocked"]),
+        (&json!(1), &json!(1))
+    );
+    assert_eq!(row["blocked"], false);
+    assert_eq!(list["blocks"][0]["id"], block["id"]);
+    let only = format!(
+        "/api/v1/drivers?needed=true&group_id={}",
+        laptops.as_str().unwrap()
+    );
+    let (_, list) = admin(&l, Method::GET, &only, None).await;
+    assert_eq!(list["drivers"], json!([]));
+    let (s, _) = admin(
+        &l,
+        Method::POST,
+        &approve,
+        Some(json!({"group_id": laptops})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT, "blocked there");
+
+    // Lifted: the approval counts again.
+    let uri = format!("{blocks}/{}", block["id"].as_str().unwrap());
+    let (s, _) = admin(&l, Method::DELETE, &uri, None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (s, _) = admin(&l, Method::DELETE, &uri, None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let v = drivers_setting(&sync(&l, &mut a).await, &a).unwrap();
+    assert_eq!(v["drivers"][0]["update_id"], DRIVER);
+
+    // A group without approved drivers: blocking everything turns Windows Update's drivers off,
+    // lifting it turns them on again.
+    let (_, kiosks) = admin(
+        &l,
+        Method::POST,
+        "/api/v1/device-groups",
+        Some(json!({"name": "Kiosks"})),
+    )
+    .await;
+    let revoke = list_approval(&l).await;
+    let (s, _) = admin(&l, Method::DELETE, &revoke, None).await;
+    assert!(s.is_success(), "{s}");
+    let mut k = enroll_windows(&l, &kiosks, "W3").await;
+    assert!(drivers_setting(&sync(&l, &mut k).await, &k).is_none());
+    let all = json!({"group_id": kiosks["id"], "all_drivers": true});
+    let (s, block) = admin(&l, Method::POST, blocks, Some(all)).await;
+    assert_eq!(s, StatusCode::CREATED, "{block}");
+    let v = drivers_setting(&sync(&l, &mut k).await, &k).unwrap();
+    assert_eq!(
+        v,
+        json!({"exclude_from_windows_update": true, "drivers": []})
+    );
+    let uri = format!("{blocks}/{}", block["id"].as_str().unwrap());
+    admin(&l, Method::DELETE, &uri, None).await;
+    let v = drivers_setting(&sync(&l, &mut k).await, &k).unwrap();
+    assert_eq!(v["exclude_from_windows_update"], false);
+
+    // The maker's own driver in use: a lower number, but a later date.
+    let fleet = || mdm_db::drivers::fleet_hardware(&pool, DEFAULT_TENANT_ID, None);
+    let d = mdm_db::drivers::get(&pool, DEFAULT_TENANT_ID, DRIVER)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut f = fleet().await.unwrap();
+    assert_eq!(mdm_db::drivers::devices_needing(&f, &d).len(), 2);
+    for h in &mut f {
+        for x in &mut h.devices {
+            if let Some(u) = &mut x.driver {
+                u.date = Some("2026-11-20".into());
+            }
+        }
+    }
+    assert!(mdm_db::drivers::devices_needing(&f, &d).is_empty());
+}
+
+/// The address that revokes the driver's approval for every group.
+async fn list_approval(l: &Lab) -> String {
+    let (_, list) = admin(l, Method::GET, "/api/v1/drivers", None).await;
+    let id = list["drivers"][0]["approvals"][0]["id"].as_str().unwrap();
+    format!("/api/v1/update-approvals/{id}")
+}

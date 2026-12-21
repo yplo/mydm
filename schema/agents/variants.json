@@ -1,0 +1,227 @@
+{
+  "variants_format": 1,
+  "variants": [
+    {
+      "flavour": "msi-{arch}",
+      "file": "mydm-agent-{version}-windows-{arch}.msi",
+      "platform": "windows",
+      "arches": ["x86_64"],
+      "supports": [
+        {"id": "windows", "name": "Windows 10", "min_version": "17763", "min_name": "1809", "max_version": "19045", "max_name": "22H2"},
+        {"id": "windows", "name": "Windows 11", "min_version": "22000", "min_name": "21H2"},
+        {"id": "windows", "name": "Windows Server", "min_version": "17763", "min_name": "2019"}
+      ]
+    },
+    {
+      "flavour": "msi-{arch}",
+      "file": "mydm-agent-{version}-windows-{arch}.msi",
+      "platform": "windows",
+      "arches": ["aarch64"],
+      "supports": [
+        {"id": "windows", "name": "Windows 10", "min_version": "17763", "min_name": "1809", "max_version": "19045", "max_name": "22H2"},
+        {"id": "windows", "name": "Windows 11", "min_version": "22000", "min_name": "21H2"}
+      ]
+    },
+    {
+      "flavour": "msi-{arch}",
+      "file": "mydm-agent-{version}-windows-{arch}.msi",
+      "platform": "windows",
+      "arches": ["i686"],
+      "supports": [
+        {"id": "windows", "name": "Windows 10", "min_version": "17763", "min_name": "1809", "max_version": "19045", "max_name": "22H2"}
+      ]
+    },
+    {
+      "flavour": "msi-win7_{arch}",
+      "file": "mydm-agent-{version}-windows7-{arch}.msi",
+      "platform": "windows",
+      "arches": ["x86_64"],
+      "supports": [
+        {"id": "windows", "name": "Windows 7", "min_version": "7601", "min_name": "SP1", "max_version": "7601", "max_name": "SP1"},
+        {"id": "windows", "name": "Windows 8", "min_version": "9200", "min_name": "build 9200", "max_version": "9200", "max_name": "build 9200"},
+        {"id": "windows", "name": "Windows 8.1", "min_version": "9600", "min_name": "build 9600", "max_version": "9600", "max_name": "build 9600"},
+        {"id": "windows", "name": "Windows Server", "min_version": "7601", "min_name": "2008 R2 SP1", "max_version": "9600", "max_name": "2012 R2"}
+      ]
+    },
+    {
+      "flavour": "msi-win7_{arch}",
+      "file": "mydm-agent-{version}-windows7-{arch}.msi",
+      "platform": "windows",
+      "arches": ["i686"],
+      "supports": [
+        {"id": "windows", "name": "Windows 7", "min_version": "7601", "min_name": "SP1", "max_version": "7601", "max_name": "SP1"},
+        {"id": "windows", "name": "Windows 8", "min_version": "9200", "min_name": "build 9200", "max_version": "9200", "max_name": "build 9200"},
+        {"id": "windows", "name": "Windows 8.1", "min_version": "9600", "min_name": "build 9600", "max_version": "9600", "max_name": "build 9600"}
+      ]
+    },
+    {
+      "flavour": "deb-{arch}",
+      "file": "mydm-agent-{version}-linux-{arch}.deb",
+      "platform": "linux",
+      "arches": ["x86_64"],
+      "supports": [
+        {"id": "debian", "name": "Debian", "min_version": "12"},
+        {"id": "ubuntu", "name": "Ubuntu", "min_version": "22.04"},
+        {"id": "linuxmint", "name": "Linux Mint", "min_version": "21"},
+        {"id": "pop", "name": "Pop!_OS", "min_version": "22.04"}
+      ]
+    },
+    {
+      "flavour": "deb-{arch}",
+      "file": "mydm-agent-{version}-linux-{arch}.deb",
+      "platform": "linux",
+      "arches": ["aarch64"],
+      "supports": [
+        {"id": "debian", "name": "Debian", "min_version": "12"},
+        {"id": "raspbian", "name": "Raspberry Pi OS", "min_version": "12"},
+        {"id": "ubuntu", "name": "Ubuntu", "min_version": "22.04"}
+      ]
+    },
+    {
+      "flavour": "deb-{arch}",
+      "file": "mydm-agent-{version}-linux-{arch}.deb",
+      "platform": "linux",
+      "arches": ["i686"],
+      "supports": [
+        {"id": "debian", "name": "Debian", "min_version": "12", "max_version": "12"}
+      ]
+    },
+    {
+      "flavour": "deb-desktop-{arch}",
+      "file": "mydm-agent-desktop-{version}-linux-{arch}.deb",
+      "platform": "linux",
+      "arches": ["x86_64"],
+      "supports": [
+        {"id": "debian", "name": "Debian", "min_version": "12"},
+        {"id": "ubuntu", "name": "Ubuntu", "min_version": "22.04"},
+        {"id": "linuxmint", "name": "Linux Mint", "min_version": "21"},
+        {"id": "pop", "name": "Pop!_OS", "min_version": "22.04"}
+      ]
+    },
+    {
+      "flavour": "deb-desktop-{arch}",
+      "file": "mydm-agent-desktop-{version}-linux-{arch}.deb",
+      "platform": "linux",
+      "arches": ["aarch64"],
+      "supports": [
+        {"id": "debian", "name": "Debian", "min_version": "12"},
+        {"id": "raspbian", "name": "Raspberry Pi OS", "min_version": "12"},
+        {"id": "ubuntu", "name": "Ubuntu", "min_version": "22.04"}
+      ]
+    },
+    {
+      "flavour": "deb-desktop-{arch}",
+      "file": "mydm-agent-desktop-{version}-linux-{arch}.deb",
+      "platform": "linux",
+      "arches": ["i686"],
+      "supports": [
+        {"id": "debian", "name": "Debian", "min_version": "12", "max_version": "12"}
+      ]
+    },
+    {
+      "flavour": "rpm-{arch}",
+      "file": "mydm-agent-{version}-linux-{arch}.rpm",
+      "platform": "linux",
+      "arches": ["x86_64", "aarch64"],
+      "supports": [
+        {"id": "rhel", "name": "Red Hat Enterprise Linux", "min_version": "9"},
+        {"id": "rocky", "name": "Rocky Linux", "min_version": "9"},
+        {"id": "almalinux", "name": "AlmaLinux", "min_version": "9"},
+        {"id": "centos", "name": "CentOS Stream", "min_version": "9"},
+        {"id": "ol", "name": "Oracle Linux", "min_version": "9"},
+        {"id": "fedora", "name": "Fedora", "min_version": "40"},
+        {"id": "amzn", "name": "Amazon Linux", "min_version": "2023"},
+        {"id": "sles", "name": "SUSE Linux Enterprise Server", "min_version": "15.6"},
+        {"id": "opensuse-leap", "name": "openSUSE Leap", "min_version": "15.6"},
+        {"id": "opensuse-tumbleweed", "name": "openSUSE Tumbleweed"}
+      ]
+    },
+    {
+      "flavour": "rpm-{arch}",
+      "file": "mydm-agent-{version}-linux-{arch}.rpm",
+      "platform": "linux",
+      "arches": ["i686"],
+      "supports": [
+        {"id": "opensuse-tumbleweed", "name": "openSUSE Tumbleweed"}
+      ]
+    },
+    {
+      "flavour": "rpm-desktop-{arch}",
+      "file": "mydm-agent-desktop-{version}-linux-{arch}.rpm",
+      "platform": "linux",
+      "arches": ["x86_64", "aarch64"],
+      "supports": [
+        {"id": "rhel", "name": "Red Hat Enterprise Linux", "min_version": "9"},
+        {"id": "rocky", "name": "Rocky Linux", "min_version": "9"},
+        {"id": "almalinux", "name": "AlmaLinux", "min_version": "9"},
+        {"id": "centos", "name": "CentOS Stream", "min_version": "9"},
+        {"id": "ol", "name": "Oracle Linux", "min_version": "9"},
+        {"id": "fedora", "name": "Fedora", "min_version": "40"},
+        {"id": "amzn", "name": "Amazon Linux", "min_version": "2023"},
+        {"id": "sles", "name": "SUSE Linux Enterprise Server", "min_version": "15.6"},
+        {"id": "opensuse-leap", "name": "openSUSE Leap", "min_version": "15.6"},
+        {"id": "opensuse-tumbleweed", "name": "openSUSE Tumbleweed"}
+      ]
+    },
+    {
+      "flavour": "rpm-desktop-{arch}",
+      "file": "mydm-agent-desktop-{version}-linux-{arch}.rpm",
+      "platform": "linux",
+      "arches": ["i686"],
+      "supports": [
+        {"id": "opensuse-tumbleweed", "name": "openSUSE Tumbleweed"}
+      ]
+    },
+    {
+      "flavour": "static-{arch}",
+      "file": "mydm-agent-{version}-linux-{arch}",
+      "platform": "linux",
+      "arches": ["x86_64", "aarch64", "i686"],
+      "supports": [
+        {"id": "linux", "name": "Linux"}
+      ],
+      "note": "Static binary for any distribution: image-based systems (Bazzite, Silverblue, RHEL image mode), Yocto images, Alpine."
+    },
+    {
+      "flavour": "pkg-{arch}",
+      "file": "mydm-agent-{version}-freebsd-{arch}.pkg",
+      "platform": "freebsd",
+      "arches": ["x86_64", "aarch64"],
+      "supports": [
+        {"id": "freebsd", "name": "FreeBSD", "min_version": "14.0"}
+      ]
+    },
+    {
+      "flavour": "pkg-{arch}",
+      "file": "mydm-agent-{version}-freebsd-{arch}.pkg",
+      "platform": "freebsd",
+      "arches": ["i686"],
+      "supports": [
+        {"id": "freebsd", "name": "FreeBSD", "min_version": "14.0", "max_version": "14.99", "max_name": "14.x"}
+      ],
+      "note": "FreeBSD 15 no longer runs on 32-bit x86."
+    },
+    {
+      "flavour": "tray-{arch}",
+      "file": "mydm-tray-{version}-linux-{arch}",
+      "platform": "linux",
+      "arches": ["x86_64", "aarch64", "i686"],
+      "supports": [
+        {"id": "linux", "name": "Linux"}
+      ],
+      "note": "The tray on its own; the desktop packages already contain it.",
+      "download_only": true
+    },
+    {
+      "flavour": "apk-{arch}",
+      "file": "mydm-agent-{version}-android.apk",
+      "platform": "android",
+      "arches": ["any"],
+      "supports": [
+        {"id": "android", "name": "Android", "min_version": "8.0"}
+      ],
+      "note": "Signed app for every phone and tablet, without Google libraries.",
+      "download_only": true
+    }
+  ]
+}

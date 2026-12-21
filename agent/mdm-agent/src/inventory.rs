@@ -7,9 +7,10 @@
 
 use crate::sys::Sys;
 use mdm_core::api::InventoryReport;
+use mdm_core::firmware;
 use mdm_core::inventory::hash_value;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use sysinfo::{Disks, Networks, System};
 
@@ -29,6 +30,8 @@ pub fn collect(sys: &dyn Sys) -> BTreeMap<String, Value> {
     let nets = Networks::new_with_refreshed_list();
     let mut out = BTreeMap::new();
 
+    let names = names(sys);
+    let serial = serial(sys);
     let storage: u64 = disks
         .list()
         .iter()
@@ -38,9 +41,13 @@ pub fn collect(sys: &dyn Sys) -> BTreeMap<String, Value> {
     out.insert(
         "hardware".into(),
         json!({
-            "manufacturer": dmi(sys, "sys_vendor"),
-            "model": dmi(sys, "product_name"),
-            "serial": serial(sys),
+            "manufacturer": names.maker(),
+            "model": firmware::real(&names.product),
+            // What people call it; `model` can be a maker's code (Lenovo: `20XWCTO1WW`).
+            "product_name": names.name(),
+            "serial": serial.as_ref().map(|(s, _)| s),
+            // `baseboard` or `system_uuid` when the firmware has no system serial number.
+            "serial_source": serial.as_ref().and_then(|(_, from)| *from),
             "asset_tag": asset_tag(sys),
             "cpu": s.cpus().first().map(|c| c.brand().trim().to_string()),
             "cpu_count": s.cpus().len(),
@@ -87,11 +94,13 @@ pub fn collect(sys: &dyn Sys) -> BTreeMap<String, Value> {
     let mut ifs: Vec<Value> = nets
         .iter()
         .map(|(name, d)| {
-            json!({
-                "name": name,
-                "mac": d.mac_address().to_string(),
-                "addresses": d.ip_networks().iter().map(|n| format!("{}/{}", n.addr, n.prefix)).collect::<Vec<_>>(),
-            })
+            // The library gives them in any order: sorted, the same addresses aren't sent again.
+            let addresses: std::collections::BTreeSet<String> = d
+                .ip_networks()
+                .iter()
+                .map(|n| format!("{}/{}", n.addr, n.prefix))
+                .collect();
+            json!({"name": name, "mac": d.mac_address().to_string(), "addresses": addresses})
         })
         .collect();
     ifs.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
@@ -117,6 +126,13 @@ pub fn collect(sys: &dyn Sys) -> BTreeMap<String, Value> {
     if let Some(s) = crate::plugins::services::inventory(sys) {
         out.insert(
             mdm_core::services::SECTION.into(),
+            serde_json::to_value(s).unwrap_or_default(),
+        );
+    }
+    // systemd services, sockets, timers and paths (contract §52.2).
+    if let Some(s) = crate::plugins::systemd_units::inventory(sys) {
+        out.insert(
+            mdm_core::systemd_units::SECTION.into(),
             serde_json::to_value(s).unwrap_or_default(),
         );
     }
@@ -177,6 +193,7 @@ pub const NEWER_SECTIONS: &[&str] = &[
     JAILS_SECTION,
     mdm_core::services::SECTION,
     mdm_core::services::PROTECTION_SECTION,
+    mdm_core::systemd_units::SECTION,
     mdm_core::directory_signin::SECTION,
     mdm_core::password_reset::SECTION,
     mdm_core::provenance::SECTION,
@@ -212,51 +229,110 @@ fn freebsd_version(sys: &dyn Sys) -> Option<Value> {
     Some(json!({"kernel": l.next(), "userland": l.next()}))
 }
 
+/// The registry's copy of the firmware strings.
+const BIOS_KEY: &str = r"HKLM\HARDWARE\DESCRIPTION\System\BIOS";
+
+/// One SMBIOS string, by its name under Linux's `/sys/class/dmi/id`. On Windows the registry has
+/// the names but no serial numbers ([`windows_ids`]).
 fn dmi(sys: &dyn Sys, field: &str) -> Option<String> {
-    if cfg!(windows) {
-        return windows_bios(field);
-    }
-    if sys.platform() == mdm_core::Platform::Freebsd {
-        // The loader hands the SMBIOS strings to the kernel environment.
-        let var = match field {
-            "sys_vendor" => "smbios.system.maker",
-            "product_name" => "smbios.system.product",
-            "product_serial" => "smbios.system.serial",
-            "chassis_asset_tag" => "smbios.chassis.tag",
-            "board_asset_tag" => "smbios.planar.tag",
-            _ => return None,
-        };
-        let o = sys.run("kenv", &["-q", var]).ok()?;
-        return Some(o.stdout.trim().to_string()).filter(|s| o.ok() && !s.is_empty());
-    }
-    sys.read_string(&Path::new("/sys/class/dmi/id").join(field))
-        .ok()
-        .flatten()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+    let text = match sys.platform() {
+        mdm_core::Platform::Windows => {
+            let name = match field {
+                "sys_vendor" => "SystemManufacturer",
+                "product_name" => "SystemProductName",
+                "product_version" => "SystemVersion",
+                "product_family" => "SystemFamily",
+                "board_vendor" => "BaseBoardManufacturer",
+                "board_name" => "BaseBoardProduct",
+                _ => return None,
+            };
+            match sys.reg_get(BIOS_KEY, name) {
+                Ok(Some(
+                    crate::sys::RegValue::String(s) | crate::sys::RegValue::ExpandString(s),
+                )) => s,
+                _ => return None,
+            }
+        }
+        mdm_core::Platform::Freebsd => {
+            // The loader hands the SMBIOS strings to the kernel environment.
+            let var = match field {
+                "sys_vendor" => "smbios.system.maker",
+                "product_name" => "smbios.system.product",
+                "product_version" => "smbios.system.version",
+                "product_family" => "smbios.system.family",
+                "product_serial" => "smbios.system.serial",
+                "product_uuid" => "smbios.system.uuid",
+                "board_vendor" => "smbios.planar.maker",
+                "board_name" => "smbios.planar.product",
+                "board_serial" => "smbios.planar.serial",
+                "chassis_asset_tag" => "smbios.chassis.tag",
+                "board_asset_tag" => "smbios.planar.tag",
+                _ => return None,
+            };
+            let o = sys.run("kenv", &["-q", var]).ok()?;
+            if !o.ok() {
+                return None;
+            }
+            o.stdout
+        }
+        _ => sys
+            .read_string(&Path::new("/sys/class/dmi/id").join(field))
+            .ok()
+            .flatten()?,
+    };
+    Some(text.trim().to_string()).filter(|s| !s.is_empty())
 }
 
-fn serial(sys: &dyn Sys) -> Option<String> {
-    if cfg!(windows) {
-        let o = sys
-            .run(
-                "powershell.exe",
-                &[
-                    "-NoProfile",
-                    "-NonInteractive",
-                    "-Command",
-                    "(Get-CimInstance Win32_BIOS).SerialNumber",
-                ],
-            )
-            .ok()?;
-        return Some(o.stdout.trim().to_string()).filter(|s| !s.is_empty());
+fn names(sys: &dyn Sys) -> firmware::Names {
+    firmware::Names {
+        vendor: dmi(sys, "sys_vendor"),
+        product: dmi(sys, "product_name"),
+        version: dmi(sys, "product_version"),
+        family: dmi(sys, "product_family"),
+        board_vendor: dmi(sys, "board_vendor"),
+        board_product: dmi(sys, "board_name"),
     }
-    dmi(sys, "product_serial")
+}
+
+/// System serial, mainboard serial and system UUID, one line each. `$x` in quotes keeps an empty
+/// value's line.
+const WINDOWS_IDS: &str = "$b=(Get-CimInstance Win32_BIOS).SerialNumber; \
+$m=(Get-CimInstance Win32_BaseBoard | Select-Object -First 1).SerialNumber; \
+$u=(Get-CimInstance Win32_ComputerSystemProduct).UUID; \"system=$b\"; \"board=$m\"; \"uuid=$u\"";
+
+fn windows_ids(sys: &dyn Sys) -> [Option<String>; 3] {
+    let out = sys
+        .run(
+            "powershell.exe",
+            &["-NoProfile", "-NonInteractive", "-Command", WINDOWS_IDS],
+        )
+        .map(|o| o.stdout)
+        .unwrap_or_default();
+    ["system=", "board=", "uuid="].map(|key| {
+        out.lines()
+            .find_map(|l| l.trim().strip_prefix(key))
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    })
+}
+
+/// The machine's serial number and where it comes from: many makers leave a placeholder
+/// (`Default string`) as the system serial, so the mainboard's number or the system UUID stands in.
+fn serial(sys: &dyn Sys) -> Option<(String, Option<&'static str>)> {
+    let [system, mut board, mut uuid] = match sys.platform() {
+        mdm_core::Platform::Windows => windows_ids(sys),
+        _ => ["product_serial", "board_serial", "product_uuid"].map(|f| dmi(sys, f)),
+    };
+    // Containers see their host's firmware: a stand-in would make them all the same device.
+    if crate::virtualization::detect(sys).0 == mdm_core::virtualization::Kind::Container {
+        (board, uuid) = (None, None);
+    }
+    firmware::device_serial(system.as_deref(), board.as_deref(), uuid.as_deref())
 }
 
 /// The asset tag set in the firmware (BIOS/UEFI chassis or board tag), if any.
 fn asset_tag(sys: &dyn Sys) -> Option<String> {
-    let v = if cfg!(windows) {
+    let v = if sys.platform() == mdm_core::Platform::Windows {
         let o = sys
             .run(
                 "powershell.exe",
@@ -268,43 +344,14 @@ fn asset_tag(sys: &dyn Sys) -> Option<String> {
                 ],
             )
             .ok()?;
-        o.stdout.trim().to_string()
+        Some(o.stdout.trim().to_string())
     } else {
-        dmi(sys, "chassis_asset_tag")
-            .or_else(|| dmi(sys, "board_asset_tag"))
-            .unwrap_or_default()
+        ["chassis_asset_tag", "board_asset_tag"]
+            .iter()
+            .filter_map(|f| dmi(sys, f))
+            .find(|t| !firmware::is_placeholder(t))
     };
-    let l = v.to_ascii_lowercase();
-    (!v.is_empty()
-        && ![
-            "no asset tag",
-            "default string",
-            "to be filled by o.e.m.",
-            "none",
-            "asset-1234567890",
-        ]
-        .contains(&l.as_str()))
-    .then_some(v)
-}
-
-#[cfg(windows)]
-fn windows_bios(field: &str) -> Option<String> {
-    use winreg::{enums::HKEY_LOCAL_MACHINE, RegKey};
-    let name = match field {
-        "sys_vendor" => "SystemManufacturer",
-        "product_name" => "SystemProductName",
-        _ => return None,
-    };
-    RegKey::predef(HKEY_LOCAL_MACHINE)
-        .open_subkey(r"HARDWARE\DESCRIPTION\System\BIOS")
-        .ok()?
-        .get_value::<String, _>(name)
-        .ok()
-}
-
-#[cfg(not(windows))]
-fn windows_bios(_: &str) -> Option<String> {
-    None
+    v.filter(|t| !firmware::is_placeholder(t))
 }
 
 /// Installed software: dpkg, rpm or opkg on Linux, the Uninstall keys on Windows.
@@ -329,6 +376,7 @@ pub fn apps(sys: &dyn Sys) -> Vec<Value> {
     ) {
         if o.ok() {
             apps = parse_tsv(&installed_dpkg(&o.stdout), "deb");
+            mark_desktop_apps(&mut apps, desktop_packages(sys, "deb"));
         }
     }
     if apps.is_empty() && !cfg!(windows) {
@@ -338,6 +386,7 @@ pub fn apps(sys: &dyn Sys) -> Vec<Value> {
         ) {
             if o.ok() {
                 apps = parse_tsv(&o.stdout, "rpm");
+                mark_desktop_apps(&mut apps, desktop_packages(sys, "rpm"));
             }
         }
     }
@@ -351,6 +400,84 @@ pub fn apps(sys: &dyn Sys) -> Vec<Value> {
     }
     apps.truncate(mdm_core::inventory::MAX_APPS);
     apps
+}
+
+/// The packages that put a program in the desktop's menu: those owning a `.desktop` file in
+/// `/usr/share/applications` that isn't hidden. Read-only; empty on a server without any.
+fn desktop_packages(sys: &dyn Sys, kind: &str) -> BTreeSet<String> {
+    let dir = Path::new("/usr/share/applications");
+    let shown: Vec<String> = sys
+        .list_dir(dir)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|f| f.ends_with(".desktop"))
+        .filter(|f| {
+            let text = sys.read_string(&dir.join(f)).ok().flatten();
+            text.is_some_and(|t| menu_entry(&t))
+        })
+        .map(|f| format!("/usr/share/applications/{f}"))
+        .collect();
+    let mut out = BTreeSet::new();
+    for files in shown.chunks(200) {
+        let mut args = match kind {
+            "deb" => vec!["-S"],
+            _ => vec!["-qf", "--qf", "%{NAME}\n"],
+        };
+        args.extend(files.iter().map(String::as_str));
+        let program = if kind == "deb" { "dpkg-query" } else { "rpm" };
+        // Both exit non-zero when some file belongs to no package, and still answer the rest.
+        let Ok(o) = sys.run(program, &args) else {
+            continue;
+        };
+        for line in o.stdout.lines() {
+            if kind == "deb" {
+                // "vlc-bin, vlc:amd64: /usr/share/applications/vlc.desktop"
+                let Some((owners, _)) = line.split_once(": /") else {
+                    continue;
+                };
+                // A diversion names no owner.
+                if owners.starts_with("diversion ") {
+                    continue;
+                }
+                out.extend(
+                    owners
+                        .split(", ")
+                        .map(|p| p.split(':').next().unwrap_or(p).to_string()),
+                );
+            } else if !line.contains(' ') {
+                out.insert(line.trim().to_string());
+            }
+        }
+    }
+    out
+}
+
+/// Whether a `.desktop` file is a program the menu shows.
+fn menu_entry(text: &str) -> bool {
+    let mut main = false;
+    let mut program = false;
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            main = line == "[Desktop Entry]";
+        } else if let Some((k, v)) = line.split_once('=').filter(|_| main) {
+            match (k.trim(), v.trim()) {
+                ("NoDisplay" | "Hidden", "true") => return false,
+                ("Type", "Application") => program = true,
+                _ => {}
+            }
+        }
+    }
+    program
+}
+
+/// Report desktop programs as `user`, so the console can list them apart from the system's
+/// packages (`os`).
+fn mark_desktop_apps(apps: &mut [Value], desktop: BTreeSet<String>) {
+    for a in apps {
+        if a["name"].as_str().is_some_and(|n| desktop.contains(n)) {
+            a["source"] = json!("user");
+        }
+    }
 }
 
 /// Keep only packages dpkg has installed (status abbreviation `ii`, `hi`, …: second letter
@@ -728,6 +855,50 @@ mod security_tests {
     use crate::sys::FakeSys;
 
     #[test]
+    fn linux_programs_in_the_menu_are_told_from_system_packages() {
+        let entry = |extra: &str| format!("[Desktop Entry]\nType=Application\nName=x\n{extra}");
+        for kind in ["deb", "rpm"] {
+            let sys = crate::sys::FakeSys::new(mdm_core::Platform::Linux);
+            for (file, text) in [
+                ("vlc.desktop", entry("")),
+                // `NoDisplay` of an action doesn't hide the program.
+                (
+                    "code.desktop",
+                    entry("[Desktop Action new]\nNoDisplay=true\n"),
+                ),
+                ("helper.desktop", entry("NoDisplay=true\n")),
+                ("mimeinfo.cache", "x".into()),
+            ] {
+                let path = Path::new("/usr/share/applications").join(file);
+                sys.write(&path, text.as_bytes(), 0o644).unwrap();
+            }
+            // Both tools complain about a file without an owner and answer the rest.
+            sys.answer(
+                "dpkg-query -S",
+                1,
+                "diversion by dash from: /usr/share/x\n\
+                 vlc:amd64: /usr/share/applications/vlc.desktop\n\
+                 code, code-extra: /usr/share/applications/code.desktop\n",
+            );
+            sys.answer(
+                "rpm -qf",
+                1,
+                "vlc\nfile /x is not owned by any package\ncode\n",
+            );
+            let found = desktop_packages(&sys, kind);
+            assert!(found.contains("vlc") && found.contains("code"), "{found:?}");
+            assert_eq!(found.len(), if kind == "deb" { 3 } else { 2 }, "{found:?}");
+            let asked = sys.commands.lock().unwrap().join("\n");
+            assert!(!asked.contains("helper.desktop"), "{asked}");
+
+            let mut apps = parse_tsv("bash\t5.2\tU\ncode\t1.9\tM\nvlc\t3.0\tU\n", kind);
+            mark_desktop_apps(&mut apps, found);
+            let sources: Vec<&str> = apps.iter().filter_map(|a| a["source"].as_str()).collect();
+            assert_eq!(sources, ["os", "user", "user"]);
+        }
+    }
+
+    #[test]
     fn opkg_packages() {
         // `apps()` reads the real Windows programs on Windows, so check the opkg parsing itself
         // there; on Linux the whole fallback chain.
@@ -800,5 +971,105 @@ mod security_tests {
             windows_security_from(&only_data)["encryption"]["system_encrypted"],
             false
         );
+    }
+}
+
+#[cfg(test)]
+mod firmware_tests {
+    use super::*;
+    use crate::sys::{FakeSys, RegValue};
+    use mdm_core::Platform;
+
+    const UUID: &str = "B7686C80-7088-11EE-8CDC-9A61A00C4700";
+
+    fn windows(system: &str, board: &str, uuid: &str) -> FakeSys {
+        let s = FakeSys::new(Platform::Windows);
+        s.answer(
+            "powershell.exe -NoProfile -NonInteractive -Command $b=",
+            0,
+            &format!("system={system}\r\nboard={board}\r\nuuid={uuid}\r\n"),
+        );
+        s
+    }
+
+    /// The owner's own PC, 20 Dec 2026: the maker filled in the mainboard's serial only.
+    #[test]
+    fn windows_placeholder_serial_falls_back() {
+        let s = windows("Default string", "K7BSC784042A1040988", UUID);
+        for (name, value) in [
+            ("SystemManufacturer", "Micro Computer (HK) Tech Limited"),
+            ("SystemProductName", "Venus series"),
+            ("SystemVersion", "Default string"),
+            ("SystemFamily", "Default string"),
+            ("BaseBoardProduct", "F7BSC"),
+        ] {
+            s.reg_set(BIOS_KEY, name, &RegValue::String(value.into()))
+                .unwrap();
+        }
+        assert_eq!(
+            serial(&s),
+            Some(("K7BSC784042A1040988".into(), Some(firmware::BASEBOARD)))
+        );
+        assert_eq!(names(&s).name(), Some("Venus series"));
+        let hw = &collect(&s)["hardware"];
+        assert_eq!(hw["serial"], "K7BSC784042A1040988");
+        assert_eq!(hw["serial_source"], "baseboard");
+        assert_eq!(hw["product_name"], "Venus series");
+        assert_eq!(hw["model"], "Venus series");
+        assert_eq!(hw["manufacturer"], "Micro Computer (HK) Tech Limited");
+    }
+
+    #[test]
+    fn windows_system_serial_comes_first_and_the_uuid_last() {
+        let s = windows("PF3ABC12", "L1HF1234567", UUID);
+        assert_eq!(serial(&s), Some(("PF3ABC12".into(), None)));
+        assert!(collect(&s)["hardware"]["serial_source"].is_null());
+        assert_eq!(
+            serial(&windows("", "", UUID)),
+            Some((UUID.to_lowercase(), Some(firmware::SYSTEM_UUID)))
+        );
+        assert_eq!(serial(&windows("None", "Default string", "")), None);
+    }
+
+    #[test]
+    fn linux_and_freebsd_fall_back_too() {
+        let s = FakeSys::new(Platform::Linux);
+        s.put(
+            "/sys/class/dmi/id/product_serial",
+            "To Be Filled By O.E.M.\n",
+        );
+        s.put("/sys/class/dmi/id/board_serial", "K7BSC784042A1040988\n");
+        s.put("/sys/class/dmi/id/sys_vendor", "LENOVO\n");
+        s.put("/sys/class/dmi/id/product_name", "20XWCTO1WW\n");
+        s.put(
+            "/sys/class/dmi/id/product_version",
+            "ThinkPad X1 Carbon Gen 9\n",
+        );
+        assert_eq!(
+            serial(&s),
+            Some(("K7BSC784042A1040988".into(), Some(firmware::BASEBOARD)))
+        );
+        let hw = &collect(&s)["hardware"];
+        assert_eq!(hw["product_name"], "ThinkPad X1 Carbon Gen 9");
+        assert_eq!(hw["model"], "20XWCTO1WW");
+
+        let s = FakeSys::new(Platform::Freebsd);
+        s.answer("kenv -q smbios.system.serial", 0, "Default string\n");
+        s.answer("kenv -q smbios.system.uuid", 0, UUID);
+        assert_eq!(
+            serial(&s),
+            Some((UUID.to_lowercase(), Some(firmware::SYSTEM_UUID)))
+        );
+    }
+
+    /// Containers on one host see the same firmware and must not count as the same device.
+    #[test]
+    fn containers_get_no_stand_in() {
+        let s = FakeSys::new(Platform::Linux);
+        s.put("/sys/class/dmi/id/product_serial", "Default string\n");
+        s.put("/sys/class/dmi/id/board_serial", "K7BSC784042A1040988\n");
+        s.put("/sys/class/dmi/id/product_uuid", UUID);
+        s.put("/.dockerenv", "");
+        assert_eq!(serial(&s), None);
     }
 }

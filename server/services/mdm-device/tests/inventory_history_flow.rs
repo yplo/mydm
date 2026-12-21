@@ -131,6 +131,68 @@ async fn admin_get(a: &Apps, uri: &str) -> Value {
     v
 }
 
+/// Free space, the order of addresses and a ZFS pool's shrinking total leave no row; a new disk
+/// and another address do. The current copy always has the newest figures.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn the_timeline_leaves_out_what_only_moves(opts: PgPoolOptions, connect: PgConnectOptions) {
+    let pool = guarded(opts, connect).await;
+    let a = apps(&pool);
+    let sections = |free: u64, extra: bool, addresses: Value| {
+        let mut disks = vec![
+            json!({"mount": "/", "fs": "ext4", "total_bytes": 1000, "free_bytes": free}),
+            json!({"mount": "/tank", "fs": "zfs", "total_bytes": 500 + free, "free_bytes": free}),
+        ];
+        if extra {
+            disks.push(
+                json!({"mount": "/data", "fs": "ext4", "total_bytes": 2000, "free_bytes": 1}),
+            );
+        }
+        let total: u64 = disks
+            .iter()
+            .map(|d| d["total_bytes"].as_u64().unwrap())
+            .sum();
+        json!({
+            "hardware": {"model": "X1", "storage_bytes": total, "disks": disks},
+            "network": {"interfaces": [{"name": "eth0", "mac": "00:0c:29:b5:bb:f8", "addresses": addresses}]},
+        })
+    };
+    let home = json!(["192.168.1.5/24", "fe80::1/64"]);
+    let (id, cred, _) = enrolled(&a, "lab-noise", sections(400, false, home)).await;
+    let enrolled_at = Utc::now();
+    let rows = || async {
+        let uri = format!("/api/v1/devices/{id}/timeline?kinds=hardware,inventory&limit=200");
+        let since = q(enrolled_at);
+        let tl = admin_get(&a, &uri).await;
+        let mut items: Vec<String> = tl["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["at"].as_str().unwrap() > since.as_str())
+            .flat_map(|r| r["params"]["changes"].as_array().unwrap().clone())
+            .map(|c| c["item"].as_str().unwrap().to_string())
+            .collect();
+        items.sort();
+        items
+    };
+
+    let swapped = json!(["fe80::1/64", "192.168.1.5/24"]);
+    report(&a, &cred, sections(300, false, swapped.clone())).await;
+    assert_eq!(rows().await, Vec::<String>::new());
+    let v = admin_get(&a, &format!("/api/v1/devices/{id}/inventory")).await;
+    assert_eq!(
+        v["sections"]["hardware"]["data"]["disks"][0]["free_bytes"],
+        300
+    );
+
+    report(&a, &cred, sections(200, true, swapped)).await;
+    assert_eq!(rows().await, vec!["disk:total:", "disks", "storage_bytes"]);
+    report(&a, &cred, sections(200, true, json!(["192.168.1.9/24"]))).await;
+    assert_eq!(
+        rows().await,
+        vec!["disk:total:", "disks", "interfaces", "storage_bytes"]
+    );
+}
+
 #[sqlx::test(migrator = "mdm_db::MIGRATOR")]
 async fn components_as_of_and_timeline(opts: PgPoolOptions, connect: PgConnectOptions) {
     let pool = guarded(opts, connect).await;

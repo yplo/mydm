@@ -57,6 +57,9 @@ const STAGING_READ: &[&str] = &[
     "setup_steps",
     "agent_releases",
     "os_update_catalogs",
+    // Part of the columns of tracked apps (`app_updates::sources`).
+    "package_icons",
+    "app_versions",
 ];
 
 /// The statements that let `role` (an existing login role: lower-case letters, digits, `_`) run
@@ -94,6 +97,60 @@ pub fn staging_grants(role: &str) -> Result<Vec<String>, String> {
         format!("GRANT UPDATE (outcome) ON setup_steps TO {r}"),
         format!("GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO {r}"),
     ])
+}
+
+/// Make sure requests can run as `mdm_app` on this database, the role of row-level security
+/// ([`crate::tenant_scope`]). Its migration does this once, but a backup is restored without
+/// roles and rights (`pg_restore --no-privileges`) and with that migration already recorded: on a
+/// new PostgreSQL server the role is missing, and where it exists (another MyDM database on the
+/// same server) it has no rights on the restored tables. So it is checked after the migrations at
+/// every start. Returns whether something had to be put back; a login that may not create roles
+/// or isn't the owner leaves things as they are.
+pub async fn ensure_app_role(pool: &PgPool) -> sqlx::Result<bool> {
+    let complete = "SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'mdm_app')
+           AND NOT EXISTS (SELECT 1 FROM pg_class c
+             JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = current_schema()
+             WHERE c.relkind IN ('r', 'p')
+               AND NOT has_table_privilege(
+                 (SELECT oid FROM pg_roles WHERE rolname = 'mdm_app'), c.oid, 'SELECT'))";
+    if sqlx::query_scalar::<_, bool>(complete)
+        .fetch_one(pool)
+        .await?
+    {
+        return Ok(false);
+    }
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('mdm:app_role', 0))")
+        .execute(&mut *tx)
+        .await?;
+    // The statements of migration 20261205000900_row_level_security, then later revokes.
+    sqlx::query(
+        "DO $$
+         BEGIN
+             IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'mdm_app') THEN
+                 CREATE ROLE mdm_app NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+             END IF;
+             EXECUTE format('GRANT CONNECT, TEMPORARY ON DATABASE %I TO mdm_app', current_database());
+             EXECUTE format('GRANT USAGE ON SCHEMA %I TO mdm_app', current_schema());
+             EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA %I TO mdm_app', current_schema());
+             EXECUTE format('GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA %I TO mdm_app', current_schema());
+             EXECUTE format('GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA %I TO mdm_app', current_schema());
+             EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA %I GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO mdm_app', current_schema());
+             EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA %I GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO mdm_app', current_schema());
+             EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA %I GRANT EXECUTE ON FUNCTIONS TO mdm_app', current_schema());
+             -- What later migrations take back from requests (and the restore forgot too, also for
+             -- PUBLIC): a new REVOKE in a migration is repeated here.
+             REVOKE UPDATE, DELETE ON custom_role_versions FROM mdm_app;
+             REVOKE ALL ON FUNCTION mdm_history_protect(regclass) FROM PUBLIC, mdm_app;
+             REVOKE ALL ON FUNCTION mdm_history_partitions() FROM PUBLIC, mdm_app;
+             REVOKE ALL ON FUNCTION mdm_history_drop_months(text, timestamptz) FROM PUBLIC, mdm_app;
+         END
+         $$",
+    )
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(true)
 }
 
 /// The newest migration this build knows.

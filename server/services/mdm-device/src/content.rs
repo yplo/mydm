@@ -120,6 +120,20 @@ pub(crate) fn respond(
         .unwrap_or_default()
 }
 
+/// The answer with `slot` held by its body: given back when the last byte is out, or when the
+/// device disconnects and the body is dropped.
+fn holding(resp: Response, slot: crate::pacing::Slot) -> Response {
+    resp.map(|body| {
+        Body::from_stream(futures_util::stream::unfold(
+            (body.into_data_stream(), slot),
+            |(mut body, slot)| async move {
+                use futures_util::StreamExt;
+                body.next().await.map(|chunk| (chunk, (body, slot)))
+            },
+        ))
+    })
+}
+
 /// A public download from the content store, with byte ranges: a phone's download manager resumes
 /// an interrupted agent download with `Range`, and a `200` to that ends the download with
 /// "cannot resume" (QR spike, docs/design/android-kiosk-mode-and-qr-provisioning.md).
@@ -227,7 +241,8 @@ pub(crate) async fn may_download(
 }
 
 /// `GET /device/v1/content/{sha256}` (with byte ranges; upstream blobs through pass-through),
-/// only for content named for this device ([`may_download`]).
+/// only for content named for this device ([`may_download`]). With `Mdm-Download: scheduled` it
+/// may be told to come back ([`crate::pacing`]).
 pub async fn device_download(
     State(st): State<AppState>,
     AuthedDevice(dev): AuthedDevice,
@@ -245,16 +260,31 @@ pub async fn device_download(
         tracing::info!(device = %dev.id, sha256, "content not named for this device");
         return Err(ApiError::NotFound);
     }
+    // Before the source is opened: a pass-through one starts a download of its own.
+    let values = st.settings.get(&st.pool, dev.tenant_id).await?;
+    let (group, own) = mdm_db::pacing::for_device(&st.pool, dev.tenant_id, dev.id).await?;
+    let limit = |key: &str| values.int(key).max(0) as u64;
+    let max_group = match own {
+        Some(n) => n.max(0) as u64,
+        None => limit("content.group_downloads_at_once"),
+    };
+    let Some(slot) = st.pacer.take(
+        (dev.tenant_id, group),
+        limit("content.downloads_at_once"),
+        max_group,
+        crate::pacing::may_wait(&headers),
+        std::time::Instant::now(),
+    ) else {
+        let retry = limit("devices.busy_retry_secs").max(1);
+        tracing::debug!(device = %dev.id, ?group, "download waits its turn");
+        return Ok(crate::busy::busy_response(retry, rand::random::<f64>()));
+    };
     let (src, size) = source(&st, Some(dev.tenant_id), &sha256)
         .await?
         .ok_or(ApiError::NotFound)?;
-    Ok(respond(
-        src,
-        size,
-        &sha256,
-        &blob.media_type,
-        &headers,
-        false,
+    Ok(holding(
+        respond(src, size, &sha256, &blob.media_type, &headers, false),
+        slot,
     ))
 }
 

@@ -29,7 +29,13 @@ static IN_FLIGHT: AtomicU64 = AtomicU64::new(0);
 pub fn deferrable(path: &str) -> bool {
     matches!(
         path,
-        "/checkin" | "/sync" | "/inventory" | "/reports" | "/acks" | "/compliance/results"
+        "/checkin"
+            | "/sync"
+            | "/inventory"
+            | "/reports"
+            | "/acks"
+            | "/compliance/results"
+            | "/network-certificate"
     )
 }
 

@@ -479,6 +479,7 @@
   "Why do you need them (required)": "Warum brauchen Sie sie (erforderlich)",
   "Wi-Fi and network": "WLAN und Netzwerk",
   "Windows saved credentials": "Gespeicherte Windows-Anmeldeinformationen",
+  "Linux services": "Linux-Dienste",
   "Windows services": "Windows-Dienste",
   "Windows settings": "Windows-Einstellungen",
   "Windows Update source": "Windows Update-Quelle",
@@ -526,5 +527,7 @@
   "Your temporary admin rights have ended. Programs you started as administrator keep running until you close them.": "Ihre befristeten Admin-Rechte sind beendet. Programme, die Sie als Administrator gestartet haben, laufen weiter, bis Sie sie schließen.",
   "Runtimes": "Laufzeiten",
   "Kubernetes (k3s)": "Kubernetes (k3s)",
-  "Apps on Kubernetes": "Apps auf Kubernetes"
+  "Apps on Kubernetes": "Apps auf Kubernetes",
+  "Re-enrollment needed": "Erneute Registrierung nötig",
+  "This device was out of contact for too long to reconnect by itself. Your settings stay in force. Ask your IT department to enroll it again.": "Dieses Gerät war zu lange ohne Verbindung und kann sich nicht mehr selbst verbinden. Ihre Einstellungen bleiben in Kraft. Bitten Sie Ihre IT-Abteilung, es neu zu registrieren."
 }

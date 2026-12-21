@@ -64,6 +64,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `feed_packages.rs` | Package lists of feeds, for the console's package browser and name suggestions (PLAN.md, "Upstream updates", package browser and offline search cache): the full index of apt and F-Droid repositories (checked against their signature), and … |
 | `group_membership.rs` | The counter of signed group lists (`group_membership@1`, docs/contracts/v1.md §7). |
 | `groups.rs` | Device groups (PLAN.md, "Groups and targeting"): create, list, check, and `archive`, which deletes a group by marking it deleted and renaming it so its history is kept. |
+| `icon_sizes.rs` | How large the apps' icons are, and what an app shows instead of a small one (docs/design/console-look-and-feel-icons-and-layout.md, "Build spec: sharper icons"). |
 | `impersonation.rs` | Console sessions with another account's rights (docs/design/role-based-access-control-for-admins.md, "Build spec: signing in as another account"). |
 | `ingest.rs` | Ingest queue: device reports waiting to be applied (docs/design/scalability-device-side-decisions-queues-and-server-pools.md, "Build spec: ingest queue"). |
 | `install_plans.rs` | Install plans (docs/contracts/v1.md §38): the lookups the plan check makes per item, all by index, and the latest plan of each device (`device_install_plans`, one row per device). |
@@ -74,6 +75,8 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `oidc.rs` | Identity provider settings (`identity_providers`, one per tenant), OIDC login state and admin sessions (PLAN.md, "Role-based access control for admins": "OIDC and LDAP groups map to admin roles"; … |
 | `os_catalog.rs` | Downloading the Windows update catalog (table `os_catalog_sync`, one row per tenant; docs/design/windows-updates-from-the-wsus-catalog.md, "Downloading the catalog"). |
 | `os_updates.rs` | Windows update catalog (PLAN.md, "One place for apps and updates"): the updates of the imported wsusscn2.cab, their payload files and which content-store blob holds each file. |
+| `pacing.rs` | Download pacing per device group (docs/design/scalability-device-side-decisions-queues-and-server-pools.md, "Build spec: download pacing per group"): a group's own number of downloads at once. |
+| `package_icons.rs` | Icons read from app packages (docs/design/console-look-and-feel-icons-and-layout.md, "Build spec: app icons from packages"). |
 | `pass_through.rs` | Pass-through downloads (PLAN.md, "Pass-through downloads (proxy instead of storing)"): blobs that live upstream instead of in the content store (`content_blobs.location = 'upstream'`), whether pass-through is on (the setting, or switched … |
 | `password_resets.rs` | Remote password resets (docs/contracts/v1.md §40): who asked, who approved, and what the device made of it. |
 | `passwords.rs` | Argon2id password hashes with a scheme prefix (`a2id$<PHC string>`), so the parameters can be raised later and old hashes still verify. |
@@ -81,6 +84,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `policies.rs` | Policies, immutable signed versions, group assignments and group manifests (PLAN.md, "Policy model"; docs/contracts/v1.md §5). |
 | `preferences.rs` | Per-admin console preferences (PLAN.md, "Languages and translations"): today only the console language. |
 | `ransomware.rs` | Ransomware incidents (docs/contracts/v1.md §47): stored once per device and ID, then `open` until an admin resolves them ([`resolve`]) and again after [`reopen`]. |
+| `reconnect.rs` | Devices waiting to be let back into their record after their certificate ended longer ago than the recovery path renews by itself (docs/design/expired-certificates-and-reconnecting.md "Build spec: letting a device back into its record"). |
 | `releases.rs` | Signed desktop agent releases (`agent_release@1`, signed offline with the release key; README phase 5, "signed self-update with rollback"). |
 | `replacements.rs` | Device replacements (docs/contracts/v1.md §43): an admin names the device new hardware replaces; enrollment links the new record to it; a background step wipes and retires the old one as chosen. |
 | `roles.rs` | Restricted PostgreSQL roles for services that don't own the schema (staging hardening, 30 Nov 2026 security review; PLAN.md, per-service DB roles). |
@@ -90,7 +94,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `scripts.rs` | Script library, versions, runs and run output (docs/design/remote-commands-and-scripts.md). |
 | `security_tools.rs` | Fleet views of the security tools inventory (PLAN.md, Device inventory and change history: security tools). |
 | `server_versions.rs` | The server versions a tenant has run (docs/design/key-setup-and-upgrade-wizards.md, "Part 2: the upgrade wizard"): recorded at each start of `mdm-api`, read by the upgrade wizard. |
-| `services.rs` | Windows services across the fleet (contract §26.4; PLAN.md, Windows service hardening): read from the `services` inventory section each Windows agent reports (`device_inventory`), so no table of its own. |
+| `services.rs` | Windows and Linux services across the fleet (contract §26.4, §52.3): read from the inventory section each agent reports (`services` on Windows, `systemd_units` on Linux; in `device_inventory`), so no table of its own. |
 | `settings.rs` | Global server settings: the registry, validation, storage and a short per-process cache (PLAN.md, Configurable settings -> Global server settings page). |
 | `setup.rs` | One-time setup steps at the first start (default feeds, demo data; `mdm-api` `setup.rs`): `setup_steps` records each step once per tenant with what it did, so a step never runs twice and an admin deleting what it made doesn't see it come … |
 | `signin.rs` | Sign-in requests of the sign-in broker (docs/design/identity-sso-and-sign-in-security.md, "One web sign-in for every device flow (the sign-in broker)"): a device asks, the person signs in on `/s/<code>` and approves or denies, the device … |

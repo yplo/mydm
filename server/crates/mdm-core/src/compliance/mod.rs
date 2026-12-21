@@ -26,8 +26,8 @@ pub mod scap;
 pub mod setting;
 
 pub use eval::{
-    evaluate, remediation_plan, Counts, FileInfo, ModuleInfo, MountInfo, Observed, Probe,
-    ProbeError, ProfileState, RemediationConflict, RemediationPlan, Report, RuleOutcome,
+    evaluate, remediation_plan, AntimalwareInfo, Counts, FileInfo, ModuleInfo, MountInfo, Observed,
+    Probe, ProbeError, ProfileState, RemediationConflict, RemediationPlan, Report, RuleOutcome,
     RuleResult, ServiceInfo,
 };
 
@@ -167,6 +167,15 @@ pub enum Check {
     /// A Linux kernel module: loaded now, or loadable at all (CIS: cramfs,
     /// usb-storage, dccp…).
     KernelModule { name: String, expect: ModuleExpect },
+    /// Something an Android phone can tell about itself ([`is_android_fact`]), e.g.
+    /// `os.patch_age_days` or `boot.bootloader_locked`.
+    Android { fact: String, expect: Expect },
+    /// Any anti-malware product protects the device now: Microsoft Defender or another one
+    /// (docs/design/third-party-antivirus.md).
+    Antimalware {
+        #[serde(default)]
+        expect: AntimalwareExpect,
+    },
     /// Must-ignore: a check type this build does not know.
     #[serde(other)]
     Unknown,
@@ -184,6 +193,8 @@ impl Check {
             Check::AuditPolicy { .. } => "audit_policy",
             Check::Mount { .. } => "mount",
             Check::KernelModule { .. } => "kernel_module",
+            Check::Android { .. } => "android",
+            Check::Antimalware { .. } => "antimalware",
             Check::Unknown => "unknown",
         }
     }
@@ -197,12 +208,14 @@ impl Check {
             Check::Sysctl { .. } | Check::Mount { .. } | Check::KernelModule { .. } => {
                 matches!(platform, Platform::Linux | Platform::Freebsd)
             }
+            Check::Antimalware { .. } => matches!(platform, Platform::Windows | Platform::Linux),
             Check::File { .. } | Check::Service { .. } | Check::Package { .. } => {
                 matches!(
                     platform,
                     Platform::Windows | Platform::Linux | Platform::Freebsd
                 )
             }
+            Check::Android { .. } => platform == Platform::Android,
             Check::Unknown => false,
         }
     }
@@ -379,6 +392,34 @@ pub struct ServiceExpect {
     pub absent_ok: bool,
 }
 
+/// What an [`Check::Antimalware`] rule asks of at least one product.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AntimalwareExpect {
+    /// Protection is on: not off, paused or expired.
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    /// Definitions are not known to be out of date.
+    #[serde(default = "yes")]
+    pub signatures_current: bool,
+    /// Catalog keys (`schema/inventory/security-tools.json`) that count. Empty: any product.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub products: Vec<String>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Default for AntimalwareExpect {
+    fn default() -> Self {
+        AntimalwareExpect {
+            enabled: true,
+            signatures_current: true,
+            products: vec![],
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ServiceState {
@@ -405,7 +446,7 @@ pub struct Tailoring {
     /// `false` turns the rule off.
     #[serde(default)]
     pub enabled: Option<bool>,
-    /// Replaces the expectation of a `registry`, `sysctl` or `security_policy`
+    /// Replaces the expectation of a `registry`, `sysctl`, `security_policy` or `android`
     /// check, e.g. password length 14 instead of 12.
     #[serde(default)]
     pub expect: Option<Expect>,
@@ -525,9 +566,26 @@ impl Profile {
                         return Err(bad("kernel module name: letters, digits, _ and -"));
                     }
                 }
+                Check::Android { fact, expect } => {
+                    if !is_android_fact(fact) {
+                        return Err(bad(&format!("unknown Android fact `{fact}`")));
+                    }
+                    // Java's regular expressions can take exponential time, so phones have none.
+                    if matches!(expect, Expect::Matches { .. }) {
+                        return Err(bad("`matches` is not available on Android"));
+                    }
+                    validate_expect(expect).map_err(|m| bad(&m))?;
+                }
                 Check::Service { name, .. } | Check::Package { name, .. } => {
                     if name.trim().is_empty() {
                         return Err(bad("empty name"));
+                    }
+                }
+                // Not checked against the catalog: an agent with an older one would refuse the
+                // whole profile for a product it doesn't know yet.
+                Check::Antimalware { expect } => {
+                    if expect.products.iter().any(|p| p.trim().is_empty()) {
+                        return Err(bad("empty product name"));
                     }
                 }
                 Check::Unknown => {}
@@ -551,10 +609,13 @@ impl Profile {
             if let Some(e) = &t.expect {
                 if !matches!(
                     rule.check,
-                    Check::Registry { .. } | Check::Sysctl { .. } | Check::SecurityPolicy { .. }
+                    Check::Registry { .. }
+                        | Check::Sysctl { .. }
+                        | Check::SecurityPolicy { .. }
+                        | Check::Android { .. }
                 ) {
                     return Err(bad(
-                        "only registry, sysctl and security policy expectations can be changed",
+                        "only registry, sysctl, security policy and Android expectations can be changed",
                     ));
                 }
                 validate_expect(e).map_err(|m| bad(&m))?;
@@ -581,7 +642,8 @@ impl Profile {
                     match &mut rule.check {
                         Check::Registry { expect, .. }
                         | Check::Sysctl { expect, .. }
-                        | Check::SecurityPolicy { expect, .. } => *expect = e.clone(),
+                        | Check::SecurityPolicy { expect, .. }
+                        | Check::Android { expect, .. } => *expect = e.clone(),
                         _ => {}
                     }
                 }
@@ -619,6 +681,36 @@ fn validate_expect(e: &Expect) -> Result<(), String> {
         Expect::Between { min, max } if min > max => Err("between needs min <= max".into()),
         Expect::Matches { pattern } => compile_pattern(pattern).map(|_| ()),
         _ => Ok(()),
+    }
+}
+
+/// What a phone can tell about itself (docs/contracts/v1.md §55.2). Besides these:
+/// `restriction:<field of android.restrictions@1>` and `app:<package name>`.
+pub const ANDROID_FACTS: [&str; 10] = [
+    "os.sdk",
+    "os.patch_age_days",
+    "screen_lock.set",
+    "screen_lock.sufficient",
+    "screen_lock.timeout_seconds",
+    "encryption",
+    "boot.verified_state",
+    "boot.bootloader_locked",
+    "developer.options",
+    "developer.usb_debugging",
+];
+
+/// Whether this version knows the fact.
+pub fn is_android_fact(fact: &str) -> bool {
+    let name = |s: &str| {
+        (1..=200).contains(&s.len())
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.')
+    };
+    match fact.split_once(':') {
+        Some(("restriction", f)) => name(f) && !f.contains('.'),
+        Some(("app", p)) => name(p) && p.contains('.'),
+        Some(_) => false,
+        None => ANDROID_FACTS.contains(&fact),
     }
 }
 
@@ -849,5 +941,49 @@ mod tests {
         assert!(bad(
             json!({"type": "file", "path": "/x", "expect": {"pattern": "a".repeat(1001)}})
         ));
+    }
+
+    #[test]
+    fn android_checks() {
+        let p = |check: serde_json::Value| -> Profile {
+            serde_json::from_value(json!({"id": "a", "version": 1, "name": "A",
+                "rules": [{"id": "r", "title": "t", "check": check}]}))
+            .unwrap()
+        };
+        let fact =
+            |f: &str, e: serde_json::Value| p(json!({"type": "android", "fact": f, "expect": e}));
+        for f in [
+            "os.patch_age_days",
+            "restriction:safeBootDisabled",
+            "app:org.example.app",
+        ] {
+            let mut ok = fact(f, json!({"op": "at_most", "value": 90}));
+            ok.validate().unwrap();
+            assert!(ok.rules[0].check.supported_on(Platform::Android));
+            assert!(!ok.rules[0].check.supported_on(Platform::Linux));
+            ok.tailoring = serde_json::from_value(json!([{"rule_id": "r", "reason": "slow vendor",
+                "expect": {"op": "at_most", "value": 180}}]))
+            .unwrap();
+            ok.validate().unwrap();
+            assert!(matches!(
+                &ok.tailored_rules()[0].check,
+                Check::Android {
+                    expect: Expect::AtMost { value: 180 },
+                    ..
+                }
+            ));
+        }
+        for f in [
+            "os.patchage",
+            "app:nodots",
+            "app:a b.c",
+            "restriction:",
+            "file:/etc/x",
+        ] {
+            assert!(fact(f, json!({"op": "exists"})).validate().is_err(), "{f}");
+        }
+        assert!(fact("os.sdk", json!({"op": "matches", "pattern": "3."}))
+            .validate()
+            .is_err());
     }
 }

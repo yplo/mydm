@@ -334,7 +334,14 @@ async fn attention_follows_permissions_and_group_scopes(
     assert_eq!(d["certificates"]["key_warn_days"], 60);
     assert_eq!(
         kinds(&d),
-        ["admin_access", "store", "app_control", "settings", "script"]
+        [
+            "admin_access",
+            "store",
+            "app_control",
+            "settings",
+            "script",
+            "reconnect"
+        ]
     );
     assert_eq!(
         waiting(&d, "admin_access"),
@@ -391,7 +398,8 @@ async fn attention_follows_permissions_and_group_scopes(
             "credential_view",
             "store",
             "app_control",
-            "settings"
+            "settings",
+            "reconnect"
         ]
     );
     assert_eq!(waiting(&d, "admin_access"), 1, "{d}");

@@ -42,6 +42,7 @@
     <string name="setting_android_restrictions">デバイスの制限</string>
     <string name="setting_android_system_update">システム アップデート</string>
     <string name="setting_android_wifi">Wi-Fi ネットワーク</string>
+    <string name="setting_android_time">時刻とタイムゾーン</string>
     <string name="setting_android_ca_certificate">信頼された証明書</string>
     <string name="setting_android_applications">管理対象アプリ</string>
     <string name="setting_android_kiosk">キオスク モード</string>
@@ -272,6 +273,7 @@
     </plurals>
     <string name="usersync_copied">コピーしました。60 秒後にクリップボードから消去されます。</string>
     <string name="setting_mdm_download_rules">ローミング中と従量制ネットワークでのダウンロード</string>
+    <string name="setting_android_compliance_profile">コンプライアンス チェック</string>
     <string name="setting_mdm_agent_storage">エージェントのストレージ予算</string>
     <string name="section_downloads">ダウンロード</string>
     <string name="key_downloads">アプリのダウンロード</string>
@@ -302,4 +304,26 @@
     <string name="work_apps_resumed_body">このデバイスは再び組織の要件を満たし、仕事用アプリが使えるようになりました。</string>
     <string name="wp_signin_title">サインインして仕事用アプリの設定を完了</string>
     <string name="wp_signin_body">組織の設定により、このスマートフォンの仕事用アプリを設定する前にサインインが必要です。タップしてサインインしてください。ページにはコード %1$s が表示されます。</string>
+    <string name="reenroll_title">再登録が必要です</string>
+    <string name="reenroll_body">このデバイスは長期間接続されていなかったため、自動では再接続できません。設定は引き続き有効です。IT 部門に再登録を依頼してください。</string>
+    <string name="setting_mdm_install_prompts">更新と再起動の前に確認</string>
+    <string name="prompt_channel">更新と再起動</string>
+    <string name="prompt_updates_title">更新の準備ができました</string>
+    <string name="prompt_restart_title">スマートフォンの再起動が必要です</string>
+    <string name="prompt_updates_text">インストールすると、開いているこれらのアプリは閉じます。応答がない場合は、遅くとも %1$s に実行されます。</string>
+    <string name="prompt_restart_text">先に作業を保存してください。応答がない場合は、遅くとも %1$s に実行されます。</string>
+    <string name="prompt_countdown_updates">これらのアプリは %1$s に閉じて更新されます。作業を保存してください。</string>
+    <string name="prompt_countdown_restart">スマートフォンは %1$s に再起動します。作業を保存してください。</string>
+    <string name="prompt_power_title">再起動するには充電してください</string>
+    <string name="prompt_power_text">充電を始めるか、電池残量が %1$d%% になると自動的に再起動します。</string>
+    <string name="prompt_install_now">今すぐインストール</string>
+    <string name="prompt_restart_now">今すぐ再起動</string>
+    <string name="prompt_later">後で</string>
+    <string name="prompt_one_hour">1 時間後</string>
+    <string name="prompt_four_hours">4 時間後</string>
+    <string name="prompt_tomorrow">明日の %1$s</string>
+    <string name="prompt_restart_item">スマートフォンを再起動</string>
+    <plurals name="prompt_left">
+        <item quantity="other">あと %1$d 回延期できます。</item>
+    </plurals>
 </resources>

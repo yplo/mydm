@@ -12,6 +12,7 @@ phone. Everything below works offline: the phone only needs your server, never t
 - [Apps](#apps)
   - [Apps from F-Droid](#apps-from-f-droid)
   - [Apps from Google Play](#apps-from-google-play)
+- [Company Wi-Fi](#company-wi-fi)
 - [Kiosk](#kiosk)
 - [Wallpaper](#wallpaper)
 - [Work profiles](#work-profiles)
@@ -25,7 +26,9 @@ phone. Everything below works offline: the phone only needs your server, never t
 - [Helpdesk details](#helpdesk-details)
 - [Changing passwords](#changing-passwords)
 - [Compliance and inventory](#compliance-and-inventory)
+  - [Compliance checks](#compliance-checks)
 - [Business hours and update timing](#business-hours-and-update-timing)
+  - [Ask before updates and restarts](#ask-before-updates-and-restarts)
 - [Roaming, metered networks and pauses](#roaming-metered-networks-and-pauses)
 - [Not available yet](#not-available-yet)
 <!-- toc:end -->
@@ -52,7 +55,8 @@ phone. Everything below works offline: the phone only needs your server, never t
 | `android.screen_lock@1` | Screen timeout, lock-screen features (camera, notifications, …) |
 | `android.restrictions@1` | Camera, screen capture, factory reset, safe boot, add user, USB file transfer, Bluetooth, Wi-Fi config, VPN config, wallpaper, debugging… (AMAPI field names) |
 | `android.system_update@1` | Automatic, windowed or postponed OS updates |
-| `android.wifi@1` | Saved Wi-Fi networks (open, WPA2 and WPA3 personal) |
+| `android.wifi@1` | Saved Wi-Fi networks: open, WPA2 and WPA3 personal, and [company Wi-Fi](#company-wi-fi) (enterprise, 802.1X) |
+| `android.time@1` | Automatic date and time, and a fixed time zone |
 | `android.ca_certificate@1` | Trusted CA certificates |
 | `android.applications@1` | Required, available, blocked apps from the content store |
 | `android.kiosk@1` | Single-app or multi-app kiosk |
@@ -144,6 +148,42 @@ value. In a policy:
 The phone needs the Play Store and a Google account; without the Play Store the setting is
 reported unsupported. Older agents report the setting unsupported too.
 
+## Company Wi-Fi
+
+With the security **WPA2/WPA3 enterprise** every phone signs in to the network by itself, so there is no shared password to change when somebody leaves. The access points ask a RADIUS server (FreeRADIUS, Windows NPS, the one in your Wi-Fi controller) whether a phone may join. MyDM is not that server; it gives phones what they need to sign in.
+
+| Method | Phones sign in with | Choose it when |
+| --- | --- | --- |
+| **EAP-TLS** | A certificate MyDM makes for each phone | You can let the RADIUS server trust MyDM's network CA. Safest: nothing to type, share or guess |
+| **PEAP**, **EAP-TTLS** | A user name and password in the policy | The RADIUS server knows only accounts. All phones with the policy share them |
+
+**Set up EAP-TLS**
+
+1. Make the CA: **Settings → Key setup**, add **Network**. Until it exists, the policy can't be published.
+2. On the RADIUS server, trust it for client certificates: the MyDM root CA and the network CA, both under **Settings → Certificate authorities**. Let the server check revoked certificates at `<your device address>/pki/crl/<CA id>`; the address is also in every certificate.
+3. Add **Wi-Fi network (Android)** to a policy: the network's name, security **WPA2/WPA3 enterprise**, method **EAP-TLS**.
+4. Fill in **RADIUS server CA** (the CA that issued the *RADIUS server's own* certificate) and **RADIUS server name**. Both are required: without them an access point with the same name could pose as yours.
+5. Publish the policy and assign it.
+
+Each phone makes its own key, which never leaves it, and reports the network as **pending** until its certificate is there. On Android 12 and later the key stays in the system's key store, where only Wi-Fi can use it.
+
+```mermaid
+sequenceDiagram
+    participant P as Phone
+    participant M as MyDM
+    participant R as RADIUS server
+    P->>P: Makes a key
+    P->>M: Asks for a certificate
+    M->>P: Certificate from the network CA
+    P->>R: Joins the Wi-Fi with it
+    R->>M: Reads the list of revoked certificates
+    R->>P: Access
+```
+
+**Renewal and losing access.** Phones renew by themselves after 70% of the certificate's life. The old certificate works for seven more days. Retiring, wiping or replacing a phone revokes its certificate at once; dropping the network from its policy does so within ten minutes. How soon the RADIUS server turns the phone away depends on how often it reads the list.
+
+**A phone that can't join** shows the reason at the setting on its device page. If the setting is fine but the phone doesn't connect, look in the RADIUS server's log: the phone names itself by its device ID. Keep another way to reach MyDM (mobile data or a second network), because a phone must get its first certificate before it can join.
+
 ## Kiosk
 
 `android.kiosk@1` with `mode: multi_app` turns the agent into the home screen in lock task, showing
@@ -161,6 +201,11 @@ store (upload one or create one in the console). Without a lock screen image the
 on both. The agent keeps the images, so a wallpaper the user changed is put back at the next sync
 even offline. **Users can't change them** blocks the wallpaper picker (device owner only; the
 AMAPI name is `setWallpaperDisabled`). Removing the setting brings back the system's default.
+
+Wallpapers are small, so [download rules](#roaming-metered-networks-and-pauses) don't hold them
+back: they download on metered and roaming networks and during a pause. Each image is downloaded
+once and kept by its SHA-256; a new policy version that names the same image downloads nothing,
+and neither does putting back a wallpaper the user changed.
 
 ![Home screen with a generated wallpaper](images/android-branding-home.png)
 
@@ -275,49 +320,10 @@ it. For a phone without a network use the offline code below.
 ## Replace a device
 
 When a phone breaks or is swapped for a new model, open the old phone's page and choose
-**Replace device** (Admin role or higher; contract §43). The new phone enrolls as a new device
-record and takes over the old one's group, device user and management mode, so a kiosk or a
-company-owned phone with a work profile comes back the same, with the same policies and apps.
-Certificates, the offline unlock secret and vault entries are never copied: they stay with the
-hardware that made them, and the old phone can never act as the new one. The same works for
-Windows, Linux and FreeBSD computers.
-
-How the new hardware is recognised:
-
-- **QR code** (phones) or **one-time command** (computers): one use, valid for 72 hours unless you
-  choose otherwise. Scan it on the new phone's welcome screen as for any enrollment.
-- **Serial number:** type the new hardware's serial; the next enrollment of that serial with any
-  valid token is linked. Personal phones report no serial, so they use the QR code.
-
-What happens to the old device:
-
-- **Wipe the old device once the new one has enrolled** (default): the wipe is sent a few minutes
-  after the new phone enrolls; the old record is retired when the old phone confirms the wipe.
-- **Wipe the old device now:** sent when you start the replacement.
-- **Keep both for a few days, then wipe the old one:** an overlap of 1 to 90 days.
-- **Retire the old record without a wipe:** retired when the new phone enrolls (its certificates
-  are revoked). This is the only choice for a personal phone, which is never wiped; remove its
-  work profile from its page afterwards.
-
-A replacement waiting for its hardware can be cancelled from the old device's page or with
-`mydmctl devices replace-cancel`; its token stops working. One that waits past its time expires
-the same way. `mdm-api/src/replace.rs` and the enrollment's `link_replacement` move the status:
-
-```mermaid
-stateDiagram-v2
-    [*] --> pending: Replace device
-    pending --> enrolled: new hardware enrolls
-    pending --> cancelled: admin cancels
-    pending --> expired: time runs out
-    enrolled --> done: old record retired
-    pending --> done: enrolls with retire
-    done --> [*]
-    cancelled --> [*]
-    expired --> [*]
-```
-
-The new device's change history starts with a **hardware replaced** entry naming the old serial,
-and the audit log records `device.replace`, `device.replaced` and `device.replace_done`.
+**Replace device** (Admin role or higher; contract §43). The new phone takes over the old one's
+group, device user and management mode, so a kiosk or a company-owned phone with a work profile
+comes back the same. [Replacing and resetting devices](REPLACE-AND-RESET.md#replace-a-device) has
+the steps with pictures, what happens to the old phone, and how to reset one.
 
 ## Location and lost mode
 
@@ -415,9 +421,35 @@ posture, network), and the **Audit** page shows every admin and device action in
 
 ![Audit log](images/console-audit.png)
 
+### Compliance checks
+
+**Compliance profile (Android)** (`android.compliance_profile@1`) tests a phone against rules no single setting covers, such as an old security patch or an unlocked bootloader, and reports a pass or fail per rule, a score and a state under **Compliance** and on the device page. The [CIS, NIST and PCI DSS templates](CIS-HARDENING.md) for Android carry one, so the quickest start is **Policies**, **Start from a template**. Phones test after every policy change, every 24 hours (**Test every**), and when you press **Check now** on the device page, also without a connection.
+
+A rule tests one fact: `os.sdk`, `os.patch_age_days`, `screen_lock.set`, `screen_lock.sufficient`, `screen_lock.timeout_seconds`, `encryption`, `boot.verified_state`, `boot.bootloader_locked`, `developer.options`, `developer.usb_debugging`, `restriction:<name>` (a field of the restrictions setting, such as `restriction:safeBootDisabled`) or `app:<package>` (installed or not). In the policy editor you turn rules off or expect another value, each with a reason.
+
+- **Audit** only reports. **Enforce** also applies the fix of a failing rule, where the rule names one, and tests again. A setting your policy carries itself always wins over a fix, and everything is undone when you drop the profile or go back to audit.
+- **Not supported** is not a failure: a phone without the right security hardware can't tell how it started, and agents before this release don't know the setting.
+- **Verified boot** is what the phone says about itself. It finds a phone somebody unlocked and forgot; it is no proof against one that was tampered with to lie.
+- **Personal phones** (work profile) never test the bootloader, verified boot or developer options, because those are the owner's own. Screen lock, restrictions and apps are those of the work profile.
+
 ## Business hours and update timing
 
 **Update schedule** (`mdm.update_schedule@1`) works on Android too ([design](design/business-hours-and-activity-aware-updates.md)): app updates from the content store wait outside business hours (the MDM's quiet hours) and maintenance windows, while the screen is on and unlocked, during a phone or video call and on battery, up to the deferral limit (72 hours, 24 for security). **Restart when allowed** restarts the phone at a later sync once the schedule allows it. Android installs its own system updates: for those use **System updates** with the window type `WINDOWED` and the same hours.
+
+### Ask before updates and restarts
+
+With **Ask before updates and restarts** (`mdm.install_prompts@1`, contract §56) the phone asks before an update closes an app somebody may be using, and before a restart sent with **Restart when allowed**:
+
+- **While the phone is in use**, a notification says which updates are ready, with **Install now** and **Later**. Tapping it shows the list, the deadline and how often it can still be put off. **Later** offers 1 hour, 4 hours and tomorrow at 08:00.
+- **When nobody has used the phone for 10 minutes**, updates install quietly. A restart never does: until somebody unlocks a restarted phone, its alarms and messages don't work.
+- **At the deadline** (default 72 hours after the first question) a countdown of 15 minutes warns the person, then it happens. On company-owned phones the countdown opens by itself; in a work profile it is a notification.
+- **A restart on a low battery** waits for the charger or for the level you set (default 30%).
+
+| The notification | Tapping it | The countdown at the deadline |
+| --- | --- | --- |
+| ![The notification with Install now and Later](images/android-install-prompt-notification.png) | ![The list of updates, the deadline and how often it can be put off](images/android-install-prompt.png) | ![The countdown before the updates install](images/android-install-prompt-countdown.png) |
+
+Business hours and maintenance windows come first: nobody is asked during business hours, and the deadline starts with the first question. First installs, apps the person installs from the App store, apps marked **Critical**, **Force now**, and phones in a kiosk or in lost mode never ask. While something waits, the app reports **pending** with the reason, and the device's timeline shows each question and answer. Agents that don't know the setting report it as not supported, which counts as compliant, and install as before.
 
 ## Roaming, metered networks and pauses
 
@@ -452,7 +484,7 @@ An hour before the pause ends the phone shows **Downloads resume soon** with the
 ## Not available yet
 
 Pausing compliance while a work profile is turned off, Wi-Fi for work apps only, sign-in with
-single sign-on during work profile setup, WPA-Enterprise and client certificates for Wi-Fi, an online
+single sign-on during work profile setup, an online
 a location map in the console, the Launcher3-based kiosk, AMAPI mode (with silent
 installs from managed Google Play and searching Google Play in the console). See README phases 3, 4
 and 13.

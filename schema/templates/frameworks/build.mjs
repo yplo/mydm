@@ -19,7 +19,8 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { windowsControls } from "../cis/windows.mjs";
-import { linuxControls } from "../cis/linux.mjs";
+import { linuxControls, serviceNote } from "../cis/linux.mjs";
+import { androidProfile, testedText } from "../cis/android.mjs";
 import { controlsFor, unusedLines } from "./map.mjs";
 import { STIG_TARGETS, stigControls } from "./stig.mjs";
 
@@ -98,6 +99,15 @@ function merge(a, b, path) {
   return a;
 }
 
+/**
+ * Rules of MyDM's own beside the CIS controls, per platform: `[control, references by framework]`.
+ * Anti-malware counts whichever product protects the PC (docs/design/third-party-antivirus.md). Linux
+ * has no such rule: PCI DSS 5.2.3 and NIST leave it to you whether such a system needs a product.
+ */
+const OWN = {
+  windows: [[{ id: "antimalware-on", title: "Anti-malware protection is on and up to date (Microsoft Defender or another product)", severity: "high", check: { type: "antimalware", expect: { enabled: true, signatures_current: true } } }, { nist: ["SI-3"], pci: ["5.2.1", "5.3.1", "5.3.2"] }]],
+};
+
 /** A type that also runs elsewhere (desktop.*, mdm.*) is limited to the template's own platform. */
 const only = (type, platform) => (type.startsWith(`${platform}.`) ? {} : { platforms: [platform] });
 
@@ -141,7 +151,8 @@ function desktop(fw, f, d) {
   const name = `${d.name} (${f.label} aligned)`;
   const list = d.controls
     .map((base) => [{ ...base, ...(fw === "pci" ? PCI_VALUES[d.platform][base.id] : {}) }, controlsFor(d.platform, base.id, fw)])
-    .filter(([c, refs]) => c.refs[d.target] && refs.length);
+    .filter(([c, refs]) => c.refs[d.target] && refs.length)
+    .concat((OWN[d.platform] ?? []).map(([c, refs]) => [c, refs[fw]]));
   const { rules, fixes, met, enforced, untested } = collect(id, fw, f.key, d.platform, list);
   const profile = { id, version: 1, name, benchmark: f.benchmark, rules };
   return {
@@ -151,6 +162,7 @@ function desktop(fw, f, d) {
     description:
       `For ${d.systems}. ${f.about} ${rules.length} checks for ${met.size} ${fw === "nist" ? "controls" : "requirements"} are reported on the Compliance page: ${enforced} enforced by the settings of this policy, ${rules.length - enforced} report-only (no MyDM setting changes them).` +
       untestedText(untested) +
+      (d.platform === "linux" ? ` Services that aren't needed on most systems are turned off where they are installed.${serviceNote(d.target.endsWith("w"), true)}` : "") +
       ` Passing every check doesn't make you compliant: most of the standard is about processes, people and networks, and disk encryption, updates and malware protection products have their own policies in MyDM. ${f.not} Try it on a test group first.`,
     category: "Security",
     platforms: [d.platform],
@@ -163,7 +175,7 @@ const STIG_NOTES = {
   windows11:
     "It turns on FIPS mode, Credential Guard with a UEFI lock (turning that off again later needs someone at the PC) and memory integrity, turns off the Secondary Logon service and removes the Copilot app. Sign-in banners, the startup PIN and unused Windows features are only tested. Antivirus, disk encryption, DoD certificates, domain groups and accounts are left to their own policies or to you.",
   rhel9:
-    "It enforces kernel and network parameters, password length and password age; everything else is only tested. IPv4 and IPv6 forwarding is turned off, which breaks container hosts and routers: remove those values there. Put the SSH options in /etc/ssh/sshd_config.d/10-stig.conf, the file the checks read, so they win over Red Hat's own. GNOME, smart cards, AIDE rules, remote logging, scans of the whole disk and accounts are left to you.",
+    "It enforces kernel and network parameters, password length and password age, and keeps auditd on where it is installed; everything else is only tested. IPv4 and IPv6 forwarding is turned off, which breaks container hosts and routers: remove those values there. Put the SSH options in /etc/ssh/sshd_config.d/10-stig.conf, the file the checks read, so they win over Red Hat's own. GNOME, smart cards, AIDE rules, remote logging, scans of the whole disk and accounts are left to you.",
 };
 STIG_NOTES.rhel10 = `${STIG_NOTES.rhel9} FIPS mode on version 10 can only be chosen at installation.`;
 
@@ -187,8 +199,10 @@ function stig(t) {
   };
 }
 
-/** Android has no compliance profile: each setting is enforced and reported by the agent, and the
- * description says which controls it is for. */
+/** Android: each setting is enforced and reported by the agent, the description says which controls
+ * it is for, and the profile tests what a phone can tell (../cis/android.mjs). A patch level is dated
+ * before it ships, so PCI DSS's one month to install it is 60 days of age. */
+const ANDROID_VALUES = { nist: { days: 90, seconds: 900, lockFix: true }, pci: { days: 60, seconds: 900, lockFix: true } };
 const ANDROID = {
   nist: [
     ["android.password@1", "passcode", { passwordQuality: "COMPLEXITY_HIGH", passwordMinimumLength: 8, passwordHistoryLength: 10, maximumFailedPasswordsForWipe: 10 }, "a strong passcode of at least 8 characters and a wipe after 10 failed unlocks (IA-5(1), AC-7, AC-19)"],
@@ -206,14 +220,17 @@ const ANDROID = {
 };
 
 function android(fw, f) {
+  const id = `${f.slug}-android`;
+  const name = `Android (${f.label} aligned)`;
+  const profile = androidProfile({ id, setting: fw, name, benchmark: f.benchmark, by: fw, key: f.key, values: ANDROID_VALUES[fw] });
   return {
     template_format: 1,
-    id: `${f.slug}-android`,
-    name: `Android (${f.label} aligned)`,
-    description: `For fully managed Android devices: ${ANDROID[fw].map((x) => x[3]).join("; ")}. The Android agent enforces and reports each setting; Android devices have no compliance checks, so they don't appear in Compliance by framework. Passing doesn't make you compliant: most of the standard is about processes, people and networks. ${f.not} Try it on a test group first.`,
+    id,
+    name,
+    description: `For fully managed Android devices: ${ANDROID[fw].map((x) => x[3]).join("; ")}. The Android agent enforces and reports each setting, and ${testedText(profile)}. Passing doesn't make you compliant: most of the standard is about processes, people and networks. ${f.not} Try it on a test group first.`,
     category: "Security",
     platforms: ["android"],
-    settings: ANDROID[fw].map(([type, id, value]) => ({ type, id: `${fw}-${id}`, ...only(type, "android"), value })),
+    settings: [...ANDROID[fw].map(([type, sid, value]) => ({ type, id: `${fw}-${sid}`, ...only(type, "android"), value })), profile],
   };
 }
 
@@ -240,7 +257,7 @@ if (stale.length) {
 }
 if (!check) {
   for (const t of templates) {
-    const rules = t.settings.find((s) => s.type === "desktop.compliance_profile@1")?.value.profile.rules ?? [];
+    const rules = t.settings.find((s) => s.type.endsWith(".compliance_profile@1"))?.value.profile.rules ?? [];
     console.log(`${t.id}: ${rules.length} rules (${rules.filter((r) => r.remediation).length} with remediation), ${t.settings.length} settings`);
   }
 }

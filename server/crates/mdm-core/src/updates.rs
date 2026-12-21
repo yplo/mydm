@@ -56,19 +56,113 @@ pub struct IndexRelease {
     #[serde(default)]
     pub published_at: Option<DateTime<Utc>>,
     pub packages: Vec<IndexPackage>,
+    /// Files of the release that servers don't fetch by themselves (the Android APK, the tray on
+    /// its own). Apart from `packages`, because servers up to 26.12.16 refuse a whole index with
+    /// a package key they don't know there.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_downloads: Vec<IndexPackage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IndexPackage {
     pub flavour: String,
     pub sha256: String,
     pub size: u64,
     /// Absolute `https://` URL, or a path relative to the index's own URL.
     pub url: String,
+    /// Limits carried into the signed `agent_release@1`, where devices enforce them. Not the same
+    /// as `supports`: a device whose OS isn't listed here never updates.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub os: Vec<OsRequirement>,
+    /// `windows`, `linux`, `freebsd` or `android`. Absent in indexes up to 26.12.16, like the
+    /// next three.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
+    /// `x86_64`, `aarch64`, `i686`, or `any` for a package without native code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arch: Option<String>,
+    /// Which systems the package is made for, oldest and newest release. For people choosing a
+    /// package: nothing enforces it, so a distribution that isn't listed is not refused.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub supports: Vec<SupportedOs>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// One operating system a package supports. No `min_version` or `max_version`: no known limit.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SupportedOs {
+    /// As in [`OsRequirement`]: `windows`, `freebsd`, `android`, or the os-release `ID`.
+    pub id: String,
+    /// Its name for people, e.g. `Windows Server`.
+    pub name: String,
+    /// Inclusive, in the form [`OsRequirement`] uses: the Windows build number, the os-release
+    /// `VERSION_ID`, the FreeBSD or Android release.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_version: Option<String>,
+    /// What people call that version, where it differs (`1809` for Windows build 17763).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_name: Option<String>,
+}
+
+/// Every agent file a release has, from `schema/agents/variants.json`: its name, package key and
+/// supported systems. The packaging scripts write the names, `keytool index-make` reads them.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Variant {
+    /// Package key with `{arch}`, e.g. `msi-win7_{arch}`.
+    pub flavour: String,
+    /// File name with `{version}` and `{arch}`.
+    pub file: String,
+    pub platform: String,
+    pub arches: Vec<String>,
+    pub supports: Vec<SupportedOs>,
+    #[serde(default)]
+    pub note: Option<String>,
+    /// Goes into [`IndexRelease::other_downloads`].
+    #[serde(default)]
+    pub download_only: bool,
+}
+
+/// One file of a release: a [`Variant`] for one architecture.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VariantFile {
+    pub file: String,
+    pub flavour: String,
+    pub platform: String,
+    pub arch: String,
+    pub supports: Vec<SupportedOs>,
+    pub note: Option<String>,
+    pub download_only: bool,
+}
+
+/// The files a release `version` consists of.
+pub fn variant_files(version: &str) -> Vec<VariantFile> {
+    #[derive(Deserialize)]
+    struct File {
+        variants: Vec<Variant>,
+    }
+    let f: File = serde_json::from_str(include_str!("../../../../schema/agents/variants.json"))
+        .expect("schema/agents/variants.json is checked by a test");
+    f.variants
+        .iter()
+        .flat_map(|v| {
+            v.arches.iter().map(move |arch| VariantFile {
+                file: v.file.replace("{version}", version).replace("{arch}", arch),
+                flavour: v.flavour.replace("{arch}", arch),
+                platform: v.platform.clone(),
+                arch: arch.clone(),
+                supports: v.supports.clone(),
+                note: v.note.clone(),
+                download_only: v.download_only,
+            })
+        })
+        .collect()
 }
 
 /// One server release: the container image to run.
@@ -624,6 +718,53 @@ pub fn offered_with_phase(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn variants_are_consistent() {
+        let files = variant_files("26.12.17");
+        let mut names: Vec<_> = files.iter().map(|f| &f.file).collect();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), files.len(), "two variants share a file name");
+        for f in &files {
+            assert!(!f.file.contains('{') && !f.flavour.contains('{'), "{f:?}");
+            // The platform is in every name (owner, 15 Dec 2026).
+            assert!(f.file.contains(&format!("-{}", f.platform)), "{}", f.file);
+            assert!(!f.supports.is_empty(), "{}", f.file);
+            if !f.download_only {
+                assert!(valid_flavour(&f.flavour), "{}", f.flavour);
+                assert!(
+                    crate::install::is_package_key(&f.flavour),
+                    "the install scripts don't know {}",
+                    f.flavour
+                );
+                assert_eq!(flavour_platform(&f.flavour), f.platform);
+            }
+            for s in &f.supports {
+                if let (Some(a), Some(b)) = (&s.min_version, &s.max_version) {
+                    assert!(
+                        crate::release::compare_os_versions(a, b) != std::cmp::Ordering::Greater,
+                        "{}: {s:?}",
+                        f.file
+                    );
+                }
+            }
+        }
+    }
+
+    /// Servers up to 26.12.16 read the same file: what is new sits in fields they ignore.
+    #[test]
+    fn older_index_still_reads() {
+        let p: IndexPackage = serde_json::from_str(
+            r#"{"flavour":"deb-x86_64","sha256":"00","size":1,"url":"a.deb"}"#,
+        )
+        .unwrap();
+        assert!(p.platform.is_none() && p.supports.is_empty());
+        assert_eq!(
+            serde_json::to_value(&p).unwrap(),
+            serde_json::json!({"flavour": "deb-x86_64", "sha256": "00", "size": 1, "url": "a.deb"})
+        );
+    }
 
     fn strategy() -> Strategy {
         Strategy {

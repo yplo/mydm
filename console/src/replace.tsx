@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 /** Replace device (docs/contracts/v1.md §43): preview, start (token, QR or serial), cancel. */
-import type { WindowsAgent } from "./oneLiners";
+import { oneLinerRows, type OneLinerCommands, type WindowsAgent } from "./oneLiners";
 import { UnsignedAgentNote } from "./unsignedAgent";
 import { useEffect, useState } from "react";
 import { ArrowLeftRight, Copy, Eye, EyeOff } from "lucide-react";
@@ -31,7 +31,7 @@ interface Started {
   replacement_id: string;
   token?: string;
   qr_svg?: string;
-  commands?: Record<string, string>;
+  commands?: OneLinerCommands;
   windows_agent?: WindowsAgent;
 }
 
@@ -59,6 +59,11 @@ const RETIRE_LABELS: Record<RetireOld, string> = {
   retire: t("Retire the old record without a wipe"),
 };
 
+/** The commands for the new computer: the old one's system only, since a replacement keeps it. */
+export function commandRows(commands: OneLinerCommands | undefined, platform: string) {
+  return commands ? oneLinerRows(commands, platform === "windows").filter((r) => r.platform === platform) : [];
+}
+
 /** Replace this device with new hardware: the new one gets this one's group, user and mode. */
 export function ReplacePanel({ deviceId, platform, onDone, onCancel }: { deviceId: string; platform: string; onDone: (msg: string) => void; onCancel: () => void }) {
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -73,10 +78,11 @@ export function ReplacePanel({ deviceId, platform, onDone, onCancel }: { deviceI
       .get<Preview>(`/devices/${deviceId}/replace/preview`)
       .then((p) => {
         setPreview(p);
-        if (!p.retire_old.includes("wipe_on_contact")) setForm((f) => ({ ...f, retireOld: "retire" }));
+        // The Windows, Linux and FreeBSD agents answer a wipe with "unsupported".
+        if (platform !== "android" || !p.retire_old.includes("wipe_on_contact")) setForm((f) => ({ ...f, retireOld: "retire" }));
       })
       .catch((e) => setErr(e instanceof Error ? e.message : String(e)));
-  }, [deviceId]);
+  }, [deviceId, platform]);
 
   const problem = replaceProblem(form);
   const go = async () => {
@@ -119,7 +125,8 @@ export function ReplacePanel({ deviceId, platform, onDone, onCancel }: { deviceI
         </div>
       )}
       {preview && !started && !preview.open_replacement && (
-        <fieldset>
+        <>
+        <fieldset className="choices">
           <legend>{t("How the new hardware is recognized")}</legend>
           <label>
             <input type="radio" name="replace-method" checked={form.method === "token"} onChange={() => setForm({ ...form, method: "token" })} />{" "}
@@ -134,6 +141,8 @@ export function ReplacePanel({ deviceId, platform, onDone, onCancel }: { deviceI
               {t("Serial number")} <input value={form.serial} onChange={(e) => setForm({ ...form, serial: e.target.value })} />
             </label>
           )}
+        </fieldset>
+        <fieldset className="choices">
           <legend>{t("The old device")}</legend>
           {preview.retire_old.map((r) => (
             <label key={r}>
@@ -145,11 +154,12 @@ export function ReplacePanel({ deviceId, platform, onDone, onCancel }: { deviceI
               {t("Days")} <input type="number" min={1} max={90} value={form.overlapDays} onChange={(e) => setForm({ ...form, overlapDays: Number(e.target.value) })} />
             </label>
           )}
+        </fieldset>
           <label>
             {t("Wait for the new hardware (hours)")} <input type="number" min={1} max={720} value={form.hours} onChange={(e) => setForm({ ...form, hours: Number(e.target.value) })} />
           </label>
           {problem && <p className="muted">{problem}</p>}
-        </fieldset>
+        </>
       )}
       {started && (
         <>
@@ -163,17 +173,17 @@ export function ReplacePanel({ deviceId, platform, onDone, onCancel }: { deviceI
             </div>
           )}
           {started.token && !started.qr_svg && !started.commands && <pre className="secret">{mask(started.token)}</pre>}
-          {started.commands && <UnsignedAgentNote agent={started.windows_agent} />}
-          {Object.entries(started.commands ?? {}).map(([k, v]) => (
-            <div key={k} className="oneliner">
+          {started.commands && platform === "windows" && <UnsignedAgentNote agent={started.windows_agent} />}
+          {commandRows(started.commands, platform).map((r) => (
+            <div key={r.key} className="oneliner">
               <div className="oneliner-head">
-                <h3>{nice(k)}</h3>
-                <button onClick={() => navigator.clipboard.writeText(String(v))}>
+                <h3>{r.title}</h3>
+                <button onClick={() => navigator.clipboard.writeText(r.command)}>
                   <Copy aria-hidden="true" />
                   {t("Copy")}
                 </button>
               </div>
-              <pre className="secret">{mask(String(v))}</pre>
+              <pre className="secret">{mask(r.command)}</pre>
             </div>
           ))}
         </>

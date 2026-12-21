@@ -195,6 +195,7 @@ async fn seed(pool: &sqlx::PgPool, a: &Args) -> anyhow::Result<Vec<Dev>> {
                 platform: "linux",
                 hostname: Some(&format!("load-{i}")),
                 serial: None,
+                serial_source: None,
                 os_version: None,
                 agent_version: Some("load"),
                 device_group_id: Some(group),

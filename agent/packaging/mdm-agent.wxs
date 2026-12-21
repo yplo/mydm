@@ -10,7 +10,7 @@
   <Product Id="*" Name="MyDM Agent" Language="1033" Version="$(var.Version)" Manufacturer="MyDM"
            UpgradeCode="7D0B6F0E-3B0A-4F7E-9C51-2D4A8F1E6A10">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"
-             Description="MyDM device management agent" />
+             Description="MyDM Device Management Agent" />
     <MajorUpgrade DowngradeErrorMessage="A newer MyDM Agent is already installed." />
     <Media Id="1" Cabinet="agent.cab" EmbedCab="yes" />
     <Directory Id="TARGETDIR" Name="SourceDir">

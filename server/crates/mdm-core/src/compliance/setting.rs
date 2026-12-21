@@ -12,6 +12,17 @@ use serde::{Deserialize, Serialize};
 pub const SETTING_NAME: &str = "desktop.compliance_profile";
 /// Setting type with its major.
 pub const SETTING_TYPE: &str = "desktop.compliance_profile@1";
+/// The same for phones (docs/contracts/v1.md §55): a type of its own, so that agents from before
+/// it report it `unsupported`.
+pub const ANDROID_SETTING_NAME: &str = "android.compliance_profile";
+pub const ANDROID_SETTING_TYPE: &str = "android.compliance_profile@1";
+
+/// Whether a setting type (with or without its major) carries a compliance profile.
+pub fn is_profile_setting(setting_type: &str) -> bool {
+    let name = setting_type.split('@').next().unwrap_or_default();
+    name == SETTING_NAME || name == ANDROID_SETTING_NAME
+}
+
 /// Most rules a profile may hold.
 pub const MAX_RULES: usize = 5000;
 /// Longest `actual` / `detail` text in an uploaded result.
@@ -53,7 +64,7 @@ fn default_interval() -> u32 {
     24
 }
 
-/// The value of `desktop.compliance_profile@1`.
+/// The value of `desktop.compliance_profile@1` and `android.compliance_profile@1`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ComplianceSetting {
     #[serde(default)]

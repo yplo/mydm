@@ -9,10 +9,10 @@
 // numbers given with the controls here are those of the first versions (Ubuntu 24.04 v1.0.0, RHEL 9
 // v2.0.0) and now only say which family (`u`, `r`) a check is written for; controls that came later
 // name their families with `newer`. Enforcement goes through linux.sysctl@1 (kernel parameters),
-// desktop.password@1 (pam_pwquality, pam_pwhistory, pam_faillock, login.defs) and, for
-// workstations, desktop.screen_lock@1. Everything else (kernel modules, mounts, services, SSH,
-// sudo, file permissions, auditd) is tested and reported only: MyDM has no setting type that
-// edits those files yet.
+// desktop.password@1 (pam_pwquality, pam_pwhistory, pam_faillock, login.defs), linux.systemd_unit@1
+// (one setting per service) and, for workstations, desktop.screen_lock@1. Everything else (kernel
+// modules, mounts, SSH, sudo, file permissions, audit rules) is tested and reported only: MyDM has no
+// setting type that edits those files yet.
 
 import { assemble, control } from "./lib.mjs";
 import { NUMBERS } from "./linux-numbers.mjs";
@@ -20,6 +20,7 @@ import { NUMBERS } from "./linux-numbers.mjs";
 const SYSCTL = "linux.sysctl@1";
 const PASSWORD = "desktop.password@1";
 const SCREEN = "desktop.screen_lock@1";
+const UNIT = "linux.systemd_unit@1";
 
 /** Refs: CIS numbers for Ubuntu and RHEL (null = not in that benchmark), levels server/workstation. */
 function lx(u, r, server, workstation = server) {
@@ -49,11 +50,23 @@ const mount = (id, refs, title, path, expect) => control(id, refs, title, { type
 const sysctl = (key, value, u, r, title, severity = "medium") =>
   control(`sysctl-${key}`, lx(u, r, 1), title, { type: "sysctl", key, expect: { op: "equals", value } }, { type: SYSCTL, value: { values: { [key]: value } } }, severity);
 
-const notRunning = (id, unit, u, r, s, w, title) =>
-  control(id, lx(u, r, s, w), title, { type: "service", name: unit, expect: { state: "stopped", start: "disabled", absent_ok: true } }, null);
+/** A systemd unit's full name: a bare name is a service. */
+const unitName = (unit) => (/\.(service|socket|timer|path)$/.test(unit) ? unit : `${unit}.service`);
 
-const running = (id, unit, u, r, s, w, title, severity = "medium") =>
-  control(id, lx(u, r, s, w), title, { type: "service", name: unit, expect: { state: "running", start: "automatic" } }, null, severity);
+/**
+ * One linux.systemd_unit@1 setting per unit (id = its full name, so a group can override one
+ * service). A unit that isn't installed is compliant. The fix lives in its own setting, so the rule
+ * has no remediation (remediations are keyed by setting type); the template's settings enforce it.
+ */
+const unitFix = (unit, startup, state) => ({ type: UNIT, setting: unitName(unit), value: { name: unitName(unit), startup, state, absent: "ok" } });
+
+const notRunning = (id, unit, u, r, s, w, title) =>
+  control(id, lx(u, r, s, w), title, { type: "service", name: unit, expect: { state: "stopped", start: "disabled", absent_ok: true } }, unitFix(unit, "disabled", "stopped"));
+
+/** Firewalls stay without a fix: turning one on by itself can cut off remote access. */
+const running = (id, unit, u, r, s, w, title, severity = "medium", fix = null) =>
+  control(id, lx(u, r, s, w), title, { type: "service", name: unit, expect: { state: "running", start: "automatic" } }, fix, severity);
+const keptOn = (id, unit, u, r, s, w, title) => running(id, unit, u, r, s, w, title, "medium", unitFix(unit, "enabled", "running"));
 
 const pkg = (id, name, installed, u, r, s, w, title, severity = "medium") => control(id, lx(u, r, s, w), title, { type: "package", name, installed }, null, severity);
 
@@ -154,8 +167,8 @@ const services = [
   pkg("pkg-ftp-client", "ftp", false, "2.2.6", "2.2.1", 1, 1, "The FTP client is not installed"),
   pkg("pkg-tftp-client", "tftp", false, null, "2.2.5", 1, 1, "The TFTP client is not installed"),
   pkg("pkg-chrony", "chrony", true, null, "2.3.1", 1, 1, "chrony is installed for time synchronization"),
-  running("svc-cron", "cron", "2.4.1.1", null, 1, 1, "The cron daemon is on"),
-  running("svc-cron", "crond", null, "2.4.1.1", 1, 1, "The cron daemon is on"),
+  keptOn("svc-cron", "cron", "2.4.1.1", null, 1, 1, "The cron daemon is on"),
+  keptOn("svc-cron", "crond", null, "2.4.1.1", 1, 1, "The cron daemon is on"),
   ...[
     ["crontab", "/etc/crontab", "2.4.1.2", "0600"],
     ["cron-hourly", "/etc/cron.hourly", "2.4.1.3", "0700"],
@@ -312,7 +325,7 @@ const logging = [
   control("svc-journald", lx("6.1.1.1", "6.2.1.1", 1), "systemd-journald is running", { type: "service", name: "systemd-journald", expect: { state: "running" } }, null, "low"),
   pkg("pkg-auditd", "auditd", true, "6.2.1.1", null, 2, 2, "auditd is installed"),
   pkg("pkg-auditd", "audit", true, null, "6.3.1.1", 2, 2, "auditd is installed"),
-  running("svc-auditd", "auditd", "6.2.1.2", "6.3.1.2", 2, 2, "auditd is on"),
+  keptOn("svc-auditd", "auditd", "6.2.1.2", "6.3.1.2", 2, 2, "auditd is on"),
   file("audit-at-boot", lx("6.2.1.3", "6.3.1.3", 2), "Processes started before auditd are audited (audit=1 at boot)", "/proc/cmdline", { exists: true, pattern: "(^|\\s)audit=1(\\s|$)" }),
   pkg("pkg-aide", "aide", true, "6.3.1", "6.1.1", 1, 1, "AIDE file integrity checking is installed"),
 ];
@@ -436,7 +449,7 @@ export function linuxTemplates() {
             intro:
               `Hardening for ${intro} ${profile === "Server" ? "servers" : "desktops"} following CIS Level ${level} ${profile}` +
               (level === 2 ? " (all of Level 1 plus it, including auditd, separate partitions and more kernel modules off)" : "") +
-              `: kernel network parameters and password, history and lockout rules are enforced; kernel modules, partitions, services, SSH, sudo, file permissions and logging are tested. IPv4 forwarding is turned off, which breaks container hosts and routers: there, remove net.ipv4.ip_forward and the net.ipv4.conf forwarding values from the kernel parameters setting and turn their rules off by tailoring.`,
+              `: kernel network parameters and password, history and lockout rules are enforced; the cron daemon${level === 2 ? " and auditd are" : " is"} kept on, and services the benchmark doesn't want are turned off where they are installed; kernel modules, partitions, SSH, sudo, the firewall, file permissions and logging are tested.${serviceNote(p === "w", level === 2)} IPv4 forwarding is turned off, which breaks container hosts and routers: there, remove net.ipv4.ip_forward and the net.ipv4.conf forwarding values from the kernel parameters setting and turn their rules off by tailoring.`,
             platform: "linux",
             benchmark: { title, version, profile: `Level ${level} - ${profile}` },
             target: `${d}${p}`,
@@ -450,6 +463,13 @@ export function linuxTemplates() {
   }
   return out;
 }
+
+/** What an admin must know before the service settings arrive where one of the services is needed. */
+export const serviceNote = (workstation, cups) =>
+  (workstation
+    ? ` A desktop that needs one of these services${cups ? ", such as printing (cups.service)," : ""} loses it`
+    : " A server that needs one of these services (web, DNS, file, mail, NFS) loses it") +
+  " as soon as the policy arrives: first remove that service's setting from the policy and turn its rule off by tailoring.";
 
 /** Every Linux control, for the framework templates (schema/templates/frameworks). */
 export { ALL as linuxControls };

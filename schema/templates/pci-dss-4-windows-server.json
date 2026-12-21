@@ -2,7 +2,7 @@
   "template_format": 1,
   "id": "pci-dss-4-windows-server",
   "name": "Windows Server (PCI DSS 4.0 aligned)",
-  "description": "For Windows Server 2022 and 2025 member servers (not domain controllers). Covers the PCI DSS 4.0 requirements (same numbers in 4.0.1) that a setting or a check on the device can help meet, with the values the standard names: passwords of at least 12 characters, the last 4 not reused, changed every 90 days, lockout after 10 failed sign-ins for 30 minutes and a lock after 15 minutes idle. 231 checks for 34 requirements are reported on the Compliance page: 228 enforced by the settings of this policy, 3 report-only (no MyDM setting changes them). 6 more values are enforced without a test. Passing every check doesn't make you compliant: most of the standard is about processes, people and networks, and disk encryption, updates and malware protection products have their own policies in MyDM. Not produced, certified or endorsed by the PCI Security Standards Council. Try it on a test group first.",
+  "description": "For Windows Server 2022 and 2025 member servers (not domain controllers). Covers the PCI DSS 4.0 requirements (same numbers in 4.0.1) that a setting or a check on the device can help meet, with the values the standard names: passwords of at least 12 characters, the last 4 not reused, changed every 90 days, lockout after 10 failed sign-ins for 30 minutes and a lock after 15 minutes idle. 232 checks for 36 requirements are reported on the Compliance page: 228 enforced by the settings of this policy, 4 report-only (no MyDM setting changes them). 6 more values are enforced without a test. Passing every check doesn't make you compliant: most of the standard is about processes, people and networks, and disk encryption, updates and malware protection products have their own policies in MyDM. Not produced, certified or endorsed by the PCI Security Standards Council. Try it on a test group first.",
   "category": "Security",
   "platforms": [
     "windows"
@@ -9510,6 +9510,33 @@
                 {
                   "framework": "pci_dss_4",
                   "id": "6.3.3"
+                }
+              ]
+            },
+            {
+              "id": "antimalware-on",
+              "title": "Anti-malware protection is on and up to date (Microsoft Defender or another product)",
+              "reference": "5.2.1",
+              "severity": "high",
+              "check": {
+                "type": "antimalware",
+                "expect": {
+                  "enabled": true,
+                  "signatures_current": true
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "5.2.1"
+                },
+                {
+                  "framework": "pci_dss_4",
+                  "id": "5.3.1"
+                },
+                {
+                  "framework": "pci_dss_4",
+                  "id": "5.3.2"
                 }
               ]
             }

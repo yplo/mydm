@@ -34,6 +34,9 @@ pub fn headline(s: Option<&Status>) -> (String, Tone) {
     if s.syncing {
         return (tr("Syncing with your organization…"), Tone::Busy);
     }
+    if s.reenrollment_needed.is_some() {
+        return (tr("Re-enrollment needed"), Tone::Attention);
+    }
     match s.compliance {
         Compliance::Compliant => (
             tr("This device meets your organization's policy"),
@@ -67,13 +70,19 @@ pub fn needs_attention(s: SettingState) -> bool {
     matches!(s, SettingState::Failed | SettingState::NotAllowed)
 }
 
+/// What "Re-enrollment needed" means for the person using the device.
+pub fn reenroll_body() -> String {
+    tr("This device was out of contact for too long to reconnect by itself. Your settings stay in force. Ask your IT department to enroll it again.")
+}
+
 /// "Last sync: 3 minutes ago", or the failure when the last round failed.
 pub fn sync_line(s: &Status, now: DateTime<Utc>) -> String {
     let when = match s.last_sync {
         Some(t) => ago(t, now),
         None => tr("never"),
     };
-    if s.last_error.is_some() {
+    // Out of contact for too long is said in its own words, not as a server that can't be reached.
+    if s.last_error.is_some() && s.reenrollment_needed.is_none() {
         trf(
             "Can't reach the server (last sync {when}); settings stay enforced",
             &[("when", &when)],
@@ -166,6 +175,9 @@ pub fn details(s: Option<&Status>, now: DateTime<Utc>) -> String {
     };
     if !s.enrolled {
         return out;
+    }
+    if s.reenrollment_needed.is_some() {
+        out.push_str(&format!("{}\n", reenroll_body()));
     }
     out.push_str(&format!("{}\n", sync_line(s, now)));
     if let Some(e) = &s.last_error {
@@ -633,6 +645,32 @@ pub(crate) mod tests {
         );
         assert!(details(Some(&s), Utc::now()).contains("Firewall: Needs attention (nft missing)"));
         assert_eq!(headline(None).1, Tone::Off);
+    }
+
+    #[test]
+    fn says_when_the_device_must_be_enrolled_again() {
+        let _g = english();
+        let now = Utc::now();
+        let mut s = Status {
+            enrolled: true,
+            compliance: Compliance::Compliant,
+            last_sync: Some(now - Duration::days(400)),
+            last_error: Some("re-enrollment needed".into()),
+            reenrollment_needed: Some(now),
+            ..Default::default()
+        };
+        assert_eq!(
+            headline(Some(&s)),
+            ("Re-enrollment needed".into(), Tone::Attention)
+        );
+        assert_eq!(sync_line(&s, now), "Last sync 400 days ago");
+        assert!(details(Some(&s), now).contains("enroll it again"));
+        let tab = format!("{:?}", crate::info::build(Some(&s), None, now).tabs[0]);
+        assert!(tab.contains("enroll it again"), "{tab}");
+        // An older agent leaves the field out: the status reads as before.
+        s.reenrollment_needed = None;
+        assert_eq!(headline(Some(&s)).1, Tone::Good);
+        assert!(sync_line(&s, now).starts_with("Can't reach the server"));
     }
 
     #[test]

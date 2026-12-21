@@ -8,11 +8,87 @@ is in [`docs/UPGRADING.md`](docs/UPGRADING.md); the full list of features is in
 <!-- toc:begin -->
 **Contents**
 
+- [26.12.21](#261221)
 - [26.12.19](#261219)
 - [26.12.18](#261218)
 - [26.12.16](#261216)
 - [26.12.15](#261215)
 <!-- toc:end -->
+
+## 26.12.21
+
+Android phones get company Wi-Fi, compliance checks and a question before updates and restarts,
+Linux services can be turned on, off or blocked, driver updates can be blocked, and the agent files
+on the release page now cover every platform, with clearer names.
+
+Upgrading from 26.12.19 runs by itself, with ten database migrations. Two of them read large
+history tables once, so the first start can take longer on a big fleet, and one deletes old
+timeline rows that only recorded free disk space or the order of network addresses. Nothing has to
+be done by hand unless a PC's antivirus suite brings its own firewall (the firewall setting turns red
+there), a script of yours downloads agent files from GitHub by name, or deletes
+history rows by `ctid`; the details are in
+[`docs/UPGRADING.md`](https://github.com/yplo/mydm/blob/main/docs/UPGRADING.md#261221).
+
+**Server and console**
+
+- Driver updates can be blocked per device group, which also turns off Windows Update's own
+  drivers there; an approved driver older than the one in use is no longer installed.
+- **Apps → Updates** moves device groups still on an older app version to the newest approved one,
+  all at once or the ticked ones.
+- **Apps → Installed** lists Windows and Linux apps again, each with the tracked app or feed
+  package it matches and a **Track** button.
+- App icons: apps without an icon from their feed show the one inside their package, and small
+  icons give way to a sharper one the server already has.
+- A device whose certificate ended more than 180 days ago can be let back into its own record from
+  **Needs attention**, instead of being enrolled as a new device (permission `device.reconnect`).
+- Limits on how many devices download at once, for the server and per device group (off by
+  default).
+- PCs whose maker left a placeholder such as `Default string` as the serial number show the
+  mainboard's serial number or the system UUID, and the device page shows the hardware's name.
+- A device's timeline no longer fills with free disk space and reordered network addresses.
+- History tables are split by month, so the nightly cleanup is fast on large fleets.
+- Security fix: row-level security, the second check that keeps tenants apart, now applies on
+  every database connection and is repaired after a restore.
+- Unsaved changes are listed in a save bar that stays in sight; home page tiles with nothing to
+  review are hidden; compliance by framework loads faster.
+- Replace device: reused hardware takes the replaced device's primary user.
+- **Certificate authorities** makes the next root CA and signs intermediates in the browser with the
+  recovery kit, and shows and accepts CA files as PEM, CER, DER and P12.
+- Fix: a PC whose Windows Installer refused a package no longer has every later report refused.
+
+**Android**
+
+- Ask before updates and restarts (`mdm.install_prompts@1`): people can postpone an app update or
+  restart within limits you set.
+- Company Wi-Fi with a certificate MyDM issues or a user name and password, and time settings
+  (`android.time@1`).
+- Compliance checks (`android.compliance_profile@1`), also in the CIS, NIST SP 800-53 and PCI DSS
+  templates for Android.
+- A phone that needs enrolling again says so, and app changes are reported within about two
+  minutes.
+
+**Windows, Linux and FreeBSD**
+
+- Linux services, sockets, timers and paths on, off or blocked (`linux.systemd_unit@1`), reported
+  in the inventory; new policies from the Linux CIS, NIST SP 800-53 and PCI DSS templates turn
+  unneeded services off.
+- Antivirus products other than Microsoft Defender are recognised by name, with expired and paused
+  protection shown as such. On PCs whose suite brings its own firewall, `desktop.firewall@1` now
+  fails and names the product, because Windows doesn't filter by MyDM's rules there.
+- Windows, Linux and FreeBSD say **Re-enrollment needed** when the certificate ended more than 180
+  days ago, and keep putting their settings back.
+- The tray icon is on every device with a desktop; Linux desktops get `mydm-agent-desktop` with
+  the update. On Windows 11 it stays in sight, and it comes back after a failed update.
+- Safe apply now puts a setting back when the change itself cut the device off.
+- The agent shows as "MyDM Device Management Agent".
+
+**Release files**
+
+- Every agent file name carries the platform and the processor
+  (`mydm-agent-<version>-windows-x86_64.msi`, `-linux-aarch64.deb`, …). New on the release page:
+  the agent for Windows 7 to 8.1, FreeBSD 14 on 32-bit x86 and the Android app. Servers and devices
+  find packages by the signed index, so updates need nothing; scripts that download files by name
+  need the new names.
 
 ## 26.12.19
 

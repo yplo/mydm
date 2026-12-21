@@ -660,6 +660,10 @@ pub struct Status {
     /// The last round failed with this (the held policy is still enforced).
     #[serde(default)]
     pub last_error: Option<String>,
+    /// Since when the server says this device must be enrolled again, because its certificate
+    /// expired too long ago (added 20 Dec 2026; older services leave it out).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reenrollment_needed: Option<DateTime<Utc>>,
     /// A round is running now.
     #[serde(default)]
     pub syncing: bool,
@@ -956,6 +960,7 @@ pub fn setting_title(setting_type: &str) -> String {
         "windows.remove_apps" => "Removed apps",
         "windows.security_policy" => "Security settings",
         "windows.service" => "Windows services",
+        "linux.systemd_unit" => "Linux services",
         "windows.update_source" => "Windows Update source",
         _ => return setting_type.to_string(),
     };

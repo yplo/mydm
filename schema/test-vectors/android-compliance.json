@@ -1,0 +1,2454 @@
+{
+  "cases": [
+    {
+      "facts": {
+        "app:org.example.vpn": "2.4",
+        "boot.bootloader_locked": "yes",
+        "boot.verified_state": "green",
+        "developer.usb_debugging": "off",
+        "encryption": "file_based",
+        "os.patch_age_days": 30,
+        "os.sdk": 35,
+        "restriction:safeBootDisabled": "yes",
+        "screen_lock.timeout_seconds": 60
+      },
+      "name": "plain, good",
+      "plan": {
+        "conflicts": [],
+        "manual": [
+          "text-number"
+        ],
+        "rules": [],
+        "settings": {}
+      },
+      "report": {
+        "checked_at": "2026-12-20T10:00:00Z",
+        "counts": {
+          "disabled": 0,
+          "error": 0,
+          "exempt": 0,
+          "fail": 1,
+          "not_applicable": 3,
+          "pass": 11,
+          "unsupported": 2
+        },
+        "profile_id": "phones",
+        "profile_version": 7,
+        "results": [
+          {
+            "actual": "30",
+            "outcome": "pass",
+            "rule_id": "patch"
+          },
+          {
+            "actual": "35",
+            "outcome": "pass",
+            "rule_id": "sdk"
+          },
+          {
+            "actual": "60",
+            "outcome": "pass",
+            "rule_id": "lock-time"
+          },
+          {
+            "actual": "off",
+            "outcome": "pass",
+            "rule_id": "debugging"
+          },
+          {
+            "actual": "yes",
+            "outcome": "pass",
+            "rule_id": "safe-boot"
+          },
+          {
+            "actual": "file_based",
+            "outcome": "pass",
+            "rule_id": "encrypted"
+          },
+          {
+            "actual": "green",
+            "outcome": "pass",
+            "rule_id": "not-orange"
+          },
+          {
+            "actual": "missing",
+            "outcome": "pass",
+            "rule_id": "no-game"
+          },
+          {
+            "actual": "2.4",
+            "outcome": "pass",
+            "rule_id": "has-vpn"
+          },
+          {
+            "actual": "2.4",
+            "outcome": "pass",
+            "rule_id": "vpn-two"
+          },
+          {
+            "actual": "yes",
+            "outcome": "pass",
+            "rule_id": "locked"
+          },
+          {
+            "actual": "35",
+            "detail": "comparison not supported by this agent",
+            "outcome": "unsupported",
+            "rule_id": "newer-op"
+          },
+          {
+            "actual": "file_based",
+            "detail": "not a number",
+            "outcome": "fail",
+            "rule_id": "text-number"
+          },
+          {
+            "detail": "check type not supported by this agent",
+            "outcome": "unsupported",
+            "rule_id": "newer-check"
+          },
+          {
+            "outcome": "not_applicable",
+            "rule_id": "windows-check"
+          },
+          {
+            "outcome": "not_applicable",
+            "rule_id": "linux-check"
+          },
+          {
+            "outcome": "not_applicable",
+            "rule_id": "elsewhere"
+          }
+        ],
+        "score": 91,
+        "state": "non_compliant"
+      },
+      "value": {
+        "check_interval_hours": 12,
+        "exceptions": [],
+        "mode": "enforce",
+        "profile": {
+          "id": "phones",
+          "name": "Phones",
+          "rules": [
+            {
+              "check": {
+                "expect": {
+                  "op": "at_most",
+                  "value": 90
+                },
+                "fact": "os.patch_age_days",
+                "type": "android"
+              },
+              "id": "patch",
+              "title": "patch"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "at_least",
+                  "value": 31
+                },
+                "fact": "os.sdk",
+                "type": "android"
+              },
+              "id": "sdk",
+              "title": "sdk"
+            },
+            {
+              "check": {
+                "expect": {
+                  "max": 120,
+                  "min": 1,
+                  "op": "between"
+                },
+                "fact": "screen_lock.timeout_seconds",
+                "type": "android"
+              },
+              "id": "lock-time",
+              "remediation": {
+                "setting_type": "android.screen_lock@1",
+                "value": {
+                  "maximumTimeToLock": "120000"
+                }
+              },
+              "title": "lock-time"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "equals",
+                  "value": "off"
+                },
+                "fact": "developer.usb_debugging",
+                "type": "android"
+              },
+              "id": "debugging",
+              "remediation": {
+                "setting_type": "android.restrictions@1",
+                "value": {
+                  "debuggingFeaturesAllowed": false
+                }
+              },
+              "title": "debugging"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "equals",
+                  "value": "yes"
+                },
+                "fact": "restriction:safeBootDisabled",
+                "type": "android"
+              },
+              "id": "safe-boot",
+              "remediation": {
+                "setting_type": "android.restrictions@1",
+                "value": {
+                  "debuggingFeaturesAllowed": true,
+                  "safeBootDisabled": true
+                }
+              },
+              "title": "safe-boot"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "one_of",
+                  "values": [
+                    "file_based",
+                    "active"
+                  ]
+                },
+                "fact": "encryption",
+                "type": "android"
+              },
+              "id": "encrypted",
+              "title": "encrypted"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "not_equals",
+                  "value": "orange"
+                },
+                "fact": "boot.verified_state",
+                "type": "android"
+              },
+              "id": "not-orange",
+              "title": "not-orange"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "absent"
+                },
+                "fact": "app:org.example.game",
+                "type": "android"
+              },
+              "id": "no-game",
+              "title": "no-game"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "exists"
+                },
+                "fact": "app:org.example.vpn",
+                "type": "android"
+              },
+              "id": "has-vpn",
+              "title": "has-vpn"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "contains",
+                  "text": "2."
+                },
+                "fact": "app:org.example.vpn",
+                "type": "android"
+              },
+              "id": "vpn-two",
+              "title": "vpn-two"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "set_equals",
+                  "values": [
+                    "YES"
+                  ]
+                },
+                "fact": "boot.bootloader_locked",
+                "type": "android"
+              },
+              "id": "locked",
+              "title": "locked"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "looks_like",
+                  "value": 1
+                },
+                "fact": "os.sdk",
+                "type": "android"
+              },
+              "id": "newer-op",
+              "title": "newer-op"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "at_least",
+                  "value": 1
+                },
+                "fact": "encryption",
+                "type": "android"
+              },
+              "id": "text-number",
+              "title": "text-number"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "sunny"
+                },
+                "type": "weather"
+              },
+              "id": "newer-check",
+              "title": "newer-check"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "exists"
+                },
+                "hive": "HKLM",
+                "key": "A",
+                "type": "registry"
+              },
+              "id": "windows-check",
+              "title": "windows-check"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "equals",
+                  "value": 0
+                },
+                "key": "a.b",
+                "type": "sysctl"
+              },
+              "id": "linux-check",
+              "title": "linux-check"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "at_least",
+                  "value": 99
+                },
+                "fact": "os.sdk",
+                "type": "android"
+              },
+              "id": "elsewhere",
+              "platforms": [
+                "linux"
+              ],
+              "title": "elsewhere"
+            }
+          ],
+          "tailoring": [],
+          "version": 7
+        }
+      }
+    },
+    {
+      "facts": {
+        "app:org.example.game": "1.0",
+        "boot.bootloader_locked": "no",
+        "boot.verified_state": "orange",
+        "developer.usb_debugging": "on",
+        "encryption": "inactive",
+        "os.patch_age_days": 400,
+        "os.sdk": 28,
+        "restriction:safeBootDisabled": "no",
+        "screen_lock.timeout_seconds": 0
+      },
+      "name": "plain, bad",
+      "plan": {
+        "conflicts": [
+          {
+            "field": "debuggingFeaturesAllowed",
+            "rule_id": "safe-boot",
+            "setting_type": "android.restrictions@1"
+          }
+        ],
+        "manual": [
+          "patch",
+          "sdk",
+          "encrypted",
+          "not-orange",
+          "no-game",
+          "has-vpn",
+          "vpn-two",
+          "locked",
+          "text-number"
+        ],
+        "rules": [
+          "lock-time",
+          "debugging",
+          "safe-boot"
+        ],
+        "settings": {
+          "android.restrictions@1": {
+            "debuggingFeaturesAllowed": false,
+            "safeBootDisabled": true
+          },
+          "android.screen_lock@1": {
+            "maximumTimeToLock": "120000"
+          }
+        }
+      },
+      "report": {
+        "checked_at": "2026-12-20T10:00:00Z",
+        "counts": {
+          "disabled": 0,
+          "error": 0,
+          "exempt": 0,
+          "fail": 12,
+          "not_applicable": 3,
+          "pass": 0,
+          "unsupported": 2
+        },
+        "profile_id": "phones",
+        "profile_version": 7,
+        "results": [
+          {
+            "actual": "400",
+            "detail": "expected at most 90",
+            "outcome": "fail",
+            "rule_id": "patch"
+          },
+          {
+            "actual": "28",
+            "detail": "expected at least 31",
+            "outcome": "fail",
+            "rule_id": "sdk"
+          },
+          {
+            "actual": "0",
+            "detail": "expected 1 to 120",
+            "outcome": "fail",
+            "rule_id": "lock-time"
+          },
+          {
+            "actual": "on",
+            "detail": "expected off",
+            "outcome": "fail",
+            "rule_id": "debugging"
+          },
+          {
+            "actual": "no",
+            "detail": "expected yes",
+            "outcome": "fail",
+            "rule_id": "safe-boot"
+          },
+          {
+            "actual": "inactive",
+            "detail": "expected one of file_based, active",
+            "outcome": "fail",
+            "rule_id": "encrypted"
+          },
+          {
+            "actual": "orange",
+            "detail": "must not be orange",
+            "outcome": "fail",
+            "rule_id": "not-orange"
+          },
+          {
+            "actual": "1.0",
+            "detail": "present but must be absent",
+            "outcome": "fail",
+            "rule_id": "no-game"
+          },
+          {
+            "actual": "missing",
+            "detail": "missing",
+            "outcome": "fail",
+            "rule_id": "has-vpn"
+          },
+          {
+            "actual": "missing",
+            "detail": "missing",
+            "outcome": "fail",
+            "rule_id": "vpn-two"
+          },
+          {
+            "actual": "no",
+            "detail": "expected exactly YES",
+            "outcome": "fail",
+            "rule_id": "locked"
+          },
+          {
+            "actual": "28",
+            "detail": "comparison not supported by this agent",
+            "outcome": "unsupported",
+            "rule_id": "newer-op"
+          },
+          {
+            "actual": "inactive",
+            "detail": "not a number",
+            "outcome": "fail",
+            "rule_id": "text-number"
+          },
+          {
+            "detail": "check type not supported by this agent",
+            "outcome": "unsupported",
+            "rule_id": "newer-check"
+          },
+          {
+            "outcome": "not_applicable",
+            "rule_id": "windows-check"
+          },
+          {
+            "outcome": "not_applicable",
+            "rule_id": "linux-check"
+          },
+          {
+            "outcome": "not_applicable",
+            "rule_id": "elsewhere"
+          }
+        ],
+        "score": 0,
+        "state": "non_compliant"
+      },
+      "value": {
+        "check_interval_hours": 12,
+        "exceptions": [],
+        "mode": "enforce",
+        "profile": {
+          "id": "phones",
+          "name": "Phones",
+          "rules": [
+            {
+              "check": {
+                "expect": {
+                  "op": "at_most",
+                  "value": 90
+                },
+                "fact": "os.patch_age_days",
+                "type": "android"
+              },
+              "id": "patch",
+              "title": "patch"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "at_least",
+                  "value": 31
+                },
+                "fact": "os.sdk",
+                "type": "android"
+              },
+              "id": "sdk",
+              "title": "sdk"
+            },
+            {
+              "check": {
+                "expect": {
+                  "max": 120,
+                  "min": 1,
+                  "op": "between"
+                },
+                "fact": "screen_lock.timeout_seconds",
+                "type": "android"
+              },
+              "id": "lock-time",
+              "remediation": {
+                "setting_type": "android.screen_lock@1",
+                "value": {
+                  "maximumTimeToLock": "120000"
+                }
+              },
+              "title": "lock-time"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "equals",
+                  "value": "off"
+                },
+                "fact": "developer.usb_debugging",
+                "type": "android"
+              },
+              "id": "debugging",
+              "remediation": {
+                "setting_type": "android.restrictions@1",
+                "value": {
+                  "debuggingFeaturesAllowed": false
+                }
+              },
+              "title": "debugging"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "equals",
+                  "value": "yes"
+                },
+                "fact": "restriction:safeBootDisabled",
+                "type": "android"
+              },
+              "id": "safe-boot",
+              "remediation": {
+                "setting_type": "android.restrictions@1",
+                "value": {
+                  "debuggingFeaturesAllowed": true,
+                  "safeBootDisabled": true
+                }
+              },
+              "title": "safe-boot"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "one_of",
+                  "values": [
+                    "file_based",
+                    "active"
+                  ]
+                },
+                "fact": "encryption",
+                "type": "android"
+              },
+              "id": "encrypted",
+              "title": "encrypted"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "not_equals",
+                  "value": "orange"
+                },
+                "fact": "boot.verified_state",
+                "type": "android"
+              },
+              "id": "not-orange",
+              "title": "not-orange"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "absent"
+                },
+                "fact": "app:org.example.game",
+                "type": "android"
+              },
+              "id": "no-game",
+              "title": "no-game"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "exists"
+                },
+                "fact": "app:org.example.vpn",
+                "type": "android"
+              },
+              "id": "has-vpn",
+              "title": "has-vpn"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "contains",
+                  "text": "2."
+                },
+                "fact": "app:org.example.vpn",
+                "type": "android"
+              },
+              "id": "vpn-two",
+              "title": "vpn-two"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "set_equals",
+                  "values": [
+                    "YES"
+                  ]
+                },
+                "fact": "boot.bootloader_locked",
+                "type": "android"
+              },
+              "id": "locked",
+              "title": "locked"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "looks_like",
+                  "value": 1
+                },
+                "fact": "os.sdk",
+                "type": "android"
+              },
+              "id": "newer-op",
+              "title": "newer-op"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "at_least",
+                  "value": 1
+                },
+                "fact": "encryption",
+                "type": "android"
+              },
+              "id": "text-number",
+              "title": "text-number"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "sunny"
+                },
+                "type": "weather"
+              },
+              "id": "newer-check",
+              "title": "newer-check"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "exists"
+                },
+                "hive": "HKLM",
+                "key": "A",
+                "type": "registry"
+              },
+              "id": "windows-check",
+              "title": "windows-check"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "equals",
+                  "value": 0
+                },
+                "key": "a.b",
+                "type": "sysctl"
+              },
+              "id": "linux-check",
+              "title": "linux-check"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "at_least",
+                  "value": 99
+                },
+                "fact": "os.sdk",
+                "type": "android"
+              },
+              "id": "elsewhere",
+              "platforms": [
+                "linux"
+              ],
+              "title": "elsewhere"
+            }
+          ],
+          "tailoring": [],
+          "version": 7
+        }
+      }
+    },
+    {
+      "facts": {
+        "app:org.example.vpn": "12.1",
+        "boot.bootloader_locked": " yes,",
+        "boot.verified_state": {
+          "unsupported": "no key attestation"
+        },
+        "developer.usb_debugging": {
+          "unsupported": "not read on a personal phone"
+        },
+        "encryption": "active",
+        "os.patch_age_days": {
+          "error": "no patch date"
+        },
+        "os.sdk": "35",
+        "restriction:safeBootDisabled": "yes",
+        "screen_lock.timeout_seconds": " 60 "
+      },
+      "name": "plain, unsure",
+      "plan": {
+        "conflicts": [],
+        "manual": [
+          "text-number"
+        ],
+        "rules": [],
+        "settings": {}
+      },
+      "report": {
+        "checked_at": "2026-12-20T10:00:00Z",
+        "counts": {
+          "disabled": 0,
+          "error": 1,
+          "exempt": 0,
+          "fail": 1,
+          "not_applicable": 3,
+          "pass": 8,
+          "unsupported": 4
+        },
+        "profile_id": "phones",
+        "profile_version": 7,
+        "results": [
+          {
+            "detail": "no patch date",
+            "outcome": "error",
+            "rule_id": "patch"
+          },
+          {
+            "actual": "35",
+            "outcome": "pass",
+            "rule_id": "sdk"
+          },
+          {
+            "actual": " 60 ",
+            "outcome": "pass",
+            "rule_id": "lock-time"
+          },
+          {
+            "detail": "not read on a personal phone",
+            "outcome": "unsupported",
+            "rule_id": "debugging"
+          },
+          {
+            "actual": "yes",
+            "outcome": "pass",
+            "rule_id": "safe-boot"
+          },
+          {
+            "actual": "active",
+            "outcome": "pass",
+            "rule_id": "encrypted"
+          },
+          {
+            "detail": "no key attestation",
+            "outcome": "unsupported",
+            "rule_id": "not-orange"
+          },
+          {
+            "actual": "missing",
+            "outcome": "pass",
+            "rule_id": "no-game"
+          },
+          {
+            "actual": "12.1",
+            "outcome": "pass",
+            "rule_id": "has-vpn"
+          },
+          {
+            "actual": "12.1",
+            "outcome": "pass",
+            "rule_id": "vpn-two"
+          },
+          {
+            "actual": " yes,",
+            "outcome": "pass",
+            "rule_id": "locked"
+          },
+          {
+            "actual": "35",
+            "detail": "comparison not supported by this agent",
+            "outcome": "unsupported",
+            "rule_id": "newer-op"
+          },
+          {
+            "actual": "active",
+            "detail": "not a number",
+            "outcome": "fail",
+            "rule_id": "text-number"
+          },
+          {
+            "detail": "check type not supported by this agent",
+            "outcome": "unsupported",
+            "rule_id": "newer-check"
+          },
+          {
+            "outcome": "not_applicable",
+            "rule_id": "windows-check"
+          },
+          {
+            "outcome": "not_applicable",
+            "rule_id": "linux-check"
+          },
+          {
+            "outcome": "not_applicable",
+            "rule_id": "elsewhere"
+          }
+        ],
+        "score": 88,
+        "state": "non_compliant"
+      },
+      "value": {
+        "check_interval_hours": 12,
+        "exceptions": [],
+        "mode": "enforce",
+        "profile": {
+          "id": "phones",
+          "name": "Phones",
+          "rules": [
+            {
+              "check": {
+                "expect": {
+                  "op": "at_most",
+                  "value": 90
+                },
+                "fact": "os.patch_age_days",
+                "type": "android"
+              },
+              "id": "patch",
+              "title": "patch"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "at_least",
+                  "value": 31
+                },
+                "fact": "os.sdk",
+                "type": "android"
+              },
+              "id": "sdk",
+              "title": "sdk"
+            },
+            {
+              "check": {
+                "expect": {
+                  "max": 120,
+                  "min": 1,
+                  "op": "between"
+                },
+                "fact": "screen_lock.timeout_seconds",
+                "type": "android"
+              },
+              "id": "lock-time",
+              "remediation": {
+                "setting_type": "android.screen_lock@1",
+                "value": {
+                  "maximumTimeToLock": "120000"
+                }
+              },
+              "title": "lock-time"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "equals",
+                  "value": "off"
+                },
+                "fact": "developer.usb_debugging",
+                "type": "android"
+              },
+              "id": "debugging",
+              "remediation": {
+                "setting_type": "android.restrictions@1",
+                "value": {
+                  "debuggingFeaturesAllowed": false
+                }
+              },
+              "title": "debugging"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "equals",
+                  "value": "yes"
+                },
+                "fact": "restriction:safeBootDisabled",
+                "type": "android"
+              },
+              "id": "safe-boot",
+              "remediation": {
+                "setting_type": "android.restrictions@1",
+                "value": {
+                  "debuggingFeaturesAllowed": true,
+                  "safeBootDisabled": true
+                }
+              },
+              "title": "safe-boot"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "one_of",
+                  "values": [
+                    "file_based",
+                    "active"
+                  ]
+                },
+                "fact": "encryption",
+                "type": "android"
+              },
+              "id": "encrypted",
+              "title": "encrypted"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "not_equals",
+                  "value": "orange"
+                },
+                "fact": "boot.verified_state",
+                "type": "android"
+              },
+              "id": "not-orange",
+              "title": "not-orange"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "absent"
+                },
+                "fact": "app:org.example.game",
+                "type": "android"
+              },
+              "id": "no-game",
+              "title": "no-game"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "exists"
+                },
+                "fact": "app:org.example.vpn",
+                "type": "android"
+              },
+              "id": "has-vpn",
+              "title": "has-vpn"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "contains",
+                  "text": "2."
+                },
+                "fact": "app:org.example.vpn",
+                "type": "android"
+              },
+              "id": "vpn-two",
+              "title": "vpn-two"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "set_equals",
+                  "values": [
+                    "YES"
+                  ]
+                },
+                "fact": "boot.bootloader_locked",
+                "type": "android"
+              },
+              "id": "locked",
+              "title": "locked"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "looks_like",
+                  "value": 1
+                },
+                "fact": "os.sdk",
+                "type": "android"
+              },
+              "id": "newer-op",
+              "title": "newer-op"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "at_least",
+                  "value": 1
+                },
+                "fact": "encryption",
+                "type": "android"
+              },
+              "id": "text-number",
+              "title": "text-number"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "sunny"
+                },
+                "type": "weather"
+              },
+              "id": "newer-check",
+              "title": "newer-check"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "exists"
+                },
+                "hive": "HKLM",
+                "key": "A",
+                "type": "registry"
+              },
+              "id": "windows-check",
+              "title": "windows-check"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "equals",
+                  "value": 0
+                },
+                "key": "a.b",
+                "type": "sysctl"
+              },
+              "id": "linux-check",
+              "title": "linux-check"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "at_least",
+                  "value": 99
+                },
+                "fact": "os.sdk",
+                "type": "android"
+              },
+              "id": "elsewhere",
+              "platforms": [
+                "linux"
+              ],
+              "title": "elsewhere"
+            }
+          ],
+          "tailoring": [],
+          "version": 7
+        }
+      }
+    },
+    {
+      "facts": {
+        "app:org.example.vpn": "2.4",
+        "boot.bootloader_locked": "yes",
+        "boot.verified_state": "green",
+        "developer.usb_debugging": "off",
+        "encryption": "file_based",
+        "os.patch_age_days": 30,
+        "os.sdk": 35,
+        "restriction:safeBootDisabled": "yes",
+        "screen_lock.timeout_seconds": 60
+      },
+      "name": "tailored, good",
+      "plan": {
+        "conflicts": [],
+        "manual": [
+          "text-number"
+        ],
+        "rules": [],
+        "settings": {}
+      },
+      "report": {
+        "checked_at": "2026-12-20T10:00:00Z",
+        "counts": {
+          "disabled": 2,
+          "error": 0,
+          "exempt": 0,
+          "fail": 1,
+          "not_applicable": 3,
+          "pass": 9,
+          "unsupported": 2
+        },
+        "profile_id": "phones",
+        "profile_version": 7,
+        "results": [
+          {
+            "actual": "30",
+            "outcome": "pass",
+            "rule_id": "patch"
+          },
+          {
+            "outcome": "disabled",
+            "rule_id": "sdk"
+          },
+          {
+            "actual": "60",
+            "outcome": "pass",
+            "rule_id": "lock-time"
+          },
+          {
+            "actual": "off",
+            "outcome": "pass",
+            "rule_id": "debugging"
+          },
+          {
+            "actual": "yes",
+            "outcome": "pass",
+            "rule_id": "safe-boot"
+          },
+          {
+            "outcome": "disabled",
+            "rule_id": "encrypted"
+          },
+          {
+            "actual": "green",
+            "outcome": "pass",
+            "rule_id": "not-orange"
+          },
+          {
+            "actual": "missing",
+            "outcome": "pass",
+            "rule_id": "no-game"
+          },
+          {
+            "actual": "2.4",
+            "outcome": "pass",
+            "rule_id": "has-vpn"
+          },
+          {
+            "actual": "2.4",
+            "outcome": "pass",
+            "rule_id": "vpn-two"
+          },
+          {
+            "actual": "yes",
+            "outcome": "pass",
+            "rule_id": "locked"
+          },
+          {
+            "actual": "35",
+            "detail": "comparison not supported by this agent",
+            "outcome": "unsupported",
+            "rule_id": "newer-op"
+          },
+          {
+            "actual": "file_based",
+            "detail": "not a number",
+            "outcome": "fail",
+            "rule_id": "text-number"
+          },
+          {
+            "detail": "check type not supported by this agent",
+            "outcome": "unsupported",
+            "rule_id": "newer-check"
+          },
+          {
+            "outcome": "not_applicable",
+            "rule_id": "windows-check"
+          },
+          {
+            "outcome": "not_applicable",
+            "rule_id": "linux-check"
+          },
+          {
+            "outcome": "not_applicable",
+            "rule_id": "elsewhere"
+          }
+        ],
+        "score": 90,
+        "state": "non_compliant"
+      },
+      "value": {
+        "check_interval_hours": 12,
+        "exceptions": [
+          {
+            "approved_by": "ann",
+            "device_ids": [
+              "0190AAAA-0000-7000-8000-000000000001"
+            ],
+            "expires_at": "2027-01-01T00:00:00Z",
+            "reason": "developer's phone",
+            "rule_id": "not-orange"
+          },
+          {
+            "approved_by": "ann",
+            "expires_at": "2026-12-20T10:00:00Z",
+            "reason": "ended",
+            "rule_id": "no-game"
+          },
+          {
+            "approved_by": "ann",
+            "device_ids": [
+              "0190aaaa-0000-7000-8000-000000000002"
+            ],
+            "expires_at": "2027-01-01T00:00:00Z",
+            "reason": "another phone",
+            "rule_id": "locked"
+          },
+          {
+            "approved_by": "bob",
+            "expires_at": "2027-06-30T12:30:00Z",
+            "reason": "not yet",
+            "rule_id": "has-vpn"
+          }
+        ],
+        "mode": "enforce",
+        "profile": {
+          "id": "phones",
+          "name": "Phones",
+          "rules": [
+            {
+              "check": {
+                "expect": {
+                  "op": "at_most",
+                  "value": 90
+                },
+                "fact": "os.patch_age_days",
+                "type": "android"
+              },
+              "id": "patch",
+              "title": "patch"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "at_least",
+                  "value": 31
+                },
+                "fact": "os.sdk",
+                "type": "android"
+              },
+              "id": "sdk",
+              "title": "sdk"
+            },
+            {
+              "check": {
+                "expect": {
+                  "max": 120,
+                  "min": 1,
+                  "op": "between"
+                },
+                "fact": "screen_lock.timeout_seconds",
+                "type": "android"
+              },
+              "id": "lock-time",
+              "remediation": {
+                "setting_type": "android.screen_lock@1",
+                "value": {
+                  "maximumTimeToLock": "120000"
+                }
+              },
+              "title": "lock-time"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "equals",
+                  "value": "off"
+                },
+                "fact": "developer.usb_debugging",
+                "type": "android"
+              },
+              "id": "debugging",
+              "remediation": {
+                "setting_type": "android.restrictions@1",
+                "value": {
+                  "debuggingFeaturesAllowed": false
+                }
+              },
+              "title": "debugging"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "equals",
+                  "value": "yes"
+                },
+                "fact": "restriction:safeBootDisabled",
+                "type": "android"
+              },
+              "id": "safe-boot",
+              "remediation": {
+                "setting_type": "android.restrictions@1",
+                "value": {
+                  "debuggingFeaturesAllowed": true,
+                  "safeBootDisabled": true
+                }
+              },
+              "title": "safe-boot"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "one_of",
+                  "values": [
+                    "file_based",
+                    "active"
+                  ]
+                },
+                "fact": "encryption",
+                "type": "android"
+              },
+              "id": "encrypted",
+              "title": "encrypted"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "not_equals",
+                  "value": "orange"
+                },
+                "fact": "boot.verified_state",
+                "type": "android"
+              },
+              "id": "not-orange",
+              "title": "not-orange"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "absent"
+                },
+                "fact": "app:org.example.game",
+                "type": "android"
+              },
+              "id": "no-game",
+              "title": "no-game"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "exists"
+                },
+                "fact": "app:org.example.vpn",
+                "type": "android"
+              },
+              "id": "has-vpn",
+              "title": "has-vpn"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "contains",
+                  "text": "2."
+                },
+                "fact": "app:org.example.vpn",
+                "type": "android"
+              },
+              "id": "vpn-two",
+              "title": "vpn-two"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "set_equals",
+                  "values": [
+                    "YES"
+                  ]
+                },
+                "fact": "boot.bootloader_locked",
+                "type": "android"
+              },
+              "id": "locked",
+              "title": "locked"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "looks_like",
+                  "value": 1
+                },
+                "fact": "os.sdk",
+                "type": "android"
+              },
+              "id": "newer-op",
+              "title": "newer-op"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "at_least",
+                  "value": 1
+                },
+                "fact": "encryption",
+                "type": "android"
+              },
+              "id": "text-number",
+              "title": "text-number"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "sunny"
+                },
+                "type": "weather"
+              },
+              "id": "newer-check",
+              "title": "newer-check"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "exists"
+                },
+                "hive": "HKLM",
+                "key": "A",
+                "type": "registry"
+              },
+              "id": "windows-check",
+              "title": "windows-check"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "equals",
+                  "value": 0
+                },
+                "key": "a.b",
+                "type": "sysctl"
+              },
+              "id": "linux-check",
+              "title": "linux-check"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "at_least",
+                  "value": 99
+                },
+                "fact": "os.sdk",
+                "type": "android"
+              },
+              "id": "elsewhere",
+              "platforms": [
+                "linux"
+              ],
+              "title": "elsewhere"
+            }
+          ],
+          "tailoring": [
+            {
+              "expect": {
+                "op": "at_most",
+                "value": 500
+              },
+              "reason": "slow vendor",
+              "rule_id": "patch"
+            },
+            {
+              "enabled": false,
+              "reason": "old phones",
+              "rule_id": "sdk"
+            },
+            {
+              "reason": "shorter",
+              "remediation_value": {
+                "maximumTimeToLock": "30000"
+              },
+              "rule_id": "lock-time"
+            },
+            {
+              "enabled": false,
+              "reason": "off",
+              "rule_id": "encrypted"
+            },
+            {
+              "enabled": true,
+              "reason": "and on again",
+              "rule_id": "encrypted"
+            }
+          ],
+          "version": 7
+        }
+      }
+    },
+    {
+      "facts": {
+        "app:org.example.game": "1.0",
+        "boot.bootloader_locked": "no",
+        "boot.verified_state": "orange",
+        "developer.usb_debugging": "on",
+        "encryption": "inactive",
+        "os.patch_age_days": 400,
+        "os.sdk": 28,
+        "restriction:safeBootDisabled": "no",
+        "screen_lock.timeout_seconds": 0
+      },
+      "name": "tailored, bad",
+      "plan": {
+        "conflicts": [
+          {
+            "field": "debuggingFeaturesAllowed",
+            "rule_id": "safe-boot",
+            "setting_type": "android.restrictions@1"
+          }
+        ],
+        "manual": [
+          "no-game",
+          "vpn-two",
+          "locked",
+          "text-number"
+        ],
+        "rules": [
+          "lock-time",
+          "debugging",
+          "safe-boot"
+        ],
+        "settings": {
+          "android.restrictions@1": {
+            "debuggingFeaturesAllowed": false,
+            "safeBootDisabled": true
+          },
+          "android.screen_lock@1": {
+            "maximumTimeToLock": "30000"
+          }
+        }
+      },
+      "report": {
+        "checked_at": "2026-12-20T10:00:00Z",
+        "counts": {
+          "disabled": 2,
+          "error": 0,
+          "exempt": 2,
+          "fail": 7,
+          "not_applicable": 3,
+          "pass": 1,
+          "unsupported": 2
+        },
+        "profile_id": "phones",
+        "profile_version": 7,
+        "results": [
+          {
+            "actual": "400",
+            "outcome": "pass",
+            "rule_id": "patch"
+          },
+          {
+            "outcome": "disabled",
+            "rule_id": "sdk"
+          },
+          {
+            "actual": "0",
+            "detail": "expected 1 to 120",
+            "outcome": "fail",
+            "rule_id": "lock-time"
+          },
+          {
+            "actual": "on",
+            "detail": "expected off",
+            "outcome": "fail",
+            "rule_id": "debugging"
+          },
+          {
+            "actual": "no",
+            "detail": "expected yes",
+            "outcome": "fail",
+            "rule_id": "safe-boot"
+          },
+          {
+            "outcome": "disabled",
+            "rule_id": "encrypted"
+          },
+          {
+            "actual": "orange",
+            "detail": "must not be orange; exception: developer's phone (approved by ann, until 2027-01-01T00:00:00+00:00)",
+            "outcome": "exempt",
+            "rule_id": "not-orange"
+          },
+          {
+            "actual": "1.0",
+            "detail": "present but must be absent",
+            "outcome": "fail",
+            "rule_id": "no-game"
+          },
+          {
+            "actual": "missing",
+            "detail": "missing; exception: not yet (approved by bob, until 2027-06-30T12:30:00+00:00)",
+            "outcome": "exempt",
+            "rule_id": "has-vpn"
+          },
+          {
+            "actual": "missing",
+            "detail": "missing",
+            "outcome": "fail",
+            "rule_id": "vpn-two"
+          },
+          {
+            "actual": "no",
+            "detail": "expected exactly YES",
+            "outcome": "fail",
+            "rule_id": "locked"
+          },
+          {
+            "actual": "28",
+            "detail": "comparison not supported by this agent",
+            "outcome": "unsupported",
+            "rule_id": "newer-op"
+          },
+          {
+            "actual": "inactive",
+            "detail": "not a number",
+            "outcome": "fail",
+            "rule_id": "text-number"
+          },
+          {
+            "detail": "check type not supported by this agent",
+            "outcome": "unsupported",
+            "rule_id": "newer-check"
+          },
+          {
+            "outcome": "not_applicable",
+            "rule_id": "windows-check"
+          },
+          {
+            "outcome": "not_applicable",
+            "rule_id": "linux-check"
+          },
+          {
+            "outcome": "not_applicable",
+            "rule_id": "elsewhere"
+          }
+        ],
+        "score": 12,
+        "state": "non_compliant"
+      },
+      "value": {
+        "check_interval_hours": 12,
+        "exceptions": [
+          {
+            "approved_by": "ann",
+            "device_ids": [
+              "0190AAAA-0000-7000-8000-000000000001"
+            ],
+            "expires_at": "2027-01-01T00:00:00Z",
+            "reason": "developer's phone",
+            "rule_id": "not-orange"
+          },
+          {
+            "approved_by": "ann",
+            "expires_at": "2026-12-20T10:00:00Z",
+            "reason": "ended",
+            "rule_id": "no-game"
+          },
+          {
+            "approved_by": "ann",
+            "device_ids": [
+              "0190aaaa-0000-7000-8000-000000000002"
+            ],
+            "expires_at": "2027-01-01T00:00:00Z",
+            "reason": "another phone",
+            "rule_id": "locked"
+          },
+          {
+            "approved_by": "bob",
+            "expires_at": "2027-06-30T12:30:00Z",
+            "reason": "not yet",
+            "rule_id": "has-vpn"
+          }
+        ],
+        "mode": "enforce",
+        "profile": {
+          "id": "phones",
+          "name": "Phones",
+          "rules": [
+            {
+              "check": {
+                "expect": {
+                  "op": "at_most",
+                  "value": 90
+                },
+                "fact": "os.patch_age_days",
+                "type": "android"
+              },
+              "id": "patch",
+              "title": "patch"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "at_least",
+                  "value": 31
+                },
+                "fact": "os.sdk",
+                "type": "android"
+              },
+              "id": "sdk",
+              "title": "sdk"
+            },
+            {
+              "check": {
+                "expect": {
+                  "max": 120,
+                  "min": 1,
+                  "op": "between"
+                },
+                "fact": "screen_lock.timeout_seconds",
+                "type": "android"
+              },
+              "id": "lock-time",
+              "remediation": {
+                "setting_type": "android.screen_lock@1",
+                "value": {
+                  "maximumTimeToLock": "120000"
+                }
+              },
+              "title": "lock-time"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "equals",
+                  "value": "off"
+                },
+                "fact": "developer.usb_debugging",
+                "type": "android"
+              },
+              "id": "debugging",
+              "remediation": {
+                "setting_type": "android.restrictions@1",
+                "value": {
+                  "debuggingFeaturesAllowed": false
+                }
+              },
+              "title": "debugging"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "equals",
+                  "value": "yes"
+                },
+                "fact": "restriction:safeBootDisabled",
+                "type": "android"
+              },
+              "id": "safe-boot",
+              "remediation": {
+                "setting_type": "android.restrictions@1",
+                "value": {
+                  "debuggingFeaturesAllowed": true,
+                  "safeBootDisabled": true
+                }
+              },
+              "title": "safe-boot"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "one_of",
+                  "values": [
+                    "file_based",
+                    "active"
+                  ]
+                },
+                "fact": "encryption",
+                "type": "android"
+              },
+              "id": "encrypted",
+              "title": "encrypted"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "not_equals",
+                  "value": "orange"
+                },
+                "fact": "boot.verified_state",
+                "type": "android"
+              },
+              "id": "not-orange",
+              "title": "not-orange"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "absent"
+                },
+                "fact": "app:org.example.game",
+                "type": "android"
+              },
+              "id": "no-game",
+              "title": "no-game"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "exists"
+                },
+                "fact": "app:org.example.vpn",
+                "type": "android"
+              },
+              "id": "has-vpn",
+              "title": "has-vpn"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "contains",
+                  "text": "2."
+                },
+                "fact": "app:org.example.vpn",
+                "type": "android"
+              },
+              "id": "vpn-two",
+              "title": "vpn-two"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "set_equals",
+                  "values": [
+                    "YES"
+                  ]
+                },
+                "fact": "boot.bootloader_locked",
+                "type": "android"
+              },
+              "id": "locked",
+              "title": "locked"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "looks_like",
+                  "value": 1
+                },
+                "fact": "os.sdk",
+                "type": "android"
+              },
+              "id": "newer-op",
+              "title": "newer-op"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "at_least",
+                  "value": 1
+                },
+                "fact": "encryption",
+                "type": "android"
+              },
+              "id": "text-number",
+              "title": "text-number"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "sunny"
+                },
+                "type": "weather"
+              },
+              "id": "newer-check",
+              "title": "newer-check"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "exists"
+                },
+                "hive": "HKLM",
+                "key": "A",
+                "type": "registry"
+              },
+              "id": "windows-check",
+              "title": "windows-check"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "equals",
+                  "value": 0
+                },
+                "key": "a.b",
+                "type": "sysctl"
+              },
+              "id": "linux-check",
+              "title": "linux-check"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "at_least",
+                  "value": 99
+                },
+                "fact": "os.sdk",
+                "type": "android"
+              },
+              "id": "elsewhere",
+              "platforms": [
+                "linux"
+              ],
+              "title": "elsewhere"
+            }
+          ],
+          "tailoring": [
+            {
+              "expect": {
+                "op": "at_most",
+                "value": 500
+              },
+              "reason": "slow vendor",
+              "rule_id": "patch"
+            },
+            {
+              "enabled": false,
+              "reason": "old phones",
+              "rule_id": "sdk"
+            },
+            {
+              "reason": "shorter",
+              "remediation_value": {
+                "maximumTimeToLock": "30000"
+              },
+              "rule_id": "lock-time"
+            },
+            {
+              "enabled": false,
+              "reason": "off",
+              "rule_id": "encrypted"
+            },
+            {
+              "enabled": true,
+              "reason": "and on again",
+              "rule_id": "encrypted"
+            }
+          ],
+          "version": 7
+        }
+      }
+    },
+    {
+      "facts": {
+        "app:org.example.vpn": "12.1",
+        "boot.bootloader_locked": " yes,",
+        "boot.verified_state": {
+          "unsupported": "no key attestation"
+        },
+        "developer.usb_debugging": {
+          "unsupported": "not read on a personal phone"
+        },
+        "encryption": "active",
+        "os.patch_age_days": {
+          "error": "no patch date"
+        },
+        "os.sdk": "35",
+        "restriction:safeBootDisabled": "yes",
+        "screen_lock.timeout_seconds": " 60 "
+      },
+      "name": "tailored, unsure",
+      "plan": {
+        "conflicts": [],
+        "manual": [
+          "text-number"
+        ],
+        "rules": [],
+        "settings": {}
+      },
+      "report": {
+        "checked_at": "2026-12-20T10:00:00Z",
+        "counts": {
+          "disabled": 2,
+          "error": 1,
+          "exempt": 0,
+          "fail": 1,
+          "not_applicable": 3,
+          "pass": 6,
+          "unsupported": 4
+        },
+        "profile_id": "phones",
+        "profile_version": 7,
+        "results": [
+          {
+            "detail": "no patch date",
+            "outcome": "error",
+            "rule_id": "patch"
+          },
+          {
+            "outcome": "disabled",
+            "rule_id": "sdk"
+          },
+          {
+            "actual": " 60 ",
+            "outcome": "pass",
+            "rule_id": "lock-time"
+          },
+          {
+            "detail": "not read on a personal phone",
+            "outcome": "unsupported",
+            "rule_id": "debugging"
+          },
+          {
+            "actual": "yes",
+            "outcome": "pass",
+            "rule_id": "safe-boot"
+          },
+          {
+            "outcome": "disabled",
+            "rule_id": "encrypted"
+          },
+          {
+            "detail": "no key attestation",
+            "outcome": "unsupported",
+            "rule_id": "not-orange"
+          },
+          {
+            "actual": "missing",
+            "outcome": "pass",
+            "rule_id": "no-game"
+          },
+          {
+            "actual": "12.1",
+            "outcome": "pass",
+            "rule_id": "has-vpn"
+          },
+          {
+            "actual": "12.1",
+            "outcome": "pass",
+            "rule_id": "vpn-two"
+          },
+          {
+            "actual": " yes,",
+            "outcome": "pass",
+            "rule_id": "locked"
+          },
+          {
+            "actual": "35",
+            "detail": "comparison not supported by this agent",
+            "outcome": "unsupported",
+            "rule_id": "newer-op"
+          },
+          {
+            "actual": "active",
+            "detail": "not a number",
+            "outcome": "fail",
+            "rule_id": "text-number"
+          },
+          {
+            "detail": "check type not supported by this agent",
+            "outcome": "unsupported",
+            "rule_id": "newer-check"
+          },
+          {
+            "outcome": "not_applicable",
+            "rule_id": "windows-check"
+          },
+          {
+            "outcome": "not_applicable",
+            "rule_id": "linux-check"
+          },
+          {
+            "outcome": "not_applicable",
+            "rule_id": "elsewhere"
+          }
+        ],
+        "score": 85,
+        "state": "non_compliant"
+      },
+      "value": {
+        "check_interval_hours": 12,
+        "exceptions": [
+          {
+            "approved_by": "ann",
+            "device_ids": [
+              "0190AAAA-0000-7000-8000-000000000001"
+            ],
+            "expires_at": "2027-01-01T00:00:00Z",
+            "reason": "developer's phone",
+            "rule_id": "not-orange"
+          },
+          {
+            "approved_by": "ann",
+            "expires_at": "2026-12-20T10:00:00Z",
+            "reason": "ended",
+            "rule_id": "no-game"
+          },
+          {
+            "approved_by": "ann",
+            "device_ids": [
+              "0190aaaa-0000-7000-8000-000000000002"
+            ],
+            "expires_at": "2027-01-01T00:00:00Z",
+            "reason": "another phone",
+            "rule_id": "locked"
+          },
+          {
+            "approved_by": "bob",
+            "expires_at": "2027-06-30T12:30:00Z",
+            "reason": "not yet",
+            "rule_id": "has-vpn"
+          }
+        ],
+        "mode": "enforce",
+        "profile": {
+          "id": "phones",
+          "name": "Phones",
+          "rules": [
+            {
+              "check": {
+                "expect": {
+                  "op": "at_most",
+                  "value": 90
+                },
+                "fact": "os.patch_age_days",
+                "type": "android"
+              },
+              "id": "patch",
+              "title": "patch"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "at_least",
+                  "value": 31
+                },
+                "fact": "os.sdk",
+                "type": "android"
+              },
+              "id": "sdk",
+              "title": "sdk"
+            },
+            {
+              "check": {
+                "expect": {
+                  "max": 120,
+                  "min": 1,
+                  "op": "between"
+                },
+                "fact": "screen_lock.timeout_seconds",
+                "type": "android"
+              },
+              "id": "lock-time",
+              "remediation": {
+                "setting_type": "android.screen_lock@1",
+                "value": {
+                  "maximumTimeToLock": "120000"
+                }
+              },
+              "title": "lock-time"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "equals",
+                  "value": "off"
+                },
+                "fact": "developer.usb_debugging",
+                "type": "android"
+              },
+              "id": "debugging",
+              "remediation": {
+                "setting_type": "android.restrictions@1",
+                "value": {
+                  "debuggingFeaturesAllowed": false
+                }
+              },
+              "title": "debugging"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "equals",
+                  "value": "yes"
+                },
+                "fact": "restriction:safeBootDisabled",
+                "type": "android"
+              },
+              "id": "safe-boot",
+              "remediation": {
+                "setting_type": "android.restrictions@1",
+                "value": {
+                  "debuggingFeaturesAllowed": true,
+                  "safeBootDisabled": true
+                }
+              },
+              "title": "safe-boot"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "one_of",
+                  "values": [
+                    "file_based",
+                    "active"
+                  ]
+                },
+                "fact": "encryption",
+                "type": "android"
+              },
+              "id": "encrypted",
+              "title": "encrypted"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "not_equals",
+                  "value": "orange"
+                },
+                "fact": "boot.verified_state",
+                "type": "android"
+              },
+              "id": "not-orange",
+              "title": "not-orange"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "absent"
+                },
+                "fact": "app:org.example.game",
+                "type": "android"
+              },
+              "id": "no-game",
+              "title": "no-game"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "exists"
+                },
+                "fact": "app:org.example.vpn",
+                "type": "android"
+              },
+              "id": "has-vpn",
+              "title": "has-vpn"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "contains",
+                  "text": "2."
+                },
+                "fact": "app:org.example.vpn",
+                "type": "android"
+              },
+              "id": "vpn-two",
+              "title": "vpn-two"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "set_equals",
+                  "values": [
+                    "YES"
+                  ]
+                },
+                "fact": "boot.bootloader_locked",
+                "type": "android"
+              },
+              "id": "locked",
+              "title": "locked"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "looks_like",
+                  "value": 1
+                },
+                "fact": "os.sdk",
+                "type": "android"
+              },
+              "id": "newer-op",
+              "title": "newer-op"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "at_least",
+                  "value": 1
+                },
+                "fact": "encryption",
+                "type": "android"
+              },
+              "id": "text-number",
+              "title": "text-number"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "sunny"
+                },
+                "type": "weather"
+              },
+              "id": "newer-check",
+              "title": "newer-check"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "exists"
+                },
+                "hive": "HKLM",
+                "key": "A",
+                "type": "registry"
+              },
+              "id": "windows-check",
+              "title": "windows-check"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "equals",
+                  "value": 0
+                },
+                "key": "a.b",
+                "type": "sysctl"
+              },
+              "id": "linux-check",
+              "title": "linux-check"
+            },
+            {
+              "check": {
+                "expect": {
+                  "op": "at_least",
+                  "value": 99
+                },
+                "fact": "os.sdk",
+                "type": "android"
+              },
+              "id": "elsewhere",
+              "platforms": [
+                "linux"
+              ],
+              "title": "elsewhere"
+            }
+          ],
+          "tailoring": [
+            {
+              "expect": {
+                "op": "at_most",
+                "value": 500
+              },
+              "reason": "slow vendor",
+              "rule_id": "patch"
+            },
+            {
+              "enabled": false,
+              "reason": "old phones",
+              "rule_id": "sdk"
+            },
+            {
+              "reason": "shorter",
+              "remediation_value": {
+                "maximumTimeToLock": "30000"
+              },
+              "rule_id": "lock-time"
+            },
+            {
+              "enabled": false,
+              "reason": "off",
+              "rule_id": "encrypted"
+            },
+            {
+              "enabled": true,
+              "reason": "and on again",
+              "rule_id": "encrypted"
+            }
+          ],
+          "version": 7
+        }
+      }
+    }
+  ],
+  "device_id": "0190aaaa-0000-7000-8000-000000000001",
+  "now": "2026-12-20T10:00:00Z"
+}

@@ -2,10 +2,27 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 use anyhow::{bail, Context};
-use mdm_api::{router, AppState};
+use mdm_api::{package_icons, router, AppState};
+
+/// Limits only the process that reads a package (`mdm_pkgicon::limits`).
+#[global_allocator]
+static ALLOCATOR: mdm_pkgicon::limits::Capped = mdm_pkgicon::limits::Capped;
+
+fn main() -> anyhow::Result<()> {
+    // Before anything is set up: this process reads one package and ends.
+    let mut args = std::env::args_os().skip(1);
+    if args.next().is_some_and(|a| a == package_icons::READ_ONE) {
+        mdm_pkgicon::limits::read_one(args.next().context("which package?")?);
+    }
+    match std::env::current_exe() {
+        Ok(program) => package_icons::read_with(program),
+        Err(e) => tracing::warn!(error = %e, "packages are read inside the service"),
+    }
+    serve()
+}
 
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn serve() -> anyhow::Result<()> {
     mdm_http::init_tracing();
     // One TLS crypto provider for the process (OIDC calls to the identity provider).
     let _ = rustls::crypto::ring::default_provider().install_default();
@@ -205,6 +222,8 @@ async fn main() -> anyhow::Result<()> {
     mdm_api::setup::spawn_boot_downloads(state.clone());
     // Copies from the boot image folder that a restart cut off.
     mdm_db::boot_downloads::fail_interrupted_copies(&state.pool, state.tenant_id).await?;
+    // Icons inside app packages.
+    mdm_api::package_icons::spawn(state.clone());
     // Icons staging found on web apps' sites.
     mdm_api::web_app_detect::spawn(state.clone());
     // Imports the Windows update catalog staging downloaded.
@@ -243,6 +262,7 @@ async fn main() -> anyhow::Result<()> {
     // Compliance actions: notify, quarantine and lock after each group's grace periods.
     mdm_api::compliance_actions::spawn(state.clone());
     mdm_api::work_profile_sweep::spawn(state.clone());
+    mdm_api::network_certs::spawn(state.clone());
     // Replace device: wipes when due, expiry, closing (docs/contracts/v1.md §43).
     mdm_api::replace::spawn(state.clone());
     // Branch sites: each site's `Edges:` policy follows its edges (also after mdm-device revoked one).

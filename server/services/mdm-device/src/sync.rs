@@ -201,6 +201,7 @@ pub async fn acks(
     AuthedDevice(dev): AuthedDevice,
     Json(req): Json<AckRequest>,
 ) -> ApiResult<Json<AckResponse>> {
+    let req = crate::without_nul(req)?;
     if req.results.len() > 500 {
         return Err(ApiError::BadRequest(
             "at most 500 results per request".into(),
@@ -268,6 +269,7 @@ pub async fn reports(
     AuthedDevice(dev): AuthedDevice,
     Json(r): Json<ComplianceReport>,
 ) -> ApiResult<Json<ReportResponse>> {
+    let r = crate::without_nul(r)?;
     if r.settings.len() > 1000 || r.events.len() > 1000 {
         return Err(ApiError::BadRequest(
             "at most 1000 settings and 1000 events per report".into(),

@@ -384,6 +384,36 @@ async fn retire_and_wipe_now_and_overlap(opts: PgPoolOptions, connect: PgConnect
     assert_eq!(commands(&l.pool, &c).await, vec!["wipe"]);
 }
 
+/// Hardware that was enrolled before (a spare PC from the pool) and now replaces another device
+/// takes the replaced device's user, not the one its own earlier record had: the admin named the
+/// device it replaces (found by the Windows and Linux VM run, 19 Dec 2026).
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn reused_hardware_takes_the_replaced_devices_user(
+    opts: PgPoolOptions,
+    connect: PgConnectOptions,
+) {
+    let l = lab(opts, connect).await;
+    let (old, _) = old_device(&l, "SN-OLD-2001").await;
+    let (spare, _) = old_device(&l, "SN-SPARE-2002").await;
+    let user = device(&l, &old).await["primary_user_id"].clone();
+    assert!(user.is_string());
+    assert_ne!(device(&l, &spare).await["primary_user_id"], user);
+    let (s, r) = admin(
+        &l.api,
+        Method::POST,
+        &format!("/api/v1/devices/{old}/replace"),
+        Some(json!({"method": "token", "retire_old": "retire"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{r}");
+    let (s, e) = enroll_with(&l, r["token"].as_str(), "linux", "SN-SPARE-2002").await;
+    assert_eq!(s, StatusCode::CREATED, "{e}");
+    let new = device(&l, e["device_id"].as_str().unwrap()).await;
+    assert_eq!(new["primary_user_id"], user, "{new}");
+    assert_eq!(device(&l, &spare).await["status"], "retired");
+    assert_eq!(device(&l, &old).await["status"], "retired");
+}
+
 #[sqlx::test(migrator = "mdm_db::MIGRATOR")]
 async fn serial_method_links_only_the_named_hardware(
     opts: PgPoolOptions,
@@ -545,4 +575,121 @@ async fn refusals_cancel_expiry_and_rbac(opts: PgPoolOptions, connect: PgConnect
     assert_eq!(s, StatusCode::NOT_FOUND);
     let (_, v) = call(&l.api, Method::GET, "/api/v1/replacements", Some(wh), None).await;
     assert!(v["items"].as_array().unwrap().is_empty());
+}
+
+/// Enroll a Windows PC whose agent says where its serial comes from (contract §44.7).
+async fn enroll_pc(l: &Lab, serial: &str, source: Option<&str>) -> (String, String) {
+    let (_, t) = admin(
+        &l.api,
+        Method::POST,
+        "/api/v1/enrollment-tokens",
+        Some(json!({"platform": "windows"})),
+    )
+    .await;
+    let mut hw = json!({"serial": serial});
+    if let Some(s) = source {
+        hw["serial_source"] = json!(s);
+    }
+    let (s, e) = call(
+        &l.dev,
+        Method::POST,
+        "/device/v1/enroll",
+        None,
+        Some(
+            json!({"token": t["token"], "platform": "windows", "serial": serial,
+                    "hostname": "pc", "inventory": {"sections": {"hardware": hw}}}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{e}");
+    (
+        e["device_id"].as_str().unwrap().into(),
+        e["device_credential"].as_str().unwrap().into(),
+    )
+}
+
+/// PCs whose maker left "Default string" as the serial: they stay apart, a newer agent's mainboard
+/// serial takes over the record, and only the same board enrolling again retires its old record.
+#[sqlx::test(migrations = "../../crates/mdm-db/migrations")]
+async fn pcs_sharing_a_placeholder_serial(opts: PgPoolOptions, connect: PgConnectOptions) {
+    let l = lab(opts, connect).await;
+    let (a, cred) = enroll_pc(&l, "Default string", None).await;
+    let (b, _) = enroll_pc(&l, "Default string", None).await;
+    for id in [&a, &b] {
+        let d = device(&l, id).await;
+        assert_eq!(d["status"], "active", "{d}");
+        assert!(d["serial"].is_null(), "a placeholder is no serial: {d}");
+    }
+
+    // A record from before the upgrade still holds the placeholder (an older server stored it).
+    sqlx::query("UPDATE devices SET serial = 'Default string' WHERE id = ANY($1)")
+        .bind(vec![
+            Uuid::parse_str(&a).unwrap(),
+            Uuid::parse_str(&b).unwrap(),
+        ])
+        .execute(&l.pool)
+        .await
+        .unwrap();
+    // A network access control system asking for the placeholder gets no device at all.
+    let (s, v) = admin(
+        &l.api,
+        Method::GET,
+        "/api/v1/nac/lookup?serial=Default%20string",
+        None,
+    )
+    .await;
+    assert_eq!((s, &v["found"]), (StatusCode::OK, &json!(false)), "{v}");
+    // Nor can a replacement wait for it.
+    let (s, _) = admin(
+        &l.api,
+        Method::POST,
+        &format!("/api/v1/devices/{a}/replace"),
+        Some(json!({"method": "serial", "serial": "Default string", "retire_old": "retire"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    // The updated agent reports the mainboard's serial.
+    let (s, v) = call(
+        &l.dev,
+        Method::POST,
+        "/device/v1/inventory",
+        Some(&cred),
+        Some(json!({"sections": {"hardware": {"serial": "BOARD-000A", "serial_source": "baseboard"}}})),
+    )
+    .await;
+    assert!(s.is_success(), "{s} {v}");
+    let d = device(&l, &a).await;
+    assert_eq!(d["serial"], "BOARD-000A");
+    assert_eq!(d["serial_source"], "baseboard");
+
+    // Another maker's system serial that happens to be the same text is other hardware.
+    let (c, _) = enroll_pc(&l, "BOARD-000A", None).await;
+    assert_eq!(device(&l, &a).await["status"], "active");
+    // The same PC reinstalled is recognised by its board.
+    let (a2, _) = enroll_pc(&l, "BOARD-000A", Some("baseboard")).await;
+    assert_eq!(device(&l, &a).await["status"], "retired");
+    for id in [&a2, &b, &c] {
+        assert_eq!(device(&l, id).await["status"], "active");
+    }
+    // Enrollment itself keeps where the number came from, so the next reinstall matches too.
+    assert_eq!(device(&l, &a2).await["serial_source"], "baseboard");
+    assert!(device(&l, &c).await["serial_source"].is_null());
+    let (a3, _) = enroll_pc(&l, "BOARD-000A", Some("baseboard")).await;
+    assert_eq!(device(&l, &a2).await["status"], "retired");
+    for id in [&a3, &c] {
+        assert_eq!(device(&l, id).await["status"], "active");
+    }
+
+    // Replace device by serial number works with a mainboard serial.
+    let (s, v) = admin(
+        &l.api,
+        Method::POST,
+        &format!("/api/v1/devices/{b}/replace"),
+        Some(json!({"method": "serial", "serial": "BOARD-000D", "retire_old": "retire"})),
+    )
+    .await;
+    assert!(s.is_success(), "{s} {v}");
+    enroll_pc(&l, "BOARD-000D", Some("baseboard")).await;
+    assert_eq!(device(&l, &b).await["status"], "retired");
 }

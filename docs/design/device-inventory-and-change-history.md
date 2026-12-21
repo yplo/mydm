@@ -35,6 +35,7 @@ The MDM keeps a current copy of every device's inventory and a permanent log of 
 
 - **Missing data is normal:** fields a platform, OS version or management mode doesn't expose are recorded as "not available", not as errors. VMs report virtual hardware.
 - **Component tracking:** memory modules, disks, monitors and batteries are stored as separate components (`device_hardware` table: type, slot, model, serial, capacity, first seen, last seen), so a swapped disk or added memory module shows as its own change in the device timeline.
+- **Serial numbers and hardware names** (20 Dec 2026, contract §44.7, `mdm_core::firmware`): many makers leave a placeholder such as `Default string` as the system serial number. The agent then reports the mainboard's serial number, or the system UUID when that is a placeholder too, and says which in `serial_source`. The console shows it under the serial number. `product_name` is the name people know (`Venus series`, `ThinkPad X1 Carbon Gen 9`).
 - **Hardware alerts:** disk health warnings, battery health below a threshold (default 70%), a changed system serial or motherboard, a removed TPM, or Secure Boot turned off.
 **Security tools** (inventory section `security_tools`, catalog `schema/inventory/security-tools.json`):
 
@@ -60,6 +61,7 @@ The MDM keeps a current copy of every device's inventory and a permanent log of 
 **How it is collected:**
 
 - The agent sends a full inventory at enrollment, then only the sections that changed, checked by a hash per section, so daily reports stay small.
+- Android tells the agent when an app is installed, updated or removed. The agent asks for a sync 20 to 60 seconds later; Android may add some delay of its own (63 and 101 seconds in all on the emulator, 20 Dec 2026). The sync sends the changed list and checks the policy again, so a required app somebody removed comes back. Without a running agent process (no push connection) the 15-minute sync finds the change.
 - App changes are reported as they happen: Windows watches the uninstall registry keys, Linux hooks into dpkg and rpm, Android listens for package added, updated and removed events.
 - A full rescan runs daily and on admin request, catching anything the event hooks missed.
 - Offline devices queue their changes and send them later, each with the time it happened on the device and the time the server received it.
@@ -69,6 +71,7 @@ The MDM keeps a current copy of every device's inventory and a permanent log of 
 
 - **Current copy:** one row per device per section, plus a `device_apps` table with one row per installed app (app key, name, version, publisher, source, first seen, last seen).
 - **Change log:** `inventory_changes` records every add, remove and change with device, time, section, item, old value and new value. It is append-only and partitioned by month.
+- **Only real changes:** free disk space, the order in which a device lists its addresses, and other figures that move by themselves update the current copy but write no change (contract §44.4, "What counts as a change"). A new inventory field that moves by itself needs its line in `mdm_core::inventory::comparable`.
 - **App identity:** each app gets a stable key (MSI product code, package name or Android package) so versions of the same app line up over time and match the catalog.
 - **Past inventories** (as built, owner approved 9 Dec 2026; contract §44.2): instead of monthly snapshots plus the change log, the server keeps the full value of a section every time it changes (`inventory_section_versions`), so the inventory on any past date is the newest copy of each section before it. The change log alone can't always rebuild a section exactly (fields outside its items, list order). Copies older than `inventory.retention_days` (default 730) are dropped by the nightly cleanup, keeping the newest one of each section before the limit.
 - **Retention:** changes are kept 2 years by default, set per tenant.

@@ -45,12 +45,14 @@ cosign verify ghcr.io/yplo/mydm:26.12.2 \
 
 | Port | Protocol | Who connects | What it carries |
 | --- | --- | --- | --- |
-| 8080 | TCP (HTTP) | Admins' browsers, `mydmctl`, scripts | Web console and the admin API `/api/v1`; the status page while the server starts. Put a TLS reverse proxy in front outside a lab, and list it in `MDM_TRUSTED_PROXIES` |
-| 8081 | TCP (HTTP) | Devices, PXE clients, Windows Update | Enrollment scripts `/mdm/install.sh` and `install.ps1` (hash-checked), `/device/discovery`, agent and app downloads by SHA-256, network boot files `/boot/v1`, the built-in WSUS endpoint |
-| 8443 | TCP (HTTPS, client certificates) | Devices | The device API `/device/v1` over TLS pinned to your root CA: enrollment, sync, reports, recovery |
-| 8883 | TCP (MQTT over TLS) | Devices | Push nudges, so commands arrive in seconds; devices also poll, so this port is optional |
+| 8080 | TCP (HTTP) | Admins' browsers and `mydmctl`, through a TLS reverse proxy outside a lab | Web console, first-run wizard and the admin API `/api/v1`; the status page while the server starts |
+| 8081 | TCP (HTTP) | The reverse proxy, PXE clients, Windows Update | Enrollment scripts and agent downloads, certificate and revocation list addresses, network boot files `/boot/v1`, the built-in WSUS endpoint |
+| 8443 | TCP (HTTPS, client certificates) | Devices, branch edges, remote staging | The device API over TLS pinned to your root CA: enrollment, sync, app downloads, reports, recovery. Not needed when devices come through your reverse proxy on 443 |
+| 8883 | TCP (MQTT over TLS) | Devices | Push, so changes arrive in seconds. Optional: without it devices ask every 5 minutes |
 | 69 | UDP (TFTP) | PXE clients | Network boot loaders and menus, only when `MDM_NETBOOT_TFTP_LISTEN` is set |
 | 5432 | TCP | The `mdm` container only | PostgreSQL; never expose it |
+
+**To open only PXE, HTTPS and MQTT,** put a reverse proxy in front and open 443 and 8883, plus 69/udp and 8081 on the network you install machines on. 8080 and 8443 then stay internal, and the first run and web admin work over HTTPS: [how to set it up](https://github.com/yplo/mydm/blob/main/docs/PORTS.md#only-pxe-https-and-mqtt). The same guide has a diagram of what happens [when a port is closed](https://github.com/yplo/mydm/blob/main/docs/PORTS.md#when-a-port-is-closed).
 
 MyDM doesn't run DHCP: for network boot, point your DHCP server's PXE options (next-server and boot file) at the MyDM host ([guide](https://github.com/yplo/mydm/blob/main/docs/NETBOOT.md)). The server never calls the internet, except `mdm-staging` (with `MDM_STAGING=connected`) reaching app feeds, the Microsoft Update Catalog and the agent index over HTTPS (443), directly or through a proxy.
 
@@ -85,6 +87,11 @@ services:
       MDM_CONSOLE_URL: ${MDM_CONSOLE_URL:-}        # e.g. https://mdm.example
       MDM_TLS_NAMES: ${MDM_TLS_NAMES:-}            # e.g. mdm.example
       MDM_DEVICE_TLS_LISTEN: 0.0.0.0:8443
+      # Behind a reverse proxy (HTTPS for the console and devices on 443): its address, or it gets no answer
+      MDM_TRUSTED_PROXIES: ${MDM_TRUSTED_PROXIES:-}
+      MDM_BOOTSTRAP_URL: ${MDM_BOOTSTRAP_URL:-}
+      MDM_DEVICE_PROXY_KEYS: ${MDM_DEVICE_PROXY_KEYS:-}
+      MDM_DEVICE_PROXY_CERT_DIR: ${MDM_DEVICE_PROXY_CERT_DIR:-}
       # Optional: app feeds, driver lookups and agent downloads from GitHub releases
       MDM_STAGING: ${MDM_STAGING:-off}             # connected
       MDM_DEFAULT_FEEDS: ${MDM_DEFAULT_FEEDS:-all} # new installation: every public feed preset; none

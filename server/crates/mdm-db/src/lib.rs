@@ -43,6 +43,7 @@ pub mod envelope_signatures;
 pub mod feed_packages;
 pub mod group_membership;
 pub mod groups;
+pub mod icon_sizes;
 pub mod impersonation;
 pub mod ingest;
 pub mod install_plans;
@@ -52,6 +53,8 @@ pub mod locations;
 pub mod oidc;
 pub mod os_catalog;
 pub mod os_updates;
+pub mod pacing;
+pub mod package_icons;
 pub mod pass_through;
 pub mod password_resets;
 pub mod passwords;
@@ -59,6 +62,7 @@ pub mod pki;
 pub mod policies;
 pub mod preferences;
 pub mod ransomware;
+pub mod reconnect;
 pub mod releases;
 pub mod replacements;
 pub mod roles;
@@ -137,6 +141,14 @@ pub async fn migrate(pool: &PgPool) -> Result<(), sqlx::migrate::MigrateError> {
     migrator.run(pool).await?;
     if pending > 0 {
         report_progress("Updating the database", pending, pending);
+    }
+    // A restored database comes without the role requests run as.
+    match roles::ensure_app_role(pool).await {
+        Ok(false) => {}
+        Ok(true) => println!("row-level security: the role mdm_app and its rights were put back"),
+        Err(e) => println!(
+            "row-level security: cannot set up the role mdm_app ({e}); requests use the login role"
+        ),
     }
     Ok(())
 }

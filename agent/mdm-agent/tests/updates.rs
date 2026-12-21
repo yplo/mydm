@@ -139,7 +139,9 @@ async fn bundled_packages_rollout_and_server_update(
         "format": "agent_index@1", "serial": 3,
         "published_at": now, "expires_at": now + chrono::Duration::days(30),
         "agents": [{"version": "99.0.0", "packages": [
-            {"flavour": format!("deb-{arch}"), "sha256": sha(&deb), "size": deb.len(), "url": "mydm-agent_99.0.0_this.deb"},
+            {"flavour": format!("deb-{arch}"), "sha256": sha(&deb), "size": deb.len(), "url": "mydm-agent_99.0.0_this.deb",
+             "platform": "linux", "arch": arch,
+             "supports": [{"id": "debian", "name": "Debian", "min_version": "12"}]},
             {"flavour": format!("deb-{other_arch}"), "sha256": sha(&other), "size": other.len(), "url": "mydm-agent_99.0.0_arm64.deb"},
         ]}],
         "server": [{"version": "99.0.0", "image": "ghcr.io/example/mydm",
@@ -205,6 +207,15 @@ async fn bundled_packages_rollout_and_server_update(
         "{listed}"
     );
     assert_eq!(listed["source"]["url"], "bundle", "{listed}");
+    // What the index says about supported systems is shown; a package without it shows none.
+    for p in listed["packages"].as_array().unwrap() {
+        if p["sha256"] == sha(&deb) {
+            assert_eq!(p["supports"][0]["name"], "Debian", "{p}");
+            assert_eq!(p["supports"][0]["min_version"], "12", "{p}");
+        } else {
+            assert!(p["supports"].as_array().is_none_or(Vec::is_empty), "{p}");
+        }
+    }
 
     // The install script names the new architecture's package; the first download fetches it.
     let (s, script) = get(&server, "/mdm/install.sh").await;

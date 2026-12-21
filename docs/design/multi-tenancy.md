@@ -45,12 +45,15 @@ filter every query already has:
 - **Policy:** every table with a `tenant_id` has row-level security enabled and **forced** (so the
   table owner is bound too) with one policy, `mdm_tenant`: a row is visible, changeable and
   insertable only while the connection's `mdm.tenant_id` setting is empty or equals the row's
-  `tenant_id`.
+  `tenant_id`. The setting is cast through `nullif(…, '')` (migration
+  `20261219000300_row_level_security_empty_tenant`): PostgreSQL may evaluate the cast although the
+  setting is empty, and only superusers never notice.
 - **The request's tenant:** set once where the caller is known: `mdm-api` `authenticate` (the
   principal's tenant) and `mdm-device` `device_gate` (the device's tenant, from its credential).
   `tenant_scope::scope` keeps it in a task-local for the rest of the request.
-- **Every connection:** the pool's `before_acquire` hook (`tenant_scope::guard`, used by
-  `mdm_db::connect`) sets `mdm.tenant_id` and, inside a request, switches to the role `mdm_app`
+- **Every connection:** the pool's `after_connect` hook (a connection opened for this request) and
+  its `before_acquire` hook (one that was waiting in the pool; sqlx runs only one of the two for
+  each) in `tenant_scope::guard`, used by `mdm_db::connect`, set `mdm.tenant_id` and, inside a request, switches to the role `mdm_app`
   (`SET ROLE`): no login, no superuser, no `BYPASSRLS`, the table rights the queries need. This
   matters because superusers skip every policy, and the services often log in as the database's
   first user. Outside a request (migrations, background engines, staging, sign-in before the
@@ -59,6 +62,8 @@ filter every query already has:
 - **Where the role can't be made:** if the migrating user may not create roles (a managed
   database), the migration skips `mdm_app` and requests keep the login role; the forced policy
   still binds a table owner that isn't a superuser. `tenant_scope::status` reports which applies.
+- **After a restore:** a backup is restored without roles and rights, so `mdm_db::migrate` checks
+  `mdm_app` at every start (`roles::ensure_app_role`) and puts the role and its rights back.
 - **New tables:** a new table with a `tenant_id` needs the same policy in its migration;
   `mdm-db` test `every_tenant_table_has_the_forced_policy` fails until it has it. `mdm_app` gets
   rights on new tables through default privileges.

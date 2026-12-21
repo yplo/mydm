@@ -2,11 +2,18 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 import { describe, expect, it } from "vitest";
-import { replaceBody, replaceProblem, type ReplaceForm } from "./replace";
+import { commandRows, replaceBody, replaceProblem, type ReplaceForm } from "./replace";
 
 const base: ReplaceForm = { method: "token", serial: "", retireOld: "wipe_on_contact", overlapDays: 7, hours: 72 };
 
 describe("replace device form", () => {
+  it("shows only the command of the old device's system", () => {
+    const c = { linux_bash: "curl", windows_powershell: "iwr", freebsd_sh: "fetch", linux_script_sha256: "a", windows_script_sha256: "b" };
+    for (const [platform, command] of [["windows", "iwr"], ["linux", "curl"], ["freebsd", "fetch"]]) {
+      expect(commandRows(c, platform!).map((r) => r.command)).toEqual([command]);
+    }
+    expect(commandRows(undefined, "windows")).toEqual([]);
+  });
   it("sends only what differs from the server's defaults", () => {
     expect(replaceBody(base)).toEqual({ method: "token", retire_old: "wipe_on_contact" });
     expect(replaceBody({ ...base, method: "serial", serial: " SN-1234 ", retireOld: "overlap", overlapDays: 3, hours: 24 })).toEqual({

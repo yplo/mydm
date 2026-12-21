@@ -23,7 +23,7 @@ set -eu
 name=${1:?usage: lab-win-vm.sh <name> <iso>}
 iso=${2:?usage: lab-win-vm.sh <name> <iso>}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-LAB_VMS=${LAB_VMS:-/f/VirtualMachines/mydm-lab}
+LAB_VMS=${LAB_VMS:-/e/VirtualMachines/mydm-lab}
 VMW="/c/Program Files/VMware/VMware Workstation"
 dir="$LAB_VMS/$name"
 [ -e "$dir/$name.vmx" ] && { echo "exists: $dir/$name.vmx" >&2; exit 1; }

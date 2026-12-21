@@ -225,10 +225,10 @@ the install scripts), then sign and publish:
 
 ```sh
 mdm-keytool release-sign --key release-1.json --tenant <tenant uuid> --version 0.2.0 \
-  --package msi-x86_64=mydm-agent-0.2.0-x86_64.msi --package deb-x86_64=mydm-agent_0.2.0_amd64.deb \
-  --package deb-desktop-x86_64=mydm-agent-desktop_0.2.0_amd64.deb \
-  --package rpm-x86_64=mydm-agent-0.2.0-1.x86_64.rpm --package rpm-desktop-x86_64=mydm-agent-desktop-0.2.0-1.x86_64.rpm \
-  --package static-x86_64=mydm-agent-0.2.0-x86_64 \
+  --package msi-x86_64=mydm-agent-0.2.0-windows-x86_64.msi --package deb-x86_64=mydm-agent-0.2.0-linux-x86_64.deb \
+  --package deb-desktop-x86_64=mydm-agent-desktop-0.2.0-linux-x86_64.deb \
+  --package rpm-x86_64=mydm-agent-0.2.0-linux-x86_64.rpm --package rpm-desktop-x86_64=mydm-agent-desktop-0.2.0-linux-x86_64.rpm \
+  --package static-x86_64=mydm-agent-0.2.0-linux-x86_64 \
   --os msi-x86_64=windows:19045 --os deb-x86_64=ubuntu:22.04 --os deb-x86_64=debian:12 --out release.json
 curl … -d "{\"envelope\": $(cat release.json)}" $API/api/v1/agent-releases/signed
 ```
@@ -381,8 +381,7 @@ every unrecognised request and every `429`.
 mTLS device certificates (`mdm-pki`), `mdm-signer` as its own service (it is an
 in-process library for now) and a signed discovery document, two-admin approval for
 key operations, server-side merged-hash verification, `mdm-gateway` and `mdm-supervisor`, row-level security
-and per-service DB roles, monthly partitioning of `inventory_changes`,
-inventory snapshots, RBAC/OIDC for admins, the events outbox, and MQTT.
+and per-service DB roles, inventory snapshots, RBAC/OIDC for admins, the events outbox, and MQTT.
 
 ## Nightly cleanup
 

@@ -74,7 +74,7 @@ pm logs mdmtest-mdm 2>&1 | grep -q "MQTT over TLS" && ok "broker listening with 
 
 api() { curl -s -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' "$@"; }
 json() { python3 -c "import sys,json; d=json.load(sys.stdin); print($1)"; }
-for f in "deb mydm-agent_0.1.0_amd64.deb" "rpm mydm-agent-0.1.0-1.x86_64.rpm"; do
+for f in "deb mydm-agent-0.1.0-linux-x86_64.deb" "rpm mydm-agent-0.1.0-linux-x86_64.rpm"; do
   set -- $f
   curl -s -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/octet-stream' --data-binary "@$ROOT/agent/dist/$2" \
     "$API/api/v1/agent-releases/desktop?package=$1&arch=x86_64&version=0.1.0" | grep -q '"is_current":true' && ok "uploaded $1 package" || bad "upload $1"

@@ -34,7 +34,7 @@ those report `unsupported`, which counts as compliant.
 
 ## Enrolling (one-line install)
 
-1. Upload the FreeBSD agent package (`mydm-agent-<version>-freebsd-<arch>.pkg`) under **Apps,
+1. Upload the FreeBSD agent package (`mydm-agent-<version>-freebsd-<arch>.pkg`; `i686` is for FreeBSD 14 on i386) under **Apps,
    Agent releases**, or let the server download it from the publisher's agent index.
 2. On **Enroll**, choose **Generate commands**. Besides the Linux and Windows lines there is a
    **FreeBSD sh** line.

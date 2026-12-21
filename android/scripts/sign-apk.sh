@@ -13,7 +13,9 @@
 #   [BUILD_TOOLS=$ANDROID_HOME/build-tools/<version>]
 #   sh android/scripts/sign-apk.sh <unsigned.apk> <signed.apk>
 #
-# Passwords are read from files (apksigner's file: form), never from the command line.
+# Passwords are read from files (apksigner's file: form), never from the command line. The key has the
+# keystore's password (always so in PKCS#12): no --key-pass, since apksigner would read the next line
+# of the same file for it and stop.
 set -eu
 [ "$#" -eq 2 ] || { echo "usage: $0 <unsigned.apk> <signed.apk>" >&2; exit 2; }
 : "${ANDROID_KEYSTORE:?ANDROID_KEYSTORE is not set}"
@@ -29,8 +31,6 @@ aligned="$out.aligned"
 "$BUILD_TOOLS/zipalign" -f -p 4 "$in" "$aligned"
 lineage=""
 [ -n "${ANDROID_LINEAGE:-}" ] && lineage="--lineage $ANDROID_LINEAGE"
-# No --key-pass: apksigner uses the keystore's password for the key too. The same file given twice
-# would be read line by line, the key's password from a second line that isn't there.
 # shellcheck disable=SC2086
 "$BUILD_TOOLS/apksigner" sign --ks "$ANDROID_KEYSTORE" --ks-key-alias "$alias" \
   --ks-pass "file:$ANDROID_KEYSTORE_PASS_FILE" \

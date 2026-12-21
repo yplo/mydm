@@ -176,10 +176,14 @@ enum Cmd {
     /// Windows services across the fleet and the service catalogue (docs/contracts/v1.md §26).
     #[command(subcommand, alias = "service")]
     Services(ServicesCmd),
-    /// The service catalogue: every Windows service MyDM knows and what breaks without it (the
+    /// The service catalogue: every service MyDM knows and what breaks without it (the
     /// same as `services catalog`; contract §26.4 names it this way).
     #[command(name = "service-catalog")]
-    ServiceCatalog,
+    ServiceCatalog {
+        /// windows or linux.
+        #[arg(long, default_value = "windows")]
+        platform: String,
+    },
     /// Requests from devices for apps the store doesn't offer (unapproved apps).
     #[command(subcommand, name = "store-requests", alias = "store-request")]
     StoreRequests(StoreRequestsCmd),
@@ -311,6 +315,9 @@ enum DevicesCmd {
         /// result, as the Compliance page counts them.
         #[arg(long, value_parser = ["none"])]
         profile_results: Option<String>,
+        /// `waiting`: only live devices whose certificate ended too long ago, asking to come back.
+        #[arg(long, value_parser = ["waiting"])]
+        reconnect: Option<String>,
         /// Only devices counted by this number of the Compliance page's Services tile.
         #[arg(long, value_parser = ["reporting", "finding", "failed", "rolled_back", "pending_reboot"])]
         services: Option<String>,
@@ -485,6 +492,15 @@ enum DevicesCmd {
         #[arg(long = "recipe")]
         recipes: Vec<String>,
     },
+    /// A device whose certificate ended too long ago asks to come back: show it, let it in once
+    /// within 7 days, or take that back.
+    Reconnect {
+        id: String,
+        #[arg(long, conflicts_with = "withdraw")]
+        allow: bool,
+        #[arg(long)]
+        withdraw: bool,
+    },
     /// Lost mode: a full-screen message, location every 2 minutes (contract §42).
     #[command(subcommand)]
     LostMode(LostModeCmd),
@@ -559,6 +575,16 @@ enum GroupsCmd {
     /// Agent settings overridden for this group.
     Settings {
         group: String,
+    },
+    /// How many package downloads of the group run at once; without an option, show it.
+    Pacing {
+        group: String,
+        /// The group's own number, 0 for no limit.
+        #[arg(long, conflicts_with = "default")]
+        downloads_at_once: Option<u32>,
+        /// Follow the server setting again.
+        #[arg(long)]
+        default: bool,
     },
 }
 
@@ -906,6 +932,9 @@ enum AppsCmd {
         /// Only apps the catalog doesn't hold yet.
         #[arg(long)]
         not_in_catalog: bool,
+        /// Also say which tracked app, feed package or catalog app each one is.
+        #[arg(long)]
+        matches: bool,
     },
     /// Put an app devices report into the catalog without a feed (see `installed --not-in-catalog`).
     AddFromDevice {
@@ -1078,6 +1107,24 @@ enum AppsCmd {
         #[arg(long = "group", required = true)]
         groups: Vec<String>,
     },
+    /// Apps that device groups have in an older version than the newest approved one.
+    Outdated {
+        /// Only these device groups (IDs; repeat the option).
+        #[arg(long = "group")]
+        groups: Vec<String>,
+    },
+    /// Move device groups to the newest approved version: of everything that is behind (--all,
+    /// except what is pinned or paused) or of the apps named.
+    #[command(group = clap::ArgGroup::new("what").required(true).args(["all", "sources"]))]
+    Update {
+        /// The apps (source IDs; see `apps outdated -o json`).
+        sources: Vec<String>,
+        #[arg(long)]
+        all: bool,
+        /// Only these device groups (IDs; repeat the option).
+        #[arg(long = "group")]
+        groups: Vec<String>,
+    },
     /// Work out again which packages an apt or dnf version brings along.
     ReworkPackages { source: String, version: String },
     /// Approve an upstream version.
@@ -1221,6 +1268,35 @@ enum DriversCmd {
         #[arg(long)]
         reason: Option<String>,
     },
+    /// Drivers that devices don't get, whatever is approved.
+    Blocks,
+    /// Block driver updates for a group or all groups: one driver, a class and/or provider, or
+    /// every driver with --all-drivers. Windows Update installs no drivers there either.
+    Block {
+        /// Only this driver.
+        #[arg(conflicts_with_all = ["class", "provider", "all_drivers"],
+              required_unless_present_any = ["class", "provider", "all_drivers"])]
+        update_id: Option<String>,
+        /// Drivers of this class, e.g. Display.
+        #[arg(long)]
+        class: Option<String>,
+        /// Drivers of this provider, e.g. NVIDIA.
+        #[arg(long)]
+        provider: Option<String>,
+        /// Every driver.
+        #[arg(long, conflicts_with_all = ["class", "provider"])]
+        all_drivers: bool,
+        /// Device group (name or ID).
+        #[arg(long, required_unless_present = "all_groups")]
+        group: Option<String>,
+        /// Block for every group.
+        #[arg(long, conflicts_with = "group")]
+        all_groups: bool,
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Lift a block (its ID from `drivers blocks`).
+    Unblock { block_id: String },
     /// Remove a driver that was added by hand and isn't approved anywhere.
     Remove {
         update_id: String,
@@ -1792,12 +1868,17 @@ enum ScriptsCmd {
 
 #[derive(Subcommand)]
 enum ServicesCmd {
-    /// Services seen on the fleet's Windows PCs, with counts per start type and state.
+    /// Services seen on the fleet's Windows PCs or Linux devices, with counts per start type and
+    /// state.
     List {
+        /// windows or linux.
+        #[arg(long, default_value = "windows")]
+        platform: String,
         /// Part of the name or display name.
         #[arg(long)]
         q: Option<String>,
-        /// Only services with this finding: unquoted_path, writable_binary, writable_folder.
+        /// Only services with this finding: unquoted_path, writable_binary, writable_folder; on
+        /// Linux failed, writable_unit, writable_program.
         #[arg(long)]
         finding: Option<String>,
         #[arg(long)]
@@ -1808,6 +1889,9 @@ enum ServicesCmd {
     /// Devices that have a service, with its start type, state and findings there.
     Devices {
         name: String,
+        /// windows or linux.
+        #[arg(long, default_value = "windows")]
+        platform: String,
         #[arg(long)]
         startup: Option<String>,
         #[arg(long)]
@@ -1816,7 +1900,11 @@ enum ServicesCmd {
         finding: Option<String>,
     },
     /// The services MyDM knows: what breaks when each is off, which can't be turned off.
-    Catalog,
+    Catalog {
+        /// windows or linux.
+        #[arg(long, default_value = "windows")]
+        platform: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -2930,8 +3018,11 @@ pub async fn run(cli: Cli) -> Result<()> {
         Cmd::Compliance(c) => compliance(&ctx, c).await,
         Cmd::WebApps(c) => web_apps(&ctx, c).await,
         Cmd::AppTemplates(c) => app_templates(&ctx, c).await,
-        Cmd::ServiceCatalog => {
-            let v = ctx.client()?.get("service-catalog", &[]).await?;
+        Cmd::ServiceCatalog { platform } => {
+            let v = ctx
+                .client()?
+                .get("service-catalog", &params(&[("platform", Some(platform))]))
+                .await?;
             ctx.out.list(
                 &v,
                 Some("services"),
@@ -2943,6 +3034,7 @@ pub async fn run(cli: Cli) -> Result<()> {
             let c = ctx.client()?;
             match sc {
                 ServicesCmd::List {
+                    platform,
                     q,
                     finding,
                     offset,
@@ -2952,6 +3044,7 @@ pub async fn run(cli: Cli) -> Result<()> {
                         .get(
                             "services",
                             &params(&[
+                                ("platform", Some(platform.clone())),
                                 ("q", q),
                                 ("finding", finding),
                                 ("offset", offset.map(|o| o.to_string())),
@@ -2959,9 +3052,19 @@ pub async fn run(cli: Cli) -> Result<()> {
                             ]),
                         )
                         .await?;
-                    ctx.out.list(
-                        &v,
-                        Some("items"),
+                    let columns: &[&str] = if platform == "linux" {
+                        &[
+                            "name",
+                            "display_name",
+                            "devices",
+                            "automatic",
+                            "disabled",
+                            "masked",
+                            "running",
+                            "failed",
+                            "writable",
+                        ]
+                    } else {
                         &[
                             "name",
                             "display_name",
@@ -2972,11 +3075,13 @@ pub async fn run(cli: Cli) -> Result<()> {
                             "running",
                             "unquoted_path",
                             "writable",
-                        ],
-                    );
+                        ]
+                    };
+                    ctx.out.list(&v, Some("items"), columns);
                 }
                 ServicesCmd::Devices {
                     name,
+                    platform,
                     startup,
                     state,
                     finding,
@@ -2985,6 +3090,7 @@ pub async fn run(cli: Cli) -> Result<()> {
                         .get(
                             &format!("services/{}/devices", seg(&name)),
                             &params(&[
+                                ("platform", Some(platform)),
                                 ("startup", startup),
                                 ("state", state),
                                 ("finding", finding),
@@ -3005,8 +3111,10 @@ pub async fn run(cli: Cli) -> Result<()> {
                         ],
                     );
                 }
-                ServicesCmd::Catalog => {
-                    let v = c.get("service-catalog", &[]).await?;
+                ServicesCmd::Catalog { platform } => {
+                    let v = c
+                        .get("service-catalog", &params(&[("platform", Some(platform))]))
+                        .await?;
                     ctx.out.list(
                         &v,
                         Some("services"),
@@ -4000,6 +4108,7 @@ async fn devices(ctx: &Ctx, cmd: DevicesCmd) -> Result<()> {
             compliance,
             seen,
             profile_results,
+            reconnect,
             services,
             security,
             stale_days,
@@ -4025,6 +4134,7 @@ async fn devices(ctx: &Ctx, cmd: DevicesCmd) -> Result<()> {
                 ("compliance", compliance),
                 ("seen", seen),
                 ("profile_results", profile_results),
+                ("reconnect", reconnect),
                 ("services", services),
                 ("security", security),
                 ("stale_days", stale_days.map(|n| n.to_string())),
@@ -4325,6 +4435,19 @@ async fn devices(ctx: &Ctx, cmd: DevicesCmd) -> Result<()> {
                 .await?;
             ctx.out.object(&v);
         }
+        DevicesCmd::Reconnect {
+            id,
+            allow,
+            withdraw,
+        } => {
+            let path = format!("devices/{}/reconnect", seg(&id));
+            if allow {
+                c.post(&path, &json!({})).await?;
+            } else if withdraw {
+                c.delete(&path).await?;
+            }
+            ctx.out.object(&c.get(&path, &[]).await?);
+        }
         DevicesCmd::LostMode(LostModeCmd::Start {
             id,
             message,
@@ -4513,6 +4636,20 @@ async fn groups(ctx: &Ctx, cmd: GroupsCmd) -> Result<()> {
         GroupsCmd::Settings { group } => {
             let id = group_id(&c, &group).await?;
             let v = c.get(&format!("settings/groups/{}", seg(&id)), &[]).await?;
+            ctx.out.object(&v);
+        }
+        GroupsCmd::Pacing {
+            group,
+            downloads_at_once,
+            default,
+        } => {
+            let path = format!("device-groups/{}/pacing", seg(&group_id(&c, &group).await?));
+            let v = if default || downloads_at_once.is_some() {
+                let body = json!({ "downloads_at_once": downloads_at_once });
+                c.call(Method::PUT, &path, &[], Some(&body)).await?
+            } else {
+                c.get(&path, &[]).await?
+            };
             ctx.out.object(&v);
         }
     }
@@ -5314,6 +5451,7 @@ async fn apps(ctx: &Ctx, cmd: AppsCmd) -> Result<()> {
             platform,
             limit,
             not_in_catalog,
+            matches,
         } => {
             let q = params(&[
                 ("q", search),
@@ -5322,7 +5460,38 @@ async fn apps(ctx: &Ctx, cmd: AppsCmd) -> Result<()> {
                 ("not_in_catalog", not_in_catalog.then(|| "true".to_string())),
             ]);
             let v = c.get("installed-apps", &q).await?;
-            ctx.out.list(&v, None, &[]);
+            if !matches {
+                ctx.out.list(&v, None, &[]);
+                return Ok(());
+            }
+            let apps: Vec<Value> = v
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|a| json!({"platform": a["platform"], "app_key": a["app_key"]}))
+                .collect();
+            let mut found = vec![];
+            // The server answers for 100 apps at a time.
+            for part in apps.chunks(100) {
+                let m = c
+                    .post("installed-apps/matches", &json!({"apps": part}))
+                    .await?;
+                found.extend(m.as_array().cloned().unwrap_or_default());
+            }
+            ctx.out.list(
+                &Value::Array(found),
+                None,
+                &[
+                    "platform",
+                    "app_key",
+                    "package.package_id",
+                    "package.feed_name",
+                    "package.version",
+                    "package.score",
+                    "package.source_id",
+                    "catalog.name",
+                ],
+            );
         }
         AppsCmd::AddFromDevice { platform, app_key } => {
             let v = c
@@ -5640,6 +5809,56 @@ async fn apps(ctx: &Ctx, cmd: AppsCmd) -> Result<()> {
                 .await?;
             ctx.out.object(&v);
         }
+        AppsCmd::Outdated { groups } => {
+            let mut v = c.get("app-updates/outdated", &[]).await?;
+            if !groups.is_empty() {
+                if let Some(rows) = v["items"].as_array_mut() {
+                    rows.retain(|r| groups.iter().any(|g| r["group_id"] == g.as_str()));
+                }
+            }
+            ctx.out.list(
+                &v,
+                Some("items"),
+                &[
+                    "name",
+                    "group_name",
+                    "current_version",
+                    "newest_version",
+                    "rollout",
+                    "held",
+                ],
+            );
+        }
+        AppsCmd::Update {
+            sources,
+            all,
+            groups,
+        } => {
+            let body = if all {
+                let mut b = json!({ "all": true });
+                if !groups.is_empty() {
+                    b["group_ids"] = json!(groups);
+                }
+                b
+            } else {
+                let v = c.get("app-updates/outdated", &[]).await?;
+                let items: Vec<Value> = v["items"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|r| sources.iter().any(|s| r["source_id"] == s.as_str()))
+                    .filter(|r| groups.is_empty() || groups.iter().any(|g| r["group_id"] == g.as_str()))
+                    .map(|r| json!({"source_id": r["source_id"], "group_id": r["group_id"], "version": r["newest_version"]}))
+                    .collect();
+                if items.is_empty() {
+                    ctx.out.object(&json!({"moved": [], "skipped": []}));
+                    return Ok(());
+                }
+                json!({ "items": items })
+            };
+            let v = c.post("app-updates/update", &body).await?;
+            ctx.out.object(&v);
+        }
         AppsCmd::ReworkPackages { source, version } => {
             let v = c
                 .post(
@@ -5867,6 +6086,7 @@ async fn drivers(ctx: &Ctx, cmd: DriversCmd) -> Result<()> {
                     "driver.version",
                     "driver.driver_class",
                     "devices_needing",
+                    "blocked",
                 ],
             );
         }
@@ -5916,6 +6136,49 @@ async fn drivers(ctx: &Ctx, cmd: DriversCmd) -> Result<()> {
                     &format!("drivers/{}/approve", seg(&update_id)),
                     &json!({"group_id": group, "action": action, "reason": reason}),
                 )
+                .await?;
+            ctx.out.object(&v);
+        }
+        DriversCmd::Blocks => {
+            let v = c.get("drivers/blocks", &[]).await?;
+            ctx.out.list(
+                &v,
+                Some("blocks"),
+                &[
+                    "id",
+                    "device_group_id",
+                    "driver_class",
+                    "provider",
+                    "update_id",
+                    "reason",
+                ],
+            );
+        }
+        DriversCmd::Block {
+            update_id,
+            class,
+            provider,
+            all_drivers,
+            group,
+            all_groups: _,
+            reason,
+        } => {
+            let group = match group {
+                Some(g) => Some(group_id(&c, &g).await?),
+                None => None,
+            };
+            let v = c
+                .post(
+                    "drivers/blocks",
+                    &json!({"group_id": group, "update_id": update_id, "driver_class": class,
+                            "provider": provider, "all_drivers": all_drivers, "reason": reason}),
+                )
+                .await?;
+            ctx.out.object(&v);
+        }
+        DriversCmd::Unblock { block_id } => {
+            let v = c
+                .delete(&format!("drivers/blocks/{}", seg(&block_id)))
                 .await?;
             ctx.out.object(&v);
         }

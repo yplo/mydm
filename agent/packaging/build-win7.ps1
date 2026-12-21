@@ -7,13 +7,14 @@
 # tier-3 targets x86_64-win7-windows-msvc and i686-win7-windows-msvc: nightly Rust with the
 # standard library rebuilt (-Z build-std). Needs Visual Studio's C++ build tools, like the normal
 # Windows build, and once: rustup toolchain install nightly --profile minimal -c rust-src
+# (MDM_WIN7_TOOLCHAIN names another toolchain; GitHub's agent-windows7 job pins a dated one).
 #
 #   powershell -File agent\packaging\build-win7.ps1 [-Arch x86_64|i686|all] [-Jobs 6] [-Debug]
 #
 # Output: agent\dist\win7-<arch>\mdm-agent.exe, mdm-tray.exe and mdm_credprov.dll (sign-in tile), each
 # checked by win7-imports.ps1 to import only what Windows 7 SP1 has (the build fails otherwise). Then the MSI (in podman):
 #   VARIANT=win7 sh agent/packaging/build.sh msi agent/dist/win7-x86_64/mdm-agent.exe x86_64
-# The target directory defaults to %USERPROFILE%\.cache\mydm-win7-target (MDM_WIN7_TARGET_DIR);
+# The target directory defaults to E:\BuildCache\mydm-win7-target (MDM_WIN7_TARGET_DIR);
 # delete it when done, it holds a rebuilt standard library per target.
 param(
     [ValidateSet('x86_64', 'i686', 'all')][string]$Arch = 'x86_64',
@@ -22,7 +23,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = Resolve-Path (Join-Path $PSScriptRoot '..\..')
-$targetDir = if ($env:MDM_WIN7_TARGET_DIR) { $env:MDM_WIN7_TARGET_DIR } else { Join-Path $env:USERPROFILE '.cache\mydm-win7-target' }
+$targetDir = if ($env:MDM_WIN7_TARGET_DIR) { $env:MDM_WIN7_TARGET_DIR } else { 'E:\BuildCache\mydm-win7-target' }
+$toolchain = if ($env:MDM_WIN7_TOOLCHAIN) { $env:MDM_WIN7_TOOLCHAIN } else { 'nightly' }
 $arches = if ($Arch -eq 'all') { @('x86_64', 'i686') } else { @($Arch) }
 $profileArgs = if ($Debug) { @() } else { @('--release') }
 $profileDir = if ($Debug) { 'debug' } else { 'release' }
@@ -32,7 +34,7 @@ Push-Location (Join-Path $root 'server')
 try {
     foreach ($a in $arches) {
         $target = "$a-win7-windows-msvc"
-        $cargoArgs = @('+nightly', 'build', '-Z', 'build-std=std,panic_abort', '--target', $target,
+        $cargoArgs = @("+$toolchain", 'build', '-Z', 'build-std=std,panic_abort', '--target', $target,
             '-j', "$Jobs", '--target-dir', $targetDir) + $profileArgs + @('-p', 'mdm-agent', '-p', 'mdm-tray', '-p', 'mdm-user-sync', '-p', 'mdm-credprov')
         & cargo @cargoArgs
         if ($LASTEXITCODE -ne 0) { throw "cargo build for $target failed" }

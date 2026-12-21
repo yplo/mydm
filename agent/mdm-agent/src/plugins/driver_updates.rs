@@ -42,6 +42,8 @@ const INF_DIR: &str = r"C:\Windows\INF";
 pub struct Item {
     pub update_id: String,
     pub version: String,
+    /// The driver's date (`YYYY-MM-DD`); servers up to 26.12.19 don't send it.
+    pub version_date: Option<String>,
     pub hardware_ids: Vec<String>,
     /// `install` or `optional` (installed when a user asks for it in the App store); `false` =
     /// `uninstall` (roll back).
@@ -89,6 +91,7 @@ pub fn items(value: &Value) -> Vec<Item> {
             Some(Item {
                 update_id,
                 version,
+                version_date: d["version_date"].as_str().map(str::to_string),
                 hardware_ids,
                 install,
                 optional,
@@ -108,7 +111,14 @@ pub fn items(value: &Value) -> Vec<Item> {
 pub fn target<'a>(item: &Item, devices: &'a [PnpDevice]) -> Option<&'a PnpDevice> {
     devices
         .iter()
-        .filter(|d| is_update_for(d, &item.hardware_ids, &item.version))
+        .filter(|d| {
+            is_update_for(
+                d,
+                &item.hardware_ids,
+                &item.version,
+                item.version_date.as_deref(),
+            )
+        })
         .min_by_key(|d| mdm_core::drivers::match_rank(d, &item.hardware_ids))
 }
 
@@ -650,6 +660,36 @@ mod tests {
             .ran()
             .iter()
             .any(|c| c.starts_with("pnputil.exe /add-driver")));
+    }
+
+    #[test]
+    fn an_older_dated_driver_is_not_for_this_pc_and_a_block_stops_windows_update() {
+        let _l = crate::drivers::TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let sys = FakeSys::new(Platform::Windows);
+        let mut hw: Value = serde_json::from_str(&hardware("12.19.2.66")).unwrap();
+        hw["devices"][0]["date"] = json!("2026-11-20");
+        sys.answer(INVENTORY, 0, &hw.to_string());
+        let mut v = setting("install", true);
+        v["drivers"][0]["version_date"] = json!("2026-06-03");
+        let a = DriverUpdates.apply(&sys, "default", &v, None);
+        let detail = a.detail.clone().unwrap();
+        assert!(detail.contains("1 not for this PC"), "{detail}");
+        assert!(wanted_files(&v).is_empty());
+        assert!(!sys.ran().iter().any(|c| c.starts_with("pnputil")));
+
+        // Every driver blocked: an empty list, and Windows Update installs none either.
+        let wu = || sys.reg_get(WU, "ExcludeWUDriversInQualityUpdate").unwrap();
+        let blocked = json!({"exclude_from_windows_update": true, "drivers": []});
+        let a = DriverUpdates.apply(&sys, "default", &blocked, a.record.as_ref());
+        assert_eq!(a.state, SettingState::Compliant, "{:?}", a.detail);
+        assert_eq!(wu(), Some(RegValue::Dword(1)));
+        // The block lifted: Windows Update's value is back.
+        let lifted = json!({"exclude_from_windows_update": false, "drivers": []});
+        let a = DriverUpdates.apply(&sys, "default", &lifted, a.record.as_ref());
+        assert_eq!(a.state, SettingState::Applied, "{:?}", a.detail);
+        assert_eq!(wu(), None);
     }
 
     #[test]

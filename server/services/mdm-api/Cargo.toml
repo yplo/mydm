@@ -27,6 +27,7 @@ mdm-wsus.workspace = true
 mdm-netboot.workspace = true
 mdm-apk.workspace = true
 mdm-pkginfo.workspace = true
+mdm-pkgicon.workspace = true
 mdm-codesign.workspace = true
 mdm-pki.workspace = true
 mdm-admx.workspace = true

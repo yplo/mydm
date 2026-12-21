@@ -11,7 +11,8 @@
 //! square tile), `windows11` (Fluent), `material` (Android's themed icons) and the Linux desktop
 //! sets ([`LINUX_SETS`]). `mdm.agent_ui@1` `store_icons` picks a set, `auto` (the default) the one that suits
 //! the device ([`resolve`]). A store category (free text from the admin, an app template or a
-//! feed) maps to a kind by its words, anything else to `apps`. The agent hands an app's category
+//! feed) maps to a kind by its words; without one that says a kind, the app's name does when it is in
+//! the bundled lists of `schema/app-icons` ([`kind_for_app`]); anything else is `apps`. The agent hands an app's category
 //! icon to every store when the app has no icon of its own (`agent_local@1` `store_icon`).
 
 /// The kinds, in the order the stores list them.
@@ -249,6 +250,129 @@ pub fn kind_for(category: Option<&str>) -> &'static str {
         }
     }
     "apps"
+}
+
+/// The apps known by name, packed (`schema/app-icons/README.md`): the names of each kind, one per line.
+#[derive(serde::Deserialize)]
+struct Packed {
+    publishers: Vec<String>,
+    kinds: std::collections::BTreeMap<String, String>,
+    feeds: std::collections::BTreeMap<String, String>,
+}
+
+fn unpack() -> Packed {
+    let packed = include_bytes!("../../../../schema/app-icons/app-icons.bin");
+    serde_json::from_reader(std::io::BufReader::new(flate2::read::GzDecoder::new(
+        &packed[..],
+    )))
+    .expect("schema/app-icons/app-icons.bin")
+}
+
+struct Names {
+    publishers: Vec<String>,
+    /// Name in plain words -> kind.
+    kinds: std::collections::HashMap<String, &'static str>,
+    /// Words in the longest name.
+    longest: usize,
+    /// The names from the package lists of winget, Chocolatey and Linux (`build.py`).
+    feeds: std::collections::HashMap<String, &'static str>,
+}
+
+fn kind_named(kind: &str) -> Option<&'static str> {
+    KINDS.iter().find(|k| **k == kind).copied()
+}
+
+fn names() -> &'static Names {
+    static NAMES: std::sync::OnceLock<Names> = std::sync::OnceLock::new();
+    NAMES.get_or_init(|| {
+        let packed = unpack();
+        let by_name = |lists: std::collections::BTreeMap<String, String>| {
+            let mut names = std::collections::HashMap::new();
+            for (kind, apps) in lists {
+                if let Some(kind) = kind_named(&kind) {
+                    names.extend(apps.lines().map(|a| (a.to_string(), kind)));
+                }
+            }
+            names
+        };
+        let kinds = by_name(packed.kinds);
+        Names {
+            publishers: packed.publishers,
+            longest: kinds
+                .keys()
+                .map(|k| k.split(' ').count())
+                .max()
+                .unwrap_or(0),
+            kinds,
+            feeds: by_name(packed.feeds),
+        }
+    })
+}
+
+/// A name without its version, processor and "install" or "portable" at the end, as `build.py`
+/// writes the names of the package lists (`plain` there).
+fn plain(words: &[String]) -> &[String] {
+    const ARCH: [&str; 10] = [
+        "x64", "x86", "amd64", "arm64", "win32", "win64", "i386", "aarch64", "32bit", "64bit",
+    ];
+    let version = |w: &String| {
+        let digits = w.strip_prefix('v').unwrap_or_default();
+        w.starts_with(|c: char| c.is_ascii_digit())
+            || ARCH.contains(&w.as_str())
+            || (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+    };
+    let mut n = (1..words.len())
+        .find(|i| version(&words[*i]))
+        .unwrap_or(words.len());
+    while n > 1 && ["install", "installer", "portable"].contains(&words[n - 1].as_str()) {
+        n -= 1;
+    }
+    &words[..n]
+}
+
+fn words_of(name: &str) -> Vec<String> {
+    name.to_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// The kind of a well-known app by its name: the longest name of the list written by hand that it
+/// starts with, else the same name in the package lists.
+pub fn kind_for_name(name: &str) -> Option<&'static str> {
+    let known = names();
+    let words = words_of(name);
+    let words = &words[..words.len().min(16)];
+    let find = |words: &[String]| {
+        (1..=words.len().min(known.longest)).rev().find_map(|n| {
+            let start = words[..n].join(" ");
+            let kind = known.kinds.get(&start)?;
+            // "R" and "Go" start many names: only a version may follow.
+            let number = |w: &String| w.starts_with(|c: char| c.is_ascii_digit());
+            (start.len() > 2 || words.get(n).is_none_or(number)).then_some(*kind)
+        })
+    };
+    let rest = match words {
+        [first, rest @ ..] if known.publishers.contains(first) => rest,
+        _ => &[],
+    };
+    // Letters outside a to z aren't compared, so a name with some isn't the same name.
+    let whole = !name.chars().any(|c| c.is_alphanumeric() && !c.is_ascii());
+    let listed = |words: &[String]| known.feeds.get(&plain(words).join(" ")).copied();
+    find(words).or_else(|| find(rest)).or_else(|| {
+        whole
+            .then(|| listed(words).or_else(|| listed(rest)))
+            .flatten()
+    })
+}
+
+/// The kind of an app without an icon: by its category when that says one, else by its name.
+pub fn kind_for_app(name: &str, category: Option<&str>) -> &'static str {
+    match kind_for(category) {
+        "apps" => kind_for_name(name).unwrap_or("apps"),
+        kind => kind,
+    }
 }
 
 /// Debian and RPM package sections (and groups) that name a kind outright; their short codes
@@ -511,6 +635,64 @@ pub fn for_category(set: &str, category: Option<&str>) -> (&'static str, &'stati
 mod tests {
     use super::*;
     use crate::Platform;
+
+    /// A list as it is kept for editing.
+    #[derive(serde::Deserialize)]
+    struct Known {
+        kinds: std::collections::BTreeMap<String, Vec<String>>,
+    }
+
+    #[test]
+    fn known_names_are_listed_once() {
+        let packed = unpack();
+        let lines = |apps: &[String]| {
+            let names: Vec<String> = apps.iter().map(|a| words_of(a).join(" ")).collect();
+            names.join("\n")
+        };
+        let known: Known =
+            serde_json::from_str(include_str!("../../../../schema/app-icons/app-icons.json"))
+                .unwrap();
+        let mut seen = std::collections::HashSet::new();
+        assert_eq!(known.kinds.len(), packed.kinds.len());
+        for (kind, apps) in &known.kinds {
+            let same = packed.kinds.get(kind) == Some(&lines(apps));
+            assert!(same, "{kind}: run schema/app-icons/build.py --pack");
+            assert!(KINDS.contains(&kind.as_str()) && kind != "apps", "{kind}");
+            let mut sorted = apps.clone();
+            sorted.sort_by_key(|a| a.to_lowercase());
+            assert_eq!(&sorted, apps, "{kind}: in alphabetical order");
+            for a in apps {
+                let words = words_of(a).join(" ");
+                assert!(!words.is_empty() && seen.insert(words), "{a} twice");
+            }
+        }
+        // The generated list: known kinds, each name once and written as the matcher compares it.
+        let listed: Known = serde_json::from_str(include_str!(
+            "../../../../schema/app-icons/app-icons-feeds.json"
+        ))
+        .unwrap();
+        assert_eq!(listed.kinds.len(), packed.feeds.len());
+        for (kind, apps) in &listed.kinds {
+            let same = packed.feeds.get(kind) == Some(&lines(apps));
+            assert!(same, "{kind}: run schema/app-icons/build.py --pack");
+            assert!(KINDS.contains(&kind.as_str()) && kind != "apps", "{kind}");
+            for a in apps {
+                assert_eq!(plain(&words_of(a)).join(" "), *a);
+                assert!(seen.insert(a.clone()), "{a} twice");
+            }
+        }
+    }
+
+    /// `checks.json` is also run by the Java twin (`StoreIconsTest`).
+    #[test]
+    fn well_known_apps_get_a_fitting_icon() {
+        let checks: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../../../../schema/app-icons/checks.json")).unwrap();
+        for c in checks {
+            let kind = kind_for_app(c["name"].as_str().unwrap(), c["category"].as_str());
+            assert_eq!(kind, c["kind"], "{c}");
+        }
+    }
 
     #[test]
     fn auto_follows_the_device() {

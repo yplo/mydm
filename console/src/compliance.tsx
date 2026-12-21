@@ -250,7 +250,7 @@ function FailingRules({ profileId }: { profileId: string }) {
 }
 
 /** Compliance, at `#/compliance/<part>` (navTree.ts lists the parts in the sidebar): profiles (rate per
- * profile and platform, rules failing most), by framework (with export for review), Windows services,
+ * profile and platform, rules failing most), by framework (with export for review), Windows and Linux services,
  * signed evidence reports, actions and import (Microsoft baselines, XCCDF/OVAL). */
 export function CompliancePage({ part, args = [], query, go, can }: { part?: string; args?: string[]; query?: string; go: Go; can: (perm: string) => boolean }) {
   switch (part) {

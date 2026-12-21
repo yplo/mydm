@@ -163,6 +163,41 @@ impl SecurityTool {
     }
 }
 
+/// Whether a product protects the device now, as Windows Security Center tells it. Reported in the
+/// optional field `protection` beside `enabled`, which is true only for [`Protection::On`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Protection {
+    Off,
+    /// The subscription or trial ended: the product no longer protects.
+    Expired,
+    /// Paused by the person for a while.
+    Snoozed,
+    On,
+}
+
+impl Protection {
+    /// `productState` of `root/SecurityCenter2`: the second hexadecimal digit pair starts with the
+    /// state (0 off, 1 on, 2 snoozed, 3 expired: `WSC_SECURITY_PRODUCT_STATE` in another order).
+    /// A value Windows adds later is never taken for protection.
+    pub fn from_product_state(state: i64) -> Protection {
+        match (state >> 12) & 0xf {
+            1 => Protection::On,
+            2 => Protection::Snoozed,
+            3 => Protection::Expired,
+            _ => Protection::Off,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Protection::Off => "off",
+            Protection::Expired => "expired",
+            Protection::Snoozed => "snoozed",
+            Protection::On => "on",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SignatureState {
@@ -273,16 +308,41 @@ impl CatalogProduct {
     /// A Security Center display name contains one of `wsc_names` as whole words
     /// ("ESET Security" matches `ESET`, "Preset Shield" does not).
     pub fn matches_wsc(&self, display_name: &str) -> bool {
+        self.wsc_match(display_name).is_some()
+    }
+
+    /// The length of the longest of `wsc_names` found in the display name.
+    fn wsc_match(&self, display_name: &str) -> Option<usize> {
         let d = display_name.to_ascii_lowercase();
-        self.wsc_names.iter().any(|n| {
-            let n = n.to_ascii_lowercase();
-            d.match_indices(&n).any(|(i, _)| {
-                let before = d[..i].chars().next_back();
-                let after = d[i + n.len()..].chars().next();
-                !before.is_some_and(|c| c.is_ascii_alphanumeric())
-                    && !after.is_some_and(|c| c.is_ascii_alphanumeric())
+        self.wsc_names
+            .iter()
+            .map(|n| n.to_ascii_lowercase())
+            .filter(|n| {
+                d.match_indices(n.as_str()).any(|(i, _)| {
+                    let before = d[..i].chars().next_back();
+                    let after = d[i + n.len()..].chars().next();
+                    !before.is_some_and(|c| c.is_ascii_alphanumeric())
+                        && !after.is_some_and(|c| c.is_ascii_alphanumeric())
+                })
             })
-        })
+            .map(|n| n.len())
+            .max()
+    }
+}
+
+impl Catalog {
+    /// The product a Security Center display name belongs to. The longest name wins, so a vendor's
+    /// business product ("McAfee Endpoint Security") isn't taken for its home product ("McAfee").
+    pub fn by_wsc_name(&self, display_name: &str) -> Option<&CatalogProduct> {
+        let mut best: Option<(usize, &CatalogProduct)> = None;
+        for p in &self.products {
+            if let Some(n) = p.wsc_match(display_name) {
+                if best.is_none_or(|(b, _)| n > b) {
+                    best = Some((n, p));
+                }
+            }
+        }
+        best.map(|(_, p)| p)
     }
 }
 
@@ -361,6 +421,42 @@ mod tests {
             .unwrap();
         assert!(cs.matches_wsc("CrowdStrike Falcon Sensor"));
         assert!(!cs.matches_wsc("Windows Defender"));
+    }
+
+    #[test]
+    fn home_and_business_products_are_told_apart() {
+        let key = |n: &str| catalog().by_wsc_name(n).map(|p| p.key.as_str());
+        assert_eq!(key("McAfee"), Some("mcafee-home"));
+        assert_eq!(key("McAfee Endpoint Security"), Some("trellix-endpoint"));
+        assert_eq!(key("Kaspersky Free"), Some("kaspersky-home"));
+        assert_eq!(
+            key("Kaspersky Endpoint Security for Windows"),
+            Some("kaspersky-endpoint")
+        );
+        assert_eq!(key("Norton 360"), Some("norton"));
+        assert_eq!(key("Avast Antivirus"), Some("avast"));
+        // Bitdefender's home product, seen on Windows 11 (21 Dec 2026), isn't GravityZone.
+        assert_eq!(key("Bitdefender Antivirus"), Some("bitdefender"));
+        assert_eq!(
+            key("Bitdefender Endpoint Security Tools Antimalware"),
+            Some("bitdefender-gravityzone")
+        );
+        assert_eq!(key("AVG Antivirus"), Some("avg"));
+        assert_eq!(key("Contoso Shield"), None);
+    }
+
+    #[test]
+    fn only_on_is_protection() {
+        for (state, want) in [
+            (0x061100, Protection::On),
+            (0x041010, Protection::On),
+            (0x060100, Protection::Off),
+            (0x062100, Protection::Snoozed),
+            (0x063100, Protection::Expired),
+            (0x067000, Protection::Off),
+        ] {
+            assert_eq!(Protection::from_product_state(state), want, "{state:#x}");
+        }
     }
 
     #[test]

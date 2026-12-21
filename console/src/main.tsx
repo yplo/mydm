@@ -11,6 +11,7 @@ import { RansomwarePage, RansomwareWarning } from "./ransomware";
 import { ImpersonationBanner } from "./impersonate";
 import { SessionTimeout } from "./sessionTimeout";
 import { StrictMode, useEffect, useRef, useState } from "react";
+import { SaveDock } from "./saveBar";
 import { createRoot } from "react-dom/client";
 import { api, getToken, setToken, shareSession, signOut } from "./api";
 import { AboutPage } from "./about";
@@ -183,7 +184,7 @@ function App() {
       );
       break;
     case "device":
-      body = <DeviceDetail id={arg} tab={route.split("/")[2]} canAssign={can(me, "user.manage")} canSeeUsers={can(me, "user.view")} canResetFactors={can(me, "end_user.factors.manage")} canResetPasswords={can(me, "device.password_reset")} scriptPerms={scriptPerms(me)} canSeeSync={can(me, "user_sync.view")} canManageSync={can(me, "user_sync.manage")} canManageBoot={can(me, "boot.manage")} canLocate={can(me, "device.locate")} canLostMode={can(me, "device.lost_mode")} canSetup={can(me, "device.setup")} canSeeRansomware={can(me, "ransomware.view")} canManageRansomware={can(me, "ransomware.manage")} go={go} />;
+      body = <DeviceDetail id={arg} tab={route.split("/")[2]} canAssign={can(me, "user.manage")} canSeeUsers={can(me, "user.view")} canResetFactors={can(me, "end_user.factors.manage")} canResetPasswords={can(me, "device.password_reset")} scriptPerms={scriptPerms(me)} canSeeSync={can(me, "user_sync.view")} canManageSync={can(me, "user_sync.manage")} canManageBoot={can(me, "boot.manage")} canLocate={can(me, "device.locate")} canLostMode={can(me, "device.lost_mode")} canSetup={can(me, "device.setup")} canReconnect={can(me, "device.reconnect")} canSeeRansomware={can(me, "ransomware.view")} canManageRansomware={can(me, "ransomware.manage")} go={go} />;
       break;
     case "user-sync":
       body = <UserSyncPage go={go} canManage={can(me, "user_sync.manage")} canManageApps={can(me, "user_sync.manage_apps")} />;
@@ -339,6 +340,7 @@ function App() {
         {header && info && <PageHeader icon={info.icon} title={info.title} subtitle={info.subtitle} trail={info.trail} />}
         {header && <PartStrip path={path} />}
         {body}
+        <SaveDock />
       </main>
     </div>
   );

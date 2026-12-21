@@ -132,6 +132,8 @@ little in your version.
    | 8081 | TCP (HTTP) | The boot menu, the installer, the ISO and the enrollment script |
    | The port in `MDM_PUBLIC_URL` | TCP (HTTPS) | Enrollment after the install |
 
+   With these and HTTPS and MQTT you can keep every other port closed:
+   [Only PXE, HTTPS and MQTT](PORTS.md#only-pxe-https-and-mqtt).
 5. **Turn Secure Boot off** on the machines for the install. The loaders are not signed for it.
 
 Every router needs the same two facts: the **next server** (MyDM's address) and the **file name** for
@@ -531,7 +533,7 @@ any account other than the administrator chooses its password at its first sign-
 
 These install the same way. The server reads the Windows version from the ISO when you add the
 boot image (or takes the version you type). Windows PE then gets the Windows 7 agent build, so
-upload `mydm-agent-<version>-win7-<arch>.msi` under **Apps, Agent releases** first.
+upload `mydm-agent-<version>-windows7-<arch>.msi` under **Apps, Agent releases** first.
 
 Older Windows can't run the agent until a few updates are in. Upload these in the boot profile,
 under **Updates to install first**, in this order (in the API: the setting `windows_prereqs`, a list

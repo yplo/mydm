@@ -2271,6 +2271,197 @@ async fn pause_and_roll_back_a_rollout(pool: PgPool) {
     let _ = std::fs::remove_dir_all(content);
 }
 
+/// Update all and update selected: what is behind, and several apps moved at once with one new
+/// policy version; pins and paused apps stay.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn update_all_and_selected_apps(pool: PgPool) {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let content = std::env::temp_dir().join(format!("mdm-staging-test-{}", uuid::Uuid::now_v7()));
+    let state = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+        .with_kek(Kek::parse(&Kek::generate_spec("kek-1")).unwrap())
+        .with_content(mdm_content::ContentStore::new(&content));
+    let app = mdm_api::router(state.clone());
+    signing_ready(&app).await;
+    let staging = mdm_staging::Staging {
+        pool: pool.clone(),
+        tenant_id: DEFAULT_TENANT_ID,
+        store: mdm_content::ContentStore::new(&content),
+        feed_keys: vec![],
+        max_bytes: 10 << 20,
+        egress: Default::default(),
+    };
+    let feed = start_feed().await;
+    let t0 = Utc::now() - Duration::days(2);
+    feed.add("1.0.0", t0 - Duration::days(30));
+    // The same package from two feeds: two tracked apps.
+    let mut sids = vec![];
+    for name in ["lab", "lab two"] {
+        let (s, f) = admin(
+            &app,
+            Method::POST,
+            "/api/v1/app-feeds",
+            Some(
+                json!({"name": name, "kind": "nuget_v2", "url": format!("{}/api/v2/", feed.base)}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{f}");
+        let (_, src) = admin(&app, Method::POST, "/api/v1/app-updates/sources", Some(json!({"feed_id": f["id"], "package_id": "testapp", "name": name, "approval": "automatic", "quarantine_days": 0, "min_watch_hours": 0}))).await;
+        sids.push(src["id"].as_str().expect("tracked").to_string());
+    }
+    staging.poll_due(t0).await.unwrap();
+    mdm_api::app_updates::run_engine(&state, t0).await.unwrap();
+    let mut settings = vec![];
+    for (i, sid) in sids.iter().enumerate() {
+        let v = version_status(&app, sid, "1.0.0").await["setting"].clone();
+        settings
+            .push(json!({"type": "desktop.applications@1", "id": format!("app{i}"), "value": v}));
+    }
+    let (_, p) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/policies",
+        Some(json!({"name": "Apps"})),
+    )
+    .await;
+    let pid = p["id"].as_str().unwrap().to_string();
+    let (s, v) = admin(
+        &app,
+        Method::POST,
+        &format!("/api/v1/policies/{pid}/versions"),
+        Some(json!({"settings": settings})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let mut gids = vec![];
+    for name in ["Office", "Pilot"] {
+        let (_, g) = admin(
+            &app,
+            Method::POST,
+            "/api/v1/device-groups",
+            Some(json!({"name": name})),
+        )
+        .await;
+        let gid = g["id"].as_str().unwrap().to_string();
+        admin(
+            &app,
+            Method::PUT,
+            &format!("/api/v1/device-groups/{gid}/policies"),
+            Some(json!({"assignments": [{"policy_id": pid, "version": 1}]})),
+        )
+        .await;
+        for sid in &sids {
+            let (s, v) = admin(
+                &app,
+                Method::PUT,
+                &format!("/api/v1/app-updates/sources/{sid}/rules/{gid}"),
+                Some(json!({"rollout": "manual"})),
+            )
+            .await;
+            assert!(s.is_success(), "{v}");
+        }
+        gids.push(gid);
+    }
+    let outdated = || async {
+        let (s, v) = admin(&app, Method::GET, "/api/v1/app-updates/outdated", None).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        v["items"].as_array().unwrap().clone()
+    };
+    let update = |body: Value| {
+        let app = app.clone();
+        async move { admin(&app, Method::POST, "/api/v1/app-updates/update", Some(body)).await }
+    };
+    assert!(outdated().await.is_empty(), "nothing is behind yet");
+
+    // 1.1.0 is approved; the groups roll out by hand, so both apps are behind in both groups.
+    let t1 = t0 + Duration::hours(7);
+    feed.add("1.1.0", t1 - Duration::hours(1));
+    staging.poll_due(t1).await.unwrap();
+    let e = mdm_api::app_updates::run_engine(&state, t1).await.unwrap();
+    assert_eq!((e.approved, e.rolled_out), (2, 0), "{e:?}");
+    let rows = outdated().await;
+    assert_eq!(rows.len(), 4, "{rows:?}");
+    assert!(rows.iter().all(|r| r["current_version"] == "1.0.0"
+        && r["newest_version"] == "1.1.0"
+        && r["rollout"] == "manual"
+        && r.get("held").is_none()));
+
+    // One of them, in one group.
+    let (s, r) =
+        update(json!({"items": [{"source_id": sids[0], "group_id": gids[1], "version": "1.1.0"}]}))
+            .await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["moved"].as_array().unwrap().len(), 1, "{r}");
+    assert_eq!(outdated().await.len(), 3);
+    // Not to a version nobody saw.
+    let (_, r) =
+        update(json!({"items": [{"source_id": sids[1], "group_id": gids[1], "version": "1.0.9"}]}))
+            .await;
+    assert_eq!(
+        (
+            r["moved"].as_array().unwrap().len(),
+            r["skipped"][0]["reason"].as_str()
+        ),
+        (0, Some("changed")),
+        "{r}"
+    );
+
+    // All in Office: both apps in one new policy version.
+    let (s, r) = update(json!({"all": true, "group_ids": [gids[0]]})).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    let moved = r["moved"].as_array().unwrap();
+    assert_eq!(moved.len(), 2, "{r}");
+    assert_eq!(
+        moved[0]["policy_version"], moved[1]["policy_version"],
+        "{r}"
+    );
+    let left = outdated().await;
+    assert_eq!(
+        (left.len(), left[0]["group_id"].as_str()),
+        (1, Some(gids[1].as_str())),
+        "{left:?}"
+    );
+
+    // Pinned: listed with the reason, and neither way moves it.
+    let (s, _) = admin(
+        &app,
+        Method::PUT,
+        &format!("/api/v1/app-updates/sources/{}/rules/{}", sids[1], gids[1]),
+        Some(json!({"rollout": "manual", "pinned_version": "1.0.0"})),
+    )
+    .await;
+    assert!(s.is_success());
+    assert_eq!(outdated().await[0]["held"], "pinned");
+    for body in [
+        json!({"all": true}),
+        json!({"items": [{"source_id": sids[1], "group_id": gids[1]}]}),
+    ] {
+        let (_, r) = update(body).await;
+        assert_eq!(
+            (
+                r["moved"].as_array().unwrap().len(),
+                r["skipped"][0]["reason"].as_str()
+            ),
+            (0, Some("pinned")),
+            "{r}"
+        );
+    }
+    for bad in [
+        json!({}),
+        json!({"all": true, "items": [{"source_id": sids[0], "group_id": gids[0]}]}),
+    ] {
+        assert_eq!(update(bad).await.0, StatusCode::BAD_REQUEST);
+    }
+    // Every move is in the audit log, like a rollout of one app.
+    let n: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM audit_log WHERE action = 'app_update.rollout'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(n, 3);
+    let _ = std::fs::remove_dir_all(content);
+}
+
 /// Untracking (docs/design/app-lifecycle-and-internal-app-store.md, "Untracking"): versions stop,
 /// the policy keeps what it holds, and tracking again brings the same app back with its history.
 #[sqlx::test(migrator = "mdm_db::MIGRATOR")]

@@ -24,6 +24,7 @@ How MyDM's own software is kept up to date from the console: the agents on your 
   - [Rollout per group, Update now and Halt](#rollout-per-group-update-now-and-halt)
   - [Trial group, A/B test, Promote and stages](#trial-group-ab-test-promote-and-stages)
 - [The same phases for apps and Windows updates](#the-same-phases-for-apps-and-windows-updates)
+  - [Limit how many devices download at once](#limit-how-many-devices-download-at-once)
 - [Server updates](#server-updates)
   - [After the upgrade](#after-the-upgrade)
 - [What a device does](#what-a-device-does)
@@ -35,6 +36,8 @@ How MyDM's own software is kept up to date from the console: the agents on your 
 - Your devices don't trust the index. They install only an **agent release** (`agent_release@1`) signed offline with your own release key (`mydmctl keytool release-sign`, see [ADMIN-CLI.md](ADMIN-CLI.md)). The server never holds that key.
 
 ## Where agent packages come from
+
+The [release page](https://github.com/yplo/mydm/releases/latest) has every agent: Windows 10 and later, Windows 7 to 8.1, Linux (.deb, .rpm, static), FreeBSD and Android. A file's name says its platform and processor, for example `mydm-agent-26.12.17-linux-x86_64.deb`, and the table under **Agents** lists the oldest and newest system each one is made for. The same list is in `agent-index.json` (`platform`, `arch`, `supports`), and the console shows it under **Apps → Agent packages**.
 
 Open **Settings → MyDM updates**. **Agent packages from the publisher** lists the versions the index offers and where each package is: **Listed**, **Downloading**, **Stored**, **Download failed**, or **Bundled in the server image**.
 
@@ -110,6 +113,17 @@ stateDiagram-v2
 ## The same phases for apps and Windows updates
 
 **App and Windows update deployment** on the same page applies the trial, A/B test, Promote and stages to approved app versions (per device group, **Settings → App deployment**) and to approved Windows updates (per device, **Settings → Windows update deployment**). With no option set, an approval goes to everyone at once, as before. The automatic halt compares the compliant share of B with A, or (Windows updates) counts failed installs.
+
+### Limit how many devices download at once
+
+The phases above decide which devices get a version. They don't stop a whole group from fetching the same installer in the same minute. If that fills a site's line, limit it:
+
+- For every group: **Settings**, setting **Package downloads at once per group**. **Package downloads at once** limits the whole server in the same way.
+- For one group: open it under **Groups** and fill in **Downloads at once**, for example 3 for a site on a slow line. Empty means the server's setting, 0 means no limit.
+
+Both are off until you set a number. With a limit, the other devices show the app as pending with "waiting for its turn to download", keep everything else up to date, and ask again after about two minutes (`devices.busy_retry_secs`). No device waits longer than 6 hours for a file.
+
+Apps someone asks for in the App Store, critical apps and **Force now**, Windows updates and agent updates never wait. Downloads from a branch site's edge don't count. Devices with an older agent are always served, so the limit works fully once the agents are updated.
 
 ## Server updates
 

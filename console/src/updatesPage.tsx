@@ -38,6 +38,16 @@ interface GroupRule {
   pin_version?: string | null;
 }
 
+/** An operating system a package is made for (`SupportedOs` in mdm-core's updates.rs). */
+export interface SupportedOs {
+  id: string;
+  name: string;
+  min_version?: string | null;
+  min_name?: string | null;
+  max_version?: string | null;
+  max_name?: string | null;
+}
+
 export interface SourcePackage {
   sha256: string;
   version: string;
@@ -46,6 +56,7 @@ export interface SourcePackage {
   state: string;
   error?: string | null;
   cached_at?: string | null;
+  supports?: SupportedOs[];
 }
 
 export interface Overview {

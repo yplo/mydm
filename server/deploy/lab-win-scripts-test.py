@@ -55,7 +55,7 @@ WL = r"HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
 TARGET = os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "server", "target"))
 
 p = argparse.ArgumentParser()
-p.add_argument("--vmx", default=r"F:\VirtualMachines\mydm-lab\mdm-win11\mdm-win11.vmx")
+p.add_argument("--vmx", default=r"E:\VirtualMachines\mydm-lab\mdm-win11\mdm-win11.vmx")
 p.add_argument("--agent", default=os.path.join(TARGET, "release", "mdm-agent.exe"))
 p.add_argument("--key", default=None)
 p.add_argument("--password-file", default=None)

@@ -38,6 +38,8 @@ import { CertAuthorities, CertHealth } from "./certAuthorities";
 import { UpgradeNotes } from "./upgradeWizard";
 import { pickNode, pickPart, searchTree, visibleTree, type TreePart } from "./settingsTree";
 import { TreeLayout } from "./sideTree";
+import { formChanges, type Change } from "./changes";
+import { SaveBar } from "./saveBar";
 
 const noop = () => {};
 
@@ -148,6 +150,18 @@ function show(v: unknown): string {
   if (v === null || v === undefined || v === "") return t("empty");
   if (typeof v === "boolean") return v ? t("on") : t("off");
   return String(v);
+}
+
+/** What the drafts of a settings category change, for the save bar. */
+export function settingChanges(list: Setting[], drafts: Record<string, unknown>, keys: string[]): Change[] {
+  const rows = list.filter((s) => keys.includes(s.key));
+  const text = (s: Setting) => (v: unknown) =>
+    v === null || v === undefined || v === "" ? undefined : [s.kind.options?.find((o) => o.value === v)?.label ?? show(v), s.kind.unit].filter(Boolean).join(" ");
+  return formChanges(
+    Object.fromEntries(rows.map((s) => [s.key, s.secret ? (s.set ? true : "") : s.value])),
+    Object.fromEntries(rows.map((s) => [s.key, drafts[s.key]])),
+    Object.fromEntries(rows.map((s) => [s.key, { label: s.title, secret: s.secret, text: text(s) }])),
+  );
 }
 
 function Control({ s, value, onChange, unused }: { s: Setting; value: unknown; onChange: (v: unknown) => void; unused?: boolean }) {
@@ -332,22 +346,7 @@ function CategoryCard({ cat, list, reload, refresh, source }: { cat: Category; l
     );
   };
   return (
-    <Section
-      title={cat.title}
-      icon={Icon}
-      actions={
-        changed.length > 0 && (
-          <>
-            <button onClick={() => setDrafts({})} disabled={busy}>
-              <Undo2 aria-hidden="true" /> {t("Discard")}
-            </button>
-            <button className="primary" onClick={save} disabled={busy || Object.keys(errors).length > 0}>
-              <Save aria-hidden="true" /> {tn(changed.length, "Save {n} change", "Save {n} changes")}
-            </button>
-          </>
-        )
-      }
-    >
+    <Section title={cat.title} icon={Icon}>
       <p className="muted">{cat.description}</p>
       {list.filter((s) => place(s.key) === "shown").map(row)}
       {advanced.length > 0 && (
@@ -357,7 +356,11 @@ function CategoryCard({ cat, list, reload, refresh, source }: { cat: Category; l
           {advanced.map(row)}
         </details>
       )}
-      {msg && <Note tone={msg.tone}>{msg.text}</Note>}
+      <SaveBar title={cat.title} open={changed.length > 0} changes={settingChanges(list, drafts, changed)} onDiscard={() => setDrafts({})} busy={busy} msg={msg} onCloseMsg={() => setMsg(null)}>
+        <button className="primary" onClick={save} disabled={busy || Object.keys(errors).length > 0}>
+          <Save aria-hidden="true" /> {tn(changed.length, "Save {n} change", "Save {n} changes")}
+        </button>
+      </SaveBar>
     </Section>
   );
 }
@@ -806,16 +809,6 @@ function DeviceLevels({ stamp, refresh }: { stamp: number; refresh: () => void }
             </Note>
           )}
           {view && <LevelTable view={view} drafts={drafts} setDrafts={setDrafts} editable={editable} />}
-          {editable && Object.keys(changes).length > 0 && (
-            <div className="row">
-              <button onClick={() => view && fill(view)}>
-                <Undo2 aria-hidden="true" /> {t("Discard")}
-              </button>
-              <button className="primary" onClick={save}>
-                <Save aria-hidden="true" /> {t("Save for this group")}
-              </button>
-            </div>
-          )}
         </>
       )}
       <h3>{t("Values for one device")}</h3>
@@ -846,7 +839,23 @@ function DeviceLevels({ stamp, refresh }: { stamp: number; refresh: () => void }
           <LevelTable view={dev} editable={false} />
         </>
       )}
-      {msg && <Note tone={msg.tone}>{msg.text}</Note>}
+      <SaveBar
+        title={groups.find((g) => g.id === gid)?.name ?? t("Agent timing per device group")}
+        open={editable && Object.keys(changes).length > 0}
+        changes={(view?.settings ?? [])
+          .filter((s) => s.key in changes)
+          .map((s) => {
+            const text = (v: unknown) => (v === null || v === undefined ? t("same as everyone") : `${show(v)} ${unitOf(s)}`.trim());
+            return { label: s.title, from: text(s.override?.value), to: text(changes[s.key]) };
+          })}
+        onDiscard={() => view && fill(view)}
+        msg={msg}
+        onCloseMsg={() => setMsg(null)}
+      >
+        <button className="primary" onClick={save}>
+          <Save aria-hidden="true" /> {t("Save for this group")}
+        </button>
+      </SaveBar>
     </Section>
   );
 }

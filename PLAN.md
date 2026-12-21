@@ -65,7 +65,7 @@ Set up the project and prove the riskiest assumptions before building on them. A
 
 **Done when:** contracts reviewed and frozen; every spike has a written pass/fail and, where it failed, the fallback chosen.
 
-Progress: 7 of 10 work items done; see [`TODO.md`](TODO.md#phase-0--foundations-and-risk-spikes-weeks-13).
+Progress: 7 of 9 work items done; see [`TODO.md`](TODO.md#phase-0--foundations-and-risk-spikes-weeks-13).
 
 ### Phase 1 — Core platform (weeks 4–8)
 
@@ -74,7 +74,7 @@ Build the server foundation every later phase relies on. Cross-cutting pieces (t
 
 **Done when:** a test client enrolls, pulls a signed policy, gets a command over MQTT and by polling with the broker stopped, renews an expired certificate through the recovery path; a Read-only token can't publish; a backup restores into a scratch database.
 
-Progress: 8 of 12 work items done; see [`TODO.md`](TODO.md#phase-1--core-platform-weeks-48).
+Progress: 9 of 12 work items done; see [`TODO.md`](TODO.md#phase-1--core-platform-weeks-48).
 
 ### Phase 2 — Admin console MVP (weeks 9–10)
 
@@ -83,7 +83,7 @@ Give admins a working console early, so every later feature is configured and te
 
 **Done when:** an admin builds a passcode policy, assigns it and generates an enrollment QR entirely in the console; a Helpdesk user can lock a device but not edit policies.
 
-Progress: 5 of 9 work items done; see [`TODO.md`](TODO.md#phase-2--admin-console-mvp-weeks-910).
+Progress: 8 of 9 work items done; see [`TODO.md`](TODO.md#phase-2--admin-console-mvp-weeks-910).
 
 ### Phase 3 — Android agent and configuration (weeks 11–15)
 
@@ -92,7 +92,7 @@ Build the Java agent for all three Android modes with the full configuration set
 
 **Done when:** an emulator per mode enrolls, gets its policy, EAP-TLS profile and certificate (authentication checked with `eapol_test`), fixes drift, shows progress and an install prompt, and recovers after its clock is moved past certificate expiry.
 
-Progress: 1 of 11 work items done; see [`TODO.md`](TODO.md#phase-3--android-agent-and-configuration-weeks-1115).
+Progress: 5 of 11 work items done; see [`TODO.md`](TODO.md#phase-3--android-agent-and-configuration-weeks-1115).
 
 ### Phase 4 — Android kiosk, location and app distribution (weeks 16–19), then Android pilot (weeks 20–21)
 
@@ -103,7 +103,7 @@ Finish everything the Android MVP needs, then pilot it.
 
 **Done when:** a required app installs silently with no internet; a forced update reaches selected phones within one sync; a kiosk survives reboot; lost mode reports location; a replaced phone gets its predecessor's configuration.
 
-Progress: 5 of 12 work items done; see [`TODO.md`](TODO.md#phase-4--android-kiosk-location-and-app-distribution-weeks-1619-then-android-pilot-weeks-2021).
+Progress: 7 of 12 work items done; see [`TODO.md`](TODO.md#phase-4--android-kiosk-location-and-app-distribution-weeks-1619-then-android-pilot-weeks-2021).
 
 ### Phase 5 — Windows and Linux agent (weeks 22–26)
 
@@ -112,7 +112,7 @@ Build the Rust agent for desktops and servers on top of the server, console and 
 
 **Done when:** a Rocky VM enrolls by pasting the console's bash one-liner and a Windows Server VM by the PowerShell one-liner; a tampered bootstrap script is refused; Windows 11 and Ubuntu VMs enroll with OIDC, apply the baseline, install a catalog app, get a provisioned user whose Documents folder lives on the lab file share, and keep enforcing with the network disconnected.
 
-Progress: 2 of 10 work items done; see [`TODO.md`](TODO.md#phase-5--windows-and-linux-agent-weeks-2226).
+Progress: 5 of 10 work items done; see [`TODO.md`](TODO.md#phase-5--windows-and-linux-agent-weeks-2226).
 
 ### Phase 6 — Compliance engine, USB control and Linux eBPF (weeks 27–29)
 
@@ -135,7 +135,7 @@ Added 8 Dec 2026 (owner): firmware updates on Linux through fwupd (`fwupdmgr`), 
 
 **Done when:** on the isolated network a Windows VM installs an approved cumulative update, a second Windows VM gets the same update and a catalog MSI through a lab WSUS server driven by the MDM, an Ubuntu VM patches from the mirror, a converted Chocolatey app installs with no trace of Chocolatey, a winget app and Microsoft 365 Apps install offline, and a user installs an app from the portal on GNOME, KDE and Windows.
 
-Progress: 6 of 16 work items done; see [`TODO.md`](TODO.md#phase-7--updates-app-feeds-mirrors-and-desktop-uis-weeks-3034).
+Progress: 7 of 17 work items done; see [`TODO.md`](TODO.md#phase-7--updates-app-feeds-mirrors-and-desktop-uis-weeks-3034).
 
 ### Phase 8 — Integrations, mesh, ACME and time service (weeks 35–37)
 
@@ -266,7 +266,7 @@ Because AI does the building, the schedule is limited by review, device testing 
 | USB, location, clocks | VMware USB passthrough of test sticks; emulator GPS simulation; VM and emulator clock changes | Scripts attach and detach USB devices, replay GPS tracks and move clocks past certificate expiry |
 | Cluster and file shares | Three server VMs plus a witness; a Samba/NFS file server VM for user profile shares | Fault injection by stopping VMs and cutting virtual networks |
 
-The lab runs on one PC shared by several threads: lab VMs in `F:\VirtualMachines\mydm-lab`, one VM, emulator or heavy build at a time, one Podman machine for every container. How to set it up and the rules: [`docs/LAB-SETUP.md`](docs/LAB-SETUP.md) and `AGENTS.md` §5.
+The lab runs on one PC shared by several threads: lab VMs in `E:\VirtualMachines\mydm-lab`, up to two VMs, or the emulator, or one heavy build at a time, one Podman machine for every container. How to set it up and the rules: [`docs/LAB-SETUP.md`](docs/LAB-SETUP.md) and `AGENTS.md` §5.
 
 **What the emulator and VMs can't prove** (checked on real hardware in the Android pilot and phase 8):
 

@@ -6,7 +6,7 @@
 #   sh agent/packaging/build.sh linux             .deb, .rpm and static binaries (x86_64, aarch64, i686)
 #   sh agent/packaging/build.sh windows           MinGW/llvm-mingw cross-built exes and unsigned MSIs
 #                                                 (x86_64, i686, aarch64)
-#   sh agent/packaging/build.sh freebsd           cross-built FreeBSD .pkg (x86_64, aarch64)
+#   sh agent/packaging/build.sh freebsd           cross-built FreeBSD .pkg (x86_64, aarch64, i686)
 #   sh agent/packaging/build.sh msi <exe> [arch]  MSI around a Windows build of mdm-agent.exe
 #                                                 (arch x86_64 by default, i686 or aarch64)
 # ARCHES limits linux, windows and freebsd to some architectures, e.g. ARCHES=aarch64.

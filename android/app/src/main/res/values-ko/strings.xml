@@ -42,6 +42,7 @@
     <string name="setting_android_restrictions">기기 제한</string>
     <string name="setting_android_system_update">시스템 업데이트</string>
     <string name="setting_android_wifi">Wi-Fi 네트워크</string>
+    <string name="setting_android_time">시간 및 시간대</string>
     <string name="setting_android_ca_certificate">신뢰할 수 있는 인증서</string>
     <string name="setting_android_applications">관리되는 앱</string>
     <string name="setting_android_kiosk">키오스크 모드</string>
@@ -272,6 +273,7 @@
     </plurals>
     <string name="usersync_copied">복사했습니다. 60초 후 클립보드에서 지워집니다.</string>
     <string name="setting_mdm_download_rules">로밍 및 데이터 통신 제한 네트워크에서의 다운로드</string>
+    <string name="setting_android_compliance_profile">규정 준수 검사</string>
     <string name="setting_mdm_agent_storage">에이전트 저장 공간 예산</string>
     <string name="section_downloads">다운로드</string>
     <string name="key_downloads">앱 다운로드</string>
@@ -302,4 +304,26 @@
     <string name="work_apps_resumed_body">이 기기가 다시 조직의 요구 사항을 충족하여 업무용 앱을 다시 사용할 수 있습니다.</string>
     <string name="wp_signin_title">로그인하여 업무용 앱 설정 완료</string>
     <string name="wp_signin_body">조직에서 이 휴대폰의 업무용 앱을 설정하기 전에 로그인하도록 요청합니다. 탭하여 로그인하세요. 페이지에 코드 %1$s이(가) 표시됩니다.</string>
+    <string name="reenroll_title">다시 등록해야 합니다</string>
+    <string name="reenroll_body">이 기기는 너무 오래 연결되지 않아 스스로 다시 연결할 수 없습니다. 설정은 계속 적용됩니다. IT 부서에 다시 등록해 달라고 요청하세요.</string>
+    <string name="setting_mdm_install_prompts">업데이트와 다시 시작 전에 묻기</string>
+    <string name="prompt_channel">업데이트와 다시 시작</string>
+    <string name="prompt_updates_title">업데이트가 준비되었습니다</string>
+    <string name="prompt_restart_title">휴대전화를 다시 시작해야 합니다</string>
+    <string name="prompt_updates_text">설치하면 열려 있는 이 앱들이 닫힙니다. 응답이 없으면 늦어도 %1$s에 진행됩니다.</string>
+    <string name="prompt_restart_text">먼저 작업을 저장하세요. 응답이 없으면 늦어도 %1$s에 진행됩니다.</string>
+    <string name="prompt_countdown_updates">이 앱들은 %1$s에 닫히고 업데이트됩니다. 작업을 저장하세요.</string>
+    <string name="prompt_countdown_restart">휴대전화가 %1$s에 다시 시작됩니다. 작업을 저장하세요.</string>
+    <string name="prompt_power_title">다시 시작하려면 휴대전화를 충전하세요</string>
+    <string name="prompt_power_text">충전을 시작하거나 배터리가 %1$d%%가 되면 자동으로 다시 시작됩니다.</string>
+    <string name="prompt_install_now">지금 설치</string>
+    <string name="prompt_restart_now">지금 다시 시작</string>
+    <string name="prompt_later">나중에</string>
+    <string name="prompt_one_hour">1시간 후</string>
+    <string name="prompt_four_hours">4시간 후</string>
+    <string name="prompt_tomorrow">내일 %1$s</string>
+    <string name="prompt_restart_item">휴대전화 다시 시작</string>
+    <plurals name="prompt_left">
+        <item quantity="other">%1$d번 더 미룰 수 있습니다.</item>
+    </plurals>
 </resources>

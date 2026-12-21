@@ -20,6 +20,8 @@ public final class BootReceiver extends BroadcastReceiver {
             SyncJobService.syncNow(context);
             // Alarms don't survive a reboot: the download pause reminder's is set again.
             net.yplo.mydm.agent.backend.DownloadGate.remindIfDue(context);
+            // Likewise the install prompt's next step; its notification is shown again.
+            net.yplo.mydm.agent.backend.PromptGate.tickSoon(context);
             PendingResult done = goAsync();
             Context app = context.getApplicationContext();
             new Thread(() -> {

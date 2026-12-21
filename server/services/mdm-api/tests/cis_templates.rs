@@ -89,20 +89,18 @@ fn profile(t: &Value) -> Option<Profile> {
     t["settings"]
         .as_array()?
         .iter()
-        .find(|s| s["type"] == "desktop.compliance_profile@1")
+        .find(|s| {
+            s["type"]
+                .as_str()
+                .is_some_and(mdm_core::compliance::setting::is_profile_setting)
+        })
         .map(|s| serde_json::from_value(s["value"]["profile"].clone()).unwrap())
 }
 
 #[test]
 fn rules_name_their_recommendation_and_level() {
     for (id, t) in cis_templates() {
-        let Some(p) = profile(&t) else {
-            assert_eq!(
-                t["platforms"][0], "android",
-                "{id}: desktop templates carry a profile"
-            );
-            continue;
-        };
+        let p = profile(&t).unwrap_or_else(|| panic!("{id}: no profile"));
         p.validate().unwrap_or_else(|e| panic!("{id}: {e}"));
         assert_eq!(p.id, id);
         assert!(
@@ -135,13 +133,7 @@ fn rules_name_their_recommendation_and_level() {
 #[test]
 fn framework_rules_name_their_controls() {
     for (id, framework, t) in framework_templates() {
-        let Some(p) = profile(&t) else {
-            assert_eq!(
-                t["platforms"][0], "android",
-                "{id}: desktop templates carry a profile"
-            );
-            continue;
-        };
+        let p = profile(&t).unwrap_or_else(|| panic!("{id}: no profile"));
         p.validate().unwrap_or_else(|e| panic!("{id}: {e}"));
         assert_eq!(p.id, id);
         for r in &p.rules {
@@ -194,8 +186,9 @@ fn level_2_contains_level_1() {
         let (Some(p1), Some(p2)) = (profile(l1), profile(l2)) else {
             continue;
         };
+        // What Android's Level 2 adds is choices in Google's apps that a phone can't test.
         assert!(
-            p2.rules.len() > p1.rules.len(),
+            p2.rules.len() > p1.rules.len() || base == "cis-android",
             "{base}: Level 2 adds rules"
         );
         for r in &p1.rules {
@@ -251,6 +244,9 @@ struct Simulated {
     sysctl: BTreeMap<String, String>,
     files: BTreeMap<String, String>,
     disabled_services: BTreeSet<String>,
+    running_services: BTreeSet<String>,
+    /// Facts of an Android phone.
+    android: BTreeMap<String, Observed>,
 }
 
 fn reg_value(ty: &str, data: &Value) -> Observed {
@@ -279,6 +275,43 @@ fn reg_key(key: &str, name: &str) -> String {
 impl Simulated {
     fn from_settings(settings: &[Value]) -> Self {
         let mut s = Simulated::default();
+        let yes = || Observed::Text("yes".into());
+        for (fact, v) in [
+            ("screen_lock.set", yes()),
+            ("screen_lock.sufficient", yes()),
+            ("encryption", Observed::Text("file_based".into())),
+            // Android itself keeps a device owner's phone to one user until a policy says otherwise.
+            ("restriction:addUserDisabled", yes()),
+        ] {
+            s.android.insert(fact.into(), v);
+        }
+        for x in settings {
+            if x["type"] == "android.screen_lock@1" {
+                let ms: i64 = x["value"]["maximumTimeToLock"]
+                    .as_str()
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                s.android.insert(
+                    "screen_lock.timeout_seconds".into(),
+                    Observed::Int(ms / 1000),
+                );
+            }
+            if x["type"] == "android.restrictions@1" {
+                for (k, v) in x["value"].as_object().unwrap() {
+                    let on = v.as_bool().unwrap();
+                    let text = if on { "yes" } else { "no" };
+                    s.android
+                        .insert(format!("restriction:{k}"), Observed::Text(text.into()));
+                    if k == "debuggingFeaturesAllowed" && !on {
+                        s.android.insert(
+                            "developer.usb_debugging".into(),
+                            Observed::Text("off".into()),
+                        );
+                    }
+                }
+            }
+        }
         for set in settings {
             let v = &set["value"];
             match set["type"].as_str().unwrap() {
@@ -362,6 +395,16 @@ impl Simulated {
                             .insert(v["name"].as_str().unwrap().to_ascii_lowercase());
                     }
                 }
+                // A check may name a unit without `.service`, as systemctl takes it.
+                "linux.systemd_unit@1" => {
+                    let name = v["name"].as_str().unwrap();
+                    let name = name.strip_suffix(".service").unwrap_or(name).to_string();
+                    match (v["startup"].as_str(), v["state"].as_str()) {
+                        (Some("disabled"), Some("stopped")) => s.disabled_services.insert(name),
+                        (Some("enabled"), Some("running")) => s.running_services.insert(name),
+                        other => panic!("{name}: {other:?}"),
+                    };
+                }
                 "linux.sysctl@1" => {
                     for (k, val) in v["values"].as_object().unwrap() {
                         let text = val
@@ -412,6 +455,9 @@ impl Simulated {
 }
 
 impl Probe for Simulated {
+    fn android(&mut self, fact: &str) -> Result<Option<Observed>, ProbeError> {
+        Ok(self.android.get(fact).cloned())
+    }
     fn registry(
         &mut self,
         hive: RegistryHive,
@@ -433,6 +479,12 @@ impl Probe for Simulated {
         }))
     }
     fn service(&mut self, name: &str) -> Result<Option<ServiceInfo>, ProbeError> {
+        if self.running_services.contains(name) {
+            return Ok(Some(ServiceInfo {
+                state: ServiceState::Running,
+                start: StartMode::Automatic,
+            }));
+        }
         Ok(self
             .disabled_services
             .contains(&name.to_ascii_lowercase())
@@ -465,11 +517,7 @@ impl Probe for Simulated {
 fn enforced_values_pass_their_own_checks() {
     for (id, t) in hardening_templates() {
         let Some(p) = profile(&t) else { continue };
-        let platform = if t["platforms"][0] == "windows" {
-            Platform::Windows
-        } else {
-            Platform::Linux
-        };
+        let platform: Platform = t["platforms"][0].as_str().unwrap().parse().unwrap();
         let mut probe = Simulated::from_settings(t["settings"].as_array().unwrap());
         let report = evaluate(&p, platform, &mut probe, &[], Utc::now());
         let fixed: BTreeSet<&str> = p
@@ -496,4 +544,105 @@ fn enforced_values_pass_their_own_checks() {
             bad.join("\n")
         );
     }
+}
+
+/// An Android phone that holds the template's settings and has a screen lock fails only what no
+/// setting can put right (`stock`: an old patch, an unlocked bootloader), and passes everything when
+/// the phone itself is in order.
+#[test]
+fn android_settings_hold_what_the_profile_tests() {
+    let mut templates = 0;
+    for (id, t) in hardening_templates() {
+        if t["platforms"][0] != "android" {
+            continue;
+        }
+        let p = profile(&t).unwrap_or_else(|| panic!("{id}: no profile"));
+        let settings = t["settings"].as_array().unwrap();
+        for good in [true, false] {
+            let mut probe = Simulated::from_settings(settings);
+            for (fact, ok, bad) in [
+                ("os.patch_age_days", Observed::Int(20), Observed::Int(400)),
+                (
+                    "boot.verified_state",
+                    Observed::Text("green".into()),
+                    Observed::Text("orange".into()),
+                ),
+                (
+                    "boot.bootloader_locked",
+                    Observed::Text("yes".into()),
+                    Observed::Text("no".into()),
+                ),
+            ] {
+                probe
+                    .android
+                    .insert(fact.into(), if good { ok } else { bad });
+            }
+            let report = evaluate(&p, Platform::Android, &mut probe, &[], Utc::now());
+            let failed: BTreeSet<&str> = report
+                .results
+                .iter()
+                .filter(|r| r.outcome != RuleOutcome::Pass)
+                .map(|r| r.rule_id.as_str())
+                .collect();
+            let want: BTreeSet<&str> = if good {
+                BTreeSet::new()
+            } else {
+                ["security-patch", "verified-boot", "bootloader-locked"].into()
+            };
+            assert_eq!(failed, want, "{id}");
+        }
+        templates += 1;
+    }
+    assert_eq!(templates, 4);
+}
+
+/// Linux services (`linux.systemd_unit@1`, one setting per unit): each setting has the rule that
+/// tests it, the device passes that rule once the setting is applied, and only the rules that turn
+/// something on by itself at a risk (firewalls) or can't be set (journald) stay report-only.
+#[test]
+fn linux_service_rules_are_enforced() {
+    let mut templates = 0;
+    for (id, t) in hardening_templates() {
+        if t["platforms"][0] != "linux" {
+            continue;
+        }
+        let Some(p) = profile(&t) else { continue };
+        let settings = t["settings"].as_array().unwrap();
+        let mut probe = Simulated::from_settings(settings);
+        let report = evaluate(&p, Platform::Linux, &mut probe, &[], Utc::now());
+        let mut tested = BTreeSet::new();
+        for r in &p.rules {
+            let check = serde_json::to_value(&r.check).unwrap();
+            if check["type"] != "service" {
+                continue;
+            }
+            let name = check["name"].as_str().unwrap();
+            let unit = if name.contains('.') {
+                name.to_string()
+            } else {
+                format!("{name}.service")
+            };
+            let setting = settings
+                .iter()
+                .find(|s| s["type"] == "linux.systemd_unit@1" && s["id"] == unit);
+            if setting.is_none() {
+                let kept = ["svc-journald", "svc-ufw", "svc-firewalld"].contains(&r.id.as_str())
+                    || r.id.starts_with("stig-");
+                assert!(kept, "{id}/{}: no setting enforces it", r.id);
+                continue;
+            }
+            let got = report.results.iter().find(|x| x.rule_id == r.id).unwrap();
+            assert_eq!(got.outcome, RuleOutcome::Pass, "{id}/{}", r.id);
+            tested.insert(unit);
+        }
+        let set: BTreeSet<String> = settings
+            .iter()
+            .filter(|s| s["type"] == "linux.systemd_unit@1")
+            .map(|s| s["id"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(set, tested, "{id}: every service setting has its rule");
+        assert!(!set.is_empty(), "{id}: no services");
+        templates += 1;
+    }
+    assert!(templates >= 30, "Linux templates missing: {templates}");
 }

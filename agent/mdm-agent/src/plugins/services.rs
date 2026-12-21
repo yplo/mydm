@@ -59,7 +59,7 @@ pub fn set_context(c: Context) {
     *CONTEXT.lock().unwrap() = Some(c);
 }
 
-fn context() -> Context {
+pub(super) fn context() -> Context {
     CONTEXT.lock().unwrap().unwrap_or_default()
 }
 
@@ -703,6 +703,11 @@ foreach ($line in [Console]::In.ReadToEnd().Split("`n")) {
     }
 }
 
+/// Each test sets the context it needs; tests run in parallel, so they hold this lock
+/// (`systemd_units.rs` too).
+#[cfg(test)]
+pub(super) static SERIAL: Mutex<()> = Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -723,9 +728,6 @@ mod tests {
     fn info(sys: &FakeSys, name: &str) -> SvcInfo {
         sys.svc_query(name).unwrap().unwrap()
     }
-
-    // Each test sets the context it needs; tests run in parallel, so they hold this lock.
-    static SERIAL: Mutex<()> = Mutex::new(());
 
     fn online(now: i64) {
         set_context(Context {

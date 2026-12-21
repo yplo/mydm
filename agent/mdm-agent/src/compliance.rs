@@ -22,7 +22,7 @@ use mdm_core::compliance::{
     evaluate, FileInfo, Observed, Probe, ProbeError, Profile, RegistryHive, Report, ServiceInfo,
     ServiceState, StartMode,
 };
-use mdm_core::compliance::{ModuleInfo, MountInfo};
+use mdm_core::compliance::{AntimalwareInfo, ModuleInfo, MountInfo};
 use mdm_core::Platform;
 use std::collections::BTreeMap;
 use std::io;
@@ -528,6 +528,10 @@ impl Probe for AgentProbe<'_> {
         });
         let loadable = o.ok() && !disabled;
         Ok(ModuleInfo { loaded, loadable })
+    }
+
+    fn antimalware(&mut self) -> Result<AntimalwareInfo, ProbeError> {
+        crate::security_tools::antimalware(self.sys)
     }
 }
 

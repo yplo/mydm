@@ -70,6 +70,10 @@ public class ManagementModeTest {
         assertEquals(Target.PARENT, t(c, "personal", "android.restrictions"));
         assertEquals(Target.NOT_ALLOWED, t(b, "device", "android.system_update"));
         assertEquals(Target.PARENT, t(c, "device", "android.system_update"));
+        assertEquals(Target.NOT_ALLOWED, t(b, "device", "android.time"));
+        assertEquals(Target.PROFILE, t(c, "device", "android.time"));
+        assertEquals(Target.NOT_ALLOWED, t(c, "personal", "android.time"));
+        assertEquals(Target.DEVICE, t(ManagementMode.FULLY_MANAGED, "device", "android.time"));
         assertEquals(Target.PARENT, t(c, "personal", "android.system_update"));
         assertEquals(Target.NOT_ALLOWED, t(c, "work_profile", "android.system_update"));
     }

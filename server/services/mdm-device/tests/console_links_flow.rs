@@ -346,6 +346,76 @@ async fn each_services_number_opens_a_list_with_that_many_devices(
     assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
 }
 
+/// The same numbers for Linux (contract §52.3): the tile with `platform=linux`, and a device list
+/// that counts Linux services only when the platform filter says so.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn linux_services_numbers_open_their_own_lists(
+    opts: PgPoolOptions,
+    connect: PgConnectOptions,
+) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let api = mdm_api::router(mdm_api::AppState::new(
+        pool.clone(),
+        DEFAULT_TENANT_ID,
+        &[ADMIN.to_string()],
+    ));
+    mdm_db::tenant_scope::scope(DEFAULT_TENANT_ID, async {
+        let g = group(&pool, "Servers").await;
+        let win = device(&pool, "windows", g).await;
+        services(&pool, win, &["unquoted_path"]).await;
+        for (findings, state, detail) in [
+            (json!(["failed"]), "applied", ""),
+            (json!([]), "failed", "rolled_back: no answer"),
+        ] {
+            let dev = device(&pool, "linux", g).await;
+            sqlx::query(
+                "INSERT INTO device_inventory (device_id, section, data, sha256, observed_at)
+                 VALUES ($1, 'systemd_units', $2, 'x', now())",
+            )
+            .bind(dev)
+            .bind(json!({"items": [{"name": "cups.service", "startup": "enabled", "state": "running", "findings": findings}]}))
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO device_reports (tenant_id, device_id, observed_at, received_at, settings, events)
+                 VALUES ($1, $2, now(), now(), $3, '[]')",
+            )
+            .bind(DEFAULT_TENANT_ID)
+            .bind(dev)
+            .bind(json!([{"type": "linux.systemd_unit@1", "id": "cups.service", "state": state, "detail": detail}]))
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        // An older agent without the section: in no number (rule 5).
+        device(&pool, "linux", g).await;
+    })
+    .await;
+
+    let linux =
+        get(&api, "/api/v1/services?platform=linux&limit=1", ADMIN).await["summary"].clone();
+    let windows = get(&api, "/api/v1/services?limit=1", ADMIN).await["summary"].clone();
+    for (field, kind, on_linux, on_windows) in [
+        ("devices_reporting", "reporting", 2, 1),
+        ("devices_with_findings", "finding", 1, 1),
+        ("devices_failed", "failed", 1, 0),
+        ("devices_rolled_back", "rolled_back", 1, 0),
+        ("devices_pending_reboot", "pending_reboot", 0, 0),
+    ] {
+        assert_eq!(linux[field], on_linux, "{field}: {linux}");
+        assert_eq!(windows[field], on_windows, "{field}: {windows}");
+        for (platform, want) in [("&platform=linux", on_linux), ("", on_windows)] {
+            let uri = format!("/api/v1/devices?counts=true&services={kind}{platform}");
+            let l = get(&api, &uri, ADMIN).await;
+            assert_eq!(l["counts"]["total"], want, "{uri}: {l}");
+        }
+    }
+}
+
 /// A product on a device: `cats`, running or not, signatures `age` days old.
 async fn tool(pool: &PgPool, dev: Uuid, key: &str, cats: &[&str], running: bool, age: i64) {
     sqlx::query(&format!(

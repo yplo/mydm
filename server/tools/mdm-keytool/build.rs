@@ -12,7 +12,7 @@ fn main() {
         manifest: "../../../ui/assets/cli.manifest",
         assets: "../../../ui/assets",
         product: "MyDM",
-        description: "MyDM offline key tool",
+        description: "MyDM Offline Key Tool",
         original: "mdm-keytool.exe",
     }) {
         compile_windows_resources(res, "mdm-keytool");

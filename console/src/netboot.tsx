@@ -5,6 +5,7 @@
 // registered hardware and enrollment codes; and the Reinstall section of a device page
 // (PLAN.md, Network boot installs and recovery (PXE)). Everything goes through /api/v1/boot.
 
+import { isPlaceholder } from "./readable";
 import {
   useEffect,
   useRef,
@@ -389,7 +390,7 @@ function ProfileTiles({
 // Model on the first line, serial and MAC below it, so a long VM serial doesn't stretch the table.
 function MachineCell({ h }: { h?: Host }) {
   if (!h) return <>—</>;
-  const model = [h.manufacturer, h.product].filter(Boolean).join(" ");
+  const model = [h.manufacturer, h.product].filter((x) => !isPlaceholder(x)).join(" ");
   const ids = [
     machineArch(h),
     h.serial && t("serial {serial}", { serial: h.serial }),
@@ -802,7 +803,7 @@ function WithoutProfile({ l }: { l: Lookup }) {
 
 function machine(h?: Host): string {
   if (!h) return "—";
-  const model = [h.manufacturer, h.product].filter(Boolean).join(" ");
+  const model = [h.manufacturer, h.product].filter((x) => !isPlaceholder(x)).join(" ");
   return [
     model || t("Machine"),
     h.serial && t("serial {serial}", { serial: h.serial }),

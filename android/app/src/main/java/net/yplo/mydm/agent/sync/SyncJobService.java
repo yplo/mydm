@@ -15,6 +15,7 @@ import com.github.openjson.JSONArray;
 import com.github.openjson.JSONObject;
 
 import net.yplo.mydm.agent.AgentStore;
+import net.yplo.mydm.agent.backend.ComplianceManager;
 import net.yplo.mydm.agent.backend.DpcBackend;
 import net.yplo.mydm.agent.backend.PolicyBackend;
 import net.yplo.mydm.agent.net.DeviceIdentity;
@@ -42,6 +43,32 @@ public final class SyncJobService extends JobService {
     static final int BUSY_ID = 1003;
     /** The next look at a sign-in the enrollment waits for. */
     static final int POLL_ID = 1004;
+    /** After an app was installed, updated or removed. */
+    static final int APPS_ID = 1005;
+    /** Compliance tests while the device has no connection (contract §55.3). */
+    static final int COMPLIANCE_ID = 1006;
+
+    /** Looks once an hour, connected or not, whether a compliance test is due ({@code on}: the policy has a profile). */
+    public static void complianceOffline(Context ctx, boolean on) {
+        JobScheduler js = ctx.getSystemService(JobScheduler.class);
+        boolean scheduled = js.getPendingJob(COMPLIANCE_ID) != null;
+        if (!on) {
+            if (scheduled) js.cancel(COMPLIANCE_ID);
+        } else if (!scheduled) {
+            js.schedule(new JobInfo.Builder(COMPLIANCE_ID, new ComponentName(ctx, SyncJobService.class))
+                    .setPeriodic(60 * 60 * 1000L)
+                    .setPersisted(true)
+                    .build());
+        }
+    }
+
+    /** Synchronized with the rounds: both write the agent's state. */
+    private static synchronized void testOffline(Context ctx) {
+        AgentStore store = AgentStore.get(ctx);
+        SyncEngine.State st = store.isEnrolled() ? store.loadState() : null;
+        if (st == null) return;
+        ComplianceManager.offline(ctx, PolicyMerge.merge(refs(st), new ArrayList<>(st.policies.values()), "android").settings);
+    }
 
     public static void schedulePeriodic(Context ctx) {
         JobScheduler js = ctx.getSystemService(JobScheduler.class);
@@ -66,8 +93,34 @@ public final class SyncJobService extends JobService {
                 .build());
     }
 
+    /**
+     * A round soon after an app changed, so the server hears of it and the policy is checked again
+     * (an app it requires comes back). Changes often come together, and one app reaches many devices at
+     * once: the round waits 20 to 60 seconds (Android may add more), and changes until then belong to it.
+     */
+    public static void appsChanged(Context ctx) {
+        if (!AgentStore.get(ctx).isEnrolled()) return;
+        JobScheduler js = ctx.getSystemService(JobScheduler.class);
+        if (js.getPendingJob(APPS_ID) != null) return;
+        js.schedule(new JobInfo.Builder(APPS_ID, new ComponentName(ctx, SyncJobService.class))
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                .setMinimumLatency(20_000 + (long) (Math.random() * 40_000))
+                .build());
+    }
+
     @Override
     public boolean onStartJob(JobParameters params) {
+        if (params.getJobId() == COMPLIANCE_ID) {
+            new Thread(() -> {
+                try {
+                    testOffline(getApplicationContext());
+                } catch (Exception e) {
+                    Log.w(TAG, "compliance test failed", e);
+                }
+                jobFinished(params, false);
+            }, "mdm-compliance").start();
+            return true;
+        }
         new Thread(() -> {
             boolean retry = false;
             running = true;
@@ -115,7 +168,7 @@ public final class SyncJobService extends JobService {
     }
 
     /** Run once more after a busy answer, no sooner than {@code Backoff.afterBusy}. */
-    static void retryAfterBusy(Context ctx, long retryAfterSecs) {
+    public static void retryAfterBusy(Context ctx, long retryAfterSecs) {
         long wait = net.yplo.mydm.core.Backoff.afterBusy(retryAfterSecs, 60, Math.random());
         ctx.getSystemService(JobScheduler.class).schedule(
                 new JobInfo.Builder(BUSY_ID, new ComponentName(ctx, SyncJobService.class))
@@ -149,7 +202,7 @@ public final class SyncJobService extends JobService {
         Instant now = Instant.ofEpochMilli(HttpClient.nowMs());
         if (DeviceIdentity.renewalDue(new java.util.Date(now.toEpochMilli()))) {
             try {
-                if (renewCertificate(http, "/device/v1/certificate/renew")) {
+                if (renewCertificate(http, "/device/v1/certificate/renew") == null) {
                     Log.i(TAG, "device certificate renewed");
                     http = new HttpClient(cfg.getString("server_url"), cfg.optString("ca_sha256", null), credential);
                 }
@@ -165,7 +218,8 @@ public final class SyncJobService extends JobService {
         } catch (SyncEngine.Unauthorized u) {
             if (!DeviceIdentity.hasCertificate()) throw u;
             // Most likely the certificate expired while the device was away: the recovery path.
-            if (renewCertificate(http, "/device/v1/recover/renew")) {
+            String refused = renewCertificate(http, "/device/v1/recover/renew");
+            if (refused == null) {
                 Log.i(TAG, "expired device certificate replaced through the recovery path");
                 if (!recovered) {
                     recovered = true;
@@ -177,7 +231,7 @@ public final class SyncJobService extends JobService {
                 }
                 return;
             }
-            recoverCommands(ctx, store, http, engine, st, now);
+            recoverCommands(ctx, store, http, engine, st, now, refused.contains("\"reenrollment_needed\""));
             return;
         }
         ServerRoots.follow(store, st, credential);
@@ -187,6 +241,7 @@ public final class SyncJobService extends JobService {
         // Drift loop: the backend re-checks everything each run, even when nothing new arrived.
         PolicyMerge.Result merged = o.merged != null ? o.merged : PolicyMerge.merge(refs(st), new ArrayList<>(st.policies.values()), "android");
         backend.plan = new net.yplo.mydm.agent.backend.PlanGate(merged.settings, http, st.trust, st.deviceId, merged.sha256());
+        for (JSONObject c : o.commands) if ("compliance_check".equals(c.optString("type"))) ComplianceManager.force(store, c);
         List<PolicyBackend.Result> results = backend.apply(merged.settings);
 
         List<JSONObject> acks = new ArrayList<>(o.acks);
@@ -220,8 +275,14 @@ public final class SyncJobService extends JobService {
         JSONObject rep = report(merged, results, o, st, now);
         for (int i = 0; i < queued.length(); i++) rep.getJSONArray("events").put(queued.get(i));
         engine.sendReport(rep);
+        if (store.status().has(AgentStore.REENROLL_SINCE)) net.yplo.mydm.agent.ui.Notifications.cancelReenroll(ctx);
         store.recordRound(Instant.now(), null, rep.getJSONArray("settings"));
         store.dropEvents(queued.length());
+        try {
+            ComplianceManager.upload(store, http);
+        } catch (Exception e) {
+            Log.w(TAG, "compliance results not sent", e); // kept for the next run
+        }
         // App control: training data, blocks and users' requests.
         net.yplo.mydm.agent.backend.AppControlManager.sync(store, http);
         // The personal side's notice key from the setup's extras, registered once (work profiles).
@@ -295,30 +356,34 @@ public final class SyncJobService extends JobService {
 
     /**
      * A new key under the other Keystore alias and its certificate from {@code path}; switches to it
-     * only when the server issued one. False when the server refuses (for example beyond the grace
-     * window on the recovery path).
+     * only when the server issued one. Null when renewed, else the server's refusal (for example
+     * {@code reenrollment_needed} beyond the grace window on the recovery path).
      */
-    static boolean renewCertificate(HttpClient http, String path) throws Exception {
+    static String renewCertificate(HttpClient http, String path) throws Exception {
         String next = DeviceIdentity.nextAlias();
         JSONObject req = new JSONObject();
         req.put("csr", DeviceIdentity.newKeyAndCsr(next));
         SyncEngine.Response r = http.post(path, req);
         if (r.status != 200) {
             Log.w(TAG, "renewal at " + path + " refused: HTTP " + r.status);
-            return false;
+            return r.body == null ? "" : r.body;
         }
         JSONArray chain = new JSONObject(r.body).getJSONArray("certificate_chain");
         List<String> pems = new ArrayList<>();
         for (int i = 0; i < chain.length(); i++) pems.add(chain.getString(i));
         DeviceIdentity.storeChain(next, DeviceIdentity.parsePems(pems));
-        return true;
+        return null;
     }
 
     /** Beyond the grace window: collect and run only pending unenroll and wipe commands. */
-    static void recoverCommands(Context ctx, AgentStore store, HttpClient http, SyncEngine engine, SyncEngine.State st, Instant now) throws Exception {
+    static void recoverCommands(Context ctx, AgentStore store, HttpClient http, SyncEngine engine, SyncEngine.State st, Instant now, boolean reenroll) throws Exception {
+        // Told once, not every round: the device tries again every 15 minutes.
+        if (reenroll && store.markReenrollNeeded(now)) {
+            net.yplo.mydm.agent.ui.Notifications.reenrollNeeded(ctx);
+            store.queueEvent("certificate_expired", now, new JSONObject().put("detail", "re-enrollment needed: the device certificate expired more than the grace window ago"));
+        }
         SyncEngine.Outcome o = engine.recoverCommands(st, now);
         store.saveState(st);
-        store.queueEvent("certificate_expired", now, new JSONObject().put("detail", "re-enrollment needed: the device certificate expired more than the grace window ago"));
         DpcBackend backend = new DpcBackend(ctx, http);
         List<JSONObject> acks = new ArrayList<>(o.acks);
         for (JSONObject c : o.commands) {
@@ -328,6 +393,7 @@ public final class SyncJobService extends JobService {
             acks.add(SyncEngine.ack(c.getString("command_id"), r.state, r.detail, Instant.now()));
         }
         engine.sendAcks(acks, "/device/v1/recover/acks");
+        if (store.isEnrolled()) store.recordRound(Instant.now(), "the server refused the expired device certificate", null);
         if (backend.wipePending()) backend.wipe();
     }
 

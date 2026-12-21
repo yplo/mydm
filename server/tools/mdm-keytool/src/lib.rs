@@ -126,7 +126,7 @@ fn need(args: &[String], name: &str) -> Result<String> {
 pub const USAGE: &str = "usage: mydmctl keytool root-new --version N [--alg ed25519|ml-dsa-65] --out FILE | manifest-show --in DRAFT | manifest-sign --key ROOT [--key PQ-ROOT] --in DRAFT --out FILE
        mydmctl keytool release-key-new --version N [--alg ed25519|ml-dsa-65] --out FILE | release-sign --key RELEASE [--key PQ-RELEASE] --tenant UUID --version X.Y.Z --package FLAVOUR=FILE... [--os FLAVOUR=ID[:MIN[:MAX]]...] [--days 90] [--notes TEXT] [--headless-only] --out FILE
        mydmctl keytool release-sign --key RELEASE --tenant UUID --version X.Y.Z --from-index agent-index.json [--index-keys KID:PUB] --out FILE
-       mydmctl keytool index-key-new --kid index-1 --out FILE | index-make --version X.Y.Z --dir DIR --base-url URL --serial N [--prev OLD-INDEX] [--keep 5] [--image REPO --digest sha256:HEX] [--min-from X.Y.Z] [--days 120] --out agent-index.json
+       mydmctl keytool index-key-new --kid index-1 --out FILE | index-make --version X.Y.Z --dir DIR --base-url URL --serial N [--prev OLD-INDEX] [--keep 5] [--image REPO --digest sha256:HEX] [--min-from X.Y.Z] [--days 120] [--complete [--without FLAVOUR]] --out agent-index.json
        mydmctl keytool index-sign (--key FILE | --key-env VAR) --in agent-index.json [--out agent-index.json.sig]
        mydmctl keytool backup-key-new --kid backup-1 --out FILE
        mydmctl keytool ca-root-new --out ROOT-CA.json [--name NAME] [--organization ORG] [--country CC] [--key-type ecdsa-p384|rsa-4096] [--years 15] | ca-root-next --key OLD-ROOT-CA.json --out NEW-ROOT-CA.json [--years 15] | ca-sign-intermediate --key ROOT-CA.json --csr CSR.pem --out CERT.pem [--years 5]
@@ -398,7 +398,8 @@ fn backup_key_new(args: &[String]) -> Result<()> {
 
 /// Turns a recovery kit from the console's key setup (`recovery_kit@1`, an age file) back into the
 /// files the other commands use: `root-<version>.json` per trust root (`root-pq-<version>.json`
-/// for ML-DSA), `root-ca.json`, `release-<version>.json`. The passphrase never goes on the command
+/// for ML-DSA), `root-ca.json`, `root-ca-rsa.json`, `root-ca-2.json` and so on for roots made later
+/// to replace one of them, `release-<version>.json`. The passphrase never goes on the command
 /// line (process lists): it comes from `MYDMCTL_KIT_PASSPHRASE` or the first line of standard input.
 fn kit_open(args: &[String]) -> Result<()> {
     let file = std::fs::read(need(args, "--in")?)?;
@@ -414,6 +415,32 @@ fn kit_open(args: &[String]) -> Result<()> {
     };
     let kit = mdm_ceremony::kit::open(&file, &pass)?;
     std::fs::create_dir_all(&dir)?;
+    let written = kit_files(&kit)?;
+    for (name, _) in &written {
+        if dir.join(name).exists() {
+            bail!(
+                "{} exists; refusing to overwrite a key",
+                dir.join(name).display()
+            );
+        }
+    }
+    for (name, data) in &written {
+        write_private(&dir.join(name), data)?;
+        eprintln!("wrote {}", dir.join(name).display());
+    }
+    eprintln!(
+        "trust root {}, root CA {}: keep these files offline",
+        kit.fingerprints.trust_root,
+        kit.root_cas()
+            .map(|r| r.sha256.as_str())
+            .collect::<Vec<_>>()
+            .join(" and ")
+    );
+    Ok(())
+}
+
+/// The files a kit holds, by name.
+fn kit_files(kit: &mdm_ceremony::kit::Kit) -> Result<Vec<(String, Vec<u8>)>> {
     let version = |kid: &str| kid.split('-').nth(1).unwrap_or("1").to_string();
     let mut written = vec![];
     for k in &kit.trust_roots {
@@ -441,23 +468,16 @@ fn kit_open(args: &[String]) -> Result<()> {
     if let Some(ca) = &kit.root_ca {
         written.push(("root-ca.json".into(), serde_json::to_vec_pretty(ca)?));
     }
-    for (name, _) in &written {
-        if dir.join(name).exists() {
-            bail!(
-                "{} exists; refusing to overwrite a key",
-                dir.join(name).display()
-            );
-        }
+    if let Some(ca) = &kit.root_ca_rsa {
+        written.push(("root-ca-rsa.json".into(), serde_json::to_vec_pretty(ca)?));
     }
-    for (name, data) in &written {
-        write_private(&dir.join(name), data)?;
-        eprintln!("wrote {}", dir.join(name).display());
+    for (i, ca) in kit.next_root_cas.iter().enumerate() {
+        written.push((
+            format!("root-ca-{}.json", i + 2),
+            serde_json::to_vec_pretty(ca)?,
+        ));
     }
-    eprintln!(
-        "trust root {}, root CA {}: keep these files offline",
-        kit.fingerprints.trust_root, kit.fingerprints.root_ca_sha256
-    );
-    Ok(())
+    Ok(written)
 }
 
 /// Write a private key file readable only by its owner (where the OS has modes).
@@ -474,10 +494,17 @@ fn write_private(path: &std::path::Path, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// The package kind and architecture of a release file, from the names the build writes:
+/// The package kind and architecture of a release file. The names the build writes are in
+/// `schema/agents/variants.json`; the ones releases up to 26.12.16 used still count:
 /// `mydm-agent-<v>-<arch>.msi`, `mydm-agent_<v>_<debarch>.deb`, `mydm-agent-<v>-1.<arch>.rpm`,
 /// `mydm-agent-<v>-<arch>` (static), `mydm-agent-<v>-freebsd-<arch>.pkg` (FreeBSD). Anything else (the tray, checksums) is not an agent package.
 fn flavour_of(name: &str, version: &str) -> Option<String> {
+    if let Some(v) = mdm_core::updates::variant_files(version)
+        .into_iter()
+        .find(|v| v.file == name)
+    {
+        return (!v.download_only).then_some(v.flavour);
+    }
     // Matched below without the "my" (one set of patterns for agent and desktop add-on).
     let renamed = format!("mdm-agent{}", name.strip_prefix("mydm-agent")?);
     let name = renamed.as_str();
@@ -530,6 +557,8 @@ fn flavour_of(name: &str, version: &str) -> Option<String> {
 
 /// Build the agent index for a release from its package files, keeping the newest `--keep`
 /// earlier versions from `--prev` (so devices on an OS a new agent dropped still find theirs).
+/// `--complete`: refuse when a file of `schema/agents/variants.json` is missing, so a release
+/// never goes out without one of its agents; `--without FLAVOUR` accepts that one's absence.
 fn index_make(args: &[String]) -> Result<()> {
     use mdm_core::updates::{AgentIndex, IndexPackage, IndexRelease, ServerImage, INDEX_FORMAT};
     use sha2::{Digest, Sha256};
@@ -554,19 +583,54 @@ fn index_make(args: &[String]) -> Result<()> {
         .filter_map(|e| e.file_name().into_string().ok())
         .collect();
     names.sort();
-    let mut packages = vec![];
+    let variants = mdm_core::updates::variant_files(&version);
+    if args.iter().any(|a| a == "--complete") {
+        let without = arg(args, "--without");
+        let missing: Vec<&str> = variants
+            .iter()
+            .filter(|v| Some(&v.flavour) != without.as_ref())
+            .map(|v| v.file.as_str())
+            .filter(|f| !names.iter().any(|n| n == f))
+            .collect();
+        if !missing.is_empty() {
+            bail!(
+                "the release is not complete, missing: {}",
+                missing.join(", ")
+            );
+        }
+    }
+    let mut packages: Vec<IndexPackage> = vec![];
+    let mut other_downloads = vec![];
     for n in &names {
-        let Some(flavour) = flavour_of(n, &version) else {
+        let flavour = flavour_of(n, &version);
+        // By key too, so a file with an older name gets its platform and systems as well.
+        let variant = variants
+            .iter()
+            .find(|v| v.file == *n || Some(&v.flavour) == flavour.as_ref());
+        let download_only = variant.is_some_and(|v| v.download_only);
+        let Some(flavour) = flavour.or_else(|| variant.map(|v| v.flavour.clone())) else {
             continue;
         };
+        if packages.iter().any(|p| p.flavour == flavour) {
+            bail!("two files for {flavour} in {}: {n}", dir.display());
+        }
         let bytes = std::fs::read(dir.join(n))?;
-        packages.push(IndexPackage {
+        let p = IndexPackage {
             flavour,
             sha256: hex::encode(Sha256::digest(&bytes)),
             size: bytes.len() as u64,
             url: format!("{base}/{n}"),
             os: vec![],
-        });
+            platform: variant.map(|v| v.platform.clone()),
+            arch: variant.map(|v| v.arch.clone()),
+            supports: variant.map(|v| v.supports.clone()).unwrap_or_default(),
+            note: variant.and_then(|v| v.note.clone()),
+        };
+        if download_only {
+            other_downloads.push(p);
+        } else {
+            packages.push(p);
+        }
     }
     if packages.is_empty() {
         bail!("no agent packages for {version} in {}", dir.display());
@@ -590,6 +654,7 @@ fn index_make(args: &[String]) -> Result<()> {
         version: version.clone(),
         published_at: Some(now),
         packages,
+        other_downloads,
         notes: arg(args, "--notes"),
     }];
     let mut server = vec![];
@@ -666,6 +731,32 @@ fn index_sign(args: &[String]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    /// `kit-open` writes every key of a kit: the RSA root and roots made later too.
+    #[test]
+    fn kit_open_writes_every_root() {
+        use mdm_ceremony::{ca, kit::Kit};
+        let first = ca::new_root("R", 20).unwrap();
+        let rsa_like = ca::new_root("R (RSA)", 20).unwrap();
+        let next = ca::next_root_ca(&first, 20).unwrap();
+        let kit = Kit::new("t", Default::default(), vec![], Some(first.clone()), vec![])
+            .with_rsa_root(Some(rsa_like.clone()))
+            .with_next_root(next.clone(), "t2")
+            .unwrap();
+        let files = super::kit_files(&kit).unwrap();
+        let sha = |f: &(String, Vec<u8>)| {
+            let r: super::RootCaFile = serde_json::from_slice(&f.1).unwrap();
+            (f.0.clone(), r.sha256)
+        };
+        assert_eq!(
+            files.iter().map(sha).collect::<Vec<_>>(),
+            [
+                ("root-ca.json".to_string(), first.sha256),
+                ("root-ca-rsa.json".to_string(), rsa_like.sha256),
+                ("root-ca-2.json".to_string(), next.sha256),
+            ]
+        );
+    }
+
     /// Dual signing offline (docs/contracts/v1.md §29): an Ed25519 and an ML-DSA-65 root made by
     /// `root-new`, a manifest signed with both by `manifest-sign`, accepted by a verifier whose
     /// held manifest requires ML-DSA; signed with the Ed25519 root alone it is refused.
@@ -766,9 +857,84 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A whole release by its file names: the index lists every variant with its systems, files
+    /// servers don't fetch apart, and `--complete` names what is missing.
+    #[test]
+    fn index_make_states_platforms_and_checks_completeness() {
+        use mdm_core::updates::{variant_files, AgentIndex};
+        let dir = std::env::temp_dir().join(format!("mdm-index-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let files = variant_files("26.12.17");
+        for f in &files {
+            std::fs::write(dir.join(&f.file), &f.file).unwrap();
+        }
+        let out = dir.join("agent-index.json").to_string_lossy().to_string();
+        let args: Vec<String> = [
+            "index-make",
+            "--version",
+            "26.12.17",
+            "--dir",
+            &dir.to_string_lossy(),
+            "--base-url",
+            "https://example.org/r",
+            "--serial",
+            "1",
+            "--complete",
+            "--out",
+            &out,
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        super::run(&args).unwrap();
+        let idx: AgentIndex = serde_json::from_slice(&std::fs::read(&out).unwrap()).unwrap();
+        let r = &idx.agents[0];
+        assert_eq!(r.packages.len() + r.other_downloads.len(), files.len());
+        let win7 = r
+            .packages
+            .iter()
+            .find(|p| p.flavour == "msi-win7_x86_64")
+            .unwrap();
+        assert_eq!(
+            win7.url,
+            "https://example.org/r/mydm-agent-26.12.17-windows7-x86_64.msi"
+        );
+        assert_eq!(win7.platform.as_deref(), Some("windows"));
+        assert_eq!(win7.supports[0].min_version.as_deref(), Some("7601"));
+        // Nothing here limits which devices a signed release updates.
+        assert!(r.packages.iter().all(|p| p.os.is_empty()));
+        assert!(r.other_downloads.iter().any(|p| p.flavour == "apk-any"));
+
+        std::fs::remove_file(dir.join("mydm-agent-26.12.17-windows7-i686.msi")).unwrap();
+        let e = super::run(&args).unwrap_err().to_string();
+        assert!(e.contains("mydm-agent-26.12.17-windows7-i686.msi"), "{e}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn release_file_names_map_to_flavours() {
         let f = |n| super::flavour_of(n, "0.5.0");
+        for (name, key) in [
+            ("mydm-agent-0.5.0-windows-x86_64.msi", "msi-x86_64"),
+            ("mydm-agent-0.5.0-windows7-i686.msi", "msi-win7_i686"),
+            ("mydm-agent-0.5.0-linux-aarch64.deb", "deb-aarch64"),
+            ("mydm-agent-0.5.0-linux-x86_64.rpm", "rpm-x86_64"),
+            (
+                "mydm-agent-desktop-0.5.0-linux-i686.deb",
+                "deb-desktop-i686",
+            ),
+            (
+                "mydm-agent-desktop-0.5.0-linux-x86_64.rpm",
+                "rpm-desktop-x86_64",
+            ),
+            ("mydm-agent-0.5.0-linux-x86_64", "static-x86_64"),
+            ("mydm-agent-0.5.0-freebsd-i686.pkg", "pkg-i686"),
+        ] {
+            assert_eq!(f(name).as_deref(), Some(key), "{name}");
+        }
+        assert_eq!(f("mydm-tray-0.5.0-linux-x86_64"), None);
+        assert_eq!(f("mydm-agent-0.5.0-android.apk"), None);
+        // Names of releases up to 26.12.16.
         assert_eq!(
             f("mydm-agent-0.5.0-x86_64.msi").as_deref(),
             Some("msi-x86_64")

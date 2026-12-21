@@ -47,6 +47,8 @@ export interface RootCaFile {
   certificate_pem: string;
   sha256: string;
   key: string;
+  /** A next root only: its name and key signed by the root before it. */
+  cross_certificate_pem?: string;
 }
 export interface Kit {
   format: string;
@@ -56,6 +58,8 @@ export interface Kit {
   root_ca?: RootCaFile | null;
   /** The RSA 4096 root CA beside the ECDSA P-384 one (kits made from 16 Dec 2026 on). */
   root_ca_rsa?: RootCaFile | null;
+  /** Root CAs made later to replace one of the two above, in the order they were made. */
+  next_root_cas?: RootCaFile[];
   release_keys?: KeyFile[];
   fingerprints: { trust_root: string; root_ca_sha256: string; root_ca_rsa_sha256?: string };
 }
@@ -67,6 +71,17 @@ export interface Ceremony {
   /** `organization` and `country` (two letters) go in the root's O and C; MyDM and none if left out.
    * `keyType`: `ecdsa-p384` (the default) or `rsa-4096`. */
   newRootCa(name: string, years: bigint, organization?: string, country?: string, keyType?: string): string;
+  /** The next root from the root CA file in use, with `cross_certificate_pem`. */
+  nextRootCa(oldRootCa: string, years: bigint): string;
+  /** The kit with a next root added and everything else kept. */
+  kitWithRoot(kit: string, rootCa: string, madeAt: string): string;
+  /** Certificates in a PEM, CER, DER or P12 file (caFiles.ts `CertInfo[]`), never a key. */
+  readCertificates(file: Uint8Array, password?: string): string;
+  /** A root CA with its key from a P12 or PEM file: `{root_ca, family}`. */
+  readRootCa(file: Uint8Array, password?: string): string;
+  /** A root's private key as PEM, and root and key as a P12 file. */
+  rootKeyPem(rootCa: string): string;
+  rootP12(rootCa: string, password: string): Uint8Array;
   signManifest(draft: string, roots: string): string;
   signIntermediate(rootCa: string, csrPem: string, years: bigint): string;
   makeKit(madeAt: string, server: string, roots: string, rootCa: string, release: string, rootCaRsa?: string | null): string;
@@ -94,6 +109,8 @@ export interface Choices {
   pqRoot: boolean;
   /** A release key, for signing agent releases yourself. */
   releaseKey: boolean;
+  /** Root CAs the admin already has, used instead of new ones. */
+  own?: { ecdsa?: RootCaFile; rsa?: RootCaFile };
 }
 
 export function defaultChoices(state: KeySetupState, organization: string): Choices {
@@ -123,15 +140,27 @@ export function makeKeys(c: Ceremony, ch: Choices, madeAt: string, server: Kit["
   const org = ch.organization.trim();
   const country = ch.region?.trim() || undefined;
   // Two roots: ECDSA P-384 for agents and modern clients, RSA 4096 for clients that only take RSA.
-  const ca: RootCaFile = JSON.parse(c.newRootCa(`${org || "MyDM"} Root CA`, ROOT_CA_YEARS, org || undefined, country, "ecdsa-p384"));
-  const rsa: RootCaFile = JSON.parse(c.newRootCa(`${org || "MyDM"} Root CA (RSA)`, ROOT_CA_YEARS, org || undefined, country, "rsa-4096"));
+  const ca: RootCaFile = ch.own?.ecdsa ?? JSON.parse(c.newRootCa(`${org || "MyDM"} Root CA`, ROOT_CA_YEARS, org || undefined, country, "ecdsa-p384"));
+  const rsa: RootCaFile = ch.own?.rsa ?? JSON.parse(c.newRootCa(`${org || "MyDM"} Root CA (RSA)`, ROOT_CA_YEARS, org || undefined, country, "rsa-4096"));
   const release: KeyFile[] = ch.releaseKey ? [JSON.parse(c.newReleaseKey(1))] : [];
   return JSON.parse(c.makeKit(madeAt, JSON.stringify(server), JSON.stringify(roots), JSON.stringify(ca), JSON.stringify(release), JSON.stringify(rsa)));
 }
 
+/** Every root CA in a kit, the first ones first. */
+export function rootsIn(k: Kit): RootCaFile[] {
+  return [k.root_ca, k.root_ca_rsa, ...(k.next_root_cas ?? [])].filter((r): r is RootCaFile => !!r);
+}
+
+/** The kit's root CA that the server has registered: the kit's first one of that key family or one
+ * made later. Before the server has one, the first. */
+function registered(k: Kit, sha256: string | null | undefined, first: RootCaFile | null | undefined): RootCaFile | null {
+  if (!sha256) return first ?? null;
+  return [first, ...(k.next_root_cas ?? [])].find((r) => r?.sha256.toLowerCase() === sha256.toLowerCase()) ?? null;
+}
+
 /** Whether two kits hold the same keys: the downloaded file must open to what the tab made. */
 export function sameKeys(a: Kit, b: Kit): boolean {
-  const ids = (k: Kit) => JSON.stringify([k.trust_roots.map((r) => [r.kid, r.seed]), k.root_ca?.sha256 ?? null, k.root_ca?.key ?? null, k.root_ca_rsa?.sha256 ?? null, k.root_ca_rsa?.key ?? null, (k.release_keys ?? []).map((r) => [r.kid, r.seed])]);
+  const ids = (k: Kit) => JSON.stringify([rootsIn(k).map((r) => [r.sha256, r.key]), k.trust_roots.map((r) => [r.kid, r.seed]), (k.release_keys ?? []).map((r) => [r.kid, r.seed])]);
   return ids(a) === ids(b);
 }
 
@@ -140,8 +169,8 @@ export function sameKeys(a: Kit, b: Kit): boolean {
 export function kitFits(k: Kit, s: KeySetupState): string | null {
   const root = s.trust_roots[0];
   if (root?.status === "active" && root.kid && !k.trust_roots.some((r) => r.kid === root.kid)) return "trust-root";
-  if (s.root_ca && k.root_ca?.sha256.toLowerCase() !== s.root_ca.toLowerCase()) return "root-ca";
-  if (s.rsa_root_ca && k.root_ca_rsa?.sha256.toLowerCase() !== s.rsa_root_ca.toLowerCase()) return "root-ca";
+  if (s.root_ca && !registered(k, s.root_ca, k.root_ca)) return "root-ca";
+  if (s.rsa_root_ca && !registered(k, s.rsa_root_ca, k.root_ca_rsa)) return "root-ca";
   return null;
 }
 
@@ -199,7 +228,7 @@ export function steps(api: Api, c: Ceremony, kit: Kit, ch: Choices, s: KeySetupS
       },
     });
   }
-  const ca = kit.root_ca;
+  const ca = registered(kit, s.root_ca, kit.root_ca);
   if (ca && !s.root_ca) out.push({ id: "root-ca", run: async () => void (await api.post("/pki/roots", { certificate_pem: ca.certificate_pem })) });
   for (const role of ch.intermediates) {
     const have = s.authorities.find((a) => a.role === role);
@@ -208,7 +237,7 @@ export function steps(api: Api, c: Ceremony, kit: Kit, ch: Choices, s: KeySetupS
   }
   // The RSA chain, when the kit has an RSA root (kits from before 16 Dec 2026 have none: the
   // upgrade check offers to add it later).
-  const rsa = kit.root_ca_rsa;
+  const rsa = registered(kit, s.rsa_root_ca, kit.root_ca_rsa);
   if (rsa && !s.rsa_root_ca) out.push({ id: "root-ca-rsa", run: async () => void (await api.post("/pki/roots", { certificate_pem: rsa.certificate_pem })) });
   if (rsa) {
     for (const a of s.rsa_authorities ?? []) {
@@ -237,8 +266,9 @@ async function intermediate(api: Api, c: Ceremony, root: RootCaFile, role: strin
   await api.post(`/pki/intermediates/${id}/certificate`, { certificate_pem: cert });
 }
 
-/** The kit's file name: `mydm-recovery-kit-<organization>-<date>.age`. */
-export function kitFileName(organization: string, date: Date): string {
+/** The kit's file name: `mydm-recovery-kit-<organization>-<date>.age`, with `-root-<n>` before the
+ * ending for a kit that a next root was added to, so it is never mistaken for the one before. */
+export function kitFileName(organization: string, date: Date, root = 1): string {
   const org =
     organization
       .toLowerCase()
@@ -246,5 +276,5 @@ export function kitFileName(organization: string, date: Date): string {
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "")
       .slice(0, 40) || "mydm";
-  return `mydm-recovery-kit-${org}-${date.toISOString().slice(0, 10)}.age`;
+  return `mydm-recovery-kit-${org}-${date.toISOString().slice(0, 10)}${root > 1 ? `-root-${root}` : ""}.age`;
 }

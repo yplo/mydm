@@ -107,6 +107,60 @@ pub async fn history_preview(st: &AppState, now: DateTime<Utc>) -> ApiResult<Vec
     Ok(out)
 }
 
+/// Drop the months of a split history table that ended before every tenant's limit; the rows of
+/// this server's own tenant among them (its audit entry is written with the rest of the pruning,
+/// the other tenants' here). Only the nightly run does it: a run started by a person acts within
+/// their tenant and deletes row by row. A failure is logged and the rows go one by one instead.
+async fn drop_months(
+    st: &AppState,
+    actor: &str,
+    rule: &db::HistoryRule,
+    now: DateTime<Utc>,
+    run_id: uuid::Uuid,
+) -> ApiResult<i64> {
+    if mdm_db::tenant_scope::current().is_some() {
+        return Ok(0);
+    }
+    let mut longest = 0;
+    for tenant in db::tenant_ids(&st.pool).await? {
+        let days = st.settings.get(&st.pool, tenant).await?.int(rule.setting);
+        if days <= 0 {
+            return Ok(0); // one tenant keeps everything
+        }
+        longest = longest.max(days);
+    }
+    if longest == 0 {
+        return Ok(0);
+    }
+    let cutoff = now - Duration::days(longest);
+    let gone = match db::drop_history_months(&st.pool, rule.table, cutoff).await {
+        Ok(g) => g,
+        Err(e) => {
+            tracing::warn!(table = rule.table, error = %e, "old months not dropped, deleting their rows instead");
+            return Ok(0);
+        }
+    };
+    let mut own = 0;
+    for (tenant, rows) in gone {
+        if tenant == st.tenant_id {
+            own += rows;
+            continue;
+        }
+        let mut tx = st.pool.begin().await?;
+        audit::append(
+            &mut tx,
+            tenant,
+            actor,
+            "history.pruned",
+            &format!("table:{}", rule.table),
+            json!({"rows": rows, "cutoff": cutoff, "days": longest, "setting": rule.setting, "cleanup_run": run_id}),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+    Ok(own)
+}
+
 /// Prune every history table with a limit; one audit entry per table that lost rows.
 async fn prune_history(
     st: &AppState,
@@ -117,7 +171,11 @@ async fn prune_history(
     let s = st.settings.get(&st.pool, st.tenant_id).await?;
     let mut out = vec![];
     for (r, days, cutoff) in history_cutoffs(&s, now) {
-        let rows = db::prune_history(&st.pool, st.tenant_id, r, cutoff).await?;
+        let dropped = match r.split {
+            Some(_) => drop_months(st, actor, r, now, run_id).await?,
+            None => 0,
+        };
+        let rows = dropped + db::prune_history(&st.pool, st.tenant_id, r, cutoff).await?;
         if rows > 0 {
             let mut tx = st.pool.begin().await?;
             audit::append(
@@ -476,6 +534,7 @@ pub async fn run_now(State(st): State<AppState>) -> ApiResult<Json<Value>> {
 /// Background loop in `mdm-api`: once a day at `cleanup.hour_utc`, as `system`.
 pub fn spawn(st: AppState) {
     tokio::spawn(async move {
+        make_months(&st).await;
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(600));
         loop {
             interval.tick().await;
@@ -486,6 +545,18 @@ pub fn spawn(st: AppState) {
     });
 }
 
+/// The months ahead of the split history tables. Not having them is no error for a device: its
+/// rows wait in the default partition until the next try.
+async fn make_months(st: &AppState) {
+    match db::make_history_months(&st.pool).await {
+        Ok(0) => {}
+        Ok(n) => tracing::info!(months = n, "history tables: months made"),
+        Err(e) => {
+            tracing::warn!(error = %e, "history tables: months not made, trying again tonight")
+        }
+    }
+}
+
 async fn tick(st: &AppState, now: DateTime<Utc>) -> ApiResult<()> {
     let s = st.settings.get(&st.pool, st.tenant_id).await?;
     use chrono::Timelike;
@@ -494,6 +565,7 @@ async fn tick(st: &AppState, now: DateTime<Utc>) -> ApiResult<()> {
     {
         return Ok(());
     }
+    make_months(st).await;
     let r = run(st, "system", now).await?;
     tracing::info!(summary = %r["summary"], "nightly cleanup");
     Ok(())

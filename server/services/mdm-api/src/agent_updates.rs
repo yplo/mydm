@@ -159,7 +159,32 @@ pub struct AgentUpdates {
     targets: Vec<db::Target>,
     /// Null before the index was first checked.
     source: Option<SourceView>,
-    packages: Vec<db::SourcePackage>,
+    packages: Vec<ListedPackage>,
+}
+
+/// A package of the publisher's index, with the systems the index says it is made for.
+#[derive(Serialize)]
+pub struct ListedPackage {
+    #[serde(flatten)]
+    package: db::SourcePackage,
+    /// Empty when the held index doesn't say (indexes up to 26.12.16, versions it dropped).
+    supports: Vec<updates::SupportedOs>,
+}
+
+/// Supported systems by package hash, from the index the server holds.
+fn supported_systems(
+    index: Option<&Value>,
+) -> std::collections::HashMap<String, Vec<updates::SupportedOs>> {
+    index
+        .and_then(|i| serde_json::from_value::<updates::AgentIndex>(i.clone()).ok())
+        .map(|i| {
+            i.agents
+                .into_iter()
+                .flat_map(|r| r.packages)
+                .map(|p| (p.sha256, p.supports))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 pub async fn overview(State(st): State<AppState>) -> ApiResult<Json<AgentUpdates>> {
@@ -225,6 +250,7 @@ pub async fn overview(State(st): State<AppState>) -> ApiResult<Json<AgentUpdates
         })
         .collect();
     let source = db::source_state(&st.pool, st.tenant_id).await?;
+    let mut supports = supported_systems(source.as_ref().and_then(|s| s.index_json.as_ref()));
     let index_summary = source
         .as_ref()
         .and_then(|s| s.index_json.as_ref())
@@ -271,7 +297,14 @@ pub async fn overview(State(st): State<AppState>) -> ApiResult<Json<AgentUpdates
             refresh_requested_at: s.refresh_requested_at,
             index: index_summary,
         }),
-        packages: db::packages(&st.pool, st.tenant_id).await?,
+        packages: db::packages(&st.pool, st.tenant_id)
+            .await?
+            .into_iter()
+            .map(|package| ListedPackage {
+                supports: supports.remove(&package.sha256).unwrap_or_default(),
+                package,
+            })
+            .collect(),
     }))
 }
 

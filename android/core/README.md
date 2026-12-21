@@ -34,15 +34,21 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `AppControl.java` | `android.app_control@1` (PLAN.md, "Application allow and block lists (app control)"): the merge of every held app control setting and the decision for one app. |
 | `B64.java` | base64url without padding, as every binary value in the contract (docs/contracts/v1.md §1). |
 | `Backoff.java` | Shared backoff (ARCHITECTURE.md §9.4; docs/contracts/v1.md §37): from 1 minute, doubling, ±20% jitter, capped at 3 days. |
+| `ComplianceFacts.java` | The facts of `android` compliance checks (docs/contracts/v1.md §55.2): what each one is made of, and which a personal phone never tells. |
+| `ComplianceProfile.java` | Compliance profiles on a phone (`android.compliance_profile@1`, docs/contracts/v1.md §55): the rules, tailoring and exceptions evaluated over what the phone says about itself, the score and the fixes of enforce mode. |
 | `DeviceAddress.java` | A device address without a DNS record of its own (docs/design/device-api-behind-a-reverse-proxy.md, "One DNS name"). |
 | `Discovery.java` | The signed discovery document (docs/contracts/v1.md §8). |
 | `DiskEncryption.java` | `mdm.disk_encryption@1` on Android (docs/contracts/v1.md §22): phones from Android 10 on use file-based encryption whose credential-encrypted storage is unlocked by the screen lock, so there is no separate pre-boot PIN. |
 | `DownloadRules.java` | `mdm.download_rules@1`: downloads held back while roaming, on metered networks and during a pause the person asked for (docs/contracts/v1.md §45; docs/design/roaming-metered-networks-and-user-pause.md). |
+| `DownloadTurn.java` | Waiting for a turn to download (docs/contracts/v1.md §37.1; download pacing per group): which packages may be told to wait, since when each does, and how long the server said to wait. |
+| `EnterpriseWifi.java` | Company Wi-Fi (docs/contracts/v1.md §54): the `EAP` block of an enterprise network in `android.wifi@1`, and when the phone asks for a new network certificate. |
 | `Envelope.java` | Signed envelope `envelope@1` (docs/contracts/v1.md §3). |
 | `Helpdesk.java` | Helpdesk details from `mdm.helpdesk@1` (schema/settings/mdm.helpdesk@1.schema.json), the twin of what the Windows and Linux tray show: name, phone, email, website and hours, each shown only when set. |
 | `IconPack.java` | An icon package (`.mdmicons`; owner, 5 Dec 2026), mirroring `mdm_core::icon_pack`: `MYDMICONS1\n`, a 4-byte little-endian index length, a JSON index `{"format": 1, "set": ..., "icons": {"<kind>": [offset, length]`}} and the pictures, … |
 | `InstallPlan.java` | Install plans and short-lived approvals (docs/contracts/v1.md §38), the Java twin of `mdm_core::install_plan`: `#namedItems` says which installable items a merged policy names (the same rule as the server's check), `#verify` checks a … |
+| `InstallPrompts.java` | `mdm.install_prompts@1`: asking the person before an app update closes an app or the device restarts, with <b>Later</b> a few times and a deadline (docs/contracts/v1.md §56). |
 | `Jcs.java` | RFC 8785 JSON canonicalization (docs/contracts/v1.md §2). |
+| `KeyAttestation.java` | What the secure hardware says about how the phone started: the `RootOfTrust` of an Android key attestation (certificate extension 1.3.6.1.4.1.11129.2.1.17). |
 | `KeyRole.java` | Signing-key roles and which payload types each may sign (mirrors mdm_core::keys). |
 | `KioskHome.java` | The multi-app kiosk's home screen decisions (docs/design/android-kiosk-launcher3.md), shared by the agent, which writes the home screen's configuration, and the Launcher3 fork, which reads it: which apps show, where each goes, and when the … |
 | `Location.java` | Location reports (docs/contracts/v1.md §42): the `mdm.location@1` setting, the report JSON sent to `POST /device/v1/locations`, the offline queue and when the next report is due. |
@@ -57,7 +63,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `ServerTrust.java` | The signed list of root CAs a device trusts its server by (`server_trust@1`, docs/contracts/v1.md §50), the Java twin of `mdm_core::server_trust`. |
 | `SignedTime.java` | Signed server time and wrong device clocks (docs/contracts/v1.md §33), the Java twin of `mdm_core::signed_time`: the `timestamp` envelope is checked at the payload's own time, for this device and nonce, never before the last-known-good … |
 | `Storage.java` | Storage budget and pruning plan, the Java twin of `mdm_core::storage` (docs/design/storage-limits-and-logging-controls.md, "Storage budget" and "Agent storage job"). |
-| `StoreIcons.java` | The App Store's category kinds (owner, 5 Dec 2026), mirroring `mdm_core::store_icons`: a store category (free text) maps to one of twenty kinds by its words, anything else to `apps`. |
+| `StoreIcons.java` | The App Store's category kinds (owner, 5 Dec 2026), mirroring `mdm_core::store_icons`: a store category (free text) maps to one of twenty kinds by its words; without one that says a kind, a well-known app's name does (`schema/app-icons`); … |
 | `StoreList.java` | One page of the app store, the Android twin of `mdm_core::store::page` (PLAN.md, "App lifecycle and internal app store": full-screen store). |
 | `SyncEngine.java` | One HTTPS sync round (docs/contracts/v1.md §5-7): fetch, verify every envelope against the trust store, refuse downgrades and replays, merge the group policies and hand back what to apply and which commands to run. |
 | `TrustStore.java` | Roots from enrollment plus the newest accepted key manifest (docs/contracts/v1.md §3-4). |

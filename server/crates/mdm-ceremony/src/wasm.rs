@@ -4,7 +4,7 @@
 //! What the console's key setup page calls (console/src/keySetup.tsx). JSON in and out; errors are
 //! plain messages. Private keys exist only in the tab's memory and in the kit it builds.
 
-use crate::{ca, keys, kit};
+use crate::{ca, formats, keys, kit};
 use mdm_core::keys::KeyRole;
 use wasm_bindgen::prelude::*;
 
@@ -76,6 +76,24 @@ pub fn sign_intermediate(root_ca: &str, csr_pem: &str, years: i64) -> Result<Str
     ca::sign_intermediate(&root, csr_pem, years).map_err(err)
 }
 
+/// The next root of a rotation from the root CA file in use: a root CA file with
+/// `cross_certificate_pem`, the part the old root signed.
+#[wasm_bindgen(js_name = nextRootCa)]
+pub fn next_root_ca(old_root_ca: &str, years: i64) -> Result<String, JsError> {
+    let old: ca::RootCaFile = parse(old_root_ca, "root CA")?;
+    json(&ca::next_root_ca(&old, years).map_err(err)?)
+}
+
+/// A kit's JSON with a next root added and everything else kept.
+#[wasm_bindgen(js_name = kitWithRoot)]
+pub fn kit_with_root(kit_json: &str, root_ca: &str, made_at: &str) -> Result<String, JsError> {
+    let k: kit::Kit = parse(kit_json, "kit")?;
+    json(
+        &k.with_next_root(parse(root_ca, "root CA")?, made_at)
+            .map_err(err)?,
+    )
+}
+
 /// A kit's JSON for these keys, with its fingerprints: `server` is `{console_url, tenant_id,
 /// organization}`, `roots` and `release` lists of key files, `root_ca` a root CA file or `null`,
 /// `root_ca_rsa` (optional) the RSA root CA file or `null`.
@@ -121,6 +139,36 @@ pub fn open_kit(file: &[u8], passphrase: &str) -> Result<String, JsError> {
 #[wasm_bindgen(js_name = passphraseOk)]
 pub fn passphrase_ok(p: &str) -> bool {
     kit::passphrase_ok(p)
+}
+
+/// The certificates in a PEM, CER, DER or P12 file as a JSON list; a private key in it is left out.
+/// Fails with "password needed" for a P12 file without `password`.
+#[wasm_bindgen(js_name = readCertificates)]
+pub fn read_certificates(file: &[u8], password: Option<String>) -> Result<String, JsError> {
+    json(&formats::certificates(file, password.as_deref()).map_err(err)?)
+}
+
+/// A root CA with its key from a P12 or PEM file: `{root_ca, family}`, `family` `ecdsa` or `rsa`.
+#[wasm_bindgen(js_name = readRootCa)]
+pub fn read_root_ca(file: &[u8], password: Option<String>) -> Result<String, JsError> {
+    let (root, key) = formats::root_ca(file, password.as_deref()).map_err(err)?;
+    let family = match key {
+        ca::KeyType::Rsa4096 => "rsa",
+        ca::KeyType::EcdsaP256 | ca::KeyType::EcdsaP384 => "ecdsa",
+    };
+    json(&serde_json::json!({"root_ca": root, "family": family}))
+}
+
+/// A root CA file's private key as PEM.
+#[wasm_bindgen(js_name = rootKeyPem)]
+pub fn root_key_pem(root_ca: &str) -> Result<String, JsError> {
+    formats::key_pem(&parse(root_ca, "root CA")?).map_err(err)
+}
+
+/// A root CA file's certificate and key as a P12 file.
+#[wasm_bindgen(js_name = rootP12)]
+pub fn root_p12(root_ca: &str, password: &str) -> Result<Vec<u8>, JsError> {
+    formats::p12(&parse(root_ca, "root CA")?, password).map_err(err)
 }
 
 /// The format a kit's JSON must carry.

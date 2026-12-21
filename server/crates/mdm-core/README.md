@@ -60,10 +60,12 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `fido/mod.rs` | FIDO2 and U2F security keys as a second factor at the OS sign-in (contract §35.9, docs/design/identity-sso-and-sign-in-security.md "Second factors at the OS sign-in"). |
 | `fido/soft.rs` | A software security key for tests (feature `soft-fido`): the key side of CTAPHID, CTAP2 (getInfo, makeCredential, getAssertion, clientPIN with PIN protocols 1 and 2) and U2F, held in memory. |
 | `fido/u2f.rs` | U2F (CTAP1) for keys without CTAP2: register and authenticate APDUs over CTAPHID_MSG. |
+| `firmware.rs` | What a PC's firmware (SMBIOS) says about the machine: which texts are placeholders its maker left in, which serial number identifies it, and the name people know it by. |
 | `hardware.rs` | Hardware components from the `hardware` inventory section (PLAN.md, "Device inventory and change history": component tracking; `docs/contracts/v1.md` §44.1). |
 | `icon_pack.rs` | Icon packages (`.mdmicons`; owner, 5 Dec 2026: icons are bundled into one file per set before distribution). |
 | `install.rs` | One-line enrollment for Windows and Linux (PLAN.md, "One-line enrollment scripts for Windows and Linux"). |
 | `install_plan.rs` | Install plans and short-lived approvals (`plan_approval@1`, docs/contracts/v1.md §38; docs/design/policy-drafts-and-install-plans.md, "B. |
+| `install_prompts.rs` | `mdm.install_prompts@1`: asking the person before an app update closes an app or the device restarts, with **Later** a few times and a deadline (docs/contracts/v1.md §56; docs/design/progress-and-notifications-on-devices.md, "Build spec: … |
 | `inventory.rs` | Inventory sections: validation, normalisation, hashing and diffing. |
 | `k3s.rs` | k3s on Linux devices (docs/design/container-hosts-and-build-runners.md): the settings `linux.k3s@1` (the cluster) and `linux.k3s_app@1` (a Helm chart on it), their checks and the files the agent writes for them. |
 | `keys.rs` | Signing-key roles, statuses and key ids (PLAN.md, "Key inventory and rotation"). |
@@ -71,6 +73,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `linux_pkg.rs` | Linux packages and the set an app brings along (`mdm.package_set`, docs/design/app-dependencies.md "Linux packages"): version order as dpkg and rpm have it, the distribution release a set is for, and which members a device lacks. |
 | `local.rs` | `agent_local@1`: what the desktop agent service tells the user's apps (tray, company portal, `mdm-agent status`) over its local socket (PLAN.md, "Optional settings view and app store", "How it works"; ARCHITECTURE.md, privilege split). |
 | `location.rs` | Location and lost mode (docs/contracts/v1.md §42): the wire types of `POST /device/v1/locations`, their checks, the parameters of `start_lost_mode`, and which management modes may report. |
+| `network_access.rs` | Company Wi-Fi on Android (docs/contracts/v1.md §54): what an enterprise network in `android.wifi@1` must hold, which devices need a network certificate, and the wire types of `/device/v1/network-certificate`. |
 | `otp.rs` | One-time passwords: HOTP (RFC 4226) and TOTP (RFC 6238, SHA-1, 6 digits, 30 s steps), plus the base32 that authenticator apps use. |
 | `password_reset.rs` | Remote password reset for local accounts (docs/design/remote-unlock-and-password-reset.md; docs/contracts/v1.md §40): the inventory section `local_accounts` with the device's seal key, the parameters of `reset_password`, who may be reset, … |
 | `picture.rs` | Square account pictures from decoded pixels (docs/design/user-settings-sync.md, "Pictures"): the centre square of an RGBA picture scaled to one size by averaging the source pixels each target pixel covers. |
@@ -96,6 +99,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `storage.rs` | Storage budget, shared by the server and the agents (docs/design/storage-limits-and-logging-controls.md, "Storage budget" and "What goes first"). |
 | `store.rs` | The full-screen app store on devices (PLAN.md, "App lifecycle and internal app store": company app store; "Optional settings view and app store (Windows and Linux)"). |
 | `store_icons.rs` | The App Store's category icons (owner, 5 Dec 2026: premade icons for categories, bundled with the store, in several sets to choose from in the console). |
+| `systemd_units.rs` | Linux systemd units (docs/design/linux-systemd-units.md; docs/contracts/v1.md §52): the setting `linux.systemd_unit@1` (one setting per unit, id = the unit's full name), the inventory section `systemd_units` and the catalogue … |
 | `unlock.rs` | Offline unlock codes `unlock@1` (docs/contracts/v1.md §10; PLAN.md, "Android kiosk mode and QR provisioning" → offline unlock). |
 | `update_schedule.rs` | `mdm.update_schedule@1`: business hours, maintenance windows, activity holds and the deferral limits that decide whether an update or a restart may happen now (docs/design/business-hours-and-activity-aware-updates.md). |
 | `updates.rs` | Agent and server updates (PLAN.md, "Agent and server updates from the console"). |

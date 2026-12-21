@@ -9,6 +9,7 @@ image to the one that carries the agent packages, see
 **Contents**
 
 - [Next release (not released yet)](#next-release-not-released-yet)
+- [26.12.21](#261221)
 - [26.12.19](#261219)
 - [26.12.18](#261218)
 - [26.12.16](#261216)
@@ -19,6 +20,140 @@ image to the one that carries the agent packages, see
 ## Next release (not released yet)
 
 Nothing yet.
+
+## 26.12.21
+
+- **Ask before updates and restarts** (Android; [guide](ANDROID-MANAGEMENT.md#ask-before-updates-and-restarts), contract §56). New setting type `mdm.install_prompts@1`. No migration, variable, secret or port.
+  - **Runs by itself:** nothing changes until a policy carries the setting.
+  - **By hand:** nothing.
+  - **Older agents:** report it as not supported, which counts as compliant, and install updates as before.
+  - **Rolling back:** take the setting out of your policies first; an older server can't publish a policy that has it.
+
+- **PCs whose reports stopped after a failed installer** (fix). When Windows Installer refused a package, its message made the server answer every later report of that PC with an error, so the console showed an old state. The server now accepts these reports, also from older agents, so it works again as soon as the server is updated. Nothing to do by hand; no migration, setting or port.
+
+- **Other antivirus products than Microsoft Defender** ([design](design/third-party-antivirus.md), contract §20). No migration, variable, secret or port. It comes with the agent update; older agents report as before.
+  - **Home products have their own names** under **Security tools**: Norton, McAfee, Kaspersky, Avast, AVG and Avira no longer show as their maker's business product or as an unknown one. A trial that ended shows **Protection expired**, a paused product **Protection paused**; neither counts as protected.
+  - **The firewall setting may turn red on PCs with a suite that has its own firewall.** Windows keeps MyDM's rules there but doesn't filter by them, which MyDM used to report as compliant. `desktop.firewall@1` now fails and names the product. Turn that product's firewall off, or leave those PCs out of the firewall policy. The ransomware cut-off is refused on them for the same reason.
+  - **By hand, if you want it:** policies made from the templates `windows-compliance-baseline`, `nist-800-53r5-windows*` and `pci-dss-4-windows*` keep their rules. To have them check that any antivirus protects the PC, add the rule `antimalware-on` from the template (**Compare and merge** shows it). Agents without this check report the rule as unsupported, never as failed.
+  - **Rolling back:** nothing to undo. An older server keeps and publishes profiles with the new check.
+
+- **Update all and update selected** ([guide](WEB-ADMIN.md#app-updates)). **Apps → Updates** lists the apps that device groups still have in an older version than the newest approved one, and updates all of them or the ticked ones. No migration, setting, secret or port.
+  - **Runs by itself:** nothing moves until an admin clicks.
+  - **By hand:** nothing.
+  - **Rolling back:** nothing to undo; groups keep the versions they were moved to.
+
+- **Sharper app icons.** An app whose icon is smaller than 64 pixels shows a larger one the server already has for the same app. Migration `20261220000200` adds the table `icon_sizes` and three columns to `apps`. No setting, variable, secret or port.
+  - **Runs by itself:** the icons in the console change within a few minutes after the upgrade; on devices with the next version of a policy that offers the app.
+  - **By hand:** nothing.
+  - **Rolling back:** nothing to undo; the older release shows the apps' own icons again.
+
+- **Timeline without disk space and network noise** ([contract](contracts/v1.md) §44.4). A device's timeline no longer gets a row each time free disk space moves or the device lists the same network addresses in another order. A disk added, removed or resized and another adapter or address still show. Migration `20261220000900`; no variable, secret, port or setting.
+  - **Runs by itself:** the migration deletes the old rows of this kind from the change log (`inventory_changes`): those saying `changed` for disks, network interfaces or the agent's storage check where nothing but such figures differs. Every other row stays, and each reported inventory is still there whole under **As it was on**, for as long as `inventory.retention_days` keeps it. It reads the change log once, so the first start can take longer on a large history. It works with every agent version; new agents also stop sending the network list when only its order changed.
+  - **By hand:** nothing. A script that read free disk space from `GET /api/v1/inventory/changes` or a device's `inventory/changes` finds it in the device's inventory instead (`?as_of=` for a past date).
+  - **Rolling back:** the older release works with the cleaned log and writes such rows again. The deleted rows come back only from a backup.
+
+- **PCs without a real serial number** ([guide](WEB-ADMIN.md#serial-number-and-hardware-name)). Some makers leave a placeholder such as `Default string` as the serial number. Migration `20261220000800` adds the column `serial_source` to `devices` and empties serial numbers that are placeholders. No variable, secret, port or setting.
+  - **Runs by itself:** such PCs show no serial number after the server's upgrade. Once their agent is updated they show the mainboard's serial number, or the system UUID, with a note where it comes from. Devices with a real serial number keep it. The device page also shows the hardware's name, such as "ThinkPad X1 Carbon Gen 9".
+  - **By hand:** nothing. A PC that was reinstalled while it only had a placeholder is listed twice, as before: retire the old record. Lists outside MyDM that name such PCs by `Default string` need the new number.
+  - **Rolling back:** the older release ignores the column and shows the new numbers as ordinary serial numbers.
+
+- **Installed apps on devices lists Windows and Linux apps again** ([guide](WEB-ADMIN.md)). The list under **Apps → Installed** left them out as system packages. Each app now also shows the tracked app or feed package it matches, with a **Track** button. No migration, variable, secret, port or setting.
+  - **Runs by itself:** Windows apps, and Linux packages MyDM knows as apps, show right after the server upgrade, also from older agents. Updated Linux agents also report programs in the desktop's menu as apps, which adds one change per such package to the device's inventory history.
+  - **By hand:** nothing. Nothing is tracked until you press **Track**.
+  - **Rolling back:** nothing to undo.
+
+- **The Windows tray icon in sight and after a failed update** (fix, [guide](WINDOWS-LINUX.md#what-users-see-the-mydm-tray-icon)). On Windows 11 the MyDM icon stayed behind the arrow although **Keep the MyDM icon visible in the notification area** was on. An agent update that failed and rolled back left the tray closed until the next sign-in. When the agent starts the tray for people already signed in, it now leaves out those who switched **MyDM Tray** off under Startup apps. No migration, variable, secret, port or setting.
+  - **Runs by itself:** with the agent update; the tray shows its icon once for each person on Windows 11.
+  - **By hand:** nothing.
+  - **Rolling back:** the older tray leaves the icon where Windows put it.
+
+- **App changes on Android reported when they happen.** Phones sync within about two minutes after an app was installed, updated or removed, instead of at the next 15-minute sync. A required app that somebody removed comes back as fast. It comes with the agent update; nothing to do by hand, no migration, setting or port. Older agents report as before.
+
+- **Company Wi-Fi and time settings on Android** ([guide](ANDROID-MANAGEMENT.md#company-wi-fi)). Phones join WPA2/WPA3 enterprise networks with a certificate MyDM issues or with a user name and password. New setting `android.time@1`. Migration `20261220000100` adds two columns to the table of issued certificates.
+  - **Runs by itself:** the migration.
+  - **By hand, only to use certificates:** make a **Network** CA under **Settings → Key setup**, let your RADIUS server trust it, and publish the network. Nothing changes until you do.
+  - **Check:** a policy that already has an enterprise network was accepted before but did nothing (`unsupported`, counted as compliant). Phones with the new agent now join it, or report it **failed** with the reason when the RADIUS server's CA or name is missing. Such a policy can be published again only once both are filled in.
+  - **Work-profile phones:** a Wi-Fi network dropped from the policy is now removed there too; it used to stay on the phone.
+  - **Rolling back:** the older release ignores the new columns, but doesn't revoke network certificates when a device is retired. Revoke the network CA if you stay on it.
+
+- **Row-level security on every connection and after a restore** (security fix, [design](design/multi-tenancy.md)). Row-level security is the second check, behind each query's own filter, that keeps one tenant's rows from another. It was skipped for a request that made the server open a new database connection, and after a restore the role `mdm_app` it uses was missing or had no rights. Migration `20261219000300_row_level_security_empty_tenant`; no variable, secret or port.
+  - **Database logins that are not superusers** (a managed PostgreSQL; the shipped compose file uses a superuser): background work and sign-in could fail with `invalid input syntax for type uuid: ""`. The migration rewrites the policies so they no longer do; who sees which row stays the same.
+  - **Runs by itself:** the migration, which changes one rule per table and no data. The services check `mdm_app` at every start and put the role and its rights back. This also repairs a server that was restored into a PostgreSQL server where another MyDM database had already made the role; there, requests failed with `permission denied`.
+  - **By hand:** nothing. Where the database login may not create roles, the log says `cannot set up the role mdm_app` at each start; see **Row-level security** under 26.12.15.
+  - **Rolling back:** nothing to undo; the older release works with the rewritten policies.
+
+- **History tables split by month** (faster cleanup on large fleets). Migration `20261219000100` splits `device_reports`, `inventory_changes` and `compliance_results` by month. No setting, variable, secret or port.
+  - **Runs by itself:** the migration copies no rows but reads each of the three tables once and builds an index, so the first start takes longer on a large history. New months are made at each start and every night, and the nightly cleanup drops months that ended before the limits under **Settings, Storage and cleanup**. What the cleanup keeps is unchanged.
+  - **By hand:** nothing. Own SQL that deletes from these tables by `ctid` has to use the primary key (`id` and the date).
+  - **Rolling back:** the older release reads and writes the split tables as before. Its nightly cleanup stops when it reaches history, with an error in the log, so no history is pruned until you upgrade again.
+- **Let a device with an ended certificate back in** ([guide](WEB-ADMIN.md#let-a-device-back-in)). A device whose certificate ended more than 180 days ago can return to its own record once an admin allows it, instead of being enrolled as a new device. Migration `20261220000500` adds the table `device_reconnects`. New permission `device.reconnect` (Owner, Admin, Helpdesk). No variable, secret, port or setting.
+  - **Runs by itself:** such a device shows under **Needs attention** on the home page from its next try. It is still refused until someone lets it in.
+  - **By hand:** nothing. Custom roles get the permission only when you add it.
+  - **Older agents:** work the same; they already ask at every round.
+  - **Rolling back:** the older release ignores the table and refuses these devices as before. Devices that came back keep their new certificate.
+
+- **Limit how many devices download at once** (contract §37.1; [guide](UPDATES.md#limit-how-many-devices-download-at-once)). New settings `content.downloads_at_once` and `content.group_downloads_at_once`, and a number per device group (`GET` and `PUT /api/v1/device-groups/{id}/pacing`, `mydmctl groups pacing`). Migration `20261220000300` adds the table `group_pacing`. No variable, secret or port.
+  - **Runs by itself:** nothing changes, all limits are off.
+  - **By hand:** nothing, unless you want a limit.
+  - **Older agents:** are always served and never told to wait, so a limit works fully once the agents are updated.
+  - **Rolling back:** the older release ignores the settings and the table and has no limit.
+- **App icons from packages** ([guide](WEB-ADMIN.md#icons-of-apps)). Apps without an icon from their feed show the one inside their package, and those without any a general icon for their kind of app. Migration `20261219000400` adds the table `package_icons`. No variable, secret, port, setting or permission.
+  - **Runs by itself:** after the upgrade the server reads the newest package of each app that has no icon, one after the other, starting within a minute. A package of 130 MB takes about 15 seconds. Each package is read by a short process of its own, also named `mdm-api`, which may use up to 768 MB of memory. The icons appear in the console as they are found. Each is a PNG of at most 256 pixels in the content store.
+  - **By hand:** nothing. App Stores on devices get the icon with the next version of the policy that offers the app.
+  - **Rolling back:** the older release ignores the table and shows the feeds' icons only.
+
+- **Blocked driver updates** ([guide](DRIVER-UPDATES.md#block-driver-updates)). Migration `20261218000100` adds the table `driver_blocks` and a column to `driver_managed_policies`.
+  - **Runs by itself:** nothing is blocked after the upgrade. Each `Drivers: <group>` policy with approved drivers gets one new signed version, because the drivers in it now carry their date. New agents don't install an approved driver dated before the one in use; older agents ignore the date and go on as before, and blocks work with every agent version. The number of devices needing a driver can go down on the **Driver updates** page, since PCs whose driver has a later date no longer count.
+  - **By hand:** nothing.
+  - **Rolling back** to 26.12.19: that release doesn't know blocks and puts approved drivers that were blocked back into the policies. Revoke those approvals first.
+
+- **Linux services: on, off or blocked** (contract §52; [guide](SERVICE-HARDENING.md#linux-services)). The new setting `linux.systemd_unit@1` manages one systemd service, socket, timer or path, and Linux devices report theirs. No migration, variable, secret, port or permission.
+  - **Runs by itself:** updated Linux agents send the new inventory section `systemd_units` with their next inventory. No service changes until a policy carries the setting.
+  - **By hand:** nothing.
+  - **Older agents:** report the setting as not supported, which counts as compliant, and stay out of the counts on **Compliance, Services**.
+  - **Rolling back:** take the setting out of your policies and let the devices sync first, so the agent puts the services back. An older agent leaves them as they are.
+- **Linux hardening templates turn services off** ([guide](CIS-HARDENING.md#services-in-the-linux-templates)). Policies newly made from the CIS, NIST SP 800-53 and PCI DSS templates for Linux now carry one `linux.systemd_unit@1` setting per service: services such as web, DNS, FTP, file and mail servers, and CUPS in some of them, are stopped and turned off where they are installed, and the cron daemon (CIS) and auditd (CIS Level 2, NIST, PCI DSS, DISA STIG) are kept on. Firewalls are still only tested. No migration, variable, secret or port.
+  - **Runs by itself:** nothing. Policies made from the earlier templates stay as they are and keep testing these services without changing them.
+  - **By hand:** to get the new settings, make a new policy from the template, or merge it into yours with **Compare and merge**. Before you assign it, remove the settings of services a server needs. Linux agents before this release report the settings as unsupported and change nothing.
+
+- **Compliance checks on Android** (contract §55; [guide](ANDROID-MANAGEMENT.md#compliance-checks)). The new setting `android.compliance_profile@1` tests phones against rules such as the age of the security patch and a locked bootloader, and the CIS, NIST SP 800-53 and PCI DSS templates for Android carry such a profile. No migration, variable, secret, port or permission.
+  - **Runs by itself:** nothing. No phone is tested until a policy carries the setting, and policies made from the earlier templates stay as they are.
+  - **By hand:** to get the checks, make a new policy from the template, or merge it into yours with **Compare and merge**. [Compliance actions](WEB-ADMIN.md#compliance-actions-and-network-quarantine) (notify, quarantine, pause work apps, lock) also count these results, so look at them before you assign the policy to a group that has such a plan.
+  - **Older agents:** report the setting as not supported, which counts as compliant, and stay out of the results.
+  - **Rolling back:** take the setting out of your policies first; the older release can't publish a policy with it. Phones undo what enforce mode fixed at their next sync.
+
+- **Android says when it needs enrolling again** ([guide](ANDROID-ENROLLMENT.md)). A phone whose certificate expired more than 180 days ago now shows **Re-enrollment needed** on the status screen and in one notification. Before, it only said that it can't reach the server. No migration, variable, secret, port or setting.
+  - **Runs by itself:** on phones with the updated agent.
+  - **By hand:** nothing.
+  - **Rolling back:** the older agent shows the old message again.
+
+- **Windows, Linux and FreeBSD say when they need enrolling again** ([guide](WINDOWS-LINUX.md#what-users-see-the-mydm-tray-icon)). The tray of a device whose certificate expired more than 180 days ago now says **Re-enrollment needed**, and the agent keeps putting its settings back. Before, the tray said that it can't reach the server, and settings changed by hand stayed changed. No migration, variable, secret, port or setting.
+  - **Runs by itself:** on devices with the updated agent.
+  - **By hand:** nothing.
+  - **Rolling back:** the older agent shows the old message again.
+
+- **Safe apply works when the change itself cuts the device off** (fix, Windows and Linux). An agent that lost the server in the middle of a round forgot what it had just changed, so a service setting that cut the device off was not put back after 30 minutes. It now writes the change down before it reports.
+  - **Runs by itself:** everything, when the updated agent starts.
+  - **By hand:** nothing.
+  - **Rolling back:** an older agent forgets such changes again.
+
+- **Replace device:** when the new hardware was enrolled before (a spare PC used again), it now takes the replaced device's primary user instead of keeping the user of its own earlier record, the way it already took the group. Runs by itself, nothing to do; audited as `device.assign_user` with reason `replaces`. Roll back: set the user on the device page.
+- **Agent files on the release page have new names, and there are more of them** ([guide](UPDATES.md#where-agent-packages-come-from)). Every name now carries the platform and one word for the processor: `mydm-agent-<version>-windows-<arch>.msi`, `-windows7-<arch>.msi`, `-linux-<arch>.deb`, `-linux-<arch>.rpm`, `-linux-<arch>` (static), `-freebsd-<arch>.pkg` (as before), `-android.apk`, the same for `mydm-agent-desktop` and `mydm-tray`. `<arch>` is `x86_64`, `aarch64` or `i686`, also for .deb files (it was `amd64`, `arm64`, `i386`). New on the release page: the agent for Windows 7 to 8.1, FreeBSD 14 on 32-bit x86, and the Android app. No migration, variable, secret, port or setting.
+  - **Runs by itself:** everything on servers and devices. They find packages by the signed index and the SHA-256, never by file name, and the package names inside (`mydm-agent`, `mydm-agent-desktop`) are unchanged, so updates install over the old version. Releases up to 26.12.19 keep their old file names.
+  - **By hand:** only if a script of yours downloads agent files from GitHub by name, or builds a Yocto image from a downloaded binary: use the new names, or read the address from `agent-index.json`. The Yocto recipe takes a file with the old name when only that one is there.
+  - **Older servers:** read the new index and ignore what they don't know (platform, supported systems, the Android app).
+  - **Rolling back:** nothing to do.
+- **The tray icon is on every device with a desktop** (owner, 15 Dec 2026; [guide](WINDOWS-LINUX.md)). No migration or setting.
+  - **Runs by itself:** with its update to this release, a Linux agent on a machine with a desktop also installs `mydm-agent-desktop` where it was missing; servers without a desktop stay as they are. On Windows and Linux the tray then starts for people who are signed in, without signing out first.
+  - **By hand:** only to keep the tray off a Linux desktop: before the update, run `sudo touch /var/lib/mydm/no-desktop-addon` there. New installs with `--desktop no` do that themselves. A Linux agent already on this release gets the tray with the update after it, or by running the install command again.
+  - **Rolling back:** the tray package stays; remove it with `apt remove mydm-agent-desktop` or `dnf remove mydm-agent-desktop`.
+- **The agent shows as "MyDM Device Management Agent"** in Task Manager, systemd and package managers (it was "MyDM device management agent"), and the other programs' names are in title case too. Service names (`MyDMAgent`, `mydm-agent.service`), package names and the installed app "MyDM Agent" are unchanged, so nothing has to be done.
+
+- **Replace the root CA in the browser** ([guide](WEB-ADMIN.md#certificate-authorities)). **Certificate authorities** makes the next root and signs intermediates with the recovery kit from Key setup, without a command line. No migration, variable, secret or port.
+- **CA files as PEM, CER, DER and P12** ([guide](WEB-ADMIN.md#certificate-authorities)). **Certificate authorities** shows certificates as PEM and saves them in the other formats, uploads accept all four, and Key setup can start from a root CA you already have. Nothing to do on upgrade.
+  - **Runs by itself:** nothing changes until you start a replacement.
+  - **By hand:** nothing. A kit that holds a later root needs a `mydmctl` at least as new as the server for `keytool kit-open`; an older one writes only the first root. `kit-open` now also writes the RSA root, as `root-ca-rsa.json`, which it left out before.
+  - **Rolling back:** the older release works with the new root, and its Key setup page refuses the new kit after the switch. Sign intermediates on the command line then.
 
 ## 26.12.19
 

@@ -4,7 +4,8 @@
 //! Driver updates from the MDM's cache (PLAN.md, "Driver updates from Windows Update"): the
 //! fleet's hardware IDs to look up (`driver_lookups`), candidate drivers found in the Microsoft
 //! Update Catalog with their cached file once approved (`driver_updates`), and the managed policy
-//! per device group that carries a group's approved drivers (`driver_managed_policies`).
+//! per device group that carries a group's approved drivers (`driver_managed_policies`), and the
+//! drivers devices never get (`driver_blocks`).
 //!
 //! Devices that don't report `pnp_devices` (older agents, Linux, Android) are simply not counted:
 //! "not reported", never "missing drivers" (AGENTS.md rule 5).
@@ -523,13 +524,15 @@ pub fn devices_needing(fleet: &[DeviceHardware], d: &DriverUpdate) -> Vec<Uuid> 
     fleet
         .iter()
         .filter(|h| arch_fits(h.arch.as_deref(), &d.architectures))
-        .filter(|h| {
-            h.devices
-                .iter()
-                .any(|x| mdm_core::drivers::is_update_for(x, &d.hardware_ids, version))
-        })
+        .filter(|h| h.devices.iter().any(|x| is_update(x, d, version)))
         .map(|h| h.device_id)
         .collect()
+}
+
+/// Whether the driver is an update for one device of a PC.
+pub fn is_update(x: &PnpDevice, d: &DriverUpdate, version: &str) -> bool {
+    let date = d.version_date.map(|v| v.to_string());
+    mdm_core::drivers::is_update_for(x, &d.hardware_ids, version, date.as_deref())
 }
 
 /// The catalog's architecture name for a device's (`x86_64` → `AMD64`).
@@ -608,6 +611,114 @@ pub async fn catalog_changed(
     Ok(())
 }
 
+// ---- blocked drivers ----
+
+/// Drivers no device of the group gets (every group without one), whatever is approved: one
+/// catalog entry, a class and/or provider, or every driver when none of these is set.
+#[derive(Debug, Clone, Serialize, FromRow, PartialEq)]
+pub struct Block {
+    pub id: Uuid,
+    pub device_group_id: Option<Uuid>,
+    pub driver_class: Option<String>,
+    pub provider: Option<String>,
+    pub update_id: Option<String>,
+    /// That catalog entry's name.
+    pub title: Option<String>,
+    pub reason: Option<String>,
+    pub created_by: String,
+    pub created_at: DateTime<Utc>,
+}
+
+impl Block {
+    /// Whether it holds for devices of `group` (`None`: for every group).
+    pub fn applies_to(&self, group: Option<Uuid>) -> bool {
+        self.device_group_id.is_none() || self.device_group_id == group
+    }
+
+    /// Whether it names this driver. A driver whose class or provider the catalog doesn't say is
+    /// only covered by a block of every driver or of itself.
+    pub fn covers(&self, d: &DriverUpdate) -> bool {
+        if let Some(id) = &self.update_id {
+            return id == &d.update_id;
+        }
+        let class = self.driver_class.as_deref().is_none_or(|c| {
+            d.driver_class
+                .as_deref()
+                .is_some_and(|x| mdm_core::drivers::same_class(c, x))
+        });
+        let provider = self.provider.as_deref().is_none_or(|p| {
+            d.provider
+                .as_deref()
+                .is_some_and(|x| x.trim().to_lowercase() == p.trim().to_lowercase())
+        });
+        class && provider
+    }
+}
+
+/// Whether devices of `group` don't get the driver.
+pub fn blocked(blocks: &[Block], d: &DriverUpdate, group: Option<Uuid>) -> bool {
+    blocks.iter().any(|b| b.applies_to(group) && b.covers(d))
+}
+
+const BLOCK_COLS: &str =
+    "id, device_group_id, driver_class, provider, update_id, reason, created_by, created_at,
+    (SELECT u.title FROM driver_updates u WHERE u.tenant_id = driver_blocks.tenant_id
+        AND u.update_id = driver_blocks.update_id) AS title";
+
+pub async fn blocks(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Vec<Block>> {
+    sqlx::query_as(&format!(
+        "SELECT {BLOCK_COLS} FROM driver_blocks WHERE tenant_id = $1 ORDER BY created_at, id"
+    ))
+    .bind(tenant_id)
+    .fetch_all(pool)
+    .await
+}
+
+/// What a new block covers.
+#[derive(Debug, Clone, Default)]
+pub struct NewBlock<'a> {
+    pub device_group_id: Option<Uuid>,
+    pub driver_class: Option<&'a str>,
+    pub provider: Option<&'a str>,
+    pub update_id: Option<&'a str>,
+    pub reason: Option<&'a str>,
+}
+
+/// `None` when the same block exists already.
+pub async fn add_block(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    b: &NewBlock<'_>,
+    actor: &str,
+) -> sqlx::Result<Option<Block>> {
+    sqlx::query_as(&format!(
+        "INSERT INTO driver_blocks (tenant_id, device_group_id, driver_class, provider, update_id, reason, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING RETURNING {BLOCK_COLS}"
+    ))
+    .bind(tenant_id)
+    .bind(b.device_group_id)
+    .bind(b.driver_class)
+    .bind(b.provider)
+    .bind(b.update_id)
+    .bind(b.reason)
+    .bind(actor)
+    .fetch_optional(conn)
+    .await
+}
+
+pub async fn remove_block(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    id: Uuid,
+) -> sqlx::Result<bool> {
+    let r = sqlx::query("DELETE FROM driver_blocks WHERE tenant_id = $1 AND id = $2")
+        .bind(tenant_id)
+        .bind(id)
+        .execute(conn)
+        .await?;
+    Ok(r.rows_affected() == 1)
+}
+
 // ---- the managed policy per group ----
 
 #[derive(Debug, Clone, FromRow)]
@@ -615,6 +726,8 @@ pub struct Managed {
     pub device_group_id: Uuid,
     pub policy_id: Uuid,
     pub value: Option<Value>,
+    /// It exists only because drivers are blocked; no driver was ever delivered through it.
+    pub for_block: bool,
 }
 
 pub async fn managed_policy(
@@ -623,7 +736,7 @@ pub async fn managed_policy(
     group_id: Uuid,
 ) -> sqlx::Result<Option<Managed>> {
     sqlx::query_as(
-        "SELECT device_group_id, policy_id, value FROM driver_managed_policies
+        "SELECT device_group_id, policy_id, value, for_block FROM driver_managed_policies
           WHERE tenant_id = $1 AND device_group_id = $2",
     )
     .bind(tenant_id)
@@ -652,16 +765,19 @@ pub async fn store_managed_policy(
     group_id: Uuid,
     policy_id: Uuid,
     value: &Value,
+    for_block: bool,
 ) -> sqlx::Result<()> {
     sqlx::query(
-        "INSERT INTO driver_managed_policies (tenant_id, device_group_id, policy_id, value)
-         VALUES ($1, $2, $3, $4)
-         ON CONFLICT (tenant_id, device_group_id) DO UPDATE SET policy_id = EXCLUDED.policy_id, value = EXCLUDED.value",
+        "INSERT INTO driver_managed_policies (tenant_id, device_group_id, policy_id, value, for_block)
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (tenant_id, device_group_id) DO UPDATE SET policy_id = EXCLUDED.policy_id,
+             value = EXCLUDED.value, for_block = EXCLUDED.for_block",
     )
     .bind(tenant_id)
     .bind(group_id)
     .bind(policy_id)
     .bind(value)
+    .bind(for_block)
     .execute(conn)
     .await?;
     Ok(())

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 import { describe, expect, it } from "vitest";
-import { compareVersions, flavourPlatform, olderDevices, packageRows, signCommand, usableReleases, versionToSign } from "./agentPackages";
+import { compareVersions, flavourPlatform, olderDevices, packageRows, signCommand, systemText, usableReleases, versionToSign } from "./agentPackages";
 import { parseReleaseKey } from "./pages";
 import type { Overview, SourcePackage } from "./updatesPage";
 
@@ -24,6 +24,16 @@ describe("agent packages", () => {
       ["26.12.10", "available", false],
       ["26.12.2", "cached", true],
     ]);
+  });
+  it("says which systems a package is made for, also once it is stored", () => {
+    const win7 = { id: "windows", name: "Windows 7", min_version: "7601", min_name: "SP1", max_version: "7601", max_name: "SP1" };
+    const stored = [{ platform: "linux", flavour: "deb-x86_64", version: "26.12.17", sha256: "deb-x86_64-26.12.17", is_current: true }];
+    const [row] = packageRows(stored, [{ ...pkg("26.12.17", "deb-x86_64", "cached"), supports: [win7] }]);
+    expect(row.supports).toEqual([win7]);
+    expect(systemText(win7)).toBe("Windows 7 SP1");
+    expect(systemText({ id: "windows", name: "Windows 10", min_version: "17763", min_name: "1809", max_version: "19045", max_name: "22H2" })).toBe("Windows 10 1809 to 22H2");
+    expect(systemText({ id: "debian", name: "Debian", min_version: "12" })).toBe("Debian 12 and later");
+    expect(systemText({ id: "linux", name: "Linux" })).toBe("Linux");
   });
   it("knows platforms and version order", () => {
     expect([flavourPlatform("msi-win7_x86_64"), flavourPlatform("pkg-x86_64"), flavourPlatform("rpm-desktop-i686")]).toEqual(["windows", "freebsd", "linux"]);

@@ -18,6 +18,8 @@ Build spec for replacing the root CA without losing a device (phase 1 "Built-in 
 - [Not in this change](#not-in-this-change)
 - [Certificate health](#certificate-health)
 - [Tests](#tests)
+- [Build spec: the next root in the browser](#build-spec-the-next-root-in-the-browser)
+- [Build spec: CA files as PEM, DER and PKCS#12](#build-spec-ca-files-as-pem-der-and-pkcs12)
 <!-- toc:end -->
 
 ## What is wrong today
@@ -102,7 +104,7 @@ With `settings.two_admin` on, the admin who registers a root can't be the one wh
 
 ## Not in this change
 
-- Making the next root in the browser (the recovery kit's passphrase would have to open the old key there).
+- Making the next root in the browser: see "Build spec: the next root in the browser" below.
 - Rotation of the corporate-root option. (Reminders before a root ends came later: "Certificate health" below.)
 - A two-admin request queue like the one for settings.
 
@@ -128,3 +130,122 @@ health` prints it. Test: `mdm-device/tests/pki_health_flow.rs`.
 - `server_trust`: wrong role, tenant, version, conflict, unknown status, a certificate that doesn't match its hash.
 - End to end against the real server: a device enrolled before the rotation goes through every step; one that was away through all of it comes back; an older agent (no `st`) stays connected; retiring is refused too early; a broken list never drops the working root.
 - The keys are only ever made in the test; no root key reaches the server.
+
+## Build spec: the next root in the browser
+
+Approved by the owner on 20 Dec 2026, the new kit keeping the old root's key; built the same day on
+`feature/next-root-browser` (`console/src/nextRoot.tsx`, `nextRootSteps.ts`,
+`mdm_ceremony::ca::next_root_ca`, `kit::Kit::with_next_root`); security path (certificates, a private
+root key open in a browser tab), the code needs the owner's review. It replaces nothing: `mydmctl keytool ca-root-next` and
+`ca-sign-intermediate` stay for admins who keep the root off any connected computer.
+
+**Why.** [Key setup](key-setup-and-upgrade-wizards.md) lets an Owner make the first root CA in the
+browser and keeps its key only in the recovery kit. Rotating that root still needs a command line,
+`kit-open` (which writes the old key to disk unencrypted) and files copied by hand. The owner of such
+an installation should be able to do the whole rotation where they did the setup.
+
+**What the admin does** (Settings, Certificate authorities, Owner only)
+
+1. **Make the next root.** Pick the recovery kit and type its passphrase. The page opens the kit in the
+   tab, finds the key of the **active** root by its SHA-256 and stops with a plain message when the kit
+   doesn't hold it.
+2. The browser makes the next root with the same subject and key family, and the old key signs the
+   cross-signed certificate.
+3. **Save the new kit.** It holds everything the old kit held plus the next root. The admin sets a
+   passphrase (the old one is allowed), downloads it and opens the downloaded file again, as in Key setup.
+   Nothing is sent before that check passes.
+4. The page registers the new certificate and the cross-signed one through `POST /api/v1/pki/roots`.
+   Switching and retiring stay as they are, with the count of devices that have the new root.
+5. **Sign new intermediates.** After the switch the same page signs the waiting requests with the new
+   root, from the new kit. The same step serves an intermediate made on its own later.
+
+```mermaid
+sequenceDiagram
+  participant A as Owner
+  participant B as Browser tab
+  participant S as mdm-api
+  A->>B: recovery kit and passphrase
+  B->>B: open kit, find the active root's key
+  B->>B: make next root, cross-sign with the old key
+  B->>A: new kit to download
+  A->>B: the downloaded kit again
+  B->>B: compare keys
+  B->>S: next root and cross-signed certificate, public parts only
+  Note over A,S: devices take the new list, then Switch as today
+  A->>B: new kit, after the switch
+  B->>S: signed intermediates
+```
+
+**The kit.** One additive field in `recovery_kit@1`: `next_root_cas`, a list of root CA files in the order
+they were made (`root_ca` and `root_ca_rsa` stay the first ones). Each carries its cross-signed
+certificate (`cross_certificate_pem`, public), so a registration that was interrupted needs only the kit.
+Fields a version doesn't know are kept when it adds a root and saves the kit again. An older `keytool kit-open` ignores the
+field and gives back only the first roots, so the page and the guide say which version of `mydmctl` is
+needed. `kit-open` writes the added ones as `root-ca-2.json` and so on.
+
+**Keeping the keys safe**
+
+- Private keys never leave the tab: the requests carry certificates only. A test records every request of
+  the flow and fails when one contains a private key or the passphrase.
+- The code is the module Key setup uses (`mdm-ceremony`, loaded from the server itself with its integrity
+  hash and that page's security policy). Two functions are added: `next_root_ca` and `kit_with_root`.
+- The tab drops the keys when the step ends or fails, after 10 minutes without a click, and by reloading.
+- The server checks what it is sent as today (`mdm_pki::check_next_root`), so a faulty browser can't
+  register a root with another subject or a wrong cross-signature.
+- With `settings.two_admin` on, the admin who registers can't be the one who switches, as today.
+
+**No agent, device API or database change.** Older agents and existing installations are not affected.
+
+**Failure cases**
+
+- Wrong passphrase, damaged file, or a kit of another server: a message, nothing sent.
+- The tab closes after the new kit was saved but before registering: the page offers **Register the next
+  root from a kit**, which skips to step 4.
+- A next root is registered already: the page shows it and offers the switch instead of making another.
+- The old root has ended: no cross-signature is possible, and the page points to "Without the old root's key".
+
+**Tests:** `mdm-ceremony`'s output checked with `mdm-pki` (`check_next_root`, `chain_to_roots`) for P-256,
+P-384 and RSA roots; a kit of today opened, extended, sealed and opened again with nothing lost; a kit of
+the new form opened by `kit-open`; the console's steps, also after an interruption; the whole flow against
+a lab server with a Linux agent that follows the rotation.
+
+**Decided by the owner (20 Dec 2026):** the new kit keeps the old root's private key. It is needed to sign
+for a device or a certificate that only knows the old root, until the old root is retired. Leaving it out
+would mean keeping both kit files.
+
+## Build spec: CA files as PEM, DER and PKCS#12
+
+Asked for by the owner on 20 Dec 2026: show CAs as PEM certificates and private keys where possible, and
+download or import them as P12, PEM and CER/DER; PEM is the only format shown as text to copy. Built the
+same day on `feature/next-root-browser` (`mdm_ceremony::formats`, `console/src/caFiles.ts`,
+`caFormats.tsx`); security path, the code needs the owner's review.
+
+| What | Shown | Saved as | Imported from |
+| --- | --- | --- | --- |
+| Certificate of a root or intermediate | PEM | PEM, CER, DER | PEM, CER, DER, P12 (a chain is fine: the right certificate is picked) |
+| Private key of a root | PEM, only from an opened recovery kit | PEM or P12, with the certificate | P12 or PEM, only in Key setup, into the kit |
+| Private key of an intermediate | never | never | never |
+
+**Why intermediate keys stay on the server.** They are made there, sealed under the KEK, and no route
+returns them. A route that did would let anyone with an Owner's session copy a key that issues device and
+server certificates, without a trace on any device. A root's key is different: the admin holds it already,
+in the kit.
+
+**Where files are read.** In the browser, by the module of Key setup, never on the server. `certificates()`
+has no way to return a key (its result holds certificates only), so a P12 or PEM file with a key can be
+picked anywhere without the key being sent. `root_ca()` returns a key and is used by Key setup alone.
+The server's routes are unchanged: they take one PEM certificate and check it as before.
+
+**What is checked on an imported root:** certificate and key belong together, it is self-signed, a CA that
+may sign CAs below it (path length, key usage), has not ended, has a key identifier, is ECDSA P-256 or P-384
+or RSA of at least 4096 bits, and its name comes out of a trial signature byte for byte (else no chain
+would build).
+
+**Formats.** P12 files are written with PBES2 (PBKDF2-HMAC-SHA-256, 200,000 rounds, AES-256-CBC) and an
+HMAC-SHA-256 check, and need a password of at least 16 characters; older P12 files (3DES, RC2) are read but
+never written. Keys in PEM may be PKCS#8, SEC 1 or PKCS#1. Encrypted PEM keys are refused with a hint to use
+P12. Files over 1 MB are refused.
+
+**Tests:** P-256, P-384 and RSA 4096 roots through P12 and PEM and back, then signing; files made by OpenSSL,
+also with the old algorithms; our P12 opened by OpenSSL; no key in what `certificates()` returns; wrong
+passwords, cut-off files, a key of another root, an intermediate in place of a root.

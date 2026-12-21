@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "mdm:setting/android.wifi@1",
   "title": "Wi-Fi network (Android)",
-  "description": "One Wi-Fi network per setting id, as an ONC NetworkConfiguration (the shape AMAPI openNetworkConfiguration uses). Passphrases are encrypted at rest on the server and only travel inside the signed policy over TLS.",
+  "description": "One Wi-Fi network per setting id, as an ONC NetworkConfiguration (the shape AMAPI openNetworkConfiguration uses). Passphrases are encrypted at rest on the server and only travel inside the signed policy over TLS. Enterprise networks (802.1X) sign in with a certificate MyDM issues to each phone, or with a user name and password.",
   "x-category": "Network",
   "x-platforms": [
     "android"
@@ -92,10 +92,97 @@
         },
         "EAP": {
           "type": "object",
-          "description": "ONC EAP block (Outer: EAP-TLS, PEAP, EAP-TTLS); applied from phase 3."
+          "title": "Enterprise sign-in (802.1X)",
+          "description": "For security \"WPA2/WPA3 enterprise\" only.",
+          "properties": {
+            "Outer": {
+              "type": "string",
+              "enum": [
+                "EAP-TLS",
+                "PEAP",
+                "EAP-TTLS"
+              ],
+              "title": "EAP method",
+              "description": "With a certificate nobody types or shares a password, and one lost phone can be shut out by itself.",
+              "x-enum-descriptions": {
+                "EAP-TLS": "Certificate issued by MyDM (EAP-TLS); needs a network CA and a RADIUS server that trusts it",
+                "PEAP": "User name and password (PEAP, usual with Windows NPS)",
+                "EAP-TTLS": "User name and password (EAP-TTLS)"
+              }
+            },
+            "ServerCAPEMs": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 4,
+              "items": {
+                "type": "string",
+                "minLength": 100,
+                "maxLength": 16384,
+                "pattern": "^[A-Za-z0-9+/=\\s]+$"
+              },
+              "title": "RADIUS server CA",
+              "description": "The CA certificate(s) that issued the RADIUS server's certificate, base64 without the BEGIN and END lines. Required: without it any access point with the same name could pose as yours."
+            },
+            "DomainSuffixMatch": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9.-]{1,253}$",
+              "title": "RADIUS server name",
+              "description": "The RADIUS server certificate's host name (or a suffix of it), e.g. radius.example.com. Required."
+            },
+            "Inner": {
+              "type": "string",
+              "enum": [
+                "MSCHAPv2",
+                "PAP"
+              ],
+              "default": "MSCHAPv2",
+              "title": "Inner method",
+              "x-enum-descriptions": {
+                "MSCHAPv2": "MSCHAPv2",
+                "PAP": "PAP (EAP-TTLS only)"
+              }
+            },
+            "Identity": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[^\\r\\n\\u0000]+$",
+              "title": "User name",
+              "description": "For PEAP and EAP-TTLS. With a certificate the phone names itself by its device ID."
+            },
+            "Password": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[^\\r\\n\\u0000]+$",
+              "title": "Password",
+              "description": "Stored in the signed policy; visible to policy authors."
+            },
+            "AnonymousIdentity": {
+              "type": "string",
+              "maxLength": 128,
+              "pattern": "^[^\\r\\n\\u0000]*$",
+              "title": "Outer (anonymous) identity"
+            }
+          }
         }
       },
       "title": "Wi-Fi"
+    },
+    "mdm": {
+      "type": "object",
+      "title": "MyDM",
+      "properties": {
+        "certificate_days": {
+          "type": "integer",
+          "minimum": 30,
+          "maximum": 825,
+          "default": 365,
+          "x-unit": "days",
+          "title": "Certificate valid for",
+          "description": "EAP-TLS only. Phones get a new certificate by themselves after 70% of this time."
+        }
+      }
     }
   }
 }

@@ -1,4 +1,6 @@
 {
+  "Re-enrollment needed": "Re-enrolment needed",
+  "This device was out of contact for too long to reconnect by itself. Your settings stay in force. Ask your IT department to enroll it again.": "This device was out of contact for too long to reconnect by itself. Your settings stay in force. Ask your IT department to enrol it again.",
   "Your organization asks for a second factor when you sign in to this device. Add an authenticator app before {date}.": "Your organisation asks for a second factor when you sign in to this device. Add an authenticator app before {date}.",
   "Your organization asks for a second factor when you sign in to this device. Add an authenticator app now: until you do, you can't sign in.": "Your organisation asks for a second factor when you sign in to this device. Add an authenticator app now: until you do, you can't sign in.",
   "Your organization asks for a second factor when you sign in to this device. Add an authenticator app soon.": "Your organisation asks for a second factor when you sign in to this device. Add an authenticator app soon.",

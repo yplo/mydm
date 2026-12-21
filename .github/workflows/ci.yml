@@ -119,6 +119,40 @@ jobs:
             server/target/${{ matrix.target }}/release/mdm_credprov.dll
             server/target/${{ matrix.target }}/release/store/
 
+  agent-windows7:
+    # The agent for Windows 7 SP1, 8 and 8.1 (agent/packaging/build-win7.ps1): Rust's tier-3
+    # win7 targets, so nightly with the standard library rebuilt. The nightly is pinned: a newer
+    # one must not break a release. Raise it together with the stable toolchain's lockfile.
+    runs-on: windows-2022
+    strategy:
+      matrix:
+        arch: [x86_64, i686]
+    env:
+      MDM_WIN7_TOOLCHAIN: nightly-2026-12-02
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.MDM_WIN7_TOOLCHAIN }}
+          components: rust-src
+      - name: Version from the tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: echo "MDM_AGENT_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+      - name: Target folder
+        shell: bash
+        run: echo "MDM_WIN7_TARGET_DIR=$GITHUB_WORKSPACE\\server\\target-win7" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server -> target-win7
+          key: win7-${{ matrix.arch }}
+      - run: powershell -NoProfile -File agent/packaging/build-win7.ps1 -Arch ${{ matrix.arch }} -Jobs 4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mydm-agent-windows7-exe-${{ matrix.arch }}
+          path: agent/dist/win7-${{ matrix.arch }}/
+          if-no-files-found: error
+
   android:
     runs-on: ubuntu-24.04
     steps:
@@ -146,8 +180,9 @@ jobs:
           path: android/app/build/outputs/apk/offline/debug/*.apk
       # Release tags: the offline APK built as a release and signed with the Android release key
       # (v2 + v3), when the owner has set the secrets (docs/design/key-inventory-and-rotation.md,
-      # "Release signing"). Without them the release simply has no APK.
-      - name: Signed release APK
+      # "Release signing"). Without them the release gets the same APK unsigned, named so: a phone
+      # doesn't install it, but a site can sign it with its own key (docs/ANDROID-ENROLLMENT.md).
+      - name: Release APK
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           KEYSTORE: ${{ secrets.MDM_ANDROID_KEYSTORE }}
@@ -155,15 +190,20 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ vars.MDM_ANDROID_KEY_ALIAS || 'mydm' }}
         run: |
           set -eu
-          if [ -z "$KEYSTORE" ]; then echo "::notice::MDM_ANDROID_KEYSTORE is not set: no signed APK"; exit 0; fi
           export MDM_AGENT_VERSION="${GITHUB_REF_NAME#v}"
           ./gradlew --no-daemon :app:assembleOfflineRelease
           d="$RUNNER_TEMP/android-sign"; mkdir -p "$d" ../dist
+          if [ -z "$KEYSTORE" ]; then
+            echo "::warning::MDM_ANDROID_KEYSTORE is not set: the release gets an unsigned APK"
+            cp app/build/outputs/apk/offline/release/mydm-agent-offline-release-unsigned.apk \
+              "../dist/mydm-agent-$MDM_AGENT_VERSION-android-unsigned.apk"
+            exit 0
+          fi
           printf '%s' "$KEYSTORE" | base64 -d > "$d/release.p12"
           printf '%s' "$KEYSTORE_PASSWORD" > "$d/pass"
           ANDROID_KEYSTORE="$d/release.p12" ANDROID_KEYSTORE_PASS_FILE="$d/pass" \
             sh scripts/sign-apk.sh app/build/outputs/apk/offline/release/mydm-agent-offline-release-unsigned.apk \
-            "../dist/mydm-agent-$MDM_AGENT_VERSION-offline-release.apk"
+            "../dist/mydm-agent-$MDM_AGENT_VERSION-android.apk"
           rm -rf "$d"
         working-directory: android
       - uses: actions/upload-artifact@v4
@@ -171,7 +211,7 @@ jobs:
         with:
           name: agent-packages-android
           path: dist/*.apk
-          if-no-files-found: ignore
+          if-no-files-found: error
 
   console:
     runs-on: ubuntu-24.04
@@ -203,7 +243,7 @@ jobs:
 
   packages:
     if: github.event_name == 'push'
-    needs: [rust, agent-windows]
+    needs: [rust, agent-windows, agent-windows7]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -223,6 +263,12 @@ jobs:
         with:
           name: mydm-agent-windows-exe-${{ matrix.arch }}
           path: agent/dist/win-${{ matrix.arch }}
+      # There is no Windows 7 for Arm64.
+      - uses: actions/download-artifact@v4
+        if: matrix.arch != 'aarch64'
+        with:
+          name: mydm-agent-windows7-exe-${{ matrix.arch }}
+          path: agent/dist/win7-${{ matrix.arch }}
       # Release tags are dates, yy.m.d without leading zeros (v26.12.2; AGENTS.md "Releases"): the
       # agent, its packages and the index all carry that version.
       - name: Version from the tag
@@ -293,6 +339,9 @@ jobs:
             *) echo "::error::MDM_CODESIGN_PROVIDER must be p12, azure or signpath, not '$PROVIDER'"; exit 1 ;;
           esac
           docker run --rm -v "$PWD:/src" -e ARCH=${{ matrix.arch }} -e MDM_AGENT_VERSION $sign -e EXE=/src/agent/dist/win-${{ matrix.arch }}/mdm-agent.exe docker.io/library/debian:bookworm-slim sh /src/agent/packaging/build-msi.sh
+          if [ -f agent/dist/win7-${{ matrix.arch }}/mdm-agent.exe ]; then
+            docker run --rm -v "$PWD:/src" -e ARCH=${{ matrix.arch }} -e VARIANT=win7 -e MDM_AGENT_VERSION $sign -e EXE=/src/agent/dist/win7-${{ matrix.arch }}/mdm-agent.exe docker.io/library/debian:bookworm-slim sh /src/agent/packaging/build-msi.sh
+          fi
           if [ -n "$RPM_GPG_KEY" ] && [ "${GITHUB_REF#refs/tags/v}" != "$GITHUB_REF" ]; then
             printf '%s\n' "$RPM_GPG_KEY" > .sign/rpm.asc
             printf '%s' "$RPM_GPG_PASSWORD" > .sign/rpm.pass
@@ -302,7 +351,6 @@ jobs:
           fi
           rm -rf .sign
       - name: FreeBSD package (cross-built in a container)
-        if: matrix.arch != 'i686'
         run: docker run --rm -v "$PWD:/src" -e ARCHES=${{ matrix.arch }} -e MDM_AGENT_VERSION docker.io/library/rust:1-bookworm sh /src/agent/packaging/build-freebsd-cross.sh
       - uses: actions/upload-artifact@v4
         with:
@@ -312,8 +360,8 @@ jobs:
             agent/dist/*.rpm
             agent/dist/*.msi
             agent/dist/*.pkg
-            agent/dist/mydm-agent-*-${{ matrix.arch }}
-            agent/dist/mydm-tray-*-${{ matrix.arch }}
+            agent/dist/mydm-agent-*-linux-${{ matrix.arch }}
+            agent/dist/mydm-tray-*-linux-${{ matrix.arch }}
 
   # Release tags with MDM_CODESIGN_PROVIDER = signpath: every MSI of the release goes to SignPath in
   # one request, which signs our programs inside each MSI and the MSI itself

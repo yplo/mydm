@@ -2,7 +2,7 @@
   "template_format": 1,
   "id": "nist-800-53r5-android",
   "name": "Android (NIST SP 800-53 Rev. 5 aligned)",
-  "description": "For fully managed Android devices: a strong passcode of at least 8 characters and a wipe after 10 failed unlocks (IA-5(1), AC-7, AC-19); a lock after 15 minutes without notification content or Smart Lock (AC-11, AC-11(1)); developer options, safe boot, USB file transfer and external storage off (CM-7, MP-7); automatic system updates (SI-2); storage encryption checked (SC-28, SC-28(1)). The Android agent enforces and reports each setting; Android devices have no compliance checks, so they don't appear in Compliance by framework. Passing doesn't make you compliant: most of the standard is about processes, people and networks. Not produced, certified or endorsed by NIST. Try it on a test group first.",
+  "description": "For fully managed Android devices: a strong passcode of at least 8 characters and a wipe after 10 failed unlocks (IA-5(1), AC-7, AC-19); a lock after 15 minutes without notification content or Smart Lock (AC-11, AC-11(1)); developer options, safe boot, USB file transfer and external storage off (CM-7, MP-7); automatic system updates (SI-2); storage encryption checked (SC-28, SC-28(1)). The Android agent enforces and reports each setting, and 12 checks (security patches, screen lock, developer options, verified boot and more) are reported on the Compliance page; agents of older releases report that part as unsupported. Passing doesn't make you compliant: most of the standard is about processes, people and networks. Not produced, certified or endorsed by NIST. Try it on a test group first.",
   "category": "Security",
   "platforms": [
     "android"
@@ -54,6 +54,310 @@
       ],
       "value": {
         "require_encryption": true
+      }
+    },
+    {
+      "type": "android.compliance_profile@1",
+      "id": "nist",
+      "value": {
+        "mode": "audit",
+        "check_interval_hours": 24,
+        "profile": {
+          "id": "nist-800-53r5-android",
+          "version": 1,
+          "name": "Android (NIST SP 800-53 Rev. 5 aligned)",
+          "benchmark": {
+            "title": "NIST SP 800-53",
+            "version": "Rev. 5",
+            "profile": "Moderate baseline, device controls"
+          },
+          "rules": [
+            {
+              "id": "security-patch",
+              "title": "The security patch is at most 90 days old",
+              "reference": "SI-2",
+              "severity": "high",
+              "check": {
+                "type": "android",
+                "fact": "os.patch_age_days",
+                "expect": {
+                  "op": "at_most",
+                  "value": 90
+                }
+              },
+              "references": [
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "SI-2"
+                }
+              ]
+            },
+            {
+              "id": "screen-lock",
+              "title": "A screen lock is set",
+              "reference": "AC-19",
+              "severity": "high",
+              "check": {
+                "type": "android",
+                "fact": "screen_lock.set",
+                "expect": {
+                  "op": "equals",
+                  "value": "yes"
+                }
+              },
+              "references": [
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "AC-19"
+                }
+              ]
+            },
+            {
+              "id": "passcode-rules",
+              "title": "The screen lock meets the passcode rules",
+              "reference": "IA-5(1)",
+              "severity": "medium",
+              "check": {
+                "type": "android",
+                "fact": "screen_lock.sufficient",
+                "expect": {
+                  "op": "equals",
+                  "value": "yes"
+                }
+              },
+              "references": [
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "IA-5(1)"
+                }
+              ]
+            },
+            {
+              "id": "screen-timeout",
+              "title": "The screen locks after 15 minutes or sooner",
+              "reference": "AC-11",
+              "severity": "medium",
+              "check": {
+                "type": "android",
+                "fact": "screen_lock.timeout_seconds",
+                "expect": {
+                  "op": "between",
+                  "min": 1,
+                  "max": 900
+                }
+              },
+              "remediation": {
+                "setting_type": "android.screen_lock@1",
+                "value": {
+                  "maximumTimeToLock": "900000"
+                }
+              },
+              "references": [
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "AC-11"
+                }
+              ]
+            },
+            {
+              "id": "developer-options",
+              "title": "Developer options can't be used",
+              "reference": "CM-7",
+              "severity": "medium",
+              "check": {
+                "type": "android",
+                "fact": "restriction:debuggingFeaturesAllowed",
+                "expect": {
+                  "op": "equals",
+                  "value": "no"
+                }
+              },
+              "remediation": {
+                "setting_type": "android.restrictions@1",
+                "value": {
+                  "debuggingFeaturesAllowed": false
+                }
+              },
+              "references": [
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "CM-7"
+                }
+              ]
+            },
+            {
+              "id": "usb-debugging",
+              "title": "USB debugging is off",
+              "reference": "CM-7",
+              "severity": "high",
+              "check": {
+                "type": "android",
+                "fact": "developer.usb_debugging",
+                "expect": {
+                  "op": "equals",
+                  "value": "off"
+                }
+              },
+              "remediation": {
+                "setting_type": "android.restrictions@1",
+                "value": {
+                  "debuggingFeaturesAllowed": false
+                }
+              },
+              "references": [
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "CM-7"
+                }
+              ]
+            },
+            {
+              "id": "verified-boot",
+              "title": "The phone started with the maker's own, unchanged system",
+              "reference": "SI-7",
+              "severity": "high",
+              "check": {
+                "type": "android",
+                "fact": "boot.verified_state",
+                "expect": {
+                  "op": "equals",
+                  "value": "green"
+                }
+              },
+              "references": [
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "SI-7"
+                }
+              ]
+            },
+            {
+              "id": "bootloader-locked",
+              "title": "The bootloader is locked",
+              "reference": "SI-7",
+              "severity": "high",
+              "check": {
+                "type": "android",
+                "fact": "boot.bootloader_locked",
+                "expect": {
+                  "op": "equals",
+                  "value": "yes"
+                }
+              },
+              "references": [
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "SI-7"
+                }
+              ]
+            },
+            {
+              "id": "encryption",
+              "title": "The storage is encrypted",
+              "reference": "SC-28",
+              "severity": "high",
+              "check": {
+                "type": "android",
+                "fact": "encryption",
+                "expect": {
+                  "op": "one_of",
+                  "values": [
+                    "file_based",
+                    "active"
+                  ]
+                }
+              },
+              "references": [
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "SC-28"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "SC-28(1)"
+                }
+              ]
+            },
+            {
+              "id": "safe-boot",
+              "title": "Safe mode is off",
+              "reference": "CM-7",
+              "severity": "medium",
+              "check": {
+                "type": "android",
+                "fact": "restriction:safeBootDisabled",
+                "expect": {
+                  "op": "equals",
+                  "value": "yes"
+                }
+              },
+              "remediation": {
+                "setting_type": "android.restrictions@1",
+                "value": {
+                  "safeBootDisabled": true
+                }
+              },
+              "references": [
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "CM-7"
+                }
+              ]
+            },
+            {
+              "id": "usb-file-transfer",
+              "title": "Files can't be copied over USB",
+              "reference": "CM-7",
+              "severity": "medium",
+              "check": {
+                "type": "android",
+                "fact": "restriction:usbFileTransferDisabled",
+                "expect": {
+                  "op": "equals",
+                  "value": "yes"
+                }
+              },
+              "remediation": {
+                "setting_type": "android.restrictions@1",
+                "value": {
+                  "usbFileTransferDisabled": true
+                }
+              },
+              "references": [
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "CM-7"
+                }
+              ]
+            },
+            {
+              "id": "external-storage",
+              "title": "External storage can't be used",
+              "reference": "MP-7",
+              "severity": "medium",
+              "check": {
+                "type": "android",
+                "fact": "restriction:mountPhysicalMediaDisabled",
+                "expect": {
+                  "op": "equals",
+                  "value": "yes"
+                }
+              },
+              "remediation": {
+                "setting_type": "android.restrictions@1",
+                "value": {
+                  "mountPhysicalMediaDisabled": true
+                }
+              },
+              "references": [
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "MP-7"
+                }
+              ]
+            }
+          ]
+        }
       }
     }
   ]

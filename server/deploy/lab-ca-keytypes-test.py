@@ -412,7 +412,7 @@ def device(os_name, ip, mode="present"):
 
 
 ADB = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Android", "Sdk", "platform-tools", "adb.exe")
-APK = os.environ.get("APK", os.path.expanduser(r"~\.cache\mydm-android-build\app\outputs\apk\offline\debug\mydm-agent-offline-debug.apk"))
+APK = os.environ.get("APK", (r"E:\BuildCache\mydm-android-build\app\outputs\apk\offline\debug\mydm-agent-offline-debug.apk"))
 PKG = "net.yplo.mydm.agent"
 
 

@@ -468,6 +468,7 @@
   "Why do you need them (required)": "Mengapa anda memerlukannya (wajib)",
   "Wi-Fi and network": "Wi-Fi dan rangkaian",
   "Windows saved credentials": "Bukti kelayakan yang disimpan dalam Windows",
+  "Linux services": "Perkhidmatan Linux",
   "Windows services": "Perkhidmatan Windows",
   "Windows settings": "Tetapan Windows",
   "Windows Update source": "Sumber Windows Update",
@@ -515,5 +516,7 @@
   "Your temporary admin rights have ended. Programs you started as administrator keep running until you close them.": "Hak pentadbir sementara anda telah tamat. Program yang anda mulakan sebagai pentadbir terus berjalan sehingga anda menutupnya.",
   "Runtimes": "Masa jalan",
   "Kubernetes (k3s)": "Kubernetes (k3s)",
-  "Apps on Kubernetes": "Aplikasi pada Kubernetes"
+  "Apps on Kubernetes": "Aplikasi pada Kubernetes",
+  "Re-enrollment needed": "Pendaftaran semula diperlukan",
+  "This device was out of contact for too long to reconnect by itself. Your settings stay in force. Ask your IT department to enroll it again.": "Peranti ini terlalu lama tidak berhubung dan tidak dapat menyambung semula sendiri. Tetapan anda kekal berkuat kuasa. Minta jabatan IT anda mendaftarkannya semula."
 }

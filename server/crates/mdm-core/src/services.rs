@@ -466,6 +466,9 @@ pub struct CatalogEntry {
     pub cis: Option<String>,
     #[serde(default)]
     pub what_breaks: String,
+    /// Other names of the same thing (Linux: `sshd.service` beside `ssh.service`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<String>,
 }
 
 impl CatalogEntry {
@@ -494,7 +497,11 @@ impl Catalog {
             .services
             .iter()
             .enumerate()
-            .map(|(i, e)| (e.name.to_ascii_lowercase(), i))
+            .flat_map(|(i, e)| {
+                std::iter::once(&e.name)
+                    .chain(&e.also)
+                    .map(move |n| (n.to_ascii_lowercase(), i))
+            })
             .collect();
         Ok(c)
     }

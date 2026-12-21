@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/mdm.install_prompts@1",
+  "title": "Ask before updates and restarts (Android)",
+  "description": "Asks the person before an update closes an app they may be using, and before a restart sent with \"when allowed\". They choose now or later, a few times, until the deadline. Business hours and maintenance windows still come first. Contract §56.",
+  "x-category": "Updates",
+  "x-platforms": [
+    "android"
+  ],
+  "x-impact": "While somebody is using the phone, an app update waits for their answer instead of closing the app; when the phone has not been used for 10 minutes it installs quietly. A restart always waits for an answer or the deadline. First installs, critical apps and phones in a kiosk or in lost mode never ask. Without this setting updates install as soon as they are due, as before.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "unsupported in AMAPI mode"
+  },
+  "type": "object",
+  "properties": {
+    "max_snoozes": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10,
+      "default": 3,
+      "title": "Times it can be put off",
+      "description": "How often the person can choose Later (1 hour, 4 hours or tomorrow). 0 takes the choice away.",
+      "x-stricter": {
+        "order": "lower"
+      }
+    },
+    "deadline_hours": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 720,
+      "default": 72,
+      "x-unit": "hours",
+      "title": "Deadline",
+      "description": "Counted from the first question. Then it happens anyway, after the countdown.",
+      "x-stricter": {
+        "order": "lower"
+      }
+    },
+    "countdown_minutes": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 60,
+      "default": 15,
+      "x-unit": "minutes",
+      "title": "Countdown",
+      "description": "The last warning before the deadline. It can't be put off."
+    },
+    "restart_min_battery": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100,
+      "default": 30,
+      "title": "Battery needed for a restart",
+      "description": "In percent. A phone on its charger restarts with any charge."
+    }
+  }
+}

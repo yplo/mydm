@@ -75,6 +75,7 @@ pub mod state;
 pub mod storage;
 pub mod sync;
 pub mod sys;
+pub mod tray_start;
 pub mod update;
 pub mod usersync;
 pub mod virtualization;

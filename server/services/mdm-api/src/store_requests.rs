@@ -200,44 +200,47 @@ pub async fn deny(
     Ok(Json(StoreDenied { decided }))
 }
 
-/// At publish: each app store offer (`desktop.store_app@1`, `android.applications@1`) that names
-/// a catalogue app in `mdm.app_id` gets that app's icon as `mdm.icon` (sha256, size, media type),
-/// and a `desktop.store_app@1` without a description gets the catalogue's. `mdm.icon` is always
-/// server-filled: a value from the request is dropped. Older agents ignore both.
+/// At publish: each app store offer (`desktop.store_app@1`, `android.applications@1`) gets its
+/// app's icon as `mdm.icon` (sha256, size, media type): the one the catalogue app named in
+/// `mdm.app_id` shows, else the one inside the package itself. A `desktop.store_app@1` without a
+/// description gets the catalogue's. `mdm.icon` is always server-filled: a value from the request
+/// is dropped. Older agents ignore both.
 pub async fn stamp(st: &AppState, settings: &mut [mdm_core::policy::Setting]) -> ApiResult<()> {
     for s in settings.iter_mut() {
         let desktop = s.setting_type == "desktop.store_app@1";
         if !desktop && s.setting_type != "android.applications@1" {
             continue;
         }
-        let app_id = s
-            .value
-            .pointer("/mdm/app_id")
-            .and_then(Value::as_str)
-            .and_then(|a| a.parse::<Uuid>().ok());
-        if let Some(m) = s.value.get_mut("mdm").and_then(Value::as_object_mut) {
-            m.remove("icon");
-        }
-        let Some(app_id) = app_id else { continue };
-        let row: Option<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
-            "SELECT description, icon_sha256, icon_type FROM apps WHERE tenant_id = $1 AND id = $2",
-        )
-        .bind(st.tenant_id)
-        .bind(app_id)
-        .fetch_optional(&st.pool)
-        .await?;
-        let Some((description, icon, icon_type)) = row else {
+        let Some(mdm) = s.value.get_mut("mdm").and_then(Value::as_object_mut) else {
             continue;
         };
-        if let Some(sha) = icon {
+        mdm.remove("icon");
+        let text = |key: &str| mdm.get(key).and_then(Value::as_str);
+        let app_id = text("app_id").and_then(|a| a.parse::<Uuid>().ok());
+        let package = text("sha256").map(str::to_string);
+        let mut description: Option<String> = None;
+        let mut icon = None;
+        if let Some(id) = app_id {
+            description =
+                sqlx::query_scalar("SELECT description FROM apps WHERE tenant_id = $1 AND id = $2")
+                    .bind(st.tenant_id)
+                    .bind(id)
+                    .fetch_optional(&st.pool)
+                    .await?
+                    .flatten();
+            icon = mdm_db::app_updates::app_icon(&st.pool, st.tenant_id, id).await?;
+        }
+        if let (None, Some(p)) = (&icon, &package) {
+            icon = crate::package_icons::icon_of(st, p)
+                .await
+                .map(|sha| (sha, "image/png".to_string()));
+        }
+        if let Some((sha, media_type)) = icon {
             if let Some(blob) = mdm_db::apps::blob(&st.pool, st.tenant_id, &sha).await? {
-                if let Some(m) = s.value.get_mut("mdm").and_then(Value::as_object_mut) {
-                    m.insert(
-                        "icon".into(),
-                        json!({"sha256": sha, "size": blob.size,
-                               "media_type": icon_type.unwrap_or(blob.media_type)}),
-                    );
-                }
+                mdm.insert(
+                    "icon".into(),
+                    json!({"sha256": sha, "size": blob.size, "media_type": media_type}),
+                );
             }
         }
         if desktop && s.value.get("description").and_then(Value::as_str).is_none() {

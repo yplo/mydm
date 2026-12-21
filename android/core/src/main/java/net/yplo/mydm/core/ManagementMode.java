@@ -102,6 +102,11 @@ public final class ManagementMode {
                 if ("personal".equals(scope)) return Placement.no("Wi-Fi networks are added from the work profile: use scope device or work_profile");
                 if (byod && !allowsPersonal(value)) return Placement.no("a Wi-Fi network from the work profile is usable by every app on the phone: allowOnPersonalDevices is off");
                 return Placement.at(Target.PROFILE);
+            case "android.time":
+                // The clock is the whole phone's: its owner's on a personal phone.
+                if (byod) return Placement.no("the clock of a personal phone stays with its owner");
+                if ("personal".equals(scope)) return Placement.no("the clock is set from the work profile: use scope device or work_profile");
+                return Placement.at(Target.PROFILE);
             case "android.system_update":
                 // Device-wide by nature: only an organization-owned work profile may set it.
                 if (byod) return Placement.no("system updates stay with the owner of a personal device");

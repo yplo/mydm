@@ -2,7 +2,7 @@
   "template_format": 1,
   "id": "pci-dss-4-ubuntu-server",
   "name": "Ubuntu 24.04 server (PCI DSS 4.0 aligned)",
-  "description": "For Ubuntu 24.04 LTS servers. Covers the PCI DSS 4.0 requirements (same numbers in 4.0.1) that a setting or a check on the device can help meet, with the values the standard names: passwords of at least 12 characters, the last 4 not reused, changed every 90 days, lockout after 10 failed sign-ins for 30 minutes and a lock after 15 minutes idle. 158 checks for 26 requirements are reported on the Compliance page: 41 enforced by the settings of this policy, 117 report-only (no MyDM setting changes them). Passing every check doesn't make you compliant: most of the standard is about processes, people and networks, and disk encryption, updates and malware protection products have their own policies in MyDM. Not produced, certified or endorsed by the PCI Security Standards Council. Try it on a test group first.",
+  "description": "For Ubuntu 24.04 LTS servers. Covers the PCI DSS 4.0 requirements (same numbers in 4.0.1) that a setting or a check on the device can help meet, with the values the standard names: passwords of at least 12 characters, the last 4 not reused, changed every 90 days, lockout after 10 failed sign-ins for 30 minutes and a lock after 15 minutes idle. 158 checks for 26 requirements are reported on the Compliance page: 64 enforced by the settings of this policy, 94 report-only (no MyDM setting changes them). Services that aren't needed on most systems are turned off where they are installed. A server that needs one of these services (web, DNS, file, mail, NFS) loses it as soon as the policy arrives: first remove that service's setting from the policy and turn its rule off by tailoring. Passing every check doesn't make you compliant: most of the standard is about processes, people and networks, and disk encryption, updates and malware protection products have their own policies in MyDM. Not produced, certified or endorsed by the PCI Security Standards Council. Try it on a test group first.",
   "category": "Security",
   "platforms": [
     "linux"
@@ -51,6 +51,216 @@
       }
     },
     {
+      "type": "linux.systemd_unit@1",
+      "id": "apport.service",
+      "value": {
+        "name": "apport.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "autofs.service",
+      "value": {
+        "name": "autofs.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "avahi-daemon.service",
+      "value": {
+        "name": "avahi-daemon.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "isc-dhcp-server.service",
+      "value": {
+        "name": "isc-dhcp-server.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "named.service",
+      "value": {
+        "name": "named.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "dnsmasq.service",
+      "value": {
+        "name": "dnsmasq.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "vsftpd.service",
+      "value": {
+        "name": "vsftpd.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "slapd.service",
+      "value": {
+        "name": "slapd.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "dovecot.service",
+      "value": {
+        "name": "dovecot.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "nfs-server.service",
+      "value": {
+        "name": "nfs-server.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "ypserv.service",
+      "value": {
+        "name": "ypserv.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "cups.service",
+      "value": {
+        "name": "cups.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "rpcbind.service",
+      "value": {
+        "name": "rpcbind.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "rsync.service",
+      "value": {
+        "name": "rsync.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "smbd.service",
+      "value": {
+        "name": "smbd.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "snmpd.service",
+      "value": {
+        "name": "snmpd.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "tftpd-hpa.service",
+      "value": {
+        "name": "tftpd-hpa.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "squid.service",
+      "value": {
+        "name": "squid.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "apache2.service",
+      "value": {
+        "name": "apache2.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "nginx.service",
+      "value": {
+        "name": "nginx.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "xinetd.service",
+      "value": {
+        "name": "xinetd.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
       "type": "desktop.password@1",
       "id": "pci-password",
       "platforms": [
@@ -64,6 +274,26 @@
         "history": 4,
         "max_age_days": 90,
         "min_age_days": 1
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "auditd.service",
+      "value": {
+        "name": "auditd.service",
+        "startup": "enabled",
+        "state": "running",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "kea-dhcp4-server.service",
+      "value": {
+        "name": "kea-dhcp4-server.service",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
       }
     },
     {

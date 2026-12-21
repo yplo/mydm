@@ -184,7 +184,17 @@ pub fn current_rank(device: &PnpDevice) -> Option<usize> {
 /// Basic Display); one matching a less specific ID never does; at the same match, only a newer
 /// version is an update. No driver, or one failing to load (problem 28), always takes it. Equal
 /// or newer drivers in use mean "not applicable", never an update and never a failure.
-pub fn is_update_for(device: &PnpDevice, ids: &[String], version: &str) -> bool {
+///
+/// `date` is the package's driver date (`YYYY-MM-DD`) when known. Windows compares dates before
+/// versions at the same match, and makers number the drivers on their own site and those on
+/// Windows Update differently (graphics drivers above all), so a package dated before the driver
+/// in use is never an update, however high its version number: Windows would keep its driver.
+pub fn is_update_for(
+    device: &PnpDevice,
+    ids: &[String],
+    version: &str,
+    date: Option<&str>,
+) -> bool {
     let Some(rank) = match_rank(device, ids) else {
         return false;
     };
@@ -197,8 +207,32 @@ pub fn is_update_for(device: &PnpDevice, ids: &[String], version: &str) -> bool 
     match current_rank(device) {
         Some(cur) if rank < cur => true,
         Some(cur) if rank > cur => false,
-        _ => compare_versions(version, v) == Ordering::Greater,
+        _ => {
+            let used = device.driver.as_ref().and_then(|d| d.date.as_deref());
+            !dated_before(date, used) && compare_versions(version, v) == Ordering::Greater
+        }
     }
+}
+
+/// Whether `a` is an earlier day than `b`; false when either is missing or isn't `YYYY-MM-DD`.
+fn dated_before(a: Option<&str>, b: Option<&str>) -> bool {
+    let day = |s: &str| chrono::NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d").ok();
+    matches!((a.and_then(day), b.and_then(day)), (Some(a), Some(b)) if a < b)
+}
+
+/// Whether two driver class names mean the same kind of driver. The Microsoft Update Catalog and
+/// Windows name some classes differently (`Video` and `Display`, `Networking` and `Net`).
+pub fn same_class(a: &str, b: &str) -> bool {
+    fn key(s: &str) -> String {
+        let s = s.trim().to_ascii_lowercase();
+        match s.as_str() {
+            "video" | "graphics" | "display adapters" => "display".into(),
+            "networking" | "network" | "network adapters" => "net".into(),
+            "sound" | "audio" => "media".into(),
+            _ => s,
+        }
+    }
+    key(a) == key(b)
 }
 
 #[cfg(test)]
@@ -226,14 +260,30 @@ mod tests {
     fn rank_and_update() {
         let ids = vec!["pci\\ven_8086&dev_15bb".to_string()];
         assert_eq!(match_rank(&dev(None), &ids), Some(2));
-        assert!(is_update_for(&dev(Some("12.19.2.66")), &ids, "12.19.2.68"));
-        assert!(!is_update_for(&dev(Some("12.19.2.68")), &ids, "12.19.2.68"));
-        assert!(!is_update_for(&dev(Some("12.19.3.0")), &ids, "12.19.2.68"));
-        assert!(is_update_for(&dev(None), &ids, "1.0"));
+        assert!(is_update_for(
+            &dev(Some("12.19.2.66")),
+            &ids,
+            "12.19.2.68",
+            None
+        ));
+        assert!(!is_update_for(
+            &dev(Some("12.19.2.68")),
+            &ids,
+            "12.19.2.68",
+            None
+        ));
+        assert!(!is_update_for(
+            &dev(Some("12.19.3.0")),
+            &ids,
+            "12.19.2.68",
+            None
+        ));
+        assert!(is_update_for(&dev(None), &ids, "1.0", None));
         assert!(!is_update_for(
             &dev(None),
             &["pci\\ven_8086&dev_0000".into()],
-            "1.0"
+            "1.0",
+            None
         ));
     }
 
@@ -258,17 +308,51 @@ mod tests {
             ..Default::default()
         };
         let vmware = vec!["pci\\ven_15ad&dev_0405&subsys_040515ad".to_string()];
-        assert!(is_update_for(&d, &vmware, "9.17.11.4"));
+        assert!(is_update_for(&d, &vmware, "9.17.11.4", None));
         // Once the maker's driver is in use (matched the same ID), only a newer version is.
         d.driver = Some(DriverInUse {
             version: Some("9.17.11.4".into()),
             matching_id: Some("PCI\\VEN_15AD&DEV_0405&SUBSYS_040515AD".into()),
             ..Default::default()
         });
-        assert!(!is_update_for(&d, &vmware, "9.17.11.4"));
-        assert!(is_update_for(&d, &vmware, "9.17.12.0"));
+        assert!(!is_update_for(&d, &vmware, "9.17.11.4", None));
+        assert!(is_update_for(&d, &vmware, "9.17.12.0", None));
         // A package for the generic ID never replaces the maker's driver.
-        assert!(!is_update_for(&d, &["PCI\\CC_0300".into()], "99.0"));
+        assert!(!is_update_for(&d, &["PCI\\CC_0300".into()], "99.0", None));
+    }
+
+    #[test]
+    fn a_driver_dated_before_the_one_in_use_is_no_update() {
+        // A graphics driver from the maker's site, and Windows Update's with a higher number.
+        let ids = vec!["PCI\\VEN_8086&DEV_15BB".to_string()];
+        let mut d = dev(Some("31.0.24027.1012"));
+        let used = |d: &mut PnpDevice, date: Option<&str>| {
+            d.driver.as_mut().unwrap().date = date.map(Into::into)
+        };
+        used(&mut d, Some("2026-11-20"));
+        let offered = |d: &PnpDevice, date| is_update_for(d, &ids, "32.0.11000.5", date);
+        assert!(!offered(&d, Some("2026-06-03")));
+        assert!(offered(&d, Some("2026-11-20")));
+        assert!(offered(&d, Some("2026-12-01")));
+        // A later date alone is not enough: the version must be newer too.
+        assert!(!is_update_for(&d, &ids, "31.0.1.1", Some("2026-12-01")));
+        // Without both dates only the version counts, as before.
+        assert!(offered(&d, None));
+        assert!(offered(&d, Some("soon")));
+        used(&mut d, None);
+        assert!(offered(&d, Some("2026-06-03")));
+        // A device without a working driver takes it whatever its date.
+        used(&mut d, Some("2026-11-20"));
+        d.problem = Some(28);
+        assert!(offered(&d, Some("2026-06-03")));
+    }
+
+    #[test]
+    fn class_names_of_the_catalog_and_windows() {
+        assert!(same_class("Video", "Display"));
+        assert!(same_class(" display", "DISPLAY"));
+        assert!(same_class("Networking", "Net"));
+        assert!(!same_class("Net", "Display"));
     }
 
     #[test]

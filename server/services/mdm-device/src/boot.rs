@@ -762,7 +762,10 @@ async fn issue_token(
         s.device_group_id,
         s.expires_at,
         s.id,
-        host.serial.as_deref(),
+        // The agent never reports a placeholder, so a token bound to one would enroll nothing.
+        host.serial
+            .as_deref()
+            .filter(|s| mdm_db::devices::meaningful_serial(s)),
         s.replaces_device_id,
     )
     .await?;
@@ -1495,6 +1498,12 @@ mod tests {
         assert_eq!(f.mac.as_deref(), Some("00:0c:29:ab:cd:ef"));
         assert!(f.smbios_uuid.is_none());
         assert!(f.serial.is_none());
+        // The UUID one firmware maker gives every board names no machine either.
+        let q = HashMap::from([(
+            "uuid".to_string(),
+            "03000200-0400-0500-0006-000700080009".to_string(),
+        )]);
+        assert!(facts(&q).smbios_uuid.is_none());
         assert_eq!(f.product.as_deref(), Some("VMware7,1"));
         assert_eq!(normalise_code("abcd-efgh-23"), "mdmcode_ABCDEFGH23");
     }

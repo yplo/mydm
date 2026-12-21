@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/linux.systemd_unit@1",
+  "title": "Linux service",
+  "description": "Turns one Linux service, socket, timer or path (a systemd unit) on or off, or blocks it. Use one setting per unit, with the unit's full name as the setting's id, so a group can override a single service with a higher-priority policy. Anything left out stays as it is. Contract §52.",
+  "x-category": "Security",
+  "x-platforms": [
+    "linux"
+  ],
+  "x-editor": "services",
+  "x-impact": "Takes effect at once: a service turned off is stopped now, not at the next restart. Turning off the wrong service can break printing, the network or remote access, so try it on a test group first. Services the system needs can't be turned off. If a change cuts the device off from the server, the agent undoes it after 30 minutes. Removing the setting puts back what the service had before.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android"
+  },
+  "type": "object",
+  "required": [
+    "name"
+  ],
+  "properties": {
+    "name": {
+      "type": "string",
+      "minLength": 6,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9:_][A-Za-z0-9:_.\\\\@-]*\\.(service|socket|timer|path)$",
+      "title": "Unit name",
+      "description": "The full name with its ending, for example cups.service, avahi-daemon.socket or apt-daily.timer."
+    },
+    "startup": {
+      "type": "string",
+      "enum": [
+        "masked",
+        "disabled",
+        "enabled"
+      ],
+      "title": "Start at boot",
+      "x-enum-descriptions": {
+        "masked": "Blocked: nothing can start it (masked)",
+        "disabled": "Off: doesn't start at boot, but other programs can start it",
+        "enabled": "On: starts at boot"
+      },
+      "x-stricter": {
+        "order": [
+          "disabled",
+          "masked"
+        ]
+      }
+    },
+    "state": {
+      "type": "string",
+      "enum": [
+        "stopped",
+        "running"
+      ],
+      "title": "Keep it",
+      "description": "Checked at every sync: a service started or stopped by hand is put back. A service that runs once and ends is only started if it hasn't run since the device started.",
+      "x-enum-descriptions": {
+        "stopped": "Stopped",
+        "running": "Running"
+      },
+      "x-stricter": {
+        "order": [
+          "running",
+          "stopped"
+        ]
+      }
+    },
+    "triggers": {
+      "type": "boolean",
+      "default": true,
+      "title": "Also turn off what starts it",
+      "description": "Sockets, timers and paths that start the service are turned off or blocked with it. Without this, they may start it again."
+    },
+    "absent": {
+      "type": "string",
+      "enum": [
+        "ok",
+        "report"
+      ],
+      "default": "ok",
+      "title": "If the service isn't installed",
+      "x-enum-descriptions": {
+        "ok": "That's fine (compliant)",
+        "report": "Report the device as not compliant"
+      }
+    },
+    "safe_apply": {
+      "type": "boolean",
+      "default": true,
+      "title": "Undo if the device loses contact",
+      "description": "If the device can't reach the server for a while after this service was changed, the agent undoes the change."
+    }
+  },
+  "x-merge": [
+    "name"
+  ]
+}

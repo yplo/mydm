@@ -13,6 +13,7 @@ import android.os.PowerManager;
 
 import com.github.openjson.JSONObject;
 
+import net.yplo.mydm.core.InstallPrompts;
 import net.yplo.mydm.core.PolicyMerge;
 import net.yplo.mydm.core.UpdateSchedule;
 
@@ -95,6 +96,28 @@ final class UpdateGate {
 
     /** The decision for one item; held items are counted and remembered. */
     JSONObject check(String kind, String item, boolean security) {
+        return check(kind, item, security, activity);
+    }
+
+    /**
+     * For an item the person is asked about ({@link PromptGate}): only the hours and a call hold it
+     * back. That the phone is in use, or on battery, is what the question is for.
+     */
+    JSONObject checkAsked(String kind, String item) {
+        return check(kind, item, false, callOnly(activity));
+    }
+
+    private static UpdateSchedule.Activity callOnly(UpdateSchedule.Activity of) {
+        UpdateSchedule.Activity a = new UpdateSchedule.Activity();
+        a.call = of.call;
+        return a;
+    }
+
+    static UpdateSchedule.Activity callOnly(Context ctx) {
+        return callOnly(activity(ctx));
+    }
+
+    private JSONObject check(String kind, String item, boolean security, UpdateSchedule.Activity activity) {
         JSONObject d = UpdateSchedule.check(holds, schedule, kind, item, security, now, localMinute, activity);
         if (!UpdateSchedule.goes(d)) held++;
         return d;
@@ -104,8 +127,20 @@ final class UpdateGate {
      * A restart asked for with {@code when: allowed}: carried out at the start of a later round
      * (after the round that acknowledged it has reported) once the schedule allows it.
      */
-    boolean restartDue(JSONObject backendState) {
+    boolean restartDue(JSONObject backendState, PromptGate prompts) {
         if (!backendState.has(RESTART)) return false;
+        if (prompts.asks()) {
+            boolean overdue = false;
+            if (!prompts.pastSchedule(InstallPrompts.RESTART)) {
+                JSONObject d = checkAsked("restart", "");
+                if (!UpdateSchedule.goes(d)) {
+                    prompts.heldBack(InstallPrompts.RESTART, InstallPrompts.RESTART, null, true);
+                    return false;
+                }
+                overdue = "deadline".equals(d.optString("decision"));
+            }
+            return InstallPrompts.goes(prompts.check(InstallPrompts.RESTART, InstallPrompts.RESTART, null, overdue));
+        }
         return UpdateSchedule.goes(check("restart", "", false));
     }
 }

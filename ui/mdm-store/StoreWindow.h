@@ -34,6 +34,7 @@ namespace MyDMStore
                                                           winrt::Microsoft::UI::Xaml::FrameworkElement action);
         winrt::Microsoft::UI::Xaml::FrameworkElement Letter(std::wstring const& name);
         winrt::Microsoft::UI::Xaml::FrameworkElement Icon(JsonObject const& app);
+        winrt::Microsoft::UI::Xaml::FrameworkElement Icon(std::wstring const& id, std::wstring const& name);
         winrt::fire_and_forget FillIcon(winrt::Microsoft::UI::Xaml::Controls::Grid host, std::wstring id);
         UIElement AppCard(JsonObject const& app);
         UIElement CatalogCard(JsonObject const& item);

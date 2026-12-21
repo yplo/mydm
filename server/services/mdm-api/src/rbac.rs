@@ -89,6 +89,7 @@ impl Role {
                 "device.offline_code",
                 "device.admin_access",
                 "device.password_reset",
+                "device.reconnect",
                 "device.setup",
                 "secret.view_admin_password",
                 "secret.view_recovery_key",
@@ -179,6 +180,7 @@ impl Role {
                 "device.offline_code",
                 "device.admin_access",
                 "device.password_reset",
+                "device.reconnect",
                 "secret.view_admin_password",
                 "secret.view_recovery_key",
                 "group.view",
@@ -430,6 +432,8 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         | "/api/v1/devices/{id}/ransomware/incidents/{incident_id}/reopen"
         | "/api/v1/devices/{id}/ransomware/actions" => "ransomware.manage",
         "/api/v1/devices/{id}/setup" => "device.setup",
+        "/api/v1/devices/{id}/reconnect" if get => "device.view",
+        "/api/v1/devices/{id}/reconnect" => "device.reconnect",
         "/api/v1/location-sites" | "/api/v1/location-sites/{id}" => {
             if get {
                 "device.locate"
@@ -441,7 +445,7 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
             "device.view"
         }
         "/api/v1/compliance/actions/run" | "/api/v1/devices/{id}/quarantine" => "device.command",
-        "/api/v1/device-groups/{id}/compliance-actions" => {
+        "/api/v1/device-groups/{id}/pacing" | "/api/v1/device-groups/{id}/compliance-actions" => {
             if get {
                 "group.view"
             } else {
@@ -688,6 +692,7 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         | "/api/v1/feed-packages"
         | "/api/v1/app-updates/suggest"
         | "/api/v1/app-updates/matches"
+        | "/api/v1/app-updates/outdated"
         | "/api/v1/app-feeds/presets" => "app.view",
         "/api/v1/app-feeds/{id}/refresh" => "app.feed.manage",
         "/api/v1/app-feeds" | "/api/v1/app-feeds/{id}" => {
@@ -729,8 +734,9 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         "/api/v1/update-approvals/{id}" => "app.update.approve",
         // Driver updates: read like apps, approve like other update approvals.
         "/api/v1/drivers" | "/api/v1/drivers/lookups" => "app.view",
-        // Removing a driver added by hand is as adding one.
-        "/api/v1/drivers/{update_id}" => {
+        "/api/v1/drivers/blocks/{id}" => "app.update.approve",
+        // Removing a driver added by hand is as adding one; blocking decides on updates too.
+        "/api/v1/drivers/{update_id}" | "/api/v1/drivers/blocks" => {
             if get {
                 "app.view"
             } else {
@@ -781,6 +787,7 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         // assigning it (the handler also checks group.assign and the caller's group scope).
         "/api/v1/app-updates/sources/{id}/rules/{group_id}"
         | "/api/v1/app-updates/sources/{id}/rollout"
+        | "/api/v1/app-updates/update"
         // Urgent release: approve now and roll out now (the handler also checks
         // app.update.approve and group.assign).
         | "/api/v1/app-updates/sources/{id}/versions/{version}/urgent" => "policy.publish",
@@ -807,7 +814,8 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
                 "app.feed.manage"
             }
         }
-        "/api/v1/installed-apps/lookups/{id}" => "app.view",
+        // Matches are read-only, though a POST (the body names the apps).
+        "/api/v1/installed-apps/lookups/{id}" | "/api/v1/installed-apps/matches" => "app.view",
         "/api/v1/app-updates/blocklist" => {
             if get {
                 "app.view"
@@ -1031,6 +1039,11 @@ mod tests {
         assert!(!Role::Auditor.grants("device.password_reset"));
         assert!(!Role::PolicyAuthor.grants("device.password_reset"));
         // Installing packages on devices (contract §48): Owner and Admin only.
+        assert!(
+            Role::Helpdesk.grants("device.reconnect") && Role::Admin.grants("device.reconnect")
+        );
+        assert!(!Role::Auditor.grants("device.reconnect"));
+        assert!(!Role::PolicyAuthor.grants("device.reconnect"));
         assert!(Role::Owner.grants("device.setup") && Role::Admin.grants("device.setup"));
         assert!(!Role::Helpdesk.grants("device.setup"));
         assert!(!Role::PolicyAuthor.grants("device.setup"));

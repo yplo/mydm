@@ -15,6 +15,8 @@ chrono.workspace = true
 # Security keys (fido): CTAP2 messages, COSE keys, ES256 and the PIN protocol's ECDH.
 ciborium.workspace = true
 ed25519-dalek.workspace = true
+# The packed list of app names (store_icons).
+flate2.workspace = true
 ml-dsa.workspace = true
 p256 = { workspace = true, features = ["ecdh"] }
 hkdf.workspace = true

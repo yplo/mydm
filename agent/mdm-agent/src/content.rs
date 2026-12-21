@@ -304,10 +304,17 @@ fn edge_failure(err: &anyhow::Error) -> &'static str {
 
 /// Download what is missing: from the site's edges first, then the server. An edge that served a
 /// file with the wrong hash isn't asked again this round. What went wrong with edges is reported
-/// to the server at the end (an older server answers 404, and the reports are dropped). Returns
-/// problems to report; a failed download is retried next round.
-pub async fn fetch(client: &Client, state_dir: &Path, merged: &MergedPolicy) -> Vec<String> {
+/// to the server at the end (an older server answers 404, and the reports are dropped). A failed
+/// download is retried next round. A file that may wait ([`may_wait`]) is asked of the server as
+/// such; once the server says its group is full, the other such files wait too, and the ones that
+/// can't are still fetched.
+pub async fn fetch(client: &Client, state_dir: &Path, merged: &MergedPolicy) -> Fetched {
     let mut problems = vec![];
+    let patient = may_wait(merged);
+    let mut waits = Waits::load(state_dir);
+    let mut busy: Option<u64> = None;
+    let mut waiting = BTreeSet::new();
+    let now = chrono::Utc::now().timestamp();
     let edges = sources(merged);
     let mut bad: std::collections::HashSet<String> = Default::default();
     let mut reports = vec![];
@@ -324,7 +331,7 @@ pub async fn fetch(client: &Client, state_dir: &Path, merged: &MergedPolicy) -> 
             if bad.contains(e) {
                 continue;
             }
-            match fetch_one(&client.at(e), &file, &sha).await {
+            match fetch_one(&client.at(e), &file, &sha, false).await {
                 Ok(()) => {
                     done = true;
                     break;
@@ -347,10 +354,25 @@ pub async fn fetch(client: &Client, state_dir: &Path, merged: &MergedPolicy) -> 
         if done {
             continue;
         }
-        if let Err(e) = fetch_one(client, &file, &sha).await {
-            problems.push(format!("content {sha}: {e:#}"));
+        let scheduled = patient.contains(&sha) && !waits.overdue(&sha, now);
+        if scheduled && busy.is_some() {
+            waits.wait(&sha, now);
+            waiting.insert(sha);
+            continue;
+        }
+        match fetch_one(client, &file, &sha, scheduled).await {
+            Ok(()) => waits.done(&sha),
+            Err(e) => match crate::net::busy_in(&e).filter(|_| scheduled) {
+                Some(b) => {
+                    busy = Some(b.secs);
+                    waits.wait(&sha, now);
+                    waiting.insert(sha);
+                }
+                None => problems.push(format!("content {sha}: {e:#}")),
+            },
         }
     }
+    waits.save(state_dir, &waiting);
     if !reports.is_empty() {
         match client
             .post(
@@ -364,23 +386,192 @@ pub async fn fetch(client: &Client, state_dir: &Path, merged: &MergedPolicy) -> 
             Err(e) => tracing::info!("edge reports not sent: {e:#}"),
         }
     }
-    problems
+    if let Some(secs) = busy {
+        tracing::info!(
+            files = waiting.len(),
+            secs,
+            "waiting for a turn to download"
+        );
+    }
+    Fetched {
+        problems,
+        waiting,
+        retry_after: busy,
+    }
+}
+
+/// What a round of downloads left.
+#[derive(Debug, Default)]
+pub struct Fetched {
+    /// To report.
+    pub problems: Vec<String>,
+    /// Files (SHA-256) the server told to wait for their turn (contract §37.1).
+    pub waiting: BTreeSet<String>,
+    /// How long it said to wait.
+    pub retry_after: Option<u64>,
+}
+
+/// An image or other listed file below this never waits: it is gone in a moment.
+const SMALL: u64 = 5 << 20;
+
+/// The files (SHA-256) the server may tell to wait: packages the policy brings by itself. Never
+/// one a person asked for in the app store, one the policy calls critical, Windows updates and
+/// their catalog, icons, or files that are small or of unknown size. A file two settings want
+/// waits only when both may.
+fn may_wait(merged: &MergedPolicy) -> BTreeSet<String> {
+    let (mut yes, mut no) = (BTreeSet::new(), BTreeSet::new());
+    for (type_name, id, sha, _) in wanted_by_setting(merged) {
+        let found = merged
+            .settings
+            .iter()
+            .find(|m| m.setting.setting_type == type_name && m.setting.id == id);
+        let patient = found.is_some_and(|m| {
+            let v = &m.setting.value;
+            let flag = |k: &str| v.pointer(k) == Some(&Value::Bool(true));
+            !flag("/mdm/critical")
+                && !flag("/mdm/requested")
+                && m.setting.type_name() != "windows.updates"
+                && !is_requested_driver(v, &sha)
+                && !is_small(v, &sha)
+        });
+        if patient { &mut yes } else { &mut no }.insert(sha);
+    }
+    yes.difference(&no).cloned().collect()
+}
+
+/// An optional driver someone asked for (`drivers[]` entries are marked on their own).
+fn is_requested_driver(v: &Value, sha: &str) -> bool {
+    v["drivers"].as_array().into_iter().flatten().any(|d| {
+        d["requested"] == true
+            && d["sha256"]
+                .as_str()
+                .is_some_and(|s| s.eq_ignore_ascii_case(sha))
+    })
+}
+
+/// Whether `sha` is an icon, image or listed file of `v` that isn't known to be large. Packages
+/// (`mdm.sha256`, components, drivers) are neither.
+fn is_small(v: &Value, sha: &str) -> bool {
+    fn size_in(v: &Value, sha: &str) -> Option<u64> {
+        let entry = |f: &Value| {
+            file_entry(f)
+                .filter(|(s, _)| s == sha)
+                .map(|_| f["size"].as_u64().unwrap_or(0))
+        };
+        match v {
+            Value::Object(o) => o.iter().find_map(|(k, v)| {
+                if LIST_KEYS.contains(&k.as_str()) {
+                    v.as_array().into_iter().flatten().find_map(entry)
+                } else if IMAGE_KEYS.contains(&k.as_str()) && v.is_object() {
+                    entry(v)
+                } else {
+                    size_in(v, sha)
+                }
+            }),
+            Value::Array(a) => a.iter().find_map(|v| size_in(v, sha)),
+            _ => None,
+        }
+    }
+    let icon = crate::appstore::icon_of(v).is_some_and(|(s, _)| s == sha);
+    icon || size_in(v, sha).is_some_and(|n| n < SMALL)
+}
+
+/// After this long a file stops waiting its turn and is asked for as one that can't wait, so no
+/// device waits for ever.
+const LONGEST_WAIT_SECS: i64 = 6 * 3600;
+
+/// Since when each file waits (`content-waits.json`: SHA-256 -> Unix time).
+#[derive(Default)]
+struct Waits(std::collections::BTreeMap<String, i64>);
+
+impl Waits {
+    fn path(state_dir: &Path) -> PathBuf {
+        state_dir.join("content-waits.json")
+    }
+    fn load(state_dir: &Path) -> Waits {
+        Waits(
+            std::fs::read(Self::path(state_dir))
+                .ok()
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or_default(),
+        )
+    }
+    fn wait(&mut self, sha: &str, now: i64) {
+        let since = self.0.entry(sha.to_string()).or_insert(now);
+        // A clock that was set back doesn't make the wait start in the future.
+        *since = (*since).min(now);
+    }
+    fn overdue(&self, sha: &str, now: i64) -> bool {
+        self.0
+            .get(sha)
+            .is_some_and(|since| now - since >= LONGEST_WAIT_SECS)
+    }
+    fn done(&mut self, sha: &str) {
+        self.0.remove(sha);
+    }
+    /// Keep the files that wait, and those overdue whose download failed, for the next round.
+    fn save(mut self, state_dir: &Path, waiting: &BTreeSet<String>) {
+        let now = chrono::Utc::now().timestamp();
+        let overdue: Vec<String> = self
+            .0
+            .keys()
+            .filter(|s| self.overdue(s, now))
+            .cloned()
+            .collect();
+        self.0
+            .retain(|s, _| waiting.contains(s) || overdue.contains(s));
+        let path = Self::path(state_dir);
+        if self.0.is_empty() {
+            let _ = std::fs::remove_file(path);
+        } else if let Ok(b) = serde_json::to_vec(&self.0) {
+            if let Err(e) = std::fs::write(&path, b) {
+                tracing::warn!("download waits not saved: {e}");
+            }
+        }
+    }
+}
+
+/// A setting whose package waits for its turn is `pending` and says so, whatever its plugin makes
+/// of the missing file (some report a package that isn't there as failed).
+pub fn say_waiting(
+    reports: &mut [mdm_core::api::SettingReport],
+    merged: &MergedPolicy,
+    waiting: &BTreeSet<String>,
+) {
+    use mdm_core::policy::SettingState;
+    if waiting.is_empty() {
+        return;
+    }
+    let wanted = wanted_by_setting(merged);
+    for r in reports {
+        let held = wanted
+            .iter()
+            .any(|(t, id, sha, _)| *t == r.setting_type && *id == r.id && waiting.contains(sha));
+        let no_file = r
+            .detail
+            .as_deref()
+            .is_some_and(|d| d.contains("to download") || d.starts_with("downloading "));
+        if held && no_file && matches!(r.state, SettingState::Failed | SettingState::Pending) {
+            r.state = SettingState::Pending;
+            r.detail = Some("waiting for its turn to download".into());
+        }
+    }
 }
 
 /// Download one blob by SHA-256 into `file` (written to a `.part` file and renamed only when the
 /// hash matches): script bodies (crate::scripts) keep their own folder.
 pub(crate) async fn download(client: &Client, file: &Path, sha: &str) -> Result<()> {
-    fetch_one(client, file, sha).await
+    fetch_one(client, file, sha, false).await
 }
 
-async fn fetch_one(client: &Client, file: &Path, sha: &str) -> Result<()> {
-    let r = fetch_body(client, file, sha).await;
+async fn fetch_one(client: &Client, file: &Path, sha: &str, may_wait: bool) -> Result<()> {
+    let r = fetch_body(client, file, sha, may_wait).await;
     // Done or failed: the installer (or the next round) takes over from here.
     crate::progress::clear(sha);
     r
 }
 
-async fn fetch_body(client: &Client, file: &Path, sha: &str) -> Result<()> {
+async fn fetch_body(client: &Client, file: &Path, sha: &str, may_wait: bool) -> Result<()> {
     use mdm_core::local::InstallPhase;
     // Written to `<file>.part` as it arrives and hashed on the way; only a file whose hash matches
     // becomes `<file>` (packages can be larger than memory should hold).
@@ -392,6 +583,7 @@ async fn fetch_body(client: &Client, file: &Path, sha: &str) -> Result<()> {
         .download_to(
             &format!("/device/v1/content/{sha}"),
             MAX_BYTES,
+            may_wait,
             &mut out,
             |done, total| {
                 if last.elapsed() >= std::time::Duration::from_millis(500) || Some(done) == total {
@@ -565,6 +757,152 @@ mod tests {
         (format!("http://{addr}"), hits)
     }
 
+    /// A server with one turn that is taken: `503 busy` for requests that may wait. Records each
+    /// request's file and header.
+    async fn serve_full(bodies: Vec<Vec<u8>>) -> (String, Asked) {
+        use axum::response::IntoResponse;
+        use sha2::Digest;
+        let asked: Asked = Default::default();
+        let log = asked.clone();
+        let app = axum::Router::new().route(
+            "/device/v1/content/{sha}",
+            axum::routing::get(
+                move |axum::extract::Path(sha): axum::extract::Path<String>,
+                      h: axum::http::HeaderMap| {
+                    let (bodies, log) = (bodies.clone(), log.clone());
+                    async move {
+                        let waits = h.get("mdm-download").is_some_and(|v| v == "scheduled");
+                        log.lock().unwrap().push((sha.clone(), waits));
+                        if waits {
+                            return (
+                                axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                                [("retry-after", "130")],
+                                r#"{"error":{"code":"busy","message":"busy"}}"#,
+                            )
+                                .into_response();
+                        }
+                        bodies
+                            .iter()
+                            .find(|b| hex::encode(sha2::Sha256::digest(b)) == sha)
+                            .cloned()
+                            .unwrap_or_default()
+                            .into_response()
+                    }
+                },
+            ),
+        );
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        (format!("http://{addr}"), asked)
+    }
+    type Asked = std::sync::Arc<std::sync::Mutex<Vec<(String, bool)>>>;
+
+    fn sha_of(b: &[u8]) -> String {
+        use sha2::Digest;
+        hex::encode(sha2::Sha256::digest(b))
+    }
+
+    #[tokio::test]
+    async fn packages_wait_their_turn_and_urgent_ones_do_not() {
+        crate::net::install_crypto();
+        let files: Vec<Vec<u8>> = (0..4u8).map(|n| vec![n; 10]).collect();
+        let shas: Vec<String> = files.iter().map(|f| sha_of(f)).collect();
+        let (server, asked) = serve_full(files).await;
+        let client = Client::new(&server, None, Some("device-credential".into())).unwrap();
+        let d = std::env::temp_dir().join(format!("mdm-content-wait-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir(&d)).unwrap();
+        let app = |n: usize, more: Value| {
+            let mut mdm = json!({"sha256": shas[n], "size": 10});
+            for (k, v) in more.as_object().unwrap() {
+                mdm[k] = v.clone();
+            }
+            json!({"name": format!("a{n}"), "action": "install", "mdm": mdm})
+        };
+        let mut m = merged(&[
+            ("desktop.applications@1", app(0, json!({}))),
+            ("desktop.applications@1", app(1, json!({}))),
+            ("desktop.applications@1", app(2, json!({"critical": true}))),
+            ("desktop.store_app@1", app(3, json!({"requested": true}))),
+        ]);
+        for (i, s) in m.settings.iter_mut().enumerate() {
+            s.setting.id = format!("app{i}");
+        }
+
+        let f = fetch(&client, &d, &m).await;
+        assert!(f.problems.is_empty(), "waiting is no problem: {f:?}");
+        assert_eq!(f.retry_after, Some(130));
+        assert_eq!(
+            f.waiting,
+            BTreeSet::from([shas[0].clone(), shas[1].clone()])
+        );
+        assert!(!dir(&d).join(&shas[0]).exists() && dir(&d).join(&shas[2]).exists());
+        assert!(dir(&d).join(&shas[3]).exists());
+        {
+            let mut a = asked.lock().unwrap();
+            // Once told to wait, the round doesn't ask for the other patient file.
+            assert_eq!(a.iter().filter(|(_, w)| *w).count(), 1);
+            assert!(a.contains(&(shas[2].clone(), false)) && a.contains(&(shas[3].clone(), false)));
+            a.clear();
+        }
+
+        // The settings say so instead of failing; others are left alone.
+        let report = |id: &str, state, detail: &str| mdm_core::api::SettingReport {
+            setting_type: "desktop.applications@1".into(),
+            id: id.into(),
+            scope: Default::default(),
+            state,
+            detail: Some(detail.into()),
+        };
+        use mdm_core::policy::SettingState::{Failed, Pending};
+        let mut r = [
+            report("app0", Failed, "waiting for the package to download"),
+            report("app1", Failed, "the installer is damaged"),
+            report("app2", Failed, "waiting for the package to download"),
+        ];
+        say_waiting(&mut r, &m, &f.waiting);
+        assert_eq!(r[0].state, Pending);
+        assert_eq!(
+            r[0].detail.as_deref(),
+            Some("waiting for its turn to download")
+        );
+        assert_eq!((r[1].state, r[2].state), (Failed, Failed));
+
+        // Six hours later the first one asks as a request that can't wait.
+        let path = d.join("content-waits.json");
+        let mut since: std::collections::BTreeMap<String, i64> =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(since.len(), 2);
+        *since.get_mut(&shas[0]).unwrap() -= LONGEST_WAIT_SECS;
+        std::fs::write(&path, serde_json::to_vec(&since).unwrap()).unwrap();
+        let f = fetch(&client, &d, &m).await;
+        assert!(asked.lock().unwrap().contains(&(shas[0].clone(), false)));
+        assert!(dir(&d).join(&shas[0]).exists());
+        assert_eq!(f.waiting, BTreeSet::from([shas[1].clone()]));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn what_may_wait() {
+        let sha = |n: u8| format!("{n:02x}").repeat(32);
+        let m = merged(&[
+            ("desktop.runtime@1", json!({"mdm": {"sha256": sha(1)}})),
+            (
+                "windows.updates@1",
+                json!({"mdm": {"sha256": sha(2)}, "install": [
+                    {"files": [{"name": "a.cab", "sha256": sha(3), "size": 900_000_000u64}]}]}),
+            ),
+            (
+                "desktop.branding@1",
+                json!({"wallpaper": {"image": {"sha256": sha(4), "name": "a.png", "size": 200_000}},
+                       "images_archive": {"sha256": sha(5), "name": "b.zip", "size": 50_000_000}}),
+            ),
+        ]);
+        let waits = may_wait(&m);
+        assert!(!waits.contains(&sha(2)) && !waits.contains(&sha(3)) && !waits.contains(&sha(4)));
+        assert!(waits.contains(&sha(5)), "{waits:?}");
+    }
+
     #[tokio::test]
     async fn content_comes_from_the_edges_first_then_the_server() {
         crate::net::install_crypto();
@@ -607,7 +945,7 @@ mod tests {
             ),
         ]);
         assert_eq!(sources(&m).len(), 2);
-        assert!(fetch(&client, &d, &m).await.is_empty());
+        assert!(fetch(&client, &d, &m).await.problems.is_empty());
         assert_eq!(
             std::fs::read(dir(&d).join(format!("{sha}.deb"))).unwrap(),
             good
@@ -628,7 +966,7 @@ mod tests {
                 json!({"sources": [{"url": bad_edge}, {"url": edge}]}),
             ),
         ]);
-        assert!(fetch(&reporting, &d, &m2).await.is_empty());
+        assert!(fetch(&reporting, &d, &m2).await.problems.is_empty());
         let sent = got.lock().unwrap().clone();
         assert_eq!(sent.len(), 1, "{sent:?}");
         assert_eq!(sent[0]["reports"][0]["kind"], "hash_mismatch");
@@ -652,7 +990,7 @@ mod tests {
             ["http://127.0.0.1:9"],
             "only http(s) addresses"
         );
-        assert!(fetch(&client, &d, &m).await.is_empty());
+        assert!(fetch(&client, &d, &m).await.problems.is_empty());
         assert_eq!(server_hits.load(Ordering::SeqCst), 1);
         // Without the setting: the server only.
         assert!(sources(&merged(&[])).is_empty());

@@ -9,6 +9,8 @@
 //! certificate if this MDM issued it to the device, it isn't revoked and the device isn't retired:
 //!
 //! - within the grace window (180 days after expiry) the device gets a new certificate at once;
+//! - after it, only once an admin let it back in (`mdm_db::reconnect`; the refused try is what the
+//!   console shows): once, within 7 days;
 //! - at any time it can collect pending **unenroll and wipe** commands (signed with the command key,
 //!   so they don't depend on TLS) and acknowledge them, so unenrollment never gets stuck.
 //!
@@ -26,7 +28,7 @@ use axum::{
 use chrono::{Duration, Utc};
 use mdm_core::api::{AckRequest, AckResponse, RenewRequest, RenewResponse, SyncResponse};
 use mdm_core::DeviceStatus;
-use mdm_db::{audit, commands, devices, keys, pki};
+use mdm_db::{audit, commands, devices, keys, pki, reconnect};
 use mdm_http::{ApiError, ApiResult};
 use serde::Deserialize;
 use serde_json::json;
@@ -40,6 +42,8 @@ pub const RECOVERY_COMMANDS: &[&str] = &["unenroll", "wipe"];
 pub struct RecoveringDevice {
     pub device: devices::DeviceIdentity,
     pub in_grace: bool,
+    /// When the certificate it connects with ended.
+    pub ended_at: chrono::DateTime<Utc>,
 }
 
 impl FromRequestParts<AppState> for RecoveringDevice {
@@ -69,24 +73,46 @@ impl FromRequestParts<AppState> for RecoveringDevice {
                 status: d.status,
             },
             in_grace: Utc::now() < cert.not_after + Duration::days(GRACE_DAYS),
+            ended_at: cert.not_after,
         })
     }
 }
 
-/// `POST /device/v1/recover/renew`: a new certificate for an expired one, within the grace window.
+/// `POST /device/v1/recover/renew`: a new certificate for an expired one, within the grace window
+/// or when an admin let the device back in.
 pub async fn renew(
     State(st): State<AppState>,
     r: RecoveringDevice,
+    address: Option<axum::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
     Json(req): Json<RenewRequest>,
 ) -> ApiResult<Json<RenewResponse>> {
-    if !r.in_grace {
+    let mut tx = st.pool.begin().await?;
+    let let_in_by = if r.in_grace {
+        None
+    } else {
+        reconnect::take(&mut tx, r.device.tenant_id, r.device.id).await?
+    };
+    if !r.in_grace && let_in_by.is_none() {
+        let dev = &r.device;
+        let ip = address.map(|a| a.0 .0.ip().to_canonical().to_string());
+        if reconnect::note_try(&mut tx, dev.tenant_id, dev.id, ip.as_deref(), r.ended_at).await? {
+            audit::append(
+                &mut tx,
+                dev.tenant_id,
+                &format!("device:{}", dev.id),
+                "device.reconnect_requested",
+                &format!("device:{}", dev.id),
+                json!({"certificate_ended_at": r.ended_at, "address": ip}),
+            )
+            .await?;
+        }
+        tx.commit().await?;
         return Err(ApiError::Forbidden {
             code: "reenrollment_needed",
             message: "the certificate expired too long ago; this device must be re-enrolled",
         });
     }
     let dev = r.device;
-    let mut tx = st.pool.begin().await?;
     let (chain, not_after) = certs::issue(&st, &mut tx, dev.tenant_id, dev.id, &req.csr)
         .await?
         .ok_or_else(|| ApiError::Unavailable("no device identity CA is set up".into()))?;
@@ -96,7 +122,7 @@ pub async fn renew(
         &format!("device:{}", dev.id),
         "device.certificate.recover",
         &format!("device:{}", dev.id),
-        json!({"not_after": not_after}),
+        json!({"not_after": not_after, "let_in_by": let_in_by}),
     )
     .await?;
     tx.commit().await?;

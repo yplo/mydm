@@ -107,6 +107,8 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `plugins/services.rs` | `windows.service@1`: one Windows service per setting (contract §26.1; PLAN.md, Windows service hardening). |
 | `plugins/signin_factor.rs` | `desktop.signin_factor@1` on Linux and Windows. |
 | `plugins/sysctl.rs` | `linux.sysctl@1`: kernel parameters in `/etc/sysctl.d/90-mydm-<id>.conf`, loaded at once. |
+| `plugins/systemd_units.rs` | `linux.systemd_unit@1`: one systemd unit per setting (contract §52; docs/design/linux-systemd-units.md). |
+| `plugins/systemd_units_tests.rs` | Tests of `systemd_units.rs` against a little fake systemd. |
 | `plugins/time.rs` | `desktop.time@1`: time servers and time zone (PLAN.md, Plugins: time sync). |
 | `plugins/update_source.rs` | `windows.update_source@1`: point Windows Update at the MDM's built-in WSUS endpoint (PLAN.md, "Distribution through the WSUS channel"; build plan phase 14). |
 | `plugins/user_signin.rs` | `desktop.user_signin@1`: sign in with a MyDM account (PLAN.md, "User sign-in on enrolled devices and kiosk hardening"; the sign-in itself is `crate::signin`). |
@@ -139,6 +141,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `storage.rs` | The agent's storage budget and log controls (docs/design/storage-limits-and-logging-controls.md, "Agent storage job"; setting `mdm.agent_storage@1`). |
 | `sync.rs` | One sync round (docs/contracts/v1.md §5–7), the Rust twin of the Android `SyncEngine`: verify every envelope against the trust store, refuse downgrades and replays, keep only policies an accepted group manifest references by hash, merge, … |
 | `sys.rs` | The operating system as plugins see it: files, commands and (on Windows) the registry. |
+| `tray_start.rs` | The tray icon on every device with a desktop (owner, 15 Dec 2026; agent/README.md "Tray icon"). |
 | `update.rs` | Signed self-update with rollback (README phase 5; docs/contracts/v1.md §14). |
 | `usersync.rs` | Settings sync relay (docs/design/user-settings-sync.md, "Where the code runs"; contract docs/contracts/v1.md §36.5): the person's own `mydm-sync` encrypts, decrypts and merges; the agent only passes its calls on to `/device/v1/user-sync/*` … |
 | `virtualization.rs` | Finds out whether this device is a physical machine, a virtual machine or a container, which hypervisor runs it and which of its guest tools are there (`mdm_core::virtualization`, docs/contracts/v1.md §49.1). |

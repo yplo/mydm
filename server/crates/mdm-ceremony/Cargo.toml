@@ -18,6 +18,8 @@ anyhow.workspace = true
 ed25519-dalek.workspace = true
 hex.workspace = true
 mdm-core.workspace = true
+# PKCS#12 files; pure Rust (RustCrypto), no ring.
+p12-keystore = "0.4"
 p256 = { workspace = true, features = ["pkcs8"] }
 p384 = { version = "0.13", features = ["ecdsa", "pkcs8"] }
 rand.workspace = true

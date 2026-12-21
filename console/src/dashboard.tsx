@@ -7,14 +7,15 @@
 // compliance profile rates by profile, platform and group. Devices that send no compliance report
 // are "not reporting", never failing. Callers without `device.view` see the page without its tiles.
 // "Needs attention" shows certificates and signing keys ending, approvals waiting and recently
-// failed commands, each only when the answer carries it (the caller may see that page), each tile
-// a link to the page with the same items. The device tiles and rows link to the device list filtered
+// failed commands, each only when the answer carries it (the caller may see that page) and it has
+// something to review, each tile a link to the page with the same items. Device tiles at 0 are
+// hidden too, except the total (owner, 20 Dec 2026). The device tiles and rows link to the device list filtered
 // to the devices they count (deviceFilters.ts; the server filters with the same SQL), and profile rows
 // to that profile on the Compliance page.
 import type { LucideIcon } from "lucide-react";
-import { AppWindow, BadgeCheck, CircleAlert, CircleSlash, Clock, FileCog, KeyRound, LayoutDashboard, MonitorSmartphone, ScrollText, ShieldAlert, ShieldBan, ShieldCheck, ShieldQuestion, SquareTerminal, UserCog } from "lucide-react";
+import { AppWindow, BadgeCheck, CircleAlert, CircleCheck, CircleSlash, Clock, FileCog, KeyRound, LayoutDashboard, MonitorSmartphone, RotateCcw, ScrollText, ShieldAlert, ShieldBan, ShieldCheck, ShieldQuestion, SquareTerminal, UserCog } from "lucide-react";
 import { useLoad } from "./pages";
-import { InnerLink, PlatformIcon, platformLabel, LinkRow, LinkStat, Note, Section, Status } from "./ui";
+import { Empty, InnerLink, PlatformIcon, platformLabel, LinkRow, LinkStat, Note, Section, Status } from "./ui";
 import { fmtDateTime, t, tn } from "./i18n";
 import { profileHref, rate } from "./compliance";
 import { devicesHref, stateLabel } from "./deviceFilters";
@@ -83,6 +84,7 @@ export const APPROVAL_PAGES: Record<string, { label: () => string; icon: LucideI
   app_control: { label: () => t("App control requests"), icon: ShieldBan, href: "#/apps/control/requests" },
   settings: { label: () => t("Settings changes to approve"), icon: FileCog, href: "#/settings" },
   script: { label: () => t("Script versions to approve"), icon: ScrollText, href: "#/scripts" },
+  reconnect: { label: () => t("Devices asking to come back"), icon: RotateCcw, href: "#/devices?reconnect=waiting" },
 };
 
 /** CAs and keys that need replacing and issued certificates ending soon or ended. */
@@ -94,36 +96,42 @@ export function certCounts(c: CertHealthPart): { cas: number; keys: number; issu
   };
 }
 
-/** Certificates, keys, approvals and failed commands: only the parts the answer carries. */
+/**
+ * Certificates, keys, approvals and failed commands: only the parts the answer carries, and of
+ * those only what has something to review. All of them at 0 shows the empty state; an answer
+ * carrying none (the caller may see none of them) shows no section at all.
+ */
 export function Attention({ d }: { d: Dashboard }) {
   const certs = d.certificates ? certCounts(d.certificates) : null;
   const approvals = (d.approvals ?? []).filter((a) => APPROVAL_PAGES[a.kind]);
   const failed = d.failed_commands;
   if (!certs && approvals.length === 0 && !failed) return null;
+  const waiting = approvals.filter((a) => a.waiting > 0);
+  const nothing = !certs?.cas && !certs?.keys && !certs?.issued && waiting.length === 0 && !failed?.commands;
   return (
     <Section title={t("Needs attention")} icon={CircleAlert}>
-      <div className="stats">
-        {certs && (
-          <>
-            <LinkStat href="#/settings/cert-authorities" icon={BadgeCheck} label={t("Certificate authorities to replace")} value={certs.cas} tone={certs.cas ? "bad" : "ok"} />
-            <LinkStat href="#/settings/signing-keys" icon={KeyRound} label={t("Signing keys to replace")} value={certs.keys} tone={certs.keys ? "bad" : "ok"} />
-            <LinkStat href="#/settings/cert-authorities" icon={BadgeCheck} label={t("Certificates ending or ended")} value={certs.issued} tone={certs.issued ? "warn" : "ok"} />
-          </>
-        )}
-        {approvals.map((a) => {
-          const p = APPROVAL_PAGES[a.kind];
-          return <LinkStat key={a.kind} href={p.href} icon={p.icon} label={p.label()} value={a.waiting} tone={a.waiting ? "warn" : undefined} />;
-        })}
-        {failed && (
-          <LinkStat
-            href="#/failed-commands"
-            icon={SquareTerminal}
-            label={tn(failed.days, "Commands failed in the last {n} day", "Commands failed in the last {n} days")}
-            value={failed.commands}
-            tone={failed.commands ? "bad" : "ok"}
-          />
-        )}
-      </div>
+      {nothing ? (
+        <Empty icon={CircleCheck}>{t("Nothing needs your attention.")}</Empty>
+      ) : (
+        <div className="stats">
+          {!!certs?.cas && <LinkStat href="#/settings/cert-authorities" icon={BadgeCheck} label={t("Certificate authorities to replace")} value={certs.cas} tone="bad" />}
+          {!!certs?.keys && <LinkStat href="#/settings/signing-keys" icon={KeyRound} label={t("Signing keys to replace")} value={certs.keys} tone="bad" />}
+          {!!certs?.issued && <LinkStat href="#/settings/cert-authorities" icon={BadgeCheck} label={t("Certificates ending or ended")} value={certs.issued} tone="warn" />}
+          {waiting.map((a) => {
+            const p = APPROVAL_PAGES[a.kind];
+            return <LinkStat key={a.kind} href={p.href} icon={p.icon} label={p.label()} value={a.waiting} tone="warn" />;
+          })}
+          {!!failed?.commands && (
+            <LinkStat
+              href="#/failed-commands"
+              icon={SquareTerminal}
+              label={tn(failed.days, "Commands failed in the last {n} day", "Commands failed in the last {n} days")}
+              value={failed.commands}
+              tone="bad"
+            />
+          )}
+        </div>
+      )}
     </Section>
   );
 }
@@ -143,30 +151,32 @@ export function DashboardPage({ canView, go }: { canView: boolean; go: (to: stri
   return <DashboardView d={d} go={go} />;
 }
 
-/** The home page for one answer (dashboard.test.tsx renders it to check every link). */
+/** The home page for one answer, without the tiles that count nothing (dashboard.test.tsx renders it to check every link). */
 export function DashboardView({ d, go }: { d: Dashboard; go: (to: string) => void }) {
   const notReportingProfiles = d.compliance.not_reporting.reduce((n, x) => n + x.devices, 0);
   return (
     <>
       <div className="stats">
         <LinkStat href={devicesHref({})} icon={MonitorSmartphone} label={t("Devices")} value={d.devices.total} />
-        <LinkStat href={devicesHref({ compliance: "compliant" })} icon={ShieldCheck} label={t("Compliant")} value={inState(d, "compliant")} tone="ok" />
-        <LinkStat
-          href={devicesHref({ compliance: "non_compliant" })}
-          icon={ShieldAlert}
-          label={t("Not compliant")}
-          value={inState(d, "non_compliant")}
-          tone={inState(d, "non_compliant") ? "bad" : "ok"}
-        />
-        <LinkStat href={devicesHref({ compliance: "not_reporting" })} icon={ShieldQuestion} label={t("Not reporting")} value={inState(d, "not_reporting")} />
-        <LinkStat
-          href={devicesHref({ seen: "not_seen" })}
-          icon={Clock}
-          label={tn(d.not_seen_days, "Not seen for {n} day", "Not seen for {n} days")}
-          value={d.devices.not_seen}
-          tone={d.devices.not_seen ? "warn" : undefined}
-        />
-        <LinkStat href={devicesHref({ seen: "never" })} icon={CircleSlash} label={t("Never seen")} value={d.devices.never_seen} />
+        {inState(d, "compliant") > 0 && (
+          <LinkStat href={devicesHref({ compliance: "compliant" })} icon={ShieldCheck} label={t("Compliant")} value={inState(d, "compliant")} tone="ok" />
+        )}
+        {inState(d, "non_compliant") > 0 && (
+          <LinkStat href={devicesHref({ compliance: "non_compliant" })} icon={ShieldAlert} label={t("Not compliant")} value={inState(d, "non_compliant")} tone="bad" />
+        )}
+        {inState(d, "not_reporting") > 0 && (
+          <LinkStat href={devicesHref({ compliance: "not_reporting" })} icon={ShieldQuestion} label={t("Not reporting")} value={inState(d, "not_reporting")} />
+        )}
+        {d.devices.not_seen > 0 && (
+          <LinkStat
+            href={devicesHref({ seen: "not_seen" })}
+            icon={Clock}
+            label={tn(d.not_seen_days, "Not seen for {n} day", "Not seen for {n} days")}
+            value={d.devices.not_seen}
+            tone="warn"
+          />
+        )}
+        {d.devices.never_seen > 0 && <LinkStat href={devicesHref({ seen: "never" })} icon={CircleSlash} label={t("Never seen")} value={d.devices.never_seen} />}
       </div>
       <Attention d={d} />
       <Section title={t("Devices")} icon={LayoutDashboard}>

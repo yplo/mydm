@@ -127,7 +127,7 @@ def up(group):
     podman("run", "-d", "--name", BOX, "--hostname", f"{pc}-01", "--systemd=always", "--cap-add=NET_ADMIN", "--shm-size=1g",
            "-v", f"{inside(os.path.join(ROOT, 'agent', 'dist'))}:/dist:ro", image)
     time.sleep(5)
-    packages = "/dist/mydm-agent_*_amd64.deb /dist/mydm-agent-desktop_*_amd64.deb" if distro == "ubuntu" else "/dist/mydm-agent-[0-9]*.x86_64.rpm /dist/mydm-agent-desktop-*.x86_64.rpm"
+    packages = "/dist/mydm-agent-[0-9]*-linux-x86_64.deb /dist/mydm-agent-desktop-*-linux-x86_64.deb" if distro == "ubuntu" else "/dist/mydm-agent-[0-9]*-linux-x86_64.rpm /dist/mydm-agent-desktop-*-linux-x86_64.rpm"
     tool = "apt-get update -qq && apt-get install -y -qq" if distro == "ubuntu" else "dnf -y -q install"
     root(f"export DEBIAN_FRONTEND=noninteractive; {tool} {packages}")
     root(f"""

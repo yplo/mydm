@@ -235,12 +235,62 @@ pub fn activity(sys: &dyn Sys) -> Activity {
 /// hold one. No graphical session: nothing known.
 pub fn linux_sessions(sys: &dyn Sys, now_secs: i64) -> Activity {
     let mut a = Activity::default();
+    let sessions = graphical_sessions(sys);
+    for p in &sessions {
+        // Not idle: in use now. Idle: since the hint (microseconds since the epoch), which
+        // trails the last input by the desktop's idle delay, so the hold errs towards waiting.
+        let idle = if p.get("IdleHint").is_some_and(|v| v == "yes") {
+            p.get("IdleSinceHint")
+                .and_then(|s| s.parse::<i64>().ok())
+                .filter(|us| *us > 0)
+                .map(|us| (now_secs - us / 1_000_000).max(0) as u64)
+                .unwrap_or(u64::MAX / 2)
+        } else {
+            0
+        };
+        a = a.combine(&Activity {
+            idle_secs: Some(idle),
+            ..Default::default()
+        });
+    }
+    if a.idle_secs.is_some() {
+        a.fullscreen = Some(
+            linux_idle_inhibited(sys)
+                || users_of(&sessions)
+                    .iter()
+                    .any(|(uid, name)| session_bus_idle_inhibited(sys, *uid, name)),
+        );
+    }
+    a
+}
+
+/// The people signed in to a desktop at this machine now (uid and name).
+pub fn graphical_users(sys: &dyn Sys) -> Vec<(u32, String)> {
+    users_of(&graphical_sessions(sys))
+}
+
+fn users_of(sessions: &[BTreeMap<String, String>]) -> Vec<(u32, String)> {
     let mut users: Vec<(u32, String)> = Vec::new();
+    for p in sessions {
+        let uid = p.get("User").and_then(|u| u.parse::<u32>().ok());
+        let name = p.get("Name").filter(|n| plain_user_name(n));
+        if let (Some(uid), Some(name)) = (uid, name) {
+            if (1000..60000).contains(&uid) && !users.iter().any(|(u, _)| *u == uid) {
+                users.push((uid, name.clone()));
+            }
+        }
+    }
+    users
+}
+
+/// logind's active local graphical sessions of people, each with its properties.
+fn graphical_sessions(sys: &dyn Sys) -> Vec<BTreeMap<String, String>> {
+    let mut out = Vec::new();
     let Ok(list) = sys.run("loginctl", &["list-sessions", "--no-legend"]) else {
-        return a;
+        return out;
     };
     if !list.ok() {
-        return a;
+        return out;
     }
     for id in list
         .stdout
@@ -287,38 +337,13 @@ pub fn linux_sessions(sys: &dyn Sys, now_secs: i64) -> Activity {
         {
             continue;
         }
-        // Not idle: in use now. Idle: since the hint (microseconds since the epoch), which
-        // trails the last input by the desktop's idle delay, so the hold errs towards waiting.
-        let idle = if p.get("IdleHint") == Some(&"yes") {
-            p.get("IdleSinceHint")
-                .and_then(|s| s.parse::<i64>().ok())
-                .filter(|us| *us > 0)
-                .map(|us| (now_secs - us / 1_000_000).max(0) as u64)
-                .unwrap_or(u64::MAX / 2)
-        } else {
-            0
-        };
-        a = a.combine(&Activity {
-            idle_secs: Some(idle),
-            ..Default::default()
-        });
-        let uid = p.get("User").and_then(|u| u.parse::<u32>().ok());
-        let name = p.get("Name").copied().filter(|n| plain_user_name(n));
-        if let (Some(uid), Some(name)) = (uid, name) {
-            if (1000..60000).contains(&uid) && !users.iter().any(|(u, _)| *u == uid) {
-                users.push((uid, name.to_string()));
-            }
-        }
-    }
-    if a.idle_secs.is_some() {
-        a.fullscreen = Some(
-            linux_idle_inhibited(sys)
-                || users
-                    .iter()
-                    .any(|(uid, name)| session_bus_idle_inhibited(sys, *uid, name)),
+        out.push(
+            p.into_iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
         );
     }
-    a
+    out
 }
 
 /// A name safe to hand to `runuser -u`: what useradd allows, never an option.

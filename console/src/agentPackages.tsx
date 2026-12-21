@@ -10,7 +10,7 @@ import { api } from "./api";
 import { AgentUploads, Err, fail, Msg, useLoad, type Flash } from "./pages";
 import { usePaged } from "./readable";
 import { Empty, Note, Platforms, Section, Status } from "./ui";
-import type { Group, Overview, SourcePackage } from "./updatesPage";
+import type { Group, Overview, SourcePackage, SupportedOs } from "./updatesPage";
 import { t, tn } from "./i18n";
 
 export interface StoredRelease {
@@ -30,6 +30,16 @@ export interface PackageRow {
   /** `cached` (on this server), or the state of a listed package: `available`, `wanted`, `failed`. */
   state: string;
   error?: string | null;
+  supports?: SupportedOs[];
+}
+
+/** "Windows 10 1809 to 22H2", "Debian 12 and later", or just the name where no limit is known. */
+export function systemText(s: SupportedOs): string {
+  const min = s.min_name ?? s.min_version;
+  const max = s.max_name ?? s.max_version;
+  if (min && max) return min === max ? `${s.name} ${min}` : t("{name} {min} to {max}", { name: s.name, min, max });
+  if (max) return t("{name} up to {max}", { name: s.name, max });
+  return min ? t("{name} {min} and later", { name: s.name, min }) : s.name;
 }
 
 /** Compares versions part by part as numbers, as the server does (26.12.10 is after 26.12.2). */
@@ -51,10 +61,11 @@ export function flavourPlatform(flavour: string): string {
 
 /** Packages on the server and packages the index only lists, as one list: newest version first. */
 export function packageRows(stored: StoredRelease[], listed: SourcePackage[]): PackageRow[] {
-  const rows: PackageRow[] = stored.map((r) => ({ platform: r.platform, flavour: r.flavour, version: r.version, sha256: r.sha256, current: r.is_current, state: "cached" }));
+  const supports = new Map(listed.map((p) => [p.sha256, p.supports]));
+  const rows: PackageRow[] = stored.map((r) => ({ platform: r.platform, flavour: r.flavour, version: r.version, sha256: r.sha256, current: r.is_current, state: "cached", supports: supports.get(r.sha256) }));
   const have = new Set(stored.map((r) => r.sha256));
   for (const p of listed)
-    if (!have.has(p.sha256)) rows.push({ platform: flavourPlatform(p.flavour), flavour: p.flavour, version: p.version, sha256: p.sha256, current: false, state: p.state, error: p.error });
+    if (!have.has(p.sha256)) rows.push({ platform: flavourPlatform(p.flavour), flavour: p.flavour, version: p.version, sha256: p.sha256, current: false, state: p.state, error: p.error, supports: p.supports });
   return rows.sort((a, b) => compareVersions(b.version, a.version) || a.platform.localeCompare(b.platform) || a.flavour.localeCompare(b.flavour));
 }
 
@@ -280,7 +291,10 @@ function Packages({ ov, stored, busy, run, canManage }: { ov: Overview; stored: 
                 <td>
                   <Platforms list={[r.platform]} />
                 </td>
-                <td>{r.flavour}</td>
+                <td>
+                  {r.flavour}
+                  {!!r.supports?.length && <div className="muted small-text">{r.supports.map(systemText).join(", ")}</div>}
+                </td>
                 <td>{r.version}</td>
                 <td className="mono small-text">{r.sha256.slice(0, 16)}</td>
                 <td>

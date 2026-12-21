@@ -16,7 +16,7 @@ pub fn systemd_unit(exe: &str) -> String {
     format!(
         "# Installed by mydm-agent install-service\n\
 [Unit]\n\
-Description=MyDM agent\n\
+Description=MyDM Device Management Agent\n\
 Documentation=https://mdm.invalid/docs/WINDOWS-LINUX.md\n\
 Wants=network-online.target\n\
 After=network-online.target\n\
@@ -294,6 +294,7 @@ mod win {
         rt.block_on(async {
             let store = crate::state::Store::new(crate::state::default_dir());
             let sys = crate::sys::OsSys::new();
+            crate::tray_start::start_once(&crate::state::default_dir());
             tokio::select! {
                 r = crate::agent::run(&store, &sys) => if let Err(e) = r { tracing::error!(error = %format!("{e:#}"), "agent stopped") },
                 _ = stop_rx => tracing::info!("service stop requested"),

@@ -415,7 +415,8 @@ pub struct DeviceQuery {
     #[serde(default)]
     profile_results: Option<String>,
     /// Only devices counted by this number of Compliance > Services: `reporting`, `finding`,
-    /// `failed`, `rolled_back` or `pending_reboot` (added 17 Dec 2026).
+    /// `failed`, `rolled_back` or `pending_reboot` (added 17 Dec 2026). Linux services with
+    /// `platform=linux`, Windows services otherwise.
     #[serde(default)]
     services: Option<String>,
     /// Only devices counted by this number of Security tools: `reporting`, `stale`,
@@ -426,6 +427,10 @@ pub struct DeviceQuery {
     /// the Security tools page.
     #[serde(default)]
     stale_days: Option<i64>,
+    /// `waiting`: only live devices whose certificate ended too long ago and that ask to come
+    /// back (added 20 Dec 2026).
+    #[serde(default)]
+    reconnect: Option<String>,
 }
 
 /// One of `allowed`, or a 400 naming them.
@@ -469,6 +474,7 @@ pub async fn list_devices(
     let seen = one_of("seen", q.seen.as_deref(), mdm_db::dashboard::SEEN)?;
     let no_profile_results =
         one_of("profile_results", q.profile_results.as_deref(), &["none"])?.is_some();
+    let reconnect_waiting = one_of("reconnect", q.reconnect.as_deref(), &["waiting"])?.is_some();
     let services = one_of(
         "services",
         q.services.as_deref(),
@@ -523,6 +529,7 @@ pub async fn list_devices(
         services,
         security,
         stale_cutoff,
+        reconnect_waiting,
     };
     let items = devices::list(&st.pool, st.tenant_id, &filter).await?;
     let counts = if q.counts {

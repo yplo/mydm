@@ -348,7 +348,7 @@ Routes per service and path area. Every route with its methods, handler and perm
 | `mdm-api` | `/api/v1/app-feeds` | 5 | `app_updates`, `app_discovery` |
 | `mdm-api` | `/api/v1/app-lists` | 15 | `app_control`, `allowed_files`, `trace_learning` |
 | `mdm-api` | `/api/v1/app-templates` | 3 | `app_templates` |
-| `mdm-api` | `/api/v1/app-updates` | 24 | `app_discovery`, `app_updates`, `app_dependencies`, `app_family` |
+| `mdm-api` | `/api/v1/app-updates` | 26 | `app_discovery`, `app_updates`, `app_dependencies`, `app_family` |
 | `mdm-api` | `/api/v1/approval-rules` | 2 | `update_approvals` |
 | `mdm-api` | `/api/v1/apps` | 14 | `apps`, `play`, `provenance`, `allowed_files`, `app_family`, `app_block`, `app_force`, `app_approve` |
 | `mdm-api` | `/api/v1/audit` | 1 | `tokens` |
@@ -365,9 +365,9 @@ Routes per service and path area. Every route with its methods, handler and perm
 | `mdm-api` | `/api/v1/credential-requests` | 3 | `vault` |
 | `mdm-api` | `/api/v1/dashboard` | 1 | `dashboard` |
 | `mdm-api` | `/api/v1/deployments` | 3 | `deployments` |
-| `mdm-api` | `/api/v1/device-groups` | 8 | `handlers`, `user_sync`, `scripts`, `policy`, `effective`, `compliance_actions`, `app_templates` |
-| `mdm-api` | `/api/v1/devices` | 42 | `handlers`, `end_users`, `password_resets`, `signin_factors`, `user_sync`, `replace`, `locations`, `ransomware`, `policy`, `effective`, `readiness`, `device_setup`, `vault`, `scripts`, `admin_access`, `app_control`, `provenance`, `compliance_actions`, `boot` |
-| `mdm-api` | `/api/v1/drivers` | 6 | `drivers` |
+| `mdm-api` | `/api/v1/device-groups` | 9 | `handlers`, `pacing`, `user_sync`, `scripts`, `policy`, `effective`, `compliance_actions`, `app_templates` |
+| `mdm-api` | `/api/v1/devices` | 43 | `handlers`, `end_users`, `password_resets`, `signin_factors`, `user_sync`, `reconnect`, `replace`, `locations`, `ransomware`, `policy`, `effective`, `readiness`, `device_setup`, `vault`, `scripts`, `admin_access`, `app_control`, `provenance`, `compliance_actions`, `boot` |
+| `mdm-api` | `/api/v1/drivers` | 8 | `drivers` |
 | `mdm-api` | `/api/v1/edges` | 2 | `sites` |
 | `mdm-api` | `/api/v1/end-users` | 10 | `end_users`, `signin_factors`, `user_sync`, `sso` |
 | `mdm-api` | `/api/v1/enrollment` | 3 | `handlers`, `apps` |
@@ -375,7 +375,7 @@ Routes per service and path area. Every route with its methods, handler and perm
 | `mdm-api` | `/api/v1/feed-packages` | 1 | `app_discovery` |
 | `mdm-api` | `/api/v1/impersonation` | 1 | `impersonate` |
 | `mdm-api` | `/api/v1/ingest` | 2 | `ingest` |
-| `mdm-api` | `/api/v1/installed-apps` | 6 | `apps`, `app_discovery` |
+| `mdm-api` | `/api/v1/installed-apps` | 7 | `apps`, `app_discovery`, `installed_match` |
 | `mdm-api` | `/api/v1/inventory` | 1 | `handlers` |
 | `mdm-api` | `/api/v1/key-manifests` | 4 | `policy`, `releases` |
 | `mdm-api` | `/api/v1/key-setup` | 1 | `key_setup` |
@@ -442,6 +442,7 @@ Routes per service and path area. Every route with its methods, handler and perm
 | `mdm-device` | `/device/v1/inventory` | 2 | `lib` |
 | `mdm-device` | `/device/v1/key-manifests` | 1 | `sync` |
 | `mdm-device` | `/device/v1/locations` | 1 | `locations` |
+| `mdm-device` | `/device/v1/network-certificate` | 1 | `network_certs` |
 | `mdm-device` | `/device/v1/offline-secret` | 1 | `sync` |
 | `mdm-device` | `/device/v1/password-resets` | 1 | `password_resets` |
 | `mdm-device` | `/device/v1/ransomware` | 1 | `ransomware` |
@@ -699,23 +700,25 @@ Every setting type (one schema in `schema/settings/`), the agent code that appli
 | `android.applications@1` | Android | Android `DpcBackend`, `InstallSource`, `Labels`, `StoreActivity` | `app_arch`, `app_details`, `app_force`, `app_updates`, `store_requests` |
 | `android.branding@1` | Android | Android `DpcBackend`, `Labels` | `policy`, `setup` |
 | `android.ca_certificate@1` | Android | Android `DpcBackend`, `Labels` | `default_policies` |
-| `android.kiosk@1` | Android | Android `DpcBackend`, `Labels`, `SigninActivity` | schema validation only |
+| `android.compliance_profile@1` | Android | Android `DpcBackend`, `Labels` | schema validation only |
+| `android.kiosk@1` | Android | Android `DpcBackend`, `PromptGate`, `Labels`, `SigninActivity` | schema validation only |
 | `android.password@1` | Android | Android `DpcBackend`, `Labels` | `setup` |
 | `android.play_app@1` | Android | Android `DpcBackend`, `InstallSource`, `Labels`, `StoreActivity` | `play` |
 | `android.restrictions@1` | Android | Android `DpcBackend`, `Labels` | `setup` |
 | `android.screen_lock@1` | Android | Android `DpcBackend`, `Labels` | `setup` |
 | `android.system_update@1` | Android | Android `DpcBackend`, `Labels` | schema validation only |
+| `android.time@1` | Android | Android `DpcBackend`, `Labels` | schema validation only |
 | `android.user_signin@1` | Android | Android `DpcBackend`, `Labels`, `SigninActivity`, `StatusActivity` | schema validation only |
 | `android.user_sync@1` | Android | Android `DpcBackend`, `Labels`, `SyncActivity` | schema validation only |
 | `android.web_app@1` | Android | Android `DpcBackend`, `Labels`, `StoreActivity`, `WebAppActivity` | `web_apps` |
-| `android.wifi@1` | Android | Android `DpcBackend`, `Labels` | schema validation only |
+| `android.wifi@1` | Android | Android `DpcBackend`, `Labels` | `policy` |
 | `android.work_profile@1` | Android | Android `DpcBackend`, `Labels` | schema validation only |
 | `desktop.app_control@1` | Windows, Linux | Rust agent `app_control/mod.rs` (`AppControl`) | `app_control` |
 | `desktop.app_upgrade@1` | Windows, Linux | Rust agent `plugins/applications.rs` (`AppUpgrade`) | `app_arch`, `app_details`, `app_discovery`, `app_updates` |
 | `desktop.applications@1` | Windows, Linux | Rust agent `plugins/applications.rs` (`Applications`) | `app_arch`, `app_details`, `app_discovery`, `app_updates`, `training` |
 | `desktop.branding@1` | Windows, Linux | Rust agent `plugins/branding.rs` (`Branding`) | `policy`, `setup` |
 | `desktop.ca_certificates@1` | Windows, Linux, Freebsd | Rust agent `plugins/ca_certificates.rs` (`CaCertificates`) | `default_policies` |
-| `desktop.compliance_profile@1` | Windows, Linux, Freebsd | Rust agent `compliance_profile.rs` (`ComplianceProfile`) | `policy` |
+| `desktop.compliance_profile@1` | Windows, Linux, Freebsd | Rust agent `compliance_profile.rs` (`ComplianceProfile`) | schema validation only |
 | `desktop.credential_rotation@1` | Windows, Linux, Freebsd | Rust agent `credentials.rs` (`CredentialRotation`) | `setup` |
 | `desktop.device_sso@1` | Windows, Linux | Rust agent `plugins/device_sso.rs` (`DeviceSso`) | schema validation only |
 | `desktop.firewall@1` | Windows, Linux | Rust agent `plugins/firewall.rs` (`Firewall`) | `setup` |
@@ -743,6 +746,7 @@ Every setting type (one schema in `schema/settings/`), the agent code that appli
 | `linux.k3s_app@1` | Linux | Rust agent `plugins/k3s.rs` (`K3sApp`) | schema validation only |
 | `linux.kiosk@1` | Linux | Rust agent `plugins/kiosk.rs` (`LinuxKiosk`) | schema validation only |
 | `linux.sysctl@1` | Linux | Rust agent `plugins/sysctl.rs` (`Sysctl`) | schema validation only |
+| `linux.systemd_unit@1` | Linux | Rust agent `plugins/systemd_units.rs` (`SystemdUnits`) | `policy` |
 | `linux.vm_guest_tools@1` | Linux | Rust agent `plugins/vm_tools.rs` (`VmGuestTools`) | `device_setup` |
 | `mdm.agent_config@1` | Windows, Linux, Android, Freebsd | Rust agent `plugins/agent_config.rs` (`AgentConfig`); Android `DpcBackend`, `Labels` | `agent_settings` |
 | `mdm.agent_protection@1` | Windows | Rust agent `protection.rs` (`AgentProtectionPlugin`) | `default_policies`, `policy` |
@@ -754,6 +758,7 @@ Every setting type (one schema in `schema/settings/`), the agent code that appli
 | `mdm.download_rules@1` | Android | Android `DpcBackend`, `Labels` | `app_force` |
 | `mdm.helpdesk@1` | Android, Windows, Linux, Freebsd | Rust agent `plugins/agent_config.rs` (`Helpdesk`); Android `DpcBackend`, `Labels`, `StatusActivity` | `setup` |
 | `mdm.install_plan@1` | Windows, Linux, Freebsd, Android | Rust agent `install_plan.rs` (`Setting`); Android `DpcBackend`, `Labels` | schema validation only |
+| `mdm.install_prompts@1` | Android | Android `DpcBackend`, `Labels` | schema validation only |
 | `mdm.kiosk_unlock@1` | Android | Android `DpcBackend`, `Labels` | schema validation only |
 | `mdm.location@1` | Android | Android `DpcBackend`, `Labels` | schema validation only |
 | `mdm.offline_codes@1` | Windows, Linux, Android | Rust agent `kiosk_unlock.rs` (`OfflineCodes`); Android `DpcBackend`, `Labels` | `setup` |
@@ -914,7 +919,7 @@ flowchart TB
     ROOT["Root CA per tenant<br/>offline (mydmctl keytool ca-root-new)"]
     IDCA["Device identity CA"]
     TLSCA["Server TLS CA"]
-    NETCA["Network CA (802.1X, planned)"]
+    NETCA["Network CA (company Wi-Fi, 802.1X)"]
     EDGECA["Edge CA (branch edges)"]
     DC["Device certificates"]
     SC["Server certificates"]

@@ -26,4 +26,5 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | File | What it holds |
 | --- | --- |
 | `lib.rs` | Read an APK's identity on the server (PLAN.md, "App lifecycle and internal app store": "the server reads name, version, publisher… from the package"). |
+| `xml.rs` | Binary XML files of an APK (icons, vector drawings) as a small tree, and the values of a resource in every configuration. |
 <!-- modules:end -->

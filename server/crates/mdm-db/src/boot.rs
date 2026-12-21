@@ -285,16 +285,16 @@ pub fn facts(q: &std::collections::HashMap<String, String>) -> Facts {
         });
     let uuid = clean(q.get("uuid"), 36)
         .map(|u| u.to_ascii_lowercase())
-        .filter(|u| {
-            Uuid::parse_str(u).is_ok() && u.chars().any(|c| c != '0' && c != '-' && c != 'f')
-        });
+        // Some makers give every board the same UUID; such a one would mix machines up.
+        .filter(|u| mdm_core::firmware::meaningful_uuid(u));
     let meaningful = |s: &String| crate::devices::meaningful_serial(s);
+    let real = |s: &String| !mdm_core::firmware::is_placeholder(s);
     Facts {
         smbios_uuid: uuid,
         serial: clean(q.get("serial"), 128).filter(meaningful),
         mac,
-        manufacturer: clean(q.get("manufacturer"), 128),
-        product: clean(q.get("product"), 128),
+        manufacturer: clean(q.get("manufacturer"), 128).filter(real),
+        product: clean(q.get("product"), 128).filter(real),
         asset_tag: clean(q.get("asset"), 128).filter(meaningful),
         // Stored by the agent packages' names (iPXE says i386 and arm64).
         arch: clean(q.get("arch"), 16).map(|a| match a.as_str() {
@@ -635,7 +635,7 @@ const HOST_DEVICES: &str = "SELECT DISTINCT ON (m.host_id) m.host_id, m.id, m.ho
        WHERE h.tenant_id = $1 AND d.tenant_id = $1 AND d.status <> 'retired' AND ($2::uuid IS NULL OR h.id = $2)
       UNION ALL
       SELECT h.id, d.id, d.hostname, d.platform, d.device_group_id, d.last_seen, 1
-        FROM boot_hosts h JOIN devices d ON btrim(d.serial) = h.serial
+        FROM boot_hosts h JOIN devices d ON btrim(d.serial) = h.serial AND d.serial_source IS NULL
        WHERE h.tenant_id = $1 AND d.tenant_id = $1 AND d.status <> 'retired' AND d.platform <> 'android'
          AND ($2::uuid IS NULL OR h.id = $2)
     ) m ORDER BY m.host_id, m.rank, m.last_seen DESC NULLS LAST, m.id";

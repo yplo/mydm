@@ -7,7 +7,7 @@
 # Starts the VM, removes any old agent, enrolls by pasting the console's bash one-liner, applies a
 # policy (sysctl, password, firewall, credential vault), then checks drift correction, the firewall
 # and its drift, the escrowed root password, enforcement with the server unreachable, and unenroll
-# (settings undone). Shuts the VM down at the end: run the lab one at a time (AGENTS.md).
+# (settings undone). Shuts the VM down at the end: at most two lab VMs run at once (AGENTS.md).
 # Needs the lab server (server/deploy/lab-container.sh) reachable from the VM, with MDM_PUBLIC_URL and
 # MDM_BOOTSTRAP_URL set to this PC's VMnet8 address, and the Linux packages uploaded.
 set -u
@@ -17,7 +17,7 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 API=${API:-http://127.0.0.1:8080/api/v1}
 ADMIN=$(cat "$ROOT/.lab/admin.txt")
 VMRUN=${VMRUN:-"/c/Program Files/VMware/VMware Workstation/vmrun.exe"}
-VMX=$(cygpath -w "${LAB_VMS:-/f/VirtualMachines/mydm-lab}/$name/$name.vmx")
+VMX=$(cygpath -w "${LAB_VMS:-/e/VirtualMachines/mydm-lab}/$name/$name.vmx")
 HOST_IP=${HOST_IP:-192.168.243.1}
 # A branch test server reached another way (an SSH reverse tunnel): its address and ports on the VM.
 SERVER_IP=${SERVER_IP:-$HOST_IP}

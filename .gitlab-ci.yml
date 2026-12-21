@@ -58,6 +58,7 @@ variables:
   - android/**/*
   - schema/test-vectors/**/*
   - schema/inventory/**/*
+  - schema/app-icons/**/*
   - ui/assets/icon-packs/**/*
 
 # Web console (the image build also copies schema/ into its console stage).
@@ -267,7 +268,8 @@ agent-packages-linux:
     - sh agent/packaging/build-linux.sh
 
 # Windows exe and tray cross-built (MinGW-w64; llvm-mingw for arm64), then an unsigned MSI
-# (release MSIs are built from MSVC exes and signed offline).
+# (release MSIs are built from MSVC exes and signed offline). The Windows 7 to 8.1 agent needs MSVC
+# and nightly Rust: only GitHub builds it (job agent-windows7).
 agent-packages-windows:
   extends: .agent-packages
   parallel:
@@ -300,7 +302,7 @@ agent-packages-freebsd:
   extends: .agent-packages
   parallel:
     matrix:
-      - ARCHES: [x86_64, aarch64]
+      - ARCHES: [x86_64, aarch64, i686]
   variables:
     SYSROOT_DIR: $CI_PROJECT_DIR/.freebsd-sysroot
   cache:

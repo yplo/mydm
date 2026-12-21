@@ -4,12 +4,14 @@
 # Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 # Build the Linux agent packages inside a rust:1-bookworm container (see build.sh), for every
 # architecture in ARCHES (default: x86_64 aarch64 i686), cross-compiled from an x86_64 host:
-#   dist/mydm-agent-<version>-<arch>            static (musl) binary
-#   dist/mydm-tray-<version>-<arch>             static tray binary
-#   dist/mydm-agent_<version>_<debarch>.deb     Debian, Ubuntu (amd64, arm64, i386): the agent only
-#   dist/mydm-agent-<version>-1.<arch>.rpm      RHEL family, Fedora, SUSE: the agent only
-#   dist/mydm-agent-desktop_<version>_<debarch>.deb, dist/mydm-agent-desktop-<version>-1.<arch>.rpm
-#                                               desktop add-on: tray, status window, autostart, mydm-sync
+#   dist/mydm-agent-<version>-linux-<arch>       static (musl) binary
+#   dist/mydm-tray-<version>-linux-<arch>        static tray binary
+#   dist/mydm-agent-<version>-linux-<arch>.deb   Debian, Ubuntu: the agent only
+#   dist/mydm-agent-<version>-linux-<arch>.rpm   RHEL family, Fedora, SUSE: the agent only
+#   dist/mydm-agent-desktop-<version>-linux-<arch>.deb and .rpm
+#                                                desktop add-on: tray, status window, autostart, mydm-sync
+# File names carry the platform and the same <arch> word for every kind (schema/agents/variants.json);
+# inside the packages Debian's and rpm's own names for the architecture stay.
 # Headless machines install only mydm-agent; /mdm/install.sh adds mydm-agent-desktop where it
 # finds a graphical desktop. One static binary goes into every package, so it runs on any glibc or
 # musl distribution.
@@ -124,8 +126,8 @@ PAM="$CARGO_TARGET_DIR/$GNU/release/libpam_mydm.so"
 BIN="$CARGO_TARGET_DIR/$TARGET/release/mdm-agent"
 TRAY="$CARGO_TARGET_DIR/$TARGET/release/mdm-tray"
 SYNC="$CARGO_TARGET_DIR/$TARGET/release/mdm-sync"
-cp "$BIN" "$OUT/mydm-agent-$VERSION-$ARCH"
-cp "$TRAY" "$OUT/mydm-tray-$VERSION-$ARCH"
+cp "$BIN" "$OUT/mydm-agent-$VERSION-linux-$ARCH"
+cp "$TRAY" "$OUT/mydm-tray-$VERSION-linux-$ARCH"
 
 # ---- .deb: mydm-agent (headless) and mydm-agent-desktop (tray, menu entry, autostart) ----
 D=$(mktemp -d)
@@ -142,7 +144,7 @@ Section: admin
 Priority: optional
 Depends: systemd
 Suggests: mydm-agent-desktop
-Description: MyDM device management agent
+Description: MyDM Device Management Agent
  Enrolls the device with a MyDM server, applies signed policies and runs signed commands.
  Headless: the tray and the status window for desktops are in mydm-agent-desktop.
 EOF
@@ -170,7 +172,7 @@ if [ "$1" = remove ]; then
 fi
 EOF
 chmod 0755 "$D/DEBIAN/postinst" "$D/DEBIAN/prerm"
-dpkg-deb --root-owner-group --build "$D" "$OUT/mydm-agent_${VERSION}_$DEBARCH.deb" >/dev/null
+dpkg-deb --root-owner-group --build "$D" "$OUT/mydm-agent-$VERSION-linux-$ARCH.deb" >/dev/null
 rm -rf "$D"
 
 D=$(mktemp -d)
@@ -190,11 +192,11 @@ Priority: optional
 Depends: mydm-agent
 Recommends: libnss3-tools
 Suggests: gnome-shell-extension-appindicator, zenity | kdialog
-Description: MyDM device management agent: desktop add-on
+Description: MyDM Device Management Agent: Desktop Add-on
  The MyDM tray icon and the device status window (applications menu entry), started in every
  graphical session, and mydm-sync (settings sync, run as the person). Not needed on servers.
 EOF
-dpkg-deb --root-owner-group --build "$D" "$OUT/mydm-agent-desktop_${VERSION}_$DEBARCH.deb" >/dev/null
+dpkg-deb --root-owner-group --build "$D" "$OUT/mydm-agent-desktop-$VERSION-linux-$ARCH.deb" >/dev/null
 rm -rf "$D"
 
 # ---- .rpm: mydm-agent and its subpackage mydm-agent-desktop ----
@@ -211,14 +213,14 @@ cat > "$R/SPECS/mydm-agent.spec" <<EOF
 Name: mydm-agent
 Version: $VERSION
 Release: 1
-Summary: MyDM device management agent
+Summary: MyDM Device Management Agent
 License: LGPL-3.0-only
 Requires: systemd
 %description
 Enrolls the device with a MyDM server, applies signed policies and runs signed commands.
 Headless: the tray and the status window for desktops are in mydm-agent-desktop.
 %package desktop
-Summary: MyDM device management agent: desktop add-on
+Summary: MyDM Device Management Agent: Desktop Add-on
 Requires: mydm-agent
 # Only on desktops that have them, so nothing else pulls in GUI packages.
 Recommends: (gnome-shell-extension-appindicator if gnome-shell)
@@ -268,7 +270,9 @@ EOF
 # No BuildArch in the spec: rpmbuild refuses a foreign BuildArch ("No compatible architectures
 # found"), while --target <arch>-linux packages the cross-built binaries for that architecture.
 rpmbuild --quiet --define "_topdir $R" --target "$ARCH-linux" -bb "$R/SPECS/mydm-agent.spec"
-cp "$R"/RPMS/*/mydm-agent-*.rpm "$OUT/"
+for p in mydm-agent mydm-agent-desktop; do
+  cp "$R"/RPMS/*/"$p-$VERSION-1."*.rpm "$OUT/$p-$VERSION-linux-$ARCH.rpm"
+done
 rm -rf "$R"
 
 }

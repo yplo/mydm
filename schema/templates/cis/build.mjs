@@ -45,7 +45,7 @@ if (check && stale.length) {
 }
 if (!check) {
   for (const t of templates) {
-    const rules = t.settings.find((s) => s.type === "desktop.compliance_profile@1")?.value.profile.rules ?? [];
+    const rules = t.settings.find((s) => s.type.endsWith(".compliance_profile@1"))?.value.profile.rules ?? [];
     console.log(`${t.id}: ${rules.length} rules, ${t.settings.length} settings`);
   }
 }

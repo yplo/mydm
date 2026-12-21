@@ -9,21 +9,12 @@
 import { useEffect, useRef, useState } from "react";
 import { CircleCheck, KeyRound, LoaderCircle, ShieldCheck } from "lucide-react";
 import { api } from "./api";
+import { readOwnRoot } from "./caFiles";
+import { CaFilePicker } from "./caFormats";
+import { ceremony, download } from "./ceremonyModule";
 import { t, tj } from "./i18n";
 import { Note, Section } from "./ui";
 import { type Ceremony, type Choices, type Kit, type KeySetupState, type StepId, defaultChoices, kitFileName, kitFits, makeKeys, sameKeys, stage, steps } from "./keySetupSteps";
-
-/** Loads the WebAssembly module once, from the console's own files. */
-let loading: Promise<Ceremony> | null = null;
-function ceremony(): Promise<Ceremony> {
-  loading ??= (async () => {
-    const url = new URL("ceremony/mdm_ceremony.js", document.baseURI).href;
-    const m = await import(/* @vite-ignore */ url);
-    await m.default();
-    return m as unknown as Ceremony;
-  })();
-  return loading;
-}
 
 function stepLabel(id: StepId): string {
   switch (id) {
@@ -45,16 +36,8 @@ function stepLabel(id: StepId): string {
   return t("Sign the {role} certificate authority", { role: role.replace(/_/g, " ") });
 }
 
-function download(bytes: Uint8Array, name: string) {
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([bytes as BlobPart], { type: "application/octet-stream" }));
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
-}
-
 /** Opens a kit file the admin picks; the passphrase field is cleared afterwards. */
-function KitOpener({ c, onOpen, label }: { c: Ceremony; onOpen: (k: Kit) => string | null; label: string }) {
+export function KitOpener({ c, onOpen, label }: { c: Ceremony; onOpen: (k: Kit) => string | null; label: string }) {
   const file = useRef<HTMLInputElement>(null);
   const [pass, setPass] = useState("");
   const [err, setErr] = useState<string | null>(null);
@@ -234,6 +217,30 @@ export function KeySetup({ canManage }: { canManage: boolean }) {
               </label>
             ))}
           </fieldset>
+          <details>
+            <summary>{t("Use a root CA you already have")}</summary>
+            <p className="hint">{t("Pick a P12 file, or a PEM file with the certificate and its private key. The key goes into your recovery kit and is never sent. Agents use an ECDSA root (P-256 or P-384); an RSA root (4096 bits or more) serves clients that take only RSA. A root you don't bring is made here.")}</p>
+            {(["ecdsa", "rsa"] as const).map((f) => {
+              const r = choices.own?.[f];
+              return (
+                r && (
+                  <p key={f} style={{ overflowWrap: "anywhere" }}>
+                    {f.toUpperCase()}: <span className="mono">{r.sha256}</span>{" "}
+                    <button className="small" onClick={() => setChoices({ ...choices, own: { ...choices.own, [f]: undefined } })}>
+                      {t("Remove")}
+                    </button>
+                  </p>
+                )
+              );
+            })}
+            <CaFilePicker
+              label={t("Choose a root CA file")}
+              read={(m, file, password) => {
+                const own = readOwnRoot(m, file, password);
+                setChoices((ch) => ch && { ...ch, own: { ...ch.own, [own.family]: own.root_ca } });
+              }}
+            />
+          </details>
           <label className="field checkbox">
             <input type="checkbox" checked={choices.releaseKey} onChange={(e) => setChoices({ ...choices, releaseKey: e.target.checked })} />
             <span>{t("A release key, to sign agent releases yourself (most sites use the publisher's)")}</span>

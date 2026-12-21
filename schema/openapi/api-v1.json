@@ -3403,6 +3403,50 @@
     "x-mydm-permission": "app.view"
    }
   },
+  "/api/v1/app-updates/outdated": {
+   "get": {
+    "operationId": "app_updates.outdated",
+    "summary": "Every tracked app a device group's policies hold in an older version than the newest approved one (docs/design/app-lifecycle-and-internal-app-store.md, \"Updates and forced installs\").",
+    "tags": [
+     "/api/v1/app-updates"
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "description": "A whole list, without paging.",
+         "type": "object",
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/api.app_updates.OutdatedApp"
+           }
+          }
+         },
+         "required": [
+          "items"
+         ]
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "app.view"
+   }
+  },
   "/api/v1/app-updates/run": {
    "post": {
     "operationId": "app_updates.run_now",
@@ -4494,6 +4538,48 @@
      }
     },
     "x-mydm-permission": "app.view"
+   }
+  },
+  "/api/v1/app-updates/update": {
+   "post": {
+    "operationId": "app_updates.update_many",
+    "summary": "Move device groups to the newest approved version of several apps at once, all that are behind or the ones listed.",
+    "tags": [
+     "/api/v1/app-updates"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.app_updates.UpdateRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.app_updates.UpdateOut"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "policy.publish"
    }
   },
   "/api/v1/app-updates/versions": {
@@ -5670,7 +5756,7 @@
   "/api/v1/apps/{id}/icon": {
    "get": {
     "operationId": "apps.app_icon",
-    "summary": "The app's icon (copied from its feed by staging, PLAN.md \"Installed apps linked to feed packages\").",
+    "summary": "The app's icon (copied from its feed by staging, PLAN.md \"Installed apps linked to feed packages\", or read from its package), else the one for its category or its well-known name from the App Store's …",
     "tags": [
      "/api/v1/apps"
     ],
@@ -9389,6 +9475,100 @@
     "x-mydm-permission": "group.view"
    }
   },
+  "/api/v1/device-groups/{id}/pacing": {
+   "get": {
+    "operationId": "pacing.get_group",
+    "summary": "How many package downloads of this group run at once.",
+    "tags": [
+     "/api/v1/device-groups"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.pacing.GroupPacing"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "group.view (GET), group.edit (others)"
+   },
+   "put": {
+    "operationId": "pacing.put_group",
+    "summary": "Set or remove the group's own number.",
+    "tags": [
+     "/api/v1/device-groups"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.pacing.PacingBody"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.pacing.GroupPacing"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "group.view (GET), group.edit (others)"
+   }
+  },
   "/api/v1/device-groups/{id}/policies": {
    "get": {
     "operationId": "policy.get_group_policies",
@@ -9745,6 +9925,15 @@
       "description": "With `security=stale`: signatures older than this many days (1–365, default 7), as on the Security tools page.",
       "schema": {
        "type": "integer"
+      }
+     },
+     {
+      "name": "reconnect",
+      "in": "query",
+      "required": false,
+      "description": "`waiting`: only live devices whose certificate ended too long ago and that ask to come back (added 20 Dec 2026).",
+      "schema": {
+       "type": "string"
       }
      }
     ],
@@ -11554,6 +11743,124 @@
     "x-mydm-permission": "device.view"
    }
   },
+  "/api/v1/devices/{id}/reconnect": {
+   "get": {
+    "operationId": "reconnect.get",
+    "summary": "Whether a device whose certificate ended asks to come back.",
+    "tags": [
+     "/api/v1/devices"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.reconnect.ReconnectAnswer"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.view (GET); device.reconnect"
+   },
+   "post": {
+    "operationId": "reconnect.allow",
+    "summary": "Let a device back into its record: its next try within 7 days gets a new certificate, once.",
+    "tags": [
+     "/api/v1/devices"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.reconnect.ReconnectAllowed"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.view (GET); device.reconnect"
+   },
+   "delete": {
+    "operationId": "reconnect.withdraw",
+    "summary": "Take the permission back before the device used it.",
+    "tags": [
+     "/api/v1/devices"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Success, no body."
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.view (GET); device.reconnect"
+   }
+  },
   "/api/v1/devices/{id}/reinstall": {
    "post": {
     "operationId": "boot.arm_reinstall",
@@ -12387,6 +12694,114 @@
      }
     },
     "x-mydm-permission": "app.view"
+   }
+  },
+  "/api/v1/drivers/blocks": {
+   "get": {
+    "operationId": "drivers.blocks",
+    "summary": "The drivers devices don't get, whatever is approved.",
+    "tags": [
+     "/api/v1/drivers"
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.drivers.BlockList"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "app.view (GET), app.update.approve (others)"
+   },
+   "post": {
+    "operationId": "drivers.add_block",
+    "summary": "Block one driver, a class and/or provider, or every driver, for a group or for all.",
+    "tags": [
+     "/api/v1/drivers"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.drivers.NewBlock"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/db.drivers.Block"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "app.view (GET), app.update.approve (others)"
+   }
+  },
+  "/api/v1/drivers/blocks/{id}": {
+   "delete": {
+    "operationId": "drivers.remove_block",
+    "summary": "Lift a block.",
+    "tags": [
+     "/api/v1/drivers"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Success, no body."
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "app.update.approve"
    }
   },
   "/api/v1/drivers/inspect": {
@@ -14278,6 +14693,51 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/db.app_discovery.Lookup"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "app.view"
+   }
+  },
+  "/api/v1/installed-apps/matches": {
+   "post": {
+    "operationId": "installed_match.matches",
+    "summary": "The catalog app and the feed package each of these installed apps most likely is (at most 100 at once).",
+    "tags": [
+     "/api/v1/installed-apps"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.installed_match.Ask"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/api.installed_match.InstalledMatch"
+         }
         }
        }
       }
@@ -18911,6 +19371,17 @@
     "tags": [
      "/api/v1/service-catalog"
     ],
+    "parameters": [
+     {
+      "name": "platform",
+      "in": "query",
+      "required": false,
+      "description": "`windows` (default) or `linux`.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
     "responses": {
      "200": {
       "description": "Success.",
@@ -18939,11 +19410,20 @@
   "/api/v1/services": {
    "get": {
     "operationId": "services.fleet",
-    "summary": "Services seen on the fleet's Windows PCs, with how many devices have each start type and state, and the privilege-escalation findings.",
+    "summary": "Services seen on the fleet's Windows PCs (or Linux devices), with how many devices have each start type and state, and the privilege-escalation findings.",
     "tags": [
      "/api/v1/services"
     ],
     "parameters": [
+     {
+      "name": "platform",
+      "in": "query",
+      "required": false,
+      "description": "`windows` (default) or `linux`.",
+      "schema": {
+       "type": "string"
+      }
+     },
      {
       "name": "q",
       "in": "query",
@@ -19014,6 +19494,15 @@
       "name": "name",
       "in": "path",
       "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "platform",
+      "in": "query",
+      "required": false,
+      "description": "`windows` (default) or `linux`.",
       "schema": {
        "type": "string"
       }
@@ -23983,7 +24472,7 @@
      "packages": {
       "type": "array",
       "items": {
-       "$ref": "#/components/schemas/db.agent_updates.SourcePackage"
+       "$ref": "#/components/schemas/api.agent_updates.ListedPackage"
       }
      }
     },
@@ -24173,6 +24662,29 @@
      "published_at",
      "expires_at",
      "agent_versions"
+    ]
+   },
+   "api.agent_updates.ListedPackage": {
+    "description": "A package of the publisher's index, with the systems the index says it is made for.",
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/db.agent_updates.SourcePackage"
+     },
+     {
+      "type": "object",
+      "properties": {
+       "supports": {
+        "type": "array",
+        "items": {
+         "$ref": "#/components/schemas/core.updates.SupportedOs"
+        },
+        "description": "Empty when the held index doesn't say (indexes up to 26.12.16, versions it dropped)."
+       }
+      },
+      "required": [
+       "supports"
+      ]
+     }
     ]
    },
    "api.agent_updates.PlannedUpdate": {
@@ -28080,6 +28592,76 @@
      "package_id"
     ]
    },
+   "api.app_updates.OutdatedApp": {
+    "description": "An app a group's policy holds in an older version than the newest approved one.",
+    "type": "object",
+    "properties": {
+     "source_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "app_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "name": {
+      "type": "string"
+     },
+     "feed_name": {
+      "type": "string"
+     },
+     "group_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "group_name": {
+      "type": "string"
+     },
+     "policy_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "current_version": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Absent: the policy holds a package that didn't come from this feed."
+     },
+     "newest_version": {
+      "type": "string"
+     },
+     "rollout": {
+      "type": "string",
+      "description": "`automatic`: the group moves by itself when its extra days and deployment phase are over."
+     },
+     "held": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "`pinned` (the group is held on a version) or `paused` (the app's rollout is halted)."
+     },
+     "held_detail": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The version a group is pinned to, or why the rollout is paused."
+     }
+    },
+    "required": [
+     "source_id",
+     "app_id",
+     "name",
+     "feed_name",
+     "group_id",
+     "group_name",
+     "policy_id",
+     "newest_version",
+     "rollout"
+    ]
+   },
    "api.app_updates.PauseOut": {
     "type": "object",
     "properties": {
@@ -28287,6 +28869,28 @@
      "rollout",
      "extra_days",
      "pinned_version"
+    ]
+   },
+   "api.app_updates.SkippedApp": {
+    "type": "object",
+    "properties": {
+     "source_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "group_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "reason": {
+      "type": "string",
+      "description": "`pinned`, `paused`, `up_to_date` or `changed` (another version is the newest by now)."
+     }
+    },
+    "required": [
+     "source_id",
+     "group_id",
+     "reason"
     ]
    },
    "api.app_updates.SourceDetail": {
@@ -28511,6 +29115,108 @@
        "policies"
       ]
      }
+    ]
+   },
+   "api.app_updates.UpdateItem": {
+    "type": "object",
+    "properties": {
+     "source_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "group_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "version": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The version the caller saw as the newest; when another one is the newest by now, the item is skipped instead of rolling out a version nobody looked at."
+     }
+    },
+    "required": [
+     "source_id",
+     "group_id"
+    ]
+   },
+   "api.app_updates.UpdateOut": {
+    "type": "object",
+    "properties": {
+     "moved": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.app_updates.UpdatedApp"
+      }
+     },
+     "skipped": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.app_updates.SkippedApp"
+      }
+     }
+    },
+    "required": [
+     "moved",
+     "skipped"
+    ]
+   },
+   "api.app_updates.UpdateRequest": {
+    "type": "object",
+    "properties": {
+     "all": {
+      "type": "boolean",
+      "description": "Everything that is behind, except what is pinned or paused."
+     },
+     "group_ids": {
+      "type": [
+       "array",
+       "null"
+      ],
+      "items": {
+       "type": "string",
+       "format": "uuid"
+      },
+      "description": "With `all`: only these device groups."
+     },
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.app_updates.UpdateItem"
+      },
+      "description": "Instead of `all`: these apps in these groups."
+     }
+    }
+   },
+   "api.app_updates.UpdatedApp": {
+    "type": "object",
+    "properties": {
+     "source_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "group_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "version": {
+      "type": "string"
+     },
+     "policy_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "policy_version": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "source_id",
+     "group_id",
+     "version",
+     "policy_id",
+     "policy_version"
     ]
    },
    "api.app_updates.UrgentOut": {
@@ -29037,6 +29743,13 @@
       "$ref": "#/components/schemas/api.codesign.SignOutcome",
       "description": "Authenticode signing of an EXE or MSI that came unsigned (docs/design/code-signing.md)."
      },
+     "icon_sha256": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The icon found in the package (a PNG in the content store), which an App Store offer of it shows; null without one."
+     },
      "setting": {
       "description": "A ready `desktop.applications@1` value for a policy that installs this package."
      }
@@ -29045,6 +29758,7 @@
      "blob",
      "info",
      "signature",
+     "icon_sha256",
      "setting"
     ]
    },
@@ -31151,6 +31865,20 @@
      }
     }
    },
+   "api.drivers.BlockList": {
+    "type": "object",
+    "properties": {
+     "blocks": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/db.drivers.Block"
+      }
+     }
+    },
+    "required": [
+     "blocks"
+    ]
+   },
    "api.drivers.CacheUse": {
     "type": "object",
     "properties": {
@@ -31255,6 +31983,13 @@
      },
      "catalog": {
       "$ref": "#/components/schemas/api.drivers.CatalogState"
+     },
+     "blocks": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/db.drivers.Block"
+      },
+      "description": "Drivers devices don't get, whatever is approved."
      }
     },
     "required": [
@@ -31263,7 +31998,8 @@
      "cache",
      "lookups",
      "own_wsus",
-     "catalog"
+     "catalog",
+     "blocks"
     ]
    },
    "api.drivers.DriverRow": {
@@ -31275,7 +32011,16 @@
      "devices_needing": {
       "type": "integer",
       "minimum": 0,
-      "description": "Devices that have the hardware and run an older driver."
+      "description": "Devices that have the hardware and run an older driver, without those it is blocked for."
+     },
+     "devices_blocked": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Devices it would be an update for, if it weren't blocked for their group."
+     },
+     "blocked": {
+      "type": "boolean",
+      "description": "Blocked for every group, or for the group asked about (`group_id`)."
      },
      "approvals": {
       "type": "array",
@@ -31287,6 +32032,8 @@
     "required": [
      "driver",
      "devices_needing",
+     "devices_blocked",
+     "blocked",
      "approvals"
     ]
    },
@@ -31565,6 +32312,50 @@
      "driver",
      "problem"
     ]
+   },
+   "api.drivers.NewBlock": {
+    "type": "object",
+    "properties": {
+     "group_id": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "uuid",
+      "description": "The device group; every group when absent."
+     },
+     "update_id": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Only this driver (its catalog update ID)."
+     },
+     "driver_class": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Drivers of this class, e.g."
+     },
+     "provider": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Drivers of this provider, e.g."
+     },
+     "all_drivers": {
+      "type": "boolean",
+      "description": "Every driver: required when nothing else says what to block."
+     },
+     "reason": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    }
    },
    "api.drivers.ReportingDevices": {
     "type": "object",
@@ -32699,6 +33490,154 @@
      }
     ]
    },
+   "api.installed_match.AppRef": {
+    "description": "One app as devices report it.",
+    "type": "object",
+    "properties": {
+     "platform": {
+      "type": "string"
+     },
+     "app_key": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "platform",
+     "app_key"
+    ]
+   },
+   "api.installed_match.Ask": {
+    "description": "Body of `POST /api/v1/installed-apps/matches`.",
+    "type": "object",
+    "properties": {
+     "apps": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.installed_match.AppRef"
+      }
+     }
+    },
+    "required": [
+     "apps"
+    ]
+   },
+   "api.installed_match.CatalogMatch": {
+    "description": "A catalog app that is the same app.",
+    "type": "object",
+    "properties": {
+     "app_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "name": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "app_id",
+     "name"
+    ]
+   },
+   "api.installed_match.InstalledMatch": {
+    "description": "What one installed app was matched to; both are `null` when nothing fits.",
+    "type": "object",
+    "properties": {
+     "platform": {
+      "type": "string"
+     },
+     "app_key": {
+      "type": "string"
+     },
+     "package": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/api.installed_match.PackageMatch"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "catalog": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/api.installed_match.CatalogMatch"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "required": [
+     "platform",
+     "app_key",
+     "package",
+     "catalog"
+    ]
+   },
+   "api.installed_match.PackageMatch": {
+    "description": "The feed package an installed app most likely is.",
+    "type": "object",
+    "properties": {
+     "feed_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "feed_name": {
+      "type": "string"
+     },
+     "package_id": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "version": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "publisher": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "score": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "0 to 100: how well it fits; 100 for the same package name or a package MyDM knows."
+     },
+     "source_id": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "uuid",
+      "description": "The tracked app, when this package is tracked already."
+     },
+     "blocked": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The blocklist pattern that keeps it from being tracked."
+     }
+    },
+    "required": [
+     "feed_id",
+     "feed_name",
+     "package_id",
+     "name",
+     "version",
+     "publisher",
+     "score",
+     "source_id",
+     "blocked"
+    ]
+   },
    "api.key_setup.CaState": {
     "type": "object",
     "properties": {
@@ -33221,6 +34160,38 @@
     "required": [
      "updated"
     ]
+   },
+   "api.pacing.GroupPacing": {
+    "type": "object",
+    "properties": {
+     "downloads_at_once": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "This group's own number (0: no limit); `null`: it follows the server setting."
+     },
+     "default_downloads_at_once": {
+      "type": "integer",
+      "description": "The server setting for every group (`content.group_downloads_at_once`; 0: no limit)."
+     }
+    },
+    "required": [
+     "downloads_at_once",
+     "default_downloads_at_once"
+    ]
+   },
+   "api.pacing.PacingBody": {
+    "type": "object",
+    "properties": {
+     "downloads_at_once": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "0 to 10000 (0: no limit); `null` removes the group's own number."
+     }
+    }
    },
    "api.pass_through.PassThroughStatus": {
     "type": "object",
@@ -34042,7 +35013,7 @@
      },
      "confirm_warnings": {
       "type": "boolean",
-      "description": "The admin saw and accepts the warnings of `windows.service@1` settings that turn off a service Windows or MyDM relies on (contract §26.4)."
+      "description": "The admin saw and accepts the warnings of settings that turn off a service the system or MyDM relies on (`windows.service@1`, `linux.systemd_unit@1`; contract §26.4, §52.1)."
      }
     },
     "required": [
@@ -34831,6 +35802,32 @@
      "counts",
      "blocked",
      "setup"
+    ]
+   },
+   "api.reconnect.ReconnectAllowed": {
+    "description": "The device may come back until then, once.",
+    "type": "object",
+    "properties": {
+     "allowed_until": {
+      "type": "string",
+      "format": "date-time"
+     }
+    },
+    "required": [
+     "allowed_until"
+    ]
+   },
+   "api.reconnect.ReconnectAnswer": {
+    "description": "Whether a device asks to come back, and whether it may.",
+    "type": "object",
+    "properties": {
+     "state": {
+      "type": "string",
+      "description": "`none`: the device hasn't asked; `waiting`: it asked and was refused; `allowed`: its next try gets a new certificate."
+     }
+    },
+    "required": [
+     "state"
     ]
    },
    "api.releases.NewOfflineKey": {
@@ -40320,6 +41317,31 @@
      "paths"
     ]
    },
+   "core.compliance.AntimalwareExpect": {
+    "description": "What an [`Check::Antimalware`] rule asks of at least one product.",
+    "type": "object",
+    "properties": {
+     "enabled": {
+      "type": "boolean",
+      "description": "Protection is on: not off, paused or expired."
+     },
+     "signatures_current": {
+      "type": "boolean",
+      "description": "Definitions are not known to be out of date."
+     },
+     "products": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Catalog keys (`schema/inventory/security-tools.json`) that count."
+     }
+    },
+    "required": [
+     "enabled",
+     "signatures_current"
+    ]
+   },
    "core.compliance.AuditExpect": {
     "description": "What an audit subcategory must log.",
     "type": "object",
@@ -40565,6 +41587,42 @@
       "required": [
        "type",
        "name",
+       "expect"
+      ]
+     },
+     {
+      "description": "Something an Android phone can tell about itself ([`is_android_fact`]), e.g.",
+      "type": "object",
+      "properties": {
+       "type": {
+        "const": "android"
+       },
+       "fact": {
+        "type": "string"
+       },
+       "expect": {
+        "$ref": "#/components/schemas/core.compliance.Expect"
+       }
+      },
+      "required": [
+       "type",
+       "fact",
+       "expect"
+      ]
+     },
+     {
+      "description": "Any anti-malware product protects the device now: Microsoft Defender or another one (docs/design/third-party-antivirus.md).",
+      "type": "object",
+      "properties": {
+       "type": {
+        "const": "antimalware"
+       },
+       "expect": {
+        "$ref": "#/components/schemas/core.compliance.AntimalwareExpect"
+       }
+      },
+      "required": [
+       "type",
        "expect"
       ]
      },
@@ -41153,7 +42211,7 @@
         "type": "null"
        }
       ],
-      "description": "Replaces the expectation of a `registry`, `sysctl` or `security_policy` check, e.g. password length 14 instead of 12."
+      "description": "Replaces the expectation of a `registry`, `sysctl`, `security_policy` or `android` check, e.g. password length 14 instead of 12."
      },
      "remediation_value": {
       "description": "Replaces the remediation value (keeps its setting type)."
@@ -42847,6 +43905,13 @@
      },
      "what_breaks": {
       "type": "string"
+     },
+     "also": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Other names of the same thing (Linux: `sshd.service` beside `ssh.service`)."
      }
     },
     "required": [
@@ -42858,6 +43923,50 @@
      "max_build",
      "cis",
      "what_breaks"
+    ]
+   },
+   "core.updates.SupportedOs": {
+    "description": "One operating system a package supports.",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "As in [`OsRequirement`]: `windows`, `freebsd`, `android`, or the os-release `ID`."
+     },
+     "name": {
+      "type": "string",
+      "description": "Its name for people, e.g."
+     },
+     "min_version": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Inclusive, in the form [`OsRequirement`] uses: the Windows build number, the os-release `VERSION_ID`, the FreeBSD or Android release."
+     },
+     "min_name": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "What people call that version, where it differs (`1809` for Windows build 17763)."
+     },
+     "max_version": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "max_name": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "id",
+     "name"
     ]
    },
    "core.web_apps.Fields": {
@@ -47550,6 +48659,13 @@
        "null"
       ]
      },
+     "serial_source": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Where `serial` comes from when the firmware has no system serial number: `baseboard` or `system_uuid` (contract §44.7); absent for the system serial number."
+     },
      "os_version": {
       "type": [
        "string",
@@ -47715,6 +48831,72 @@
      "non_compliant",
      "not_seen_day",
      "not_seen"
+    ]
+   },
+   "db.drivers.Block": {
+    "description": "Drivers no device of the group gets (every group without one), whatever is approved: one catalog entry, a class and/or provider, or every driver when none of these is set.",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "device_group_id": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "uuid"
+     },
+     "driver_class": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "provider": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "update_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "title": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "That catalog entry's name."
+     },
+     "reason": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "created_by": {
+      "type": "string"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time"
+     }
+    },
+    "required": [
+     "id",
+     "device_group_id",
+     "driver_class",
+     "provider",
+     "update_id",
+     "title",
+     "reason",
+     "created_by",
+     "created_at"
     ]
    },
    "db.drivers.DriverUpdate": {
@@ -49459,7 +50641,7 @@
     ]
    },
    "db.pki.IssuedHealth": {
-    "description": "How the certificates MyDM issued stand, per kind of holder (`device`, `edge`, `staging`): each holder's newest certificate that isn't revoked, of holders still in use (devices not retired, edges and staging machines not revoked).",
+    "description": "How the certificates MyDM issued stand, per kind of holder (`device`, `edge`, `staging`, `network`): each holder's newest certificate that isn't revoked, of holders still in use (devices not retired, edges and staging machines not revoked).",
     "type": "object",
     "properties": {
      "kind": {
@@ -50624,6 +51806,13 @@
      },
      "writable": {
       "type": "integer"
+     },
+     "masked": {
+      "type": "integer",
+      "description": "Linux: blocked (masked), and failed at its last run."
+     },
+     "failed": {
+      "type": "integer"
      }
     },
     "required": [
@@ -50637,7 +51826,9 @@
      "running",
      "stopped",
      "unquoted_path",
-     "writable"
+     "writable",
+     "masked",
+     "failed"
     ]
    },
    "db.services.GroupCount": {
@@ -50662,7 +51853,7 @@
     ]
    },
    "db.services.Summary": {
-    "description": "Fleet totals for the console's Services tile: from each device's latest report, devices with a `windows.service@1` setting failed, rolled back by safe apply or waiting for a restart; from the inventory, devices reporting services and…",
+    "description": "Fleet totals for the console's Services tile: from each device's latest report, devices with a service setting (`windows.service@1`, `linux.systemd_unit@1`) failed, rolled back by safe apply or waiting for a restart; from the inventory,…",
     "type": "object",
     "properties": {
      "devices_reporting": {

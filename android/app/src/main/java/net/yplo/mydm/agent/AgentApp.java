@@ -24,6 +24,8 @@ public final class AgentApp extends Application {
     }
 
     public static final String CHANNEL = "mdm";
+    /** Questions before updates and restarts (contract §56). */
+    public static final String PROMPTS = "mdm_prompts";
 
     /**
      * Android 13+ asks before an app may post notifications. As device owner the agent grants
@@ -57,11 +59,27 @@ public final class AgentApp extends Application {
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel(CHANNEL, getString(R.string.channel_name), NotificationManager.IMPORTANCE_DEFAULT));
         net.yplo.mydm.agent.ui.InstallNotifications.createChannel(this);
+        nm.createNotificationChannel(new NotificationChannel(PROMPTS, getString(R.string.prompt_channel), NotificationManager.IMPORTANCE_HIGH));
         allowNotifications(this);
         // Android tells only running apps about a shutdown, never a receiver in the manifest; the push
         // service keeps this process running. Before enrollment the receiver does nothing.
         registerProtected(new net.yplo.mydm.agent.location.LocationReceiver(),
                 new android.content.IntentFilter(android.content.Intent.ACTION_SHUTDOWN));
+        // Likewise for apps installed, updated or removed: without a running process the periodic round
+        // finds the change.
+        android.content.IntentFilter apps = new android.content.IntentFilter();
+        apps.addAction(android.content.Intent.ACTION_PACKAGE_ADDED);
+        apps.addAction(android.content.Intent.ACTION_PACKAGE_REMOVED);
+        apps.addDataScheme("package");
+        registerProtected(new android.content.BroadcastReceiver() {
+            @Override
+            public void onReceive(android.content.Context c, android.content.Intent i) {
+                // An update is a removal and an addition: one of them is enough.
+                boolean half = android.content.Intent.ACTION_PACKAGE_REMOVED.equals(i.getAction())
+                        && i.getBooleanExtra(android.content.Intent.EXTRA_REPLACING, false);
+                if (!half) SyncJobService.appsChanged(c);
+            }
+        }, apps);
         if (AgentStore.get(this).isEnrolled()) {
             // Revoked CA certificates of the server, refused from the first connection on (contract §50.1).
             com.github.openjson.JSONObject revokedCfg = AgentStore.get(this).config();

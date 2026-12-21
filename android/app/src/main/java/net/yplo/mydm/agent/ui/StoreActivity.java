@@ -151,6 +151,8 @@ public final class StoreActivity extends AgentActivity {
     }
 
     private final Runnable refreshSoon = this::refresh;
+    /** Redraws the menu when the person's pause ends while the store is open. */
+    private final PauseEndWatch pauseWatch = new PauseEndWatch(this, this::drawPause);
 
     /**
      * Pause downloads or Resume in the top bar's menu (contract §45.3: "on the status screen and in
@@ -164,15 +166,21 @@ public final class StoreActivity extends AgentActivity {
         String c = net.yplo.mydm.agent.backend.DownloadGate.pauseControl(this, kiosk);
         if (net.yplo.mydm.core.DownloadRules.CONTROL_RESUME.equals(c)) {
             bar.getMenu().add(R.string.downloads_resume).setOnMenuItemClickListener(i -> {
-                PausePicker.resume(this, this::drawPause);
+                PausePicker.resume(this, this::pauseChanged);
                 return true;
             });
         } else if (net.yplo.mydm.core.DownloadRules.CONTROL_PAUSE.equals(c)) {
             bar.getMenu().add(R.string.downloads_pause).setOnMenuItemClickListener(i -> {
-                PausePicker.show(this, kiosk, this::drawPause);
+                PausePicker.show(this, kiosk, this::pauseChanged);
                 return true;
             });
         }
+    }
+
+    /** The person paused or resumed: redraw, and time the redraw at the new pause's end. */
+    private void pauseChanged() {
+        drawPause();
+        pauseWatch.start();
     }
 
     @Override
@@ -180,6 +188,7 @@ public final class StoreActivity extends AgentActivity {
         super.onResume();
         all = available();
         drawPause();
+        pauseWatch.start();
         JSONObject agentUi = StatusActivity.agentUi(AgentStore.get(this));
         boolean allowed = agentUi.optBoolean("store_show_unapproved", false);
         unapproved.setVisibility(allowed ? View.VISIBLE : View.GONE);
@@ -205,6 +214,7 @@ public final class StoreActivity extends AgentActivity {
     protected void onPause() {
         super.onPause();
         unregisterReceiver(packages);
+        pauseWatch.stop();
     }
 
     private final android.content.BroadcastReceiver packages = new android.content.BroadcastReceiver() {
@@ -467,7 +477,7 @@ public final class StoreActivity extends AgentActivity {
         ImageView icon = new ImageView(this);
         android.graphics.Bitmap b = WebAppShortcuts.icon(this, app);
         if (b != null) icon.setImageBitmap(b);
-        else setCategoryIcon(icon, null);
+        else setCategoryIcon(icon, it.name, null);
         LinearLayout words = Ui.column(this);
         TextView title = Ui.title(this, it.name);
         title.setMaxLines(2);
@@ -499,7 +509,7 @@ public final class StoreActivity extends AgentActivity {
         try {
             icon.setImageDrawable(pm.getApplicationIcon(pkg));
         } catch (PackageManager.NameNotFoundException e) {
-            setCategoryIcon(icon, it.category);
+            setCategoryIcon(icon, it.name, it.category);
         }
         boolean fromPlay = v.optBoolean(FROM_PLAY, false);
         LinearLayout words = Ui.column(this);
@@ -590,7 +600,7 @@ public final class StoreActivity extends AgentActivity {
             act.setOnClickListener(x -> ask(c, name));
         }
         ImageView icon = new ImageView(this);
-        setCategoryIcon(icon, c.optString("category", null));
+        setCategoryIcon(icon, c.optString("name", null), c.optString("category", null));
         return rowShell(words, icon, act);
     }
 
@@ -599,9 +609,9 @@ public final class StoreActivity extends AgentActivity {
      * kind (mdm.agent_ui@1 store_icon_overrides, store_icon_pack), else the policy's icon set
      * ({@link StoreIcons}, {@link IconPacks}).
      */
-    private void setCategoryIcon(ImageView icon, String category) {
+    private void setCategoryIcon(ImageView icon, String name, String category) {
         JSONObject ui = StatusActivity.agentUi(AgentStore.get(this));
-        String kind = StoreIcons.kindFor(category);
+        String kind = StoreIcons.kindForApp(name, category);
         android.graphics.Bitmap b = net.yplo.mydm.agent.backend.StoreIconOverrides.forKind(this, ui, kind);
         if (b == null) b = IconPacks.of(this, StoreIcons.resolve(ui.optString("store_icons", "auto")), kind);
         if (b != null) icon.setImageBitmap(b);

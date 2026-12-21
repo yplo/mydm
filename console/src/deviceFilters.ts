@@ -28,6 +28,8 @@ export interface DeviceFilter {
   security?: string;
   /** With `security: "stale"`: signatures older than this many days. */
   staleDays?: number;
+  /** Only devices asking to come back after their certificate ended. */
+  reconnect?: boolean;
   /** Only devices in this device group (its id). */
   group?: string;
 }
@@ -39,7 +41,7 @@ export const SEEN = ["recent", "not_seen", "never"];
 export const SERVICES = ["reporting", "finding", "failed", "rolled_back", "pending_reboot"];
 
 /** The keys in the order they are written, so one filter always has one address. */
-const KEYS = ["group", "platform", "compliance", "seen", "unassigned", "held", "noProfileResults", "services", "security", "staleDays"] as const;
+const KEYS = ["group", "platform", "compliance", "seen", "unassigned", "held", "noProfileResults", "services", "security", "staleDays", "reconnect"] as const;
 
 /** Address names of keys whose own name differs. */
 const PARAM: Partial<Record<(typeof KEYS)[number], string>> = { noProfileResults: "profile_results" };
@@ -50,6 +52,7 @@ export function devicesHref(f: DeviceFilter = {}): string {
   for (const k of KEYS) {
     const v = f[k];
     if (k === "noProfileResults" && v) q.set(PARAM[k]!, "none");
+    else if (k === "reconnect" && v) q.set(k, "waiting");
     else if (k === "staleDays" && typeof v === "number") q.set("stale_days", String(v));
     else if (v === true) q.set(k, "1");
     else if (typeof v === "string" && v) q.set(k, v);
@@ -75,6 +78,7 @@ export function parseDeviceFilter(route: string): DeviceFilter {
   const group = q.get("group");
   if (group && /^[0-9a-f-]{36}$/i.test(group)) f.group = group;
   if (q.get("profile_results") === "none") f.noProfileResults = true;
+  if (q.get("reconnect") === "waiting") f.reconnect = true;
   const services = q.get("services");
   if (services && SERVICES.includes(services)) f.services = services;
   const security = q.get("security");
@@ -96,6 +100,7 @@ export function deviceFilterQuery(f: DeviceFilter): string {
   if (f.unassigned) s += "&unassigned=true";
   if (f.held) s += "&downloads_held=true";
   if (f.noProfileResults) s += "&profile_results=none";
+  if (f.reconnect) s += "&reconnect=waiting";
   if (f.services) s += `&services=${encodeURIComponent(f.services)}`;
   if (f.security) s += `&security=${encodeURIComponent(f.security)}`;
   if (f.security === "stale" && f.staleDays) s += `&stale_days=${f.staleDays}`;
@@ -149,11 +154,11 @@ export function securityLabel(key: string, staleDays?: number): string {
 
 /** What a number of Compliance > Services counts, in words (the tile's own label). */
 export function servicesLabel(key: string): string {
-  if (key === "reporting") return t("PCs reporting services");
-  if (key === "finding") return t("PCs with a finding");
-  if (key === "failed") return t("PCs with a service setting failed");
-  if (key === "rolled_back") return t("PCs where safe apply undid a change");
-  if (key === "pending_reboot") return t("PCs waiting for a restart");
+  if (key === "reporting") return t("Devices reporting services");
+  if (key === "finding") return t("Devices with a finding");
+  if (key === "failed") return t("Devices with a service setting failed");
+  if (key === "rolled_back") return t("Devices where safe apply undid a change");
+  if (key === "pending_reboot") return t("Devices waiting for a restart");
   return key;
 }
 
@@ -166,7 +171,7 @@ export function filterChips(f: DeviceFilter, days?: number, groupName?: (id: str
     return rest;
   };
   if (f.group) out.push({ key: "group", label: `${t("Group")}: ${groupName?.(f.group) ?? f.group.slice(0, 8)}`, without: drop("group") });
-  if (f.platform) out.push({ key: "platform", label: `${t("Platform")}: ${platformLabel(f.platform)}`, without: drop("platform") });
+  if (f.platform) out.push({ key: "platform", label: `${t("Platform")}: ${platformLabel(f.platform)}`, without: f.platform === "linux" ? { ...drop("platform"), services: undefined } : drop("platform") }); // the services filter means Windows without it
   if (f.compliance) out.push({ key: "compliance", label: `${t("Last policy report")}: ${stateLabel(f.compliance)}`, without: drop("compliance") });
   if (f.seen) out.push({ key: "seen", label: `${t("Last seen")}: ${seenLabel(f.seen, days)}`, without: drop("seen") });
   if (f.unassigned) out.push({ key: "unassigned", label: t("Only devices without a user"), without: drop("unassigned") });
@@ -176,7 +181,8 @@ export function filterChips(f: DeviceFilter, days?: number, groupName?: (id: str
     delete rest.staleDays;
     out.push({ key: "security", label: `${t("Security tools")}: ${securityLabel(f.security, f.staleDays)}`, without: rest });
   }
-  if (f.services) out.push({ key: "services", label: `${t("Windows services")}: ${servicesLabel(f.services)}`, without: drop("services") });
+  if (f.services) out.push({ key: "services", label: `${f.platform === "linux" ? t("Linux services") : t("Windows services")}: ${servicesLabel(f.services)}`, without: drop("services") });
+  if (f.reconnect) out.push({ key: "reconnect", label: t("Devices asking to come back"), without: drop("reconnect") });
   if (f.noProfileResults) out.push({ key: "noProfileResults", label: t("Without compliance profile results"), without: drop("noProfileResults") });
   return out;
 }

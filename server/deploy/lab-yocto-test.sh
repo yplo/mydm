@@ -33,7 +33,7 @@ case "$(uname -s)" in
     CACHE_IN=$(to_wsl "$CACHE") ;;
   *) w() { "$@"; }; ROOT_IN=$ROOT; CACHE=${YOCTO_CACHE:-$ROOT/../mydm-yocto-cache}; CACHE_IN=$CACHE ;;
 esac
-BIN="mydm-agent-$VERSION-x86_64"
+BIN="mydm-agent-$VERSION-linux-x86_64"
 # kas runs bitbake as the user builder; 1000 owns the WSL mounts of the Windows drives.
 kas() {
   w nice -n 10 podman run --rm --user root --network host -v "$VOLUME:/work" -v "$CACHE_IN:/cache" \

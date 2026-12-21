@@ -147,7 +147,7 @@ public final class SyncEngine {
     public static final List<String> COMMAND_TYPES = java.util.Arrays.asList(
             "sync", "lock", "reboot", "wipe", "reset_password", "message", "unenroll",
             "remove_work_profile", "start_lost_mode", "stop_lost_mode", "locate", "pause_kiosk", "pause_work_apps",
-            "app_control_train", "app_control_allow", "app_control_suspend");
+            "app_control_train", "app_control_allow", "app_control_suspend", "compliance_check");
 
     private final Http http;
     private final String platform;

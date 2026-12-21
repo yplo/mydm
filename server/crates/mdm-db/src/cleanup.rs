@@ -366,6 +366,7 @@ pub async fn content_by_category(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result
              WHERE v.tenant_id = $1
             UNION ALL SELECT sha256, 'apps', 1 FROM app_versions WHERE tenant_id = $1
             UNION ALL SELECT icon_sha256, 'apps', 1 FROM apps WHERE tenant_id = $1
+            UNION ALL SELECT icon_sha256, 'apps', 1 FROM package_icons WHERE tenant_id = $1
             UNION ALL SELECT content_sha256, 'windows_updates', 2 FROM os_update_files WHERE tenant_id = $1
             UNION ALL SELECT sha256, 'update_catalogs', 3 FROM os_update_catalogs WHERE tenant_id = $1
             UNION ALL SELECT catalog_sha256, 'update_catalogs', 3 FROM os_updates WHERE tenant_id = $1
@@ -413,9 +414,12 @@ pub async fn database_sizes(pool: &PgPool, limit: i64) -> sqlx::Result<(i64, Vec
         .fetch_one(pool)
         .await?;
     let tables: Vec<(String, i64)> = sqlx::query_as(
-        "SELECT c.relname::text, pg_total_relation_size(c.oid)
+        // The months of a split table count as that table.
+        "SELECT r.relname::text, sum(pg_total_relation_size(c.oid))::bigint
            FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+           JOIN pg_class r ON r.oid = COALESCE(pg_partition_root(c.oid), c.oid)
           WHERE c.relkind IN ('r', 'p') AND n.nspname = 'public'
+          GROUP BY r.relname
           ORDER BY 2 DESC LIMIT $1",
     )
     .bind(limit)
@@ -443,6 +447,11 @@ pub struct HistoryRule {
     pub child: Option<(&'static str, &'static str)>,
     /// The deleted row's key, as the child's column names it.
     pub key: &'static str,
+    /// For a table split by month ("Build spec: monthly partitions" in docs/design/
+    /// scalability-device-side-decisions-queues-and-server-pools.md): the column it is split by.
+    /// Its rows are named by primary key: each month has its own file, so a `ctid` alone would
+    /// also name rows of other months.
+    pub split: Option<&'static str>,
 }
 
 /// Every history table the cleanup prunes, in order: script runs before commands, since a run
@@ -456,6 +465,7 @@ pub const HISTORY: &[HistoryRule] = &[
                  WHERE n.device_id = t.device_id AND n.id > t.id)",
         child: None,
         key: "id",
+        split: Some("received_at"),
     },
     HistoryRule {
         table: "compliance_results",
@@ -466,6 +476,7 @@ pub const HISTORY: &[HistoryRule] = &[
                    AND n.rule_id = t.rule_id AND n.id > t.id)",
         child: None,
         key: "id",
+        split: Some("checked_at"),
     },
     HistoryRule {
         table: "script_runs",
@@ -474,6 +485,7 @@ pub const HISTORY: &[HistoryRule] = &[
                AND coalesce(t.finished_at, t.reported_at, t.queued_at) < $2",
         child: None,
         key: "run_id",
+        split: None,
     },
     HistoryRule {
         table: "device_commands",
@@ -485,6 +497,7 @@ pub const HISTORY: &[HistoryRule] = &[
                AND NOT EXISTS (SELECT 1 FROM password_resets p WHERE p.command_id = t.id)",
         child: None,
         key: "id",
+        split: None,
     },
     HistoryRule {
         table: "wsus_events",
@@ -492,6 +505,7 @@ pub const HISTORY: &[HistoryRule] = &[
         cond: "t.received_at < $2",
         child: None,
         key: "id",
+        split: None,
     },
     HistoryRule {
         table: "user_signin_events",
@@ -499,6 +513,7 @@ pub const HISTORY: &[HistoryRule] = &[
         cond: "t.created_at < $2",
         child: None,
         key: "id",
+        split: None,
     },
     HistoryRule {
         table: "admin_access_requests",
@@ -507,6 +522,7 @@ pub const HISTORY: &[HistoryRule] = &[
                AND coalesce(t.removed_at, t.decided_at, t.request_expires_at, t.requested_at) < $2",
         child: None,
         key: "id",
+        split: None,
     },
     HistoryRule {
         table: "app_control_requests",
@@ -516,6 +532,7 @@ pub const HISTORY: &[HistoryRule] = &[
                AND coalesce(t.until, t.decided_at, t.expires_at, t.requested_at) < $2",
         child: None,
         key: "id",
+        split: None,
     },
     HistoryRule {
         table: "store_requests",
@@ -523,6 +540,7 @@ pub const HISTORY: &[HistoryRule] = &[
         cond: "t.state <> 'pending' AND coalesce(t.decided_at, t.requested_at) < $2",
         child: None,
         key: "id",
+        split: None,
     },
     HistoryRule {
         table: "credential_requests",
@@ -531,6 +549,7 @@ pub const HISTORY: &[HistoryRule] = &[
                AND coalesce(t.used_at, t.decided_at, t.expires_at) < $2",
         child: None,
         key: "id",
+        split: None,
     },
     HistoryRule {
         table: "signin_requests",
@@ -539,6 +558,7 @@ pub const HISTORY: &[HistoryRule] = &[
                AND coalesce(t.used_at, t.decided_at, t.expires_at) < $2",
         child: None,
         key: "id",
+        split: None,
     },
     HistoryRule {
         table: "boot_sessions",
@@ -549,6 +569,7 @@ pub const HISTORY: &[HistoryRule] = &[
                AND NOT EXISTS (SELECT 1 FROM enrollment_tokens e WHERE e.boot_session_id = t.id)",
         child: Some(("boot_session_events", "session_id")),
         key: "id",
+        split: None,
     },
     HistoryRule {
         table: "inventory_changes",
@@ -556,6 +577,7 @@ pub const HISTORY: &[HistoryRule] = &[
         cond: "t.received_at < $2",
         child: None,
         key: "id",
+        split: Some("received_at"),
     },
     HistoryRule {
         // The daily compliance summary (compliance_trend.rs): whole days before the cutoff.
@@ -564,6 +586,7 @@ pub const HISTORY: &[HistoryRule] = &[
         cond: "t.day < ($2::timestamptz AT TIME ZONE 'UTC')::date",
         child: None,
         key: "day",
+        split: None,
     },
 ];
 
@@ -598,19 +621,29 @@ pub async fn prune_history(
         .child
         .map(|(c, col)| format!(", c AS (DELETE FROM {c} WHERE {col} IN (SELECT {key} FROM gone))"))
         .unwrap_or_default();
+    let row = match rule.split {
+        Some(col) => format!("{key}, {col}"),
+        None => "ctid".into(),
+    };
     let sql = format!(
-        "WITH gone AS (DELETE FROM {table} WHERE ctid IN (
-             SELECT ctid FROM {table} t WHERE t.tenant_id = $1 AND {} LIMIT {HISTORY_BATCH})
+        "WITH gone AS (DELETE FROM {table} WHERE ({row}) IN (
+             SELECT {row} FROM {table} t WHERE t.tenant_id = $1 AND {} LIMIT {HISTORY_BATCH})
            RETURNING {key}){child}
          SELECT count(*) FROM gone",
         rule.cond
     );
     let mut total = 0;
     loop {
-        // Each batch is its own transaction; the flag lets the append-only guard of
-        // device_reports and inventory_changes allow this delete and nothing else.
+        // Each batch is its own transaction; the flag lets the guards of the
+        // append-only history tables allow this delete and nothing else. For a split table the value
+        // says that the statement knows about months; their guards refuse the plain `on`.
         let mut tx = pool.begin().await?;
-        sqlx::query("SELECT set_config('mdm.history_prune', 'on', true)")
+        sqlx::query("SELECT set_config('mdm.history_prune', $1, true)")
+            .bind(if rule.split.is_some() {
+                "partitioned"
+            } else {
+                "on"
+            })
             .execute(&mut *tx)
             .await?;
         let n: i64 = sqlx::query_scalar(&sql)
@@ -624,4 +657,34 @@ pub async fn prune_history(
             return Ok(total);
         }
     }
+}
+
+/// Make the months of the split history tables that are missing, up to three ahead; how many were
+/// made. Rows that come without a month wait in the default partition, so a failure loses nothing.
+pub async fn make_history_months(pool: &PgPool) -> sqlx::Result<i32> {
+    sqlx::query_scalar("SELECT mdm_history_partitions()")
+        .fetch_one(pool)
+        .await
+}
+
+/// Drop the months of a split table that ended before `cutoff`, which must be the longest limit
+/// of any tenant; the rows deleted per tenant. The newest row per device (and per rule) that the
+/// table always keeps stays. Only outside a request: `mdm_app` may not call it.
+pub async fn drop_history_months(
+    pool: &PgPool,
+    table: &str,
+    cutoff: DateTime<Utc>,
+) -> sqlx::Result<Vec<(Uuid, i64)>> {
+    sqlx::query_as("SELECT tenant, deleted FROM mdm_history_drop_months($1, $2)")
+        .bind(table)
+        .bind(cutoff)
+        .fetch_all(pool)
+        .await
+}
+
+/// Every tenant, for limits that must hold for all of them.
+pub async fn tenant_ids(pool: &PgPool) -> sqlx::Result<Vec<Uuid>> {
+    sqlx::query_scalar("SELECT id FROM tenants ORDER BY id")
+        .fetch_all(pool)
+        .await
 }

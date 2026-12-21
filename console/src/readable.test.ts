@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 import { describe, expect, it } from "vitest";
-import { accountsBySource, accountSourceLabel, columnsOf, engineName, filterRows, formatBytes, inventoryOrder, isRows, labelFor, scalarText, skewText, usedPercent } from "./readable";
+import { accountSourceLabel, accountsBySource, columnsOf, engineName, filterRows, formatBytes, hardwareName, isPlaceholder, withoutPlaceholders, inventoryOrder, isRows, labelFor, scalarText, serialSourceText, skewText, usedPercent } from "./readable";
 
 describe("readable JSON", () => {
   it("formats sizes in binary steps", () => {
@@ -85,5 +85,29 @@ describe("directory accounts", () => {
       { source: "local", count: 1 },
       { source: "mydm", count: 1 },
     ]);
+  });
+});
+
+describe("hardware name and serial source", () => {
+  it("shows the maker once", () => {
+    expect(hardwareName({ manufacturer: "Micro Computer (HK) Tech Limited", model: "Venus series" })).toBe("Micro Computer (HK) Tech Limited Venus series");
+    expect(hardwareName({ manufacturer: "HP", product_name: "HP EliteBook 840 G8", model: "HP EliteBook 840 G8" })).toBe("HP EliteBook 840 G8");
+    expect(hardwareName({ manufacturer: "LENOVO", model: "20XWCTO1WW", product_name: "ThinkPad X1 Carbon Gen 9" })).toBe("LENOVO ThinkPad X1 Carbon Gen 9");
+    expect(hardwareName({ manufacturer: null, model: "Pixel 8" })).toBe("Pixel 8");
+    expect(hardwareName(undefined)).toBe("");
+  });
+  it("hides firmware placeholders", () => {
+    for (const s of ["Default string", "To Be Filled By O.E.M.", "System Product Name", "", "00000000", "None", null]) expect(isPlaceholder(s), String(s)).toBe(true);
+    for (const s of ["Venus series", "K7BSC784042A1040988", "X1", 0, false]) expect(isPlaceholder(s), String(s)).toBe(false);
+    expect(withoutPlaceholders({ model: "Venus series", serial: "Default string", asset_tag: null, cpu_count: 16, disks: [{ mount: "C:", removable: false }] })).toEqual({
+      model: "Venus series",
+      cpu_count: 16,
+      disks: [{ mount: "C:", removable: false }],
+    });
+    expect(hardwareName({ manufacturer: "System manufacturer", model: "Venus series" })).toBe("Venus series");
+  });
+  it("names where a serial comes from", () => {
+    expect(serialSourceText("baseboard")).toBe("Mainboard serial number");
+    expect(serialSourceText(undefined)).toBe("");
   });
 });

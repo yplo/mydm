@@ -44,6 +44,7 @@ SCHEMA = {
     "settings": ["mdm-core", "mdm-api", "mdm-device"],
     "templates": ["mdm-api", "mdm-admx"],
     "app-families": ["mdm-api"],
+    "app-icons": ["mdm-core"],
     "app-templates": ["mdm-api"],
     "test-vectors": ["mdm-core"],
     "inventory": ["mdm-core"],
@@ -53,6 +54,7 @@ SCHEMA = {
     "openapi": ["mdm-api"],
     "user-sync": ["mdm-core", "mdm-api"],
     "demo": ["mdm-api"],
+    "agents": ["mdm-core", "mdm-keytool"],
 }
 
 # Files outside the workspace that packages embed (include_str!), and the packages that do.

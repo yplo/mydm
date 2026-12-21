@@ -42,6 +42,7 @@
     <string name="setting_android_restrictions">Pembatasan perangkat</string>
     <string name="setting_android_system_update">Pembaruan sistem</string>
     <string name="setting_android_wifi">Jaringan Wi-Fi</string>
+    <string name="setting_android_time">Waktu dan zona waktu</string>
     <string name="setting_android_ca_certificate">Sertifikat tepercaya</string>
     <string name="setting_android_applications">Aplikasi terkelola</string>
     <string name="setting_android_kiosk">Mode kios</string>
@@ -272,6 +273,7 @@
     </plurals>
     <string name="usersync_copied">Disalin. Akan dihapus dari papan klip dalam 60 detik.</string>
     <string name="setting_mdm_download_rules">Unduhan saat roaming dan di jaringan terukur</string>
+    <string name="setting_android_compliance_profile">Pemeriksaan kepatuhan</string>
     <string name="setting_mdm_agent_storage">Anggaran penyimpanan agen</string>
     <string name="section_downloads">Unduhan</string>
     <string name="key_downloads">Unduhan aplikasi</string>
@@ -302,4 +304,26 @@
     <string name="work_apps_resumed_body">Perangkat ini kembali memenuhi persyaratan organisasi Anda, dan aplikasi kerja Anda sudah kembali.</string>
     <string name="wp_signin_title">Masuk untuk menyelesaikan penyiapan aplikasi kerja</string>
     <string name="wp_signin_body">Organisasi Anda meminta Anda masuk sebelum aplikasi kerja di ponsel ini disiapkan. Ketuk untuk masuk; halaman menampilkan kode %1$s.</string>
+    <string name="reenroll_title">Pendaftaran ulang diperlukan</string>
+    <string name="reenroll_body">Perangkat ini terlalu lama tidak terhubung sehingga tidak dapat tersambung kembali sendiri. Setelan Anda tetap berlaku. Minta departemen TI Anda mendaftarkannya lagi.</string>
+    <string name="setting_mdm_install_prompts">Tanya sebelum pembaruan dan mulai ulang</string>
+    <string name="prompt_channel">Pembaruan dan mulai ulang</string>
+    <string name="prompt_updates_title">Pembaruan sudah siap</string>
+    <string name="prompt_restart_title">Ponsel Anda perlu dimulai ulang</string>
+    <string name="prompt_updates_text">Pemasangan menutup aplikasi ini jika sedang terbuka. Tanpa jawaban, ini dilakukan paling lambat %1$s.</string>
+    <string name="prompt_restart_text">Simpan pekerjaan Anda dahulu. Tanpa jawaban, ini dilakukan paling lambat %1$s.</string>
+    <string name="prompt_countdown_updates">Aplikasi ini akan ditutup dan diperbarui pada %1$s. Simpan pekerjaan Anda.</string>
+    <string name="prompt_countdown_restart">Ponsel Anda akan dimulai ulang pada %1$s. Simpan pekerjaan Anda.</string>
+    <string name="prompt_power_title">Isi daya ponsel untuk memulai ulang</string>
+    <string name="prompt_power_text">Ponsel dimulai ulang dengan sendirinya saat diisi daya atau baterai mencapai %1$d%%.</string>
+    <string name="prompt_install_now">Pasang sekarang</string>
+    <string name="prompt_restart_now">Mulai ulang sekarang</string>
+    <string name="prompt_later">Nanti</string>
+    <string name="prompt_one_hour">Dalam 1 jam</string>
+    <string name="prompt_four_hours">Dalam 4 jam</string>
+    <string name="prompt_tomorrow">Besok pukul %1$s</string>
+    <string name="prompt_restart_item">Mulai ulang ponsel</string>
+    <plurals name="prompt_left">
+        <item quantity="other">Anda dapat menundanya %1$d kali lagi.</item>
+    </plurals>
 </resources>

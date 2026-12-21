@@ -233,9 +233,97 @@ pub fn icon_type(b: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// The shorter side of a raster icon in pixels, from its header alone (nothing is decoded). Of an
+/// .ico the largest picture. `None` when the header doesn't say.
+pub fn icon_px(b: &[u8]) -> Option<u32> {
+    let le = |i: usize| Some(u32::from(u16::from_le_bytes([*b.get(i)?, *b.get(i + 1)?])));
+    let be = |i: usize| Some(u32::from(u16::from_be_bytes([*b.get(i)?, *b.get(i + 1)?])));
+    let (w, h) = match icon_type(b)? {
+        "image/png" => {
+            let at = |i: usize| Some(u32::from_be_bytes(b.get(i..i + 4)?.try_into().ok()?));
+            (b.get(12..16)? == b"IHDR").then_some(())?;
+            (at(16)?, at(20)?)
+        }
+        "image/gif" => (le(6)?, le(8)?),
+        "image/x-icon" => {
+            // One byte a side; 0 stands for 256.
+            let side = |i: usize| b.get(i).map(|v| if *v == 0 { 256 } else { u32::from(*v) });
+            (0..le(4)? as usize)
+                .map_while(|n| Some((side(6 + 16 * n)?, side(7 + 16 * n)?)))
+                .max_by_key(|(w, h)| *w.min(h))?
+        }
+        "image/jpeg" => {
+            let mut i = 2;
+            loop {
+                let marker = *b.get(i + 1)?;
+                if b.get(i) != Some(&0xFF) {
+                    return None;
+                }
+                match marker {
+                    // Padding before a marker.
+                    0xFF => i += 1,
+                    // The frame header; C4, C8 and CC are something else.
+                    0xC0..=0xCF if !matches!(marker, 0xC4 | 0xC8 | 0xCC) => {
+                        break (be(i + 7)?, be(i + 5)?)
+                    }
+                    _ => i += 2 + be(i + 2)? as usize,
+                }
+            }
+        }
+        "image/webp" => match b.get(12..16)? {
+            b"VP8X" => {
+                let at = |i: usize| Some(le(i)? + (u32::from(*b.get(i + 2)?) << 16) + 1);
+                (at(24)?, at(27)?)
+            }
+            b"VP8L" => {
+                let v = u32::from_le_bytes(b.get(21..25)?.try_into().ok()?);
+                ((v & 0x3FFF) + 1, (v >> 14 & 0x3FFF) + 1)
+            }
+            b"VP8 " => (le(26)? & 0x3FFF, le(28)? & 0x3FFF),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    Some(w.min(h)).filter(|px| *px > 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn icon_sizes_from_headers() {
+        let png = |w: u32, h: u32| {
+            let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+            b.extend(w.to_be_bytes());
+            b.extend(h.to_be_bytes());
+            b
+        };
+        assert_eq!(icon_px(&png(128, 96)), Some(96));
+        assert_eq!(icon_px(&png(0, 96)), None);
+        assert_eq!(icon_px(&png(128, 96)[..20]), None);
+        assert_eq!(icon_px(b"GIF89a\x30\0\x20\0"), Some(32));
+        // 16, 256 (0) and 48 pixels: the largest counts; a list cut short gives what is there.
+        let mut ico = vec![0, 0, 1, 0, 3, 0];
+        for side in [16u8, 0, 48] {
+            ico.extend([side, side]);
+            ico.extend([0; 14]);
+        }
+        assert_eq!(icon_px(&ico), Some(256));
+        assert_eq!(icon_px(&ico[..22]), Some(16));
+        assert_eq!(icon_px(&[0, 0, 1, 0, 0, 0]), None);
+        // An APP0 segment, padding, then the frame: 40 high, 60 wide.
+        let jpeg = b"\xFF\xD8\xFF\xE0\0\x04ab\xFF\xFF\xC2\0\x0B\x08\0\x28\0\x3C";
+        assert_eq!(icon_px(jpeg), Some(40));
+        assert_eq!(icon_px(&jpeg[..12]), None);
+        let mut webp = b"RIFF\0\0\0\0WEBPVP8X\x0A\0\0\0\0\0\0\0".to_vec();
+        webp.extend([0x7F, 0, 0, 0x3F, 0, 0]);
+        assert_eq!(icon_px(&webp), Some(64));
+        let mut webp = b"RIFF\0\0\0\0WEBPVP8L\0\0\0\0\x2F".to_vec();
+        webp.extend((47u32 | 23 << 14).to_le_bytes());
+        assert_eq!(icon_px(&webp), Some(24));
+        assert_eq!(icon_px(b"<svg>"), None);
+    }
 
     fn pkg(id: &str, name: &str, publisher: Option<&str>) -> FeedPackage {
         FeedPackage {

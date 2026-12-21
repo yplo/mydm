@@ -42,7 +42,7 @@ One setting for Windows, Linux, FreeBSD and Android. A device in several groups 
 
 What counts as an update, per kind:
 
-- **App updates:** `desktop.applications@1` when an older version is installed (a first install is not an update and is never held), `desktop.app_upgrade@1`, `linux.apk_package@1` upgrades, Android app updates. App store installs a person asks for are never held: they asked.
+- **App updates:** `desktop.applications@1` when an older version is installed (a first install is not an update and is never held), `desktop.app_upgrade@1`, `linux.apk_package@1` upgrades, Android app updates. App store installs a person asks for are never held: they asked. With `mdm.install_prompts@1` (Android, contract §56) a phone in use or on battery no longer holds an app update or a restart: the person is asked instead, after the hours and calls below.
 - **OS updates:** approved updates of `windows.updates@1` (held ones are left out of the install list; the scan still runs). Linux has no OS update setting yet (phase 7, `mdm-mirror`); `freebsd.updates@1` asks it inside its own maintenance window: base system updates (security and errata fixes) as security updates, `pkg upgrade` as an app update, its restart as a restart.
 - **Driver updates:** `windows.driver_updates@1`.
 - **Agent updates:** the desktop self-update (`agent_release@1`), asked at each hourly release check. The Android agent has no self-update yet; when it gets one it asks the same gate.

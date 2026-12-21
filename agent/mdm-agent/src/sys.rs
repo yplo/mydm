@@ -28,6 +28,18 @@ pub struct Output {
     pub stderr: String,
 }
 
+/// What a program wrote, as text. Windows Installer and some other Windows programs write UTF-16
+/// to a pipe; read as UTF-8 that is a NUL after every letter, which the server's database refuses.
+fn said(bytes: &[u8]) -> String {
+    let (pairs, rest) = bytes.as_chunks::<2>();
+    let wide = pairs.iter().filter(|c| c[0] != 0 && c[1] == 0).count();
+    if rest.is_empty() && wide * 2 > pairs.len() {
+        let units: Vec<u16> = pairs.iter().map(|c| u16::from_le_bytes(*c)).collect();
+        return String::from_utf16_lossy(&units).replace(['\0', '\u{feff}'], "");
+    }
+    String::from_utf8_lossy(bytes).replace('\0', "")
+}
+
 impl Output {
     pub fn ok(&self) -> bool {
         self.code == 0
@@ -603,8 +615,8 @@ impl Sys for OsSys {
         let o = command(program).args(args).output()?;
         Ok(Output {
             code: o.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
+            stdout: said(&o.stdout),
+            stderr: said(&o.stderr),
         })
     }
     #[cfg(windows)]
@@ -621,8 +633,8 @@ impl Sys for OsSys {
         Ok((
             Output {
                 code: o.status.code().unwrap_or(-1),
-                stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
-                stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
+                stdout: said(&o.stdout),
+                stderr: said(&o.stderr),
             },
             trace,
             helpers,
@@ -661,8 +673,8 @@ impl Sys for OsSys {
             .output()?;
         Ok(Output {
             code: o.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
+            stdout: said(&o.stdout),
+            stderr: said(&o.stderr),
         })
     }
     fn run_input(&self, program: &str, args: &[&str], input: &[u8]) -> io::Result<Output> {
@@ -680,8 +692,8 @@ impl Sys for OsSys {
         let o = child.wait_with_output()?;
         Ok(Output {
             code: o.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
+            stdout: said(&o.stdout),
+            stderr: said(&o.stderr),
         })
     }
     fn list_subdirs(&self, dir: &Path) -> io::Result<Vec<String>> {
@@ -1486,5 +1498,23 @@ fn logon_check(account: &str, password: &str) -> io::Result<bool> {
         // Wrong password, blank password refused, expired, must change, locked out.
         1326 | 1327 | 1330 | 1331 | 1907 | 1909 => Ok(false),
         e => Err(io::Error::from_raw_os_error(e as i32)),
+    }
+}
+
+#[cfg(test)]
+mod said_tests {
+    use super::said;
+
+    #[test]
+    fn utf16_output_is_read_as_text() {
+        let wide = |t: &str| -> Vec<u8> { t.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+        // What msiexec writes for error 1619.
+        let msi = "This installation package could not be opened.\r\n";
+        assert_eq!(said(&wide(msi)), msi);
+        assert_eq!(said(&wide("\u{feff}geöffnet")), "geöffnet");
+        // UTF-8 stays as it is, and a stray NUL never gets through.
+        assert_eq!(said("naïve ✓".as_bytes()), "naïve ✓");
+        assert_eq!(said(b"a\0b"), "ab");
+        assert_eq!(said(b""), "");
     }
 }

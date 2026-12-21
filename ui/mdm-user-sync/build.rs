@@ -12,7 +12,7 @@ fn main() {
         manifest: "../assets/cli.manifest",
         assets: "../assets",
         product: "MyDM",
-        description: "MyDM settings sync",
+        description: "MyDM Settings Sync",
         original: "mydm-sync.exe",
     }) {
         compile_windows_resources(res, "mdm-sync");

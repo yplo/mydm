@@ -410,6 +410,138 @@ async fn linux_agent_end_to_end(opts: PgPoolOptions, connect: PgConnectOptions) 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A setting that cuts the device off from the server: the round ends before its report, and what
+/// the plugin changed is still written down, so safe apply can put it back (contract §26.1; found
+/// in the lab on 16 Dec 2026).
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn a_setting_that_cuts_the_connection_is_written_down(
+    opts: PgPoolOptions,
+    connect: PgConnectOptions,
+) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static CUT: AtomicBool = AtomicBool::new(false);
+    struct Cutter;
+    impl plugins::Plugin for Cutter {
+        fn name(&self) -> &'static str {
+            "linux.sysctl"
+        }
+        fn majors(&self) -> &'static [u32] {
+            &[1]
+        }
+        fn platforms(&self) -> &'static [Platform] {
+            &[Platform::Linux]
+        }
+        fn apply(
+            &self,
+            _: &dyn mdm_agent::sys::Sys,
+            _: &str,
+            _: &Value,
+            _: Option<&Value>,
+        ) -> plugins::Applied {
+            CUT.store(true, Ordering::SeqCst);
+            plugins::Applied::ok(true, Some(json!({"before": "connected"})))
+        }
+        fn remove(&self, _: &dyn mdm_agent::sys::Sys, _: &Value) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    mdm_agent::net::install_crypto();
+    let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
+    let api = mdm_api::router(
+        mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+            .with_kek(kek.clone()),
+    );
+    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()).with_kek(kek)).layer(
+        axum::middleware::from_fn(
+            |req: axum::extract::Request, next: axum::middleware::Next| async move {
+                if CUT.load(Ordering::SeqCst) {
+                    return axum::response::IntoResponse::into_response(StatusCode::BAD_GATEWAY);
+                }
+                next.run(req).await
+            },
+        ),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let server = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, device).await.unwrap() });
+    signing(&api).await;
+    let (_, g) = admin(
+        &api,
+        Method::POST,
+        "/api/v1/device-groups",
+        Some(json!({"name": "Cut off"})),
+    )
+    .await;
+    let gid = g["id"].as_str().unwrap().to_string();
+    let (_, t) = admin(
+        &api,
+        Method::POST,
+        "/api/v1/enrollment-tokens",
+        Some(json!({"platform": "linux", "device_group_id": gid})),
+    )
+    .await;
+    let (_, p) = admin(
+        &api,
+        Method::POST,
+        "/api/v1/policies",
+        Some(json!({"name": "Cuts the device off"})),
+    )
+    .await;
+    let pid = p["id"].as_str().unwrap().to_string();
+    let (s, v) = admin(
+        &api,
+        Method::POST,
+        &format!("/api/v1/policies/{pid}/versions"),
+        Some(json!({"settings": [{"type": "linux.sysctl@1", "id": "cut", "value": {"values": {"net.ipv4.ip_forward": 0}}}]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let (s, v) = admin(
+        &api,
+        Method::PUT,
+        &format!("/api/v1/device-groups/{gid}/policies"),
+        Some(json!({"assignments": [{"policy_id": pid, "version": 1, "priority": 10}]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+
+    let dir = std::env::temp_dir().join(format!("mdm-agent-test-{}", uuid::Uuid::new_v4()));
+    let store = Store::new(&dir);
+    let sys = FakeSys::new(Platform::Linux);
+    agent::enroll(
+        &store,
+        &sys,
+        agent::EnrollArgs {
+            server,
+            token: t["token"].as_str().unwrap().into(),
+            ca_sha256: None,
+            detected: None,
+            allow_http: true,
+            reenroll: false,
+        },
+    )
+    .await
+    .unwrap();
+    let plugins: Vec<Box<dyn plugins::Plugin>> = vec![Box::new(Cutter)];
+    let r = agent::round(&store, &sys, &plugins).await;
+    assert!(
+        CUT.load(Ordering::SeqCst) && r.is_err(),
+        "the round ends at its report"
+    );
+    let st = store.load().unwrap().unwrap();
+    assert!(
+        st.applied.values().any(|v| v["before"] == "connected"),
+        "{:?}",
+        st.applied
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Unenroll with `params.settings: "keep"` (contract §21): the server refuses it for an agent that
 /// doesn't list the capability and for bad values; the agent keeps the hardening, saves the undo
 /// records, stays installed with `keep_agent`, and `restore-settings` puts the originals back.

@@ -468,6 +468,7 @@
   "Why do you need them (required)": "需要的原因（必填）",
   "Wi-Fi and network": "Wi-Fi 和网络",
   "Windows saved credentials": "Windows 保存的凭据",
+  "Linux services": "Linux 服务",
   "Windows services": "Windows 服务",
   "Windows settings": "Windows 设置",
   "Windows Update source": "Windows 更新来源",
@@ -515,5 +516,7 @@
   "Your temporary admin rights have ended. Programs you started as administrator keep running until you close them.": "您的临时管理员权限已结束。以管理员身份启动的程序会继续运行，直到您关闭它们。",
   "Runtimes": "运行时",
   "Kubernetes (k3s)": "Kubernetes (k3s)",
-  "Apps on Kubernetes": "Kubernetes 上的应用"
+  "Apps on Kubernetes": "Kubernetes 上的应用",
+  "Re-enrollment needed": "需要重新注册",
+  "This device was out of contact for too long to reconnect by itself. Your settings stay in force. Ask your IT department to enroll it again.": "此设备失去联系的时间过长，无法自行重新连接。您的设置仍然有效。请联系 IT 部门重新注册此设备。"
 }

@@ -15,7 +15,11 @@ import com.github.openjson.JSONObject;
 import net.yplo.mydm.agent.AgentApp;
 import net.yplo.mydm.agent.AgentStore;
 import net.yplo.mydm.agent.backend.DownloadGate;
+import net.yplo.mydm.agent.backend.InstallPromptReceiver;
+import net.yplo.mydm.agent.backend.PromptGate;
+import net.yplo.mydm.agent.net.HttpClient;
 import net.yplo.mydm.core.DownloadRules;
+import net.yplo.mydm.core.InstallPrompts;
 
 /**
  * Native notifications for admin messages (PLAN.md, "Progress and notifications on devices") and
@@ -79,7 +83,11 @@ public final class Notifications {
                 .setStyle(new Notification.BigTextStyle().bigText(body))
                 .setAutoCancel(true);
         if (screen != null) {
-            Intent open = new Intent(ctx, screen).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            // NEW_TASK alone would only bring the agent's task forward as it is, showing whatever
+            // screen of ours is on top of it (the store over the status screen) instead of this
+            // one; CLEAR_TOP opens this screen, SINGLE_TOP keeps an instance already in front.
+            Intent open = new Intent(ctx, screen).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                    | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
             b.setContentIntent(PendingIntent.getActivity(ctx, PAUSE_ENDING_ID, open,
                     PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
         }
@@ -88,6 +96,73 @@ public final class Notifications {
                 .setTimeoutAfter(Math.max(1, untilMs - System.currentTimeMillis()))
                 .build();
         ctx.getSystemService(NotificationManager.class).notify(PAUSE_ENDING_ID, n);
+    }
+
+    private static final int REENROLL_ID = 0x6d79_0046;
+    private static final int PROMPT_ID = 0x6d79_0047;
+
+    /**
+     * The question before updates and a restart ({@code mdm.install_prompts@1}, contract §56), its
+     * last countdown, or what a restart still needs; taken away while it is put off or nothing waits.
+     */
+    public static void installPrompt(Context ctx, PromptGate.Prompt p) {
+        if (p == null || InstallPrompts.SNOOZED.equals(p.kind)) {
+            cancelInstallPrompt(ctx);
+            return;
+        }
+        Context c = Lang.wrap(ctx);
+        boolean counts = InstallPrompts.COUNTDOWN.equals(p.kind);
+        String body = InstallPromptActivity.text(c, p);
+        if (!p.names.isEmpty()) body = android.text.TextUtils.join(", ", p.names) + "\n" + body;
+        Notification.Builder b = new Notification.Builder(ctx, AgentApp.PROMPTS)
+                .setSmallIcon(net.yplo.mydm.agent.R.drawable.ic_stat_shield)
+                .setContentTitle(InstallPromptActivity.title(c, p))
+                .setContentText(body)
+                .setStyle(new Notification.BigTextStyle().bigText(body))
+                .setOnlyAlertOnce(true)
+                .setOngoing(counts)
+                .setContentIntent(PendingIntent.getActivity(ctx, PROMPT_ID, InstallPromptActivity.intent(ctx, false),
+                        PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+        if (counts) {
+            b.setUsesChronometer(true).setChronometerCountDown(true).setShowWhen(true)
+                    .setWhen(System.currentTimeMillis() + p.until - HttpClient.nowMs());
+        }
+        if (!InstallPrompts.NEEDS_POWER.equals(p.kind)) {
+            Intent now = new Intent(ctx, InstallPromptReceiver.class).setAction(InstallPromptReceiver.NOW);
+            b.addAction(new Notification.Action.Builder(null, c.getString(p.restart ? net.yplo.mydm.agent.R.string.prompt_restart_now
+                    : net.yplo.mydm.agent.R.string.prompt_install_now),
+                    PendingIntent.getBroadcast(ctx, PROMPT_ID, now, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)).build());
+        }
+        if (!p.later.isEmpty()) {
+            b.addAction(new Notification.Action.Builder(null, c.getString(net.yplo.mydm.agent.R.string.prompt_later),
+                    PendingIntent.getActivity(ctx, PROMPT_ID + 1, InstallPromptActivity.intent(ctx, true),
+                            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)).build());
+        }
+        ctx.getSystemService(NotificationManager.class).notify(PROMPT_ID, b.build());
+    }
+
+    public static void cancelInstallPrompt(Context ctx) {
+        ctx.getSystemService(NotificationManager.class).cancel(PROMPT_ID);
+    }
+
+    /** The device can't reconnect by itself any more; a tap opens the status screen that says so. */
+    public static void reenrollNeeded(Context ctx) {
+        Context c = Lang.wrap(ctx);
+        String body = c.getString(net.yplo.mydm.agent.R.string.reenroll_body);
+        Intent open = new Intent(ctx, StatusActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        ctx.getSystemService(NotificationManager.class).notify(REENROLL_ID, new Notification.Builder(ctx, AgentApp.CHANNEL)
+                .setSmallIcon(net.yplo.mydm.agent.R.drawable.ic_stat_shield)
+                .setContentTitle(c.getString(net.yplo.mydm.agent.R.string.reenroll_title))
+                .setContentText(body)
+                .setStyle(new Notification.BigTextStyle().bigText(body))
+                .setContentIntent(PendingIntent.getActivity(ctx, REENROLL_ID, open,
+                        PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
+                .build());
+    }
+
+    public static void cancelReenroll(Context ctx) {
+        ctx.getSystemService(NotificationManager.class).cancel(REENROLL_ID);
     }
 
     /** The pause ended early (Resume): its reminder is no longer true. */

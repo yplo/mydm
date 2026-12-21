@@ -19,6 +19,7 @@ FreeBSD; Android has its own Java agent (`android/README.md`).
 - [Certificates](#certificates)
 - [Setting plugins](#setting-plugins)
 - [Temporary admin rights (desktop.temporary_admin@1)](#temporary-admin-rights-desktoptemporary_admin1)
+- [Tray icon](#tray-icon)
 - [Local socket and the tray (agent_local@1)](#local-socket-and-the-tray-agent_local1)
 - [Packages](#packages)
   - [Architectures](#architectures)
@@ -29,28 +30,31 @@ FreeBSD; Android has its own Java agent (`android/README.md`).
 ## Agent variants
 
 Which agent file each OS gets, as the packaging scripts name them (`build-linux.sh`, `build-msi.sh`,
-`build-win7.ps1`, `build-freebsd.sh`, Android's `app/build.gradle` and CI's `sign-apk.sh` step). `<v>` is
+`build-win7.ps1`, `build-freebsd.sh`, Android's `app/build.gradle` and CI's `sign-apk.sh` step). The list
+is [`schema/agents/variants.json`](../schema/agents/variants.json): file name, package key, architectures and
+the systems each file is made for, with oldest and newest release. The agent index and the release notes take it
+from there, and a GitHub release stops when one of its files is missing. `<v>` is
 the release version (`yy.m.d`, from `MDM_AGENT_VERSION`). The package key is what agent releases, the
 signed agent index and the install scripts call the file (`mdm_core::install::is_package_key`,
 `flavour_of` in `mdm-keytool`); the one-liners pick it as the last column says.
 
 | OS / release | Architectures | Agent file | Package key | How it is chosen |
 | --- | --- | --- | --- | --- |
-| Windows 10 1809 or later, Windows 11, Windows Server 2019 or later | x86_64 (x64), aarch64 (Arm64), i686 (x86) | `mydm-agent-<v>-<arch>.msi` (agent, tray, `mydm-sync`, Ask IT and sign-in tiles, App Store where built) | `msi-<arch>` | `install.ps1`: build 17763 or later, the OS's own architecture |
-| Windows 7 SP1, 8 and 8.1 (and Server 2008 R2 to 2012 R2) | x86_64, i686 (no Arm64) | `mydm-agent-<v>-win7-<arch>.msi` (exes from `build-win7.ps1`, no App Store) | `msi-win7_<arch>` | `install.ps1`: builds 7601 to 9600 |
-| Debian, Ubuntu, Linux Mint, Pop!_OS, Raspberry Pi OS | x86_64 (`amd64`), aarch64 (`arm64`), i686 (`i386`) | `mydm-agent_<v>_<debarch>.deb`, desktop add-on `mydm-agent-desktop_<v>_<debarch>.deb` | `deb-<arch>`, `deb-desktop-<arch>` | `install.sh`: `ID`/`ID_LIKE`; `dpkg --print-architecture` |
-| RHEL, Rocky, AlmaLinux, CentOS Stream, Fedora, Oracle Linux, Amazon Linux | x86_64, aarch64, i686 | `mydm-agent-<v>-1.<arch>.rpm`, desktop add-on `mydm-agent-desktop-<v>-1.<arch>.rpm` | `rpm-<arch>`, `rpm-desktop-<arch>` | `install.sh`: `ID`/`ID_LIKE` |
+| Windows 10 1809 or later, Windows 11, Windows Server 2019 or later | x86_64 (x64), aarch64 (Arm64), i686 (x86) | `mydm-agent-<v>-windows-<arch>.msi` (agent, tray, `mydm-sync`, Ask IT and sign-in tiles, App Store where built) | `msi-<arch>` | `install.ps1`: build 17763 or later, the OS's own architecture |
+| Windows 7 SP1, 8 and 8.1 (and Server 2008 R2 to 2012 R2) | x86_64, i686 (no Arm64) | `mydm-agent-<v>-windows7-<arch>.msi` (exes from `build-win7.ps1`, no App Store) | `msi-win7_<arch>` | `install.ps1`: builds 7601 to 9600 |
+| Debian, Ubuntu, Linux Mint, Pop!_OS, Raspberry Pi OS | x86_64 (`amd64`), aarch64 (`arm64`), i686 (`i386`) | `mydm-agent-<v>-linux-<arch>.deb`, desktop add-on `mydm-agent-desktop-<v>-linux-<arch>.deb` | `deb-<arch>`, `deb-desktop-<arch>` | `install.sh`: `ID`/`ID_LIKE`; `dpkg --print-architecture` |
+| RHEL, Rocky, AlmaLinux, CentOS Stream, Fedora, Oracle Linux, Amazon Linux | x86_64, aarch64, i686 | `mydm-agent-<v>-linux-<arch>.rpm`, desktop add-on `mydm-agent-desktop-<v>-linux-<arch>.rpm` | `rpm-<arch>`, `rpm-desktop-<arch>` | `install.sh`: `ID`/`ID_LIKE` |
 | openSUSE Leap and Tumbleweed, SLES | x86_64, aarch64, i686 | the same `.rpm` files (no SUSE build of its own yet) | `suse-<arch>` if a server holds one, else `rpm-<arch>` | `install.sh` tries `suse-`, then `rpm-`, then `static-` |
-| Image-based Linux (ostree/bootc: Bazzite, Bluefin, Silverblue, Kinoite, Fedora and RHEL image mode), and any other systemd distribution | x86_64, aarch64, i686 | `mydm-agent-<v>-<arch>` (static musl binary, installed to `/usr/local/bin`; no desktop add-on) | `static-<arch>` | `install.sh`: `/run/ostree-booted`, or no known family |
-| Yocto Project images (`yocto/meta-mydm`) | x86_64, aarch64, i686 | the same static `mydm-agent-<v>-<arch>`, built into the image by the `mydm-agent` recipe (SHA-256 pinned) | `static-<arch>` | at image build time, not by the one-liner |
-| FreeBSD (cross-built in CI against 14.0; lab-run on 14.3 and 14.5) | x86_64 (`amd64`), aarch64 (`arm64`) | `mydm-agent-<v>-freebsd-<arch>.pkg` (pkg(8) package with the rc.d service) | `pkg-<arch>` | `install.sh`: `uname -s` is FreeBSD |
-| Android 8.0 (API 26) or later: fully managed, work profile on a personal phone (BYOD) or a company-owned one (COPE, Android 11+) | any ABI (no native code) | release `mydm-agent-<v>-offline-release.apk`; builds `mydm-agent-offline-<debug\|release>.apk` and, for AMAPI mode, `mydm-agent-gms-<debug\|release>.apk` | uploaded under Agent releases, Android | one APK for every mode: QR or adb provisioning, or the BYOD link |
+| Image-based Linux (ostree/bootc: Bazzite, Bluefin, Silverblue, Kinoite, Fedora and RHEL image mode), and any other systemd distribution | x86_64, aarch64, i686 | `mydm-agent-<v>-linux-<arch>` (static musl binary, installed to `/usr/local/bin`; no desktop add-on) | `static-<arch>` | `install.sh`: `/run/ostree-booted`, or no known family |
+| Yocto Project images (`yocto/meta-mydm`) | x86_64, aarch64, i686 | the same static `mydm-agent-<v>-linux-<arch>`, built into the image by the `mydm-agent` recipe (SHA-256 pinned) | `static-<arch>` | at image build time, not by the one-liner |
+| FreeBSD (cross-built in CI against 14.0; lab-run on 14.3 and 14.5) | x86_64 (`amd64`), aarch64 (`arm64`), i686 (`i386`, FreeBSD 14 only: 15 dropped it; not lab-run) | `mydm-agent-<v>-freebsd-<arch>.pkg` (pkg(8) package with the rc.d service) | `pkg-<arch>` | `install.sh`: `uname -s` is FreeBSD |
+| Android 8.0 (API 26) or later: fully managed, work profile on a personal phone (BYOD) or a company-owned one (COPE, Android 11+) | any ABI (no native code) | release `mydm-agent-<v>-android.apk` (`…-android-unsigned.apk` while the release has no signing key); builds `mydm-agent-offline-<debug\|release>.apk` and, for AMAPI mode, `mydm-agent-gms-<debug\|release>.apk` | uploaded under Agent releases, Android | one APK for every mode: QR or adb provisioning, or the BYOD link |
 
 - Every Linux package and the static binary hold the same musl agent, so they run on any glibc or
   musl distribution; the packages add the systemd unit and the package manager's bookkeeping. The
   one-liner needs systemd (Alpine and other non-systemd systems are not supported by it).
 - The Linux desktop add-on (tray, status window, autostart, `mydm-sync`) is added where `install.sh`
-  finds a graphical desktop. The static binaries `mydm-tray-<v>-<arch>` are built beside it but are
+  finds a graphical desktop. The static binaries `mydm-tray-<v>-linux-<arch>` are built beside it but are
   not an install target of their own.
 - Release CI ships only the `offline` APK; the `gms` flavour is built on request for AMAPI mode.
 - Architectures and their Rust targets: [Architectures](#architectures). The Windows 7 build:
@@ -145,7 +149,7 @@ commands and reports that re-enrollment is needed.
 | `windows.admin_templates@1` | Administrative Template policies by name: the server already turned each into registry values, which go into the machine or user `Registry.pol` with the same keep-and-restore code as `windows.group_policy@1` (`apply_entries`, `remove_items`); `**delvals.` for lists; the report names computer policies not in effect | - |
 | `windows.security_policy@1` | Account policy and local account options (`secedit`, `[System Access]`), user rights by SID (`[Privilege Rights]`, compared as sets), advanced audit policy by subcategory GUID (`auditpol /get /category:* /r`, `/set /subcategory:{guid}`), registry security options through the `windows.registry@1` code; previous values recorded and put back | - |
 | `windows.updates@1` | Windows Update Agent offline scan (`AddScanPackageService` with the cached `wsusscn2.cab`, SYSTEM only); approved missing updates installed through Windows Update itself (`CopyToCache` of the staged files, then its installer; listed in Windows Update history as "MyDM agent"); result reused until the catalog or approvals change, the PC restarts (boot time from `Sys::boot_time`) or `scan_every_hours` passes; an approved update waits `defer_days` (default 3, per update override) after its `approved_at`, counted on the PC's clock, and doesn't count as missing while it waits | - |
-| `windows.driver_updates@1` | Approved drivers from the content cache (only those that fit this PC are downloaded, as `<sha256>.cab`): installed where a present device fits and runs an older driver (`mdm_core::drivers::is_update_for`), after the cabinet and every `.cat` passed `Get-AuthenticodeSignature` as Microsoft's, with `pnputil /add-driver <inf> /install` (3010 = restart needed, 259 = Windows kept the driver in use); the device's previous driver and the published `oemNN.inf` are recorded, and `uninstall` removes that package (`pnputil /delete-driver … /uninstall /force`) only while the previous one is still in `C:\Windows\INF`; sets `ExcludeWUDriversInQualityUpdate` and restores it on removal; installed drivers stay. Items with action `optional` are offered in the App store (`appstore::driver_offers`, id `driver:<update id>`, `kind: "driver"`) only where they fit, and fetched and installed only after a request marks them `requested`. Inventory section `pnp_devices` (`drivers.rs`, CIM) | - |
+| `windows.driver_updates@1` | Approved drivers from the content cache (only those that fit this PC are downloaded, as `<sha256>.cab`): installed where a present device fits and runs an older driver (a lower version, and not a later date) (`mdm_core::drivers::is_update_for`), after the cabinet and every `.cat` passed `Get-AuthenticodeSignature` as Microsoft's, with `pnputil /add-driver <inf> /install` (3010 = restart needed, 259 = Windows kept the driver in use); the device's previous driver and the published `oemNN.inf` are recorded, and `uninstall` removes that package (`pnputil /delete-driver … /uninstall /force`) only while the previous one is still in `C:\Windows\INF`; sets `ExcludeWUDriversInQualityUpdate` and restores it on removal; installed drivers stay. Items with action `optional` are offered in the App store (`appstore::driver_offers`, id `driver:<update id>`, `kind: "driver"`) only where they fit, and fetched and installed only after a request marks them `requested`. Inventory section `pnp_devices` (`drivers.rs`, CIM) | - |
 | `windows.remove_apps@1` | Removes Store (Appx) apps for every user and from the image (never frameworks, system-signed or non-removable packages, or a short keep list such as the Store and App Installer), desktop programs by display name through their silent uninstaller (msiexec, Office Click-to-Run with `DisplayLevel=False`, OneDrive `/uninstall`, `QuietUninstallString`; per-user installs as that user through a one-time scheduled task while they are signed in), and the `OneDriveSetup` Run entry of the default profile; one PowerShell script per sync (`-EncodedCommand`) | Only the default-profile OneDrive entry comes back; removed apps are not reinstalled |
 | `windows.pinned_apps@1` | Taskbar pin list, set through Windows' own policy because no program may unpin a single taskbar item: a taskbar layout file (`%ProgramData%\MDM\layout\taskbar.xml`, `PinListPlacement="Replace"`) named by the Start Layout policy; previous values restored and the file deleted when dropped. `clear_start`: `ConfigureStartPins` written into the policy store without a real MDM enrollment was ignored on the VM, so the agent writes an empty Start layout (`assets/start2-empty.bin`, from Win11Debloat under MIT, see `assets/NOTICE-start2.txt`; its SHA-256 is checked by a unit test) into `…\StartMenuExperienceHost_cw5n1h2txyewy\LocalState\start2.bin` of every user profile once (the record lists the profiles done, so users can pin again) and of the Default profile whenever it differs, then restarts Start. Dropped: the Default profile's previous file is put back; users keep their Start |
 | `windows.registry@1` | HKLM values; originals restored, created values deleted | - |
@@ -274,6 +278,15 @@ with FakeSys (`prompt_program`, `start_elevated` are `Sys` methods), `tests/uac_
 real server code; `examples/uac_spike.rs` (lab, as SYSTEM) and
 `server/deploy/lab-win-uac-test.sh <ip>` on the Windows VM (the prompt driven over VNC).
 
+## Tray icon
+
+Every device with a desktop gets the tray by default (owner, 15 Dec 2026; `src/tray_start.rs`):
+
+- **Windows:** the MSI always carries it and starts it at sign-in. Server Core has no desktop, so it never starts there.
+- **Linux:** `install.sh` adds `mydm-agent-desktop` where it finds a display manager or a desktop session (`/usr/share/xsessions`, `/usr/share/wayland-sessions`); servers stay headless. `--desktop yes|no` overrides that, and `no` is remembered in `/var/lib/mydm/no-desktop-addon`. An agent without the tray on a machine that has a desktop adds it with its next update.
+- **People already signed in** don't have to sign out: after an install or an update the service starts the tray once in every signed-in desktop without one, as that person and without administrator rights.
+- **No tray:** FreeBSD, and Linux systems on the static agent (Bazzite and other image-based systems, Alpine).
+
 ## Local socket and the tray (agent_local@1)
 
 The tray speaks the user's language (`mdm_ui_core::i18n`, catalogs in `ui/mdm-ui-core/locales/`):
@@ -400,8 +413,8 @@ skips a release that lacks it; `mdm-keytool release-sign` refuses such releases 
 **Names on devices** (owner, 2 Dec 2026; AGENTS.md "Names on devices"): what devices and admins see is
 `mydm-…`: packages `mydm-agent` and `mydm-agent-desktop`, `/usr/bin/mydm-agent` and `mydm-tray`, the
 unit `mydm-agent.service`, `mydm-agent.exe`, `mydm-tray.exe` and `mydm-credprov.dll` in
-`C:\Program Files\MyDM`, release files `mydm-agent-<v>-<arch>.msi`, `mydm-agent_<v>_<debarch>.deb`,
-`mydm-agent-<v>-1.<arch>.rpm`, `mydm-agent-<v>-<arch>` and the APK `mydm-agent-<flavour>-<type>.apk`.
+`C:\Program Files\MyDM`, release files `mydm-agent-<v>-<platform>-<arch>` with `.msi`, `.deb`, `.rpm`, `.pkg` or nothing (static)
+and `mydm-agent-<v>-android.apk` ([Agent variants](#agent-variants)).
 cargo crates and their build output keep their names (`-p mdm-agent`, `target/…/mdm-agent.exe`);
 the packaging scripts rename the files. Installs from before the baseline release (4 Dec 2026),
 which used `mdm-…` names, are reinstalled rather than upgraded.

@@ -374,7 +374,7 @@ export function strictRows(left: Setting[], right: Setting[], schemaFor: SchemaL
     const key = mergeKey(a, sch);
     const sameId = (b: Setting) => b.type === a.type && settingId(b) === settingId(a) && (b.scope ?? "") === (a.scope ?? "");
     const overlap = (b: Setting) => settingPlatforms(a, sch).some((p) => settingPlatforms(b, sch).includes(p));
-    if (a.type.startsWith("desktop.compliance_profile@")) {
+    if (/^(desktop|android)\.compliance_profile@/.test(a.type)) {
       // Both sides' checks stay: a device can hold several profiles.
       add(a, take((x) => sameId(x) && sameSetting(a, x)));
       continue;

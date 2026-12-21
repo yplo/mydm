@@ -1074,6 +1074,7 @@ pub fn status_with(st: &State, syncing: bool, requests: &crate::appstore::Reques
             .map(|h| h.chars().take(12).collect()),
         last_sync: st.last_sync,
         last_error: st.last_error.clone(),
+        reenrollment_needed: st.reenroll_since,
         syncing,
         compliance,
         checked_at: st.last_checked_at,

@@ -3,7 +3,7 @@
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // App updates: feeds (Chocolatey/NuGet, winget, apt repositories), tracked apps, versions in quarantine, approval and
 // rollout per group (PLAN.md, "Upstream updates: quarantine, then automatic or manual approval").
-import { DurationInput } from "./duration";
+import { DurationInput, formatDuration } from "./duration";
 import { useEffect, useRef, useState } from "react";
 import { Ban, ClipboardList, CircleAlert, FileCode2, Gavel, Trash2, Hourglass, ListFilter, Plus, RefreshCw, Rss, Save, Send, ShieldCheck, Undo2, Users, Zap } from "lucide-react";
 import { api } from "./api";
@@ -11,7 +11,10 @@ import { AppIcon } from "./appIcon";
 import { fail, Msg, useLoad, type Flash } from "./pages";
 import { Empty, Note, ObjLink, Section, Stat, Status } from "./ui";
 import { t, tj, tn } from "./i18n";
+import { formChanges } from "./changes";
+import { SaveBar } from "./saveBar";
 import { approvable, AppsMissingNeeds, MissingLine, NeedsSection, useDependencies, type VersionNeeds } from "./appDependencies";
+import { OutdatedApps } from "./outdatedApps";
 import { Pager } from "./pager";
 import { JsonToggle, Paged, usePageSize } from "./readable";
 import { pickRows, SelectionBar, type Picked } from "./selection";
@@ -714,6 +717,7 @@ export function AppUpdatesTab() {
       </div>
       <Msg msg={msg} />
       <AppsMissingNeeds sources={sources} />
+      <OutdatedApps stamp={sources} onChanged={reload} />
       <VersionList sources={sources} feeds={feeds} onChanged={reload} />
       <ApprovalRules />
       <Blocklist feeds={feeds} />
@@ -1070,7 +1074,27 @@ export function AppUpdateDetail({ id, embedded, go }: { id: string; embedded?: b
   if (err) return <Note tone="bad">{err}</Note>;
   if (!d) return null;
   const s = d.source;
-  const e = edit ?? { ...s, display_name: (s.prefs.display_name as string) ?? "", version_source: (s.prefs.version_source as string) ?? "", abis: (s.prefs.abis as string[] | undefined) ?? ABIS };
+  const base = { ...s, display_name: (s.prefs.display_name as string) ?? "", version_source: (s.prefs.version_source as string) ?? "", abis: (s.prefs.abis as string[] | undefined) ?? ABIS };
+  const e = edit ?? base;
+  const changes = formChanges<typeof e>(base, e, {
+    approval: {
+      label: t("Approval of new versions"),
+      text: (v) => (v === "manual" ? t("Manual") : v === "automatic" ? t("Automatic after the quarantine") : t("Automatic once enough earlier versions were approved by a person")),
+    },
+    quarantine_days: { label: t("Quarantine (after release)"), text: (v) => formatDuration(Number(v), "days") },
+    history_min_approvals: t("Versions a person must have approved first"),
+    min_watch_hours: { label: t("Watched by staging at least"), text: (v) => formatDuration(Number(v), "hours") },
+    keep_previous_approved: { label: t("Approved versions kept besides the current one"), text: (v) => (v === null || v === undefined ? t("server setting") : String(v)) },
+    scan_mode: { label: t("Malware scan"), text: (v) => (v === "off" ? t("Off") : v === "warn" ? t("Warn: a detection needs review") : v === "block" ? t("Block: reject what is detected") : t("Server setting")) },
+    abis: { label: t("APK for the processor (ABI), first that fits"), text: (v) => (v as string[] | undefined)?.[0] },
+    display_name: t("Installed name (EXE detection, as Windows lists it)"),
+    version_source: {
+      label: t("Installed version comes from (EXE)"),
+      text: (v) => (v === "display" ? t("The source's Apps-and-features version") : v === "file" ? t("The installer file's version") : v === "upstream" ? t("The package version") : t("Best guess")),
+    },
+    include_prerelease: t("Include pre-release versions"),
+    sync_details: { label: t("Take the icon and description from the feed (untick to keep your own)"), text: (v) => (v === false ? t("No") : t("Yes")) },
+  });
   const save = async (resume = false) => {
     const prefs: Record<string, unknown> = { ...s.prefs };
     for (const k of ["display_name", "version_source"] as const) {
@@ -1108,7 +1132,7 @@ export function AppUpdateDetail({ id, embedded, go }: { id: string; embedded?: b
       ) : (
       <header className="page-head">
         <span className="page-icon">
-          {s.icon_sha256 ? <AppIcon appId={s.app_id} sha={s.icon_sha256} size={32} /> : <RefreshCw size={22} aria-hidden="true" />}
+          <AppIcon appId={s.app_id} sha={s.icon_sha256} size={32} />
         </span>
         <div>
           <h1>{s.name}</h1>
@@ -1161,7 +1185,6 @@ export function AppUpdateDetail({ id, embedded, go }: { id: string; embedded?: b
           </button>
         </Note>
       )}
-      <Msg msg={msg} />
       <AddToPolicy sourceId={s.id} name={s.name} packageId={s.package_id} onDone={done} installOnly={installOnlyKind(s.feed_kind)} go={go} />
       {deps && <NeedsSection id={id} name={s.name} d={deps} onDone={done} />}
       <Section title={t("Rules")} icon={ShieldCheck}>
@@ -1250,11 +1273,11 @@ export function AppUpdateDetail({ id, embedded, go }: { id: string; embedded?: b
             <span>{t("Take the icon and description from the feed (untick to keep your own)")}</span>
           </label>
         </div>
-        {edit && (
+        <SaveBar title={s.name} open={changes.length > 0} changes={changes} onDiscard={() => setEdit(null)} msg={msg} onCloseMsg={() => setMsg(null)}>
           <button className="primary" onClick={() => save()}>
             <Save size={16} aria-hidden="true" /> {t("Save")}
           </button>
-        )}
+        </SaveBar>
       </Section>
       <Section title={t("Versions")} icon={Hourglass}>
         {d.versions.length === 0 ? (

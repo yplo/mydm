@@ -136,9 +136,7 @@ fn template_summary(t: &Value) -> Value {
         .find(|s| {
             s["type"]
                 .as_str()
-                .and_then(|t| t.split_once('@'))
-                .map(|(n, _)| n)
-                == Some(mdm_core::compliance::setting::SETTING_NAME)
+                .is_some_and(mdm_core::compliance::setting::is_profile_setting)
         })
         .map(|s| &s["value"]["profile"]);
     let mut out = serde_json::Map::new();
@@ -274,16 +272,15 @@ pub fn validate_setting(s: &Setting) -> Result<(), String> {
             errors.join("; ")
         ));
     }
-    // Windows services: critical services, drivers, SDDL rules (contract §26.1). Warnings are
+    // Windows and Linux services: critical ones, drivers, SDDL rules (§26.1, §52.1). Warnings are
     // confirmed only on the publish endpoint (`service_warnings`), so rollouts that re-sign a
     // policy never stop on them.
-    if s.setting_type == mdm_core::services::SETTING_TYPE {
-        mdm_core::services::check_setting(&s.id, &s.value)
-            .map_err(|e| format!("{} `{}`: {e}", s.setting_type, s.id))?;
+    if let Some(r) = check_service(&s.setting_type, &s.id, &s.value) {
+        r.map_err(|e| format!("{} `{}`: {e}", s.setting_type, s.id))?;
     }
     // Compliance profiles: rule ids, check fields and tailoring beyond the JSON Schema
     // (docs/contracts/v1.md §20).
-    if s.setting_type == mdm_core::compliance::setting::SETTING_TYPE {
+    if mdm_core::compliance::setting::is_profile_setting(&s.setting_type) {
         let c: mdm_core::compliance::setting::ComplianceSetting =
             serde_json::from_value(s.value.clone())
                 .map_err(|e| format!("{} `{}`: {e}", s.setting_type, s.id))?;
@@ -305,21 +302,35 @@ pub fn validate_setting(s: &Setting) -> Result<(), String> {
                     s.setting_type, s.id, rule.id, r.setting_type, e, e.instance_path
                 ));
             }
+            let mut id = r.value["name"].as_str().unwrap_or_default().to_string();
             if r.setting_type == mdm_core::services::SETTING_TYPE {
-                let id = r.value["name"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_ascii_lowercase();
-                mdm_core::services::check_setting(&id, &r.value).map_err(|e| {
-                    format!(
-                        "{} `{}`: rule `{}`: remediation: {e}",
-                        s.setting_type, s.id, rule.id
-                    )
-                })?;
+                id.make_ascii_lowercase();
+            }
+            if let Some(Err(e)) = check_service(&r.setting_type, &id, &r.value) {
+                return Err(format!(
+                    "{} `{}`: rule `{}`: remediation: {e}",
+                    s.setting_type, s.id, rule.id
+                ));
             }
         }
     }
     Ok(())
+}
+
+/// The checks of a setting that manages one service, beyond its schema: `Ok` carries what an
+/// admin must confirm, `Err` a refusal; `None` for every other setting type.
+fn check_service(
+    setting_type: &str,
+    id: &str,
+    value: &serde_json::Value,
+) -> Option<Result<Vec<String>, String>> {
+    match setting_type {
+        mdm_core::services::SETTING_TYPE => Some(mdm_core::services::check_setting(id, value)),
+        mdm_core::systemd_units::SETTING_TYPE => {
+            Some(mdm_core::systemd_units::check_setting(id, value))
+        }
+        _ => None,
+    }
 }
 
 // ---- policies -------------------------------------------------------------------
@@ -512,8 +523,8 @@ pub async fn get_policy(
 #[derive(Deserialize, Serialize, Clone)]
 pub struct PublishVersion {
     pub settings: Vec<Setting>,
-    /// The admin saw and accepts the warnings of `windows.service@1` settings that turn off a
-    /// service Windows or MyDM relies on (contract §26.4). Older consoles don't send it.
+    /// The admin saw and accepts the warnings of settings that turn off a service the system or
+    /// MyDM relies on (`windows.service@1`, `linux.systemd_unit@1`; contract §26.4, §52.1). Older consoles don't send it.
     #[serde(default)]
     pub confirm_warnings: bool,
 }
@@ -523,8 +534,7 @@ pub struct PublishVersion {
 pub fn service_warnings(settings: &[Setting]) -> Vec<String> {
     settings
         .iter()
-        .filter(|s| s.setting_type == mdm_core::services::SETTING_TYPE)
-        .filter_map(|s| mdm_core::services::check_setting(&s.id, &s.value).ok())
+        .filter_map(|s| check_service(&s.setting_type, &s.id, &s.value)?.ok())
         .flatten()
         .collect()
 }
@@ -711,6 +721,10 @@ pub async fn check_settings(
             problems.push(e);
         } else if let Some(e) = mdm_core::k3s::problem(s.type_name(), &s.value) {
             problems.push(format!("{} `{}`: {e}", s.setting_type, s.id));
+        } else if s.type_name() == mdm_core::network_access::WIFI {
+            if let Some(e) = crate::network_certs::problem(st, &s.value).await? {
+                problems.push(format!("{} `{}`: {e}", s.setting_type, s.id));
+            }
         }
         if s.platforms.contains(&Platform::Unknown) {
             problems.push(format!(
@@ -1964,7 +1978,7 @@ mod schema_tests {
                     "{id}: {} doesn't run on {platforms:?}",
                     s.setting_type
                 );
-                if s.setting_type == mdm_core::compliance::setting::SETTING_TYPE {
+                if mdm_core::compliance::setting::is_profile_setting(&s.setting_type) {
                     let c: mdm_core::compliance::setting::ComplianceSetting =
                         serde_json::from_value(s.value.clone()).expect(id);
                     for r in &c.profile.rules {

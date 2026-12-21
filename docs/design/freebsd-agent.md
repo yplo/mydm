@@ -18,7 +18,7 @@ Design of one part of MyDM (added 4 Dec 2026, asked for by the owner). The order
 
 ## What it covers
 
-FreeBSD servers, appliances and desktops managed like Linux machines: enrolled with the one-line install, holding the signed policy offline, applying settings with undo, reporting inventory and compliance. The agent is the same Rust agent as on Windows and Linux (`agent/mdm-agent`), built for `x86_64-unknown-freebsd` and `aarch64-unknown-freebsd`, with one more `Applier` for FreeBSD. FreeBSD 14.x and 15.x (the supported releases) are the targets.
+FreeBSD servers, appliances and desktops managed like Linux machines: enrolled with the one-line install, holding the signed policy offline, applying settings with undo, reporting inventory and compliance. The agent is the same Rust agent as on Windows and Linux (`agent/mdm-agent`), built for `x86_64-unknown-freebsd`, `aarch64-unknown-freebsd` and `i686-unknown-freebsd` (FreeBSD 14 only, since 15 has no i386 release; built, not lab-run), with one more `Applier` for FreeBSD. FreeBSD 14.x and 15.x (the supported releases) are the targets.
 
 ## Platform and compatibility
 
@@ -45,7 +45,7 @@ Not on FreeBSD at first: the tray and App Store (servers first; a desktop tray l
 
 ## Enrollment, packaging and updates
 
-- **Package:** a FreeBSD package `mydm-agent-<version>-freebsd-<arch>.pkg` made with `pkg create` on FreeBSD (`agent/packaging/build-freebsd.sh`: `/usr/local/sbin/mydm-agent`, `LICENSE`, `LICENSE.GPL-3.0`, `NOTICE`; its post-install runs `mydm-agent install-service`, which writes the rc.d script `mydm_agent` (run under `daemon(8)`, restarted when it exits), and enables it; pkg kills whatever its scripts leave running, so the install script and the self-update script start the service after `pkg add`), package key `pkg-<x86_64|aarch64>` in agent releases and the signed agent index.
+- **Package:** a FreeBSD package `mydm-agent-<version>-freebsd-<arch>.pkg` made with `pkg create` on FreeBSD (`agent/packaging/build-freebsd.sh`: `/usr/local/sbin/mydm-agent`, `LICENSE`, `LICENSE.GPL-3.0`, `NOTICE`; its post-install runs `mydm-agent install-service`, which writes the rc.d script `mydm_agent` (run under `daemon(8)`, restarted when it exits), and enables it; pkg kills whatever its scripts leave running, so the install script and the self-update script start the service after `pkg add`), package key `pkg-<x86_64|aarch64|i686>` in agent releases and the signed agent index.
 - **One-line install:** `/mdm/install.sh` detects FreeBSD (`uname -s`), downloads `/mdm/agent/{sha256}` for `pkg-<arch>` and installs it with `pkg add`, hash-checked as on Linux; `/var/log/mydm/enroll.log`. The one-liner (`freebsd_sh` beside `linux_bash` in `POST /api/v1/enrollment/one-liners`) uses only the base system: `fetch`, `sha256 -c` and `sh`, run as root (works in `sh` and `csh`).
 - **Local socket:** `/var/run/mdm/agent.sock` (FreeBSD has no `/run`; `mdm_core::local::default_socket_path`).
 - **Commands:** `message` through `wall` and the console, `reboot` through `shutdown -r +1`; `lock` and `unlock_account` report `failed` with a reason (no session manager to lock through, no failed-login lockout).

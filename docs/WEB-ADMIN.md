@@ -12,10 +12,13 @@ public admin API (`/api/v1`), so anything it does can also be scripted.
   - [Setting up single sign-on (Owner)](#setting-up-single-sign-on-owner)
   - [Single sign-on for web apps](#single-sign-on-for-web-apps)
   - [Signing in silently on managed devices](#signing-in-silently-on-managed-devices)
+- [The save bar](#the-save-bar)
 - [Pages](#pages)
   - [On a phone or tablet](#on-a-phone-or-tablet)
   - [Home page](#home-page)
   - [Devices](#devices)
+  - [Let a device back in](#let-a-device-back-in)
+  - [Serial number and hardware name](#serial-number-and-hardware-name)
   - [Device users](#device-users)
   - [Compliance](#compliance)
   - [Security tools](#security-tools)
@@ -344,6 +347,22 @@ Good to know:
 - Browsers may ask once for access to the local network when the console is on a public address and the
   certificate address on a private one.
 
+## The save bar
+
+While a page holds changes you have not saved (or, for a policy, not published), a bar stays at the
+bottom of the window however far you scroll. It names what you changed and how many changes there
+are, and holds **Discard changes** and the page's save buttons. The result of saving, or the reason
+it was refused, shows in the same place.
+
+**Show changes** lists every change before you save it: the field, its value now and its new value.
+Passwords, passphrases and client secrets show only that they change, never their text. For a policy
+the list compares the editor, or its saved draft, with the latest published version, so it is what
+the next version will change. **Discard changes** goes back to the last saved draft or version.
+
+The bar is on the policy editor, the Settings page (also a device group's own agent timing), single
+sign-on, a device user's details, web apps, an app's update rules and compliance actions. Forms you
+open to add or edit one entry keep their own **Save** and **Cancel**.
+
 ## Pages
 
 The navigation on the left is a tree of six areas, and shows only what your role may use:
@@ -412,7 +431,9 @@ Linux and FreeBSD devices that report no profile result are named apart. Everyth
 devices in your device groups, and the page needs the permission to view devices. The trend over
 time is under **Compliance → Over time** (see [Compliance](#compliance)).
 
-Every figure opens what it counts. A device tile (also one showing 0), a platform row and a row of
+Figures at 0 are hidden, except the total number of devices.
+
+Every figure opens what it counts. A device tile, a platform row and a row of
 **Last policy report** (Pending too) open **All devices** filtered to exactly those devices, so the
 list's total is the number you clicked: the server applies the same rules as the home page. A
 compliance profile row opens **Compliance → Profiles** with that profile's row for that platform
@@ -420,10 +441,9 @@ open, showing its failing rules. The whole tile or row is the link: click or tap
 reach it with Tab and press Enter.
 
 **Needs attention** sits under the figures. Each tile opens the page that lists the same items, and
-each shows only when you may open that page: a tile you don't see is not yours to see, not zero.
-Password views and settings changes wait for a second admin only while **Four-eyes approval for
-viewing** or **Two-admin approval for security settings** is on; with the rule off their tile shows
-only while something asked before still waits.
+each shows only when it has something to review and you may open that page. With nothing to review
+the section says **Nothing needs your attention**, which covers only the pages you may open; if you
+may open none of them, the section is left out.
 
 - **Certificates and keys** (permission to view keys): certificate authorities in use that end
   within **Warn before a certificate authority ends**, active signing keys that end within **Warn
@@ -516,6 +536,35 @@ reset again.
 Owner, Admin and Helpdesk can reset (permission `device.password_reset`); every step is in the audit
 log, without the password. Devices with an older agent say so instead of listing accounts. States:
 [design](design/remote-unlock-and-password-reset.md#as-built-online-reset).
+
+### Let a device back in
+
+A device renews its certificate by itself, also after being switched off for months. Once the
+certificate ended more than 180 days ago the server refuses it, and the device says **Re-enrollment
+needed**. It keeps its settings and goes on asking.
+
+Such a device shows as **Devices asking to come back** under **Needs attention** on the home page, and on
+its own page with the date its certificate ended and the address of its last try. If you know where the
+device is, press **Let it reconnect** (Owner, Admin, Helpdesk). At its next try within 7 days it gets a
+new certificate and goes on as the same device, with its group, user and history. Press **Sync now** on
+the device to try at once. **Take back** withdraws an unused permission.
+
+The device proves that it still has the private key of its old certificate. It can't prove who holds it,
+so leave a lost or stolen device refused, and send **Wipe**: a wipe or unenroll reaches it anyway. A
+retired device, or one whose certificate was revoked, has to be enrolled as new.
+
+### Serial number and hardware name
+
+The device page's **Overview** names the hardware as its firmware (BIOS or UEFI) does, for example
+"Micro Computer (HK) Tech Limited Venus series" or "LENOVO ThinkPad X1 Carbon Gen 9". A PC built from
+parts often names only its mainboard.
+
+Some makers leave a placeholder such as `Default string` or `To be filled by O.E.M.` where the serial
+number belongs. The agent then reports the mainboard's serial number, or the system UUID when there is
+none, and the page says so below the number. The console hides such placeholders, also in the
+inventory of older agents (**View as JSON** shows what the device sent). MyDM never takes two PCs for the same one because they
+share a placeholder. A network install recognizes such a PC by its UUID or MAC address, since a PC
+doesn't give its mainboard's serial number when it boots.
 
 ### Device users
 
@@ -717,7 +766,8 @@ the staleness you picked). **Products found** lists each
 product with its versions, how many copies run, and current or stale signatures; click one for its
 devices. A device whose agent doesn't report security tools yet (an older release, or the last release
 for an older OS) is counted apart and never as unprotected. On Windows, Defender running in passive
-mode next to another anti-malware is shown as passive, not as a fault.
+mode next to another anti-malware is shown as passive, not as a fault. More on other products than
+Defender: [Antivirus products](ANTIVIRUS.md).
 
 ![Security tools](images/console-security-tools.png)
 
@@ -914,7 +964,8 @@ draft as the next version. A draft is checked when it is saved: problems (a sett
 value outside its schema, a file missing from the content store) are listed, and the draft can't be
 published until they are fixed. If someone publishes another version after the draft was started,
 the draft is marked outdated: compare the two with **Compare and merge**, bring the draft up to
-date, save it and publish then. **Discard draft** throws it away. If two people edit the same draft
+date, save it and publish then. **Discard draft** throws it away. While a policy has unpublished
+changes, these buttons are in the [save bar](#the-save-bar). If two people edit the same draft
 at once, the second save is refused with a note to reload, so nobody overwrites the other.
 
 ```mermaid
@@ -1268,8 +1319,11 @@ VirusTotal; a feed you add yourself with a credential stays private.
 
 **Installed apps on devices** lists every app the devices report, collated across the fleet and
 split by platform (tabs), with how many devices have it and in which versions; click an app for the
-devices that have it. System packages (the base OS) are hidden unless you tick **include system
-packages**. Once an installed app linked to a tracked app has a catalog category, a **Category**
+devices that have it. System packages (the base OS) are hidden unless you tick **Include system
+packages**. Every program in a Windows PC's installed apps is listed. On Linux and FreeBSD a package
+is listed as an app when it puts a program in the desktop's menu (Linux, agents from the next release
+on), when MyDM knows it as an app, or when it is in your catalog or linked; the rest counts as system
+packages. Once an installed app linked to a tracked app has a catalog category, a **Category**
 list filters by the category of the catalog app each installed app is linked to; apps not linked
 count as **Other** (`GET /api/v1/installed-apps/links` carries it as `category`).
 
@@ -1277,7 +1331,11 @@ count as **Other** (`GET /api/v1/installed-apps/links` carries it as `category`)
 
 **Tracked as** links a Windows or Linux app to a Chocolatey, NuGet or winget package, so it becomes a
 tracked app on the App updates page (quarantine, approval and rollout as for any tracked app).
-**Link to package** asks staging to search every feed for the installed name (winget by likely
+MyDM compares each app with your tracked apps and with the package lists of your feeds and shows
+what it found, for example "Looks like 7-Zip" with the package, its feed and version. **Track** tracks
+that package and links the app to it; where you track the package already, **Link** only links them. Nothing
+is tracked until you press the button, and a match by name can be a different app, so check the
+package first. **Other package** (or **Link to package** where nothing fits) asks staging to search every feed for the installed name (winget by likely
 package IDs, since the community repository has no name search) and lists the matches, best first,
 with how well each matches. **Track and link** tracks the package with your default approval and
 quarantine (Settings, App updates), named after the installed app; you can also type a package ID,
@@ -1293,6 +1351,21 @@ updated with each newer version), shown on the App updates page and in the app c
 copied into the server (PNG, JPEG, GIF, WebP or ICO up to 256 KB; SVG icons are skipped), so the
 console never loads anything from the internet. Untick **Take the icon and description from the
 feed** on a tracked app to keep your own.
+
+#### Icons of apps
+
+An app without an icon from its feed shows **the icon inside its package**: an Android app's
+launcher icon, the icon of an EXE or of the app in an MSI, and on Linux the icon of the
+package's menu entry. Installers made with NSIS, Inno Setup, WiX, 7-Zip and similar tools, and MSIs,
+are searched: of the programs inside, the one with the most different icons gives
+the app's. The server reads it when you upload a package, and within a few minutes for
+apps it already holds. The App Store on devices shows the same icon from the next version of the
+policy that offers the app. Packages over 512 MB, packages the server passes through without keeping
+them, and packages without a picture (command-line tools, for example) get a general icon: the one for
+the app's category (office, games, security and so on) or, without one, for its name when it is one of
+about 9,000 well-known apps (from the winget, Chocolatey and Linux package lists), in the style of its platform: Windows 11,
+Material on Android, GNOME on Linux and FreeBSD. Set the category on the app's page. App Stores use the
+icon set chosen in the **MyDM agent** setting.
 
 **Add to a policy** on a tracked app's page puts its newest approved version into a policy: **Upgrade
 where installed** (only devices that already have the app get new versions; it is never installed
@@ -1328,11 +1401,13 @@ agent packages the publisher offers and sends agent updates to groups (**Update 
 
 **Desktop applications**: upload an MSI, installer EXE, .deb or .rpm. The server reads the package
 (product code, package name, version, publisher, and for an MSI whether it is built for all users,
-per user or either) and shows a ready `desktop.applications@1` value to add to a policy. Before
+per user or either), shows its icon and gives a ready `desktop.applications@1` value to add to a policy. Before
 uploading, choose **Install for all users** (on by default) and **Remove desktop shortcuts**; you can
 still change both afterwards. NSIS, Inno Setup and WiX bundle EXEs (Notepad++, WinMerge and many
 others) get their silent switches and installed name filled in; for any other EXE, add its silent
 switches and the name it shows under Apps and features.
+
+![An uploaded installer with what the server read from it, its icon beside the name](images/console-upload-desktop-app.png)
 
 ### Web apps
 
@@ -1407,6 +1482,13 @@ for groups within your scope. Changing a feed's address drops its stored key (un
 new one), halts its apps and withdraws versions still waiting; check the new feed, then resume.
 Feed keys need `MDM_FEED_SEAL_KEY` on the server (see `server/README.md`).
 
+**Behind the approved version** (on the Updates tab, shown while something is behind) lists the apps
+that device groups still have in an older version than the newest approved one. Tick some and click
+**Update selected**, or click **Update all**. The groups' policies get the newest approved versions
+at once, and devices install them within their update schedule. Groups pinned to a version are
+never moved from here, and **Update all** also leaves out apps whose rollout is paused. On the
+command line: `mydmctl apps outdated` and `mydmctl apps update`.
+
 **All versions** lists every version of every tracked app with filters: status (unapproved, ready,
 needs review, in quarantine, approved, rejected, withdrawn), architecture, pinned or not, feed, app,
 and a search over name, package and version; sort by release, first seen, name or status; 25, 50,
@@ -1434,7 +1516,7 @@ Feeds can go through a proxy: staging uses `MDM_PROXY` (with `MDM_PROXY_USER` an
 
 ### Driver updates
 
-Drivers for the hardware Windows devices report, found by staging in the Microsoft Update Catalog: approve, offer in the App store or roll back per group, add a driver package by hand, and watch the space driver files take. Guide: [DRIVER-UPDATES.md](DRIVER-UPDATES.md).
+Drivers for the hardware Windows devices report, found by staging in the Microsoft Update Catalog: approve, offer in the App store or roll back per group, block drivers (one, a class or maker, or all), add a driver package by hand, and watch the space driver files take. Guide: [DRIVER-UPDATES.md](DRIVER-UPDATES.md).
 
 ![Driver updates](images/console-drivers.png)
 
@@ -1658,17 +1740,47 @@ stateDiagram-v2
   retiring --> revoked: Its key leaked
 ```
 
-1. On the offline machine run `mydmctl keytool ca-root-next --key root-ca.json --out root-ca-2.json`.
-   Roots made by Key setup are in the recovery kit: `mydmctl keytool kit-open` writes `root-ca.json`.
-   Keep the new file offline like the old one.
-2. **Register a root** and paste the line the command printed. Devices learn the new root at their
-   next sync, and the page counts how many know it.
-3. **Switch to it** once they do. If some don't, the page says how many and asks you to confirm.
+If Key setup made your keys, you need only the browser and your **recovery kit**:
+
+1. **Make the next root**: pick the recovery kit and type its passphrase, then choose a passphrase for
+   the new kit (the old one is fine). The browser makes the next root, lets the old one sign it, and
+   downloads a **new recovery kit** that holds both. Open the downloaded file once more to check it.
+   Only then is the new root registered, and only its certificates are sent. Keep the new kit offline
+   in place of the old one. Devices learn the new root at their next sync, and the page counts how
+   many know it.
+2. **Switch to it** once they do. If some don't, the page says how many and asks you to confirm.
    Phones and PCs enrolled from now on pin the new root; copied install commands keep working.
-4. Create each intermediate again (**New intermediate**), sign its request offline with
-   `mydmctl keytool ca-sign-intermediate --key root-ca-2.json --csr … --out …`, and upload the
-   certificate. The server changes its own certificate within a minute.
-5. **Retire** the old root. The button works once no intermediate in use is signed by it.
+3. Create each intermediate again (**New intermediate**), then **Sign waiting requests** with the new
+   kit. The server changes its own certificate within a minute.
+4. **Retire** the old root. The button works once no intermediate in use is signed by it.
+
+If the tab closes after the new kit was downloaded, start again with **that** kit: the page finds the
+root that was never registered and offers to register it. The page drops the opened keys when a step
+ends, and after ten minutes without a click.
+
+With keys on an offline machine, replace the steps that need a key:
+
+- Step 1: run `mydmctl keytool ca-root-next --key root-ca.json --out root-ca-2.json`, keep the new file
+  offline like the old one, then open **Register a root** and paste the line the command printed.
+- Step 3: download each request, sign it with
+  `mydmctl keytool ca-sign-intermediate --key root-ca-2.json --csr … --out …`, and upload the
+  certificate.
+- Both uploads also take the files other tools write: PEM, CER, DER and P12 (the page asks for a P12
+  file's password). The browser reads the file and sends only the certificate, also when the file
+  holds a private key.
+- `mydmctl keytool kit-open` turns a recovery kit into these files: `root-ca.json`, `root-ca-rsa.json`,
+  and `root-ca-2.json`, `root-ca-3.json` and so on for roots made later. Use a `mydmctl` at least as new
+  as the server: an older one writes only the first root.
+
+**Certificates and keys in other formats**
+
+- **Certificate**, on each root and intermediate, shows it as PEM text with **Copy PEM**, and saves it as
+  a PEM, CER or DER file (CER and DER have the same content; Windows opens `.cer` by itself).
+- **Root keys in your recovery kit** opens the kit in the browser. Each root's private key can be shown
+  and copied as PEM, or saved with its certificate as a PEM file or as a P12 file with a password you
+  choose (at least 16 characters). Nothing is sent. Whoever has such a file can make certificates your
+  devices trust: keep it offline, and delete copies you no longer need.
+- The private keys of intermediates stay on the server, encrypted, and can't be shown or saved.
 
 **Its key leaked** retires the old root and also stops sending it to devices that were away. Devices
 that know only that root must then be enrolled again; the page shows how many that may be.

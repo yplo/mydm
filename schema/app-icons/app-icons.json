@@ -1,0 +1,203 @@
+{
+  "app_icons_format": 1,
+  "publishers": ["microsoft", "mozilla", "google", "adobe", "apple", "jetbrains", "oracle", "ibm", "cisco", "vmware", "canonical", "gnome", "kde", "gnu", "apache", "the"],
+  "kinds": {
+    "office": [
+      "AbiWord", "Access", "Acrobat", "Acrobat Reader", "Calligra", "Collabora Office", "DeckCraft", "Ditto",
+      "Evernote", "Evince", "Excel", "Foxit", "Foxit PDF Reader", "FreeOffice", "GNOME Calendar", "Gnumeric",
+      "Google Calendar", "Google Docs", "Google Keep", "Google Sheets", "Google Slides", "Google Tasks",
+      "GridCraft", "Joplin", "LibreOffice", "Logseq", "LyX", "Microsoft 365", "Microsoft Office", "Microsoft To Do",
+      "MiKTeX", "NAPS2", "Notion", "Obsidian", "Office", "Okular", "OneNote", "ONLYOFFICE", "OpenOffice",
+      "Outlook for Windows", "Papers", "Paperwork", "PDF", "PDF Arranger", "PDF-XChange", "PDF24", "pdfarranger",
+      "PdfCraft", "PDFCreator", "PDFsam", "PDFtk", "PowerPoint", "Publisher", "Reader DC", "Scribus", "Simplenote",
+      "SoftMaker Office", "Standard Notes", "Stirling PDF", "Sumatra PDF", "SumatraPDF", "Tasks.org", "TeX Live",
+      "Texmaker", "TeXstudio", "Todoist", "Trilium", "TriliumNext", "Visio", "Word", "WordCraft", "WPS Office",
+      "Xodo", "Xournal", "Zettlr", "Zim"
+    ],
+    "development": [
+      ".NET", ".NET SDK", "Amazon Corretto", "Android Studio", "Ansible", "Apache Maven", "Apache NetBeans",
+      "Arduino", "Arduino IDE", "ASP.NET Core", "Atom", "AutoHotkey", "AWS CLI", "Azul Zulu", "Azure CLI",
+      "Azure Data Studio", "Beekeeper Studio", "Beyond Compare", "Brackets", "Bruno", "Build Essentials", "Bun",
+      "Clang", "CLion", "CMake", "Code", "Code::Blocks", "CodeLite", "codium", "Cursor", "Cygwin", "DataGrip",
+      "DB Browser for SQLite", "DBeaver", "Deno", "Dependency Walker", "Dev-C++", "dnSpy", "Docker",
+      "Docker Desktop", "Eclipse", "Eclipse Temurin", "Emacs", "Fiddler", "Fork", "GCC", "Geany", "gedit", "Ghidra",
+      "Git", "Git Extensions", "GitExtensions", "Gitg", "GitHub CLI", "GitHub Desktop", "GitKraken",
+      "GitLab Runner", "GNOME Text Editor", "Go", "Go Programming Language", "Godot", "GoLand", "Golang", "Gradle",
+      "gVim", "HeidiSQL", "Helm", "HxD", "IDA", "ILSpy", "ImHex", "Inno Setup", "Insomnia", "IntelliJ",
+      "IntelliJ IDEA", "Java", "JDK", "Jenkins", "JetBrains Toolbox", "JRE", "k9s", "Kate", "KDiff3", "kubectl",
+      "Kubernetes", "Laragon", "Lens", "LLVM", "make", "Maven", "Meld", "Mercurial", "MinGW", "Minikube",
+      "MongoDB Compass", "Mousepad", "MSYS2", "MySQL Workbench", "Neovim", "NetBeans", "Ninja", "Node", "Node.js",
+      "Notepad Next", "Notepad++", "Notepad2", "Notepad3", "NSIS", "NuGet", "nvm", "Okteta", "OpenJDK", "OpenLens",
+      "OpenTofu", "P4V", "Packer", "Perforce", "Perl", "pgAdmin", "PHP", "PhpStorm", "Podman", "Podman Desktop",
+      "Postman", "Pulsar", "PyCharm", "Python", "Python Launcher", "Qt Creator", "RabbitVCS", "Rancher Desktop",
+      "ReSharper", "Rider", "Ruby", "RubyInstaller", "RubyMine", "Rust", "RustRover", "Rustup", "Scratch", "Sentry",
+      "SoapUI", "SourceTree", "Spyder", "SQL Server Management Studio", "sqlitebrowser", "Strawberry Perl",
+      "Sublime Merge", "Sublime Text", "Subversion", "Temurin", "Termux", "Terraform", "Thonny", "TortoiseGit",
+      "TortoiseSVN", "Ubuntu", "Unity Hub", "Unreal Engine", "Vagrant", "Vim", "Visual Studio",
+      "Visual Studio Code", "VS Code", "VSCode", "VSCodium", "WebStorm", "Windows SDK",
+      "Windows Software Development Kit", "Windows Subsystem for Linux", "Windsurf", "WinMerge", "WiX Toolset",
+      "WSL", "x64dbg", "XAMPP", "Zed"
+    ],
+    "graphics": [
+      "Affinity", "Affinity Designer", "Affinity Photo", "Affinity Publisher", "Aseprite", "AutoCAD", "Autodesk",
+      "Bambu Studio", "Blender", "CADCraft", "Canva", "CorelDRAW", "Cura", "darktable", "DesignCraft", "Dia",
+      "diagrams.net", "digiKam", "Draw.io", "drawio", "Excalidraw", "Eye of GNOME", "FastStone",
+      "FastStone Image Viewer", "Figma", "Flameshot", "FontForge", "Fossify Gallery", "FreeCAD", "Fusion 360",
+      "GeeQie", "GIMP", "Google Photos", "Greenshot", "gThumb", "Gwenview", "Illustrator", "ImageGlass",
+      "ImageMagick", "InDesign", "Inkscape", "IrfanView", "KolourPaint", "Krita", "Ksnip", "LibreCAD",
+      "LibreSprite", "LightCraft", "Lightroom", "Lightshot", "Loupe", "Lucidchart", "MaterialCraft", "MyPaint",
+      "nomacs", "OpenSCAD", "OpenToonz", "OrcaSlicer", "Paint", "Paint 3D", "Paint.NET", "Pencil2D", "Penpot",
+      "PhotoCraft", "Photos", "Photoshop", "Pinta", "Pixelorama", "PrusaSlicer", "RawTherapee", "ShareX",
+      "Shotwell", "Simple Gallery", "Sketch", "SketchUp", "Snagit", "Snipping Tool", "SolidWorks", "SolveSpace",
+      "Spectacle", "Synfig", "TextureCraft", "UltiMaker Cura", "Upscayl", "VectorCraft", "XnView", "XnView MP",
+      "yEd"
+    ],
+    "media": [
+      "4K Video Downloader", "Ableton Live", "After Effects", "AIMP", "Amarok", "AntennaPod", "Apple Music",
+      "Ardour", "Audacious", "Audacity", "Avidemux", "Camtasia", "Celluloid", "Cheese", "Clementine",
+      "DaVinci Resolve", "Deezer", "Disney+", "EarTrumpet", "EasyTAG", "EffectCraft", "Elisa", "Emby",
+      "Equalizer APO", "Exact Audio Copy", "FFmpeg", "FilmCraft", "FL Studio", "foobar2000", "GOM Player",
+      "gPodder", "HandBrake", "Haruna", "iTunes", "Jellyfin", "K-Lite", "K-Lite Codec Pack", "Kazam", "Kdenlive",
+      "Kid3", "KMPlayer", "Kodi", "LMMS", "LosslessCut", "MakeMKV", "Media Player Classic", "MediaMonkey",
+      "MKVToolNix", "Mp3tag", "MPC-BE", "MPC-HC", "mpv", "MuseScore", "MusicBee", "MusicBrainz Picard", "Netflix",
+      "NewPipe", "OBS", "OBS Studio", "Olive", "OpenShot", "Peek", "Plex", "Plex Media Server", "Pocket Casts",
+      "PotPlayer", "Premiere Pro", "Prime Video", "Reaper", "Rhythmbox", "ScreenToGif", "Shotcut",
+      "SimpleScreenRecorder", "SMPlayer", "SoundCloud", "SoundCraft", "Spotify", "Strawberry", "Streamlabs",
+      "Stremio", "Tenacity", "Tidal", "Totem", "Twitch", "VirtualDub", "VLC", "Voicemeeter", "Winamp",
+      "Windows Media Player", "YouTube", "YouTube Music", "youtube-dl", "yt-dlp"
+    ],
+    "internet": [
+      "Advanced IP Scanner", "Angry IP Scanner", "AnyDesk", "aria2", "BitTorrent", "Box", "Box Drive", "Brave",
+      "Chrome", "Chromium", "Citrix Workspace", "curl", "Cyberduck", "Deluge", "Dropbox", "DuckDuckGo", "Edge",
+      "Epiphany", "Falkon", "Feedly", "FileZilla", "Firefox", "Floorp", "Free Download Manager", "FTP", "GNOME Web",
+      "Google Drive", "Horizon Client", "iCloud", "Internet Download Manager", "Internet Explorer", "JDownloader",
+      "KDE Connect", "kdeconnect", "Konqueror", "KTorrent", "LibreWolf", "Liferea", "LocalSend", "MEGA", "MEGAsync",
+      "Microsoft Remote Desktop", "Midori", "NetNewsWire", "Network Manager", "Nextcloud", "Nmap", "OneDrive",
+      "Opera", "Opera GX", "ownCloud", "Pale Moon", "Parsec", "pCloud", "qBittorrent", "rclone", "RealVNC",
+      "Remmina", "Remote Desktop", "Resilio Sync", "RSS Guard", "RustDesk", "Safari", "Samsung Internet", "Seafile",
+      "SeaMonkey", "Syncthing", "Syncthing-Fork", "TeamViewer", "TigerVNC", "TightVNC", "Tor Browser",
+      "Transmission", "UltraVNC", "uTorrent", "Vivaldi", "VMware Horizon", "Waterfox", "wget", "WinSCP",
+      "Wireshark", "Zen", "Zen Browser", "Zenmap"
+    ],
+    "communication": [
+      "3CX", "Betterbird", "BigBlueButton", "BlueJeans", "Cisco Webex", "DingTalk", "Discord", "Element",
+      "eM Client", "Evolution", "Facebook", "FairEmail", "Feishu", "Fractal", "Geary", "Gmail", "Google Chat",
+      "Google Meet", "Google Messages", "GoTo", "GoToMeeting", "HexChat", "Instagram", "Jitsi", "Jitsi Meet",
+      "K-9 Mail", "KakaoTalk", "KMail", "Lark", "Line", "LinkedIn", "Linphone", "Mailspring", "Mastodon", "Matrix",
+      "Mattermost", "Messenger", "Microsoft Teams", "mIRC", "Mumble", "Nheko", "Outlook", "Pidgin", "Proton Mail",
+      "Reddit", "RingCentral", "Rocket.Chat", "Session", "Signal", "Skype", "Slack", "Spark", "Teams", "TeamSpeak",
+      "TeamTalk", "Telegram", "Threads", "Threema", "Thunderbird", "Twitter", "Vesktop", "Viber", "Webex", "WeChat",
+      "WeeChat", "Weixin", "WhatsApp", "Wire", "X", "Zalo", "Zoom", "Zoom Workplace", "Zulip"
+    ],
+    "security": [
+      "1Password", "2FAS", "Aegis", "AnyConnect", "Authy", "Autoruns", "Avast", "AVG", "Avira", "AxCrypt",
+      "Bitdefender", "BitLocker", "Bitwarden", "BleachBit", "Burp Suite", "Cisco AnyConnect", "Cisco Secure Client",
+      "ClamAV", "ClamTk", "ClamWin", "Cortex XDR", "CrowdStrike", "Cryptomator", "Dashlane", "Defender",
+      "Duo Mobile", "Enpass", "ESET", "ExpressVPN", "Fail2ban", "FortiClient", "GlassWire", "GlobalProtect",
+      "GnuPG", "Google Authenticator", "Gpg4win", "Ivanti Secure Access", "Kaspersky", "KeePass", "KeePass2Android",
+      "KeePassDX", "KeePassXC", "Keeper", "Kleopatra", "LastPass", "Lynis", "Malwarebytes", "McAfee",
+      "Microsoft Authenticator", "Microsoft Defender", "Mullvad", "Mullvad Browser", "Mullvad VPN", "MyDM",
+      "MyDM Agent", "Nessus", "NordPass", "NordVPN", "Norton", "Okta Verify", "OpenSnitch", "OpenSSL", "OpenVPN",
+      "Orbot", "osquery", "OWASP ZAP", "Password Safe", "Portmaster", "Proton Pass", "Proton VPN", "ProtonVPN",
+      "Pulse Secure", "Qualys", "Rapid7", "RoboForm", "Seahorse", "SentinelOne", "Simplewall", "Sophos",
+      "Surfshark", "Sysmon", "Tailscale", "Trend Micro", "VeraCrypt", "Wazuh", "Windows Defender", "WireGuard",
+      "Yubico Authenticator", "YubiKey Manager", "ZeroTier"
+    ],
+    "utilities": [
+      "7-Zip", "Acronis", "AIDA64", "Alacritty", "AMD Software", "App Installer", "Ark", "Aurora Store",
+      "AutoHotkey Dash", "balenaEtcher", "Bandizip", "Baobab", "BorgBackup", "btop", "Bulk Crap Uninstaller",
+      "Calculator", "CCleaner", "Character Map", "Chocolatey", "ClipboardFusion", "Clock", "Clonezilla", "CopyQ",
+      "CPU-Z", "CrystalDiskInfo", "CrystalDiskMark", "Dconf Editor", "Deja Dup", "Dell Command",
+      "Dell SupportAssist", "DirectX", "Disk Usage Analyzer", "DisplayLink", "Dolphin", "Double Commander",
+      "Duplicati", "Espanso", "Etcher", "Everything", "ExplorerPatcher", "F-Droid", "f.lux", "Fan Control",
+      "fastfetch", "File Manager", "File Roller", "Files", "Flatseal", "FreeCommander", "FreeFileSync",
+      "Geek Uninstaller", "GeForce Experience", "GNOME Boxes", "GNOME Calculator", "GNOME Disks",
+      "GNOME System Monitor", "GNOME Terminal", "GNOME Tweaks", "GParted", "GPU-Z", "Guest Additions",
+      "HP Support Assistant", "htop", "HWiNFO", "HWMonitor", "Hyper-V", "Intel Driver", "jq", "KCalc", "KiTTY",
+      "Konsole", "Kopia", "Lenovo Vantage", "lm-sensors", "Logi Options", "Logitech G HUB", "Logitech Options",
+      "Macrium Reflect", "Material Files", "Microsoft Edge WebView2", "Microsoft Visual C++", "Midnight Commander",
+      "MobaXterm", "mRemoteNG", "MSI Afterburner", "muCommander", "NanaZip", "Nautilus", "ncdu", "Nemo", "neofetch",
+      "NextDNS", "NVIDIA", "Obtainium", "OCCT", "Open-Shell", "OpenRGB", "OpenSSH", "Oracle VirtualBox", "PCManFM",
+      "PeaZip", "Pi-hole", "PowerShell", "PowerToys", "Prime95", "Process Explorer", "Process Hacker",
+      "Process Lasso", "Process Monitor", "PuTTY", "Qalculate", "QEMU", "QEMU Guest Agent", "Rainmeter",
+      "Raspberry Pi Imager", "Razer Synapse", "Realtek", "Recuva", "restic", "Revo Uninstaller", "ripgrep",
+      "Robocopy", "rsync", "Rufus", "Scoop", "screen", "SecureCRT", "Shizuku", "smartmontools", "Solid Explorer",
+      "Speccy", "SpeedCrunch", "StartAllBack", "SteelSeries GG", "Synaptic", "Sysinternals", "Sysinternals Suite",
+      "System Informer", "Tera Term", "TeraCopy", "Terminal", "Terminator", "Termius", "TestDisk", "Thunar",
+      "Tilix", "Timeshift", "tmux", "top", "Total Commander", "tree", "TreeSize", "TreeSize Free", "UniGetUI",
+      "unzip", "vcredist", "Veeam", "Veeam Agent", "Ventoy", "virt-manager", "Virtual Machine Manager",
+      "VirtualBox", "Visual C++", "Visual C++ Redistributable", "VMware Player", "VMware Tools",
+      "VMware Workstation", "Vorta", "Vulkan", "Wallpaper Engine", "WebView2", "WezTerm", "Win32 Disk Imager",
+      "WinDirStat", "Windows Terminal", "winget", "WingetUI", "WinRAR", "WinZip", "WizTree"
+    ],
+    "education": [
+      "Anki", "AnkiDroid", "Artikulate", "Babbel", "Blackboard", "Canvas Student", "Coursera", "Duolingo", "edX",
+      "EndNote", "GCompris", "GeoGebra", "Google Classroom", "JabRef", "Kahoot", "KAlgebra", "KGeography",
+      "Khan Academy", "Klavaro", "KTouch", "KWordQuiz", "Marble", "Memrise", "Mendeley", "Minecraft Education",
+      "Moodle", "Photomath", "Quizlet", "Safe Exam Browser", "Stellarium", "Tux Math", "Tux Paint", "Udemy",
+      "Zotero"
+    ],
+    "games": [
+      "0 A.D.", "0ad", "AisleRiot", "Angry Birds", "Battle for Wesnoth", "Battle.net", "Bottles", "Candy Crush",
+      "Cemu", "Chess", "Chess.com", "Dolphin Emulator", "DOSBox", "EA app", "Epic Games", "Epic Games Launcher",
+      "Fortnite", "FreeCiv", "Freedoom", "GeForce NOW", "GNOME Chess", "GNOME Mahjongg", "GNOME Mines",
+      "GNOME Sudoku", "GOG Galaxy", "Hedgewars", "Heroic", "Heroic Games Launcher", "itch", "KPatience",
+      "League of Legends", "Lichess", "Luanti", "Lutris", "MAME", "Microsoft Solitaire", "Minecraft",
+      "Minecraft Launcher", "Minetest", "Moonlight", "MultiMC", "OpenRCT2", "OpenTTD", "Origin", "OSu", "PCSX2",
+      "Playnite", "PPSSPP", "Prism Launcher", "ProtonUp-Qt", "RetroArch", "Riot Client", "Roblox", "Roblox Player",
+      "RPCS3", "ScummVM", "Solitaire", "Steam", "Sunshine", "SuperTux", "SuperTuxKart", "Ubisoft Connect",
+      "Valorant", "Wesnoth", "Xbox", "Xonotic"
+    ],
+    "science": [
+      "Anaconda", "Anaconda3", "Ansys", "ArcGIS", "ArcGIS Pro", "Avogadro", "Celestia", "COMSOL", "EAGLE", "Elmer",
+      "Fiji", "FreeFem++", "Fritzing", "Gephi", "Gmsh", "GNU Octave", "gnuplot", "Google Earth", "GRASS GIS",
+      "GROMACS", "IBM SPSS", "ImageJ", "jamovi", "JASP", "Jmol", "Jupyter", "Jupyter Notebook", "JupyterLab",
+      "KiCad", "KNIME", "LabPlot", "LabVIEW", "Logisim", "LTspice", "Mamba", "Mathematica", "MATLAB", "Maxima",
+      "Miniconda", "Miniconda3", "Miniforge", "ngspice", "Octave", "OpenFOAM", "Orange", "OriginPro", "ParaView",
+      "PyMOL", "QGIS", "R", "R for Windows", "RStudio", "SageMath", "SAS", "SciDAVis", "Scilab", "SPSS", "Stata",
+      "Veusz", "VMD", "Wolfram", "wxMaxima"
+    ],
+    "ai": [
+      "AnythingLLM", "AUTOMATIC1111", "Buzz", "Character.AI", "Chatbox", "ChatGPT", "Cherry Studio", "Claude",
+      "Claude Code", "ComfyUI", "ComfyUI Desktop", "Copilot", "DeepSeek", "Gemini", "GitHub Copilot",
+      "Google Gemini", "GPT4All", "Grok", "InvokeAI", "Jan", "KoboldCpp", "Le Chat", "llama.cpp", "LM Studio",
+      "Microsoft Copilot", "Midjourney", "Msty", "Ollama", "Open WebUI", "Perplexity", "Pinokio", "Poe",
+      "Stable Diffusion", "text-generation-webui", "Unsloth", "vLLM", "Whisper", "whisper.cpp"
+    ],
+    "business": [
+      "Adobe Sign", "Asana", "Basecamp", "ClickUp", "Clockify", "Concur", "DocuSign", "Dynamics 365", "ERPNext",
+      "Expensify", "Freshdesk", "GanttProject", "GnuCash", "Google Pay", "Google Wallet", "HomeBank", "HubSpot",
+      "Jira", "Kimai", "KMyMoney", "Looker", "Microsoft Dynamics", "Microsoft Power BI", "Microsoft Project",
+      "Monday", "Money Manager Ex", "Odoo", "OpenProject", "PayPal", "Planner", "Power BI", "ProjectLibre", "Qlik",
+      "Qlik Sense", "QuickBooks", "Quicken", "Revolut", "Sage", "Sage 50", "Salesforce", "SAP", "SAP Business One",
+      "SAP Concur", "SAP GUI", "ServiceNow", "Square", "Stripe", "Tableau", "Toggl", "Toggl Track", "Trello",
+      "Wise", "Workday", "Xero", "Zendesk", "Zoho", "Zoho CRM"
+    ],
+    "health": [
+      "Calm", "Fitbit", "Flo", "Garmin Connect", "Google Fit", "Headspace", "Health Connect", "HealthHub",
+      "Loop Habit Tracker", "Medito", "MyFitnessPal", "Samsung Health", "Withings"
+    ],
+    "travel": [
+      "Agoda", "Airbnb", "Bolt", "Booking.com", "Citymapper", "Expedia", "Flightradar24", "GNOME Maps", "Gojek",
+      "Google Earth Pro", "Google Maps", "Grab", "HERE WeGo", "Lyft", "Maps", "Moovit", "Organic Maps", "OsmAnd",
+      "Skyscanner", "Street Complete", "StreetComplete", "Transportr", "Trip.com", "TripAdvisor", "Uber", "Waze"
+    ],
+    "shopping": [
+      "Alibaba", "AliExpress", "Amazon", "Amazon Shopping", "Carousell", "eBay", "Etsy", "IKEA", "Lazada",
+      "Rakuten", "SHEIN", "Shopee", "Taobao", "Temu", "Walmart", "Zalando"
+    ],
+    "weather": [
+      "AccuWeather", "Breezy Weather", "GNOME Weather", "KWeather", "MyENV", "The Weather Channel", "Weather",
+      "Weather Underground", "WeatherBug", "Windy"
+    ],
+    "sports": [
+      "adidas Running", "ESPN", "FIFA", "FitoTrack", "Flashscore", "Komoot", "NBA", "Nike Run Club", "OneFootball",
+      "OpenTracks", "Sofascore", "Strava", "Zwift"
+    ],
+    "books": [
+      "Adobe Digital Editions", "Amazon Kindle", "Audible", "Bookworm", "calibre", "CDisplayEx", "FBReader",
+      "Foliate", "GNOME Books", "Goodreads", "Google Play Books", "Kindle", "Kiwix", "Kobo", "KOReader", "Libby",
+      "Librera", "MComix", "Mihon", "Moon+ Reader", "Sigil", "Tachiyomi", "Thorium Reader", "Wikipedia", "YACReader"
+    ]
+  }
+}

@@ -18,6 +18,7 @@ MyDM ships ready-made hardening policies for Windows 11, Windows Server member s
 - [Tested](#tested)
 - [For developers](#for-developers)
 - [Services in the Windows templates](#services-in-the-windows-templates)
+- [Services in the Linux templates](#services-in-the-linux-templates)
 <!-- toc:end -->
 
 ## What is in a template
@@ -29,9 +30,9 @@ Each desktop template is a normal policy with two kinds of settings:
 | **Enforcing settings** | Settings MyDM applies and keeps in place, like any other policy setting. Windows: `windows.security_policy@1` (password and lockout policy, user rights, advanced audit policy, security options), `windows.group_policy@1` (Administrative Template values for the computer and for every user, written to Registry.pol as the Group Policy editor does, including the Defender Firewall profiles) and `windows.registry@1` (start type of services Level 1 or 2 turns off). Linux: `linux.sysctl@1` (kernel network and process parameters), `desktop.password@1` (password length, classes, history, lockout and age) and, on workstations, `desktop.screen_lock@1`. |
 | **Compliance profile** | A `desktop.compliance_profile@1` setting in **audit** mode that tests every recommendation in the template once a day and after every policy change, and reports pass or fail per rule on the **Compliance** page and the device page. Each rule names its CIS recommendation number and level. |
 
-Recommendations that MyDM has no setting for yet are **report-only**: the profile tests and reports them, but nothing changes them on the device. Each template's description says how many of its rules are enforced and how many are report-only. On Linux most of the benchmark is report-only today (kernel modules, separate partitions, services, SSH server options, sudo, file permissions, auditd), because MyDM has no setting types that edit those files yet; on Windows almost everything is enforced, apart from site-specific items (renaming the Administrator and Guest accounts, the sign-in message) and the Windows Update items, which MyDM's own update settings manage.
+Recommendations that MyDM has no setting for yet are **report-only**: the profile tests and reports them, but nothing changes them on the device. Each template's description says how many of its rules are enforced and how many are report-only. On Linux the kernel parameters, password rules and [services](#services-in-the-linux-templates) are enforced and the rest is report-only today (kernel modules, separate partitions, SSH server options, sudo, the firewall, file permissions, audit rules), because MyDM has no setting types that edit those files yet; on Windows almost everything is enforced, apart from site-specific items (renaming the Administrator and Guest accounts, the sign-in message) and the Windows Update items, which MyDM's own update settings manage.
 
-Android devices have no compliance profile: the Android templates are lists of settings (screen lock and passcode, lock-screen features, developer options, USB and safe boot, automatic system updates) that the Android agent enforces and reports one by one.
+The Android templates are settings (screen lock and passcode, lock-screen features, developer options, USB and safe boot, automatic system updates) that the Android agent enforces and reports one by one, and an `android.compliance_profile@1` setting in audit mode that tests what a phone can tell about itself: the age of its security patch, the screen lock, developer options and USB debugging, verified boot and the bootloader. Level 2 tests the same rules as Level 1, because the items it adds are choices in Google's apps that no agent can read. See [Compliance checks](ANDROID-MANAGEMENT.md#compliance-checks).
 
 | Template | Benchmark (version, profile) | Rules (L1 / L2) |
 | --- | --- | --- |
@@ -42,7 +43,7 @@ Android devices have no compliance profile: the Android templates are lists of s
 | RHEL 9 family server / workstation | CIS Red Hat Enterprise Linux 9 v3.0.0, Server / Workstation; the same numbers as Rocky Linux 9 v3.0.0 | 148 / 191, 144 / 188 |
 | Rocky Linux 9 server / workstation | CIS Rocky Linux 9 v3.0.0, Server / Workstation | 148 / 191, 144 / 188 |
 | Rocky Linux 10 server / workstation | CIS Rocky Linux 10 v1.0.0, Server / Workstation; the CIS RHEL 10 v1.0.1 benchmark has the same numbers | 147 / 191, 143 / 187 |
-| Android hardening | Device-management items of the CIS Google Android Benchmark | settings only |
+| Android hardening | Device-management items of the CIS Google Android Benchmark 1.6.0 | 9 / 9 |
 
 ## Applying a template
 
@@ -51,7 +52,7 @@ Android devices have no compliance profile: the Android templates are lists of s
 2. Click **Use template**. MyDM creates a policy, publishes its first version and opens it. Nothing changes on any device until you assign the policy to a group.
 3. Read the settings, change what your site needs, and turn off rules that don't apply with **tailoring** in the compliance profile (each with a reason, so auditors see why). The profile's rules are a table in the policy editor: search them, filter by severity, framework or state, untick **On** to turn a rule off, or **Change value** to expect another value (registry, kernel parameter and security policy checks, keeping the rule's comparison); the reason shows under the rule, and the arrow button takes it back to the benchmark. **Edit as JSON** and **Load from a file** stay for anything else. Typical changes:
    - Windows: give *Create symbolic links* to Virtual Machines on Hyper-V hosts; keep Remote Desktop or the Server service on Level 2 machines that need them; write your own sign-in message.
-   - Linux: on container hosts and routers, remove `net.ipv4.ip_forward` and the `net.ipv4.conf.*.forwarding` values from the kernel parameters setting and turn those rules off; the Level 2 rule for the `overlay` module fails wherever containers run; on Ubuntu Level 2 keep `squashfs` loadable if you use snaps.
+   - Linux: remove the settings of services this group needs, such as `nginx.service` on web servers or `cups.service` on desktops that print (see [Services in the Linux templates](#services-in-the-linux-templates)); on container hosts and routers, remove `net.ipv4.ip_forward` and the `net.ipv4.conf.*.forwarding` values from the kernel parameters setting and turn those rules off; the Level 2 rule for the `overlay` module fails wherever containers run; on Ubuntu Level 2 keep `squashfs` loadable if you use snaps.
 4. Assign the policy to a **test group** first. Watch the **Compliance** page: enforced rules turn green after the next sync, report-only rules show what is left to fix by hand.
 5. Roll it out to the remaining groups. To undo, unassign the policy: every enforced value goes back to what the device had before.
 
@@ -59,7 +60,7 @@ The compliance profile stays in audit mode. Switching it to **enforce** changes 
 
 ## Things to know
 
-- **Hardening can lock people out.** Windows Level 1 denies network sign-in to local accounts, requires NTLMv2 and SMB signing and blocks AutoPlay; Level 2 also turns off the Print Spooler, Remote Desktop, Remote Registry, WinRM, file sharing, Bluetooth, IPv6, the camera and location. Linux Level 2 turns off more kernel modules (USB storage on workstations, squashfs, udf, dccp, sctp). Test before rolling out.
+- **Hardening can lock people out.** Windows Level 1 denies network sign-in to local accounts, requires NTLMv2 and SMB signing and blocks AutoPlay; Level 2 also turns off the Print Spooler, Remote Desktop, Remote Registry, WinRM, file sharing, Bluetooth, IPv6, the camera and location. The Linux templates stop services such as web, DNS, file and mail servers; Linux Level 2 also asks for more kernel modules off (USB storage on workstations, squashfs, udf, dccp, sctp). Test before rolling out.
 - **Remote management of Windows.** Level 1 blocks inbound connections by default on every firewall profile and, on the **Public** profile, ignores firewall rules created on the PC itself (only policy rules count). If you reach PCs over SSH, WinRM or RDP on a network Windows calls Public, add a firewall rule for it through group policy first, or turn the two Public-profile rules off. It also denies network sign-in to local accounts (*Deny access to this computer from the network*), which blocks SSH and SMB sign-in with a local account: remove *Local account* from that right where you need it. MyDM's own agent connects outwards and isn't affected.
 - **Windows user rights are checked exactly.** A user right that has an extra account (an application's service account, Hyper-V's Virtual Machines group) fails its rule; add the account to the setting and tailor the rule.
 - **One template per Linux release.** Every Linux device has the platform *Linux*, so nothing stops a Rocky Linux template from reaching an Ubuntu device: keep the releases in separate device groups and give each group the template named after its release.
@@ -110,7 +111,7 @@ Templates for **NIST SP 800-53 Rev. 5** (the Moderate baseline) and **PCI DSS 4.
 | `…-windows-server` | Windows Server 2022 and 2025 member servers | 249 | 231 |
 | `…-ubuntu-server`, `…-ubuntu-workstation` | Ubuntu 24.04 | 161 each | 158 each |
 | `…-rhel9-server`, `…-rhel9-workstation` | RHEL 9, Rocky Linux 9, AlmaLinux 9 | 160, 158 | 157, 155 |
-| `…-android` | Fully managed Android devices | settings only | settings only |
+| `…-android` | Fully managed Android devices | 12 | 10 |
 
 The names start with `nist-800-53r5` or `pci-dss-4`. There is no FreeBSD template.
 
@@ -121,7 +122,7 @@ The names start with `nist-800-53r5` or `pci-dss-4`. There is no FreeBSD templat
 - **Letters and digits** (8.3.6): Windows and Linux ask for three kinds of characters, which a password without a digit can also meet.
 - **Android** has no timed lockout, so the PCI DSS template wipes the device after 10 failed attempts.
 - **Not in the desktop templates:** disk encryption and the Linux firewall. Add them as their own policies ([Disk encryption](WINDOWS-LINUX.md), `desktop.firewall@1`), since both need choices about your site.
-- **Servers with a role** (web, DNS, file, mail) need tailoring: the Linux templates report such services as unwanted.
+- **Servers with a role** (web, DNS, file, mail) need changes first: the Linux templates turn such services off, and the workstation templates turn printing (CUPS) off ([Services in the Linux templates](#services-in-the-linux-templates)).
 
 ## DISA STIG
 
@@ -130,15 +131,15 @@ Templates that follow the **Security Technical Implementation Guides (STIGs)** o
 | Template | For | Follows | Checks | Enforced | STIG rules covered |
 | --- | --- | --- | --- | --- | --- |
 | `stig-windows11` | Windows 11 Enterprise | Windows 11 STIG V2R9 (10 Aug 2026) | 204 | 191 | 215 of 257 |
-| `stig-rhel9` | RHEL 9, Rocky Linux 9, AlmaLinux 9 | RHEL 9 STIG V2R10 (30 Sep 2026) | 329 | 35 | 304 of 445 |
-| `stig-rhel10` | RHEL 10, Rocky Linux 10, AlmaLinux 10 | RHEL 10 STIG V1R3 (30 Sep 2026) | 325 | 35 | 295 of 435 |
+| `stig-rhel9` | RHEL 9, Rocky Linux 9, AlmaLinux 9 | RHEL 9 STIG V2R10 (30 Sep 2026) | 329 | 36 | 304 of 445 |
+| `stig-rhel10` | RHEL 10, Rocky Linux 10, AlmaLinux 10 | RHEL 10 STIG V1R3 (30 Sep 2026) | 325 | 36 | 295 of 435 |
 
 DISA has no STIG for Rocky Linux; the templates for it are the RHEL ones, which are the closest match. An assessor may not accept them for Rocky.
 
 - **Try it on a test group first.** The values are strict: three failed sign-ins lock an account, standard users can't elevate, only Administrators and Remote Desktop Users may connect to a Windows PC over the network, and local accounts can't.
 - **Hard to undo on Windows:** Credential Guard is turned on with a UEFI lock. Dropping the policy puts the registry value back, but turning Credential Guard off then needs someone at the PC. Change the value before you assign the policy if you don't want the lock.
 - **Windows changes people notice:** FIPS mode (some older programs stop working), memory integrity (some old drivers stop loading), no Secondary Logon service (*Run as different user*) and no Copilot app.
-- **Linux is mostly tested, not changed.** MyDM sets kernel and network parameters, password length and password age. Audit rules, PAM, SSH, mounts, packages and services are report-only. DISA wants locked accounts to stay locked until an administrator unlocks them, which the password setting can't do, so lockout is report-only too.
+- **Linux is mostly tested, not changed.** MyDM sets kernel and network parameters, password length and password age, and keeps auditd on where it is installed. Audit rules, PAM, SSH, mounts, packages and other services are report-only. DISA wants locked accounts to stay locked until an administrator unlocks them, which the password setting can't do, so lockout is report-only too.
 - **SSH on Linux:** put DISA's options in `/etc/ssh/sshd_config.d/10-stig.conf`. The checks read that file, and it is read before Red Hat's own `50-redhat.conf`.
 - **IP forwarding is turned off** on Linux, which breaks container hosts and routers. Remove those values there.
 - **Not covered:** rules that need a person's judgement (who may be an administrator, approved software), DoD certificates and banner text, GNOME, smart cards, AIDE rules, remote logging and scans of the whole disk. Disk encryption and antivirus have their own policies.
@@ -168,7 +169,9 @@ The Linux templates for the current benchmarks were run again on lab VMs (8 and 
 
 Microsoft security baseline templates (4 Dec 2026, `server/deploy/lab-win-cis-test.py --template ms-baseline-windows11`, second agent against a branch test server): on Windows 11 25H2 (not domain-joined) all 271 enforced settings of `ms-baseline-windows11` passed, and every value came back when the policy was dropped (16/16). The lab turns off three rules so SSH keeps working (network sign-in for local accounts, local firewall rules on the Public profile). The four report-only rules failing are the Xbox services' start types, which the baseline checks but MyDM doesn't change. On Windows Server 2025 Standard (Desktop Experience, not domain-joined) all 222 enforced settings of `ms-baseline-windows-server-member` passed and every value came back (16/16). The domain controller template hasn't been run on a lab machine (it needs a domain). An imported SCT zip goes through the same converter as these templates, so it sets and checks the same values.
 
-The NIST, PCI DSS and DISA STIG templates have not been run on a lab device yet. The tests below check them against a simulated device that holds the enforced values. The STIG rules were compared one by one with DISA's published rules on 7 Dec 2026.
+The service settings of the Linux templates were run on 19 Dec 2026 (same script, with nginx installed and running first). Ubuntu 24.04.4: CIS server and workstation Level 2 and NIST SP 800-53 server. Rocky Linux 9.9: CIS server Level 1 and 2, CIS workstation Level 2 and the PCI DSS RHEL 9 server template. In each run (18/18) every enforced rule and every service rule with a setting passed, except auditd on Ubuntu, which wasn't installed there. nginx, and Apport on Ubuntu, were turned off, the cron daemon (CIS) and auditd (Rocky) stayed on, SSH kept working, and every service was as before when the policy was dropped.
+
+The other NIST and PCI DSS templates and the DISA STIG templates have not been run on a lab device yet. The tests below check them against a simulated device that holds the enforced values. The STIG rules were compared one by one with DISA's published rules on 7 Dec 2026.
 
 ## For developers
 
@@ -189,3 +192,25 @@ values. A service is stopped as soon as the policy arrives, and a group that nee
 higher-priority policy carrying the same service. See [Windows service hardening](SERVICE-HARDENING.md).
 Policies made from the templates before this change keep their registry values; see
 [Upgrading](UPGRADING.md).
+
+## Services in the Linux templates
+
+The Linux templates carry one [`linux.systemd_unit@1`](SERVICE-HARDENING.md#linux-services) setting
+per service, named after its systemd unit:
+
+- **Turned off and stopped** where installed: the services the benchmark doesn't want, such as Avahi,
+  autofs, DHCP, DNS, FTP, IMAP, NFS, rpcbind, rsync, Samba, SNMP, squid, Apache and nginx, with the
+  sockets that start them. Printing (CUPS) is among them in the server templates, the Level 2
+  workstation templates, and the NIST and PCI DSS workstation templates.
+- **Kept on** where installed: the cron daemon (CIS) and auditd (CIS Level 2, NIST, PCI DSS and DISA
+  STIG). MyDM doesn't install them; the rule fails until you do.
+- **Only tested:** `ufw` and `firewalld`, because turning a firewall on without rules for your site
+  can cut off remote access. Use `desktop.firewall@1` for the firewall.
+
+A service stops as soon as the policy arrives. **Before you assign the policy to servers with a
+role,** remove the settings of the services they need and turn those rules off by tailoring, or keep a
+service with a higher-priority policy carrying the same unit set to **On** and **Running**. Services
+that aren't installed count as compliant. Dropping the policy puts each service back as it was.
+
+Policies made from these templates before this change keep testing services without changing them;
+see [Upgrading](UPGRADING.md).

@@ -67,7 +67,7 @@ export function asProfile(v: unknown): Profile | null {
 }
 
 /** Checks whose expected value tailoring may replace (the agent honours `expect` only for these). */
-export const TAILORABLE = ["registry", "sysctl", "security_policy"];
+export const TAILORABLE = ["registry", "sysctl", "security_policy", "android"];
 
 /** The comparison of an expectation, in words with the value: "at least 14". */
 export function describeExpect(e: Expect | undefined): string {
@@ -112,6 +112,8 @@ export function describeCheck(c: Check): string {
       return `${s("key")} ${describeExpect(e)}`.trim();
     case "security_policy":
       return `[${s("section")}] ${s("key")} ${describeExpect(e)}`.trim();
+    case "android":
+      return `${s("fact")} ${describeExpect(e)}`.trim();
     case "package":
       return c.installed ? t("{name} installed", { name: s("name") }) : t("{name} not installed", { name: s("name") });
     case "service":
@@ -122,6 +124,10 @@ export function describeCheck(c: Check): string {
       return s("path");
     case "audit_policy":
       return s("subcategory");
+    case "antimalware": {
+      const want = c.expect as { products?: string[] } | undefined;
+      return want?.products?.length ? t("anti-malware on: {products}", { products: want.products.join(", ") }) : t("any anti-malware on");
+    }
     default:
       return c.type;
   }

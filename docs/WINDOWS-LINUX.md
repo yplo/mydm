@@ -155,7 +155,7 @@ as before.
 
 ## Older Windows versions
 
-These older Windows get their own agent build (`mydm-agent-<version>-win7-<arch>.msi`, 64-bit and
+These older Windows get their own agent build (`mydm-agent-<version>-windows7-<arch>.msi`, 64-bit and
 32-bit). Upload it under **Apps → Agent packages** like the other packages; the one-line install
 picks it on builds 7601 to 9600. Before running the command, install on each PC:
 
@@ -179,7 +179,8 @@ report what they can run and are never counted.
 
 ## What users see: the MyDM tray icon
 
-After the install, every user who signs in gets the MyDM icon in the notification area (Windows)
+Every device with a desktop gets the tray by default; people who are signed in see it a moment after
+the install, without signing out ([details](../agent/README.md#tray-icon)). After the install, every user who signs in gets the MyDM icon in the notification area (Windows)
 or the system tray (Linux desktops: KDE Plasma, Xfce, Cinnamon, MATE, Budgie, and GNOME with the
 AppIndicator extension, which Ubuntu ships). Its colour shows the state at a glance: green with a
 check when the device meets your policy, amber with "!" when a setting needs attention, blue while
@@ -190,10 +191,21 @@ MyDM tray shows its own icon once for each person (Windows 7 to 11); someone who
 keeps that choice. To leave the icon where Windows puts it, turn off **Keep the MyDM icon visible
 in the notification area** in `mdm.agent_ui@1`.
 
+On Windows an agent update closes the tray for a moment, because Windows can't replace a running
+program. The updated agent starts it again for everyone who is signed in, unless **MyDM Tray** is
+switched off under Startup apps. Agents up to 26.12.19 left it closed until the next sign-in.
+
 Clicking it opens a menu with the status, the last sync, a **Settings** list with each setting's
 state, **Sync now** and **Device status…** (device ID, policy revision, agent version, and the
 details of any setting that needs attention, to read out to the help desk). Users get a
 notification when a sync they asked for finishes and when the device stops meeting policy.
+
+A device that was out of contact for so long that its certificate expired more than 180 days ago
+can't reconnect by itself. The icon then turns amber and says **Re-enrollment needed**, and a
+notification tells the person when it happens and each time they sign in. `mydm-agent status` gives
+the reason under `last error`. The agent keeps enforcing the settings it has, and an **Unenroll**
+you send still reaches it. To bring the device back, send **Unenroll** and enroll it again, or run
+a new install command with `--reenroll` at the end (`-Reenroll` on Windows).
 
 **Device status…** and **About MyDM…** open the MyDM window, with tabs:
 
@@ -1041,7 +1053,8 @@ manager.
 
 Remote actions on the device page: sync, message (`wall` on Linux, a pop-up on Windows), lock,
 restart (after one minute), unlock account (clears a lockout after too many failed sign-ins) and
-unenroll. Wipe isn't available on desktops. A forgotten password of a local account is reset under
+unenroll. Wipe isn't available on desktops: [how to reset a PC](REPLACE-AND-RESET.md#before-you-reset-a-computer),
+or [give someone a new one](REPLACE-AND-RESET.md#replace-a-device). A forgotten password of a local account is reset under
 **Local accounts** on the same page: a temporary password, changed by the person at the next sign-in
 ([how it works](WEB-ADMIN.md#devices)).
 `mydm-agent status` and `mydm-agent sync` on the device show what the agent holds and did.

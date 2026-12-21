@@ -1,6 +1,6 @@
 {
   "format": "security_tools_catalog@1",
-  "description": "Security products the agents look for (PLAN.md, Device inventory: security tools). Data, not code: add a product or a service name here and every agent built after it detects it. Names match case-insensitively; a trailing * matches any suffix. wsc_names match products registered in Windows Security Center by substring. only_when_running: report the product only while its service runs (for services Windows ships everywhere, such as Defender for Endpoint's Sense, which runs only once a device is onboarded). Products this list doesn't know still show up when they register in Windows Security Center.",
+  "description": "Security products the agents look for (docs/design/device-inventory-and-change-history.md). Data, not code: add a product or a service name here and every agent built after it detects it. Names match case-insensitively; a trailing * matches any suffix. wsc_names match products registered in Windows Security Center as whole words; the longest name wins. only_when_running: report the product only while its service runs (for services Windows ships everywhere, such as Defender for Endpoint's Sense, which runs only once a device is onboarded). Products this list doesn't know still show up when they register in Windows Security Center.",
   "products": [
     {
       "key": "microsoft-defender",
@@ -93,11 +93,11 @@
       "linux_units": ["mfetpd.service"],
       "linux_packages": ["McAfeeESP", "mcafeetp"],
       "android_packages": ["com.wsandroid.suite"],
-      "wsc_names": ["McAfee", "Trellix"]
+      "wsc_names": ["McAfee Endpoint Security", "McAfee VirusScan Enterprise", "Trellix"]
     },
     {
       "key": "eset-endpoint",
-      "name": "ESET Endpoint Security",
+      "name": "ESET Security",
       "vendor": "ESET",
       "categories": ["antimalware"],
       "windows_services": ["ekrn"],
@@ -111,11 +111,11 @@
       "name": "Kaspersky Endpoint Security",
       "vendor": "Kaspersky",
       "categories": ["antimalware"],
-      "windows_services": ["AVP*", "klnagent"],
+      "windows_services": ["AVP.KES*", "klnagent"],
       "linux_units": ["kesl.service", "klnagent64.service"],
       "linux_packages": ["kesl", "klnagent64"],
       "android_packages": ["com.kms.free"],
-      "wsc_names": ["Kaspersky"]
+      "wsc_names": ["Kaspersky Endpoint Security"]
     },
     {
       "key": "bitdefender-gravityzone",
@@ -125,8 +125,16 @@
       "windows_services": ["EPSecurityService", "EPProtectedService"],
       "linux_units": ["bdsec.service"],
       "linux_packages": ["bitdefender-security-tools"],
-      "android_packages": ["com.bitdefender.security"],
       "wsc_names": ["Bitdefender"]
+    },
+    {
+      "key": "bitdefender",
+      "name": "Bitdefender Antivirus",
+      "vendor": "Bitdefender",
+      "categories": ["antimalware"],
+      "windows_services": ["VSSERV", "BDProtSrv"],
+      "android_packages": ["com.bitdefender.security"],
+      "wsc_names": ["Bitdefender Antivirus", "Bitdefender Firewall"]
     },
     {
       "key": "carbon-black",
@@ -182,6 +190,51 @@
       "windows_services": ["MBAMService"],
       "android_packages": ["org.malwarebytes.antimalware"],
       "wsc_names": ["Malwarebytes"]
+    },
+    {
+      "key": "norton",
+      "name": "Norton",
+      "vendor": "Gen Digital",
+      "categories": ["antimalware"],
+      "windows_services": ["Norton Antivirus"],
+      "wsc_names": ["Norton"]
+    },
+    {
+      "key": "mcafee-home",
+      "name": "McAfee",
+      "vendor": "McAfee",
+      "categories": ["antimalware"],
+      "wsc_names": ["McAfee"]
+    },
+    {
+      "key": "kaspersky-home",
+      "name": "Kaspersky",
+      "vendor": "Kaspersky",
+      "categories": ["antimalware"],
+      "wsc_names": ["Kaspersky"]
+    },
+    {
+      "key": "avast",
+      "name": "Avast Antivirus",
+      "vendor": "Gen Digital",
+      "categories": ["antimalware"],
+      "windows_services": ["avast! Antivirus"],
+      "wsc_names": ["Avast"]
+    },
+    {
+      "key": "avg",
+      "name": "AVG AntiVirus",
+      "vendor": "Gen Digital",
+      "categories": ["antimalware"],
+      "windows_services": ["AVG Antivirus"],
+      "wsc_names": ["AVG"]
+    },
+    {
+      "key": "avira",
+      "name": "Avira",
+      "vendor": "Gen Digital",
+      "categories": ["antimalware"],
+      "wsc_names": ["Avira"]
     },
     {
       "key": "lookout",

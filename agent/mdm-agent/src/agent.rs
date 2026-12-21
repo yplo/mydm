@@ -189,6 +189,7 @@ pub async fn enroll_with(
         last_sync: None,
         last_ok_started: None,
         last_error: None,
+        reenroll_since: None,
         last_settings: vec![],
         last_checked_at: None,
         allow_http: a.allow_http,
@@ -209,12 +210,17 @@ pub struct Round {
     /// The unenroll command asked for the agent itself to be removed (the default).
     pub remove_agent: bool,
     pub reboot_requested: bool,
+    /// Only the recovery path answered: the held policy was not applied in this round.
+    pub recovery_only: bool,
     /// Credential vault rotations this round: (account, new version, reason).
     pub rotated: Vec<(String, i64, mdm_core::vault::RotateReason)>,
     /// Seconds until the next round.
     pub next_secs: u64,
     /// The server is crowded and asked for the next round no sooner than this (contract §37).
     pub next_check_in: Option<u64>,
+    /// Packages wait for their turn to download: the server said to ask again after this long
+    /// (contract §37.1).
+    pub retry_download: Option<u64>,
 }
 
 const INVENTORY_EVERY_SECS: i64 = 6 * 3600;
@@ -442,7 +448,8 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
         // Installers deleted for space come back once their setting needs them (crate::storage).
         crate::storage::settle(&store.dir, &m, &st.last_settings);
         let fetched = crate::content::fetch(&client, &store.dir, &m).await;
-        out.problems.extend(fetched);
+        out.problems.extend(fetched.problems);
+        out.retry_download = fetched.retry_after;
         crate::content::attach(&store.dir, &mut m);
         crate::compliance_profile::prepare(&mut m, &st.device_id.to_string(), &st.applied);
         plugins::services::set_context(plugins::services::Context {
@@ -466,6 +473,7 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
             let setup_changed = setup.changed;
             let _setup = crate::device_setup::enter(setup);
             out.settings = plugins::apply_all(plugins, sys, &m, &mut st.applied);
+            crate::content::say_waiting(&mut out.settings, &m, &fetched.waiting);
             if crate::device_setup::settle(&store.dir, sys, &m, &st.applied, now) || setup_changed {
                 // The console shows what was set up or waits now, not with the next inventory.
                 st.inventory_at = None;
@@ -505,11 +513,11 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
         ));
         st.last_settings = out.settings.clone();
         st.last_checked_at = Some(Utc::now());
-        // Saved before the requests end: the store reads the saved state, and between the two an app
-        // just installed would show as not installed (and a store window stop refreshing there).
-        if !marked.is_empty() {
-            store.save(&st)?;
-        }
+        // Saved before the next request: what the plugins changed and what was there before must
+        // survive a round that ends here, above all when a setting just cut the device off from
+        // the server (safe apply, contract §26.1). The store reads the saved state too: between the
+        // two an app just installed would show as not installed.
+        store.save(&st)?;
         crate::appstore::settle(&store.dir, &m, &out.settings, &marked);
         if let Err(e) = crate::signin_factors::note_setting(
             &store.dir,
@@ -574,6 +582,8 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
     let mut update_events = vec![];
     if let Some(p) = crate::update::settle(&mut st, &store.dir, now) {
         tracing::warn!(problem = %p, "agent update");
+        // The update script closed the trays before the install that failed.
+        crate::tray_start::after_failed_update();
         update_events.push(DeviceEvent {
             event_type: "agent_update_failed".into(),
             at: now,
@@ -738,6 +748,7 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
     st.last_sync = Some(crate::clock::now());
     st.last_ok_started = Some(now.timestamp());
     st.last_error = None;
+    st.reenroll_since = None;
     out.next_secs = st.poll_interval_secs;
     store.save(&st)?;
     crate::update::mark_healthy(&store.dir);
@@ -745,7 +756,9 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
 }
 
 /// The recovery path (`/device/v1/recover/*`): renew an expired certificate within the grace
-/// window and carry on; otherwise collect and run pending unenroll or wipe commands.
+/// window and carry on; otherwise collect and run pending unenroll or wipe commands. The user is
+/// told "Re-enrollment needed" only when the server gives that as the reason, not for a refusal
+/// that may pass (no device CA set up, for example).
 async fn recover(
     store: &Store,
     sys: &dyn Sys,
@@ -753,15 +766,25 @@ async fn recover(
     mut st: State,
     client: &net::Client,
 ) -> Result<Round> {
-    match cert::renew(store, &mut st, client, "/device/v1/recover/renew").await {
+    let why = match cert::renew(store, &mut st, client, "/device/v1/recover/renew").await {
         Ok(until) => {
             tracing::info!(%until, "expired device certificate replaced through the recovery path");
             return Box::pin(round_locked(store, sys, plugins)).await;
         }
         Err(e) => {
-            tracing::warn!(error = %format!("{e:#}"), "recovery renewal refused; collecting unenroll and wipe only")
+            tracing::warn!(error = %format!("{e:#}"), "recovery renewal refused; collecting unenroll and wipe only");
+            if net::refused_with(&e, "reenrollment_needed") {
+                st.reenroll_since.get_or_insert_with(Utc::now);
+                "re-enrollment needed: the device certificate expired more than the grace window ago"
+                    .to_string()
+            } else {
+                format!("the expired device certificate could not be replaced: {e:#}")
+            }
         }
-    }
+    };
+    // Saved before anything else can fail.
+    st.last_error = Some(why.clone());
+    store.save(&st)?;
     let now = Utc::now();
     let path = format!(
         "/device/v1/recover/commands?km={}",
@@ -773,15 +796,17 @@ async fn recover(
         .ok()
         .context("the server no longer accepts this device's certificate, even for recovery")?
         .json()?;
-    let mut out = Round::default();
+    let mut out = Round {
+        recovery_only: true,
+        ..Default::default()
+    };
     // Only commands come this way; the held policy stays as it is.
     let mut tmp = st.clone();
     let o = sync::apply(&mut tmp, &r, sys.platform(), now);
     st.trust = tmp.trust;
     st.seen_commands = tmp.seen_commands;
     out.problems = o.problems;
-    out.problems
-        .push("device certificate expired too long ago: re-enrollment needed".into());
+    out.problems.push(why);
     let mut acks = o.acks;
     for c in o
         .commands
@@ -792,10 +817,6 @@ async fn recover(
         out.commands_run.push((c.command_type, status));
         acks.push(sync::result(c.command_id, status, &detail, Utc::now()));
     }
-    st.last_error = Some(
-        "re-enrollment needed: the device certificate expired more than the grace window ago"
-            .into(),
-    );
     store.save(&st)?;
     if !acks.is_empty() {
         client
@@ -1402,8 +1423,13 @@ pub async fn run(store: &Store, sys: &dyn Sys) -> Result<()> {
                     tracing::info!("unenrolled; stopping");
                     return Ok(());
                 }
-                // A crowded server's suggestion stretches this one wait (contract §37).
-                r.next_secs.max(r.next_check_in.unwrap_or(0))
+                if r.recovery_only {
+                    // The device can't sync any more, but its settings stay in force.
+                    if let Err(e) = enforce_offline(store, sys, &plugins) {
+                        tracing::warn!(error = %format!("{e:#}"), "offline enforcement failed")
+                    }
+                }
+                next_wait(&r, unit_random())
             }
             Err(e) => {
                 failures += 1;
@@ -1446,6 +1472,16 @@ pub fn backoff(start: u64, cap: u64, failures: u32) -> u64 {
     mdm_core::backoff::delay(start, cap, failures, unit_random())
 }
 
+/// How long to wait after a round that went through. Packages waiting for their turn bring the
+/// next round forward, a crowded server's suggestion stretches it (contract §37).
+fn next_wait(r: &Round, unit: f64) -> u64 {
+    let wait = match r.retry_download {
+        Some(s) => r.next_secs.min(mdm_core::backoff::after_busy(s, 0, unit)),
+        None => r.next_secs,
+    };
+    wait.max(r.next_check_in.unwrap_or(0))
+}
+
 /// A uniform number in `[0, 1)` for jitter.
 pub(crate) fn unit_random() -> f64 {
     (rand_u64() >> 11) as f64 / (1u64 << 53) as f64
@@ -1455,4 +1491,24 @@ fn rand_u64() -> u64 {
     let n = Utc::now().timestamp_subsec_nanos() as u64;
     n.wrapping_mul(6364136223846793005)
         .wrapping_add(1442695040888963407)
+}
+
+#[cfg(test)]
+mod wait_tests {
+    use super::*;
+
+    #[test]
+    fn a_turn_to_download_brings_the_next_round_forward() {
+        let r = |next_secs, retry_download, next_check_in| Round {
+            next_secs,
+            retry_download,
+            next_check_in,
+            ..Default::default()
+        };
+        assert_eq!(next_wait(&r(3600, None, None), 0.0), 3600);
+        assert_eq!(next_wait(&r(3600, Some(130), None), 0.0), 130);
+        assert_eq!(next_wait(&r(60, Some(130), None), 0.0), 60);
+        // A crowded server still has the last word.
+        assert_eq!(next_wait(&r(3600, Some(130), Some(500)), 0.0), 500);
+    }
 }

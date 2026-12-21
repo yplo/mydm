@@ -31,3 +31,5 @@ Devices hold back large downloads on roaming or metered connections, and users c
 - "Force now" commands and critical updates can be set to override a user pause or to wait for it to end.
 
 **In the console:** paused devices show "paused by user until …" or "held back: roaming", with pending items listed. Compliance has a grace period while paused, so a short pause doesn't make a device non-compliant. Every pause and resume is in the device timeline.
+
+**Emulator run** (18 Dec 2026, API 35 emulator, 72/72, `android/scripts/download-rules-emulator-test.sh`): metered networks are the emulator's Wi-Fi marked metered, because its mobile data never comes up; roaming needs a real phone. It found two things the agent now does: the status screen and the store redraw when a pause ends while they are open (`ui/PauseEndWatch`, also on a clock change), and tapping the reminder opens the screen `DownloadRules.reminderOpens` chose even when another agent screen is on top of the agent's task (`CLEAR_TOP`).

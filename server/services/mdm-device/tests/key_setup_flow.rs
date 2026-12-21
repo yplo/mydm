@@ -4,7 +4,8 @@
 //! Key setup in the browser (docs/design/key-setup-and-upgrade-wizards.md, Part 1): the console's
 //! steps, run with `mdm-ceremony` (the code the page runs as WebAssembly) against the existing key
 //! and PKI endpoints, leave a server with every key and CA it needs, a pin from the database
-//! without `MDM_CA_SHA256`, and private halves only in the kit, which opens again.
+//! without `MDM_CA_SHA256`, and private halves only in the kit, which opens again. Then the root is
+//! replaced the same way (docs/design/root-ca-rotation.md, "The next root in the browser").
 
 use axum::{
     body::Body,
@@ -158,5 +159,69 @@ async fn browser_key_setup(opts: PgPoolOptions, connect: PgConnectOptions) {
     assert_eq!(
         back.fingerprints.root_ca_sha256,
         s["pin"]["sha256"].as_str().unwrap()
+    );
+
+    // Years later, the next root in the tab (docs/design/root-ca-rotation.md, "Build spec: the next
+    // root in the browser"): made with the kit's root, saved in a new kit, registered, switched to.
+    let next = ca::next_root_ca(back.root_ca.as_ref().unwrap(), 20).unwrap();
+    let k = back
+        .with_next_root(next.clone(), "2031-01-01T00:00:00Z")
+        .unwrap();
+    let back = kit::open(
+        &kit::seal(&k, "another long passphrase").unwrap(),
+        "another long passphrase",
+    )
+    .unwrap();
+    assert_eq!(back.next_root_cas, std::slice::from_ref(&next));
+    // Another organization's root is refused, and so is a cross-signature by a root not in use.
+    let other = ca::next_root_ca(&ca::new_root("Other Root CA", 20).unwrap(), 20).unwrap();
+    let (code, v) = call(
+        &api,
+        Method::POST,
+        "/api/v1/pki/roots",
+        Some(other.public()),
+    )
+    .await;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "{v}");
+    let twin = ca::next_root_ca(&ca::new_root("MyDM Root CA", 20).unwrap(), 20).unwrap();
+    let (code, v) = call(&api, Method::POST, "/api/v1/pki/roots", Some(twin.public())).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "{v}");
+    let made = post(&api, "/api/v1/pki/roots", next.public()).await;
+    assert_eq!(made["status"], "next");
+    let id = made["id"].as_str().unwrap();
+    post(&api, &format!("/api/v1/pki/roots/{id}/activate"), json!({})).await;
+    // Every intermediate again, from the new kit; the old root's signature is no longer taken.
+    for role in ["device_identity", "server_tls"] {
+        let req = post(&api, "/api/v1/pki/intermediates", json!({"role": role})).await;
+        let csr = req["csr_pem"].as_str().unwrap();
+        let uri = format!(
+            "/api/v1/pki/intermediates/{}/certificate",
+            req["id"].as_str().unwrap()
+        );
+        let old = ca::sign_intermediate(&root_ca, csr, 5).unwrap();
+        let (code, _) = call(
+            &api,
+            Method::POST,
+            &uri,
+            Some(json!({"certificate_pem": old})),
+        )
+        .await;
+        assert!(code.is_client_error(), "{code}");
+        let cert = ca::sign_intermediate(&back.next_root_cas[0], csr, 5).unwrap();
+        post(&api, &uri, json!({"certificate_pem": cert})).await;
+    }
+    let s = get(&api, "/api/v1/key-setup").await;
+    assert_eq!(s["complete"], true, "{s}");
+    assert_eq!(s["pin"]["sha256"], next.sha256.as_str());
+    let dump: Vec<String> = sqlx::query_scalar(
+        "SELECT row_to_json(t)::text FROM (SELECT * FROM cert_authorities) t
+         UNION ALL SELECT row_to_json(t)::text FROM (SELECT * FROM audit_log) t",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert!(
+        !dump.join("\n").contains(&next.key),
+        "next root key on the server"
     );
 }

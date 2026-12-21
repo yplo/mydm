@@ -24,13 +24,15 @@ use std::sync::Mutex;
 use windows_sys::core::{GUID, HRESULT};
 use windows_sys::Win32::Foundation::{E_NOINTERFACE, HWND, S_OK};
 use windows_sys::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED,
+    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_LOCAL_SERVER,
+    COINIT_APARTMENTTHREADED,
 };
 use windows_sys::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyExW, RegEnumKeyExW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
     HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, KEY_WRITE, REG_DWORD,
     REG_OPTION_NON_VOLATILE,
 };
+use windows_sys::Win32::UI::Shell::SHGetKnownFolderPath;
 use windows_sys::Win32::UI::WindowsAndMessaging::HICON;
 
 const CLSID_TRAY_NOTIFY: GUID = GUID::from_u128(0x25DEAD04_1EAC_4911_9E3A_AD0A4AB560FD);
@@ -347,6 +349,31 @@ unsafe fn promote_with_tray_notify(hwnd: HWND, id: u32) -> Result<(), String> {
     r
 }
 
+/// The whole path of an `ExecutablePath`: Explorer writes the start of it as a known folder's ID
+/// (`{6D809377-6AF0-444B-8957-A3773F02200E}\MyDM\mydm-tray.exe` for Program Files).
+fn full_path(path: &str, folder: impl Fn(u128) -> Option<String>) -> String {
+    let parts = path
+        .strip_prefix('{')
+        .and_then(|p| p.split_once('}'))
+        .and_then(|(id, rest)| Some((u128::from_str_radix(&id.replace('-', ""), 16).ok()?, rest)));
+    match parts.and_then(|(id, rest)| Some(folder(id)? + rest)) {
+        Some(p) => p,
+        None => path.to_string(),
+    }
+}
+
+fn known_folder(id: u128) -> Option<String> {
+    let mut p: *mut u16 = std::ptr::null_mut();
+    let hr = unsafe { SHGetKnownFolderPath(&GUID::from_u128(id), 0, std::ptr::null_mut(), &mut p) };
+    let s = (hr == S_OK && !p.is_null()).then(|| unsafe {
+        let n = (0..).take_while(|i| *p.add(*i) != 0).count();
+        String::from_utf16_lossy(std::slice::from_raw_parts(p, n))
+    });
+    // Freed also after a failure, as its documentation asks.
+    unsafe { CoTaskMemFree(p as *const c_void) };
+    s
+}
+
 /// Windows 11: set `IsPromoted` on Explorer's key for our executable.
 fn promote_with_settings() -> Result<(), String> {
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -383,9 +410,8 @@ fn promote_with_settings() -> Result<(), String> {
             String::from_utf16_lossy(&name[..n as usize])
         );
         if let Some(k) = open(HKEY_CURRENT_USER, &sub, KEY_READ | KEY_SET_VALUE) {
-            let path = read_string(k, "ExecutablePath")
-                .unwrap_or_default()
-                .to_lowercase();
+            let path = read_string(k, "ExecutablePath").unwrap_or_default();
+            let path = full_path(&path, known_folder).to_lowercase();
             if path == me {
                 done = read_dword(k, "IsPromoted") == Some(1) || set_dword(k, "IsPromoted", 1);
             }
@@ -433,4 +459,37 @@ pub fn promote_once(hwnd: HWND, id: u32, build: u32) {
         }
         eprintln!("mydm-tray: could not keep the icon visible: {last}");
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PROGRAM_FILES_X64: u128 = 0x6D809377_6AF0_444B_8957_A3773F02200E;
+
+    #[test]
+    fn explorer_names_known_folders_by_id() {
+        let folder = |id| (id == PROGRAM_FILES_X64).then(|| r"C:\Program Files".to_string());
+        let full = |p| full_path(p, folder);
+        assert_eq!(
+            full(r"{6D809377-6AF0-444B-8957-A3773F02200E}\MyDM\mydm-tray.exe"),
+            r"C:\Program Files\MyDM\mydm-tray.exe"
+        );
+        for same in [
+            r"C:\Program Files\MyDM\mydm-tray.exe",
+            r"{00000000-0000-0000-0000-000000000000}\x.exe",
+            r"{not an id}\x.exe",
+            "",
+        ] {
+            assert_eq!(full(same), same);
+        }
+    }
+
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn windows_knows_program_files() {
+        let p = known_folder(PROGRAM_FILES_X64).unwrap();
+        assert!(p.ends_with("Program Files"), "{p}");
+        assert!(known_folder(0).is_none());
+    }
 }

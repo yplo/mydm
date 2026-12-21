@@ -7,11 +7,13 @@
 
 import { useState } from "react";
 import { api } from "./api";
-import { useLoad, fail, Msg, type Flash } from "./pages";
+import { useLoad, fail, type Flash } from "./pages";
 import { KeyRound, RefreshCw, ShieldCheck } from "lucide-react";
 import { Note, Status } from "./ui";
 import { fmtDateTime, t } from "./i18n";
-import { RoleMappings, type Mapping } from "./access";
+import { formChanges } from "./changes";
+import { SaveBar } from "./saveBar";
+import { mappingsText, RoleMappings, type Mapping } from "./access";
 
 interface IdpCert {
   sha256: string;
@@ -83,7 +85,7 @@ export function SamlSso({ onSaved }: { onSaved: () => void }) {
   const [msg, setMsg] = useState<Flash>(null);
   const p = data?.provider;
   const origin = window.location.origin;
-  const f: Form = form ?? {
+  const base: Form = {
     metadata_url: p?.saml_metadata_url ?? "",
     metadata_xml: "",
     idp_entity_id: p?.issuer ?? "",
@@ -98,6 +100,8 @@ export function SamlSso({ onSaved }: { onSaved: () => void }) {
     certificates: "",
     maps: p?.role_mappings ?? [{ group: "", role: "read_only" }],
   };
+  const f: Form = form ?? base;
+  const [groups] = useLoad<{ id: string; name: string }[]>("/device-groups");
   const set = (patch: Partial<Form>) => setForm({ ...f, ...patch });
   const act = async (fn: () => Promise<unknown>, done: string) => {
     try {
@@ -141,6 +145,15 @@ export function SamlSso({ onSaved }: { onSaved: () => void }) {
     ["groups_attribute", t("Groups attribute"), ""],
     ["roles_attribute", t("Roles attribute"), ""],
   ];
+  const changes = formChanges(base, f, {
+    metadata_url: t("Metadata URL"),
+    metadata_xml: t("Or paste the metadata XML"),
+    idp_entity_id: t("Identity provider's entity ID"),
+    ...Object.fromEntries(text.map(([k, label]) => [k, label])),
+    subject_mode: { label: t("Person is keyed by"), text: (v) => (v === "entra_oid" ? t("Entra ID tenant and object ID") : t("User ID attribute or NameID")) },
+    certificates: t("Extra identity provider certificates (PEM)"),
+    maps: { label: t("Group → role"), text: (v) => mappingsText(v, groups) },
+  });
   const keys = data?.sp_keys ?? [];
   const hasNext = keys.some((k) => k.status === "next");
   return (
@@ -183,12 +196,13 @@ export function SamlSso({ onSaved }: { onSaved: () => void }) {
         <span className="label">{t("Extra identity provider certificates (PEM)")}</span>
         <textarea rows={3} className="mono" value={f.certificates} placeholder={t("e.g. the next certificate during a change")} onChange={(e) => set({ certificates: e.target.value })} />
       </label>
-      <RoleMappings maps={f.maps} onChange={(maps) => set({ maps })} />{" "}
-      <button className="primary" disabled={!f.metadata_url.trim() && !f.metadata_xml.trim()} onClick={save}>
-        <ShieldCheck aria-hidden="true" />
-        {t("Save")}
-      </button>
-      <Msg msg={msg} />
+      <RoleMappings maps={f.maps} onChange={(maps) => set({ maps })} />
+      <SaveBar title={t("Single sign-on")} open={changes.length > 0} changes={changes} onDiscard={() => setForm(null)} msg={msg} onCloseMsg={() => setMsg(null)}>
+        <button className="primary" disabled={!f.metadata_url.trim() && !f.metadata_xml.trim()} onClick={save}>
+          <ShieldCheck aria-hidden="true" />
+          {t("Save")}
+        </button>
+      </SaveBar>
 
       {p && (
         <>

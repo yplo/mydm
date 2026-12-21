@@ -186,8 +186,11 @@ pub struct Source {
     pub dependency_of: Option<Uuid>,
 }
 
-const SRC_SELECT: &str = "SELECT s.id, s.feed_id, f.name AS feed_name, f.kind AS feed_kind, s.package_id, s.variant, s.app_id,
-    a.name, a.description, a.icon_sha256, a.icon_url, a.details_synced_at, s.sync_details, s.approval, s.history_min_approvals, s.quarantine_days, s.min_watch_hours, s.include_prerelease, s.prefs, s.keep_versions, s.keep_previous_approved,
+const SRC_SELECT: &str = concat!(
+    "SELECT s.id, s.feed_id, f.name AS feed_name, f.kind AS feed_kind, s.package_id, s.variant, s.app_id,
+    a.name, a.description, ",
+    crate::package_icons::app_icon_sql!(),
+    " AS icon_sha256, a.icon_url, a.details_synced_at, s.sync_details, s.approval, s.history_min_approvals, s.quarantine_days, s.min_watch_hours, s.include_prerelease, s.prefs, s.keep_versions, s.keep_previous_approved,
     s.baseline_done, s.halted_reason, s.halted_at, s.last_poll_at, s.last_error, f.trust_dates, s.created_at,
     (SELECT v.version FROM app_upstream_versions v WHERE v.tenant_id = s.tenant_id AND v.source_id = s.id
        AND v.status = 'approved' ORDER BY v.approved_at DESC LIMIT 1) AS approved_version,
@@ -195,7 +198,8 @@ const SRC_SELECT: &str = "SELECT s.id, s.feed_id, f.name AS feed_name, f.kind AS
     (SELECT COUNT(*) FROM app_upstream_versions v WHERE v.tenant_id = s.tenant_id AND v.source_id = s.id
        AND v.status IN ('quarantined', 'ready', 'needs_review')) AS pending
     FROM app_sources s JOIN app_feeds f ON f.tenant_id = s.tenant_id AND f.id = s.feed_id
-    JOIN apps a ON a.tenant_id = s.tenant_id AND a.id = s.app_id";
+    JOIN apps a ON a.tenant_id = s.tenant_id AND a.id = s.app_id"
+);
 
 pub struct NewSource<'a> {
     pub feed_id: Uuid,
@@ -1567,16 +1571,20 @@ pub async fn set_app_details(
     Ok(())
 }
 
-/// The stored icon of a catalog app: (sha256, media type).
+/// The icon a catalog app shows: (sha256, media type).
 pub async fn app_icon(
     pool: &PgPool,
     tenant_id: Uuid,
     app_id: Uuid,
 ) -> sqlx::Result<Option<(String, String)>> {
-    sqlx::query_as(
-        "SELECT icon_sha256, coalesce(icon_type, 'application/octet-stream') FROM apps
-          WHERE tenant_id = $1 AND id = $2 AND icon_sha256 IS NOT NULL",
-    )
+    sqlx::query_as(concat!(
+        "SELECT icon, kind FROM (SELECT ",
+        crate::package_icons::app_icon_sql!(),
+        " AS icon, CASE WHEN a.better_icon_sha256 IS NOT NULL THEN coalesce(a.better_icon_type, 'image/png')
+                   WHEN a.icon_sha256 IS NULL THEN 'image/png'
+                   ELSE coalesce(a.icon_type, 'application/octet-stream') END AS kind
+               FROM apps a WHERE a.tenant_id = $1 AND a.id = $2) x WHERE icon IS NOT NULL"
+    ))
     .bind(tenant_id)
     .bind(app_id)
     .fetch_optional(pool)

@@ -60,6 +60,7 @@ async fn device(pool: &PgPool) -> (Uuid, Uuid, String) {
             platform: "android",
             hostname: None,
             serial: None,
+            serial_source: None,
             os_version: None,
             agent_version: None,
             device_group_id: Some(g.id),

@@ -83,7 +83,7 @@
       "default": 30,
       "title": "Undo service changes after losing contact for",
       "x-unit": "minutes",
-      "description": "Windows: if the PC can't reach the server for this long after a windows.service@1 setting changed a service's start type or state, the agent puts the service back. 0 turns this off. Agents that don't know this field use 30 minutes."
+      "description": "Windows and Linux: if the device can't reach the server for this long after a service setting (windows.service@1, linux.systemd_unit@1) changed a service, the agent puts the service back. 0 turns this off. Agents that don't know this field use 30 minutes."
     },
     "dns_memory_minutes": {
       "type": "integer",

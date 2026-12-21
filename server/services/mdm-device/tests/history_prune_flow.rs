@@ -227,3 +227,85 @@ async fn history_tables_are_pruned(opts: PgPoolOptions, connect: PgConnectOption
     assert_eq!(count(&pool, &rows("inventory_changes", theirs)).await, 1);
     assert_eq!(count(&pool, &rows("device_reports", mine)).await, 1);
 }
+
+/// The nightly run drops whole months only when every tenant's limit has passed, and writes each
+/// tenant's own audit entry.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn the_nightly_run_respects_every_tenants_limit(
+    opts: PgPoolOptions,
+    connect: PgConnectOptions,
+) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let state = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()]);
+    let other = Uuid::new_v4();
+    sqlx::query("INSERT INTO tenants (id, name) VALUES ($1, 'second')")
+        .bind(other)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (mine, theirs) = (Uuid::new_v4(), Uuid::new_v4());
+    for (t, d) in [(DEFAULT_TENANT_ID, mine), (other, theirs)] {
+        exec(&pool, "INSERT INTO devices (id, tenant_id, platform, hostname, serial) VALUES ($2, $1, 'linux', 'h', 'SN')", t, d).await;
+        // Two old reports in a month of their own, and today's.
+        exec(
+            &pool,
+            "INSERT INTO device_reports (tenant_id, device_id, observed_at, received_at)
+             VALUES ($1, $2, now(), '2020-02-01Z'), ($1, $2, now(), '2020-02-02Z'), ($1, $2, now(), now())",
+            t,
+            d,
+        )
+        .await;
+    }
+    // The table from before the split, as if it had ended in March 2020.
+    sqlx::raw_sql(
+        "BEGIN;
+         ALTER TABLE device_reports DETACH PARTITION device_reports_before_split;
+         ALTER TABLE device_reports_before_split RENAME TO older;
+         CREATE TABLE device_reports_before_split PARTITION OF device_reports FOR VALUES FROM (MINVALUE) TO ('2020-03-01Z');
+         SELECT mdm_history_protect('device_reports_before_split'::regclass);
+         INSERT INTO device_reports SELECT * FROM older;
+         DROP TABLE older;
+         COMMIT;",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let exists = "SELECT count(*) FROM pg_class WHERE relname = 'device_reports_before_split'";
+    let rows = |d: Uuid| format!("SELECT count(*) FROM device_reports WHERE device_id = '{d}'");
+
+    // The other tenant keeps everything: the month stays, only my rows go.
+    sqlx::query("INSERT INTO server_settings (tenant_id, key, value, version, updated_by) VALUES ($1, 'history.report_days', '0', 1, 'test')")
+        .bind(other)
+        .execute(&pool)
+        .await
+        .unwrap();
+    mdm_api::cleanup::run(&state, "system", chrono::Utc::now())
+        .await
+        .unwrap();
+    assert_eq!(count(&pool, exists).await, 1);
+    assert_eq!(count(&pool, &rows(mine)).await, 1);
+    assert_eq!(count(&pool, &rows(theirs)).await, 3);
+
+    // Back to the default limit for both (a new state: settings are cached): the month goes.
+    sqlx::query("DELETE FROM server_settings WHERE tenant_id = $1")
+        .bind(other)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let state = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()]);
+    mdm_api::cleanup::run(&state, "system", chrono::Utc::now())
+        .await
+        .unwrap();
+    assert_eq!(count(&pool, exists).await, 0);
+    assert_eq!(count(&pool, &rows(mine)).await, 1);
+    assert_eq!(count(&pool, &rows(theirs)).await, 1);
+    let audited = count(
+        &pool,
+        &format!("SELECT count(*) FROM audit_log WHERE tenant_id = '{other}' AND action = 'history.pruned' AND detail->>'rows' = '2'"),
+    )
+    .await;
+    assert_eq!(audited, 1);
+}

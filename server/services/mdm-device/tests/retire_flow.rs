@@ -422,3 +422,183 @@ async fn installed_apps_across_devices(opts: PgPoolOptions, connect: PgConnectOp
     .await;
     assert_eq!(s, StatusCode::NOT_FOUND);
 }
+
+/// Desktop agents report every app as `os`. Windows apps are listed all the same, Linux ones when
+/// MyDM knows them as apps; each is matched to a feed package, tracked in one step and then shown
+/// as tracked (owner, 20 Dec 2026: "Installed apps on devices shows no apps").
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn installed_apps_of_desktop_agents_are_listed_and_matched(
+    opts: PgPoolOptions,
+    connect: PgConnectOptions,
+) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let admin = mdm_api::router(mdm_api::AppState::new(
+        pool.clone(),
+        DEFAULT_TENANT_ID,
+        &[ADMIN.to_string()],
+    ));
+    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()));
+    let os = |key: &str, name: &str, version: &str, publisher: &str| {
+        json!({"app_key": key, "name": name, "version": version, "publisher": publisher,
+               "source": "os"})
+    };
+    for (platform, apps) in [
+        (
+            "windows",
+            json!([
+                os("win:7-Zip", "7-Zip 24.09 (x64)", "24.09", "Igor Pavlov"),
+                os("win:{1}", "Contoso Payroll", "4.0", "Contoso")
+            ]),
+        ),
+        (
+            "linux",
+            json!([
+                os("deb:bash", "bash", "5.2", "Ubuntu Developers"),
+                os("deb:vlc", "vlc", "3.0.20", "Ubuntu Developers")
+            ]),
+        ),
+    ] {
+        let (_, t) = call(
+            &admin,
+            Method::POST,
+            "/api/v1/enrollment-tokens",
+            Some(ADMIN),
+            Some(json!({"platform": platform})),
+        )
+        .await;
+        let (s, e) = call(
+            &device,
+            Method::POST,
+            "/device/v1/enroll",
+            None,
+            Some(json!({"token": t["token"], "platform": platform,
+                        "inventory": {"sections": {"apps": apps}}})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{e}");
+    }
+    let keys = |l: &Value| -> Vec<String> {
+        let mut k: Vec<String> = l
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["app_key"].as_str().unwrap().to_string())
+            .collect();
+        k.sort();
+        k
+    };
+    let get = |q: &'static str| {
+        let admin = admin.clone();
+        async move {
+            let (s, l) = call(&admin, Method::GET, q, Some(ADMIN), None).await;
+            assert_eq!(s, StatusCode::OK, "{l}");
+            l
+        }
+    };
+    assert_eq!(
+        keys(&get("/api/v1/installed-apps").await),
+        ["deb:vlc", "win:7-Zip", "win:{1}"]
+    );
+    let all = get("/api/v1/installed-apps?include_os=true").await;
+    assert_eq!(keys(&all).len(), 4);
+
+    // Two feeds with a package list, as staging leaves them.
+    let mut feeds = vec![];
+    for (name, kind) in [("Chocolatey", "nuget_v2"), ("Ubuntu", "apt")] {
+        let id = uuid::Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO app_feeds (id, tenant_id, name, kind, url, created_by)
+             VALUES ($1, $2, $3, $4, 'https://feed.example/', 'test')",
+        )
+        .bind(id)
+        .bind(DEFAULT_TENANT_ID)
+        .bind(name)
+        .bind(kind)
+        .execute(&pool)
+        .await
+        .unwrap();
+        feeds.push(id);
+    }
+    for (feed, id, name, version) in [
+        (feeds[0], "7zip.install", "7-Zip (Install)", "24.9.0"),
+        (feeds[0], "peazip", "PeaZip", "10.0"),
+        (feeds[1], "vlc", "vlc", "3.0.20"),
+    ] {
+        sqlx::query(
+            "INSERT INTO feed_packages (tenant_id, feed_id, package_id, name, version)
+             VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(DEFAULT_TENANT_ID)
+        .bind(feed)
+        .bind(id)
+        .bind(name)
+        .bind(version)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let ask = || {
+        let admin = admin.clone();
+        async move {
+            let (s, l) = call(
+                &admin,
+                Method::POST,
+                "/api/v1/installed-apps/matches",
+                Some(ADMIN),
+                Some(json!({"apps": [
+                    {"platform": "windows", "app_key": "win:7-Zip"},
+                    {"platform": "windows", "app_key": "win:{1}"},
+                    {"platform": "linux", "app_key": "deb:vlc"},
+                    {"platform": "linux", "app_key": "deb:nothing"}]})),
+            )
+            .await;
+            assert_eq!(s, StatusCode::OK, "{l}");
+            l
+        }
+    };
+    let of = |l: &Value, key: &str| {
+        l.as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["app_key"] == key)
+            .unwrap_or_else(|| panic!("{key} in {l}"))
+            .clone()
+    };
+    let l = ask().await;
+    assert_eq!(l.as_array().unwrap().len(), 3, "{l}");
+    let zip = of(&l, "win:7-Zip");
+    assert_eq!(zip["package"]["package_id"], "7zip.install", "{l}");
+    assert!(zip["package"]["source_id"].is_null());
+    assert!(of(&l, "win:{1}")["package"].is_null());
+    assert_eq!(of(&l, "deb:vlc")["package"]["feed_name"], "Ubuntu");
+
+    // Track it from there: the app is linked, and the match says it is tracked.
+    let (s, r) = call(
+        &admin,
+        Method::POST,
+        "/api/v1/installed-apps/links",
+        Some(ADMIN),
+        Some(json!({"platform": "windows", "app_key": "win:7-Zip",
+                    "feed_id": zip["package"]["feed_id"], "package_id": "7zip.install"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{r}");
+    let zip = of(&ask().await, "win:7-Zip");
+    assert_eq!(zip["package"]["source_id"], r["source"]["id"]);
+    assert_eq!(zip["catalog"]["app_id"], r["source"]["app_id"]);
+
+    // A Linux package MyDM doesn't know counts as an app once the catalog holds it.
+    let (s, _) = call(
+        &admin,
+        Method::POST,
+        "/api/v1/installed-apps/catalog",
+        Some(ADMIN),
+        Some(json!({"platform": "linux", "app_key": "deb:bash"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    assert_eq!(keys(&get("/api/v1/installed-apps").await).len(), 4);
+}

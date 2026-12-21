@@ -93,7 +93,7 @@
       "releases": [
         "Alpine 3.22 and 3.23 (lab: containers with apk-tools 2 and 3)"
       ],
-      "agent": "static agent (`mydm-agent-<version>-<arch>`)",
+      "agent": "static agent (`mydm-agent-<version>-linux-<arch>`)",
       "guides": [
         "docs/WINDOWS-LINUX.md",
         "docs/APP-STORE.md"
@@ -121,7 +121,7 @@
       "heading": "FreeBSD",
       "about": "The agent built for FreeBSD: pkg, rc.d, pf and sysctl. No tray yet.",
       "releases": [
-        "FreeBSD 14 and 15, x86_64 and aarch64 (lab: 14.5)"
+        "FreeBSD 14 and 15, x86_64 and aarch64 (lab: 14.5); FreeBSD 14 on i386 (not lab-run)"
       ],
       "agent": "`mydm-agent-<version>-freebsd-<arch>.pkg`, cross-built for every release",
       "guides": [
@@ -333,6 +333,22 @@
             "android": "—"
           },
           "notes": "Package checks need dpkg or rpm; the rest (files, services, sysctl, registry) work everywhere; FreeBSD: `pkg`, rc.d services, `sysctl`, `mount -p`, `kldstat`"
+        },
+        {
+          "type": "android.compliance_profile@1",
+          "title": "compliance profile (Android)",
+          "support": {
+            "windows": "—",
+            "windows_legacy": "—",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "✓"
+          },
+          "notes": "Verified boot needs a phone with key attestation; personal phones are tested for their work profile only"
         },
         {
           "type": "windows.bitlocker@1",
@@ -607,9 +623,25 @@
             "alpine": "—",
             "yocto": "—",
             "freebsd": "—",
-            "android": "◐"
+            "android": "✓"
           },
-          "notes": "Needs device owner"
+          "notes": "Open, WPA2, WPA3 and enterprise (802.1X) networks; WEP `unsupported`. With a certificate (EAP-TLS) the server needs a network CA. On personal phones only where the setting allows it"
+        },
+        {
+          "type": "android.time@1",
+          "title": "time and time zone",
+          "support": {
+            "windows": "—",
+            "windows_legacy": "—",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "✓"
+          },
+          "notes": "Automatic time needs Android 11, a time zone Android 9; not on personal phones"
         },
         {
           "type": "android.ca_certificate@1",
@@ -695,6 +727,22 @@
             "android": "—"
           },
           "notes": "Windows: wallpaper, lock screen, screensaver, About logo; the firmware boot logo is not touched. Linux: GNOME, Cinnamon and MATE (dconf), LightDM GTK greeter, KDE lock screen, Plymouth boot logo"
+        },
+        {
+          "type": "linux.systemd_unit@1",
+          "title": "one Linux service, socket or timer",
+          "support": {
+            "windows": "—",
+            "windows_legacy": "—",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "—",
+            "yocto": "◐",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Start at boot, off or blocked (masked), running or stopped, with the sockets and timers that start it; one setting per unit. Needs systemd, so not on Alpine or Yocto images with SysV init; critical units are refused. Not lab-run on Yocto yet"
         },
         {
           "type": "linux.sysctl@1",
@@ -1267,6 +1315,22 @@
           "notes": "The device asks the server before installing a new app, OS update, driver or agent version and installs only what a signed approval allows; `prefer` installs anyway while the server can't be reached. Lab-run on Rocky 9 and the Android emulator; Windows 7 to 8.1 and FreeBSD not lab-run"
         },
         {
+          "type": "mdm.install_prompts@1",
+          "title": "asking before updates and restarts",
+          "support": {
+            "windows": "—",
+            "windows_legacy": "—",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "✓"
+          },
+          "notes": "Asks the person before an update of an installed app and before a restart sent \"when allowed\": now, or later up to a few times, until a deadline with a countdown. Quiet when the phone isn't in use (apps only). No restarts on work-profile phones. Android only so far"
+        },
+        {
           "type": "mdm.download_rules@1",
           "title": "downloads on roaming and metered networks",
           "support": {
@@ -1667,7 +1731,7 @@
         "android": "✓"
       },
       "guides": [
-        "docs/ANDROID-MANAGEMENT.md"
+        "docs/REPLACE-AND-RESET.md"
       ]
     },
     {
@@ -1975,6 +2039,18 @@
       ]
     },
     {
+      "section": "Ask before updates and restarts",
+      "types": [
+        "mdm.install_prompts@1"
+      ],
+      "guides": [
+        "docs/ANDROID-MANAGEMENT.md"
+      ],
+      "images": [
+        "docs/images/android-install-prompt-notification.png"
+      ]
+    },
+    {
       "section": "Roaming, metered networks and pauses",
       "types": [
         "mdm.download_rules@1"
@@ -2123,6 +2199,7 @@
       "section": "Windows service hardening",
       "types": [
         "windows.service@1",
+        "linux.systemd_unit@1",
         "mdm.agent_protection@1"
       ],
       "guides": [
@@ -2188,6 +2265,9 @@
         "freebsd": "✓",
         "android": "✓"
       },
+      "guides": [
+        "docs/ANTIVIRUS.md"
+      ],
       "images": [
         "docs/images/console-security-tools.png"
       ]
@@ -2208,8 +2288,13 @@
     },
     {
       "section": "Compliance profiles",
+      "guides": [
+        "docs/CIS-HARDENING.md",
+        "docs/ANDROID-MANAGEMENT.md"
+      ],
       "types": [
-        "desktop.compliance_profile@1"
+        "desktop.compliance_profile@1",
+        "android.compliance_profile@1"
       ],
       "images": [
         "docs/images/console-compliance.png"

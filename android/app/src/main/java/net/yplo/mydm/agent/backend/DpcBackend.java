@@ -20,10 +20,14 @@ import net.yplo.mydm.agent.AgentStore;
 import net.yplo.mydm.agent.R;
 import net.yplo.mydm.agent.location.LocationReporter;
 import net.yplo.mydm.agent.net.HttpClient;
+import net.yplo.mydm.agent.sync.SyncJobService;
 import net.yplo.mydm.agent.sync.ResetTokenVault;
+import net.yplo.mydm.agent.sync.SyncJobService;
 import net.yplo.mydm.agent.ui.Notifications;
 import net.yplo.mydm.core.ManagedBookmarks;
 import net.yplo.mydm.core.DiskEncryption;
+import net.yplo.mydm.core.EnterpriseWifi;
+import net.yplo.mydm.core.DownloadTurn;
 import net.yplo.mydm.core.ManagementMode;
 import net.yplo.mydm.core.PolicyMerge;
 import net.yplo.mydm.core.WebApps;
@@ -52,12 +56,14 @@ public final class DpcBackend implements PolicyBackend {
     private final PlayApps playApps;
     private final WebAppShortcuts webApps;
     private final NetworkSettings net;
+    private final TimeSettings time;
     private final KioskManager kiosk;
     private final SigninManager signin;
     private final AppControlManager appControl;
     private final WorkAppsPause workApps;
     private final BrandingManager branding;
     private final WorkProfileManager workProfile;
+    private final ComplianceManager compliance;
     /**
      * Set by runCommand when a wipe, profile removal, work-profile unenroll or fully managed
      * unenroll ("release") was acked done; carried out by {@link #wipe()} after the acks.
@@ -71,11 +77,13 @@ public final class DpcBackend implements PolicyBackend {
         this.ctx = ctx.getApplicationContext();
         this.dpm = ctx.getSystemService(DevicePolicyManager.class);
         this.admin = AdminReceiver.component(ctx);
+        this.compliance = new ComplianceManager(ctx, AgentStore.get(ctx));
         this.store = AgentStore.get(ctx);
         this.apps = new AppInstaller(this.ctx, dpm, admin, http);
         this.playApps = new PlayApps(this.ctx, apps);
         this.webApps = new WebAppShortcuts(this.ctx, http);
         this.net = new NetworkSettings(this.ctx, dpm, admin);
+        this.time = new TimeSettings(this.ctx, dpm, admin);
         this.kiosk = new KioskManager(this.ctx, dpm, admin);
         this.signin = new SigninManager(this.ctx, dpm, admin);
         this.appControl = new AppControlManager(this.ctx, dpm, admin);
@@ -189,27 +197,38 @@ public final class DpcBackend implements PolicyBackend {
 
     @Override
     public List<Result> apply(List<PolicyMerge.Merged> settings) {
+        // Compliance profiles test what the round left, and add their fixes to it (contract §55).
+        return compliance.apply(settings, currentMode(ctx), this::applyAll);
+    }
+
+    private List<Result> applyAll(List<PolicyMerge.Merged> settings) {
         List<Result> out = new ArrayList<>();
         JSONObject bs = store.backendState();
         // Business hours and activity holds (mdm.update_schedule@1). A restart asked for with
         // `when: allowed` happens here, at the start of a round, once the schedule allows it.
         UpdateGate gate = UpdateGate.load(ctx, settings, bs);
         apps.gate = gate;
+        // Asking the person first (mdm.install_prompts@1, contract §56).
+        PromptGate prompts = PromptGate.load(ctx, settings);
+        apps.prompts = prompts;
         apps.plan = plan;
         DownloadGate downloads = DownloadGate.load(ctx, settings);
         apps.downloads = downloads.rules == null ? null : downloads;
+        DownloadTurn turn = new DownloadTurn(bs.optJSONObject("download_turns"), System.currentTimeMillis());
+        apps.turn = turn;
         webApps.begin();
-        bs.put("update_schedule", gate.schedule != null);
-        if (isDeviceOwner() && gate.restartDue(bs)) {
+        bs.put("update_schedule", gate.schedule != null || prompts.asks());
+        if (isDeviceOwner() && gate.restartDue(bs, prompts)) {
             bs.remove(UpdateGate.RESTART);
             store.saveBackendState(bs);
+            PromptGate.restarted(ctx);
             try {
                 dpm.reboot(admin);
             } catch (RuntimeException ignored) {
                 // Not allowed right now (a call on some versions): the request is spent.
             }
         }
-        int scheduleIndex = -1, downloadsIndex = -1;
+        int scheduleIndex = -1, downloadsIndex = -1, promptsIndex = -1;
         // Restrictions and DPM switches the agent turned on; undone when no policy asks for them any more.
         JSONObject wantRestrictions = new JSONObject();
         boolean sawLocation = false;
@@ -227,6 +246,11 @@ public final class DpcBackend implements PolicyBackend {
         if (wifiState == null) wifiState = new JSONObject();
         JSONObject certState = bs.optJSONObject("ca_certs");
         if (certState == null) certState = new JSONObject();
+        JSONObject wifiCert = bs.optJSONObject(WifiCertificate.STATE);
+        if (wifiCert == null) wifiCert = new JSONObject();
+        JSONObject timeBefore = bs.optJSONObject(TimeSettings.STATE);
+        if (timeBefore == null) timeBefore = new JSONObject();
+        boolean sawTime = false;
         // User sign-in first: while nobody has signed in, its screen holds the device and the kiosk
         // waits (PLAN.md, User sign-in on enrolled devices and kiosk hardening).
         boolean hasKiosk = false, signinPending = false;
@@ -245,6 +269,23 @@ public final class DpcBackend implements PolicyBackend {
         List<Integer> appControlIndexes = new ArrayList<>();
         java.util.Set<String> wifiGuids = new java.util.HashSet<>();
         java.util.Set<String> certGuids = new java.util.HashSet<>();
+        // Company Wi-Fi with a certificate: one for all of the phone's networks, fetched first.
+        List<JSONObject> tlsNetworks = new ArrayList<>();
+        if (isDeviceOwner() || isProfileOwner()) {
+            for (PolicyMerge.Merged m : settings) {
+                PolicyMerge.Setting s = m.setting;
+                if ("android.wifi".equals(s.typeName()) && s.major() == 1 && EnterpriseWifi.needsCertificate((JSONObject) s.value)
+                        && ManagementMode.place(mode, s.scope, s.typeName(), s.value).target != ManagementMode.Target.NOT_ALLOWED) {
+                    tlsNetworks.add((JSONObject) s.value);
+                }
+            }
+        }
+        RuntimeException noCertificate = null;
+        try {
+            net.prepare(tlsNetworks, wifiState, wifiCert, http);
+        } catch (RuntimeException e) {
+            noCertificate = e;
+        }
         for (PolicyMerge.Merged m : settings) {
             PolicyMerge.Setting s = m.setting;
             Result r;
@@ -330,7 +371,16 @@ public final class DpcBackend implements PolicyBackend {
                                 r = new Result("not_allowed", "Wi-Fi networks need device or profile owner");
                             } else {
                                 wifiGuids.add(((JSONObject) s.value).getString("GUID"));
+                                if (noCertificate != null && EnterpriseWifi.needsCertificate((JSONObject) s.value)) throw noCertificate;
                                 r = net.wifi((JSONObject) s.value, wifiState);
+                            }
+                            break;
+                        case "android.time":
+                            if (s.major() != 1) {
+                                r = unsupportedMajor(s);
+                            } else {
+                                sawTime = true;
+                                r = time.apply((JSONObject) s.value, timeBefore);
                             }
                             break;
                         case "android.ca_certificate":
@@ -503,6 +553,11 @@ public final class DpcBackend implements PolicyBackend {
                             r = s.major() == 1 ? Result.of("compliant") : unsupportedMajor(s);
                             if (s.major() == 1) downloadsIndex = out.size();
                             break;
+                        case "mdm.install_prompts":
+                            // Read by PromptGate; reported after the loop with what waits for an answer.
+                            r = s.major() == 1 ? Result.of("compliant") : unsupportedMajor(s);
+                            if (s.major() == 1) promptsIndex = out.size();
+                            break;
                         case "mdm.location":
                             if (s.major() != 1) {
                                 r = unsupportedMajor(s);
@@ -522,6 +577,10 @@ public final class DpcBackend implements PolicyBackend {
                             if (s.major() == 1) userSyncValue = (JSONObject) s.value;
                             r = s.major() == 1 ? Result.of("compliant") : unsupportedMajor(s);
                             break;
+                        case "android.compliance_profile":
+                            // Tested after everything else (ComplianceManager), which sets the result.
+                            r = s.major() == 1 ? Result.of("pending") : unsupportedMajor(s);
+                            break;
                         default:
                             r = new Result("unsupported", "not supported by this agent version yet");
                     }
@@ -536,7 +595,13 @@ public final class DpcBackend implements PolicyBackend {
         if (scheduleIndex >= 0 && gate.held > 0) {
             out.set(scheduleIndex, new Result("compliant", "holding back " + gate.held + " update(s)"));
         }
+        prompts.finish();
+        if (promptsIndex >= 0 && prompts.waiting() > 0) {
+            out.set(promptsIndex, new Result("compliant", "waiting for the person: " + prompts.waiting() + " item(s)"));
+        }
         downloads.finish(ctx);
+        bs.put("download_turns", turn.state());
+        if (turn.retryAfterSecs() >= 0) SyncJobService.retryAfterBusy(ctx, turn.retryAfterSecs());
         if (downloadsIndex >= 0 && downloads.heldCount() > 0) {
             out.set(downloadsIndex, new Result("compliant", "holding back " + downloads.heldCount() + " download(s)"));
         }
@@ -592,7 +657,9 @@ public final class DpcBackend implements PolicyBackend {
             if (!sawSources) HttpClient.setEdges(new ArrayList<>());
             // What went wrong with the site's edges this round (devices report misbehaving edges).
             http.sendEdgeReports();
-            if (isDeviceOwner()) net.removeWifiExcept(wifiState, wifiGuids);
+            if (!sawTime && timeBefore.length() > 0) time.apply(null, timeBefore);
+            if (isDeviceOwner() || isProfileOwner()) net.removeWifiExcept(wifiState, wifiGuids);
+            if (noCertificate == null) net.finish(!tlsNetworks.isEmpty(), wifiState);
             net.removeCertsExcept(certState, certGuids);
             JSONArray hadApps = bs.optJSONArray("apps");
             if (hadApps != null) {
@@ -636,6 +703,8 @@ public final class DpcBackend implements PolicyBackend {
         bs.put("app_names", appNames);
         bs.put("wifi", wifiState);
         bs.put("ca_certs", certState);
+        bs.put(WifiCertificate.STATE, wifiCert);
+        bs.put(TimeSettings.STATE, timeBefore);
         bs.put("apps_state", appState);
         // Storage budget (mdm.agent_storage@1, or its defaults), at most once an hour.
         try {
@@ -959,11 +1028,15 @@ public final class DpcBackend implements PolicyBackend {
                     if (p != null && "allowed".equals(p.optString("when")) && bs.optBoolean("update_schedule", false)) {
                         if (!bs.has(UpdateGate.RESTART)) bs.put(UpdateGate.RESTART, System.currentTimeMillis());
                         store.saveBackendState(bs);
-                        return new Result("done", "the restart waits until the update schedule allows it");
+                        // The person is asked in a round of its own, right after this one.
+                        SyncJobService.runIn(ctx, 5);
+                        return new Result("done", "the restart waits until the update schedule allows it, or for the person's answer");
                     }
                     dpm.reboot(admin);
                     return Result.of("done");
                 }
+                case "compliance_check":
+                    return compliance.command(c);
                 case "sync":
                     return Result.of("done"); // the sync that delivered it is the sync
                 case "start_lost_mode":

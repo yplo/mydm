@@ -15,7 +15,7 @@ fn main() {
         manifest: "mdm-agent.exe.manifest",
         assets: "../../ui/assets",
         product: "MyDM Agent",
-        description: "MyDM device management agent",
+        description: "MyDM Device Management Agent",
         original: "mydm-agent.exe",
     }) else {
         return;

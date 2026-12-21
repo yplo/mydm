@@ -34,6 +34,7 @@ pub const SECTIONS: &[&str] = &[
     JAILS_SECTION,
     crate::services::SECTION,
     crate::services::PROTECTION_SECTION,
+    crate::systemd_units::SECTION,
     crate::directory_signin::SECTION,
     crate::password_reset::SECTION,
     crate::provenance::SECTION,
@@ -144,6 +145,12 @@ pub fn normalize_section(name: &str, value: &Value) -> Result<Value, String> {
             &serde_json::to_value(s).expect("services serialise"),
         ));
     }
+    if name == crate::systemd_units::SECTION {
+        let s = crate::systemd_units::parse(value)?;
+        return Ok(canonicalize(
+            &serde_json::to_value(s).expect("units serialise"),
+        ));
+    }
     if name == crate::containers::SECTION {
         let c = crate::containers::parse(value)?;
         return Ok(canonicalize(
@@ -230,6 +237,104 @@ pub fn diff_object(old: Option<&Value>, new: &Value) -> Vec<Change> {
     )
 }
 
+/// Diff a plain object section for the change log, leaving out what moves without anything having
+/// changed (docs/contracts/v1.md §44.4): free disk space, the order of lists, addresses a device
+/// gives itself, and the figures of the agent's storage check. The current copy keeps all of it.
+pub fn diff_section(name: &str, old: Option<&Value>, new: &Value) -> Vec<Change> {
+    let mut changes = diff_object(old, new);
+    changes.retain(|c| match (&c.old, &c.new) {
+        (Some(o), Some(n)) => comparable(name, &c.item, o) != comparable(name, &c.item, n),
+        _ => true,
+    });
+    // The total is the sum of the disks, and on some file systems (ZFS) it moves with use.
+    if same_disks(name, old, new) {
+        changes.retain(|c| c.item != "storage_bytes");
+    }
+    changes
+}
+
+/// Whether both hardware sections list their disks and list the same ones in the same sizes.
+pub fn same_disks(section: &str, old: Option<&Value>, new: &Value) -> bool {
+    let disks = |v: &Value| v.get("disks").map(|d| comparable("hardware", "disks", d));
+    section == "hardware" && disks(new).is_some() && old.and_then(disks) == disks(new)
+}
+
+/// The part of an item that counts as a change. Migration `20261220000900_timeline_noise` has the
+/// same rules in SQL, for the rows written before them.
+fn comparable(section: &str, item: &str, value: &Value) -> Value {
+    match (section, item, value) {
+        ("hardware", "disks", Value::Array(disks)) => sorted(
+            disks
+                .iter()
+                // A container engine mounts one per running container.
+                .filter(|d| d["fs"] != "overlay")
+                .map(|d| {
+                    let mut d = d.clone();
+                    if let Some(o) = d.as_object_mut() {
+                        o.remove("free_bytes");
+                        // A ZFS dataset's size is what it uses plus what the pool has left.
+                        if o.get("fs").is_some_and(|f| f == "zfs") {
+                            o.remove("total_bytes");
+                        }
+                    }
+                    d
+                })
+                .collect(),
+        ),
+        ("network", "interfaces", Value::Array(ifs)) => {
+            sorted(ifs.iter().filter_map(comparable_interface).collect())
+        }
+        ("mdm", "storage", Value::Object(s)) => serde_json::json!({
+            "low_space": s.get("low_space"),
+            "still_over": s.get("still_over"),
+        }),
+        _ => canonicalize(value),
+    }
+}
+
+/// Interfaces that come and go by themselves: container ends and mobile data.
+const PASSING_INTERFACES: &[&str] = &["veth", "cali", "rmnet", "r_rmnet", "v4-rmnet", "ccmni"];
+
+/// An interface by name, MAC and the networks it is on; `None` when it isn't on any and has no
+/// MAC, or comes and goes by itself.
+fn comparable_interface(i: &Value) -> Option<Value> {
+    let name = i["name"].as_str().unwrap_or_default();
+    if PASSING_INTERFACES.iter().any(|p| name.starts_with(p)) {
+        return None;
+    }
+    let mac = i["mac"]
+        .as_str()
+        .filter(|m| !m.is_empty() && *m != "00:00:00:00:00:00");
+    let addresses: std::collections::BTreeSet<String> = i["addresses"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter_map(comparable_address)
+        .collect();
+    (mac.is_some() || !addresses.is_empty())
+        .then(|| serde_json::json!({"name": name, "mac": mac, "addresses": addresses}))
+}
+
+/// An IPv4 address as it is and an IPv6 address as its /64 (privacy addresses change daily within
+/// it); `None` for loopback and link-local addresses.
+fn comparable_address(a: &str) -> Option<String> {
+    use std::net::{IpAddr, Ipv6Addr};
+    match a.split('/').next().unwrap_or(a).parse::<IpAddr>() {
+        Ok(IpAddr::V4(v)) => (!v.is_loopback() && !v.is_link_local()).then(|| v.to_string()),
+        Ok(IpAddr::V6(v)) if v.is_loopback() || v.segments()[0] & 0xffc0 == 0xfe80 => None,
+        Ok(IpAddr::V6(v)) => Some(Ipv6Addr::from(u128::from(v) >> 64 << 64).to_string()),
+        Err(_) => Some(a.to_string()),
+    }
+}
+
+/// A list whose order says nothing.
+fn sorted(items: Vec<Value>) -> Value {
+    let mut items: Vec<Value> = items.iter().map(canonicalize).collect();
+    items.sort_by_cached_key(|v| v.to_string());
+    Value::Array(items)
+}
+
 /// Diff two security tool lists by `product_key`.
 pub fn diff_tools(
     old: &[crate::security_tools::SecurityTool],
@@ -273,6 +378,25 @@ pub fn diff_services(
                 (
                     i.name.to_ascii_lowercase(),
                     serde_json::to_value(i).expect("services serialise"),
+                )
+            })
+            .collect()
+    };
+    diff_maps(old.map(to_map).unwrap_or_default(), to_map(new))
+}
+
+/// Diff two `systemd_units` sections by unit name (contract §52.2).
+pub fn diff_units(
+    old: Option<&crate::systemd_units::UnitsSection>,
+    new: &crate::systemd_units::UnitsSection,
+) -> Vec<Change> {
+    let to_map = |s: &crate::systemd_units::UnitsSection| -> BTreeMap<String, Value> {
+        s.items
+            .iter()
+            .map(|i| {
+                (
+                    i.name.clone(),
+                    serde_json::to_value(i).expect("units serialise"),
                 )
             })
             .collect()
@@ -379,6 +503,40 @@ mod tests {
         assert!(normalize_section("hardware", &json!([1])).is_err());
         assert!(normalize_section("apps", &json!({"app_key": "x"})).is_err());
         assert!(normalize_section("apps", &json!([{"app_key": " ", "name": "x"}])).is_err());
+    }
+
+    /// Pairs that are the same for the change log, and pairs that aren't. The migration's SQL is
+    /// checked against the same file (`mdm-db` `tests/timeline_noise.rs`).
+    #[test]
+    fn noise_is_not_a_change() {
+        let cases: Value =
+            serde_json::from_str(include_str!("../tests/data/timeline-noise.json")).unwrap();
+        for c in cases.as_array().unwrap() {
+            let (section, item) = (c["section"].as_str().unwrap(), c["item"].as_str().unwrap());
+            let diff = diff_section(
+                section,
+                Some(&json!({ item: c["old"] })),
+                &json!({ item: c["new"] }),
+            );
+            assert_eq!(!diff.is_empty(), c["changed"] == true, "{}", c["name"]);
+        }
+    }
+
+    #[test]
+    fn a_total_that_moves_with_use_is_not_a_change() {
+        let hw = |total: u64, disk: &str| json!({"storage_bytes": total, "disks": [{"mount": disk, "fs": "zfs", "total_bytes": total, "free_bytes": 5}]});
+        assert!(diff_section("hardware", Some(&hw(100, "/")), &hw(90, "/")).is_empty());
+        let items: Vec<String> = diff_section("hardware", Some(&hw(100, "/")), &hw(90, "/data"))
+            .into_iter()
+            .map(|c| c.item)
+            .collect();
+        assert_eq!(items, vec!["disks", "storage_bytes"]);
+        // Android sends the total only.
+        let total = |b: u64| json!({ "storage_bytes": b });
+        assert_eq!(
+            diff_section("hardware", Some(&total(64)), &total(128)).len(),
+            1
+        );
     }
 
     #[test]

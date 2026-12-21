@@ -63,3 +63,41 @@ On Windows, CA and client certificates can go into the machine's stores (system)
 - On BYOD work profiles, Android limits what the work profile can configure for Wi-Fi; test your models, and prefer EAP-TLS with the certificate in the work profile.
 - For fully offline sites, an optional FreeRADIUS container can run alongside the MDM. It trusts the MDM's issuing CA, checks its CRL and assigns VLANs from MDM groups. An existing RADIUS server such as Microsoft NPS works the same way.
 - **Database:** `cert_templates`, `issued_certs` (serial, device or user, template, not\_after, revoked\_at) and `network_profiles`.
+
+## Build spec: company Wi-Fi and time on Android
+
+Status: approved by the owner and built 20 Dec 2026 (branch `feature/android-network`, migration `20261220000100`, [contract §54](../contracts/v1.md)); the code waits for the owner's review. Phase 3 "Configuration" in [`TODO.md`](../../TODO.md). Windows and Linux follow later with the same server part.
+
+**What an admin gets.** A Wi-Fi network with security "WPA2/WPA3 enterprise" works on Android. Phones sign in with a certificate MyDM issues (EAP-TLS), or with a user name and password (PEAP, EAP-TTLS).
+
+**Setting.** `android.wifi@1` stays; its `EAP` block, in the ONC form, is filled in:
+
+| Field | Meaning |
+| --- | --- |
+| `Outer` | `EAP-TLS`, `PEAP` or `EAP-TTLS` |
+| `ServerCAPEMs` | The CA of the RADIUS server; required |
+| `DomainSuffixMatch` | The RADIUS server's name; required |
+| `Inner`, `Identity`, `Password`, `AnonymousIdentity` | For PEAP and EAP-TTLS, as in `desktop.network@1` |
+| `mdm.certificate_days` | EAP-TLS: how long a certificate is valid, 30 to 825 days, default 365 |
+
+Publishing refuses an enterprise network without CA and server name, and EAP-TLS while the installation has no active network CA, with a link to Key setup. Agents of earlier releases keep reporting such a network `unsupported`, which counts as compliant.
+
+**Certificate.** The phone makes the key (P-256) and a certificate request and sends it to `POST /device/v1/network-certificate` with its own device certificate. The server issues from the `network` CA, which is separate from the CA of device certificates.
+
+- It issues only to an active device whose merged policy has an EAP-TLS network. It takes nothing from the request but the key.
+- The subject is the device ID; the subject alternative name is `urn:mydm:network:<tenant>:<device>`, as on MyDM's other certificates, so a RADIUS server can match either.
+- The certificate is valid for client authentication only and is never accepted as a sign-in to MyDM. It is recorded in `issued_certs` in a column of its own (`network_device_id`) with the issuing CA, as the others are, and written to the audit log.
+- One per device is current. A new key replaces it at 70% of its life, and within an hour when the network CA changes (the phone asks the server once an hour). The old one stays valid for 7 days, so a phone that missed the answer can still connect.
+- Retiring, wiping or replacing the device, or dropping the last EAP-TLS network from its policy, revokes it. RADIUS checks the list of revoked certificates MyDM already publishes for each CA.
+
+**On the phone.** Android 12 and later: the key is made inside the system's key store (`generateKeyPair`) and allowed for Wi-Fi only; apps can't ask for it. Android 9 to 11 can't do that for Wi-Fi: there the agent makes the key itself and hands it to the Wi-Fi settings, and keeps no copy. The network is written only when the certificate is there, and reported `pending` until then. A phone that loses the network tries its other networks and mobile data, and the setting goes when the policy drops it. On personal phones `allowOnPersonalDevices` decides, as today.
+
+**Failure cases.** No network CA or no answer: `pending` with the reason, tried again with the shared backoff. Refused by the server: `failed` with its reason. Clock before the certificate's start: the agent's signed time decides.
+
+**Time.** New setting `android.time@1`: `automatic` (time from the network; needs Android 11) and `timezone` (IANA name; needs Android 9; turns the automatic time zone off). Only fully managed phones and company-owned work profiles. Dropping it gives the automatic time zone back.
+
+**Not part of this:** SCEP and EST from another PKI, certificates per person, a RADIUS server inside MyDM, and choosing how the agent trusts the server ("pinning mode"), which weakens a protection and gets a spec of its own if it is wanted.
+
+**Tests.** Issuing, renewal, revocation and every refusal against a real PostgreSQL; a device of one tenant can't get another's; an older agent stays compliant. On the API 35 emulator: the network is saved with its certificate, replaced at renewal and removed with the policy. The sign-in itself is checked with `eapol_test` against FreeRADIUS in a container, with the certificate the server issued, and refused after revocation. An emulator has no real Wi-Fi, so joining a company network needs one test on a phone.
+
+**Lab results (21 Dec 2026).** `server/deploy/lab-eaptls-test.py` 16/16: FreeRADIUS let the issued certificate in and turned it away once revoked. `android/scripts/company-wifi-emulator-test.py` 22/22 on the API 35 emulator against a branch server (`lab.sh up wifi`): a network with a certificate and one with a user name and password saved, Android using the key from its key store and checking the server's name, no password in Android's diagnostics, time zone and automatic time set and given back, a revoked certificate replaced under a new name with the network saved once, a refusing server leaving the network alone, everything removed with the policy. The test reads what Android saved (`WifiConfigStore.xml`), because `dumpsys wifi` never names the key and lists a network once per security type. Not run: Android 8 to 11, and joining a real network.

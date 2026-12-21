@@ -92,10 +92,14 @@ pub struct App {
     pub untracked_at: Option<DateTime<Utc>>,
 }
 
-const APP_COLS: &str = "a.id, a.platform, a.identifier, a.name, a.description, a.created_at, a.icon_sha256,
+const APP_COLS: &str = concat!(
+    "a.id, a.platform, a.identifier, a.name, a.description, a.created_at, ",
+    crate::package_icons::app_icon_sql!(),
+    " AS icon_sha256,
     a.category, a.publisher, a.details_edited_by, a.details_edited_at, a.family,
     (SELECT s.untracked_at FROM app_sources s WHERE s.tenant_id = a.tenant_id AND s.app_id = a.id) AS untracked_at,
-    (SELECT MAX(version_code) FROM app_versions v WHERE v.tenant_id = a.tenant_id AND v.app_id = a.id) AS latest_version_code";
+    (SELECT MAX(version_code) FROM app_versions v WHERE v.tenant_id = a.tenant_id AND v.app_id = a.id) AS latest_version_code"
+);
 
 /// Put an app in a group of the same app on other platforms, or back to automatic (`None`).
 pub async fn set_family(

@@ -18,8 +18,9 @@
 
 use crate::sys::Sys;
 use chrono::{DateTime, NaiveDateTime, TimeZone, Utc};
+use mdm_core::compliance::{AntimalwareInfo, ProbeError};
 use mdm_core::security_tools::{
-    catalog, name_matches, wsc_key, CatalogProduct, SecurityTool, Signatures,
+    catalog, name_matches, wsc_key, CatalogProduct, Category, Protection, SecurityTool, Signatures,
 };
 use mdm_core::Platform;
 use serde_json::{json, Value};
@@ -36,24 +37,54 @@ pub fn collect(sys: &dyn Sys, apps: &[Value]) -> Vec<SecurityTool> {
     }
 }
 
+/// What the compliance check `antimalware` looks at. An answer that can't be read is an error, and a
+/// machine where nothing can tell is `unsupported`: neither is ever taken for "no protection".
+pub fn antimalware(sys: &dyn Sys) -> Result<AntimalwareInfo, ProbeError> {
+    if sys.platform() != Platform::Windows {
+        let apps = crate::inventory::apps(sys);
+        return Ok(AntimalwareInfo {
+            tools: linux(sys, &apps),
+            security_center: false,
+        });
+    }
+    let v = windows_answer(sys)
+        .ok_or_else(|| ProbeError::Failed("Windows didn't list its security products".into()))?;
+    let tools = windows_from(&v);
+    let security_center = v["wsc"].as_array().is_some();
+    if !security_center
+        && v["defender"].is_null()
+        && !tools.iter().any(|t| t.has(Category::Antimalware))
+    {
+        return Err(ProbeError::Unsupported(
+            "this Windows has neither Security Center nor Microsoft Defender to ask".into(),
+        ));
+    }
+    Ok(AntimalwareInfo {
+        tools,
+        security_center,
+    })
+}
+
 // ---- Windows ----
 
 fn windows(sys: &dyn Sys) -> Vec<SecurityTool> {
-    let parsed = sys
-        .run(
-            "powershell.exe",
-            &[
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                &windows_script(),
-            ],
-        )
-        .ok()
-        .filter(|o| o.ok())
-        .and_then(|o| serde_json::from_str::<Value>(o.stdout.trim()).ok())
-        .unwrap_or_else(|| json!({}));
-    windows_from(&parsed)
+    windows_from(&windows_answer(sys).unwrap_or_else(|| json!({})))
+}
+
+fn windows_answer(sys: &dyn Sys) -> Option<Value> {
+    sys.run(
+        "powershell.exe",
+        &[
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            &windows_script(),
+        ],
+    )
+    .ok()
+    .filter(|o| o.ok())
+    .and_then(|o| serde_json::from_str::<Value>(o.stdout.trim()).ok())
+    .filter(Value::is_object)
 }
 
 /// One PowerShell round: Security Center, Defender status and the catalog's services.
@@ -173,17 +204,20 @@ pub fn windows_from(v: &Value) -> Vec<SecurityTool> {
         }
     }
 
-    // Windows Security Center: every registered product, known or not.
+    // Windows Security Center: every registered product, known or not. A product may be registered
+    // more than once (anti-virus and anti-spyware, or a leftover of an older version): the entry
+    // that protects most decides, also about the definitions.
+    let mut best: BTreeMap<String, Protection> = BTreeMap::new();
     for w in v["wsc"].as_array().into_iter().flatten() {
         let Some(name) = w["name"].as_str().filter(|n| !n.trim().is_empty()) else {
             continue;
         };
         let state = w["state"].as_i64().unwrap_or(0);
         let firewall = w["kind"] == "FirewallProduct";
-        // productState: bit 0x1000 = on; bit 0x10 = definitions out of date.
-        let on = state & 0x1000 != 0;
+        // productState: protection in bits 12 to 15; bit 0x10 = definitions out of date.
+        let protection = Protection::from_product_state(state);
         let out_of_date = state & 0x10 != 0;
-        let t = match cat.products.iter().find(|p| p.matches_wsc(name)) {
+        let t = match cat.by_wsc_name(name) {
             Some(p) => entry(&mut found, p),
             None => found.entry(wsc_key(name)).or_insert_with(|| SecurityTool {
                 product_key: wsc_key(name),
@@ -199,15 +233,27 @@ pub fn windows_from(v: &Value) -> Vec<SecurityTool> {
             }),
         };
         add_category(t, if firewall { "firewall" } else { "antimalware" });
+        add_source(t, "security_center");
+        if firewall {
+            // Its firewall says nothing about its anti-malware.
+            t.extra
+                .insert("firewall_on".into(), json!(protection == Protection::On));
+            continue;
+        }
+        let seen = best.get(&t.product_key).copied();
+        if seen.is_some_and(|b| b > protection) {
+            continue;
+        }
+        let same = seen == Some(protection);
+        best.insert(t.product_key.clone(), protection);
         // For Defender, real-time protection from Get-MpComputerStatus stays authoritative.
         if t.product_key != "microsoft-defender" || t.enabled.is_none() {
-            t.enabled = or_bool(t.enabled, on);
+            t.enabled = Some(protection == Protection::On);
+            t.extra
+                .insert("protection".into(), json!(protection.as_str()));
         }
-        if !firewall {
-            let sig = t.signatures.get_or_insert_with(Signatures::default);
-            sig.up_to_date = Some(sig.up_to_date.unwrap_or(true) && !out_of_date);
-        }
-        add_source(t, "security_center");
+        let sig = t.signatures.get_or_insert_with(Signatures::default);
+        sig.up_to_date = Some(!out_of_date && (!same || sig.up_to_date != Some(false)));
     }
 
     found.into_values().collect()
@@ -250,7 +296,10 @@ fn linux(sys: &dyn Sys, apps: &[Value]) -> Vec<SecurityTool> {
     for t in &mut tools {
         match t.product_key.as_str() {
             "microsoft-defender" => mdatp(sys, t),
-            "clamav" => clamav(sys, t),
+            "clamav" => {
+                clamav_running(&units, t);
+                clamav(sys, t)
+            }
             _ => {}
         }
     }
@@ -385,6 +434,24 @@ pub fn apply_mdatp(v: &Value, t: &mut SecurityTool) {
     add_source(t, "mdatp");
 }
 
+/// ClamAV protects only while its scanning service runs: the updater (`freshclam`) alone doesn't.
+/// `on_access` says whether files are also checked as they are opened.
+fn clamav_running(units: &str, t: &mut SecurityTool) {
+    let runs = |names: &[&str]| {
+        units.lines().any(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            f.len() >= 4 && f[3] == "running" && names.iter().any(|n| name_matches(n, f[0]))
+        })
+    };
+    let scanner = runs(&["clamav-daemon.service", "clamd@*", "clamd.service"]);
+    t.running = Some(scanner);
+    t.enabled = Some(scanner);
+    t.extra.insert(
+        "on_access".into(),
+        json!(runs(&["clamav-clamonacc.service", "clamonacc.service"])),
+    );
+}
+
 /// ClamAV: version and build time of the `daily` database from its 512-byte header
 /// (`ClamAV-VDB:14 Nov 2026 07-28 -0500:27456:…`), newer of `daily.cld` and `daily.cvd`.
 fn clamav(sys: &dyn Sys, t: &mut SecurityTool) {
@@ -507,6 +574,68 @@ mod tests {
     }
 
     #[test]
+    fn expired_paused_and_registered_twice() {
+        let tool = |entries: Value| {
+            windows_from(&json!({"wsc": entries, "services": []}))
+                .into_iter()
+                .next()
+                .unwrap()
+        };
+        let av =
+            |state: i64| json!({"kind": "AntivirusProduct", "name": "Norton 360", "state": state});
+        for (state, want) in [(0x62100, "snoozed"), (0x63100, "expired"), (0x60100, "off")] {
+            let t = tool(json!([av(state)]));
+            assert_eq!(t.product_key, "norton");
+            assert_eq!(t.enabled, Some(false), "{want}");
+            assert_eq!(t.extra["protection"], want);
+        }
+        // A leftover registration, off and out of date, doesn't hide the one that protects.
+        for entries in [
+            json!([av(0x60110), av(0x61100)]),
+            json!([av(0x61100), av(0x60110)]),
+        ] {
+            let t = tool(entries);
+            assert_eq!(t.enabled, Some(true));
+            assert_eq!(t.extra["protection"], "on");
+            assert_eq!(t.signatures.unwrap().up_to_date, Some(true));
+        }
+        // Its firewall on and its anti-virus off: not protected.
+        let t = tool(json!([
+            {"kind": "FirewallProduct", "name": "Norton 360", "state": 0x41000}, av(0x60100)]));
+        assert_eq!(t.enabled, Some(false));
+        assert_eq!(t.extra["firewall_on"], true);
+    }
+
+    #[test]
+    fn the_check_never_takes_silence_for_no_protection() {
+        let sys = FakeSys::new(Platform::Windows);
+        sys.answer("powershell.exe", 1, "");
+        assert!(matches!(antimalware(&sys), Err(ProbeError::Failed(_))));
+        let sys = FakeSys::new(Platform::Windows);
+        sys.answer(
+            "powershell.exe",
+            0,
+            r#"{"wsc":null,"defender":null,"services":[]}"#,
+        );
+        assert!(matches!(antimalware(&sys), Err(ProbeError::Unsupported(_))));
+    }
+
+    #[test]
+    fn clamav_updater_alone_is_no_protection() {
+        let sys = FakeSys::new(Platform::Linux);
+        sys.answer(
+            "systemctl list-units",
+            0,
+            "clamav-freshclam.service loaded active running ClamAV virus database updater\n\
+             clamav-daemon.service loaded inactive dead Clam AntiVirus userspace daemon\n",
+        );
+        let t = collect(&sys, &[]);
+        let c = by_key(&t, "clamav");
+        assert_eq!((c.running, c.enabled), (Some(false), Some(false)));
+        assert_eq!(c.extra["on_access"], false);
+    }
+
+    #[test]
     fn windows_server_without_security_center() {
         let v = json!({"wsc": null, "defender": {"service": true, "av": true, "rtp": true, "mode": "Normal",
             "product": "4.18.1", "sig": "1.2.3", "sig_at": null}, "services": [{"name": "WinDefend", "state": "Running"}]});
@@ -606,7 +735,7 @@ mod tests {
     fn script_lists_catalog_services() {
         let s = windows_script();
         assert!(s.contains("'CSFalconService'"));
-        assert!(s.contains("'AVP*'"));
+        assert!(s.contains("'AVP.KES*'"));
         assert!(s.contains("SecurityCenter2"));
     }
 }

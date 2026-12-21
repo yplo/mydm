@@ -94,14 +94,18 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `handlers.rs` | Core admin handlers: device groups, enrollment tokens and one-liners, and the device list and detail (paging, filters, search, retired devices hidden on request). |
 | `impersonate.rs` | Signing in as another console account (docs/design/role-based-access-control-for-admins.md, "Build spec: signing in as another account"; security path): an Owner or Admin uses the console with another account's role and device groups for a … |
 | `ingest.rs` | Ingest queue in the console (docs/design/scalability-device-side-decisions-queues-and-server-pools.md, "Build spec: ingest queue"): how many device reports wait to be applied, the ones that could not be applied, and Retry. |
+| `installed_match.rs` | Which catalog app or feed package an app found on devices is (docs/design/app-lifecycle-and-internal-app-store.md, "Installed apps linked to feed packages"), so the console can offer to track it in one step. |
 | `key_setup.rs` | What the server's signing keys and certificate authorities are missing (docs/design/key-setup-and-upgrade-wizards.md, "Server changes"): `GET /api/v1/key-setup` tells the console's key setup page which steps are left and the upgrade wizard … |
 | `lib.rs` | Admin REST API, `/api/v1` (PLAN.md, REST API and webhooks). |
 | `locations.rs` | Location and lost mode (docs/contracts/v1.md §42.4): a device's locations and the latest of each device (every read audited as `device.location_viewed`), location sites, and the signed `start_lost_mode`, `stop_lost_mode` and `locate` … |
 | `main.rs` | Binary entry point: reads the environment and starts the program. |
+| `network_certs.rs` | Company Wi-Fi on the admin side (docs/contracts/v1.md §54): what stops such a network from being published, and network certificates that end early. |
 | `oidc.rs` | OIDC sign-in for the console (PLAN.md, "Role-based access control for admins": roles bound to identity-provider groups). |
 | `os_catalog.rs` | `/api/v1/os-updates/catalog-sync`: the Windows update catalog downloaded by staging and imported here, on the schedule of the settings `os_catalog.*` or when an admin asks (docs/design/windows-updates-from-the-wsus-catalog.md, "Downloading … |
 | `os_updates.rs` | `/api/v1/os-updates`: the Windows update catalog (PLAN.md, "One place for apps and updates"; build plan phase 14). |
 | `otp.rs` | One-time passwords for console second factors: the shared code in `mdm_core::otp`. |
+| `pacing.rs` | Download pacing per device group: `GET` and `PUT /api/v1/device-groups/{id}/pacing` (docs/design/scalability-device-side-decisions-queues-and-server-pools.md, "Build spec: download pacing per group"). |
+| `package_icons.rs` | App icons from packages (docs/design/console-look-and-feel-icons-and-layout.md, "Build spec: app icons from packages"): an upload is looked at before it is answered, the packages of apps that have no icon once a minute, and a package a … |
 | `pass_through.rs` | Pass-through downloads in the admin API (PLAN.md, "Pass-through downloads (proxy instead of storing)"): whether pass-through is in effect and why, how much lives upstream, the items whose upstream changed or failed, and Store (keep a copy … |
 | `password_resets.rs` | Remote password reset (docs/design/remote-unlock-and-password-reset.md; docs/contracts/v1.md §40): |
 | `pdf.rs` | A small PDF writer for text reports (docs/design/compliance-configuration.md, "Signed evidence reports"): A4 pages of left-aligned text lines in the standard Helvetica fonts, with page numbers. |
@@ -113,6 +117,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `ransomware.rs` | Ransomware incidents (docs/contracts/v1.md §47; docs/design/ransomware-protection.md): the list, resolving and reopening, and the signed command `ransomware_action` that releases a program, cuts a device off or reconnects it. |
 | `rbac.rs` | Role-based access control for admins (PLAN.md, "Role-based access control for admins"). |
 | `readiness.rs` | Readiness report (docs/design/dependency-checks-and-automatic-setup.md, "Build spec, step 1"): before a policy is published, which devices can carry out each of its settings, which will set something up first and which are blocked, with … |
+| `reconnect.rs` | Letting a device back into its record after its certificate ended longer ago than the recovery path renews by itself (docs/design/expired-certificates-and-reconnecting.md "Build spec: letting a device back into its record"; security path): … |
 | `releases.rs` | Offline release keys and signed agent releases (README phase 5, "signed self-update with rollback"; docs/contracts/v1.md §14). |
 | `replace.rs` | Replace device (docs/contracts/v1.md §43): start a replacement (a one-use token or QR, or a serial to wait for), preview what carries over, list and cancel them, and the background step that wipes the old hardware when its time comes and … |
 | `roles.rs` | Custom roles and the permission catalogue: `/api/v1/roles`, `/api/v1/permissions` (docs/design/role-based-access-control-for-admins.md, "Build spec: custom roles"). |
@@ -121,10 +126,11 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `security_tools.rs` | Security tools across the fleet (PLAN.md, Device inventory and change history: security tools): which anti-malware, EDR, SIEM, vulnerability and NAC agents run where, and whose signatures are stale. |
 | `self_update.rs` | Apps that update themselves (docs/design/app-provenance-tracing.md): while an allow list has the rule `self_update`, it holds entries that keep its apps allowed in every version. |
 | `server_trust.rs` | Publishes the signed list of root CAs devices trust (`server_trust@1`, contract §50; docs/design/root-ca-rotation.md). |
-| `services.rs` | Windows services across the fleet and the service catalogue (contract §26.4; PLAN.md, Windows service hardening). |
+| `services.rs` | Windows and Linux services across the fleet and their catalogues (contract §26.4, §52.3; docs/design/linux-systemd-units.md). |
 | `setting_support.rs` | `GET /api/v1/setting-types/support`: which setting types devices can't carry out (PLAN.md "Windows 7, 8 and 8.1 agent"). |
 | `settings.rs` | `/api/v1/settings`: global server settings, including the console's own sign-in settings (PLAN.md, Configurable settings -> Global server settings page). |
 | `setup.rs` | Setup at the first start of a new installation (owner, 4 Dec 2026), run by `mdm-api` after its migrations, each step once per tenant (`mdm_db::setup`): |
+| `sharper_icons.rs` | Sharper app icons (docs/design/console-look-and-feel-icons-and-layout.md, "Build spec: sharper icons"): an app whose own icon is small shows the largest real one the server has for the same app: from its packages, or from the same app on … |
 | `signin_factors.rs` | A device user's sign-in factors in the console (contract §35; docs/design/ identity-sso-and-sign-in-security.md, "Registering and removing factors", "Admin reset"): |
 | `signin_page.rs` | The sign-in broker's web page `/s/<code>` (docs/design/identity-sso-and-sign-in-security.md, "One web sign-in for every device flow (the sign-in broker)"; contract §34). |
 | `signin_tokens.rs` | Hardware OTP tokens for second factors at the OS sign-in (contract §35.8; docs/design/identity-sso-and-sign-in-security.md, "Add a hardware HOTP or TOTP token"). |
@@ -227,6 +233,7 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/end-users/{id}/user-sync` | GET/DELETE | `user_sync` | `user_sync.view` (GET), `user_sync.manage` (others) |
 | `/api/v1/end-users/{id}/user-sync/limit` | PUT | `user_sync` | `user_sync.manage` |
 | `/api/v1/end-users/{id}/user-sync/link-codes` | POST | `user_sync` | `user_sync.manage` |
+| `/api/v1/device-groups/{id}/pacing` | GET/PUT | `pacing` | `group.view` (GET), `group.edit` (others) |
 | `/api/v1/device-groups/{id}/user-sync/limit` | PUT | `user_sync` | `user_sync.manage` |
 | `/api/v1/devices/{id}/user-sync/links` | GET/POST/DELETE | `user_sync` | `user_sync.view` (GET), `user_sync.manage` (others) |
 | `/api/v1/end-users/{id}` | GET/PATCH/DELETE | `end_users` | `user.view` (GET), `user.manage` (others) |
@@ -236,6 +243,7 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/devices/{id}/hardware` | GET | `handlers` | `device.view` |
 | `/api/v1/devices/{id}/timeline` | GET | `handlers` | `device.view` |
 | `/api/v1/inventory/changes` | GET | `handlers` | `device.view` |
+| `/api/v1/devices/{id}/reconnect` | GET/POST/DELETE | `reconnect` | `device.view` (GET); `device.reconnect` |
 | `/api/v1/devices/{id}/replace` | POST | `replace` | `device.replace` |
 | `/api/v1/devices/{id}/replace/preview` | GET | `replace` | `device.view` |
 | `/api/v1/replacements` | GET | `replace` | `device.view` (GET); `device.replace` |
@@ -385,6 +393,8 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/app-updates/sources/{id}/versions/{version}/urgent` | POST | `app_updates` | `policy.publish` |
 | `/api/v1/app-updates/sources/{id}/versions/{version}/scans` | GET | `app_updates` | `app.view` |
 | `/api/v1/app-updates/run` | POST | `app_updates` | `app.update.approve` |
+| `/api/v1/app-updates/outdated` | GET | `app_updates` | `app.view` |
+| `/api/v1/app-updates/update` | POST | `app_updates` | `policy.publish` |
 | `/api/v1/app-updates/sources/{id}/pause` | POST | `app_updates` | `app.update.approve` |
 | `/api/v1/app-updates/sources/{id}/resume` | POST | `app_updates` | `app.update.approve` |
 | `/api/v1/app-updates/sources/{id}/versions/{version}/rollback` | POST | `app_updates` | `app.update.approve` |
@@ -406,6 +416,8 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/drivers/lookups` | GET | `drivers` | `app.view` |
 | `/api/v1/drivers/manual` | POST | `drivers` | `app.update.approve` |
 | `/api/v1/drivers/inspect` | POST | `drivers` | `app.update.approve` |
+| `/api/v1/drivers/blocks` | GET/POST | `drivers` | `app.view` (GET), `app.update.approve` (others) |
+| `/api/v1/drivers/blocks/{id}` | DELETE | `drivers` | `app.update.approve` |
 | `/api/v1/drivers/{update_id}` | GET/DELETE | `drivers` | `app.view` (GET), `app.update.approve` (others) |
 | `/api/v1/drivers/{update_id}/approve` | POST | `drivers` | `app.update.approve` |
 | `/api/v1/os-updates` | GET | `os_updates` | `app.view` |
@@ -463,6 +475,7 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/app-templates/{id}/apply` | POST | `app_templates` | `app.feed.manage` |
 | `/api/v1/device-groups/{id}/app-templates` | GET | `app_templates` | `group.view` |
 | `/api/v1/app-updates/sources/{id}/add-to-policy` | POST | `app_discovery` | `policy.publish` |
+| `/api/v1/installed-apps/matches` | POST | `installed_match` | `app.view` |
 | `/api/v1/installed-apps/lookups` | POST | `app_discovery` | `app.view` (GET), `app.feed.manage` (others) |
 | `/api/v1/installed-apps/lookups/{id}` | GET | `app_discovery` | `app.view` |
 | `/api/v1/services` | GET | `services` | `device.view` |

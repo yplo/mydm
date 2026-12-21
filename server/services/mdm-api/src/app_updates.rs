@@ -18,6 +18,7 @@
 //! setting's package fields replaced, then the group's manifest re-signed. Agents need nothing
 //! new, so older agents keep working.
 
+use crate::answers::Items;
 use crate::policy::{sign_group_assignments, sign_policy_version};
 use crate::AppState;
 use axum::{
@@ -2122,7 +2123,7 @@ async fn plan_rollout(
     st: &AppState,
     conn: &mut sqlx::PgConnection,
     now: DateTime<Utc>,
-    explicit: Option<(Uuid, &RolloutRequest)>,
+    explicit: Option<&[(Uuid, &RolloutRequest)]>,
 ) -> ApiResult<Plan> {
     let sources: HashMap<Uuid, db::Source> = db::sources(&st.pool, st.tenant_id)
         .await?
@@ -2284,32 +2285,37 @@ async fn plan_rollout(
             if lacks {
                 plan.without_components.insert((src.id, a.group_id));
             }
-            let only_parts = explicit.is_some_and(|(sid, r)| sid == src.id && r.components_only);
-            let chosen = match explicit {
-                Some((_, req)) if req.components_only => None,
-                Some((sid, req)) if sid == src.id && req.group_ids.contains(&a.group_id) => {
-                    match &req.version {
-                        Some(v) => {
-                            if !approved.iter().any(|x| &x.version == v) {
-                                return Err(ApiError::BadRequest(format!(
-                                    "{v} is not an approved version"
-                                )));
-                            }
-                            Some(v.clone()).filter(|t| differs(t))
+            // What an admin asked for this app and group, when the rollout is an explicit one.
+            let asked = explicit.and_then(|x| {
+                x.iter()
+                    .find(|(sid, r)| *sid == src.id && r.group_ids.contains(&a.group_id))
+                    .map(|(_, r)| *r)
+            });
+            let only_parts = asked.is_some_and(|r| r.components_only);
+            let chosen = match asked {
+                Some(_) if only_parts => None,
+                Some(req) => match &req.version {
+                    Some(v) => {
+                        if !approved.iter().any(|x| &x.version == v) {
+                            return Err(ApiError::BadRequest(format!(
+                                "{v} is not an approved version"
+                            )));
                         }
-                        None => target.clone().filter(|t| differs(t)),
+                        Some(v.clone()).filter(|t| differs(t))
                     }
-                }
-                Some(_) => None,
+                    None => target.clone().filter(|t| differs(t)),
+                },
+                None if explicit.is_some() => None,
                 None if auto_move && update_available => target.clone(),
                 None => None,
             };
             // The same version with other components: asked for, or a newer approved version of
             // one the policy already has.
             let refresh = chosen.is_none()
-                && match explicit {
-                    Some((_, r)) => only_parts && r.group_ids.contains(&a.group_id),
-                    None => auto_move,
+                && if explicit.is_some() {
+                    only_parts
+                } else {
+                    auto_move
                 };
             if let (true, Some(c)) = (refresh, current) {
                 let mut value = s.value.clone();
@@ -2397,11 +2403,12 @@ pub(crate) async fn groups_without_components(
 /// What a rollout did: (group, source, version, policy, new policy version).
 pub type Moved = (Uuid, Uuid, String, Uuid, i64);
 
-/// Apply automatic rollouts (`explicit` = None) or one admin's rollout.
+/// Apply automatic rollouts (`explicit` = None) or what an admin asked for: one or more apps, each
+/// with its groups. Apps of one policy share one new policy version.
 pub async fn rollout(
     st: &AppState,
     now: DateTime<Utc>,
-    explicit: Option<(Uuid, &RolloutRequest)>,
+    explicit: Option<&[(Uuid, &RolloutRequest)]>,
     actor: &str,
 ) -> ApiResult<Vec<Moved>> {
     let mut tx = st.pool.begin().await?;
@@ -2517,9 +2524,267 @@ pub async fn rollout_now(
     if db::source(&st.pool, st.tenant_id, id).await?.is_none() {
         return Err(ApiError::NotFound);
     }
-    let moved = rollout(&st, Utc::now(), Some((id, &req)), &audit_actor()).await?;
+    let moved = rollout(&st, Utc::now(), Some(&[(id, &req)]), &audit_actor()).await?;
     Ok(Json(MovedOut {
         moved: moved_out(moved),
+    }))
+}
+
+// ---------- update all, update selected ----------
+
+/// An app a group's policy holds in an older version than the newest approved one.
+#[derive(Debug, Clone, Serialize)]
+pub struct OutdatedApp {
+    source_id: Uuid,
+    app_id: Uuid,
+    name: String,
+    feed_name: String,
+    group_id: Uuid,
+    group_name: String,
+    policy_id: Uuid,
+    /// Absent: the policy holds a package that didn't come from this feed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    current_version: Option<String>,
+    newest_version: String,
+    /// `automatic`: the group moves by itself when its extra days and deployment phase are over.
+    rollout: String,
+    /// `pinned` (the group is held on a version) or `paused` (the app's rollout is halted).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    held: Option<&'static str>,
+    /// The version a group is pinned to, or why the rollout is paused.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    held_detail: Option<String>,
+}
+
+async fn outdated_apps(st: &AppState) -> ApiResult<Vec<OutdatedApp>> {
+    let mut conn = st.pool.acquire().await?;
+    let plan = plan_rollout(st, &mut conn, Utc::now(), None).await?;
+    drop(conn);
+    let sources: HashMap<Uuid, db::Source> = db::sources(&st.pool, st.tenant_id)
+        .await?
+        .into_iter()
+        .map(|s| (s.id, s))
+        .collect();
+    let mut newest: HashMap<Uuid, String> = HashMap::new();
+    for v in db::open_and_approved(&st.pool, st.tenant_id).await? {
+        if v.status != "approved" || v.setting.is_none() {
+            continue;
+        }
+        match newest.get(&v.source_id) {
+            Some(n) if version::compare(&v.version, n).is_le() => {}
+            _ => {
+                newest.insert(v.source_id, v.version);
+            }
+        }
+    }
+    let scope = crate::rbac::scope();
+    // One row per app and group, also where several of the group's policies hold the app.
+    let mut rows: BTreeMap<(Uuid, Uuid), OutdatedApp> = BTreeMap::new();
+    for (source_id, g) in plan.states {
+        if scope.as_ref().is_some_and(|s| !s.contains(&g.group_id)) {
+            continue;
+        }
+        let (Some(src), Some(new)) = (sources.get(&source_id), newest.get(&source_id)) else {
+            continue;
+        };
+        if g.current_version
+            .as_deref()
+            .is_some_and(|c| version::compare(new, c).is_le())
+        {
+            continue;
+        }
+        let (held, held_detail) = match (&g.pinned_version, &src.halted_reason) {
+            (Some(p), _) => (Some("pinned"), Some(p.clone())),
+            (None, Some(why)) => (Some("paused"), Some(why.clone())),
+            (None, None) => (None, None),
+        };
+        rows.entry((source_id, g.group_id)).or_insert(OutdatedApp {
+            source_id,
+            app_id: src.app_id,
+            name: src.name.clone(),
+            feed_name: src.feed_name.clone(),
+            group_id: g.group_id,
+            group_name: g.group_name,
+            policy_id: g.policy_id,
+            current_version: g.current_version,
+            newest_version: new.clone(),
+            rollout: g.rollout,
+            held,
+            held_detail,
+        });
+    }
+    let mut rows: Vec<OutdatedApp> = rows.into_values().collect();
+    rows.sort_by_cached_key(|r| (r.name.to_lowercase(), r.group_name.to_lowercase()));
+    Ok(rows)
+}
+
+/// `GET /api/v1/app-updates/outdated`: every tracked app a device group's policies hold in an
+/// older version than the newest approved one (docs/design/app-lifecycle-and-internal-app-store.md,
+/// "Updates and forced installs"). With a device-group scope, the caller's groups only.
+pub async fn outdated(State(st): State<AppState>) -> ApiResult<Json<Items<OutdatedApp>>> {
+    Ok(Json(Items {
+        items: outdated_apps(&st).await?,
+    }))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateItem {
+    source_id: Uuid,
+    group_id: Uuid,
+    /// The version the caller saw as the newest; when another one is the newest by now, the item
+    /// is skipped instead of rolling out a version nobody looked at.
+    #[serde(default)]
+    version: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateRequest {
+    /// Everything that is behind, except what is pinned or paused.
+    #[serde(default)]
+    all: bool,
+    /// With `all`: only these device groups.
+    #[serde(default)]
+    group_ids: Option<Vec<Uuid>>,
+    /// Instead of `all`: these apps in these groups. A paused app named here moves too; a pin is
+    /// never overridden.
+    #[serde(default)]
+    items: Vec<UpdateItem>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct UpdatedApp {
+    source_id: Uuid,
+    group_id: Uuid,
+    version: String,
+    policy_id: Uuid,
+    policy_version: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SkippedApp {
+    source_id: Uuid,
+    group_id: Uuid,
+    /// `pinned`, `paused`, `up_to_date` or `changed` (another version is the newest by now).
+    reason: &'static str,
+}
+
+#[derive(Debug, Serialize)]
+pub struct UpdateOut {
+    moved: Vec<UpdatedApp>,
+    skipped: Vec<SkippedApp>,
+}
+
+/// Which of the rows a request moves, and why the others stay.
+fn choose(rows: &[OutdatedApp], b: &UpdateRequest) -> (Vec<OutdatedApp>, Vec<SkippedApp>) {
+    let mut go = vec![];
+    let mut skipped = vec![];
+    if b.all {
+        for r in rows {
+            if b.group_ids
+                .as_ref()
+                .is_some_and(|g| !g.contains(&r.group_id))
+            {
+                continue;
+            }
+            match r.held {
+                Some(reason) => skipped.push(SkippedApp {
+                    source_id: r.source_id,
+                    group_id: r.group_id,
+                    reason,
+                }),
+                None => go.push(r.clone()),
+            }
+        }
+        return (go, skipped);
+    }
+    let mut seen = BTreeSet::new();
+    for i in &b.items {
+        if !seen.insert((i.source_id, i.group_id)) {
+            continue;
+        }
+        let row = rows
+            .iter()
+            .find(|r| r.source_id == i.source_id && r.group_id == i.group_id);
+        let reason = match row {
+            None => "up_to_date",
+            Some(r) if r.held == Some("pinned") => "pinned",
+            Some(r) if i.version.as_ref().is_some_and(|v| *v != r.newest_version) => "changed",
+            Some(r) => {
+                go.push(r.clone());
+                continue;
+            }
+        };
+        skipped.push(SkippedApp {
+            source_id: i.source_id,
+            group_id: i.group_id,
+            reason,
+        });
+    }
+    (go, skipped)
+}
+
+/// `POST /api/v1/app-updates/update`: move device groups to the newest approved version of several
+/// apps at once, all that are behind or the ones listed. Each policy gets one new signed version,
+/// and the devices install within their update schedule, as with any rollout.
+pub async fn update_many(
+    State(st): State<AppState>,
+    Json(b): Json<UpdateRequest>,
+) -> ApiResult<Json<UpdateOut>> {
+    if b.all != b.items.is_empty() || (!b.all && b.group_ids.is_some()) {
+        return Err(ApiError::BadRequest(
+            "give all (and optionally group_ids) or items".into(),
+        ));
+    }
+    if b.items.len() > 2000 || b.group_ids.as_ref().is_some_and(|g| g.len() > 500) {
+        return Err(ApiError::BadRequest(
+            "at most 2000 items or 500 groups at once".into(),
+        ));
+    }
+    let named: Vec<Uuid> = match &b.group_ids {
+        Some(g) => g.clone(),
+        None => b.items.iter().map(|i| i.group_id).collect(),
+    };
+    may_move_groups(&named)?;
+    let (go, skipped) = choose(&outdated_apps(&st).await?, &b);
+    let mut per: BTreeMap<(Uuid, String), Vec<Uuid>> = BTreeMap::new();
+    for r in go {
+        per.entry((r.source_id, r.newest_version))
+            .or_default()
+            .push(r.group_id);
+    }
+    let requests: Vec<(Uuid, RolloutRequest)> = per
+        .into_iter()
+        .map(|((id, version), group_ids)| {
+            (
+                id,
+                RolloutRequest {
+                    group_ids,
+                    version: Some(version),
+                    components_only: false,
+                },
+            )
+        })
+        .collect();
+    let moved = if requests.is_empty() {
+        vec![]
+    } else {
+        let asked: Vec<(Uuid, &RolloutRequest)> = requests.iter().map(|(id, r)| (*id, r)).collect();
+        rollout(&st, Utc::now(), Some(&asked), &audit_actor()).await?
+    };
+    Ok(Json(UpdateOut {
+        moved: moved
+            .into_iter()
+            .map(
+                |(group_id, source_id, version, policy_id, policy_version)| UpdatedApp {
+                    source_id,
+                    group_id,
+                    version,
+                    policy_id,
+                    policy_version,
+                },
+            )
+            .collect(),
+        skipped,
     }))
 }
 
@@ -2606,7 +2871,7 @@ pub async fn urgent(
             version: Some(ver.clone()),
             components_only: false,
         };
-        rollout(&st, Utc::now(), Some((id, &req)), &audit_actor()).await?
+        rollout(&st, Utc::now(), Some(&[(id, &req)]), &audit_actor()).await?
     };
     let offered = crate::app_templates::offer_approved(&st).await?;
     crate::apps::add_waiting(&st).await?;
@@ -2800,7 +3065,7 @@ pub async fn rollback(
             version: Some(prev.clone()),
             components_only: false,
         };
-        moved = rollout(&st, Utc::now(), Some((id, &req)), &actor).await?;
+        moved = rollout(&st, Utc::now(), Some(&[(id, &req)]), &actor).await?;
     }
     let moved_groups: BTreeSet<Uuid> = moved.iter().map(|m| m.0).collect();
     let stayed: Vec<Uuid> = on_it
@@ -2899,6 +3164,60 @@ pub async fn version_scans(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn update_all_leaves_pinned_and_paused_apps_alone() {
+        let id = Uuid::from_u128;
+        let row = |app: u128, group: u128, held| OutdatedApp {
+            source_id: id(app),
+            app_id: id(app),
+            name: "App".into(),
+            feed_name: "feed".into(),
+            group_id: id(group),
+            group_name: "Group".into(),
+            policy_id: id(9),
+            current_version: Some("1.0".into()),
+            newest_version: "1.1".into(),
+            rollout: "manual".into(),
+            held,
+            held_detail: None,
+        };
+        let rows = [
+            row(1, 1, None),
+            row(1, 2, None),
+            row(2, 1, Some("pinned")),
+            row(3, 1, Some("paused")),
+        ];
+        let pick = |v: Value| {
+            let (go, skipped) = choose(&rows, &serde_json::from_value(v).unwrap());
+            let go: Vec<_> = go.iter().map(|r| (r.source_id, r.group_id)).collect();
+            (go, skipped.iter().map(|s| s.reason).collect::<Vec<_>>())
+        };
+        assert_eq!(
+            pick(json!({"all": true})),
+            (
+                vec![(id(1), id(1)), (id(1), id(2))],
+                vec!["pinned", "paused"]
+            )
+        );
+        assert_eq!(
+            pick(json!({"all": true, "group_ids": [id(2)]})),
+            (vec![(id(1), id(2))], vec![])
+        );
+        let item = |app: u128, group: u128, v: &str| json!({"source_id": id(app), "group_id": id(group), "version": v});
+        // A paused app moves when it is named, a pinned one never; nothing moves to a version the
+        // caller didn't see, and a row named twice counts once.
+        assert_eq!(
+            pick(
+                json!({"items": [item(3, 1, "1.1"), item(3, 1, "1.1"), item(2, 1, "1.1"),
+                                  item(1, 1, "1.0.5"), item(7, 1, "1.1")]})
+            ),
+            (
+                vec![(id(3), id(1))],
+                vec!["pinned", "changed", "up_to_date"]
+            )
+        );
+    }
 
     #[test]
     fn merge_keeps_admin_changes_and_follows_package() {

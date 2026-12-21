@@ -20,7 +20,7 @@ tools running, a sign-in prompt on the port), a restart (boot menu, the kernel's
 prompt on the port), compliance, and the settings dropped (package gone, start-up files as before).
 
 Windows: detection, `windows.vm_guest_app@1` with VMware Tools 11.3.5 from
-F:/VirtualMachines/mydm-lab/vmtools for `vmware` and a second one for `kvm` (left alone and
+E:/VirtualMachines/mydm-lab/vmtools for `vmware` and a second one for `kvm` (left alone and
 compliant), `desktop.serial_console@1` (Emergency Management Services, the SAC banner on the port
 after a restart), and both dropped (Tools removed, EMS off again).
 
@@ -43,9 +43,9 @@ KEY = os.path.join(MAIN, ".lab", "vm_ed25519")
 LAB = os.path.join(ROOT, ".lab-vmguest")
 API = "http://127.0.0.1:18896"
 VMRUN = next((p for p in (r"C:\Program Files\VMware\VMware Workstation\vmrun.exe", r"C:\Program Files (x86)\VMware\VMware Workstation\vmrun.exe") if os.path.exists(p)), "vmrun")
-VMS = r"F:\VirtualMachines\mydm-lab"
+VMS = r"E:\VirtualMachines\mydm-lab"
 TOOLS_EXE = os.path.join(VMS, "vmtools", "VMware-tools-11.3.5-18557794-x86_64.exe")
-TARGET = os.environ.get("CARGO_TARGET_DIR", r"C:\Users\yplo\.cache\mydm-vm-guest-target")
+TARGET = os.environ.get("CARGO_TARGET_DIR", r"E:\BuildCache\mydm-vm-guest-target")
 SNAP = "before-vmguest-test"
 GUESTS = {
     "ubuntu": ("mdm-ubuntu", ["192.168.243.133", "192.168.243.130"]),

@@ -26,6 +26,7 @@ final class Labels {
             case "android.restrictions": id = R.string.setting_android_restrictions; break;
             case "android.system_update": id = R.string.setting_android_system_update; break;
             case "android.wifi": id = R.string.setting_android_wifi; break;
+            case "android.time": id = R.string.setting_android_time; break;
             case "android.ca_certificate": id = R.string.setting_android_ca_certificate; break;
             case "android.applications": id = R.string.setting_android_applications; break;
             case "android.kiosk": id = R.string.setting_android_kiosk; break;
@@ -47,7 +48,9 @@ final class Labels {
             case "mdm.signed_time": id = R.string.setting_mdm_signed_time; break;
             case "mdm.location": id = R.string.setting_mdm_location; break;
             case "mdm.update_schedule": id = R.string.setting_mdm_update_schedule; break;
+            case "mdm.install_prompts": id = R.string.setting_mdm_install_prompts; break;
             case "mdm.download_rules": id = R.string.setting_mdm_download_rules; break;
+            case "android.compliance_profile": id = R.string.setting_android_compliance_profile; break;
             case "mdm.agent_storage": id = R.string.setting_mdm_agent_storage; break;
             default: return type;
         }

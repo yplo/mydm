@@ -57,10 +57,17 @@ pub struct Kit {
     /// The RSA 4096 root CA beside the ECDSA one (kits made from 16 Dec 2026 on).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub root_ca_rsa: Option<RootCaFile>,
+    /// Root CAs made later to replace one of the two above, in the order they were made (kits made
+    /// in the browser's root rotation; `root_ca` and `root_ca_rsa` stay the first ones).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub next_root_cas: Vec<RootCaFile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub release_keys: Vec<KeyFile>,
     #[serde(default)]
     pub fingerprints: Fingerprints,
+    /// Fields this version doesn't know, kept so a kit that is extended and saved again loses nothing.
+    #[serde(flatten)]
+    pub other: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Kit {
@@ -91,8 +98,10 @@ impl Kit {
             trust_roots,
             root_ca,
             root_ca_rsa: None,
+            next_root_cas: vec![],
             release_keys,
             fingerprints,
+            other: Default::default(),
         }
     }
 
@@ -102,6 +111,25 @@ impl Kit {
             root.as_ref().map(|r| r.sha256.clone()).unwrap_or_default();
         self.root_ca_rsa = root;
         self
+    }
+
+    /// Every root CA in the kit, the first ones first.
+    pub fn root_cas(&self) -> impl Iterator<Item = &RootCaFile> {
+        self.root_ca
+            .iter()
+            .chain(&self.root_ca_rsa)
+            .chain(&self.next_root_cas)
+    }
+
+    /// The kit with a next root added and everything else as it was, the old root's key included:
+    /// it signs for devices that only know the old root until that one is retired.
+    pub fn with_next_root(mut self, root: RootCaFile, made_at: &str) -> Result<Self> {
+        if self.root_cas().any(|r| r.sha256 == root.sha256) {
+            bail!("the kit holds this root CA already");
+        }
+        self.next_root_cas.push(root);
+        self.made_at = made_at.into();
+        Ok(self)
     }
 }
 
@@ -163,6 +191,26 @@ mod tests {
         )
     }
 
+    const PASS: &str = "correct horse battery staple";
+
+    #[test]
+    fn a_next_root_is_added_and_nothing_lost() {
+        let before = kit();
+        let old = before.root_ca.clone().unwrap();
+        let next = crate::ca::next_root_ca(&old, 20).unwrap();
+        let k = open(&seal(&before, PASS).unwrap(), PASS)
+            .unwrap()
+            .with_next_root(next.clone(), "2031-01-01T00:00:00Z")
+            .unwrap();
+        let k = open(&seal(&k, PASS).unwrap(), PASS).unwrap();
+        assert_eq!(k.root_cas().collect::<Vec<_>>(), [&old, &next]);
+        assert_eq!(k.trust_roots, before.trust_roots);
+        assert_eq!(k.server, before.server);
+        assert_eq!(k.fingerprints, before.fingerprints);
+        assert_eq!(k.made_at, "2031-01-01T00:00:00Z");
+        assert!(k.with_next_root(next, "x").is_err(), "not twice");
+    }
+
     #[test]
     fn round_trip_and_wrong_passphrase() {
         let k = kit();
@@ -182,5 +230,10 @@ mod tests {
         v["backup_keys"] = serde_json::json!([{"kid": "backup-1"}]);
         let k: Kit = serde_json::from_value(v).unwrap();
         assert_eq!(k.format, FORMAT);
+        // And they survive being extended and saved again.
+        let next = crate::ca::next_root_ca(k.root_ca.as_ref().unwrap(), 20).unwrap();
+        let k = k.with_next_root(next, "2031-01-01T00:00:00Z").unwrap();
+        let again = open(&seal(&k, PASS).unwrap(), PASS).unwrap();
+        assert_eq!(again.other["backup_keys"][0]["kid"], "backup-1");
     }
 }

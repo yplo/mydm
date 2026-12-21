@@ -11,12 +11,14 @@
 //!   the key manifest signature (`manifest-sign`).
 //! - [`ca`]: the root CA (`ca-root-new`) and intermediates (`ca-sign-intermediate`), with a
 //!   pure-Rust P-256 signer, so no C code is compiled to WebAssembly.
+//! - [`formats`]: certificates and root CAs from and to PEM, CER/DER and P12 files.
 //! - [`kit`]: the recovery kit `recovery_kit@1`, age-encrypted to a passphrase.
 //! - `wasm` (wasm32 only): the functions the page calls, JSON in and out.
 //!
 //! Security path: everything here handles offline private keys.
 
 pub mod ca;
+pub mod formats;
 pub mod keys;
 pub mod kit;
 #[cfg(target_arch = "wasm32")]

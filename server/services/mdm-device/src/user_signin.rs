@@ -120,20 +120,33 @@ pub(crate) async fn merged_setting(
     desktop: &str,
     android: &str,
 ) -> ApiResult<Option<Value>> {
-    // A device without a group gets the group kept for those (MyDM's roots and what admins add).
-    let Some(group) =
-        mdm_db::root_policy::policy_group(&st.pool, tenant_id, device.device_group_id).await?
-    else {
-        return Ok(None);
-    };
-    let platform: Platform = device.platform.parse().unwrap_or(Platform::Unknown);
-    let wanted = match platform {
+    let wanted = match device.platform.parse().unwrap_or(Platform::Unknown) {
         Platform::Windows | Platform::Linux => desktop,
         Platform::Android => android,
         _ => return Ok(None),
     };
+    Ok(merged_settings(st, tenant_id, device)
+        .await?
+        .into_iter()
+        .find(|s| s.setting_type == wanted)
+        .map(|s| s.value))
+}
+
+/// The device's merged policy, as the device itself would merge it.
+pub(crate) async fn merged_settings(
+    st: &AppState,
+    tenant_id: Uuid,
+    device: &devices::Device,
+) -> ApiResult<Vec<mdm_core::policy::Setting>> {
+    // A device without a group gets the group kept for those (MyDM's roots and what admins add).
+    let Some(group) =
+        mdm_db::root_policy::policy_group(&st.pool, tenant_id, device.device_group_id).await?
+    else {
+        return Ok(vec![]);
+    };
+    let platform: Platform = device.platform.parse().unwrap_or(Platform::Unknown);
     let Some(gm) = policies::latest_group_manifest(&st.pool, tenant_id, group).await? else {
-        return Ok(None);
+        return Ok(vec![]);
     };
     let decode = |v: Value| -> anyhow::Result<Vec<u8>> {
         let env: mdm_core::envelope::Envelope = serde_json::from_value(v)?;
@@ -150,11 +163,7 @@ pub(crate) async fn merged_setting(
         );
     }
     let merged = merge(&manifest.policies, &versions, platform);
-    Ok(merged
-        .settings
-        .iter()
-        .find(|s| s.setting.setting_type == wanted)
-        .map(|s| s.setting.value.clone()))
+    Ok(merged.settings.into_iter().map(|s| s.setting).collect())
 }
 
 fn result(r: SigninResult) -> Json<SigninResponse> {

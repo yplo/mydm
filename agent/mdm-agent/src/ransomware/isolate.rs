@@ -9,6 +9,7 @@
 //! Firewall in the group `MyDM isolation`; they win over every allow rule, and since a block rule
 //! can't have exceptions, they name every address but those that stay.
 
+use crate::plugins::firewall::PS_OTHER;
 use crate::sys::Sys;
 use mdm_core::Platform;
 use std::collections::BTreeSet;
@@ -129,7 +130,8 @@ pub fn off(sys: &dyn Sys) -> Result<(), String> {
 }
 
 /// New rules first, then the old ones go, so there is no gap. Windows accepts the rules while a
-/// profile's firewall is off, where they do nothing: that is an error, and nothing stays.
+/// profile's firewall is off or another product filters in its place, where they do nothing: that
+/// is an error, and nothing stays.
 fn windows_script(keep: &[IpAddr]) -> String {
     let ranges: Vec<String> = mdm_core::ransomware::all_but(keep)
         .iter()
@@ -142,7 +144,8 @@ fn windows_script(keep: &[IpAddr]) -> String {
         })
         .collect();
     format!(
-        "$ErrorActionPreference='Stop'; \
+        "$ErrorActionPreference='Stop'; {PS_OTHER}\
+         if ($other.Count) {{ \"$($other -join ', ') runs this PC's firewall, so Windows can't cut it off\"; exit 0 }}; \
          if (@(Get-NetFirewallProfile -PolicyStore ActiveStore | Where-Object {{ $_.Enabled -ne 'True' }}).Count) {{ 'Windows Defender Firewall is off'; exit 0 }}; \
          $old = @(Get-NetFirewallRule -Group '{GROUP}' -ErrorAction SilentlyContinue); \
          $to = @({}); \
@@ -221,6 +224,8 @@ mod tests {
         assert!(s.contains("'198.51.100.8-255.255.255.255'") && !s.contains('\n'));
         sys.answer("powershell.exe", 0, "Windows Defender Firewall is off\r\n");
         assert!(on(&sys, &keep).unwrap_err().contains("is off"));
+        // Another product filters instead: asked before any rule is written.
+        assert!(s.find("HNetCfg.FwProducts").unwrap() < s.find("New-NetFirewallRule").unwrap());
         let sys = FakeSys::new(Platform::Windows);
         sys.answer("powershell.exe", 0, "cut off\r\n");
         on(&sys, &keep).unwrap();

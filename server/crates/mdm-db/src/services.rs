@@ -1,29 +1,61 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
-//! Windows services across the fleet (contract §26.4; PLAN.md, Windows service hardening): read
-//! from the `services` inventory section each Windows agent reports (`device_inventory`), so no
-//! table of its own. Devices whose agent doesn't send the section are simply not in the counts
-//! (rule 5).
+//! Windows and Linux services across the fleet (contract §26.4, §52.3): read from the inventory
+//! section each agent reports (`services` on Windows, `systemd_units` on Linux; in
+//! `device_inventory`), so no table of its own. Devices whose agent doesn't send the section are
+//! simply not in the counts (rule 5).
 
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::{FromRow, PgPool};
 use uuid::Uuid;
 
-/// Every service item of every visible, non-retired device.
-const ITEMS: &str = "SELECT d.id AS device_id, d.hostname,
+/// Whose services: the two sections have their own field names, the views one shape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Os {
+    Windows,
+    Linux,
+}
+
+impl Os {
+    /// The setting type that manages one service, without its major.
+    pub fn setting(self) -> &'static str {
+        match self {
+            Os::Windows => mdm_core::services::SETTING_NAME,
+            Os::Linux => mdm_core::systemd_units::SETTING_NAME,
+        }
+    }
+    /// The inventory section that lists the services.
+    fn section(self) -> &'static str {
+        match self {
+            Os::Windows => mdm_core::services::SECTION,
+            Os::Linux => mdm_core::systemd_units::SECTION,
+        }
+    }
+    /// Every service item of every visible, non-retired device (`$1` tenant, `$2` groups).
+    fn items(self) -> String {
+        let section = self.section();
+        let (display_name, account) = match self {
+            Os::Windows => ("display_name", "account"),
+            Os::Linux => ("description", "user"),
+        };
+        format!(
+            "SELECT d.id AS device_id, d.hostname,
             d.device_group_id AS group_id, g.name AS group_name, lower(e->>'name') AS key,
-            e->>'name' AS name, e->>'display_name' AS display_name,
-            e->>'startup' AS startup, e->>'state' AS state, e->>'account' AS account,
+            e->>'name' AS name, e->>'{display_name}' AS display_name,
+            e->>'startup' AS startup, e->>'state' AS state, e->>'{account}' AS account,
             e->>'binary_path' AS binary_path,
             COALESCE(e->'findings', '[]'::jsonb) AS findings
        FROM devices d
-       JOIN device_inventory i ON i.device_id = d.id AND i.section = 'services'
+       JOIN device_inventory i ON i.device_id = d.id AND i.section = '{section}'
        LEFT JOIN device_groups g ON g.id = d.device_group_id AND g.tenant_id = d.tenant_id AND g.deleted_at IS NULL
        CROSS JOIN LATERAL jsonb_array_elements(COALESCE(i.data->'items', '[]'::jsonb)) e
       WHERE d.tenant_id = $1 AND d.status <> 'retired'
-        AND ($2::uuid[] IS NULL OR d.device_group_id = ANY($2))";
+        AND ($2::uuid[] IS NULL OR d.device_group_id = ANY($2))"
+        )
+    }
+}
 
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct FleetService {
@@ -38,12 +70,17 @@ pub struct FleetService {
     pub stopped: i64,
     pub unquoted_path: i64,
     pub writable: i64,
+    /// Linux: blocked (masked), and failed at its last run. Always 0 for Windows.
+    pub masked: i64,
+    pub failed: i64,
 }
 
 /// `q`: substring of the name or display name; `finding`: only services with that finding.
+#[allow(clippy::too_many_arguments)]
 pub async fn fleet(
     pool: &PgPool,
     tenant_id: Uuid,
+    os: Os,
     groups: Option<&[Uuid]>,
     q: Option<&str>,
     finding: Option<&str>,
@@ -56,21 +93,24 @@ pub async fn fleet(
             q.to_lowercase().replace('%', "\\%").replace('_', "\\_")
         )
     });
+    let items = os.items();
     let sql = format!(
-        "WITH s AS ({ITEMS}),
+        "WITH s AS ({items}),
               f AS (SELECT * FROM s
                      WHERE ($3::text IS NULL OR key LIKE $3 OR lower(display_name) LIKE $3)
                        AND ($4::text IS NULL OR findings ? $4)),
               g AS (SELECT max(name) AS name, max(display_name) AS display_name,
                            count(DISTINCT device_id) AS devices,
-                           count(*) FILTER (WHERE startup IN ('automatic', 'automatic_delayed')) AS automatic,
+                           count(*) FILTER (WHERE startup IN ('automatic', 'automatic_delayed', 'enabled', 'enabled-runtime')) AS automatic,
                            count(*) FILTER (WHERE startup = 'manual') AS manual,
                            count(*) FILTER (WHERE startup = 'disabled') AS disabled,
-                           count(*) FILTER (WHERE startup NOT IN ('automatic', 'automatic_delayed', 'manual', 'disabled') OR startup IS NULL) AS other_startup,
+                           count(*) FILTER (WHERE startup NOT IN ('automatic', 'automatic_delayed', 'manual', 'disabled', 'enabled', 'enabled-runtime', 'masked', 'masked-runtime') OR startup IS NULL) AS other_startup,
+                           count(*) FILTER (WHERE startup IN ('masked', 'masked-runtime')) AS masked,
+                           count(*) FILTER (WHERE state = 'failed') AS failed,
                            count(*) FILTER (WHERE state = 'running') AS running,
                            count(*) FILTER (WHERE state = 'stopped') AS stopped,
                            count(*) FILTER (WHERE findings ? 'unquoted_path') AS unquoted_path,
-                           count(*) FILTER (WHERE findings ? 'writable_binary' OR findings ? 'writable_folder') AS writable
+                           count(*) FILTER (WHERE findings ?| ARRAY['writable_binary', 'writable_folder', 'writable_unit', 'writable_program']) AS writable
                       FROM f GROUP BY key)
          SELECT g.*, count(*) OVER () AS total FROM g ORDER BY lower(name) OFFSET $5 LIMIT $6"
     );
@@ -108,12 +148,14 @@ pub struct GroupCount {
 pub async fn groups_with(
     pool: &PgPool,
     tenant_id: Uuid,
+    os: Os,
     groups: Option<&[Uuid]>,
     keys: &[String],
     finding: Option<&str>,
 ) -> sqlx::Result<Vec<GroupCount>> {
+    let items = os.items();
     let sql = format!(
-        "WITH s AS ({ITEMS})
+        "WITH s AS ({items})
          SELECT key, group_id AS id, group_name AS name, count(DISTINCT device_id) AS devices
            FROM s
           WHERE key = ANY($3) AND group_name IS NOT NULL
@@ -130,38 +172,42 @@ pub async fn groups_with(
         .await
 }
 
-/// A device's `services` inventory items (empty when it doesn't send the section).
-const DEVICE_ITEMS: &str = "SELECT e FROM device_inventory i
+/// What each number of the Services tile counts, as a condition on a row of `devices`: the
+/// summary counts the devices that meet it, and the device list's `?services=` lists them, so a
+/// tile opens exactly its devices. Devices that don't report services meet none (rule 5).
+pub fn device_conditions(os: Os) -> [(&'static str, String); 5] {
+    // The device's items in the inventory (none when it doesn't send the section).
+    let items = format!(
+        "SELECT e FROM device_inventory i
             CROSS JOIN LATERAL jsonb_array_elements(COALESCE(i.data->'items', '[]'::jsonb)) e
-           WHERE i.device_id = devices.id AND i.section = 'services'";
-
-/// The `windows.service@1` results of a device's latest report.
-const DEVICE_RESULTS: &str = "SELECT x->>'state' AS state, COALESCE(x->>'detail', '') AS detail
+           WHERE i.device_id = devices.id AND i.section = '{}'",
+        os.section()
+    );
+    // The results of its service settings in its latest report.
+    let results = format!(
+        "SELECT x->>'state' AS state, COALESCE(x->>'detail', '') AS detail
        FROM (SELECT r.settings FROM device_reports r
               WHERE r.device_id = devices.id AND r.tenant_id = devices.tenant_id
               ORDER BY r.observed_at DESC, r.id DESC LIMIT 1) l
        CROSS JOIN LATERAL jsonb_array_elements(l.settings) x
-      WHERE x->>'type' LIKE 'windows.service@%'";
-
-/// What each number of the Services tile counts, as a condition on a row of `devices`: the
-/// summary counts the devices that meet it, and the device list's `?services=` lists them, so a
-/// tile opens exactly its devices. Devices that don't report services meet none (rule 5).
-pub fn device_conditions() -> [(&'static str, String); 5] {
+      WHERE x->>'type' LIKE '{}@%'",
+        os.setting()
+    );
     [
-        ("reporting", format!("EXISTS ({DEVICE_ITEMS})")),
+        ("reporting", format!("EXISTS ({items})")),
         (
             "finding",
-            format!("EXISTS ({DEVICE_ITEMS} AND jsonb_array_length(COALESCE(e->'findings', '[]'::jsonb)) > 0)"),
+            format!("EXISTS ({items} AND jsonb_array_length(COALESCE(e->'findings', '[]'::jsonb)) > 0)"),
         ),
-        ("failed", format!("EXISTS ({DEVICE_RESULTS} AND x->>'state' = 'failed')")),
+        ("failed", format!("EXISTS ({results} AND x->>'state' = 'failed')")),
         (
             "rolled_back",
-            format!("EXISTS ({DEVICE_RESULTS} AND COALESCE(x->>'detail', '') LIKE 'rolled_back%')"),
+            format!("EXISTS ({results} AND COALESCE(x->>'detail', '') LIKE 'rolled_back%')"),
         ),
         (
             "pending_reboot",
             format!(
-                "EXISTS ({DEVICE_RESULTS} AND x->>'state' = 'pending' AND COALESCE(x->>'detail', '') LIKE 'pending_reboot%')"
+                "EXISTS ({results} AND x->>'state' = 'pending' AND COALESCE(x->>'detail', '') LIKE 'pending_reboot%')"
             ),
         ),
     ]
@@ -176,18 +222,27 @@ pub const DEVICE_STATES: &[&str] = &[
     "pending_reboot",
 ];
 
-/// The device list's `?services=` as a condition on `devices`, with the value bound as `param`.
-pub fn device_filter_sql(param: &str) -> String {
-    let any = device_conditions()
-        .iter()
-        .map(|(k, c)| format!("({param} = '{k}' AND {c})"))
-        .collect::<Vec<_>>()
-        .join(" OR ");
-    format!("({param}::text IS NULL OR (devices.status <> 'retired' AND ({any})))")
+/// The device list's `?services=` as a condition on `devices`, with the value bound as `param`
+/// and the list's platform filter as `platform`. It means Linux devices only with `platform` =
+/// `linux`, and Windows otherwise, as `platform=` does on the service views (contract §52.3).
+pub fn device_filter_sql(param: &str, platform: &str) -> String {
+    let any = |os: Os| {
+        device_conditions(os)
+            .iter()
+            .map(|(k, c)| format!("({param} = '{k}' AND {c})"))
+            .collect::<Vec<_>>()
+            .join(" OR ")
+    };
+    format!(
+        "({param}::text IS NULL OR (devices.status <> 'retired'
+            AND CASE WHEN {platform}::text = 'linux' THEN ({}) ELSE ({}) END))",
+        any(Os::Linux),
+        any(Os::Windows)
+    )
 }
 
 /// Fleet totals for the console's Services tile: from each device's latest report, devices with a
-/// `windows.service@1` setting failed, rolled back by safe apply or waiting for a restart; from
+/// service setting (`windows.service@1`, `linux.systemd_unit@1`) failed, rolled back by safe apply or waiting for a restart; from
 /// the inventory, devices reporting services and devices with a privilege-escalation finding.
 #[derive(Debug, Clone, Default, Serialize, FromRow)]
 pub struct Summary {
@@ -201,9 +256,10 @@ pub struct Summary {
 pub async fn summary(
     pool: &PgPool,
     tenant_id: Uuid,
+    os: Os,
     groups: Option<&[Uuid]>,
 ) -> sqlx::Result<Summary> {
-    let [reporting, finding, failed, rolled_back, pending] = device_conditions().map(|(_, c)| c);
+    let [reporting, finding, failed, rolled_back, pending] = device_conditions(os).map(|(_, c)| c);
     let sql = format!(
         "SELECT count(*) FILTER (WHERE {reporting}) AS devices_reporting,
                 count(*) FILTER (WHERE {finding}) AS devices_with_findings,
@@ -240,14 +296,16 @@ pub struct DeviceService {
 pub async fn devices_with(
     pool: &PgPool,
     tenant_id: Uuid,
+    os: Os,
     groups: Option<&[Uuid]>,
     name: &str,
     startup: Option<&str>,
     state: Option<&str>,
     finding: Option<&str>,
 ) -> sqlx::Result<Vec<DeviceService>> {
+    let items = os.items();
     let sql = format!(
-        "WITH s AS ({ITEMS})
+        "WITH s AS ({items})
          SELECT device_id, hostname, group_id, group_name, name, startup, state, account, binary_path, findings
            FROM s
           WHERE key = lower($3)

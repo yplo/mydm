@@ -8,8 +8,8 @@
 //!
 //! A request's tenant is set once, where the caller is known (`mdm-api` `authenticate`, from the
 //! principal; `mdm-device` `device_gate`, from the device's credential), with [`scope`] around
-//! the rest of the request. Every connection the pool hands out inside that scope ([`guard`], a
-//! `before_acquire` hook) carries the tenant and switches to the role `mdm_app`, which has no
+//! the rest of the request. Every connection the pool hands out inside that scope ([`guard`], its
+//! `after_connect` and `before_acquire` hooks) carries the tenant and switches to the role `mdm_app`, which has no
 //! way past the policy even when the service logs in as a superuser. So a query that forgets its
 //! own `tenant_id` filter still can't see or change another tenant's rows. Outside a scope
 //! (migrations, background engines, sign-in before the caller is known, tasks spawned off a
@@ -87,11 +87,15 @@ pub async fn apply(conn: &mut PgConnection) -> sqlx::Result<()> {
 }
 
 /// Pool options with the tenant set on every connection handed out ([`apply`]).
+///
+/// Two hooks, because sqlx runs `before_acquire` only for connections that were waiting in the
+/// pool: one opened for this very request passes `after_connect` instead, in the request's task.
 pub fn guard(opts: PgPoolOptions) -> PgPoolOptions {
-    opts.before_acquire(|conn, _meta| {
-        Box::pin(async move {
-            apply(conn).await?;
-            Ok(true)
+    opts.after_connect(|conn, _meta| Box::pin(apply(conn)))
+        .before_acquire(|conn, _meta| {
+            Box::pin(async move {
+                apply(conn).await?;
+                Ok(true)
+            })
         })
-    })
 }

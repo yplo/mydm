@@ -14,6 +14,12 @@ const fake: Ceremony = {
   signIntermediate: (root, csr) => `SIGNED(${csr} BY ${JSON.parse(root).sha256.slice(0, 2)})`,
   makeKit: (madeAt, server, roots, ca, release, rsa) =>
     JSON.stringify({ format: "recovery_kit@1", made_at: madeAt, server: JSON.parse(server), trust_roots: JSON.parse(roots), root_ca: JSON.parse(ca), root_ca_rsa: rsa ? JSON.parse(rsa) : null, release_keys: JSON.parse(release), fingerprints: { trust_root: JSON.parse(roots)[0].kid, root_ca_sha256: JSON.parse(ca).sha256 } }),
+  nextRootCa: () => "",
+  kitWithRoot: () => "",
+  readCertificates: () => "[]",
+  readRootCa: () => "",
+  rootKeyPem: () => "",
+  rootP12: () => new Uint8Array(),
   sealKit: () => new Uint8Array(),
   openKit: () => "",
   passphraseOk: (p) => p.length >= 16,
@@ -72,6 +78,11 @@ describe("key setup steps", () => {
     expect(kit.root_ca_rsa?.certificate_pem).toBe("CERT Example Co Root CA (RSA) O=Example Co");
     // First run: the root CA names the organization's country (the Region setting) too.
     expect(makeKeys(fake, { ...ch, region: "SG" }, "t", {}).root_ca?.certificate_pem).toBe("CERT Example Co Root CA O=Example Co C=SG");
+    // A root CA the admin brings takes the place of the one made here; the other is still made.
+    const ecdsa = { certificate_pem: "CERT mine", sha256: "ef".repeat(32), key: "SECRET-mine" };
+    const own = makeKeys(fake, { ...ch, own: { ecdsa } }, "t", {});
+    expect(own.root_ca).toEqual(ecdsa);
+    expect(own.root_ca_rsa?.sha256).toBe("cd".repeat(32));
     const { api, calls, bodies } = recorder();
     for (const st of steps(api, fake, kit, ch, s)) await st.run();
     expect(calls).toEqual([

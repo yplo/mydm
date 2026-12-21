@@ -708,6 +708,30 @@ pub fn issue_device_cert(
     )
 }
 
+/// Issue a network certificate (company Wi-Fi with EAP-TLS, the `network` intermediate): subject CN
+/// and URI SAN (`urn:mydm:network:<tenant>:<device>`) carry the server-assigned device ID.
+pub fn issue_network_cert(
+    ca_cert_der: &[u8],
+    ca_key_der: &[u8],
+    csr_der: &[u8],
+    tenant_id: &str,
+    device_id: &str,
+    days: i64,
+    links: &IssuerLinks,
+) -> Result<Issued, PkiError> {
+    issue_client_cert(
+        ca_cert_der,
+        ca_key_der,
+        csr_der,
+        links,
+        tenant_id,
+        "network",
+        device_id,
+        None,
+        days,
+    )
+}
+
 /// Issue an edge certificate from an edge's CSR (the `edge` intermediate): subject CN and URI SAN
 /// (`urn:mydm:edge:<tenant>:<edge>`) carry the server-assigned edge ID.
 pub fn issue_edge_cert(

@@ -7,6 +7,7 @@
 //! for every device recorded as BYOD, so an older or modified agent can't add them.
 
 use crate::api::InventoryReport;
+use crate::compliance::{Check, Counts, Profile, Report, RuleOutcome};
 use serde_json::Value;
 
 pub const FULLY_MANAGED: &str = "fully_managed";
@@ -43,6 +44,50 @@ pub fn is_personal(mode: Option<&str>) -> bool {
 const HARDWARE_FIELDS: [&str; 3] = ["serial", "imeis", "mac_addresses"];
 /// Whole sections never kept for a personal phone.
 const SECTIONS: [&str; 1] = ["network"];
+
+/// Whether a compliance rule may read `fact` on a device in `mode`. On a personal phone only what
+/// belongs to the work profile and what an employer needs to protect it: never the owner's own
+/// choices (developer options, an unlocked bootloader). Java twin: `core/ComplianceFacts`.
+pub fn fact_allowed(mode: Option<&str>, fact: &str) -> bool {
+    !is_personal(mode) || !(fact.starts_with("boot.") || fact.starts_with("developer."))
+}
+
+/// What a phone says instead of a fact it may not read.
+pub const FACT_NOT_READ: &str = "not read on a personal phone";
+
+/// Take results a personal phone must not send out of a compliance report, whatever the agent did:
+/// rules about facts it may not read, and rules `profile` (what its policy holds) doesn't have.
+/// Returns whether it changed anything.
+pub fn strip_compliance(
+    mode: Option<&str>,
+    profile: Option<&Profile>,
+    report: &mut Report,
+) -> bool {
+    if !is_personal(mode) {
+        return false;
+    }
+    let mut touched = false;
+    for r in &mut report.results {
+        let allowed = profile
+            .and_then(|p| p.rules.iter().find(|x| x.id == r.rule_id))
+            .is_some_and(|x| match &x.check {
+                Check::Android { fact, .. } => fact_allowed(mode, fact),
+                _ => true,
+            });
+        let clean = r.outcome == RuleOutcome::Unsupported && r.actual.is_none();
+        if !allowed && !clean {
+            r.outcome = RuleOutcome::Unsupported;
+            r.actual = None;
+            r.detail = Some(FACT_NOT_READ.into());
+            touched = true;
+        }
+    }
+    if touched {
+        report.counts = Counts::of(&report.results);
+        (report.score, report.state) = report.counts.summary();
+    }
+    touched
+}
 
 /// Remove what identifies a personal phone's hardware or networks from an inventory report.
 /// Returns the names of the sections it removed or changed (empty for other modes).

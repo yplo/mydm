@@ -3,15 +3,19 @@
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // Certificate authorities (Settings → Signing keys and certificates): the root CAs, the
 // intermediates they signed, and replacing the root step by step while devices stay connected
-// (docs/design/root-ca-rotation.md). Root keys are made and used offline; only certificates come here.
+// (docs/design/root-ca-rotation.md). Only certificates are sent from here; root keys are used offline
+// or, from the recovery kit, in the browser tab (nextRoot.tsx).
 // Certificate health (GET /api/v1/pki/health): when each CA ends, how the certificates issued to
 // devices, edges and staging machines stand, and the banner that warns admins before a CA in use ends.
 
-import { useEffect, useState } from "react";
-import { BadgeCheck, CircleCheck, Clock, Download, HeartPulse, Plus, Upload } from "lucide-react";
+import { Fragment, useEffect, useState } from "react";
+import { BadgeCheck, CircleCheck, Clock, Download, FileText, HeartPulse, Plus } from "lucide-react";
 import { api, ApiError, getToken } from "./api";
 import { fmtDate, t, tj, tn } from "./i18n";
 import { Err, fail, Msg, useLoad, type Flash } from "./pages";
+import { intermediateOf, readCertificates, rootOf as rootInFile } from "./caFiles";
+import { CaFilePicker, CertView } from "./caFormats";
+import { NextRoot } from "./nextRoot";
 import { nice, Note, Section, Status } from "./ui";
 
 export interface Ca {
@@ -115,6 +119,8 @@ export function CertAuthorities({ canManage }: { canManage: boolean }) {
   const [line, setLine] = useState("");
   const [role, setRole] = useState(ROLES[0]);
   const [rsa, setRsa] = useState(false);
+  /** The CA whose certificate is shown under its row. */
+  const [shown, setShown] = useState<string | null>(null);
   const act = async (fn: () => Promise<unknown>, ok: string) => {
     try {
       await fn();
@@ -129,7 +135,28 @@ export function CertAuthorities({ canManage }: { canManage: boolean }) {
   const others = o.authorities.filter((c) => c.role !== "root");
   const rootOf = (c: Ca) => roots.find((r) => o.rotation.signed_by.some((s) => s.intermediate_id === c.id && s.root_id === r.id));
   const short = (c?: Ca) => c?.cert_sha256?.slice(0, 12) ?? "—";
-  const refused = () => setMsg({ error: t("That is the private key file. Keep it offline and upload only the certificate.") });
+  const showButton = (c: Ca) =>
+    c.cert_pem && (
+      <button aria-expanded={shown === c.id} onClick={() => setShown(shown === c.id ? null : c.id)}>
+        <FileText aria-hidden="true" />
+        {t("Certificate")}
+      </button>
+    );
+  const certRow = (c: Ca) =>
+    shown === c.id &&
+    c.cert_pem && (
+      <tr>
+        <td colSpan={6}>
+          <CertView pem={c.cert_pem} role={c.role} sha256={c.cert_sha256} />
+          {c.cross_cert_pem && (
+            <>
+              <h4>{t("Signed by the root before")}</h4>
+              <CertView pem={c.cross_cert_pem} role={`${c.role}-cross`} sha256={c.cert_sha256} />
+            </>
+          )}
+        </td>
+      </tr>
+    );
   const now = phase(o);
   const d = o.rotation.devices;
   const withdraw = async (c: Ca, compromised: boolean, ok: string) => {
@@ -175,7 +202,8 @@ export function CertAuthorities({ canManage }: { canManage: boolean }) {
         </thead>
         <tbody>
           {roots.map((r, i) => (
-            <tr key={r.id}>
+            <Fragment key={r.id}>
+            <tr>
               <td className="mono" style={{ overflowWrap: "anywhere" }}>{r.cert_sha256}</td>
               <td>{family(r)}</td>
               <td>
@@ -184,9 +212,10 @@ export function CertAuthorities({ canManage }: { canManage: boolean }) {
               <td>{fmtDate(r.not_after)}</td>
               <td>{r.cross_cert_pem ? t("Yes") : i === 0 ? "—" : t("No")}</td>
               <td>
+                {showButton(r)}
                 {canManage && r.status === "next" && (
                   <>
-                    <button onClick={() => step(r, "activate", missingForSwitch(r, o.rotation), {}, t("Switch to this root? New intermediates are signed by it from now on."), t("Switched. Now create the intermediates again."))}>
+                    <button onClick={() => step(r, "activate", missingForSwitch(r, o.rotation), {}, t("Switch to this root? New intermediates are signed by it from now on."), t("Switched. Now create the intermediates again and sign them."))}>
                       <CircleCheck aria-hidden="true" />
                       {t("Switch to it")}
                     </button>
@@ -215,9 +244,12 @@ export function CertAuthorities({ canManage }: { canManage: boolean }) {
                 )}
               </td>
             </tr>
+            {certRow(r)}
+            </Fragment>
           ))}
         </tbody>
       </table>
+      {canManage && <NextRoot overview={o} />}
       {canManage && (
         <details>
           <summary>{t("Register a root")}</summary>
@@ -236,6 +268,15 @@ export function CertAuthorities({ canManage }: { canManage: boolean }) {
             <Plus aria-hidden="true" />
             {t("Register")}
           </button>
+          <p className="hint">{t("Or pick the root's certificate: PEM, CER, DER or P12. A file with the old root's signature too (cross-signed) is best. A private key in the file stays in your browser.")}</p>
+          <CaFilePicker
+            label={t("Choose a certificate file")}
+            read={(m, file, password) => {
+              const r = rootInFile(readCertificates(m, file, password));
+              if (!r) throw new Error(t("There is no root CA certificate in this file."));
+              void act(() => api.post("/pki/roots", r), t("Root registered"));
+            }}
+          />
         </details>
       )}
       <h3>{t("Intermediates")}</h3>
@@ -252,7 +293,8 @@ export function CertAuthorities({ canManage }: { canManage: boolean }) {
         </thead>
         <tbody>
           {others.map((c) => (
-            <tr key={c.id}>
+            <Fragment key={c.id}>
+            <tr>
               <td>{nice(c.role)}</td>
               <td>{family(c)}</td>
               <td>
@@ -261,28 +303,21 @@ export function CertAuthorities({ canManage }: { canManage: boolean }) {
               <td>{fmtDate(c.not_after)}</td>
               <td className="mono">{short(rootOf(c))}</td>
               <td>
+                {showButton(c)}
                 {canManage && !c.cert_pem && c.csr_pem && (
                   <>
                     <button onClick={() => download(`${c.role}.csr.pem`, c.csr_pem ?? "")}>
                       <Download aria-hidden="true" />
                       {t("Certificate request")}
                     </button>
-                    <label className="button">
-                      <Upload aria-hidden="true" />
-                      {t("Upload certificate")}
-                      <input
-                        type="file"
-                        hidden
-                        accept=".pem,.crt,.cer"
-                        onChange={async (e) => {
-                          const f = e.target.files?.[0];
-                          if (!f) return;
-                          const pem = await f.text();
-                          if (pem.includes("PRIVATE KEY")) return refused();
-                          await act(() => api.post(`/pki/intermediates/${c.id}/certificate`, { certificate_pem: pem }), t("Intermediate in use"));
-                        }}
-                      />
-                    </label>
+                    <CaFilePicker
+                      label={t("Upload certificate")}
+                      read={(m, file, password) => {
+                        const pem = intermediateOf(readCertificates(m, file, password));
+                        if (!pem) throw new Error(t("There is no intermediate CA certificate in this file."));
+                        void act(() => api.post(`/pki/intermediates/${c.id}/certificate`, { certificate_pem: pem }), t("Intermediate in use"));
+                      }}
+                    />
                   </>
                 )}
                 {canManage &&
@@ -303,12 +338,14 @@ export function CertAuthorities({ canManage }: { canManage: boolean }) {
                   )}
               </td>
             </tr>
+            {certRow(c)}
+            </Fragment>
           ))}
         </tbody>
       </table>
       {canManage && (
         <>
-          <p className="hint">{tj("Create an intermediate, sign its request on the offline machine with {command}, and upload the certificate.", { command: <span className="mono">mydmctl keytool ca-sign-intermediate</span> })}</p> {/* i18n-ignore */}
+          <p className="hint">{tj("Create an intermediate, then sign its request with your recovery kit above, or on the offline machine with {command} and upload the certificate.", { command: <span className="mono">mydmctl keytool ca-sign-intermediate</span> })}</p> {/* i18n-ignore */}
           <div className="buttons">
             <select aria-label={t("Used for")} value={role} onChange={(e) => setRole(e.target.value)}>
               {ROLES.map((r) => (
@@ -323,7 +360,7 @@ export function CertAuthorities({ canManage }: { canManage: boolean }) {
                 <option value="rsa-4096">{t("RSA 4096 (sign with the RSA root)")}</option>
               </select>
             )}
-            <button onClick={() => act(() => api.post("/pki/intermediates", { role, key_type: role === "server_tls" && rsa ? "rsa-4096" : "ecdsa-p384" }), t("Intermediate created: download its certificate request and sign it offline."))}>
+            <button onClick={() => act(() => api.post("/pki/intermediates", { role, key_type: role === "server_tls" && rsa ? "rsa-4096" : "ecdsa-p384" }), t("Intermediate created: sign its request with your recovery kit, or download it and sign it offline."))}>
               <Plus aria-hidden="true" />
               {t("New intermediate")}
             </button>
@@ -381,6 +418,7 @@ function kindLabel(kind: string): string {
   if (kind === "device") return t("Devices");
   if (kind === "edge") return t("Edges");
   if (kind === "staging") return t("Staging machines");
+  if (kind === "network") return t("Company Wi-Fi certificates");
   return kind;
 }
 

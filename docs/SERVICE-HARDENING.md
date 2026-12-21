@@ -1,5 +1,7 @@
 # Windows service hardening
 
+For Linux see [Linux services](#linux-services).
+
 Windows runs many services most PCs never need: Remote Registry, Xbox, fax, media sharing, UPnP
 discovery and more. Each one is something that can go wrong or be attacked. MyDM turns them off,
 keeps them off, and puts them back when you change your mind. It also protects its own agent
@@ -19,6 +21,7 @@ hardening".
 - [Safe apply](#safe-apply)
 - [What the device reports](#what-the-device-reports)
 - [The fleet's services](#the-fleets-services)
+- [Linux services](#linux-services)
 - [Protecting the MyDM agent](#protecting-the-mydm-agent)
 <!-- toc:end -->
 
@@ -158,6 +161,47 @@ to gain administrator rights, on every service whether MyDM manages it or not:
 
 Changes to the list (a new service, a changed account or program) show in the device's change
 history. Devices with older agents don't send the list and are left out of the counts.
+
+## Linux services
+
+The setting **Linux service** (`linux.systemd_unit@1`) does the same for systemd on Linux: one
+setting per service, socket, timer or path, named in full, for example `cups.service`.
+
+1. In a policy choose **Add a setting… → Linux service**. The list shows what your devices report
+   and what MyDM knows about each service.
+2. Choose what to do: **Block**, **Turn off** or **Keep on**. Tick the services and add them.
+3. Publish, and assign the policy to a test group first.
+
+| Field | What it does |
+| --- | --- |
+| Start at boot | **On**, **Off** (other programs can still start it) or **Blocked** (nothing can start it; systemd calls this masked) |
+| Keep it | Stopped or running; a service started or stopped by hand is put back at the next sync. A service that runs once and ends is started at most once per start of the device |
+| Also turn off what starts it | On by default. `cups.socket` starts CUPS again with the next print job, so sockets, timers and paths go off with the service. The report names them |
+| If the service isn't installed | Fine (compliant), or report the device |
+| Undo if the device loses contact | On by default (see [Safe apply](#safe-apply)) |
+
+Names differ between distributions: the SSH server is `ssh.service` on Debian and Ubuntu and
+`sshd.service` on Red Hat's family. Add one setting for each; the one that isn't installed counts as
+compliant.
+
+**Refused:** turning off the system log, sign-in sessions, the device manager, D-Bus, the text
+sign-in on the first console and a few others the device can't start without, and MyDM's own agent.
+The network, SSH, the sign-in screen, firewalls, cron and the audit log ask for a confirmation when
+you publish.
+
+When a setting fails, its detail starts with the reason:
+
+| Reason | What to do |
+| --- | --- |
+| `no_install_section` | The service has no start at boot of its own; another one starts it. Use **Blocked** |
+| `cannot_mask` | An admin put the unit file in `/etc/systemd/system`, and blocking would overwrite it. Use **Off** |
+| `last_run_failed` | A service that runs once failed. Look at `journalctl -u <name>` on the device |
+| `rolled_back` | The device lost contact after the change, so the agent undid it. Publish a new value to try again |
+
+**Compliance → Services** has a switch between Windows and Linux. Linux findings are services that
+failed, and unit files or programs running as root that someone other than root can change. Devices
+without systemd (Alpine, some embedded images) report the setting as not supported and stay out of
+the counts. Older agents do the same.
 
 ## Protecting the MyDM agent
 

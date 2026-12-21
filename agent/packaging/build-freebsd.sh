@@ -18,6 +18,7 @@ if [ "$(uname -s)" = FreeBSD ]; then
   case "$(uname -m)" in
     amd64) ARCH=x86_64 ;;
     arm64) ARCH=aarch64 ;;
+    i386) ARCH=i686 ;;
     *) echo "build-freebsd.sh: unsupported architecture $(uname -m)" >&2; exit 1 ;;
   esac
 elif [ -z "${AGENT:-}" ] || [ -z "${ARCH:-}" ] || [ -z "${ABI:-}" ]; then
@@ -55,7 +56,7 @@ cat > "$META/+MANIFEST" <<EOF
   "name": "mydm-agent",
   "origin": "sysutils/mydm-agent",
   "version": "$VERSION",
-  "comment": "MyDM device management agent",
+  "comment": "MyDM Device Management Agent",
   "desc": "Enrolls the device with a MyDM server, applies signed policies and runs signed commands. Runs as the rc.d service mydm_agent.",
   "maintainer": "MyDM contributors",
   "www": "https://github.com/yplo/mydm",

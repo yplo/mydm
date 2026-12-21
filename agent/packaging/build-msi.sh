@@ -6,7 +6,7 @@
 # container with msitools' wixl and osslsigncode (see build.sh). No Windows tools involved.
 #   EXE=<mdm-agent.exe as cargo builds it>  ARCH=x86_64|i686|aarch64 (default x86_64)
 #   VARIANT=win7 for the Windows 7/8/8.1 build (*-win7-windows-msvc exes; x86_64 and i686 only):
-#     named mydm-agent-<version>-win7-<arch>.msi, package key msi-win7_<arch> (the credential provider DLL goes in when built for win7)
+#     named mydm-agent-<version>-windows7-<arch>.msi, package key msi-win7_<arch> (the credential provider DLL goes in when built for win7)
 #   Signing (docs/design/key-inventory-and-rotation.md, "Release signing"); SIGN_PROVIDER picks one:
 #   - p12 (also when only SIGN_P12 is set): SIGN_P12=<code-signing .p12>  SIGN_PASS_FILE=<its password>,
 #     signed with osslsigncode
@@ -21,7 +21,7 @@
 #   set one for p12, e.g. http://timestamp.digicert.com)
 #   STORE_DIR=<the App Store folder> (default: store/ next to the agent; built on Windows with
 #   `powershell -File ui/mdm-store/build.ps1 -Platform x64|Win32|ARM64`, output ui/mdm-store/dist/<platform>)
-# Output: dist/mydm-agent-<version>-<arch>.msi (signed when a provider is set).
+# Output: dist/mydm-agent-<version>-windows-<arch>.msi (names: schema/agents/variants.json; signed when a provider is set).
 # cargo names the binaries mdm-agent.exe, mdm-tray.exe and mdm_credprov.dll; the MSI installs them
 # as mydm-agent.exe, mydm-tray.exe and mydm-credprov.dll (AGENTS.md "Names on devices").
 # wixl knows x86 and x64 only: the arm64 MSI is laid out as x64 (64-bit components in Program
@@ -48,10 +48,10 @@ pe_machine() {
 VERSION=${MDM_AGENT_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' "$SRC/server/Cargo.toml" | head -1)}
 mkdir -p "$OUT"
 case "${VARIANT:-}" in
-  "") msi="$OUT/mydm-agent-$VERSION-$ARCH.msi" ;;
+  "") msi="$OUT/mydm-agent-$VERSION-windows-$ARCH.msi" ;;
   win7)
     [ "$ARCH" != aarch64 ] || { echo "there is no Windows 7 for Arm64" >&2; exit 2; }
-    msi="$OUT/mydm-agent-$VERSION-win7-$ARCH.msi" ;;
+    msi="$OUT/mydm-agent-$VERSION-windows7-$ARCH.msi" ;;
   *) echo "VARIANT must be empty or win7" >&2; exit 2 ;;
 esac
 rm -f "$msi" "$msi.unsigned"

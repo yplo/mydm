@@ -492,6 +492,176 @@ fn update_schedule() {
     check("update-schedule.json", &json!({"cases": out}));
 }
 
+/// Asking before updates and restarts (`mdm_core::install_prompts`, contract §56); the Android
+/// agent's `InstallPromptsTest` replays these.
+#[test]
+fn install_prompts() {
+    use mdm_core::install_prompts::{decide, later, Facts, Kind, Prompts, State};
+    let now = "2026-12-21T10:00:00Z";
+    let none = json!({});
+    let busy = json!({"in_use": true});
+    let short = json!({"max_snoozes": 1, "deadline_hours": 4, "countdown_minutes": 30, "restart_min_battery": 50});
+    let asked = json!({"first": "2026-12-21T09:00:00Z"});
+    let snoozed = json!({"first": "2026-12-21T07:30:00Z", "snoozes": 1,
+                         "snoozed_at": "2026-12-21T09:30:00Z", "until": "2026-12-21T10:30:00Z"});
+    let counting = json!({"first": "2026-12-18T10:00:00Z", "countdown_at": "2026-12-21T09:50:00Z"});
+    let over = json!({"first": "2026-12-18T09:00:00Z", "countdown_at": "2026-12-21T09:45:00Z"});
+    let accepted = json!({"accepted": ["app:com.example.notes:7", "restart"]});
+    // Set back by a year while it was put off for four hours.
+    let clock_back = json!({"first": "2027-12-20T10:00:00Z", "snoozes": 2,
+                            "snoozed_at": "2027-12-21T08:00:00Z", "until": "2027-12-21T12:00:00Z"});
+    let cases = [
+        ("first question", &none, "app", &none, busy.clone()),
+        (
+            "nobody is using it",
+            &none,
+            "app",
+            &none,
+            json!({"in_use": false}),
+        ),
+        ("not known never holds", &none, "app", &none, none.clone()),
+        (
+            "a restart always asks",
+            &none,
+            "restart",
+            &none,
+            json!({"in_use": false}),
+        ),
+        ("asked before", &none, "app", &asked, busy.clone()),
+        (
+            "no snoozes in the policy",
+            &json!({"max_snoozes": 0}),
+            "app",
+            &asked,
+            busy.clone(),
+        ),
+        ("put off", &none, "app", &snoozed, busy.clone()),
+        (
+            "put off holds while locked too",
+            &none,
+            "app",
+            &snoozed,
+            json!({"in_use": false}),
+        ),
+        (
+            "put off, the countdown comes first",
+            &short,
+            "app",
+            &json!({"first": "2026-12-21T06:30:00Z", "snoozes": 1, "snoozed_at": "2026-12-21T09:30:00Z", "until": "2026-12-21T10:30:00Z"}),
+            busy.clone(),
+        ),
+        (
+            "snooze over",
+            &none,
+            "app",
+            &json!({"first": "2026-12-21T07:30:00Z", "snoozes": 3, "snoozed_at": "2026-12-21T09:00:00Z", "until": "2026-12-21T10:00:00Z"}),
+            busy.clone(),
+        ),
+        (
+            "clock set back while put off",
+            &none,
+            "app",
+            &clock_back,
+            busy.clone(),
+        ),
+        (
+            "countdown begins",
+            &none,
+            "app",
+            &json!({"first": "2026-12-18T10:10:00Z"}),
+            busy.clone(),
+        ),
+        (
+            "the schedule waited long enough",
+            &none,
+            "app",
+            &none,
+            json!({"in_use": true, "overdue": true}),
+        ),
+        (
+            "overdue, nobody is using it",
+            &none,
+            "app",
+            &none,
+            json!({"in_use": false, "overdue": true}),
+        ),
+        ("countdown runs", &none, "app", &counting, busy.clone()),
+        (
+            "countdown, then put away",
+            &none,
+            "app",
+            &counting,
+            json!({"in_use": false}),
+        ),
+        (
+            "countdown of a restart",
+            &none,
+            "restart",
+            &counting,
+            json!({"in_use": false, "battery": 80}),
+        ),
+        ("time is up", &none, "app", &over, busy.clone()),
+        (
+            "time is up, battery low",
+            &none,
+            "restart",
+            &over,
+            json!({"battery": 12, "charging": false}),
+        ),
+        (
+            "time is up, on the charger",
+            &none,
+            "restart",
+            &over,
+            json!({"battery": 12, "charging": true}),
+        ),
+        ("accepted", &none, "app", &accepted, busy.clone()),
+        (
+            "accepted restart",
+            &none,
+            "restart",
+            &accepted,
+            json!({"battery": 30}),
+        ),
+        (
+            "accepted restart, battery low",
+            &short,
+            "restart",
+            &accepted,
+            json!({"battery": 49}),
+        ),
+        (
+            "another version than the accepted one",
+            &none,
+            "other",
+            &accepted,
+            busy.clone(),
+        ),
+    ];
+    let t: chrono::DateTime<chrono::Utc> = now.parse().unwrap();
+    let out: Vec<Value> = cases
+        .into_iter()
+        .map(|(name, setting, what, state, facts)| {
+            let (kind, item) = match what {
+                "restart" => (Kind::Restart, "restart"),
+                "other" => (Kind::App, "app:com.example.notes:8"),
+                _ => (Kind::App, "app:com.example.notes:7"),
+            };
+            let p = Prompts::from_value(setting);
+            let st: State = serde_json::from_value(state.clone()).unwrap();
+            let f: Facts = serde_json::from_value(facts.clone()).unwrap();
+            let offers: Vec<Value> = later(&p, &st, t, 18 * 60)
+                .into_iter()
+                .map(|(l, until)| json!({"later": l, "until": until}))
+                .collect();
+            json!({"name": name, "setting": setting, "kind": kind, "item": item, "state": state,
+                   "now": now, "facts": facts, "expected": decide(&p, kind, item, &st, t, &f),
+                   "minute_of_day": 18 * 60, "later": offers})
+        })
+        .collect();
+    check("install-prompts.json", &json!({"cases": out}));
+}
+
 /// User settings sync `user_sync@1` (docs/contracts/v1.md §36): a vault made from a fixed seed,
 /// its password and recovery code, the item ID of a natural key, and a sealed item. Readers check
 /// they open the header with the password and the code, compute the same item ID, open the item,
@@ -934,5 +1104,213 @@ fn server_trust() {
                 {"name": "retired", "version": 4, "envelope": retired, "pins": [sha256_hex(new)]},
                 {"name": "revoking", "version": 5, "envelope": revoking, "pins": [sha256_hex(new)], "revoked": [leaked], "revoked_keys": [leaked_key]}],
             "invalid": invalid, "while_held": while_held}),
+    );
+}
+
+/// Compliance checks on Android phones (docs/contracts/v1.md §55): the Java twin evaluates the same
+/// profiles over the same facts and must come to the same report and the same fixes.
+#[test]
+fn android_compliance() {
+    use mdm_core::compliance::setting::ComplianceSetting;
+    use mdm_core::compliance::{
+        evaluate, remediation_plan, FileInfo, Observed, Probe, ProbeError, RegistryHive,
+        ServiceInfo,
+    };
+
+    /// A made-up phone: fact -> number, text, null (not there), `{"unsupported"}` or `{"error"}`.
+    struct Phone(Value);
+    type Read<T> = Result<Option<T>, ProbeError>;
+    impl Probe for Phone {
+        fn registry(&mut self, _: RegistryHive, _: &str, _: Option<&str>) -> Read<Observed> {
+            unreachable!("not applicable on a phone")
+        }
+        fn file(&mut self, _: &str, _: bool) -> Read<FileInfo> {
+            unreachable!("not applicable on a phone")
+        }
+        fn service(&mut self, _: &str) -> Read<ServiceInfo> {
+            unreachable!("not applicable on a phone")
+        }
+        fn sysctl(&mut self, _: &str) -> Read<String> {
+            unreachable!("not applicable on a phone")
+        }
+        fn package(&mut self, _: &str) -> Read<String> {
+            unreachable!("not applicable on a phone")
+        }
+        fn android(&mut self, fact: &str) -> Read<Observed> {
+            let why = |v: &Value| v.as_str().unwrap().to_string();
+            match &self.0[fact] {
+                Value::Null => Ok(None),
+                Value::Number(n) => Ok(Some(Observed::Int(n.as_i64().unwrap()))),
+                Value::String(s) => Ok(Some(Observed::Text(s.clone()))),
+                v if v.get("unsupported").is_some() => {
+                    Err(ProbeError::Unsupported(why(&v["unsupported"])))
+                }
+                v => Err(ProbeError::Failed(why(&v["error"]))),
+            }
+        }
+    }
+
+    let rule = |id: &str, fact: &str, expect: Value| {
+        json!({"id": id, "title": id,
+               "check": {"type": "android", "fact": fact, "expect": expect}})
+    };
+    let fixed = |mut r: Value, ty: &str, value: Value| {
+        r["remediation"] = json!({"setting_type": ty, "value": value});
+        r
+    };
+    let restrictions = "android.restrictions@1";
+    let mut rules = vec![
+        rule(
+            "patch",
+            "os.patch_age_days",
+            json!({"op": "at_most", "value": 90}),
+        ),
+        rule("sdk", "os.sdk", json!({"op": "at_least", "value": 31})),
+        fixed(
+            rule(
+                "lock-time",
+                "screen_lock.timeout_seconds",
+                json!({"op": "between", "min": 1, "max": 120}),
+            ),
+            "android.screen_lock@1",
+            json!({"maximumTimeToLock": "120000"}),
+        ),
+        fixed(
+            rule(
+                "debugging",
+                "developer.usb_debugging",
+                json!({"op": "equals", "value": "off"}),
+            ),
+            restrictions,
+            json!({"debuggingFeaturesAllowed": false}),
+        ),
+        fixed(
+            rule(
+                "safe-boot",
+                "restriction:safeBootDisabled",
+                json!({"op": "equals", "value": "yes"}),
+            ),
+            restrictions,
+            json!({"safeBootDisabled": true, "debuggingFeaturesAllowed": true}),
+        ),
+        rule(
+            "encrypted",
+            "encryption",
+            json!({"op": "one_of", "values": ["file_based", "active"]}),
+        ),
+        rule(
+            "not-orange",
+            "boot.verified_state",
+            json!({"op": "not_equals", "value": "orange"}),
+        ),
+        rule("no-game", "app:org.example.game", json!({"op": "absent"})),
+        rule("has-vpn", "app:org.example.vpn", json!({"op": "exists"})),
+        rule(
+            "vpn-two",
+            "app:org.example.vpn",
+            json!({"op": "contains", "text": "2."}),
+        ),
+        rule(
+            "locked",
+            "boot.bootloader_locked",
+            json!({"op": "set_equals", "values": ["YES"]}),
+        ),
+        rule(
+            "newer-op",
+            "os.sdk",
+            json!({"op": "looks_like", "value": 1}),
+        ),
+        rule(
+            "text-number",
+            "encryption",
+            json!({"op": "at_least", "value": 1}),
+        ),
+    ];
+    for (id, check) in [
+        (
+            "newer-check",
+            json!({"type": "weather", "expect": {"op": "sunny"}}),
+        ),
+        (
+            "windows-check",
+            json!({"type": "registry", "hive": "HKLM", "key": "A", "expect": {"op": "exists"}}),
+        ),
+        (
+            "linux-check",
+            json!({"type": "sysctl", "key": "a.b", "expect": {"op": "equals", "value": 0}}),
+        ),
+    ] {
+        rules.push(json!({"id": id, "title": id, "check": check}));
+    }
+    let mut elsewhere = rule(
+        "elsewhere",
+        "os.sdk",
+        json!({"op": "at_least", "value": 99}),
+    );
+    elsewhere["platforms"] = json!(["linux"]);
+    rules.push(elsewhere);
+
+    let good = json!({
+        "os.patch_age_days": 30, "os.sdk": 35, "screen_lock.timeout_seconds": 60,
+        "developer.usb_debugging": "off", "restriction:safeBootDisabled": "yes",
+        "encryption": "file_based", "boot.verified_state": "green", "boot.bootloader_locked": "yes",
+        "app:org.example.vpn": "2.4",
+    });
+    let bad = json!({
+        "os.patch_age_days": 400, "os.sdk": 28, "screen_lock.timeout_seconds": 0,
+        "developer.usb_debugging": "on", "restriction:safeBootDisabled": "no",
+        "encryption": "inactive", "boot.verified_state": "orange", "boot.bootloader_locked": "no",
+        "app:org.example.game": "1.0",
+    });
+    let unsure = json!({
+        "os.patch_age_days": {"error": "no patch date"}, "os.sdk": "35", "screen_lock.timeout_seconds": " 60 ",
+        "developer.usb_debugging": {"unsupported": "not read on a personal phone"},
+        "restriction:safeBootDisabled": "yes", "encryption": "active",
+        "boot.verified_state": {"unsupported": "no key attestation"}, "boot.bootloader_locked": " yes,",
+        "app:org.example.vpn": "12.1",
+    });
+    let device = "0190aaaa-0000-7000-8000-000000000001";
+    let now = "2026-12-20T10:00:00Z";
+    let tailoring = json!([
+        {"rule_id": "patch", "reason": "slow vendor", "expect": {"op": "at_most", "value": 500}},
+        {"rule_id": "sdk", "reason": "old phones", "enabled": false},
+        {"rule_id": "lock-time", "reason": "shorter", "remediation_value": {"maximumTimeToLock": "30000"}},
+        {"rule_id": "encrypted", "reason": "off", "enabled": false},
+        {"rule_id": "encrypted", "reason": "and on again", "enabled": true},
+    ]);
+    let exceptions = json!([
+        {"rule_id": "not-orange", "reason": "developer's phone", "approved_by": "ann",
+         "expires_at": "2027-01-01T00:00:00Z", "device_ids": [device.to_uppercase()]},
+        {"rule_id": "no-game", "reason": "ended", "approved_by": "ann", "expires_at": "2026-12-20T10:00:00Z"},
+        {"rule_id": "locked", "reason": "another phone", "approved_by": "ann",
+         "expires_at": "2027-01-01T00:00:00Z", "device_ids": ["0190aaaa-0000-7000-8000-000000000002"]},
+        {"rule_id": "has-vpn", "reason": "not yet", "approved_by": "bob", "expires_at": "2027-06-30T12:30:00Z"},
+    ]);
+    let mut cases = vec![];
+    for (name, tailoring, exceptions) in [
+        ("plain", json!([]), json!([])),
+        ("tailored", tailoring, exceptions),
+    ] {
+        let value = json!({"mode": "enforce", "check_interval_hours": 12, "exceptions": exceptions,
+            "profile": {"id": "phones", "version": 7, "name": "Phones", "rules": rules, "tailoring": tailoring}});
+        let s: ComplianceSetting = serde_json::from_value(value.clone()).unwrap();
+        s.validate().unwrap();
+        for (phone, facts) in [("good", &good), ("bad", &bad), ("unsure", &unsure)] {
+            let report = evaluate(
+                &s.profile,
+                Platform::Android,
+                &mut Phone(facts.clone()),
+                &s.exceptions_for(device),
+                now.parse().unwrap(),
+            );
+            cases.push(json!({
+                "name": format!("{name}, {phone}"), "value": value, "facts": facts,
+                "plan": remediation_plan(&s.profile, &report), "report": report,
+            }));
+        }
+    }
+    check(
+        "android-compliance.json",
+        &json!({"device_id": device, "now": now, "cases": cases}),
     );
 }

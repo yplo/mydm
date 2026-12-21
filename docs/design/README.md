@@ -28,6 +28,7 @@ One file per part of MyDM: what it does, how it works, its rules and decisions. 
 | [Web apps as installable apps](web-apps-as-installable-apps.md) | — |
 | [Waiting devices and pairing codes](waiting-devices-and-pairing-codes.md) | Spec awaiting the owner's approval (6 Dec 2026): pre-staged devices that an agent enrolls into with a one-time code; demo emulator and VM slots |
 | [Device inventory and change history](device-inventory-and-change-history.md) | — |
+| [Third-party antivirus](third-party-antivirus.md) | — |
 | [Replace device](replace-device.md) | — |
 | [Unenrollment: user requests and remote unenroll](unenrollment-user-requests-and-remote-unenroll.md) | — |
 | [Roaming, metered networks and user pause](roaming-metered-networks-and-user-pause.md) | — |
@@ -54,6 +55,7 @@ One file per part of MyDM: what it does, how it works, its rules and decisions. 
 | [Android device owner spike](android-device-owner-spike.md) | Phase 0 spike: release with `clearDeviceOwnerApp`, `resetPasswordWithToken`, foreground service and job limits on Android 15 to 17 (13 Dec 2026) |
 | [Android kiosk launcher: Launcher3 fork spike](android-launcher3-spike.md) | Phase 0 spike, 14 Dec 2026: no Launcher3 builds outside AOSP; current Launcher3 is mostly Kotlin. The owner chose to fork Android 13's Launcher3 (14 Dec 2026) |
 | [Android kiosk launcher: the Launcher3 fork as the kiosk home screen](android-kiosk-launcher3.md) | Built 15 Dec 2026 (spec approved by the owner 14 Dec 2026): multi-app kiosks on the fork, allowed apps only, locked layout, fallback to the basic grid |
+| [Linux systemd units](linux-systemd-units.md) | Approved 16 Dec 2026, built on `feature/systemd-units`: units in the inventory and a setting that keeps them on, off or blocked |
 | [Linux BPF LSM spike](linux-bpf-lsm-spike.md) | Phase 0 spike, 14 Dec 2026: works on Ubuntu 24.04 and Rocky 9 with Secure Boot on and off; off by default on Ubuntu |
 | [Google Android Management API (AMAPI) compatibility](google-android-management-api-amapi-compatibility.md) | — |
 | [Client agents](client-agents.md) | — |

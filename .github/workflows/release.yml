@@ -74,9 +74,15 @@ jobs:
           digest="$(docker buildx imagetools inspect "$IMAGE:$version" --format '{{json .Manifest}}' | jq -r .digest)"
           case "$digest" in sha256:*) ;; *) echo "::error::no image $IMAGE:$version"; exit 1 ;; esac
           echo "DIGEST=$digest" >>"$GITHUB_ENV"
+          # Every agent of schema/agents/variants.json must be there, or nothing is published. Only
+          # the Android app may be missing: it needs the owner's signing key (ci.yml "Release APK").
+          without=""
+          if [ ! -f "dist/mydm-agent-$version-android.apk" ]; then
+            echo "::warning::no signed Android app in this release"; without="--without apk-any"
+          fi
           server/target/release/mydmctl keytool index-make --version "$version" --dir dist \
             --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG" \
-            --serial "$(date +%s)" $prev --image "$IMAGE" --digest "$digest" \
+            --serial "$(date +%s)" --complete $without $prev --image "$IMAGE" --digest "$digest" \
             --notes "MyDM $version" --out dist/agent-index.json
           server/target/release/mydmctl keytool index-sign --key-env MDM_INDEX_KEY --in dist/agent-index.json
           # Offline bundles for sites without internet access, uploaded on the console's Updates
@@ -85,11 +91,8 @@ jobs:
           serial="$(date +%s)"
           mkdir -p bundles
           for arch in x86_64 aarch64 i686; do
-            case "$arch" in x86_64) deb=amd64 ;; aarch64) deb=arm64 ;; i686) deb=i386 ;; esac
             d="bundles/$arch"; mkdir -p "$d"
-            for f in dist/mydm-agent[-_]*; do
-              case "$(basename "$f")" in *"-$arch"|*"-$arch.msi"|*"-$arch.pkg"|*".$arch.rpm"|*"_$deb.deb") cp "$f" "$d/" ;; esac
-            done
+            cp dist/mydm-agent-*-"$arch" dist/mydm-agent-*-"$arch".* "$d/"
             server/target/release/mydmctl keytool index-make --version "$version" --dir "$d" \
               --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG" \
               --serial "$serial" --notes "MyDM $version offline bundle ($arch)" --out "$d/agent-index.json"
@@ -99,7 +102,7 @@ jobs:
             tar -C "$d" -czf "dist/mydm-agents-$version-$arch.tar.gz" .
           done
           cp LICENSE LICENSE.GPL-3.0 NOTICE dist/
-          tar -C dist -czf "bundles/all.tar.gz" $(cd dist && ls mydm-agent[-_]* agent-index.json agent-index.json.sig LICENSE LICENSE.GPL-3.0 NOTICE)
+          tar -C dist -czf "bundles/all.tar.gz" $(cd dist && ls mydm-agent-* agent-index.json agent-index.json.sig LICENSE LICENSE.GPL-3.0 NOTICE)
           mv bundles/all.tar.gz "dist/mydm-agents-$version-all.tar.gz"
           (cd dist && sha256sum mydm-agent* mydm-tray* agent-index.json > SHA256SUMS)
       # SHA256SUMS signed with the release OpenPGP key (the .deb packages and static binaries are
@@ -127,7 +130,9 @@ jobs:
           # The release's own section of CHANGELOG.md first (from "## <version>" to the next "## ").
           awk -v h="## ${TAG#v}" '$0 == h {on=1; next} on && /^## / {exit} on' CHANGELOG.md > notes.md
           [ -s notes.md ] || { echo "CHANGELOG.md has no section ## ${TAG#v}"; exit 1; }
-          printf '\n---\n\n%s\n' "Server image: \`$IMAGE@$DIGEST\` (also \`$IMAGE:${TAG#v}\`, and \`$IMAGE:${TAG#v}-agents\` with every agent package bundled). Agent packages for Windows and Linux on x86_64, aarch64 and i686 and for FreeBSD on x86_64 and aarch64 below; \`agent-index.json\` is the signed list servers download them by. Licence: LGPL-3.0-only with additional attribution terms (GPL-3.0 section 7(b)); see NOTICE." >> notes.md
+          printf '\n---\n\n%s\n' "Server image: \`$IMAGE@$DIGEST\` (also \`$IMAGE:${TAG#v}\`, and \`$IMAGE:${TAG#v}-agents\` with every agent package bundled). \`agent-index.json\` is the signed list servers download agents by. Licence: LGPL-3.0-only with additional attribution terms (GPL-3.0 section 7(b)); see NOTICE." >> notes.md
+          printf '\n## Agents\n\n' >> notes.md
+          python3 scripts/agent-table.py dist/agent-index.json >> notes.md
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             # The tag was moved to a fix made the same day: its files and notes take the old ones' place.
             gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
@@ -152,7 +157,8 @@ jobs:
         run: |
           set -eu
           mkdir bundle
-          cp dist/mydm-agent[-_]* dist/agent-index.json dist/agent-index.json.sig bundle/
+          cp dist/mydm-agent-* dist/agent-index.json dist/agent-index.json.sig bundle/
+          rm -f bundle/*.apk      # servers take the Android app only as an upload
           v="${TAG#v}"
           docker build -f deploy/Containerfile.agents --build-arg BASE="$IMAGE@$DIGEST" \
             -t "$IMAGE:$v-agents" -t "$IMAGE:latest-agents" bundle

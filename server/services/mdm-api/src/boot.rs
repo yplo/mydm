@@ -1102,7 +1102,8 @@ async fn host_of_device(
         .serial
         .as_deref()
         .map(str::trim)
-        .filter(|s| devices::meaningful_serial(s))
+        // At boot a machine gives only its system serial number, never its mainboard's.
+        .filter(|s| dev.serial_source.is_none() && devices::meaningful_serial(s))
         .ok_or_else(|| {
             ApiError::BadRequest(
                 "this device has no usable serial number to recognise it at boot; register its MAC address under Network boot".into(),

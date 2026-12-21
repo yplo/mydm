@@ -12,7 +12,7 @@ fn main() {
         manifest: "../../../ui/assets/cli.manifest",
         assets: "../../../ui/assets",
         product: "MyDM",
-        description: "MyDM admin command line",
+        description: "MyDM Admin Command Line",
         original: "mydmctl.exe",
     }) {
         compile_windows_resources(res, "mydmctl");

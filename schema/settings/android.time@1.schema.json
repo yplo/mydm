@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/android.time@1",
+  "title": "Time and time zone (Android)",
+  "description": "Automatic date and time, and a fixed time zone. Fully managed phones and company-owned phones with a work profile; never on personal phones.",
+  "x-category": "Device",
+  "x-platforms": [
+    "android"
+  ],
+  "x-impact": "Certificates, sign-ins and logs depend on a correct clock. Changing the time zone changes the time shown at once, and the phone then no longer follows the place it is in. Dropping the setting gives automatic time and time zone back as they were.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "unsupported in AMAPI mode",
+    "checked_against": "androidmanagement v1, 2026-11"
+  },
+  "type": "object",
+  "properties": {
+    "automatic": {
+      "type": "boolean",
+      "title": "Automatic date and time",
+      "description": "On: the phone takes the time from the network, and the agent turns this on again when somebody turns it off. Off: the person sets it. Leave out to keep the phone's own. Needs Android 11."
+    },
+    "timezone": {
+      "type": "string",
+      "pattern": "^[A-Za-z]+(/[A-Za-z0-9_+-]+){0,2}$",
+      "title": "Time zone",
+      "description": "IANA name, e.g. Asia/Singapore. Turns the automatic time zone off. Leave out to keep the phone's own. Needs Android 9."
+    }
+  }
+}

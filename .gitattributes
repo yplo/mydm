@@ -27,3 +27,7 @@ server/crates/mdm-feeds/tests/fixtures/boot-images/** -text
 # signed FreeBSD repository fixtures: signatures and key fingerprints cover the exact bytes
 server/crates/mdm-feeds/tests/fixtures/freebsd/*.pub -text
 *.pkg binary
+# CA files made by OpenSSL for the key ceremony tests
+server/crates/mdm-ceremony/tests/fixtures/*.p12 -text
+server/crates/mdm-ceremony/tests/fixtures/*.der -text
+server/crates/mdm-pkgicon/tests/fixtures/icon.* binary

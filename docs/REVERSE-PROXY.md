@@ -1,6 +1,6 @@
 # MyDM behind your own reverse proxy
 
-How to run MyDM behind a reverse proxy such as Nginx Proxy Manager, with the console and the devices both on port 443. Only 443 and the push port 8883 then need to be open to the internet.
+How to run MyDM behind a reverse proxy such as Nginx Proxy Manager, with the console and the devices both on port 443. Only 443 and the push port 8883 then need to be open to the internet ([all ports, and adding network boot](PORTS.md#only-pxe-https-and-mqtt)). Set this up before the [first run](FIRST-RUN.md), which then works over HTTPS.
 
 The proxy needs two host names:
 

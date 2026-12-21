@@ -392,6 +392,15 @@ fn notify_changes(
     emit: &impl Fn(Event),
 ) {
     let Some(now) = now else { return };
+    // Out of contact for too long: told when it happens, and again at the next sign-in.
+    if now.reenrollment_needed.is_some() && before.is_none_or(|b| b.reenrollment_needed.is_none()) {
+        *asked = None; // says more than "Sync finished"
+        emit(Event::Notify {
+            title: tr("Re-enrollment needed"),
+            body: text::reenroll_body(),
+            warning: true,
+        });
+    }
     // The policy now asks for a startup PIN.
     if let Some(n) = now
         .startup_pin
@@ -451,6 +460,7 @@ fn notify_changes(
             *asked = None;
             let (head, tone) = text::headline(Some(now));
             let body = match &now.last_error {
+                _ if now.reenrollment_needed.is_some() => text::reenroll_body(),
                 Some(_) => tr("Can't reach the server right now. Your settings stay enforced and the agent keeps trying."),
                 None => head,
             };

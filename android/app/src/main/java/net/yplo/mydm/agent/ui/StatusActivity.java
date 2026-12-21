@@ -51,8 +51,12 @@ public final class StatusActivity extends AgentActivity {
     /** Refresh every second until this time while a sync the user asked for runs. */
     private long watchUntil;
     private String attemptBefore;
+    /** The round the screen shows: one that ends in the background redraws it. */
+    private String shownRound;
     /** The first render after the screen comes to the front starts at the top of every pane. */
     private boolean opened;
+    /** Redraws the Downloads card when the person's pause ends while the screen is open. */
+    private final PauseEndWatch pauseWatch = new PauseEndWatch(this, this::render);
 
     @Override
     protected void onCreate(Bundle b) {
@@ -69,12 +73,21 @@ public final class StatusActivity extends AgentActivity {
         super.onResume();
         opened = true;
         render();
+        pauseWatch.start();
+        handler.postDelayed(this::watchRounds, 3000);
+    }
+
+    /** Redraw when a background round has ended, so an open screen never shows an old state. */
+    private void watchRounds() {
+        if (watchUntil == 0 && !java.util.Objects.equals(shownRound, AgentStore.get(this).status().optString("last_attempt", null))) render();
+        handler.postDelayed(this::watchRounds, 3000);
     }
 
     @Override
     protected void onPause() {
         super.onPause();
         handler.removeCallbacksAndMessages(null);
+        pauseWatch.stop();
     }
 
     private void tick() {
@@ -93,6 +106,12 @@ public final class StatusActivity extends AgentActivity {
         handler.postDelayed(this::tick, 1000);
     }
 
+    /** The person paused or resumed: redraw, and time the redraw at the new pause's end. */
+    private void pauseChanged() {
+        render();
+        pauseWatch.start();
+    }
+
     private void render() {
         main.removeAllViews();
         side.removeAllViews();
@@ -100,6 +119,7 @@ public final class StatusActivity extends AgentActivity {
         AgentStore store = AgentStore.get(this);
         boolean enrolled = store.isEnrolled();
         JSONObject status = store.status();
+        shownRound = status.optString("last_attempt", null);
         JSONObject ui = agentUi(store);
         boolean syncing = SyncJobService.running || watchUntil > System.currentTimeMillis();
         List<JSONObject> settings = new ArrayList<>();
@@ -136,6 +156,9 @@ public final class StatusActivity extends AgentActivity {
             if (syncing) {
                 tone = Ui.Tone.BUSY;
                 head = getString(R.string.status_syncing);
+            } else if (status.has(AgentStore.REENROLL_SINCE)) {
+                tone = Ui.Tone.ATTENTION;
+                head = getString(R.string.reenroll_title);
             } else if (!status.has("checked_at")) {
                 tone = Ui.Tone.BUSY;
                 head = getString(R.string.status_checking);
@@ -147,7 +170,9 @@ public final class StatusActivity extends AgentActivity {
                 head = getString(R.string.status_good);
             }
             String last = status.has("last_sync") ? Labels.ago(this, Instant.parse(status.getString("last_sync")), now) : getString(R.string.status_never);
-            sub = status.has("last_error")
+            sub = status.has(AgentStore.REENROLL_SINCE)
+                    ? getString(R.string.reenroll_body) + " " + getString(R.string.status_last_sync, last)
+                    : status.has("last_error")
                     ? getString(R.string.status_offline, last)
                     : getString(R.string.status_last_sync, last);
         }
@@ -287,14 +312,14 @@ public final class StatusActivity extends AgentActivity {
             long until = net.yplo.mydm.agent.backend.DownloadGate.pausedUntil(this);
             if (until > 0) {
                 LinearLayout row = Ui.keyValue(this, R.drawable.ic_schedule, getString(R.string.downloads_resume), "");
-                dl.addView(tappable(row, getString(R.string.downloads_resume), v -> PausePicker.resume(this, this::render)));
+                dl.addView(tappable(row, getString(R.string.downloads_resume), v -> PausePicker.resume(this, this::pauseChanged)));
             } else {
                 // In a kiosk (its Device settings button) the pause is offered only with in_kiosk.
                 boolean kiosk = net.yplo.mydm.agent.backend.DownloadGate.inKiosk(this);
                 String c = net.yplo.mydm.agent.backend.DownloadGate.pauseControl(this, kiosk);
                 if (net.yplo.mydm.core.DownloadRules.CONTROL_PAUSE.equals(c)) {
                     LinearLayout row = Ui.keyValue(this, R.drawable.ic_schedule, getString(R.string.downloads_pause), getString(R.string.downloads_pause_hint));
-                    dl.addView(tappable(row, getString(R.string.downloads_pause), v -> PausePicker.show(this, kiosk, this::render)));
+                    dl.addView(tappable(row, getString(R.string.downloads_pause), v -> PausePicker.show(this, kiosk, this::pauseChanged)));
                 } else if (net.yplo.mydm.core.DownloadRules.CONTROL_LIMIT.equals(c)) {
                     dl.addView(Ui.keyValue(this, R.drawable.ic_schedule, getString(R.string.downloads_pause), getString(R.string.downloads_pause_limit)));
                 }

@@ -592,3 +592,279 @@ async fn unapproved_apps_are_listed_requested_and_decided(
     assert_eq!(n, 1);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Icons inside packages (docs/design/console-look-and-feel-icons-and-layout.md, "Build spec: app
+/// icons from packages"): read at upload and, for packages that were there before, by the minute
+/// job; shown in the catalog and written into App Store offers. A feed's icon goes first.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn apps_show_the_icon_of_their_package(opts: PgPoolOptions, connect: PgConnectOptions) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let dir = std::env::temp_dir().join(format!("mdm-store-test-{}", Uuid::new_v4()));
+    let store = mdm_content::ContentStore::new(&dir);
+    let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
+    let st = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+        .with_kek(kek)
+        .with_content(store.clone());
+    let admin = mdm_api::router(st.clone());
+    signing(&admin).await;
+    let post = |uri: &'static str, bytes: &'static [u8]| {
+        let admin = admin.clone();
+        async move {
+            let r = Request::builder()
+                .method(Method::POST)
+                .uri(uri)
+                .header(header::AUTHORIZATION, format!("Bearer {ADMIN}"))
+                .body(Body::from(bytes))
+                .unwrap();
+            let resp = admin.oneshot(r).await.unwrap();
+            let s = resp.status();
+            let b = resp.into_body().collect().await.unwrap().to_bytes();
+            let v: Value = serde_json::from_slice(&b).unwrap_or(Value::Null);
+            assert!(s.is_success(), "{s} {v}");
+            v
+        }
+    };
+
+    // An uploaded APK: the answer, the catalog and the icon route have the icon.
+    let up = post(
+        "/api/v1/apps/android",
+        include_bytes!("../../../crates/mdm-pkgicon/tests/fixtures/icon.apk"),
+    )
+    .await;
+    let apk = up["version"]["sha256"].as_str().unwrap().to_string();
+    let apk_icon = up["app"]["icon_sha256"].as_str().expect("icon").to_string();
+    let id = up["app"]["id"].as_str().unwrap().to_string();
+    let picture = |id: String| {
+        let admin = admin.clone();
+        async move {
+            let r = Request::builder()
+                .uri(format!("/api/v1/apps/{id}/icon"))
+                .header(header::AUTHORIZATION, format!("Bearer {ADMIN}"))
+                .body(Body::empty())
+                .unwrap();
+            let resp = admin.oneshot(r).await.unwrap();
+            if resp.status() != StatusCode::OK {
+                return None;
+            }
+            assert_eq!(resp.headers()[header::CONTENT_TYPE], "image/png");
+            Some(resp.into_body().collect().await.unwrap().to_bytes())
+        }
+    };
+    let own_picture = picture(id.clone()).await.unwrap();
+    assert!(own_picture.starts_with(b"\x89PNG"));
+
+    // An app from before the upgrade gets it from the job, which then has nothing left to do.
+    let shown = |uri: String| {
+        let admin = admin.clone();
+        async move {
+            let (s, v) = call(&admin, Method::GET, &uri, Some(ADMIN), None).await;
+            assert!(s.is_success(), "{v}");
+            v
+        }
+    };
+    sqlx::query("DELETE FROM package_icons")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let app = shown(format!("/api/v1/apps/{id}")).await;
+    assert_eq!(app["app"]["icon_sha256"], Value::Null, "{app}");
+    // Until then, and for good when there is none: the one for its category, in Android's style.
+    use mdm_core::store_icons::png_in;
+    let generic = picture(id.clone()).await.unwrap();
+    assert_eq!(generic, png_in("material", "apps"));
+    sqlx::query("UPDATE apps SET category = 'Games'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let generic = picture(id.clone()).await.unwrap();
+    assert_eq!(generic, png_in("material", "games"));
+    // A category that says nothing: a well-known app by its name.
+    sqlx::query("UPDATE apps SET category = NULL, name = 'VLC for Android'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let generic = picture(id.clone()).await.unwrap();
+    assert_eq!(generic, png_in("material", "media"));
+    let unknown = uuid::Uuid::new_v4().to_string();
+    assert!(picture(unknown).await.is_none());
+    use mdm_api::package_icons::look_at_unseen;
+    assert_eq!(look_at_unseen(&st).await.unwrap(), 1);
+    assert_eq!(look_at_unseen(&st).await.unwrap(), 0);
+    let app = shown(format!("/api/v1/apps/{id}")).await;
+    assert_eq!(app["app"]["icon_sha256"], apk_icon.as_str());
+
+    // A desktop package has no catalog entry: its answer names the icon.
+    let up = post(
+        "/api/v1/apps/desktop",
+        include_bytes!("../../../crates/mdm-pkgicon/tests/fixtures/icon.deb"),
+    )
+    .await;
+    let deb = up["blob"]["sha256"].as_str().unwrap().to_string();
+    let deb_icon = up["icon_sha256"].as_str().expect("icon").to_string();
+    assert_ne!(deb_icon, apk_icon);
+
+    // Publishing writes the package's icon, also without a catalog app; a package without an icon
+    // stays without, and is looked at once.
+    let plain = upload(&admin, b"not really a deb".to_vec(), "plain.deb").await;
+    let (_, p) = call(
+        &admin,
+        Method::POST,
+        "/api/v1/policies",
+        Some(ADMIN),
+        Some(json!({"name": "Offers"})),
+    )
+    .await;
+    let pid = p["id"].as_str().unwrap().to_string();
+    let offer = |id: &str, sha: &str| {
+        json!({"type": "desktop.store_app@1", "id": id, "value": {"name": id, "format": "deb",
+               "package_name": id, "mdm": {"sha256": sha}}})
+    };
+    let android = json!({"type": "android.applications@1", "id": "icon", "value": {
+        "packageName": "org.example.icon", "installType": "AVAILABLE",
+        "mdm": {"versionCode": 1, "sha256": apk, "size": 2896}}});
+    let (s, v) = call(
+        &admin,
+        Method::POST,
+        &format!("/api/v1/policies/{pid}/versions"),
+        Some(ADMIN),
+        Some(json!({"settings": [offer("hello-icon", &deb), offer("plain", &plain), android]})),
+    )
+    .await;
+    assert!(s.is_success(), "{v}");
+    let got = shown(format!("/api/v1/policies/{pid}/versions/1")).await;
+    let icon = |id: &str| {
+        let all = got["policy"]["settings"].as_array().unwrap();
+        all.iter().find(|s| s["id"] == id).unwrap()["value"]["mdm"]["icon"].clone()
+    };
+    assert_eq!(icon("hello-icon")["sha256"], deb_icon.as_str());
+    assert_eq!(icon("hello-icon")["media_type"], "image/png");
+    assert_eq!(icon("icon")["sha256"], apk_icon.as_str());
+    assert_eq!(icon("plain"), Value::Null);
+    let looked = mdm_db::package_icons::get(&pool, DEFAULT_TENANT_ID, &plain).await;
+    use mdm_db::package_icons::Known;
+    assert_eq!(looked.unwrap(), Known::Read(None));
+    // A package whose reading ended the server is not read again, at no restart.
+    sqlx::query(
+        "UPDATE package_icons SET checked_at = NULL, icon_sha256 = NULL WHERE package = $1",
+    )
+    .bind(&apk)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(look_at_unseen(&st).await.unwrap(), 0);
+    assert_eq!(mdm_api::package_icons::icon_of(&st, &apk).await, None);
+    let left = mdm_db::package_icons::get(&pool, DEFAULT_TENANT_ID, &apk).await;
+    assert_eq!(left.unwrap(), Known::Started);
+    sqlx::query("UPDATE package_icons SET checked_at = now(), icon_sha256 = $2 WHERE package = $1")
+        .bind(&apk)
+        .bind(&apk_icon)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // The icon counts as an app's file, and as in use while its package is there.
+    let used = mdm_db::cleanup::content_by_category(&pool, DEFAULT_TENANT_ID)
+        .await
+        .unwrap();
+    assert!(used.iter().any(|c| c.category == "apps" && c.files >= 3));
+    // A feed's icon goes before the package's.
+    let own = upload(&admin, b"feed icon".to_vec(), "feed.png").await;
+    sqlx::query("UPDATE apps SET icon_sha256 = $1, icon_type = 'image/png' WHERE id = $2")
+        .bind(&own)
+        .bind(Uuid::parse_str(&id).unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let app = shown(format!("/api/v1/apps/{id}")).await;
+    assert_eq!(app["app"]["icon_sha256"], own.as_str());
+    // A small one gives way to a larger one the server has for the same app; one it can't measure
+    // stays.
+    use mdm_api::sharper_icons::round;
+    assert_eq!(round(&st).await.unwrap(), 0);
+    let square = |px: u32| {
+        let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        b.extend(px.to_be_bytes());
+        b.extend(px.to_be_bytes());
+        b
+    };
+    let feed_icon = |sha: String| {
+        let (pool, id) = (pool.clone(), Uuid::parse_str(&id).unwrap());
+        async move {
+            sqlx::query("UPDATE apps SET icon_sha256 = $1 WHERE id = $2")
+                .bind(sha)
+                .bind(id)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+    };
+    let small = upload(&admin, square(16), "small.png").await;
+    let large = upload(&admin, square(128), "large.png").await;
+    feed_icon(small.clone()).await;
+    assert_eq!(round(&st).await.unwrap(), 1);
+    assert_eq!(round(&st).await.unwrap(), 0);
+    let app = shown(format!("/api/v1/apps/{id}")).await;
+    assert_eq!(app["app"]["icon_sha256"], apk_icon.as_str());
+    assert_eq!(picture(id.clone()).await.unwrap(), own_picture);
+    // Nothing better, and too small to show: the drawing.
+    sqlx::query("UPDATE package_icons SET icon_sha256 = NULL WHERE package = $1")
+        .bind(&apk)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(round(&st).await.unwrap(), 1);
+    let app = shown(format!("/api/v1/apps/{id}")).await;
+    assert_eq!(app["app"]["icon_sha256"], Value::Null);
+    let generic = picture(id.clone()).await.unwrap();
+    assert_eq!(generic, png_in("material", "media"));
+    // The same app from another place has a larger one, but only a group an admin chose, or a
+    // known app, is sure to be the same.
+    let twin = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO apps (id, tenant_id, platform, identifier, name, created_by, icon_sha256, icon_type)
+         VALUES ($1, $2, 'linux', 'twin', 'Twin', 'test', $3, 'image/png')",
+    )
+    .bind(twin)
+    .bind(DEFAULT_TENANT_ID)
+    .bind(&large)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(round(&st).await.unwrap(), 0);
+    let (s, v) = call(
+        &admin,
+        Method::PUT,
+        &format!("/api/v1/apps/{id}/family"),
+        Some(ADMIN),
+        Some(json!({"with_app": twin})),
+    )
+    .await;
+    assert!(s.is_success(), "{v}");
+    assert_eq!(round(&st).await.unwrap(), 1);
+    let app = shown(format!("/api/v1/apps/{id}")).await;
+    assert_eq!(app["app"]["icon_sha256"], large.as_str());
+    // The feed brings a large one: the app's own again.
+    feed_icon(large.clone()).await;
+    assert_eq!(round(&st).await.unwrap(), 1);
+    let left: Option<String> = sqlx::query_scalar(
+        "SELECT better_icon_sha256 FROM apps WHERE icon_sha256 = $1 AND id <> $2",
+    )
+    .bind(&large)
+    .bind(twin)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(left, None);
+    // What was found goes away with the package.
+    sqlx::query("DELETE FROM content_blobs WHERE sha256 = $1")
+        .bind(&deb)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let gone = mdm_db::package_icons::get(&pool, DEFAULT_TENANT_ID, &deb).await;
+    assert_eq!(gone.unwrap(), Known::No);
+    let _ = std::fs::remove_dir_all(&dir);
+}

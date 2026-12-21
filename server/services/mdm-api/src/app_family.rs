@@ -187,6 +187,52 @@ pub fn winget_id(key: &str) -> Option<String> {
     known().winget.get(key).cloned()
 }
 
+/// Every package ID of the known app a group key names (none for a group made from a name).
+pub fn known_ids(key: &str) -> Vec<String> {
+    key.strip_prefix("known:")
+        .map(|k| known().ids(k))
+        .unwrap_or_default()
+}
+
+/// The Linux and FreeBSD packages MyDM knows as apps: the known ones and every package of the
+/// application templates (also those that don't say which app they are). Older agents report every
+/// package alike, so this tells an app from a part of the system in the list of installed apps.
+pub fn known_linux_packages() -> &'static [String] {
+    static K: OnceLock<Vec<String>> = OnceLock::new();
+    K.get_or_init(|| {
+        let ids = known()
+            .by_id
+            .keys()
+            .filter(|(p, _)| matches!(p, Place::Apt | Place::Dnf | Place::Apk | Place::Pkg))
+            .map(|(_, id)| id.clone());
+        let templates = crate::app_templates::embedded();
+        let offered = templates
+            .iter()
+            .flat_map(|t| &t.apps)
+            .filter_map(|a| a.linux.as_ref())
+            .flat_map(|l| l.apt.iter().chain(&l.dnf))
+            .map(|p| p.to_ascii_lowercase());
+        let all: BTreeSet<String> = ids.chain(offered).collect();
+        all.into_iter().collect()
+    })
+}
+
+/// The group an app belongs to by the name devices report for it.
+pub fn installed_key(name: &str, publisher: Option<&str>) -> String {
+    key_of(None, "", Some(name), publisher).0
+}
+
+/// The group a feed package belongs to.
+pub fn package_key(c: &feed_packages::Candidate) -> String {
+    key_of(
+        Place::of(FeedKind::parse(&c.feed_kind)),
+        &c.package_id,
+        c.name.as_deref(),
+        c.publisher.as_deref(),
+    )
+    .0
+}
+
 /// Whether two feeds use the same package IDs.
 pub fn same_place(a: FeedKind, b: FeedKind) -> bool {
     Place::of(a).is_some() && Place::of(a) == Place::of(b)

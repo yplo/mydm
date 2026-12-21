@@ -14,7 +14,7 @@ set -eu
 cd "$(dirname "$0")/../.."
 NAME=mdm-labhost
 LABHOST_IP=${LABHOST_IP:-192.168.243.10}
-LAB_VMS=${LAB_VMS:-/f/VirtualMachines/mydm-lab}
+LAB_VMS=${LAB_VMS:-/e/VirtualMachines/mydm-lab}
 VMRUN=${VMRUN:-"/c/Program Files/VMware/VMware Workstation/vmrun.exe"}
 KEY=.lab/vm_ed25519
 [ -f "$KEY" ] || KEY=../mydm/.lab/vm_ed25519

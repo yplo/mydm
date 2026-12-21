@@ -2,7 +2,7 @@
   "template_format": 1,
   "id": "stig-rhel10",
   "name": "RHEL 10 family (DISA STIG aligned)",
-  "description": "For Red Hat Enterprise Linux 10, Rocky Linux 10 and AlmaLinux 10. Follows DISA's Red Hat Enterprise Linux 10 STIG V1R3 (30 Sep 2026) with the values it names; severity high, medium and low are its categories I, II and III. 325 checks for 295 of its 435 rules: 35 enforced by the settings of this policy, 290 report-only (no MyDM setting changes them). It enforces kernel and network parameters, password length and password age; everything else is only tested. IPv4 and IPv6 forwarding is turned off, which breaks container hosts and routers: remove those values there. Put the SSH options in /etc/ssh/sshd_config.d/10-stig.conf, the file the checks read, so they win over Red Hat's own. GNOME, smart cards, AIDE rules, remote logging, scans of the whole disk and accounts are left to you. FIPS mode on version 10 can only be chosen at installation. Titles and checks are MyDM's own, each names its STIG rule so you can look it up. Passing every check doesn't make you compliant. Not produced, certified or endorsed by DISA. It is strict and can lock people out: try it on a test group first.",
+  "description": "For Red Hat Enterprise Linux 10, Rocky Linux 10 and AlmaLinux 10. Follows DISA's Red Hat Enterprise Linux 10 STIG V1R3 (30 Sep 2026) with the values it names; severity high, medium and low are its categories I, II and III. 325 checks for 295 of its 435 rules: 36 enforced by the settings of this policy, 289 report-only (no MyDM setting changes them). It enforces kernel and network parameters, password length and password age, and keeps auditd on where it is installed; everything else is only tested. IPv4 and IPv6 forwarding is turned off, which breaks container hosts and routers: remove those values there. Put the SSH options in /etc/ssh/sshd_config.d/10-stig.conf, the file the checks read, so they win over Red Hat's own. GNOME, smart cards, AIDE rules, remote logging, scans of the whole disk and accounts are left to you. FIPS mode on version 10 can only be chosen at installation. Titles and checks are MyDM's own, each names its STIG rule so you can look it up. Passing every check doesn't make you compliant. Not produced, certified or endorsed by DISA. It is strict and can lock people out: try it on a test group first.",
   "category": "Security",
   "platforms": [
     "linux"
@@ -46,6 +46,16 @@
           "kernel.unprivileged_bpf_disabled": 1,
           "net.core.bpf_jit_harden": 2
         }
+      }
+    },
+    {
+      "type": "linux.systemd_unit@1",
+      "id": "auditd.service",
+      "value": {
+        "name": "auditd.service",
+        "startup": "enabled",
+        "state": "running",
+        "absent": "ok"
       }
     },
     {

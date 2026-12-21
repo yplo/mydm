@@ -297,17 +297,25 @@ fn group(id: &str) -> String {
     format!("MyDM {}", conf::file_id(id))
 }
 
+/// PowerShell that leaves in `$other` the products that took over Windows' firewall (rule category 2,
+/// `NET_FW_RULE_CATEGORY_FIREWALL`): while there is one, Windows' rules are kept but filter nothing,
+/// and its profiles may still say they are on. Where Windows can't say, the list is empty.
+pub(crate) const PS_OTHER: &str = "$other = @(try { $f = New-Object -ComObject HNetCfg.FwProducts; \
+     for ($i = 0; $i -lt $f.Count; $i++) { $x = $f.Item($i); if (@($x.RuleCategories) -contains 2) { \"$($x.DisplayName)\" } } } catch { }); ";
+
 /// PowerShell that prints the profiles and the group's rules as JSON: what drift is checked
-/// against, and where the profile state before the first change comes from.
+/// against, and where the profile state before the first change comes from. `other` is there only
+/// when another product runs the firewall, so the listing of every other PC stays as it was.
 fn ps_read(group: &str) -> String {
     format!(
-        "$ErrorActionPreference='Stop'; \
+        "$ErrorActionPreference='Stop'; {PS_OTHER}\
          $p = @(Get-NetFirewallProfile | ForEach-Object {{ [ordered]@{{name=\"$($_.Name)\"; enabled=\"$($_.Enabled)\"; inbound=\"$($_.DefaultInboundAction)\"}} }}); \
          $r = @(Get-NetFirewallRule -Group '{group}' -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object {{ \
            $pf = $_ | Get-NetFirewallPortFilter; $af = $_ | Get-NetFirewallAddressFilter; \
            [ordered]@{{name=$_.Name; display=$_.DisplayName; enabled=\"$($_.Enabled)\"; direction=\"$($_.Direction)\"; action=\"$($_.Action)\"; \
              protocol=\"$($pf.Protocol)\"; local=(@($pf.LocalPort) -join ','); remoteport=(@($pf.RemotePort) -join ','); remote=(@($af.RemoteAddress) -join ',')}} }}); \
-         ConvertTo-Json -Compress -Depth 4 ([ordered]@{{profiles=$p; rules=$r}})"
+         $o = [ordered]@{{profiles=$p; rules=$r}}; if ($other.Count) {{ $o.other = $other }}; \
+         ConvertTo-Json -Compress -Depth 4 $o"
     )
 }
 
@@ -367,6 +375,32 @@ fn powershell(sys: &dyn Sys, script: &str) -> Result<String, String> {
     }
 }
 
+/// The product that filters instead of Windows' firewall, from what `ps_read` printed.
+fn other_firewall(listing: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(listing.trim()).ok()?;
+    let names: Vec<&str> = v["other"]
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    (!names.is_empty()).then(|| names.join(", ").chars().take(100).collect())
+}
+
+/// What the setting reports once its rules are in place. Rules that filter nothing are never
+/// reported as working; they stay, so they count as soon as the other product is gone.
+fn windows_outcome(changed: bool, listing: &str, rec: Option<Value>) -> Applied {
+    match other_firewall(listing) {
+        Some(name) => Applied::failed(
+            format!(
+                "{name} runs this PC's firewall, so these rules are in place but filter nothing: \
+                 set them in that product, or turn its firewall off"
+            ),
+            rec,
+        ),
+        None => Applied::ok(changed, rec),
+    }
+}
+
 fn apply_windows(
     sys: &dyn Sys,
     id: &str,
@@ -390,7 +424,7 @@ fn apply_windows(
     if prev.is_some_and(|p| {
         p["value"].as_str() == Some(value_hash) && p["listing"].as_str() == Some(&sha(read.trim()))
     }) {
-        return Applied::ok(false, prev.cloned());
+        return windows_outcome(false, &read, prev.cloned());
     }
     if let Err(e) = powershell(sys, &ps_apply(&g, id, w)) {
         return Applied::failed(format!("applying the firewall: {e}"), Some(base));
@@ -402,7 +436,7 @@ fn apply_windows(
     let mut rec = base;
     rec["value"] = json!(value_hash);
     rec["listing"] = json!(sha(after.trim()));
-    Applied::ok(true, Some(rec))
+    windows_outcome(true, &after, Some(rec))
 }
 
 fn remove_windows(sys: &dyn Sys, record: &Value) -> Result<(), String> {
@@ -564,7 +598,7 @@ mod tests {
         let sys = FakeSys::new(Platform::Windows);
         let before = r#"{"profiles":[{"name":"Domain","enabled":"True","inbound":"NotConfigured"},{"name":"Private","enabled":"False","inbound":"Allow"},{"name":"Public","enabled":"True","inbound":"Block"}],"rules":[]}"#;
         sys.answer(
-            "powershell.exe -NoProfile -NonInteractive -Command $ErrorActionPreference='Stop'; $p",
+            "powershell.exe -NoProfile -NonInteractive -Command $ErrorActionPreference='Stop'; $other",
             0,
             before,
         );
@@ -602,5 +636,38 @@ mod tests {
             "Set-NetFirewallProfile -Profile Private -Enabled False -DefaultInboundAction Allow"
         ));
         assert!(undo.contains("Set-NetFirewallProfile -Profile Domain -Enabled True -DefaultInboundAction NotConfigured"));
+    }
+
+    #[test]
+    fn another_products_firewall_is_never_reported_as_ours() {
+        let sys = FakeSys::new(Platform::Windows);
+        let read = "powershell.exe -NoProfile -NonInteractive -Command $ErrorActionPreference='Stop'; $other";
+        let profiles = r#""profiles":[{"name":"Domain","enabled":"True","inbound":"NotConfigured"}],"rules":[]"#;
+        sys.answer(
+            read,
+            0,
+            &format!(r#"{{{profiles},"other":["Contoso Shield"]}}"#),
+        );
+        let a = Firewall.apply(&sys, "default", &value(), None);
+        assert_eq!(a.state, SettingState::Failed);
+        assert!(a
+            .detail
+            .unwrap()
+            .contains("Contoso Shield runs this PC's firewall"));
+        // The rules are there all the same, and the next round doesn't write them again.
+        let writes = |sys: &FakeSys| {
+            sys.ran()
+                .iter()
+                .filter(|c| c.contains("Set-NetFirewallProfile"))
+                .count()
+        };
+        assert_eq!(writes(&sys), 1);
+        let rec = a.record.unwrap();
+        let again = Firewall.apply(&sys, "default", &value(), Some(&rec));
+        assert_eq!((again.state, writes(&sys)), (SettingState::Failed, 1));
+        // The product is gone: Windows filters again.
+        sys.answer(read, 0, &format!("{{{profiles}}}"));
+        let a = Firewall.apply(&sys, "default", &value(), again.record.as_ref());
+        assert_eq!(a.state, SettingState::Applied, "{:?}", a.detail);
     }
 }

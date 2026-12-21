@@ -576,12 +576,14 @@ pub fn icon(dir: &Path, merged: &MergedPolicy, id: &str, set: &str) -> Option<(S
         let bytes = crate::content::read_cached(dir, &sha)?;
         (bytes.len() <= 512 * 1024).then_some((ty, bytes))
     });
-    // No icon of its own (or not downloaded yet): its category's (mdm_core::store_icons).
+    // No icon of its own (or not downloaded yet): its category's, or by its
+    // name (mdm_core::store_icons).
     Some(own.unwrap_or_else(|| {
         let category = v["category"]
             .as_str()
             .and_then(mdm_core::store::clean_category);
-        let kind = mdm_core::store_icons::kind_for(category.as_deref());
+        let name = v["name"].as_str().unwrap_or_default();
+        let kind = mdm_core::store_icons::kind_for_app(name, category.as_deref());
         kind_icon(dir, merged, kind, set)
     }))
 }

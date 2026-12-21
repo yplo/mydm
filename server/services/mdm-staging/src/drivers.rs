@@ -28,11 +28,16 @@ use mdm_feeds::authenticode::Roots;
 use mdm_feeds::{fetch, msucatalog, FeedClient, FeedConfig, FeedKind};
 use serde_json::json;
 
+/// Recorded on lookups the catalog answered with nothing while it answers nothing at all.
+const NO_ANSWERS: &str = "the Microsoft Update Catalog gives no results at the moment, not even for a known driver: looked up again in the next round";
 /// Pause between catalog requests (none for a lab catalog on loopback).
 const REQUEST_GAP: std::time::Duration = std::time::Duration::from_secs(2);
 /// Lookups per round, and detail pages read per lookup.
 const LOOKUPS_PER_ROUND: i64 = 50;
 const DETAILS_PER_LOOKUP: usize = 10;
+/// Empty answers kept back until a search known to return results shows the catalog works (the
+/// first of a round is checked at once).
+const EMPTY_PER_CHECK: usize = 10;
 /// Pages read for a search without a year (25 rows each).
 const MORE_PAGES: u32 = 4;
 
@@ -189,11 +194,24 @@ impl Staging {
             return Ok(());
         }
         let before = now - chrono::Duration::days(recheck_days.max(1));
+        // The catalog sometimes answers "no results" to every search for a while (19 Dec 2026),
+        // so an empty answer counts only once a search known to return results has worked.
+        let (mut empty, mut checked_empty) = (Vec::new(), false);
         for l in
             db::due_lookups(&self.pool, self.tenant_id, before, &ids, LOOKUPS_PER_ROUND).await?
         {
             sum.lookups += 1;
             let result = self.lookup(c, &l.hardware_id, now.year()).await;
+            if matches!(result, Ok(0)) {
+                empty.push(l.hardware_id);
+                if !checked_empty || empty.len() >= EMPTY_PER_CHECK {
+                    checked_empty = true;
+                    if !self.settle_empty(c, &mut empty, sum).await? {
+                        break;
+                    }
+                }
+                continue;
+            }
             let mut conn = self.pool.acquire().await?;
             match result {
                 Ok(n) => {
@@ -237,7 +255,36 @@ impl Staging {
                 }
             }
         }
+        if !empty.is_empty() {
+            self.settle_empty(c, &mut empty, sum).await?;
+        }
         Ok(())
+    }
+
+    /// Record lookups the catalog answered with nothing: as checked while a search known to
+    /// return results works, else they stay due and this returns `false` (no point in asking on).
+    async fn settle_empty(
+        &self,
+        c: &FeedClient,
+        empty: &mut Vec<String>,
+        sum: &mut DriverSummary,
+    ) -> anyhow::Result<bool> {
+        let works = self.canary_ok(c).await;
+        let mut conn = self.pool.acquire().await?;
+        for id in empty.drain(..) {
+            if works {
+                db::checked(&mut conn, self.tenant_id, &id, 0, None).await?;
+            } else {
+                sum.errors += 1;
+                db::lookup_failed(&mut conn, self.tenant_id, &id, NO_ANSWERS).await?;
+            }
+        }
+        if works {
+            db::catalog_ok(&mut conn, self.tenant_id).await?;
+        } else {
+            tracing::warn!("{NO_ANSWERS}");
+        }
+        Ok(works)
     }
 
     /// Search one hardware ID (this year, else last year, else without a year: hardware whose

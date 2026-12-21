@@ -54,12 +54,16 @@ pub mod evidence;
 mod handlers;
 pub mod impersonate;
 pub mod ingest;
+pub mod installed_match;
 pub mod key_setup;
 pub mod locations;
+pub mod network_certs;
 pub mod oidc;
 pub mod os_catalog;
 pub mod os_updates;
 pub mod otp;
+pub mod pacing;
+pub mod package_icons;
 pub mod pass_through;
 pub mod password_resets;
 mod pdf;
@@ -71,6 +75,7 @@ pub mod provenance;
 pub mod ransomware;
 pub mod rbac;
 pub mod readiness;
+pub mod reconnect;
 pub mod releases;
 pub mod replace;
 pub mod roles;
@@ -83,6 +88,7 @@ pub mod services;
 pub mod setting_support;
 pub mod settings;
 pub mod setup;
+pub mod sharper_icons;
 pub mod signin_factors;
 pub mod signin_page;
 pub mod signin_tokens;
@@ -536,6 +542,10 @@ fn v1(state: AppState) -> Router<AppState> {
             post(user_sync::link_code),
         )
         .route(
+            "/device-groups/{id}/pacing",
+            get(pacing::get_group).put(pacing::put_group),
+        )
+        .route(
             "/device-groups/{id}/user-sync/limit",
             put(user_sync::set_group_limit),
         )
@@ -560,6 +570,12 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/devices/{id}/hardware", get(handlers::list_hardware))
         .route("/devices/{id}/timeline", get(handlers::timeline))
         .route("/inventory/changes", get(handlers::fleet_changes))
+        .route(
+            "/devices/{id}/reconnect",
+            get(reconnect::get)
+                .post(reconnect::allow)
+                .delete(reconnect::withdraw),
+        )
         // Replace device (docs/contracts/v1.md §43).
         .route("/devices/{id}/replace", post(replace::create))
         .route("/devices/{id}/replace/preview", get(replace::preview))
@@ -919,6 +935,8 @@ fn v1(state: AppState) -> Router<AppState> {
             get(app_updates::version_scans),
         )
         .route("/app-updates/run", post(app_updates::run_now))
+        .route("/app-updates/outdated", get(app_updates::outdated))
+        .route("/app-updates/update", post(app_updates::update_many))
         .route("/app-updates/sources/{id}/pause", post(app_updates::pause))
         .route(
             "/app-updates/sources/{id}/resume",
@@ -949,6 +967,11 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/drivers/lookups", get(drivers::lookups))
         .route("/drivers/manual", post(drivers::manual))
         .route("/drivers/inspect", post(drivers::inspect))
+        .route(
+            "/drivers/blocks",
+            get(drivers::blocks).post(drivers::add_block),
+        )
+        .route("/drivers/blocks/{id}", delete(drivers::remove_block))
         .route(
             "/drivers/{update_id}",
             get(drivers::get).delete(drivers::remove),
@@ -1077,6 +1100,7 @@ fn v1(state: AppState) -> Router<AppState> {
             "/app-updates/sources/{id}/add-to-policy",
             post(app_discovery::add_to_policy),
         )
+        .route("/installed-apps/matches", post(installed_match::matches))
         .route(
             "/installed-apps/lookups",
             post(app_discovery::request_lookup),

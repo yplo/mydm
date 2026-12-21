@@ -40,6 +40,7 @@ pub mod serial_console;
 pub mod services;
 pub mod signin_factor;
 pub mod sysctl;
+pub mod systemd_units;
 pub mod time;
 pub mod update_source;
 pub mod user_signin;
@@ -141,6 +142,7 @@ pub fn all() -> Vec<Box<dyn Plugin>> {
         Box::new(admin_templates::AdminTemplates),
         Box::new(security_policy::SecurityPolicy),
         Box::new(services::Services),
+        Box::new(systemd_units::SystemdUnits),
         Box::new(crate::protection::AgentProtectionPlugin),
         Box::new(windows_updates::WindowsUpdates),
         Box::new(update_source::UpdateSource),

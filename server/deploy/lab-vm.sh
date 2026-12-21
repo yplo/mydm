@@ -15,14 +15,14 @@
 # MEM (MB, 2048), DISK (20G), VM_IP (a fixed address on VMnet8, below .128; default DHCP) and KEY_PUB (the
 # SSH public key) can be set. FIRMWARE=efi boots the image with UEFI (cloud images have an EFI partition;
 # default BIOS), SECURE_BOOT=1 also turns on Secure Boot.
-# VMs live in $LAB_VMS (default F:\VirtualMachines\mydm-lab). They are kept and reused; delete a broken one with
+# VMs live in $LAB_VMS (default E:\VirtualMachines\mydm-lab). They are kept and reused; delete a broken one with
 #   vmrun stop <vmx> hard && vmrun deleteVM <vmx>
 set -eu
 name=${1:?usage: lab-vm.sh <name> <image> [ubuntu|rocky|freebsd]}
 image=${2:?usage: lab-vm.sh <name> <image> [ubuntu|rocky|freebsd]}
 flavour=${3:-ubuntu}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-LAB_VMS=${LAB_VMS:-/f/VirtualMachines/mydm-lab}
+LAB_VMS=${LAB_VMS:-/e/VirtualMachines/mydm-lab}
 VMRUN=${VMRUN:-"/c/Program Files/VMware/VMware Workstation/vmrun.exe"}
 KEY=${KEY_PUB:-"$ROOT/.lab/vm_ed25519.pub"}
 [ -f "$KEY" ] || ssh-keygen -q -t ed25519 -N "" -C mydm-lab-agent-tests -f "$ROOT/.lab/vm_ed25519"

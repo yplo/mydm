@@ -1,0 +1,23 @@
+[package]
+name = "mdm-pkgicon"
+description = "Read an app's icon from its package (APK, EXE, MSI, .deb, .rpm) as a PNG, on the server, pure Rust"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+mdm-apk = { path = "../mdm-apk" }
+thiserror.workspace = true
+msi.workspace = true
+cab.workspace = true
+tar.workspace = true
+flate2.workspace = true
+lzma-rust2.workspace = true
+ruzstd.workspace = true
+resvg.workspace = true
+image-webp.workspace = true
+
+[dev-dependencies]
+zip.workspace = true
+mdm-pkginfo = { path = "../mdm-pkginfo" }

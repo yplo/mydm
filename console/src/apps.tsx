@@ -8,7 +8,7 @@
 // (versions, approval, rollout) and the policies that use it.
 import { ForceInstall } from "./forceInstall";
 import { Fragment, useEffect, useState } from "react";
-import { AppWindow, ChevronDown, ChevronRight, CircleSlash, CloudDownload, FileSliders, Info, Link2, ListChecks, Package, Pencil, Plus, Save, Send, ShieldBan, ShieldCheck, X } from "lucide-react";
+import { AppWindow, ChevronDown, ChevronRight, CircleSlash, CloudDownload, FileSliders, Info, Link2, ListChecks, Pencil, Plus, Save, Send, ShieldBan, ShieldCheck, X } from "lucide-react";
 import { api } from "./api";
 import { AppIcon } from "./appIcon";
 import { AgentPackagesPage } from "./agentPackages";
@@ -648,7 +648,7 @@ export function AppPage({ id, go }: { id: string; go: Go }) {
         / {a.name}
       </p>
       <header className="page-head">
-        <span className="page-icon">{a.icon_sha256 ? <AppIcon appId={a.id} sha={a.icon_sha256} size={32} /> : <Package size={22} aria-hidden="true" />}</span>
+        <span className="page-icon"><AppIcon appId={a.id} sha={a.icon_sha256} size={32} /></span>
         <div>
           <h1>{a.name}</h1>
           {a.description && <p>{a.description}</p>}

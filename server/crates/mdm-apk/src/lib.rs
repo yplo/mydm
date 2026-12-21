@@ -14,6 +14,8 @@
 //! signing certificate hash so the agent can refuse an APK signed by someone else before installing,
 //! and so the QR code can carry the agent's signature checksum.
 
+pub mod xml;
+
 use sha2::{Digest, Sha256};
 use std::io::{Read, Seek};
 
@@ -93,6 +95,11 @@ pub fn parse<R: Read + Seek>(mut r: R) -> Result<ApkInfo, ApkError> {
     })
 }
 
+/// The resource ID of the app's icon (`<application android:icon>`) in a binary manifest.
+pub fn icon_resource(manifest: &[u8]) -> Result<Option<u32>, ApkError> {
+    Ok(parse_manifest(manifest)?.icon)
+}
+
 /// The ABIs an APK has native code for: the names of its `lib/<abi>/` folders that hold a file,
 /// sorted. Empty for an APK without native code, which runs on every device. Reads only the zip
 /// directory, not the files.
@@ -143,6 +150,8 @@ struct Manifest {
     min_sdk: Option<i64>,
     target_sdk: Option<i64>,
     label: Option<Label>,
+    /// Resource ID of `<application android:icon>`.
+    icon: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -174,6 +183,7 @@ const ATTR_VERSION_NAME: u32 = 0x0101_021c;
 const ATTR_MIN_SDK: u32 = 0x0101_020c;
 const ATTR_TARGET_SDK: u32 = 0x0101_0270;
 const ATTR_LABEL: u32 = 0x0101_0001;
+const ATTR_ICON: u32 = 0x0101_0002;
 
 fn read_string_pool(b: &[u8], start: usize) -> Result<Vec<String>, ApkError> {
     let count = u32_at(b, start + 8)? as usize;
@@ -184,7 +194,9 @@ fn read_string_pool(b: &[u8], start: usize) -> Result<Vec<String>, ApkError> {
     if count > 1_000_000 {
         return Err(ApkError::Axml("string pool too large"));
     }
-    let mut out = Vec::with_capacity(count);
+    let mut out = Vec::new();
+    // Entries may name the same bytes, so a small file could ask for any amount of memory.
+    let mut left = 2 * b.len() + (1 << 20);
     for i in 0..count {
         let off = start + strings_start + u32_at(b, start + header_size + i * 4)? as usize;
         let s = if utf8 {
@@ -217,6 +229,9 @@ fn read_string_pool(b: &[u8], start: usize) -> Result<Vec<String>, ApkError> {
                 .collect::<Result<_, _>>()?;
             String::from_utf16_lossy(&units)
         };
+        left = left
+            .checked_sub(s.len())
+            .ok_or(ApkError::Axml("string pool too large"))?;
         out.push(s);
     }
     Ok(out)
@@ -289,6 +304,9 @@ fn parse_manifest(b: &[u8]) -> Result<Manifest, ApkError> {
                         }
                         ("uses-sdk", "targetSdkVersion", _) | ("uses-sdk", _, ATTR_TARGET_SDK) => {
                             m.target_sdk = int_val()
+                        }
+                        ("application", "icon", _) | ("application", _, ATTR_ICON) => {
+                            m.icon = (data_type == 0x01 && data != 0).then_some(data);
                         }
                         ("application", "label", _) | ("application", _, ATTR_LABEL) => {
                             m.label = match data_type {

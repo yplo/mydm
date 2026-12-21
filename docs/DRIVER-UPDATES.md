@@ -8,6 +8,8 @@ MyDM keeps the drivers of your Windows PCs up to date without the PCs ever conta
 - [How it works](#how-it-works)
 - [The Driver updates page](#the-driver-updates-page)
 - [Approve, offer or roll back a driver](#approve-offer-or-roll-back-a-driver)
+- [Block driver updates](#block-driver-updates)
+  - [Graphics drivers with different version numbers](#graphics-drivers-with-different-version-numbers)
 - [Add a driver by hand](#add-a-driver-by-hand)
 - [When the catalog can't be read](#when-the-catalog-cant-be-read)
 - [Settings](#settings)
@@ -66,6 +68,28 @@ Pick the group in **Approve for**, then on a driver's row:
 
 Every approval, offer and rollback is in the audit log.
 
+## Block driver updates
+
+Block drivers that MyDM and Windows Update should leave alone, for one device group or for all. **Block** on a driver's row starts from that driver; **Block drivers**, beside **Blocked drivers** at the bottom of the page, starts empty. Choose:
+
+- **Only this driver**: one entry of the list. The maker's next version is a new entry and isn't blocked.
+- **Every driver of a kind or maker, also later versions**: a class (`Display` for graphics drivers), a provider (such as `NVIDIA`), or both together.
+- **All drivers**.
+
+![Blocking driver updates](images/console-drivers-block.png)
+
+A block wins over every approval: the drivers leave the group's policy, aren't installed or offered in the App store, can't be approved there, and no longer count under **Devices**. **Roll back** still works, and drivers already installed stay. **Lift block** brings approved drivers back. Blocks and lifted blocks are in the audit log (`driver.block`, `driver.unblock`).
+
+A block also stops Windows Update from installing drivers by itself on those PCs. Windows can only turn that off for **all** drivers together, so approve the others on this page. When you lift the last block of a group that never had an approved driver, Windows Update installs drivers there again. People with administrator rights can still install a maker's own driver. Devices without a device group get no driver policy, so a block doesn't reach them.
+
+With `mydmctl`: `drivers block --class Display --provider NVIDIA --group Laptops`, `drivers block --all-drivers --all-groups`, `drivers blocks`, `drivers unblock <block ID>`.
+
+### Graphics drivers with different version numbers
+
+Makers number the graphics drivers on their own site and those on Windows Update from different lines, so the driver on Windows Update can have the higher number and still be the older one. MyDM therefore compares the drivers' dates too: at the same hardware match, a driver dated before the one in use is never an update, whatever its version number. Such a driver isn't counted, offered or installed on that PC. This works by itself; Windows ranks drivers the same way.
+
+Where the driver from Windows Update is really newer but you want to keep the maker's own line (a studio driver, say), block the maker's `Display` drivers for the group.
+
 ## Add a driver by hand
 
 For sites without internet access, or while the catalog can't be read.
@@ -85,6 +109,8 @@ On the command line: `mydmctl drivers add <file.cab>` ([ADMIN-CLI.md](ADMIN-CLI.
 
 If the Microsoft Update Catalog changes its pages and MyDM can no longer read them, lookups stop and the page shows a warning. Drivers already approved and kept keep reaching devices, and you can still add drivers by hand. Lookups start again once MyDM is updated.
 
+The catalog sometimes answers every search with "no results" for a while. MyDM notices that by searching for a driver it knows is there, and looks your hardware up again a few minutes later instead of taking the answer as "no drivers".
+
 ## Settings
 
 On **Settings → Windows and driver updates**, part **Driver updates**:
@@ -98,4 +124,4 @@ On **Settings → Windows and driver updates**, part **Driver updates**:
 
 ## What the PC does
 
-The agent reads the drivers in use from the live device properties, installs an approved driver with `pnputil` only where the PC has hardware it fits and runs an older driver, checks Microsoft's signatures first, and reports each driver in its compliance report. Windows Update stops installing drivers on its own on PCs that get the setting. Windows 7, 8 and 8.1 PCs report the setting `unsupported`.
+The agent reads the drivers in use from the live device properties, installs an approved driver with `pnputil` only where the PC has hardware it fits and runs an older driver (a lower version, and not a later date), checks Microsoft's signatures first, and reports each driver in its compliance report. Windows Update stops installing drivers on its own on PCs that get the setting. Windows 7, 8 and 8.1 PCs report the setting `unsupported`.

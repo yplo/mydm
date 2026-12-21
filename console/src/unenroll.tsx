@@ -59,7 +59,7 @@ export function UnenrollPanel({ deviceId, platform, mdmSection, onDone, onCancel
     <Section title={t("Unenroll this device")} icon={Unlink}>
       <p>{t("The device leaves management at its next sync. This cannot be undone from the console.")}</p>
       {desktop && (
-        <fieldset>
+        <fieldset className="choices">
           <legend>{t("Security settings applied by the MDM")}</legend>
           <label>
             <input type="radio" name="unenroll-settings" checked={settings === "remove"} onChange={() => setSettings("remove")} />{" "}

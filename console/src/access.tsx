@@ -10,9 +10,11 @@ import { ChevronDown, ChevronRight, CircleCheck, FileUp, Fingerprint, KeyRound, 
 import { SignInAs, type Impersonating } from "./impersonate";
 import type { SessionTimes } from "./sessionTimeout";
 import { accountsFromCsv, type AccountRow } from "./adminUsersCsv";
-import { Empty, InnerLink, NewPasswordFields, Note, passwordProblem, QrCode, Section, Status } from "./ui";
+import { Empty, InnerLink, NewPasswordFields, Note, passwordProblem, QrCode, Section, Status, nice } from "./ui";
 import { mayOpen, objectHref } from "./navTree";
 import { fmtDateTime, t, tn } from "./i18n";
+import { formChanges } from "./changes";
+import { SaveBar } from "./saveBar";
 import { isObj, JsonToggle, usePaged } from "./readable";
 import { DurationInput } from "./duration";
 import { roleName, RoleSelect, useRoles, type Role } from "./roles";
@@ -753,6 +755,17 @@ export function RoleMappings({ maps, onChange }: { maps: Mapping[]; onChange: (m
   );
 }
 
+/** The mappings in words, for the list of unsaved changes. */
+export function mappingsText(v: unknown, groups: { id: string; name: string }[] | null): string {
+  return ((v as Mapping[] | undefined) ?? [])
+    .filter((m) => m.group.trim())
+    .map((m) => {
+      const limit = (m.device_group_ids ?? []).map((id) => groups?.find((g) => g.id === id)?.name ?? id);
+      return `${m.group} → ${nice(m.role)}${limit.length ? ` (${limit.join(", ")})` : ""}`;
+    })
+    .join("; ");
+}
+
 /** Single sign-on: OIDC or SAML 2.0, the identity provider and which of its groups get which role. */
 export function Sso() {
   const [data, err, reload] = useLoad<{ provider: Provider | null }>("/oidc");
@@ -760,7 +773,9 @@ export function Sso() {
   const [form, setForm] = useState<SsoForm | null>(null);
   const [msg, setMsg] = useState<Flash>(null);
   const p = data?.provider;
-  const f: SsoForm = form ?? ssoForm(p, window.location.origin);
+  const base = ssoForm(p, window.location.origin);
+  const f: SsoForm = form ?? base;
+  const [groups] = useLoad<{ id: string; name: string }[]>("/device-groups");
   const set = (patch: Partial<SsoForm>) => setForm({ ...f, ...patch });
   const current = proto ?? (p?.kind === "saml" ? "saml" : "oidc");
   const save = async () => {
@@ -779,6 +794,15 @@ export function Sso() {
     ["redirect_uri", t("Redirect URI")],
     ["groups_claim", t("Groups claim")],
   ];
+  const changes = formChanges(base, f, {
+    ...Object.fromEntries(fields),
+    client_secret: { label: t("Client secret"), secret: true },
+    subject_mode: { label: t("Person is identified by"), text: (v) => (v === "sub" ? t("Subject claim (sub)") : v === "entra_oid" ? t("Entra tenant and object ID (tid + oid)") : undefined) },
+    roles_claim: t("App roles claim"),
+    graph_tenant_id: t("Graph tenant ID"),
+    graph_base_url: t("Graph address"),
+    maps: { label: t("Group → role"), text: (v) => mappingsText(v, groups) },
+  });
   const choose = (
     <div className="field" role="radiogroup" aria-label={t("Protocol")}>
       <span className="label">{t("Protocol")}</span>
@@ -843,11 +867,12 @@ export function Sso() {
         <input value={f.graph_base_url} onChange={(e) => set({ graph_base_url: e.target.value })} />
       </label>
       <RoleMappings maps={f.maps} onChange={(maps) => set({ maps })} />
-      <button className="primary" disabled={!f.issuer || !f.client_id} onClick={save}>
-        <ShieldCheck aria-hidden="true" />
-        {t("Save")}
-      </button>
-      <Msg msg={msg} />
+      <SaveBar title={t("Single sign-on")} open={changes.length > 0} changes={changes} onDiscard={() => setForm(null)} msg={msg} onCloseMsg={() => setMsg(null)}>
+        <button className="primary" disabled={!f.issuer || !f.client_id} onClick={save}>
+          <ShieldCheck aria-hidden="true" />
+          {t("Save")}
+        </button>
+      </SaveBar>
     </Section>
   );
 }

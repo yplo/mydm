@@ -7,7 +7,8 @@
 //! root whose key leaked. Root keys exist only in this test, as they do only offline in real use.
 //! Also a server TLS intermediate whose key leaked: revoked through the same signed list (§50.1),
 //! the agent refuses a server that presents it, without a new root, nor a re-signed copy of it
-//! (same key, different certificate hash).
+//! (same key, different certificate hash). And a device that was away until its certificate
+//! expired: within the grace window, beyond it, and refused for a reason that passes.
 
 use axum::{
     body::Body,
@@ -664,4 +665,116 @@ fn twin(der: &[u8]) -> Vec<u8> {
     let mut sig = vec![0u8];
     sig.extend(enc(0x30, &[enc(2, r), enc(2, &s2)].concat()));
     enc(0x30, &[head, &enc(3, &sig)].concat())
+}
+
+/// "Re-enrollment needed" (docs/design/expired-certificates-and-reconnecting.md): said only when
+/// the server gives that as the reason, kept until a full round works, and shown to the user.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn an_expired_certificate_says_when_to_enroll_again(
+    opts: PgPoolOptions,
+    connect: PgConnectOptions,
+) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    net::install_crypto();
+    let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
+    let api = mdm_api::router(
+        mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+            .with_kek(kek.clone()),
+    );
+    let dstate = mdm_device::AppState::new(pool.clone()).with_kek(kek.clone());
+    signing(&api).await;
+    let (r1, k1) = mdm_pki::new_root("Test Root", 15).unwrap();
+    post(
+        &api,
+        "/api/v1/pki/roots",
+        json!({"certificate_pem": mdm_pki::der_to_pem(&r1)}),
+        StatusCode::CREATED,
+    )
+    .await;
+    for role in ["device_identity", "server_tls"] {
+        let (s, v) = intermediate(&api, role, (&r1, &k1)).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+    }
+    let names = vec!["localhost".to_string()];
+    let issued = mdm_device::tls::issue_from_ca(&dstate, &names)
+        .await
+        .unwrap();
+    let cfg = mdm_http::tls::keep_issued(
+        pool.clone(),
+        Some(kek),
+        names,
+        issued,
+        Duration::from_millis(100),
+    )
+    .unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(mdm_device::tls::serve_changing(
+        listener,
+        cfg,
+        mdm_device::router(dstate),
+    ));
+    let d = Device::enroll(&api, &format!("https://localhost:{port}"), &r1).await;
+    d.round().await;
+    let expire = |days: i32| {
+        sqlx::query(
+            "UPDATE issued_certs SET not_after = now() - make_interval(days => $1)
+              WHERE device_id IS NOT NULL",
+        )
+        .bind(days)
+        .execute(&pool)
+    };
+    let ca = |from: &'static str, to: &'static str| {
+        sqlx::query(
+            "UPDATE cert_authorities SET status = $2 WHERE role = 'device_identity' AND status = $1",
+        )
+        .bind(from)
+        .bind(to)
+        .execute(&pool)
+    };
+    let plugins = plugins::all();
+    let round = || agent::round(&d.store, &d.sys, &plugins);
+
+    // Refused because the server can't issue right now: not a reason to enroll again.
+    assert_eq!(expire(10).await.unwrap().rows_affected(), 1);
+    assert_eq!(ca("active", "retired").await.unwrap().rows_affected(), 1);
+    let r = round().await.unwrap();
+    assert!(r.recovery_only);
+    let st = d.state();
+    assert!(st.reenroll_since.is_none());
+    let e = st.last_error.clone().unwrap();
+    assert!(e.contains("could not be replaced"), "{e}");
+    assert!(mdm_agent::local::status_of(&st, false)
+        .reenrollment_needed
+        .is_none());
+
+    // Beyond the grace window: the user is told, and since when stays the same.
+    assert_eq!(ca("retired", "active").await.unwrap().rows_affected(), 1);
+    expire(181).await.unwrap();
+    let r = round().await.unwrap();
+    assert!(r.recovery_only);
+    let since = d.state().reenroll_since.expect("told to enroll again");
+    let r = round().await.unwrap();
+    assert!(r
+        .problems
+        .iter()
+        .any(|p| p.contains("re-enrollment needed")));
+    let st = d.state();
+    assert_eq!(st.reenroll_since, Some(since));
+    assert_eq!(
+        mdm_agent::local::status_of(&st, false).reenrollment_needed,
+        Some(since)
+    );
+    // What the service does after such a round: the held policy is applied, the notice stays.
+    agent::enforce_offline(&d.store, &d.sys, &plugins).unwrap();
+    assert_eq!(d.state().reenroll_since, Some(since));
+
+    // Back within the window: the certificate is replaced and the notice goes away.
+    expire(10).await.unwrap();
+    d.round().await;
+    let st = d.state();
+    assert!(st.reenroll_since.is_none() && st.last_error.is_none());
 }

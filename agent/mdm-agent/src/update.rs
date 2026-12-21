@@ -132,6 +132,13 @@ pub fn wants_desktop_addon(sys: &dyn Sys, flavour: &str) -> bool {
     }
 }
 
+/// A machine with a desktop and no tray yet: installed headless before the desktop was, or by hand
+/// (owner, 15 Dec 2026: the tray by default on every desktop). `--desktop no` is remembered.
+pub fn lacks_desktop_addon(sys: &dyn Sys, state_dir: &Path) -> bool {
+    crate::tray_start::has_desktop(sys)
+        && !sys.path_exists(&state_dir.join(crate::tray_start::NO_DESKTOP))
+}
+
 /// The architecture as package keys name it (`mdm_core::install::is_package_key`): Rust calls
 /// 32-bit x86 `x86`, the packages and the install scripts `i686`.
 pub fn package_arch(rust_arch: &str) -> &str {
@@ -257,8 +264,10 @@ pub async fn check(
     }
     // Agent and desktop add-on go together, in one package transaction.
     let mut wanted_pkgs = vec![(crate::names::PACKAGE, pkg.clone())];
-    if wants_desktop_addon(sys, &pkg.flavour) {
-        let Some(addon) = r.desktop_addon(&pkg.flavour) else {
+    let required = wants_desktop_addon(sys, &pkg.flavour);
+    let addon = r.desktop_addon(&pkg.flavour);
+    if required || (addon.is_some() && lacks_desktop_addon(sys, state_dir)) {
+        let Some(addon) = addon else {
             tracing::warn!(
                 version = %r.version,
                 "the release has no desktop add-on for {}; not updating (the tray would be lost)",
@@ -597,6 +606,18 @@ mod tests {
         let rpm = FakeSys::new(Platform::Linux);
         rpm.answer("rpm", 0, "mydm-agent-desktop-1.0.0-1.x86_64");
         assert!(wants_desktop_addon(&rpm, "suse-x86_64"));
+    }
+
+    /// A desktop without the add-on gets it with the next update, unless it was declined.
+    #[test]
+    fn desktops_get_the_tray_with_an_update() {
+        let state = Path::new("/var/lib/mydm");
+        let sys = FakeSys::new(Platform::Linux);
+        assert!(!lacks_desktop_addon(&sys, state));
+        sys.put("/usr/share/xsessions/xfce.desktop", "[Desktop Entry]\n");
+        assert!(lacks_desktop_addon(&sys, state));
+        sys.put("/var/lib/mydm/no-desktop-addon", "");
+        assert!(!lacks_desktop_addon(&sys, state));
     }
 
     #[test]

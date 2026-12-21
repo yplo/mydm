@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
-//! The offline root CA and the signing of intermediate CAs, as `mydmctl keytool ca-root-new` and
-//! `ca-sign-intermediate` do them (`mdm_pki::new_root`, `mdm_pki::sign_intermediate`), but with a
+//! The offline root CA, the next root of a rotation and the signing of intermediate CAs, as `mydmctl
+//! keytool ca-root-new`, `ca-root-next` and `ca-sign-intermediate` do them (`mdm_pki::new_root`,
+//! `mdm_pki::next_root`, `mdm_pki::sign_intermediate`), but with a
 //! pure-Rust key (`p256`, `p384`, `rsa`), so the browser needs no C code. The certificates carry the same
 //! extensions (tests compare them with `mdm-pki`'s), and the key file is `keytool`'s `RootCaFile`.
 //!
@@ -31,12 +32,21 @@ pub struct RootCaFile {
     pub sha256: String,
     /// PKCS#8 private key, base64url. Secret.
     pub key: String,
+    /// A next root only: its name and key signed by the root before it. Public; kept in the kit so a
+    /// registration that was interrupted can be done from the kit alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cross_certificate_pem: Option<String>,
 }
 
 impl RootCaFile {
     /// The public half as `POST /api/v1/pki/roots` takes it.
     pub fn public(&self) -> serde_json::Value {
-        serde_json::json!({"certificate_pem": self.certificate_pem})
+        match &self.cross_certificate_pem {
+            Some(x) => {
+                serde_json::json!({"certificate_pem": self.certificate_pem, "cross_certificate_pem": x})
+            }
+            None => serde_json::json!({"certificate_pem": self.certificate_pem}),
+        }
     }
 }
 
@@ -181,7 +191,7 @@ fn serial() -> SerialNumber {
     SerialNumber::from_slice(&b)
 }
 
-fn pem(label: &str, der: &[u8]) -> String {
+pub(crate) fn pem(label: &str, der: &[u8]) -> String {
     use base64_lines::encode;
     let mut out = format!("-----BEGIN {label}-----\n");
     for line in encode(der) {
@@ -222,6 +232,12 @@ mod base64_lines {
     }
 }
 
+/// Standard base64, whitespace ignored (the inside of a PEM block).
+pub(crate) fn base64_decode(s: &str) -> Option<Vec<u8>> {
+    base64_lines::decode(s.trim_end_matches(['=', '\r', '\n', ' ']))
+        .or_else(|| base64_lines::decode(s))
+}
+
 /// DER inside the first PEM block of any label.
 pub fn pem_to_der(text: &str) -> Result<Vec<u8>> {
     let body: String = text
@@ -233,7 +249,7 @@ pub fn pem_to_der(text: &str) -> Result<Vec<u8>> {
     base64_lines::decode(&body).context("not PEM")
 }
 
-fn sha256_hex(der: &[u8]) -> String {
+pub(crate) fn sha256_hex(der: &[u8]) -> String {
     hex::encode(Sha256::digest(der))
 }
 
@@ -287,6 +303,158 @@ pub fn new_root_for(
         certificate_pem: pem("CERTIFICATE", cert.der()),
         sha256: sha256_hex(cert.der()),
         key: crate::b64(&pkcs8),
+        cross_certificate_pem: None,
+    })
+}
+
+/// A root CA file opened for signing: its key as an rcgen issuer with the certificate's own name and
+/// key identifier (rcgen's reader of certificates needs `ring`, so x509-parser reads it here).
+struct Opened {
+    issuer: Issuer<'static, CaKey>,
+    key_type: KeyType,
+    subject: DistinguishedName,
+    /// The subject's DER, byte for byte.
+    subject_raw: Vec<u8>,
+    not_after: i64,
+}
+
+fn open_root(root: &RootCaFile) -> Result<Opened> {
+    let der = pem_to_der(&root.certificate_pem)?;
+    if sha256_hex(&der) != root.sha256 {
+        bail!("the root CA file is inconsistent");
+    }
+    let key = CaKey::from_pkcs8(&crate::unb64(&root.key).context("bad key in the root CA file")?)?;
+    let (_, cert) = x509_parser::parse_x509_certificate(&der)
+        .map_err(|_| anyhow::anyhow!("the root CA file's certificate can't be read"))?;
+    if cert.public_key().subject_public_key.data.as_ref() != key.der_bytes() {
+        bail!("the key in the root CA file is not the one of its certificate");
+    }
+    let ski = cert
+        .extensions()
+        .iter()
+        .find_map(|e| match e.parsed_extension() {
+            x509_parser::extensions::ParsedExtension::SubjectKeyIdentifier(k) => Some(k.0.to_vec()),
+            _ => None,
+        })
+        .context("the root CA certificate has no key identifier")?;
+    let subject = names(cert.subject(), "the root CA certificate")?;
+    let mut p = CertificateParams::default();
+    p.distinguished_name = subject.clone();
+    p.key_usages = ca_usages();
+    p.key_identifier_method = rcgen::KeyIdMethod::PreSpecified(ski);
+    Ok(Opened {
+        key_type: match key {
+            CaKey::P256(..) => KeyType::EcdsaP256,
+            CaKey::P384(..) => KeyType::EcdsaP384,
+            CaKey::Rsa(..) => KeyType::Rsa4096,
+        },
+        issuer: Issuer::new(p, key),
+        subject,
+        subject_raw: cert.subject().as_raw().to_vec(),
+        not_after: cert.validity().not_after.timestamp(),
+    })
+}
+
+/// Checks that a root CA file's certificate and key belong together.
+pub(crate) fn check_key(root: &RootCaFile) -> Result<()> {
+    open_root(root).map(|_| ())
+}
+
+/// Checks that a root CA made elsewhere can be this server's root: what [`check_key`] checks, that
+/// it may sign certificate authorities, hasn't ended, and has a key size the server takes.
+pub(crate) fn check_root(root: &RootCaFile) -> Result<KeyType> {
+    let opened = open_root(root)?;
+    let der = pem_to_der(&root.certificate_pem)?;
+    let (_, cert) = x509_parser::parse_x509_certificate(&der)
+        .map_err(|_| anyhow::anyhow!("the root CA's certificate can't be read"))?;
+    let path = cert
+        .basic_constraints()
+        .ok()
+        .flatten()
+        .context("this certificate is not a CA")?
+        .value
+        .path_len_constraint;
+    if path == Some(0) {
+        bail!("this root CA can't sign intermediate CAs (path length 0)");
+    }
+    if let Ok(Some(u)) = cert.key_usage() {
+        if !u.value.key_cert_sign() {
+            bail!("this root CA's key must not sign certificates (key usage)");
+        }
+    }
+    let now = OffsetDateTime::now_utc().unix_timestamp();
+    if opened.not_after <= now {
+        bail!("this root CA has ended");
+    }
+    let key = crate::unb64(&root.key).context("bad key in the root CA file")?;
+    if opened.key_type == KeyType::Rsa4096 && crate::formats::rsa_bits(&key) < Some(4096) {
+        bail!("an RSA root CA needs a key of at least 4096 bits");
+    }
+    // Its name must come out of what it signs unchanged, or no chain builds: tried here, before
+    // anything is registered.
+    let trial = CertificateParams::default()
+        .signed_by(&CaKey::generate(KeyType::EcdsaP256)?, &opened.issuer)?;
+    let (_, trial) = x509_parser::parse_x509_certificate(trial.der())
+        .map_err(|_| anyhow::anyhow!("this root CA can't sign here"))?;
+    same_name(trial.issuer(), &opened.subject_raw)?;
+    Ok(opened.key_type)
+}
+
+fn ca_usages() -> Vec<KeyUsagePurpose> {
+    vec![
+        KeyUsagePurpose::KeyCertSign,
+        KeyUsagePurpose::CrlSign,
+        KeyUsagePurpose::DigitalSignature,
+    ]
+}
+
+/// Names must match the root's subject byte for byte, or chains won't build.
+fn same_name(name: &x509_parser::x509::X509Name<'_>, root_subject: &[u8]) -> Result<()> {
+    if name.as_raw() != root_subject {
+        bail!("the root CA's name can't be copied exactly");
+    }
+    Ok(())
+}
+
+/// The next root of a rotation, as `keytool ca-root-next` (docs/design/root-ca-rotation.md): the old
+/// root's subject and key family with a new key, and `cross_certificate_pem`, the new root's name and
+/// key signed by the old one. A P-256 root is followed by a P-384 one, as in `mdm_pki::next_root`.
+pub fn next_root_ca(old: &RootCaFile, years: i64) -> Result<RootCaFile> {
+    let now = OffsetDateTime::now_utc();
+    let opened = open_root(old)?;
+    let old_end = OffsetDateTime::from_unix_timestamp(opened.not_after)
+        .context("the old root's end date can't be read")?;
+    if old_end <= now {
+        bail!("the old root has ended");
+    }
+    let key = CaKey::generate(match opened.key_type {
+        KeyType::Rsa4096 => KeyType::Rsa4096,
+        KeyType::EcdsaP256 | KeyType::EcdsaP384 => KeyType::EcdsaP384,
+    })?;
+    let mut p = CertificateParams::default();
+    p.distinguished_name = opened.subject.clone();
+    p.is_ca = IsCa::Ca(BasicConstraints::Constrained(1));
+    p.key_usages = ca_usages();
+    p.not_before = now - Duration::hours(1);
+    p.not_after = now + Duration::days(365 * years);
+    p.serial_number = Some(serial());
+    p.use_authority_key_identifier_extension = true;
+    let cert = p.self_signed(&key)?;
+    let (_, made) = x509_parser::parse_x509_certificate(cert.der())
+        .map_err(|_| anyhow::anyhow!("the new certificate can't be read"))?;
+    same_name(made.subject(), &opened.subject_raw)?;
+    // The cross-signed certificate ends with the old root, and carries no path length: rustls counts
+    // key rollover certificates, so a device that missed two rotations couldn't build the chain.
+    p.serial_number = Some(serial());
+    p.not_after = p.not_after.min(old_end);
+    p.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    let cross = p.signed_by(&key, &opened.issuer)?;
+    let pkcs8 = key.to_pkcs8().context("encoding the key")?;
+    Ok(RootCaFile {
+        certificate_pem: pem("CERTIFICATE", cert.der()),
+        sha256: sha256_hex(cert.der()),
+        key: crate::b64(&pkcs8),
+        cross_certificate_pem: Some(pem("CERTIFICATE", cross.der())),
     })
 }
 
@@ -380,34 +548,7 @@ fn names(subject: &x509_parser::x509::X509Name<'_>, what: &str) -> Result<Distin
 /// Signs an intermediate request with the root, as `keytool ca-sign-intermediate --years
 /// <years>`: path length 0, so an intermediate can't make further CAs.
 pub fn sign_intermediate(root: &RootCaFile, csr_pem: &str, years: i64) -> Result<String> {
-    let root_der = pem_to_der(&root.certificate_pem)?;
-    if sha256_hex(&root_der) != root.sha256 {
-        bail!("the root CA file is inconsistent");
-    }
-    let pkcs8 = crate::unb64(&root.key).context("bad key in the root CA file")?;
-    let key = CaKey::from_pkcs8(&pkcs8)?;
-    // The issuer from the root's own certificate: its subject and key identifier (rcgen's reader
-    // of certificates needs `ring`, so x509-parser reads it here).
-    let (_, root_cert) = x509_parser::parse_x509_certificate(&root_der)
-        .map_err(|_| anyhow::anyhow!("the root CA file's certificate can't be read"))?;
-    let ski = root_cert
-        .extensions()
-        .iter()
-        .find_map(|e| match e.parsed_extension() {
-            x509_parser::extensions::ParsedExtension::SubjectKeyIdentifier(k) => Some(k.0.to_vec()),
-            _ => None,
-        })
-        .context("the root CA certificate has no key identifier")?;
-    let mut ip = CertificateParams::default();
-    ip.distinguished_name = names(root_cert.subject(), "the root CA certificate")?;
-    ip.key_usages = vec![
-        KeyUsagePurpose::KeyCertSign,
-        KeyUsagePurpose::CrlSign,
-        KeyUsagePurpose::DigitalSignature,
-    ];
-    ip.key_identifier_method = rcgen::KeyIdMethod::PreSpecified(ski);
-    let root_subject = root_cert.subject().as_raw().to_vec();
-    let issuer = Issuer::new(ip, key);
+    let opened = open_root(root)?;
     let (dn, point) = check_request(&pem_to_der(csr_pem)?)?;
     let mut p = CertificateParams::default();
     p.distinguished_name = dn;
@@ -421,13 +562,10 @@ pub fn sign_intermediate(root: &RootCaFile, csr_pem: &str, years: i64) -> Result
     p.not_after = OffsetDateTime::now_utc() + Duration::days(365 * years);
     p.serial_number = Some(serial());
     p.use_authority_key_identifier_extension = true;
-    let cert = p.signed_by(&point, &issuer)?;
-    // The issuer name must be the root's subject byte for byte, or chains won't build.
+    let cert = p.signed_by(&point, &opened.issuer)?;
     let (_, made) = x509_parser::parse_x509_certificate(cert.der())
         .map_err(|_| anyhow::anyhow!("the new certificate can't be read"))?;
-    if made.issuer().as_raw() != root_subject.as_slice() {
-        bail!("the root CA's name can't be copied exactly");
-    }
+    same_name(made.issuer(), &opened.subject_raw)?;
     Ok(pem("CERTIFICATE", cert.der()))
 }
 
@@ -564,5 +702,78 @@ mod tests {
                 &der
             ));
         }
+    }
+
+    /// A next root made here passes the server's own check, and its chain holds for a device that
+    /// knows only the old root; the same for keytool's next root.
+    #[test]
+    fn next_roots_for_every_key_type() {
+        for (old_type, new_type) in [
+            (KeyType::EcdsaP256, mdm_pki::KeyType::EcdsaP384),
+            (KeyType::EcdsaP384, mdm_pki::KeyType::EcdsaP384),
+            (KeyType::Rsa4096, mdm_pki::KeyType::Rsa4096),
+        ] {
+            let der = |pem: &str| pem_to_der(pem).unwrap();
+            let old = new_root_for("R", Some("Example Corp"), Some("SG"), old_type, 5).unwrap();
+            let next = next_root_ca(&old, 20).unwrap();
+            let (old_der, next_der) = (der(&old.certificate_pem), der(&next.certificate_pem));
+            let cross = der(next.cross_certificate_pem.as_deref().unwrap());
+            mdm_pki::check_next_root(&next_der, Some(&cross), &old_der).unwrap();
+            assert_eq!(
+                mdm_pki::KeyType::of_cert(&next_der).unwrap(),
+                Some(new_type)
+            );
+            assert_ne!(next.sha256, old.sha256);
+            let (n, x, o) = (
+                mdm_pki::inspect(&next_der).unwrap(),
+                mdm_pki::inspect(&cross).unwrap(),
+                mdm_pki::inspect(&old_der).unwrap(),
+            );
+            assert_eq!(
+                x.not_after, o.not_after,
+                "the cross-signature ends with the old root"
+            );
+            assert!(n.not_after > o.not_after);
+            // Public half: both certificates, no key.
+            let public = next.public().to_string();
+            assert!(public.contains("cross_certificate_pem") && !public.contains(&next.key));
+            // An intermediate from the new root chains to both.
+            let (_, csr) = mdm_pki::new_intermediate_csr(mdm_pki::CaRole::ServerTls, "t").unwrap();
+            let int = sign_intermediate(&next, &pem("CERTIFICATE REQUEST", &csr), 5).unwrap();
+            let roots = [
+                mdm_pki::ChainRoot {
+                    cert: old_der.clone(),
+                    cross: None,
+                },
+                mdm_pki::ChainRoot {
+                    cert: next_der.clone(),
+                    cross: Some(cross.clone()),
+                },
+            ];
+            assert_eq!(
+                mdm_pki::chain_to_roots(&der(&int), &roots),
+                vec![next_der.clone(), cross, old_der]
+            );
+            // And once more, from the next root, by keytool's code.
+            let key = crate::unb64(&next.key).unwrap();
+            let third = mdm_pki::next_root(&next_der, &key, 20).unwrap();
+            mdm_pki::check_next_root(&third.cert, Some(&third.cross), &next_der).unwrap();
+        }
+    }
+
+    #[test]
+    fn no_next_root_from_a_wrong_or_ended_one() {
+        let old = new_root("R", 5).unwrap();
+        // Another root's key beside this certificate.
+        let mixed = RootCaFile {
+            key: new_root("R", 5).unwrap().key,
+            ..old.clone()
+        };
+        let e = next_root_ca(&mixed, 20).unwrap_err().to_string();
+        assert!(e.contains("not the one of its certificate"), "{e}");
+        let ended = new_root("R", 0);
+        // A root of 0 years ended when it was made.
+        let e = next_root_ca(&ended.unwrap(), 20).unwrap_err().to_string();
+        assert!(e.contains("ended"), "{e}");
     }
 }

@@ -11,6 +11,8 @@ import { api, type Group } from "./api";
 import { fail, type Flash, Msg, useLoad } from "./pages";
 import { Empty, Note, ObjLink, Section } from "./ui";
 import { fmtDateTime, t, tn } from "./i18n";
+import type { Change } from "./changes";
+import { SaveBar } from "./saveBar";
 import { Paged } from "./readable";
 
 export type ActionKind = "notify" | "quarantine" | "lock" | "pause_work_apps";
@@ -84,12 +86,23 @@ function clean(steps: Step[]): Step[] {
   }));
 }
 
+/** The steps in words, one per step, for the list of unsaved changes. */
+export function planChanges(before: { enabled: boolean; steps: Step[] }, after: { enabled: boolean; steps: Step[] }): Change[] {
+  const text = (s?: Step) => s && `${waitLabel(s.after_hours)}: ${[actionLabel(s.action), s.message, s.vlan].filter(Boolean).join(", ")}`;
+  const [a, b] = [clean(before.steps), clean(after.steps)];
+  const out: Change[] = before.enabled === after.enabled ? [] : [{ label: t("On"), from: before.enabled ? t("Yes") : t("No"), to: after.enabled ? t("Yes") : t("No") }];
+  for (let i = 0; i < Math.max(a.length, b.length); i++) if (text(a[i]) !== text(b[i])) out.push({ label: t("Step {n}", { n: i + 1 }), from: text(a[i]), to: text(b[i]) });
+  return out;
+}
+
 function PlanEditor({ group, plan, reload }: { group: Group; plan?: Plan; reload: () => void }) {
   const [steps, setSteps] = useState<Step[]>(plan?.steps ?? []);
   const [enabled, setEnabled] = useState(plan?.enabled ?? true);
   const [msg, setMsg] = useState<Flash>(null);
   const [busy, setBusy] = useState(false);
   const problems = planProblems(steps);
+  const saved = { enabled: plan?.enabled ?? true, steps: plan?.steps ?? [] };
+  const changes = planChanges(saved, { enabled, steps });
   const url = `/device-groups/${group.id}/compliance-actions`;
   const change = (i: number, p: Partial<Step>) => setSteps(steps.map((s, j) => (j === i ? { ...s, ...p } : s)));
 
@@ -111,6 +124,7 @@ function PlanEditor({ group, plan, reload }: { group: Group; plan?: Plan; reload
     try {
       await api.del(url);
       setSteps([]);
+      setEnabled(true);
       reload();
     } catch (e) {
       setMsg(fail(e));
@@ -167,9 +181,6 @@ function PlanEditor({ group, plan, reload }: { group: Group; plan?: Plan; reload
         <label className="check">
           <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /> {t("On")}
         </label>
-        <button className="primary" disabled={busy || problems.length > 0} onClick={save}>
-          {t("Save")}
-        </button>
         {plan && (
           <button disabled={busy} onClick={remove}>
             {t("Remove plan")}
@@ -177,7 +188,22 @@ function PlanEditor({ group, plan, reload }: { group: Group; plan?: Plan; reload
         )}
       </div>
       {steps.length > 0 && problems.map((p) => <Note key={p} tone="bad">{p}</Note>)}
-      <Msg msg={msg} />
+      <SaveBar
+        title={group.name}
+        open={changes.length > 0}
+        changes={changes}
+        onDiscard={() => {
+          setSteps(saved.steps);
+          setEnabled(saved.enabled);
+        }}
+        busy={busy}
+        msg={msg}
+        onCloseMsg={() => setMsg(null)}
+      >
+        <button className="primary" disabled={busy || problems.length > 0} onClick={save}>
+          {t("Save")}
+        </button>
+      </SaveBar>
     </fieldset>
   );
 }

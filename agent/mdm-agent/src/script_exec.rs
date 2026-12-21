@@ -679,7 +679,7 @@ mod imp {
         })
     }
 
-    fn token_sid(token: HANDLE) -> Option<String> {
+    pub(crate) fn token_sid(token: HANDLE) -> Option<String> {
         let mut need = 0u32;
         unsafe { GetTokenInformation(token, TokenUser, null_mut(), 0, &mut need) };
         if need == 0 {
@@ -835,6 +835,8 @@ mod imp {
 
 #[cfg(windows)]
 pub use imp::os_session;
+#[cfg(windows)]
+pub(crate) use imp::token_sid;
 pub use imp::{execute, hand_to, interpreter_path, sessions, user_runs_root};
 
 #[cfg(test)]

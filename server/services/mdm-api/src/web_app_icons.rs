@@ -10,8 +10,9 @@
 //! Pure functions: the handler stores what they return.
 
 use mdm_core::web_apps::{ICO_SIZES, MASKABLE_SIZES, PNG_SIZES};
+use mdm_pkgicon::{raster::bitmap, svg};
 use resvg::tiny_skia::{
-    Color, ColorU8, FillRule, FilterQuality, Paint, PathBuilder, Pixmap, PixmapPaint, Rect, Stroke,
+    Color, FillRule, FilterQuality, Paint, PathBuilder, Pixmap, PixmapPaint, Rect, Stroke,
     Transform,
 };
 use resvg::usvg;
@@ -79,37 +80,13 @@ fn looks_svg(b: &[u8]) -> bool {
     head.contains("<svg")
 }
 
-/// Refuse anything an SVG could use to reach outside itself or run code. Strict on purpose: an
-/// icon needs none of it.
-fn check_svg(text: &str) -> Result<(), IconError> {
-    let t = text.to_ascii_lowercase();
-    for (needle, what) in [
-        ("<script", "a script"),
-        ("<foreignobject", "foreign content"),
-        ("<image", "an embedded image"),
-        ("<text", "text (no fonts on the server)"),
-        ("<!entity", "an entity declaration"),
-        ("@import", "a style sheet import"),
-        ("javascript:", "a script address"),
-    ] {
-        if t.contains(needle) {
-            return Err(IconError::Unsafe(what));
-        }
-    }
-    // Every reference must point inside the file (`#id`).
-    for key in ["href", "url("] {
-        let mut rest = t.as_str();
-        while let Some(i) = rest.find(key) {
-            rest = &rest[i + key.len()..];
-            let v = rest.trim_start_matches(|c: char| {
-                c.is_whitespace() || c == '=' || c == '"' || c == '\''
-            });
-            if !v.starts_with('#') {
-                return Err(IconError::Unsafe("a reference outside the file"));
-            }
-        }
-    }
-    Ok(())
+/// An SVG that passed `mdm_pkgicon::svg`'s gate.
+fn svg(bytes: &[u8], from: svg::From) -> Result<Box<usvg::Tree>, IconError> {
+    let text = std::str::from_utf8(bytes).map_err(|_| IconError::Unreadable("not UTF-8".into()))?;
+    svg::read(text, from).map(Box::new).map_err(|e| match e {
+        svg::SvgError::Refused(what) => IconError::Unsafe(what),
+        svg::SvgError::Unreadable(why) => IconError::Unreadable(why),
+    })
 }
 
 fn read(bytes: &[u8]) -> Result<Source, IconError> {
@@ -130,16 +107,12 @@ fn read(bytes: &[u8]) -> Result<Source, IconError> {
         if bytes.len() > MAX_SVG {
             return Err(IconError::TooLarge);
         }
-        let text =
-            std::str::from_utf8(bytes).map_err(|_| IconError::Unreadable("not UTF-8".into()))?;
-        check_svg(text)?;
-        let tree = usvg::Tree::from_data(bytes, &usvg::Options::default())
-            .map_err(|e| IconError::Unreadable(e.to_string()))?;
+        let tree = svg(bytes, svg::From::Admin)?;
         let s = tree.size();
         if (s.width() - s.height()).abs() > 0.5 {
             return Err(IconError::NotSquare);
         }
-        return Ok(Source::Svg(Box::new(tree)));
+        return Ok(Source::Svg(tree));
     }
     Err(IconError::Format)
 }
@@ -197,65 +170,6 @@ fn found_ico(b: &[u8]) -> Result<Pixmap, IconError> {
     best.ok_or_else(bad)
 }
 
-/// A device-independent bitmap as `.ico` files hold them: uncompressed, bottom-up, followed by a
-/// 1-bit mask of transparent pixels.
-fn bitmap(d: &[u8]) -> Option<Pixmap> {
-    let u32_at = |i: usize| Some(u32::from_le_bytes(d.get(i..i + 4)?.try_into().ok()?));
-    let header = u32_at(0)? as usize;
-    let (w, h) = (u32_at(4)? as usize, u32_at(8)? as usize / 2);
-    let bpp = u16::from_le_bytes([*d.get(14)?, *d.get(15)?]) as usize;
-    if header < 40 || u32_at(16)? != 0 || !(1..=256).contains(&w) || !(1..=256).contains(&h) {
-        return None;
-    }
-    let colours = match bpp {
-        1 | 4 | 8 => match u32_at(32)? as usize {
-            0 => 1 << bpp,
-            n if n <= 1 << bpp => n,
-            _ => return None,
-        },
-        24 | 32 => 0,
-        _ => return None,
-    };
-    let palette = d.get(header..header.checked_add(4 * colours)?)?;
-    let pixels = &d[header + 4 * colours..];
-    let stride = (w * bpp).div_ceil(32) * 4;
-    let mask_stride = w.div_ceil(32) * 4;
-    let mask = pixels.get(stride * h..).unwrap_or_default();
-    let mut rgba = vec![[0u8; 4]; w * h];
-    for y in 0..h {
-        let row = pixels.get(stride * y..stride * (y + 1))?;
-        for x in 0..w {
-            let (c, a) = match bpp {
-                32 => (&row[4 * x..], row[4 * x + 3]),
-                24 => (&row[3 * x..], 255),
-                _ => {
-                    let bit = x * bpp;
-                    let i = (row[bit / 8] as usize >> (8 - bpp - bit % 8)) & ((1 << bpp) - 1);
-                    (palette.get(4 * i..4 * i + 4)?, 255)
-                }
-            };
-            rgba[(h - 1 - y) * w + x] = [c[2], c[1], c[0], a];
-        }
-    }
-    // Old 32-bit icons leave the alpha channel empty and only use the mask.
-    let use_mask = bpp != 32 || rgba.iter().all(|p| p[3] == 0);
-    let mut out = Pixmap::new(w as u32, h as u32)?;
-    for y in 0..h {
-        for x in 0..w {
-            let i = (h - 1 - y) * w + x;
-            let [r, g, b, mut a] = rgba[i];
-            if use_mask {
-                let hidden = mask
-                    .get(mask_stride * y + x / 8)
-                    .is_some_and(|m| m >> (7 - x % 8) & 1 == 1);
-                a = if hidden { 0 } else { 255 };
-            }
-            out.pixels_mut()[i] = ColorU8::from_rgba(r, g, b, a).premultiply();
-        }
-    }
-    Some(out)
-}
-
 /// An icon file from a site, and how many pixels it is worth.
 fn read_found(b: &[u8]) -> Result<(Source, u32), IconError> {
     if b.starts_with(&[0, 0, 1, 0]) || is_png(b) {
@@ -273,19 +187,7 @@ fn read_found(b: &[u8]) -> Result<(Source, u32), IconError> {
     if b.len() > MAX_FOUND_SVG {
         return Err(IconError::TooLarge);
     }
-    let text = std::str::from_utf8(b).map_err(|_| IconError::Unreadable("not UTF-8".into()))?;
-    check_svg(text)?;
-    // A few nested copies, patterns or filters can cost any amount of memory and time.
-    let t = text.to_ascii_lowercase();
-    if ["<use", "<pattern", "<filter", "<mask"]
-        .iter()
-        .any(|x| t.contains(x))
-    {
-        return Err(IconError::Unsafe("copies, patterns, masks or filters"));
-    }
-    let tree = usvg::Tree::from_data(b, &usvg::Options::default())
-        .map_err(|e| IconError::Unreadable(e.to_string()))?;
-    Ok((Source::Svg(Box::new(tree)), SVG_PX))
+    Ok((Source::Svg(svg(b, svg::From::Outside)?), SVG_PX))
 }
 
 /// Make the set from the best of the icon files found on a site (given best first; the largest

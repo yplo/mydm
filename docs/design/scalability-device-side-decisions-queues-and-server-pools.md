@@ -51,6 +51,14 @@ The server never computes applicability for each device across the whole catalog
 - **Reads off the primary:** console reports and dashboards read from replicas where they exist.
 - **Maintenance:** partitions are dropped by age instead of deleting rows, and autovacuum is tuned for append-heavy tables.
 
+<!-- toc:begin -->
+**Contents**
+
+- [Build spec: ingest queue](#build-spec-ingest-queue)
+- [Build spec: monthly partitions](#build-spec-monthly-partitions)
+- [Build spec: download pacing per group](#build-spec-download-pacing-per-group)
+<!-- toc:end -->
+
 ## Build spec: ingest queue
 
 Status: approved by the owner on 7 Dec 2026 (phase 1, "Device API and sync") with the recommended options: queue only when busy, on by default. Built (merged 9 Dec 2026): `mdm-device/src/ingest.rs` (`admit` decides, `spawn` starts the worker), `mdm_db::ingest`, `mdm-api/src/ingest.rs`, migration `20261207001300_ingest_queue`; tests `mdm-device/tests/ingest_flow.rs`.
@@ -164,10 +172,191 @@ column.
 until nothing is waiting; an older server ignores the table and would leave its entries unapplied.
 
 **Later steps, each on its own:** (2) `device_reports`, `inventory_changes` and `compliance_results`
-partitioned by month; (3) summary tables for the dashboards; (4) rollout pacing per group; (5) pools
+partitioned by month; (3) summary tables for the dashboards: not needed so far, measured 19 Dec 2026
+with 10,000 devices and 6.6 million compliance results (the home page's fleet queries take 16 ms, the
+failing rules 0.8 s; the framework view took 21 s and was rewritten to about 4 s); (4) rollout pacing per group; (5) pools
 and CPU shares from the supervisor.
 
 **Decided by the owner** (7 Dec 2026)
 
 1. Queue only when busy (not always).
 2. `ingest.max_waiting` is 50,000 by default (not 0, off until an admin turns it on).
+
+## Build spec: monthly partitions
+
+Step 2 of the later steps above, written 19 Dec 2026, merged the same day (`feature/history-partitions`). Server only:
+no change to the device API, the admin API or an agent.
+
+**Why.** `device_reports`, `inventory_changes` and `compliance_results` are the three tables every device
+keeps adding to. They are one heap each today, so the nightly cleanup deletes old rows one by one, the
+space stays allocated and the indexes keep growing. Split by month, old months are dropped whole.
+
+**Layout**
+
+| Table | Split by | Limit (setting) |
+| --- | --- | --- |
+| `device_reports` | `received_at` | `history.report_days` (90) |
+| `inventory_changes` | `received_at` | `history.inventory_change_days` (0, keeps everything) |
+| `compliance_results` | `checked_at` | `history.compliance_days` (365) |
+
+- One partition per calendar month (UTC), named `<table>_y2027m01`, made three months ahead, and one
+  default partition for rows no month takes (a device's `checked_at` far in the future, the newest
+  rows of a month that was dropped). Not split by tenant: every index already starts with the device or the tenant, and partitions
+  per tenant would multiply the tables.
+- The primary key becomes `(id, <split column>)`, because PostgreSQL needs the split column in it. `id`
+  still comes from the same sequence. Nothing refers to these rows by a foreign key.
+- Row-level security is enabled, forced and given the `mdm_tenant` policy on the table and on every
+  partition, so `every_tenant_table_has_the_forced_policy` keeps holding for each of them.
+
+**Upgrade.** The migration renames each table, makes the split table under the old name and attaches the
+old one as the partition of everything up to the end of the current month. No row is copied. It reads each
+table once (to check the range) and builds one index, during which the server is starting anyway; about a
+minute per ten million rows on the dev PC is the figure to confirm. Nothing to do by hand.
+
+**Making and dropping months.** A function in the database, `mdm_history_partitions()`, makes missing
+months. `mdm-api` calls it at its start and with the nightly cleanup. It runs with the rights of the role
+that owns the tables, so it works with a login per service (`feature/service-db-roles`), takes no
+arguments, and can only make partitions of these three tables.
+
+The nightly cleanup keeps its rules, above all that the newest report of each device, and its newest
+result per rule, always stay:
+
+1. Rows past the tenant's limit are deleted as today, in batches. Tenants can have different limits.
+2. Before that, a month that has ended for more than the longest limit of any tenant is taken off the
+   table, the rows that must stay are put into the default partition, and the month is dropped, in one
+   transaction. Only the nightly run does this; a run started by a person deletes row by row. A
+   limit of 0 for any tenant means no month of that table is dropped.
+
+```mermaid
+stateDiagram-v2
+  [*] --> ahead: made three months before
+  ahead --> current: its month starts
+  current --> ended: its month ends
+  ended --> [*]: past the longest limit, rows that must stay moved, dropped
+```
+
+**A trap this closes.** The cleanup picks rows by `ctid`, their place in the table's file. Every partition
+has its own file, so on a split table that would delete unrelated rows that sit at the same place in
+another month. The new cleanup names rows of these tables by their primary key. A server rolled back to the previous
+release would still run the old statement, so the migration makes the guard triggers refuse it: they accept
+the delete flag `mdm.history_prune` only with the new value, and `compliance_results` gets a guard against the old one.
+The old release's nightly cleanup then stops at `device_reports`, the first history table, with an error
+in the log, and prunes no history.
+
+**Rollback.** The previous release reads and writes the split tables like before. Only its pruning of
+history stops, as above, and months three months ahead run out into the default partition, which is
+harmless: the next upgrade moves those rows into their month when it makes it.
+
+**Failure cases**
+
+- Making a month fails (no rights, no space): rows go to the default partition, the server log says so,
+  and the next night tries again. The same when a month can't be dropped: its rows are deleted one by one. Reports are never refused.
+- The default partition holds rows of a month that is about to be made: they are moved in the same
+  transaction.
+- The server stops while a month is being dropped: the transaction is undone and nothing is lost.
+
+**Tests**
+
+- The migration on a database of the previous release with rows in all three tables, in several months and
+  for two tenants: every row is still there, with the same `id`, and the old release's statements still
+  insert and read.
+- The prune with rows of different months at the same `ctid`: only the old row goes (it fails with the old
+  statement).
+- The old statement is refused by the guard.
+- A month past every limit is dropped, and the newest report of a silent device is still shown.
+- Limits that differ per tenant, and a limit of 0: nothing is dropped too early.
+- Requests of one tenant never see another tenant's rows through a partition.
+- A row dated two years ahead, and the month made later.
+- `EXPLAIN` of the device page's queries uses an index on every partition.
+
+**Not in this step:** `audit_log` (its hash chain needs every row), batched `COPY`, summary tables, pacing
+and connection pools. Each stays a step of its own.
+
+## Build spec: download pacing per group
+
+Step 4 of the later steps above, approved by the owner on 20 Dec 2026 with the recommended answers
+(at the end). Additive to contract §37 (§37.1).
+
+**Why.** Trial groups, A/B tests and stages decide *which* devices get a new version, and when. They
+don't limit how many fetch it at once: an app version reaches a whole device group in one signed
+policy, and every device of that group asks the server for the same installer at its next sync. A
+300 MB installer for 200 devices is 60 GB in a few minutes over one link. An edge at a branch site
+helps there, but not at the main office, at sites without an edge, or before the edge has the file.
+
+**What an admin sets**
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `content.downloads_at_once` (Settings, Content) | 0, no limit | Package downloads one device API process serves at the same time |
+| `content.group_downloads_at_once` (Settings, Content) | 0, no limit | The same for each device group |
+| On a group's page: **Downloads at once** | empty, as above | This group's own number, for example 3 for a site on a slow line |
+
+With the defaults nothing changes for an existing installation.
+
+**How it works**
+
+1. A device asks for a file with the new request header `Mdm-Download: scheduled`, which says "I may be
+   told to wait".
+2. `mdm-device` takes one slot for the whole process and one for the device's group, and gives both back
+   when the transfer ends, breaks off or has run for 30 minutes (so a stalled device can't block its
+   group; its transfer goes on).
+3. With no slot free the answer is `503 busy` with `Retry-After`, the same answer and backoff as §37:
+   `devices.busy_retry_secs` plus up to 20 % at random.
+4. The agent reports the setting `pending` with "waiting for its turn to download", applies everything
+   else of the round, and tries again after the wait.
+
+```mermaid
+sequenceDiagram
+  participant D as Device
+  participant S as mdm-device
+  D->>S: GET content, Mdm-Download scheduled
+  alt a slot is free
+    S-->>D: 200 and the file
+    Note over S: slot given back at the end
+  else the group or the server is full
+    S-->>D: 503 busy, Retry-After
+    Note over D: setting pending, held policy enforced
+    D->>S: asks again after the wait
+  end
+```
+
+**Never told to wait:** a download a person asked for in the App Store, **Force now** and `mdm.critical`
+packages, Windows updates and their catalog, agent releases, scripts, icons, images under 5 MB or of
+unknown size, and edges filling their cache. The agent leaves the header out for these, and the server never refuses a request without it.
+
+**Older agents and servers (rule 5).** The header is what keeps older agents safe: today's Android agent
+reports a failed download as a `failed` setting, so a `503` would make the phone non-compliant. An agent
+without the header is always served, and still takes a slot, so newer devices make room for it. A new
+agent against an older server sends a header that is ignored.
+
+**Failure cases**
+
+- The server restarts: the counters start at zero, transfers that were cut are asked for again.
+- The group's number is lowered during transfers: they finish, and no new one starts until there is room.
+- A device keeps meeting a full group: after 6 hours of waiting for the same file it leaves the header out
+  once, so no device waits for ever.
+- Two server processes: each counts for itself, as with `devices.max_concurrent`.
+
+**Where it goes**
+
+| Part | Change |
+| --- | --- |
+| `mdm-device` | `pacing.rs` (slots, held by the response stream), used by `content.rs` `device_download` |
+| `mdm-db` | migration: table `group_pacing` (`tenant_id`, `device_group_id`, `downloads_at_once`) with row-level security; the two settings |
+| `mdm-api` | `GET` and `PUT /api/v1/device-groups/{id}/pacing` (`group.view`, `group.edit`), audited as `group.pacing` |
+| Agents | Rust `content.rs` and `agent.rs`; Android `HttpClient`, `AppInstaller` |
+| Console, `mydmctl` | the two settings appear by themselves; the number on the group's page; `mydmctl groups pacing` |
+| Documents | contract §37, `docs/UPDATES.md`, `docs/UPGRADING.md` (nothing to do by hand) |
+
+**Tests:** slots given back at the end of a transfer, when the device disconnects and after 30 minutes; a
+full group refused while another group is served; a request without the header always served; an
+unchanged server with the defaults; the Rust and the Android agent report `pending`, never `failed`, and
+finish after the wait; the header left out for each case above; another tenant's group is never read.
+Lab: ten agents in containers and a group limit of 2, counting transfers at the same time.
+
+**Decided** (owner, 20 Dec 2026)
+
+1. Off by default, so an upgrade changes nothing.
+2. Windows updates through the built-in WSUS endpoint are left out: Windows Update's own
+   client fetches those, and an error there shows up as a failed update. They can be spread with
+   **Settings, Windows update deployment**.

@@ -186,6 +186,7 @@ public final class AgentStore {
         if (error == null) {
             s.put("last_sync", at.toString());
             s.remove("last_error");
+            s.remove(REENROLL_SINCE);
         } else {
             s.put("last_error", error.length() > 300 ? error.substring(0, 300) : error);
         }
@@ -194,6 +195,21 @@ public final class AgentStore {
             s.put("checked_at", at.toString());
         }
         writeAtomic("status.json", s.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    /**
+     * Since when the server refuses to renew the expired certificate (the grace window is over), so
+     * only enrolling again helps; gone after the next full round.
+     */
+    public static final String REENROLL_SINCE = "reenroll_since";
+
+    /** True when this is new, so the person is told once. */
+    public synchronized boolean markReenrollNeeded(java.time.Instant at) {
+        JSONObject s = status();
+        if (s.has(REENROLL_SINCE)) return false;
+        s.put(REENROLL_SINCE, at.toString());
+        writeAtomic("status.json", s.toString().getBytes(StandardCharsets.UTF_8));
+        return true;
     }
 
     /** What the last look at the installed apps found (core {@code Provenance}); empty before it. */

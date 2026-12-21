@@ -1,0 +1,682 @@
+{
+  "cases": [
+    {
+      "expected": {
+        "deadline": "2026-12-24T10:00:00Z",
+        "decision": "ask",
+        "snoozes_left": 3
+      },
+      "facts": {
+        "in_use": true
+      },
+      "item": "app:com.example.notes:7",
+      "kind": "app",
+      "later": [
+        {
+          "later": "one_hour",
+          "until": "2026-12-21T11:00:00Z"
+        },
+        {
+          "later": "four_hours",
+          "until": "2026-12-21T14:00:00Z"
+        },
+        {
+          "later": "tomorrow",
+          "until": "2026-12-22T00:00:00Z"
+        }
+      ],
+      "minute_of_day": 1080,
+      "name": "first question",
+      "now": "2026-12-21T10:00:00Z",
+      "setting": {},
+      "state": {}
+    },
+    {
+      "expected": {
+        "decision": "go",
+        "why": "not_in_use"
+      },
+      "facts": {
+        "in_use": false
+      },
+      "item": "app:com.example.notes:7",
+      "kind": "app",
+      "later": [
+        {
+          "later": "one_hour",
+          "until": "2026-12-21T11:00:00Z"
+        },
+        {
+          "later": "four_hours",
+          "until": "2026-12-21T14:00:00Z"
+        },
+        {
+          "later": "tomorrow",
+          "until": "2026-12-22T00:00:00Z"
+        }
+      ],
+      "minute_of_day": 1080,
+      "name": "nobody is using it",
+      "now": "2026-12-21T10:00:00Z",
+      "setting": {},
+      "state": {}
+    },
+    {
+      "expected": {
+        "decision": "go",
+        "why": "not_in_use"
+      },
+      "facts": {},
+      "item": "app:com.example.notes:7",
+      "kind": "app",
+      "later": [
+        {
+          "later": "one_hour",
+          "until": "2026-12-21T11:00:00Z"
+        },
+        {
+          "later": "four_hours",
+          "until": "2026-12-21T14:00:00Z"
+        },
+        {
+          "later": "tomorrow",
+          "until": "2026-12-22T00:00:00Z"
+        }
+      ],
+      "minute_of_day": 1080,
+      "name": "not known never holds",
+      "now": "2026-12-21T10:00:00Z",
+      "setting": {},
+      "state": {}
+    },
+    {
+      "expected": {
+        "deadline": "2026-12-24T10:00:00Z",
+        "decision": "ask",
+        "snoozes_left": 3
+      },
+      "facts": {
+        "in_use": false
+      },
+      "item": "restart",
+      "kind": "restart",
+      "later": [
+        {
+          "later": "one_hour",
+          "until": "2026-12-21T11:00:00Z"
+        },
+        {
+          "later": "four_hours",
+          "until": "2026-12-21T14:00:00Z"
+        },
+        {
+          "later": "tomorrow",
+          "until": "2026-12-22T00:00:00Z"
+        }
+      ],
+      "minute_of_day": 1080,
+      "name": "a restart always asks",
+      "now": "2026-12-21T10:00:00Z",
+      "setting": {},
+      "state": {}
+    },
+    {
+      "expected": {
+        "deadline": "2026-12-24T09:00:00Z",
+        "decision": "ask",
+        "snoozes_left": 3
+      },
+      "facts": {
+        "in_use": true
+      },
+      "item": "app:com.example.notes:7",
+      "kind": "app",
+      "later": [
+        {
+          "later": "one_hour",
+          "until": "2026-12-21T11:00:00Z"
+        },
+        {
+          "later": "four_hours",
+          "until": "2026-12-21T14:00:00Z"
+        },
+        {
+          "later": "tomorrow",
+          "until": "2026-12-22T00:00:00Z"
+        }
+      ],
+      "minute_of_day": 1080,
+      "name": "asked before",
+      "now": "2026-12-21T10:00:00Z",
+      "setting": {},
+      "state": {
+        "first": "2026-12-21T09:00:00Z"
+      }
+    },
+    {
+      "expected": {
+        "deadline": "2026-12-24T09:00:00Z",
+        "decision": "ask",
+        "snoozes_left": 0
+      },
+      "facts": {
+        "in_use": true
+      },
+      "item": "app:com.example.notes:7",
+      "kind": "app",
+      "later": [],
+      "minute_of_day": 1080,
+      "name": "no snoozes in the policy",
+      "now": "2026-12-21T10:00:00Z",
+      "setting": {
+        "max_snoozes": 0
+      },
+      "state": {
+        "first": "2026-12-21T09:00:00Z"
+      }
+    },
+    {
+      "expected": {
+        "deadline": "2026-12-24T07:30:00Z",
+        "decision": "snoozed",
+        "snoozes_left": 2,
+        "until": "2026-12-21T10:30:00Z"
+      },
+      "facts": {
+        "in_use": true
+      },
+      "item": "app:com.example.notes:7",
+      "kind": "app",
+      "later": [
+        {
+          "later": "one_hour",
+          "until": "2026-12-21T11:00:00Z"
+        },
+        {
+          "later": "four_hours",
+          "until": "2026-12-21T14:00:00Z"
+        },
+        {
+          "later": "tomorrow",
+          "until": "2026-12-22T00:00:00Z"
+        }
+      ],
+      "minute_of_day": 1080,
+      "name": "put off",
+      "now": "2026-12-21T10:00:00Z",
+      "setting": {},
+      "state": {
+        "first": "2026-12-21T07:30:00Z",
+        "snoozed_at": "2026-12-21T09:30:00Z",
+        "snoozes": 1,
+        "until": "2026-12-21T10:30:00Z"
+      }
+    },
+    {
+      "expected": {
+        "deadline": "2026-12-24T07:30:00Z",
+        "decision": "snoozed",
+        "snoozes_left": 2,
+        "until": "2026-12-21T10:30:00Z"
+      },
+      "facts": {
+        "in_use": false
+      },
+      "item": "app:com.example.notes:7",
+      "kind": "app",
+      "later": [
+        {
+          "later": "one_hour",
+          "until": "2026-12-21T11:00:00Z"
+        },
+        {
+          "later": "four_hours",
+          "until": "2026-12-21T14:00:00Z"
+        },
+        {
+          "later": "tomorrow",
+          "until": "2026-12-22T00:00:00Z"
+        }
+      ],
+      "minute_of_day": 1080,
+      "name": "put off holds while locked too",
+      "now": "2026-12-21T10:00:00Z",
+      "setting": {},
+      "state": {
+        "first": "2026-12-21T07:30:00Z",
+        "snoozed_at": "2026-12-21T09:30:00Z",
+        "snoozes": 1,
+        "until": "2026-12-21T10:30:00Z"
+      }
+    },
+    {
+      "expected": {
+        "decision": "countdown",
+        "until": "2026-12-21T10:30:00Z"
+      },
+      "facts": {
+        "in_use": true
+      },
+      "item": "app:com.example.notes:7",
+      "kind": "app",
+      "later": [],
+      "minute_of_day": 1080,
+      "name": "put off, the countdown comes first",
+      "now": "2026-12-21T10:00:00Z",
+      "setting": {
+        "countdown_minutes": 30,
+        "deadline_hours": 4,
+        "max_snoozes": 1,
+        "restart_min_battery": 50
+      },
+      "state": {
+        "first": "2026-12-21T06:30:00Z",
+        "snoozed_at": "2026-12-21T09:30:00Z",
+        "snoozes": 1,
+        "until": "2026-12-21T10:30:00Z"
+      }
+    },
+    {
+      "expected": {
+        "deadline": "2026-12-24T07:30:00Z",
+        "decision": "ask",
+        "snoozes_left": 0
+      },
+      "facts": {
+        "in_use": true
+      },
+      "item": "app:com.example.notes:7",
+      "kind": "app",
+      "later": [],
+      "minute_of_day": 1080,
+      "name": "snooze over",
+      "now": "2026-12-21T10:00:00Z",
+      "setting": {},
+      "state": {
+        "first": "2026-12-21T07:30:00Z",
+        "snoozed_at": "2026-12-21T09:00:00Z",
+        "snoozes": 3,
+        "until": "2026-12-21T10:00:00Z"
+      }
+    },
+    {
+      "expected": {
+        "deadline": "2026-12-24T10:00:00Z",
+        "decision": "snoozed",
+        "snoozes_left": 1,
+        "until": "2026-12-21T14:00:00Z"
+      },
+      "facts": {
+        "in_use": true
+      },
+      "item": "app:com.example.notes:7",
+      "kind": "app",
+      "later": [
+        {
+          "later": "one_hour",
+          "until": "2026-12-21T11:00:00Z"
+        },
+        {
+          "later": "four_hours",
+          "until": "2026-12-21T14:00:00Z"
+        },
+        {
+          "later": "tomorrow",
+          "until": "2026-12-22T00:00:00Z"
+        }
+      ],
+      "minute_of_day": 1080,
+      "name": "clock set back while put off",
+      "now": "2026-12-21T10:00:00Z",
+      "setting": {},
+      "state": {
+        "first": "2027-12-20T10:00:00Z",
+        "snoozed_at": "2027-12-21T08:00:00Z",
+        "snoozes": 2,
+        "until": "2027-12-21T12:00:00Z"
+      }
+    },
+    {
+      "expected": {
+        "decision": "countdown",
+        "until": "2026-12-21T10:15:00Z"
+      },
+      "facts": {
+        "in_use": true
+      },
+      "item": "app:com.example.notes:7",
+      "kind": "app",
+      "later": [],
+      "minute_of_day": 1080,
+      "name": "countdown begins",
+      "now": "2026-12-21T10:00:00Z",
+      "setting": {},
+      "state": {
+        "first": "2026-12-18T10:10:00Z"
+      }
+    },
+    {
+      "expected": {
+        "decision": "countdown",
+        "until": "2026-12-21T10:15:00Z"
+      },
+      "facts": {
+        "in_use": true,
+        "overdue": true
+      },
+      "item": "app:com.example.notes:7",
+      "kind": "app",
+      "later": [
+        {
+          "later": "one_hour",
+          "until": "2026-12-21T11:00:00Z"
+        },
+        {
+          "later": "four_hours",
+          "until": "2026-12-21T14:00:00Z"
+        },
+        {
+          "later": "tomorrow",
+          "until": "2026-12-22T00:00:00Z"
+        }
+      ],
+      "minute_of_day": 1080,
+      "name": "the schedule waited long enough",
+      "now": "2026-12-21T10:00:00Z",
+      "setting": {},
+      "state": {}
+    },
+    {
+      "expected": {
+        "decision": "go",
+        "why": "not_in_use"
+      },
+      "facts": {
+        "in_use": false,
+        "overdue": true
+      },
+      "item": "app:com.example.notes:7",
+      "kind": "app",
+      "later": [
+        {
+          "later": "one_hour",
+          "until": "2026-12-21T11:00:00Z"
+        },
+        {
+          "later": "four_hours",
+          "until": "2026-12-21T14:00:00Z"
+        },
+        {
+          "later": "tomorrow",
+          "until": "2026-12-22T00:00:00Z"
+        }
+      ],
+      "minute_of_day": 1080,
+      "name": "overdue, nobody is using it",
+      "now": "2026-12-21T10:00:00Z",
+      "setting": {},
+      "state": {}
+    },
+    {
+      "expected": {
+        "decision": "countdown",
+        "until": "2026-12-21T10:05:00Z"
+      },
+      "facts": {
+        "in_use": true
+      },
+      "item": "app:com.example.notes:7",
+      "kind": "app",
+      "later": [],
+      "minute_of_day": 1080,
+      "name": "countdown runs",
+      "now": "2026-12-21T10:00:00Z",
+      "setting": {},
+      "state": {
+        "countdown_at": "2026-12-21T09:50:00Z",
+        "first": "2026-12-18T10:00:00Z"
+      }
+    },
+    {
+      "expected": {
+        "decision": "go",
+        "why": "not_in_use"
+      },
+      "facts": {
+        "in_use": false
+      },
+      "item": "app:com.example.notes:7",
+      "kind": "app",
+      "later": [],
+      "minute_of_day": 1080,
+      "name": "countdown, then put away",
+      "now": "2026-12-21T10:00:00Z",
+      "setting": {},
+      "state": {
+        "countdown_at": "2026-12-21T09:50:00Z",
+        "first": "2026-12-18T10:00:00Z"
+      }
+    },
+    {
+      "expected": {
+        "decision": "countdown",
+        "until": "2026-12-21T10:05:00Z"
+      },
+      "facts": {
+        "battery": 80,
+        "in_use": false
+      },
+      "item": "restart",
+      "kind": "restart",
+      "later": [],
+      "minute_of_day": 1080,
+      "name": "countdown of a restart",
+      "now": "2026-12-21T10:00:00Z",
+      "setting": {},
+      "state": {
+        "countdown_at": "2026-12-21T09:50:00Z",
+        "first": "2026-12-18T10:00:00Z"
+      }
+    },
+    {
+      "expected": {
+        "decision": "go",
+        "why": "deadline"
+      },
+      "facts": {
+        "in_use": true
+      },
+      "item": "app:com.example.notes:7",
+      "kind": "app",
+      "later": [],
+      "minute_of_day": 1080,
+      "name": "time is up",
+      "now": "2026-12-21T10:00:00Z",
+      "setting": {},
+      "state": {
+        "countdown_at": "2026-12-21T09:45:00Z",
+        "first": "2026-12-18T09:00:00Z"
+      }
+    },
+    {
+      "expected": {
+        "decision": "needs_power",
+        "percent": 30
+      },
+      "facts": {
+        "battery": 12,
+        "charging": false
+      },
+      "item": "restart",
+      "kind": "restart",
+      "later": [],
+      "minute_of_day": 1080,
+      "name": "time is up, battery low",
+      "now": "2026-12-21T10:00:00Z",
+      "setting": {},
+      "state": {
+        "countdown_at": "2026-12-21T09:45:00Z",
+        "first": "2026-12-18T09:00:00Z"
+      }
+    },
+    {
+      "expected": {
+        "decision": "go",
+        "why": "deadline"
+      },
+      "facts": {
+        "battery": 12,
+        "charging": true
+      },
+      "item": "restart",
+      "kind": "restart",
+      "later": [],
+      "minute_of_day": 1080,
+      "name": "time is up, on the charger",
+      "now": "2026-12-21T10:00:00Z",
+      "setting": {},
+      "state": {
+        "countdown_at": "2026-12-21T09:45:00Z",
+        "first": "2026-12-18T09:00:00Z"
+      }
+    },
+    {
+      "expected": {
+        "decision": "go",
+        "why": "accepted"
+      },
+      "facts": {
+        "in_use": true
+      },
+      "item": "app:com.example.notes:7",
+      "kind": "app",
+      "later": [
+        {
+          "later": "one_hour",
+          "until": "2026-12-21T11:00:00Z"
+        },
+        {
+          "later": "four_hours",
+          "until": "2026-12-21T14:00:00Z"
+        },
+        {
+          "later": "tomorrow",
+          "until": "2026-12-22T00:00:00Z"
+        }
+      ],
+      "minute_of_day": 1080,
+      "name": "accepted",
+      "now": "2026-12-21T10:00:00Z",
+      "setting": {},
+      "state": {
+        "accepted": [
+          "app:com.example.notes:7",
+          "restart"
+        ]
+      }
+    },
+    {
+      "expected": {
+        "decision": "go",
+        "why": "accepted"
+      },
+      "facts": {
+        "battery": 30
+      },
+      "item": "restart",
+      "kind": "restart",
+      "later": [
+        {
+          "later": "one_hour",
+          "until": "2026-12-21T11:00:00Z"
+        },
+        {
+          "later": "four_hours",
+          "until": "2026-12-21T14:00:00Z"
+        },
+        {
+          "later": "tomorrow",
+          "until": "2026-12-22T00:00:00Z"
+        }
+      ],
+      "minute_of_day": 1080,
+      "name": "accepted restart",
+      "now": "2026-12-21T10:00:00Z",
+      "setting": {},
+      "state": {
+        "accepted": [
+          "app:com.example.notes:7",
+          "restart"
+        ]
+      }
+    },
+    {
+      "expected": {
+        "decision": "needs_power",
+        "percent": 50
+      },
+      "facts": {
+        "battery": 49
+      },
+      "item": "restart",
+      "kind": "restart",
+      "later": [
+        {
+          "later": "one_hour",
+          "until": "2026-12-21T11:00:00Z"
+        }
+      ],
+      "minute_of_day": 1080,
+      "name": "accepted restart, battery low",
+      "now": "2026-12-21T10:00:00Z",
+      "setting": {
+        "countdown_minutes": 30,
+        "deadline_hours": 4,
+        "max_snoozes": 1,
+        "restart_min_battery": 50
+      },
+      "state": {
+        "accepted": [
+          "app:com.example.notes:7",
+          "restart"
+        ]
+      }
+    },
+    {
+      "expected": {
+        "deadline": "2026-12-24T10:00:00Z",
+        "decision": "ask",
+        "snoozes_left": 3
+      },
+      "facts": {
+        "in_use": true
+      },
+      "item": "app:com.example.notes:8",
+      "kind": "app",
+      "later": [
+        {
+          "later": "one_hour",
+          "until": "2026-12-21T11:00:00Z"
+        },
+        {
+          "later": "four_hours",
+          "until": "2026-12-21T14:00:00Z"
+        },
+        {
+          "later": "tomorrow",
+          "until": "2026-12-22T00:00:00Z"
+        }
+      ],
+      "minute_of_day": 1080,
+      "name": "another version than the accepted one",
+      "now": "2026-12-21T10:00:00Z",
+      "setting": {},
+      "state": {
+        "accepted": [
+          "app:com.example.notes:7",
+          "restart"
+        ]
+      }
+    }
+  ]
+}

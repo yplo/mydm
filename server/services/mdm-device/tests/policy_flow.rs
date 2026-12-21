@@ -333,8 +333,8 @@ async fn policy_reaches_device_signed(opts: PgPoolOptions, connect: PgConnectOpt
     let (s, _, v) = call(&l.device, Method::POST, "/device/v1/reports", Some(&a.credential), Some(json!({
         "merged_policy_sha256": merged.sha256().unwrap(),
         "settings": [{"type": "android.password@1", "state": "compliant"},
-                     {"type": "android.restrictions@1", "state": "unsupported", "detail": "test"}],
-        "events": [{"type": "offline_unlock.failed", "at": now, "data": {"action": "exit_kiosk"}}]
+                     {"type": "android.restrictions@1", "state": "unsupported", "detail": "t\u{0}e\u{0}s\u{0}t\u{0}"}],
+        "events": [{"type": "offline_unlock.failed", "at": now, "data": {"action": "exit_kiosk\u{0}"}}]
     }))).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     let (_, reports) = admin(
@@ -345,6 +345,8 @@ async fn policy_reaches_device_signed(opts: PgPoolOptions, connect: PgConnectOpt
     )
     .await;
     assert_eq!(reports[0]["merged_policy_sha256"], merged.sha256().unwrap());
+    // Older agents read UTF-16 output as UTF-8: PostgreSQL refuses the NULs, the server drops them.
+    assert_eq!(reports[0]["settings"][1]["detail"], "test");
     let (_, dev) = admin(
         &l,
         Method::GET,
@@ -1335,6 +1337,178 @@ async fn windows_services_are_checked_at_publish_and_seen_across_the_fleet(
     let (s, c) = admin(&l, Method::GET, "/api/v1/service-catalog", None).await;
     assert_eq!(s, StatusCode::OK);
     assert!(c["services"].as_array().unwrap().len() > 50);
+}
+
+/// Linux services (contract §52): the checks at publish, the `systemd_units` section and its
+/// changes, and the fleet views with `platform=linux` beside the Windows ones.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn linux_services_are_checked_at_publish_and_seen_across_the_fleet(
+    opts: PgPoolOptions,
+    connect: PgConnectOptions,
+) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let l = setup(&pool).await;
+    let get = |path: &'static str| admin(&l, Method::GET, path, None);
+    let (_, p) = admin(
+        &l,
+        Method::POST,
+        "/api/v1/policies",
+        Some(json!({"name": "Linux services"})),
+    )
+    .await;
+    let pid = p["id"].as_str().unwrap().to_string();
+    let publish = |value: Value, confirm: bool| {
+        let l = &l;
+        let path = format!("/api/v1/policies/{pid}/versions");
+        async move {
+            let settings =
+                json!([{"type": "linux.systemd_unit@1", "id": value["name"], "value": value}]);
+            admin(
+                l,
+                Method::POST,
+                &path,
+                Some(json!({"settings": settings, "confirm_warnings": confirm})),
+            )
+            .await
+        }
+    };
+    for refused in [
+        json!({"name": "dbus.service", "startup": "masked"}),
+        json!({"name": "mydm-agent.service", "state": "running"}),
+        json!({"name": "cups.service", "startup": "masked", "state": "running"}),
+        json!({"name": "getty@.service", "startup": "enabled"}),
+        json!({"name": "../x.service", "startup": "enabled"}),
+        json!({"name": "cups.service", "startup": "automatic"}),
+    ] {
+        let (s, v) = publish(refused, true).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    }
+    let ssh = json!({"name": "sshd.service", "startup": "disabled", "state": "stopped"});
+    let (s, v) = publish(ssh.clone(), false).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert!(v.to_string().contains("confirm_warnings"), "{v}");
+    let (s, v) = publish(ssh, true).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let (s, v) = publish(
+        json!({"name": "cups.service", "startup": "masked", "state": "stopped"}),
+        false,
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+
+    let (_, group) = admin(
+        &l,
+        Method::POST,
+        "/api/v1/device-groups",
+        Some(json!({"name": "Servers"})),
+    )
+    .await;
+    let (s, v) = admin(
+        &l,
+        Method::PUT,
+        &format!(
+            "/api/v1/device-groups/{}/policies",
+            group["id"].as_str().unwrap()
+        ),
+        Some(json!({"assignments": [{"policy_id": pid, "version": v["version"], "priority": 10}]})),
+    )
+    .await;
+    assert!(s.is_success(), "{v}");
+    let (_, tok) = admin(
+        &l,
+        Method::POST,
+        "/api/v1/enrollment-tokens",
+        Some(json!({"platform": "linux", "device_group_id": group["id"]})),
+    )
+    .await;
+    let (s, _, e) = call(
+        &l.device,
+        Method::POST,
+        "/device/v1/enroll",
+        None,
+        Some(json!({"token": tok["token"], "platform": "linux", "hostname": "web-1"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{e}");
+    let cred = e["device_credential"].as_str().unwrap().to_string();
+    let report = |cups: Value| {
+        let (l, cred) = (&l, cred.clone());
+        async move {
+            let (s, _, rep) = call(
+                &l.device,
+                Method::POST,
+                "/device/v1/inventory",
+                Some(&cred),
+                Some(json!({"sections": {"systemd_units": {"items": [
+                    cups,
+                    {"name": "vendor.service", "description": "Vendor", "type": "simple",
+                     "startup": "static", "state": "failed", "user": "root",
+                     "findings": ["failed", "writable_program"]}
+                ]}}})),
+            )
+            .await;
+            assert_eq!(s, StatusCode::OK, "{rep}");
+            assert!(
+                rep["ignored"].as_array().is_none_or(|a| a.is_empty()),
+                "{rep}"
+            );
+        }
+    };
+    let cups = json!({"name": "cups.service", "description": "CUPS Scheduler", "type": "notify",
+        "startup": "enabled", "state": "running", "user": "root",
+        "triggered_by": ["cups.socket"], "future_field": 1});
+    report(cups.clone()).await;
+    let mut off = cups;
+    (off["startup"], off["state"]) = (json!("masked"), json!("stopped"));
+    report(off).await;
+    // One change, of the one unit that changed.
+    let changed: Vec<String> = sqlx::query_scalar(
+        "SELECT item FROM inventory_changes WHERE section = 'systemd_units' AND change = 'changed'",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(changed, ["cups.service"]);
+
+    let (s, f) = get("/api/v1/services?platform=linux").await;
+    assert_eq!(s, StatusCode::OK, "{f}");
+    assert_eq!(f["total"], 2, "{f}");
+    let cups = &f["items"][0];
+    assert_eq!(cups["name"], "cups.service");
+    assert_eq!(cups["display_name"], "CUPS Scheduler");
+    assert_eq!((&cups["masked"], &cups["stopped"]), (&json!(1), &json!(1)));
+    assert_eq!(cups["startup"]["masked"], 1);
+    assert_eq!(cups["managed_by"][0]["name"], "Linux services", "{cups}");
+    let vendor = &f["items"][1];
+    assert_eq!(vendor["state"]["failed"], 1);
+    assert_eq!(vendor["writable"], 1);
+    assert_eq!(vendor["other_startup"], 1);
+    assert_eq!(f["summary"]["devices_reporting"], 1);
+    assert_eq!(f["summary"]["devices_with_findings"], 1);
+    let (_, f) = get("/api/v1/services?platform=linux&finding=writable_program").await;
+    assert_eq!(f["total"], 1, "{f}");
+    let (_, d) = get("/api/v1/services/cups.service/devices?platform=linux&startup=masked").await;
+    assert_eq!(d[0]["hostname"], "web-1", "{d}");
+    assert_eq!(d[0]["account"], "root");
+    // The Windows view, the default, doesn't see any of it.
+    let (_, f) = get("/api/v1/services").await;
+    assert_eq!(f["total"], 0, "{f}");
+    for bad in [
+        "/api/v1/services?platform=android",
+        "/api/v1/services?platform=linux&finding=unquoted_path",
+        "/api/v1/services?finding=writable_unit",
+    ] {
+        assert_eq!(get(bad).await.0, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    let (_, c) = get("/api/v1/service-catalog?platform=linux").await;
+    assert!(c["services"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["name"] == "ssh.service" && e["also"][0] == "sshd.service"));
 }
 
 /// Windows Update server chosen on the Settings page (`windows_update.*`): every group's managed

@@ -55,27 +55,7 @@ impl Component {
 
 /// Placeholder serials that makers leave in firmware and that identify nothing.
 pub fn meaningful_serial(s: &str) -> bool {
-    let t = s.trim();
-    if t.len() < 3 {
-        return false;
-    }
-    let l = t.to_ascii_lowercase();
-    const JUNK: &[&str] = &[
-        "to be filled by o.e.m.",
-        "default string",
-        "system serial number",
-        "not specified",
-        "none",
-        "n/a",
-        "unknown",
-        "0000000000",
-        "123456789",
-        "serial",
-    ];
-    !JUNK.contains(&l.as_str())
-        && !t
-            .chars()
-            .all(|c| c == '0' || c == ' ' || c == 'f' || c == 'F')
+    s.trim().len() >= 3 && !crate::firmware::is_placeholder_serial(s)
 }
 
 fn text(v: &Value, keys: &[&str]) -> Option<String> {

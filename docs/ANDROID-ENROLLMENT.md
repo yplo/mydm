@@ -29,7 +29,12 @@ AMAPI mode comes later (README phase 13).
    (Keys and `/api/v1/pki`, or `lab-setup.sh`). Devices then get their own certificate at enrollment
    and talk to the server over HTTPS with it.
 3. **An agent release** uploaded in **Apps → Agent packages** (the signed `offline` APK). The QR code
-   points phones at this exact file by its SHA-256.
+   points phones at this exact file by its SHA-256. The
+   [release page](https://github.com/yplo/mydm/releases/latest) has it as
+   `mydm-agent-<version>-android.apk`. Where it is named `…-android-unsigned.apk`, that release came
+   without a signing key and Android won't install the file as it is: sign it with a key of your own
+   (`android/scripts/sign-apk.sh`) and keep that key, because a phone takes updates only from the
+   key its agent was installed with.
 
 ![Apps and agent releases](images/console-apps.png)
 
@@ -129,12 +134,22 @@ later) and adapts to the screen: one column on a phone, two panes in landscape a
 | --- | --- |
 | ![Agent status screen](images/android-status.png) | ![Agent status screen on a tablet](images/android-status-tablet.png) |
 
+A phone that was out of contact for so long that its certificate expired more than 180 days ago
+can't reconnect by itself. The status screen then says **Re-enrollment needed**, and one
+notification tells the person. The phone keeps enforcing the settings it has, and an unenroll or
+wipe you send still reaches it. To bring it back, press [**Let it reconnect**](WEB-ADMIN.md#let-a-device-back-in)
+on its page in the console. Or send **Unenroll** or **Wipe** and enroll it again, which makes a new
+record and retires the old one.
+
+<img src="images/android-status-reenroll.png" width="320" alt="Status screen that says Re-enrollment needed">
+
 ## Troubleshooting
 
 | Symptom | What to check |
 | --- | --- |
 | Device never appears | Token expired or already used (Enrollment tokens); the phone can't reach `server_url`; `adb logcat -s mdm.enroll mdm.sync` |
 | "chain does not contain the pinned root" | The `ca_sha256` in the QR doesn't match the server's root CA (`.lab/ca_sha256.txt` in the lab) |
+| The status screen says **Re-enrollment needed** | The device certificate expired more than 180 days ago: [let it back in](WEB-ADMIN.md#let-a-device-back-in) |
 | Enrolled but no policy | The device's group has no policy assigned (**Groups**), or signing isn't set up |
 
 Next: [Managing Android devices](ANDROID-MANAGEMENT.md).

@@ -58,6 +58,7 @@ What MyDM does today: everything below is built and on `main`. What is planned, 
   - [Built-in WSUS endpoint](#built-in-wsus-endpoint)
   - [Driver updates](#driver-updates)
   - [Business hours and update timing](#business-hours-and-update-timing)
+  - [Ask before updates and restarts](#ask-before-updates-and-restarts)
   - [Roaming, metered networks and pauses](#roaming-metered-networks-and-pauses)
   - [Nightly cleanup](#nightly-cleanup)
   - [Storage budget](#storage-budget)
@@ -106,7 +107,7 @@ Each name links to its description below.
 | [Enrollment and provisioning](#enrollment-and-provisioning) | [One-line install for Windows and Linux](#one-line-install-for-windows-and-linux) · [Android enrollment](#android-enrollment) · [Agent self-update](#agent-self-update) · [Older Windows versions](#older-windows-versions) · [Unenroll keeping the hardening](#unenroll-keeping-the-hardening) · [Sign in with a MyDM account](#sign-in-with-a-mydm-account) · [Linux sign-in with directory accounts](#linux-sign-in-with-directory-accounts) · [Kiosks](#kiosks) |
 | [Network boot](#network-boot) | [Network boot installs](#network-boot-installs) · [Reinstall and recovery](#reinstall-and-recovery) · [Replace device](#replace-device) · [Boot menu with IPv4 and IPv6](#boot-menu-with-ipv4-and-ipv6) |
 | [Policies and hardening](#policies-and-hardening) | [Policies and groups](#policies-and-groups) · [Windows and Linux settings](#windows-and-linux-settings) · [Android settings and commands](#android-settings-and-commands) · [Setting types by platform](#setting-types-by-platform) · [Policy templates](#policy-templates) · [CIS hardening templates](#cis-hardening-templates) · [Administrative Templates](#administrative-templates) · [Compare and merge policies](#compare-and-merge-policies) · [Effective policy](#effective-policy) · [Policy drafts](#policy-drafts) · [Install plans](#install-plans) · [Readiness report](#readiness-report) · [Automatic setup](#automatic-setup) · [Virtual machines](#virtual-machines) · [Branding images](#branding-images) · [Icon styles](#icon-styles) |
-| [Apps and updates](#apps-and-updates) | [App store and install progress](#app-store-and-install-progress) · [Desktop applications](#desktop-applications) · [Upstream app updates](#upstream-app-updates) · [Application templates](#application-templates) · [Package browser](#package-browser) · [F-Droid and Google Play apps](#f-droid-and-google-play-apps) · [Windows updates from the offline catalog](#windows-updates-from-the-offline-catalog) · [Built-in WSUS endpoint](#built-in-wsus-endpoint) · [Driver updates](#driver-updates) · [Business hours and update timing](#business-hours-and-update-timing) · [Roaming, metered networks and pauses](#roaming-metered-networks-and-pauses) · [Nightly cleanup](#nightly-cleanup) · [Storage budget](#storage-budget) |
+| [Apps and updates](#apps-and-updates) | [App store and install progress](#app-store-and-install-progress) · [Desktop applications](#desktop-applications) · [Upstream app updates](#upstream-app-updates) · [Application templates](#application-templates) · [Package browser](#package-browser) · [F-Droid and Google Play apps](#f-droid-and-google-play-apps) · [Windows updates from the offline catalog](#windows-updates-from-the-offline-catalog) · [Built-in WSUS endpoint](#built-in-wsus-endpoint) · [Driver updates](#driver-updates) · [Business hours and update timing](#business-hours-and-update-timing) · [Ask before updates and restarts](#ask-before-updates-and-restarts) · [Roaming, metered networks and pauses](#roaming-metered-networks-and-pauses) · [Nightly cleanup](#nightly-cleanup) · [Storage budget](#storage-budget) |
 | [Security](#security) | [Signing and key rotation](#signing-and-key-rotation) · [Certificates and mutual TLS](#certificates-and-mutual-tls) · [Wrong device clocks](#wrong-device-clocks) · [Credential vault](#credential-vault) · [Remote password reset](#remote-password-reset) · [BitLocker recovery keys](#bitlocker-recovery-keys) · [Disk encryption and startup PIN](#disk-encryption-and-startup-pin) · [Offline codes and break-glass codes](#offline-codes-and-break-glass-codes) · [Settings sync](#settings-sync) · [Temporary admin rights](#temporary-admin-rights) · [App allow and block lists](#app-allow-and-block-lists) · [Ransomware protection](#ransomware-protection) · [Windows service hardening](#windows-service-hardening) · [Access control and sign-in](#access-control-and-sign-in) · [Audit log](#audit-log) · [Quiet to strangers and bans](#quiet-to-strangers-and-bans) |
 | [Inventory and compliance](#inventory-and-compliance) | [Device inventory](#device-inventory) · [Security tools inventory](#security-tools-inventory) · [Container inventory](#container-inventory) · [Compliance profiles](#compliance-profiles) |
 | [Admin tools](#admin-tools) | [Web console](#web-console) · [Admin command line](#admin-command-line) · [Scripts and commands](#scripts-and-commands) · [Settings page](#settings-page) · [System status page](#system-status-page) · [Device users](#device-users) · [Desktop tray app](#desktop-tray-app) |
@@ -341,14 +342,14 @@ Known devices reinstall back to their group, name, apps and accounts (same OS fa
 
 ### Replace device
 
-New hardware takes over a device's group, user and management mode, by a one-use QR code or command or by its serial number; the old device is wiped when the new one enrolls, at once, after an overlap, or retired without a wipe. [Guide](docs/ANDROID-MANAGEMENT.md#replace-a-device).
+New hardware takes over a device's group, user and management mode, by a one-use QR code or command or by its serial number; the old device is wiped when the new one enrolls, at once, after an overlap, or retired without a wipe. [Guide](docs/REPLACE-AND-RESET.md), which also says how to reset an old PC.
 
 <!-- os:replace-device:begin -->
 | Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
 | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ |
 
-**Guide:** [Managing Android devices](docs/ANDROID-MANAGEMENT.md)
+**Guide:** [Replacing and resetting devices](docs/REPLACE-AND-RESET.md)
 <!-- os:replace-device:end -->
 
 ### Boot menu with IPv4 and IPv6
@@ -399,7 +400,7 @@ Password and screen lock rules, firewall (Windows Defender Firewall, nftables), 
 
 ### Android settings and commands
 
-Passcode, screen lock, restrictions, system updates, Wi-Fi, CA certificates, kiosk mode and silent app installs, scoped to the work profile or the personal side on work-profile phones, plus work profile rules (copy and paste, sharing, contacts); lock, reboot, message, wipe and remove work profile commands; offline unlock codes that work without a network; compliance reports. Guide: [Managing Android devices](docs/ANDROID-MANAGEMENT.md).
+Passcode, screen lock, restrictions, system updates, Wi-Fi (also company Wi-Fi with a certificate MyDM issues to each phone), time zone, CA certificates, kiosk mode and silent app installs, scoped to the work profile or the personal side on work-profile phones, plus work profile rules (copy and paste, sharing, contacts); lock, reboot, message, wipe and remove work profile commands; offline unlock codes that work without a network; compliance reports. Guide: [Managing Android devices](docs/ANDROID-MANAGEMENT.md).
 
 <!-- os:android-settings-and-commands:begin -->
 | Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
@@ -697,7 +698,7 @@ Windows Update itself uses MyDM as its update server and installs only the appro
 
 ### Driver updates
 
-Driver updates for the hardware Windows devices report, found on staging in the Microsoft Update Catalog and approved or rolled back per group on the **Driver updates** page. MyDM downloads only approved drivers, within a size cap (20 GB by default), and devices install them from MyDM where the driver fits their hardware and is newer: they never contact Microsoft for drivers. If the catalog's pages change, lookups stop with a warning on the page, approved drivers keep reaching devices, and drivers can be added by hand from a downloaded .cab, whose name, version and hardware IDs MyDM reads from the package. A driver can also be **offered** instead of required: it then shows in the tray's App store on PCs it fits, and installs when the user picks it. Tested on a Windows 11 lab VM: a display driver found, installed from MyDM and rolled back. The server keeps a driver file only when it is signed by Microsoft, checked in Rust against Microsoft's pinned root certificates.
+Driver updates for the hardware Windows devices report, found on staging in the Microsoft Update Catalog and approved or rolled back per group on the **Driver updates** page. MyDM downloads only approved drivers, within a size cap (20 GB by default), and devices install them from MyDM where the driver fits their hardware and is newer: they never contact Microsoft for drivers. Drivers can be blocked per group or everywhere (one driver, a class or maker such as NVIDIA graphics drivers, or all), and a driver dated before the one in use is never an update, however different the version numbers of the maker and Windows Update are. If the catalog's pages change, lookups stop with a warning on the page, approved drivers keep reaching devices, and drivers can be added by hand from a downloaded .cab, whose name, version and hardware IDs MyDM reads from the package. A driver can also be **offered** instead of required: it then shows in the tray's App store on PCs it fits, and installs when the user picks it. Tested on a Windows 11 lab VM: a display driver found, installed from MyDM and rolled back. The server keeps a driver file only when it is signed by Microsoft, checked in Rust against Microsoft's pinned root certificates.
 
 <!-- os:driver-updates:begin -->
 | Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
@@ -720,6 +721,20 @@ Per policy, and so per device group, admins choose when devices may install app,
 
 **Setting types:** `mdm.update_schedule@1`
 <!-- os:business-hours-and-update-timing:end -->
+
+### Ask before updates and restarts
+
+The phone asks before an update closes an app somebody may be using, and before a restart: now, or later up to a few times, until a deadline with a last countdown. When nobody uses the phone, updates install quietly; a restart never happens unasked before the deadline. Business hours come first, critical apps don't ask, and the device's timeline shows each question and answer. Android only so far. Design: [docs/design/progress-and-notifications-on-devices.md](docs/design/progress-and-notifications-on-devices.md#build-spec-install-prompts-on-android); contract §56.
+
+<!-- os:ask-before-updates-and-restarts:begin -->
+| Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
+| :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| — | — | — | — | — | — | — | — | ✓ |
+
+**Guide:** [Managing Android devices](docs/ANDROID-MANAGEMENT.md) · **Setting types:** `mdm.install_prompts@1`
+
+![Ask before updates and restarts](docs/images/android-install-prompt-notification.png)
+<!-- os:ask-before-updates-and-restarts:end -->
 
 ### Roaming, metered networks and pauses
 
@@ -921,14 +936,14 @@ Ends and blocks a program that destroys many files on a Windows or Linux PC, wit
 
 ### Windows service hardening
 
-Turn Windows services off or on, keep them stopped or running, set their recovery actions, service SID and permissions, one setting per service so a group can keep a single service on. Critical services can't be turned off, a change that cuts a PC off is undone by itself, and the fleet's services are listed with the PCs and groups that have each, unquoted paths and programs users can overwrite, and go into a policy from the list. The MyDM agent restarts itself after a crash and can be locked against local administrators. Guide: [Windows service hardening](docs/SERVICE-HARDENING.md).
+Turn Windows services off or on, keep them stopped or running, set their recovery actions, service SID and permissions, one setting per service so a group can keep a single service on. Critical services can't be turned off, a change that cuts a PC off is undone by itself, and the fleet's services are listed with the PCs and groups that have each, unquoted paths and programs users can overwrite, and go into a policy from the list. The MyDM agent restarts itself after a crash and can be locked against local administrators. Guide: [Windows service hardening](docs/SERVICE-HARDENING.md). On Linux the setting **Linux service** turns systemd services, sockets and timers on or off, or blocks them so nothing can start them ([Linux services](docs/SERVICE-HARDENING.md#linux-services)).
 
 <!-- os:windows-service-hardening:begin -->
 | Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
 | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
-| ✓ | ✓ | — | — | — | — | — | — | — |
+| ✓ | ✓ | ✓ | ✓ | ✓ | — | ◐ | — | — |
 
-**Guide:** [Windows service hardening](docs/SERVICE-HARDENING.md) · **Setting types:** `windows.service@1`, `mdm.agent_protection@1`
+**Guide:** [Windows service hardening](docs/SERVICE-HARDENING.md) · **Setting types:** `windows.service@1`, `linux.systemd_unit@1`, `mdm.agent_protection@1`
 
 ![Windows service hardening](docs/images/console-policy-services.png)
 <!-- os:windows-service-hardening:end -->
@@ -991,7 +1006,7 @@ Runs on the server: works the same for devices of every operating system.
 
 ### Device inventory
 
-Readable device inventory in the web console (hardware, disks, operating system, network, software, security), with searchable, paged tables and **View as JSON**; audit details and policy values are shown the same way. Inventory history: hardware components (memory, disks, monitors, batteries and more) tracked as they come and go, the whole inventory **as it was on** any past date, and a device **Timeline** of inventory changes, commands and admin actions (contract §44; server and console only, so it works with every agent).
+Readable device inventory in the web console (hardware, disks, operating system, network, software, security), with searchable, paged tables and **View as JSON**; audit details and policy values are shown the same way. The hardware is named as its firmware does ("Venus series", "ThinkPad X1 Carbon Gen 9"), and a PC whose maker left a placeholder such as `Default string` as its serial number shows the mainboard's number or the system UUID instead, and says so. Inventory history: hardware components (memory, disks, monitors, batteries and more) tracked as they come and go, the whole inventory **as it was on** any past date, and a device **Timeline** of inventory changes, commands and admin actions (contract §44; server and console only, so it works with every agent).
 
 <!-- os:device-inventory:begin -->
 | Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
@@ -1003,12 +1018,14 @@ Readable device inventory in the web console (hardware, disks, operating system,
 
 ### Security tools inventory
 
-Anti-malware, EDR, SIEM, vulnerability and network access agents found on Windows, Linux and Android devices, with signature freshness; devices with older agents count as "not reported".
+Anti-malware, EDR, SIEM, vulnerability and network access agents found on Windows, Linux and Android devices, with signature freshness; devices with older agents count as "not reported". On Windows, home and business products are told apart, a trial that ended or a paused product is not counted as protection, and a compliance rule can ask that any antivirus protects the PC, not only Microsoft Defender.
 
 <!-- os:security-tools-inventory:begin -->
 | Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
 | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
 | ✓ | ✓ | ✓ | ✓ | ✓ | ◐ | ◐ | ✓ | ✓ |
+
+**Guide:** [Antivirus products](docs/ANTIVIRUS.md)
 
 ![Security tools inventory](docs/images/console-security-tools.png)
 <!-- os:security-tools-inventory:end -->
@@ -1025,14 +1042,14 @@ Docker and Podman engines on Windows and Linux (native, rootless per user, Docke
 
 ### Compliance profiles
 
-Compliance profiles on Windows and Linux (audit or enforce) with baselines mapped to CIS, PCI DSS 4.0 and NIST 800-53, XCCDF/OVAL benchmark import, a Compliance page and per-device results, signed evidence reports (CSV and PDF) that auditors check offline against the trust root, and actions per device group for devices that stay non-compliant (tell the user, quarantine network through your RADIUS server or NAC, pause the work apps on Android phones until they are compliant again, lock).
+Compliance profiles on Windows, Linux, FreeBSD and Android (audit or enforce; on phones the age of the security patch, screen lock, encryption, verified boot, developer options, restrictions and apps) with baselines mapped to CIS, PCI DSS 4.0 and NIST 800-53, XCCDF/OVAL benchmark import, a Compliance page and per-device results, signed evidence reports (CSV and PDF) that auditors check offline against the trust root, and actions per device group for devices that stay non-compliant (tell the user, quarantine network through your RADIUS server or NAC, pause the work apps on Android phones until they are compliant again, lock).
 
 <!-- os:compliance-profiles:begin -->
 | Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
 | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
-| ✓ | ✓ | ✓ | ✓ | ✓ | ◐ | ◐ | ✓ | — |
+| ✓ | ✓ | ✓ | ✓ | ✓ | ◐ | ◐ | ✓ | ✓ |
 
-**Setting types:** `desktop.compliance_profile@1`
+**Guide:** [CIS hardening templates](docs/CIS-HARDENING.md), [Managing Android devices](docs/ANDROID-MANAGEMENT.md) · **Setting types:** `desktop.compliance_profile@1`, `android.compliance_profile@1`
 
 ![Compliance profiles](docs/images/console-compliance.png)
 <!-- os:compliance-profiles:end -->

@@ -11,7 +11,7 @@
 # FIRMWARE=bios makes a BIOS VM, which lab-pxe-dhcp.ps1's default boot file is for. The default, efi,
 # needs `lab-pxe-dhcp.ps1 -BootFile netboot.xyz.efi`: with the wrong one the VM never reaches the menu.
 #
-# Creates the VM only; start it with vmrun once no other lab VM runs (one at a time).
+# Creates the VM only; start it with vmrun once at most one other lab VM runs.
 set -eu
 name=${1:?usage: lab-pxe-vm.sh <name> <mac> <guestOS> [memory MB] [disk GB]}
 mac=${2:?mac}
@@ -20,7 +20,7 @@ mem=${4:-6144}
 disk=${5:-64}
 FIRMWARE=${FIRMWARE:-efi}
 case "$FIRMWARE" in efi | bios) ;; *) echo "FIRMWARE is efi or bios" >&2; exit 1 ;; esac
-LAB_VMS=${LAB_VMS:-/f/VirtualMachines/mydm-lab}
+LAB_VMS=${LAB_VMS:-/e/VirtualMachines/mydm-lab}
 VDM=${VDM:-"/c/Program Files/VMware/VMware Workstation/vmware-vdiskmanager.exe"}
 dir="$LAB_VMS/$name"
 [ -e "$dir/$name.vmx" ] && { echo "exists: $dir/$name.vmx" >&2; exit 1; }

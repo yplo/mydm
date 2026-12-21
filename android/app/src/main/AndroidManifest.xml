@@ -160,6 +160,13 @@
             android:excludeFromRecents="true" />
 
         <activity
+            android:name=".ui.InstallPromptActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity="net.yplo.mydm.agent.prompt"
+            android:excludeFromRecents="true" />
+
+        <activity
             android:name=".ui.UnlockActivity"
             android:exported="false"
             android:excludeFromRecents="true" />
@@ -199,6 +206,11 @@
 
         <receiver
             android:name=".backend.AppControlRequestReceiver"
+            android:exported="false" />
+
+        <!-- The install prompt's button and alarm (contract §56). -->
+        <receiver
+            android:name=".backend.InstallPromptReceiver"
             android:exported="false" />
 
         <!-- The reminder an hour before the person's download pause ends (contract §45). -->

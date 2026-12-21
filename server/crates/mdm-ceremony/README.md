@@ -31,7 +31,8 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 <!-- modules:begin -->
 | File | What it holds |
 | --- | --- |
-| `ca.rs` | The offline root CA and the signing of intermediate CAs, as `mydmctl keytool ca-root-new` and `ca-sign-intermediate` do them (`mdm_pki::new_root`, `mdm_pki::sign_intermediate`), but with a pure-Rust key (`p256`, `p384`, `rsa`), so the … |
+| `ca.rs` | The offline root CA, the next root of a rotation and the signing of intermediate CAs, as `mydmctl keytool ca-root-new`, `ca-root-next` and `ca-sign-intermediate` do them (`mdm_pki::new_root`, `mdm_pki::next_root`, … |
+| `formats.rs` | CA files in the formats other tools use (docs/design/root-ca-rotation.md, "Build spec: CA files as PEM, DER and PKCS#12"): reading certificates and root CAs with their key from PEM, CER/DER and P12/PFX files, and writing a root CA's key as … |
 | `keys.rs` | Offline signing keys (trust roots, release keys) and the key manifest signature, in the same layout as `mydmctl keytool root-new` and `manifest-sign` (docs/contracts/v1.md §4 and §29), so a key made in the browser works with the command … |
 | `kit.rs` | The recovery kit `recovery_kit@1` (docs/design/key-setup-and-upgrade-wizards.md, "The recovery kit"): the offline keys of one server in one JSON document, encrypted with age to a passphrase (scrypt), so `age -d` opens it on any machine and … |
 | `lib.rs` | The offline key ceremony as a library that also compiles to WebAssembly (docs/design/key-setup-and-upgrade-wizards.md, "Part 1: signing keys and certificates in the browser"). |

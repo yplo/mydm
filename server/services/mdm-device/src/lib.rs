@@ -29,6 +29,8 @@ mod factors;
 pub mod ingest;
 mod install_plans;
 mod locations;
+mod network_certs;
+pub mod pacing;
 pub mod pass_through;
 pub mod password_resets;
 pub mod proxy_tls;
@@ -104,6 +106,8 @@ pub struct AppState {
     pub proxy_certs: std::sync::Arc<mdm_http::proxy_cert::ProxyCerts>,
     /// Ingest queue: how full it is, and the worker's wake-up.
     pub ingest: std::sync::Arc<ingest::IngestState>,
+    /// Package downloads running now, per group.
+    pub pacer: pacing::Pacer,
 }
 
 impl AppState {
@@ -123,6 +127,7 @@ impl AppState {
             signin_url: None,
             proxy_certs: Default::default(),
             ingest: Default::default(),
+            pacer: Default::default(),
         }
     }
     pub fn with_pass_through(mut self, p: pass_through::PassThrough) -> Self {
@@ -453,6 +458,11 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/edge-reports", post(edge::device_reports))
         .route("/offline-secret/rotate", post(sync::rotate_offline_secret))
         .route("/certificate/renew", post(certs::renew))
+        // Certificates for company Wi-Fi (docs/contracts/v1.md §54).
+        .route(
+            "/network-certificate",
+            get(network_certs::status).post(network_certs::issue),
+        )
         // Credential vault: escrow before change, outcome, per-round state (rollback detection).
         .route("/credentials/escrow", post(vault::escrow))
         .route("/credentials/applied", post(vault::applied))
@@ -595,7 +605,21 @@ async fn link_replacement(
     let actor = format!("device:{}", device.id);
     replacements::mark_enrolled(conn, tenant_id, r.id, device.id).await?;
     replacements::carry_over(conn, tenant_id, device.id, r.old_device_id).await?;
-    keep_user(conn, tenant_id, device.id, r.old_device_id).await?;
+    // The replaced device's user wins, like its group: reused hardware may bring the user of its
+    // own earlier record (taken over above as a re-enrollment).
+    if let Some(user) =
+        devices::take_primary_user(conn, tenant_id, device.id, r.old_device_id).await?
+    {
+        audit::append(
+            conn,
+            tenant_id,
+            &actor,
+            "device.assign_user",
+            &actor,
+            json!({"primary_user_id": user, "reason": "replaces", "replaces": r.old_device_id}),
+        )
+        .await?;
+    }
     replacements::log_hardware_change(
         conn,
         tenant_id,
@@ -838,13 +862,19 @@ async fn enroll(
         },
     };
     let credential = secrets::generate_secret("mdmdev");
+    let serial_source = serial_source(req.inventory.as_ref(), req.serial.as_deref());
     let device = devices::insert(
         &mut tx,
         &devices::NewDevice {
             tenant_id: token.tenant_id,
             platform: req.platform.as_str(),
             hostname: req.hostname.as_deref(),
-            serial: req.serial.as_deref(),
+            // A maker's placeholder is no serial number.
+            serial: req
+                .serial
+                .as_deref()
+                .filter(|s| !mdm_core::firmware::is_placeholder_serial(s)),
+            serial_source: serial_source.as_deref(),
             os_version: req.os_version.as_deref(),
             agent_version: req.agent_version.as_deref(),
             device_group_id: group,
@@ -867,6 +897,7 @@ async fn enroll(
             token.tenant_id,
             req.platform.as_str(),
             serial,
+            serial_source.as_deref(),
             device.id,
         )
         .await?
@@ -1032,11 +1063,45 @@ async fn inventory_hashes(
     Ok(Json(inventory::hashes(&mut conn, dev.id).await?))
 }
 
+/// What a device sent, without NUL characters: JSON allows them, PostgreSQL's `jsonb` and `text`
+/// don't. Agents up to 26.12.19 pass on what Windows Installer says about a failed install in
+/// UTF-16, read as a NUL after every letter, and every report of theirs then ended in a 500.
+pub(crate) fn without_nul<T>(sent: T) -> ApiResult<T>
+where
+    T: serde::Serialize + serde::de::DeserializeOwned,
+{
+    fn clean(v: &mut Value) {
+        match v {
+            Value::String(s) if s.contains('\0') => *s = s.replace('\0', ""),
+            Value::Array(a) => a.iter_mut().for_each(clean),
+            Value::Object(o) => {
+                if o.keys().any(|k| k.contains('\0')) {
+                    *o = std::mem::take(o)
+                        .into_iter()
+                        .map(|(k, v)| (k.replace('\0', ""), v))
+                        .collect();
+                }
+                o.values_mut().for_each(clean);
+            }
+            _ => {}
+        }
+    }
+    let internal = |e: serde_json::Error| ApiError::Internal(e.into());
+    let text = serde_json::to_string(&sent).map_err(internal)?;
+    if !text.contains("\\u0000") {
+        return Ok(sent);
+    }
+    let mut v: Value = serde_json::from_str(&text).map_err(internal)?;
+    clean(&mut v);
+    serde_json::from_value(v).map_err(internal)
+}
+
 async fn report_inventory(
     State(st): State<AppState>,
     AuthedDevice(dev): AuthedDevice,
-    Json(mut report): Json<InventoryReport>,
+    Json(report): Json<InventoryReport>,
 ) -> ApiResult<Json<InventoryReportResponse>> {
+    let mut report = without_nul(report)?;
     inventory::validate(&report).map_err(ApiError::BadRequest)?;
     // Personal phones: hardware IDs and networks are never kept (contract §31), so they go before
     // the report can be queued.
@@ -1138,6 +1203,17 @@ async fn audit_setup_done(
     Ok(())
 }
 
+/// Where the device says this serial comes from (`hardware.serial_source`, contract §44.7). `None`
+/// is the system serial number, which is also what agents without the field send.
+fn serial_source(report: Option<&InventoryReport>, serial: Option<&str>) -> Option<String> {
+    let hw = report?.sections.get("hardware")?;
+    let same = hw.get("serial").and_then(Value::as_str).map(str::trim) == serial.map(str::trim);
+    hw.get("serial_source")
+        .and_then(Value::as_str)
+        .filter(|s| same && !s.is_empty())
+        .map(|s| s.chars().take(32).collect())
+}
+
 /// Keep the device record's headline fields in step with inventory:
 /// `os.hostname`, `os.version` and `mdm.agent_version`.
 async fn update_device_facts(
@@ -1167,12 +1243,13 @@ async fn update_device_facts(
                 .collect()
         });
     let serial = field("hardware", "serial").filter(|s| devices::meaningful_serial(s));
+    let source = serial_source(Some(report), serial.as_deref());
     let asset_tag = field("hardware", "asset_tag").filter(|s| devices::meaningful_serial(s));
     if serial.is_some() || imeis.is_some() || asset_tag.is_some() {
         devices::update_identity(
             conn,
             id,
-            serial.as_deref(),
+            serial.as_deref().map(|s| (s, source.as_deref())),
             imeis.as_deref(),
             asset_tag.as_deref(),
         )

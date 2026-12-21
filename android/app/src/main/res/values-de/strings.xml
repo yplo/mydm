@@ -47,6 +47,7 @@
     <string name="setting_android_restrictions">Geräteeinschränkungen</string>
     <string name="setting_android_system_update">Systemupdates</string>
     <string name="setting_android_wifi">WLAN-Netzwerke</string>
+    <string name="setting_android_time">Uhrzeit und Zeitzone</string>
     <string name="setting_android_ca_certificate">Vertrauenswürdiges Zertifikat</string>
     <string name="setting_android_applications">Verwaltete App</string>
     <string name="setting_android_kiosk">Kioskmodus</string>
@@ -287,6 +288,7 @@
     </plurals>
     <string name="usersync_copied">Kopiert. Es wird in 60 Sekunden aus der Zwischenablage gelöscht.</string>
     <string name="setting_mdm_download_rules">Downloads bei Roaming und getakteten Netzwerken</string>
+    <string name="setting_android_compliance_profile">Compliance-Prüfungen</string>
     <string name="setting_mdm_agent_storage">Speicherbudget des Agenten</string>
     <string name="section_downloads">Downloads</string>
     <string name="key_downloads">App-Downloads</string>
@@ -317,4 +319,27 @@
     <string name="work_apps_resumed_body">Dieses Gerät erfüllt die Anforderungen Ihrer Organisation wieder, und Ihre Arbeits-Apps sind zurück.</string>
     <string name="wp_signin_title">Anmelden, um die Arbeits-Apps einzurichten</string>
     <string name="wp_signin_body">Ihre Organisation möchte, dass Sie sich anmelden, bevor die Arbeits-Apps dieses Handys eingerichtet werden. Tippen Sie zum Anmelden; die Seite zeigt den Code %1$s.</string>
+    <string name="reenroll_title">Erneute Registrierung nötig</string>
+    <string name="reenroll_body">Dieses Gerät war zu lange ohne Verbindung und kann sich nicht mehr selbst verbinden. Ihre Einstellungen bleiben in Kraft. Bitten Sie Ihre IT-Abteilung, es neu zu registrieren.</string>
+    <string name="setting_mdm_install_prompts">Vor Updates und Neustarts fragen</string>
+    <string name="prompt_channel">Updates und Neustarts</string>
+    <string name="prompt_updates_title">Updates sind bereit</string>
+    <string name="prompt_restart_title">Ihr Telefon muss neu starten</string>
+    <string name="prompt_updates_text">Bei der Installation werden diese Apps geschlossen, falls sie offen sind. Ohne Antwort geschieht es spätestens %1$s.</string>
+    <string name="prompt_restart_text">Speichern Sie zuerst Ihre Arbeit. Ohne Antwort geschieht es spätestens %1$s.</string>
+    <string name="prompt_countdown_updates">Diese Apps werden um %1$s geschlossen und aktualisiert. Speichern Sie Ihre Arbeit.</string>
+    <string name="prompt_countdown_restart">Ihr Telefon startet um %1$s neu. Speichern Sie Ihre Arbeit.</string>
+    <string name="prompt_power_title">Laden Sie Ihr Telefon für den Neustart</string>
+    <string name="prompt_power_text">Der Neustart beginnt von selbst, sobald das Telefon lädt oder %1$d%% Akku hat.</string>
+    <string name="prompt_install_now">Jetzt installieren</string>
+    <string name="prompt_restart_now">Jetzt neu starten</string>
+    <string name="prompt_later">Später</string>
+    <string name="prompt_one_hour">In 1 Stunde</string>
+    <string name="prompt_four_hours">In 4 Stunden</string>
+    <string name="prompt_tomorrow">Morgen um %1$s</string>
+    <string name="prompt_restart_item">Telefon neu starten</string>
+    <plurals name="prompt_left">
+        <item quantity="one">Sie können es noch %1$d Mal verschieben.</item>
+        <item quantity="other">Sie können es noch %1$d Mal verschieben.</item>
+    </plurals>
 </resources>

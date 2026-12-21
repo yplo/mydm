@@ -23,4 +23,19 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+    // -PtestappPadMb=N adds N MB of random bytes as an asset, for lab runs that need an app over
+    // a size limit (download-rules-emulator-test.sh: the metered limit). Random, so the APK's
+    // compression doesn't shrink it.
+    def padMb = Integer.parseInt(project.findProperty("testappPadMb") ?: "0")
+    if (padMb > 0) {
+        def padDir = layout.buildDirectory.dir("generated/pad").get().asFile
+        def pad = new File(padDir, "pad.bin")
+        if (pad.length() != padMb * 1048576L) {
+            padDir.mkdirs()
+            def bytes = new byte[padMb * 1048576]
+            new java.security.SecureRandom().nextBytes(bytes)
+            pad.bytes = bytes
+        }
+        sourceSets.main.assets.srcDirs += padDir
+    }
 }

@@ -4,7 +4,7 @@
 # Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 # Cross-build the FreeBSD agent packages on Linux, in a rust:1-bookworm container (CI and the dev PC):
 #   dist/mydm-agent-<version>-freebsd-<arch>.pkg   for every architecture in ARCHES
-#                                                  (default: x86_64 aarch64)
+#                                                  (default: x86_64 aarch64 i686)
 #   docker run --rm -v "$PWD:/src" rust:1-bookworm sh /src/agent/packaging/build-freebsd-cross.sh
 #
 # clang and lld build against the headers and libraries of FreeBSD 14.0's base system, the oldest
@@ -14,7 +14,7 @@
 set -eu
 SRC=${SRC:-/src}
 OUT=${OUT:-$SRC/agent/dist}
-ARCHES=$(echo "${ARCHES:-x86_64 aarch64}" | tr , " ")
+ARCHES=$(echo "${ARCHES:-x86_64 aarch64 i686}" | tr , " ")
 RELEASE=14.0
 SYSROOT_DIR=${SYSROOT_DIR:-/sysroot}
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/target}
@@ -80,6 +80,8 @@ for a in $ARCHES; do
   case "$a" in
     x86_64) dir=amd64; cpu=amd64; sum=05a7c268aa4bdc5eb178f4611875acaaee5b210b7b57ecc2445345ac839b7cb8 ;;
     aarch64) dir=arm64; cpu=aarch64; sum=fe89e6afbe52b84a9f888219b290878e8874e56bba515bb7a42ab8d3e28dd8b1 ;;
+    # 32-bit x86: FreeBSD 14 is the last series with a kernel for it.
+    i686) dir=i386; cpu=i386; sum=fd4afb08cfc88cd9b318831348bfda78c4b110a658e95655d004cb3ca77ff454 ;;
     *) echo "build-freebsd-cross.sh: unsupported architecture $a" >&2; exit 1 ;;
   esac
   txz="$SYSROOT_DIR/base-$RELEASE-$a.txz"

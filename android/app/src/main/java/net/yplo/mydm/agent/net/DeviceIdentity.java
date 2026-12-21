@@ -66,7 +66,8 @@ public final class DeviceIdentity {
         return csrPem(kp.getPublic(), kp.getPrivate());
     }
 
-    static String csrPem(PublicKey pub, PrivateKey priv) throws Exception {
+    /** A certificate request for a key pair; also for the network certificate of company Wi-Fi. */
+    public static String csrPem(PublicKey pub, PrivateKey priv) throws Exception {
         // The subject is a placeholder: the server sets the certificate subject to the device ID.
         PKCS10CertificationRequestBuilder b = new PKCS10CertificationRequestBuilder(
                 new X500Name("CN=mydm-device"), SubjectPublicKeyInfo.getInstance(pub.getEncoded()));

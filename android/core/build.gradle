@@ -10,11 +10,14 @@ java {
     targetCompatibility = JavaVersion.VERSION_17
 }
 
-// Shared catalog of security products (schema/inventory/security-tools.json), as a resource.
+// Shared catalogs, as resources: security products (schema/inventory/security-tools.json) and well-known
+// apps by name (schema/app-icons/app-icons.bin).
 sourceSets {
     main {
         resources {
             srcDir rootProject.file("../schema/inventory")
+            srcDir rootProject.file("../schema/app-icons")
+            exclude "README.md", "build.py", "checks.json", "app-icons.json", "app-icons-feeds.json"
         }
     }
 }

@@ -468,6 +468,7 @@
   "Why do you need them (required)": "必要な理由（必須）",
   "Wi-Fi and network": "Wi-Fi とネットワーク",
   "Windows saved credentials": "Windows に保存した資格情報",
+  "Linux services": "Linux サービス",
   "Windows services": "Windows サービス",
   "Windows settings": "Windows の設定",
   "Windows Update source": "Windows Update の取得元",
@@ -515,5 +516,7 @@
   "Your temporary admin rights have ended. Programs you started as administrator keep running until you close them.": "一時的な管理者権限が終了しました。管理者として起動したプログラムは、閉じるまで実行され続けます。",
   "Runtimes": "ランタイム",
   "Kubernetes (k3s)": "Kubernetes (k3s)",
-  "Apps on Kubernetes": "Kubernetes 上のアプリ"
+  "Apps on Kubernetes": "Kubernetes 上のアプリ",
+  "Re-enrollment needed": "再登録が必要です",
+  "This device was out of contact for too long to reconnect by itself. Your settings stay in force. Ask your IT department to enroll it again.": "このデバイスは長期間接続されていなかったため、自動では再接続できません。設定は引き続き有効です。IT 部門に再登録を依頼してください。"
 }

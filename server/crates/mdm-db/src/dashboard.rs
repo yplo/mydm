@@ -120,7 +120,9 @@ pub struct Waiting {
 /// - `store`: App Store requests for apps outside the catalog (`store_requests`);
 /// - `app_control`: requests to run a blocked program (`app_control_requests`);
 /// - `settings`: security settings changes waiting for a second Owner (`setting_change_requests`);
-/// - `script`: script versions waiting for a second admin (`script_versions`).
+/// - `script`: script versions waiting for a second admin (`script_versions`);
+/// - `reconnect`: devices whose certificate ended too long ago, asking to come back
+///   (`device_reconnects`).
 pub const APPROVAL_KINDS: &[(&str, bool)] = &[
     ("admin_access", true),
     ("credential_view", true),
@@ -128,6 +130,7 @@ pub const APPROVAL_KINDS: &[(&str, bool)] = &[
     ("app_control", true),
     ("settings", false),
     ("script", false),
+    ("reconnect", true),
 ];
 
 fn waiting_sql(kind: &str) -> Option<String> {
@@ -156,6 +159,13 @@ fn waiting_sql(kind: &str) -> Option<String> {
         "app_control" => device(
             "app_control_requests",
             "r.status = 'pending' AND r.expires_at >= now()",
+        ),
+        "reconnect" => device(
+            "device_reconnects",
+            &format!(
+                "d.status <> 'retired' AND {}",
+                crate::reconnect::WAITING_SQL
+            ),
         ),
         "settings" => "SELECT count(*) AS waiting, min(requested_at) AS oldest_at
                          FROM setting_change_requests

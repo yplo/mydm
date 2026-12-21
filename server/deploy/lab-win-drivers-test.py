@@ -13,7 +13,10 @@ hardware (pnp_devices); staging looks it up and lists candidate drivers; the new
 the chosen hardware (default: the VMware SVGA display adapter, which runs Microsoft Basic Display)
 is an update for the VM; approved, staging downloads it and the group's Drivers policy carries it;
 the agent installs it from the MDM (Windows now uses that driver); offered as optional instead it
-shows in the agent's App store; rolled back, the VM is back on its previous driver. Prints PASS /
+shows in the agent's App store; rolled back, the VM is back on its previous driver. Blocks: with the maker's class of drivers blocked
+the driver can't be approved, isn't counted and Windows Update's own drivers are off on the VM;
+lifted, Windows Update's value is back; blocked after the install, the driver leaves the policy and
+stays in use. Prints PASS /
 FAIL lines and a total, then removes the copy (the test server is dropped afterwards; revert the VM to its snapshot to
 leave it exactly as found).
 """
@@ -22,6 +25,7 @@ import os
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -65,6 +69,20 @@ def api(path, body=None, method=None):
         return json.loads(r.read() or b"null")
 
 
+def refused(path, body):
+    try:
+        api(path, body)
+        return None
+    except urllib.error.HTTPError as e:
+        return e.code
+
+
+def wu_drivers():
+    """Windows Update's "do not include drivers" policy value on the VM ("" = not set)."""
+    return vm("(Get-ItemProperty 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate' -ErrorAction SilentlyContinue)"
+              ".ExcludeWUDriversInQualityUpdate")
+
+
 def wait(what, check, minutes=20, every=15):
     end = time.time() + minutes * 60
     while time.time() < end:
@@ -77,6 +95,15 @@ def wait(what, check, minutes=20, every=15):
 
 
 A = rf'& "{DIR}\mdm-agent.exe" --dir "{DIR}"'
+
+
+def _devices(v):
+    """Every reported device in an inventory answer, wherever the section sits."""
+    if isinstance(v, dict):
+        if isinstance(v.get("devices"), list) and v["devices"] and isinstance(v["devices"][0], dict) and "instance_id" in v["devices"][0]:
+            return v["devices"]
+        return [d for x in v.values() for d in _devices(x)]
+    return [d for x in v for d in _devices(x)] if isinstance(v, list) else []
 
 
 def sync():
@@ -110,6 +137,9 @@ try:
     pnp = json.dumps(inv)
     ok("pnp_devices" in pnp and hwid.split("\\")[1].split("&")[0] in pnp.upper(), "the agent reports its hardware")
 
+    shown = [d for s in ([inv] if isinstance(inv, dict) else inv) for d in _devices(s) if d["instance_id"].upper().startswith(hwid.upper())]
+    ok(bool(shown) and bool((shown[0].get("driver") or {}).get("date")), "the agent reports the date of the driver in use")
+
     # Staging looks the hardware up (2 s between requests; about 30 hardware IDs on a VM).
     def candidates():
         lst = api("/drivers")
@@ -127,6 +157,20 @@ try:
     pick = max(needed, key=lambda d: (d["driver"].get("version_date") or "", d["driver"].get("version") or ""))
     drv = pick["driver"]
     print(f"  picked {drv['title']} {drv['version']} ({drv['update_id']})", flush=True)
+
+    # Blocked: not counted, not approvable, and Windows Update installs no drivers by itself.
+    wu_before = wu_drivers()
+    block = api("/drivers/blocks", {"group_id": group["id"], "driver_class": drv["driver_class"], "provider": drv["provider"],
+                                    "reason": "lab"})
+    row = next(d for d in api("/drivers")["drivers"] if d["driver"]["update_id"] == drv["update_id"])
+    ok(row["devices_needing"] == 0 and row["devices_blocked"] >= 1, "a blocked driver isn't counted as needed")
+    ok(refused(f"/drivers/{drv['update_id']}/approve", {"group_id": group["id"]}) == 409, "a blocked driver can't be approved")
+    sync()
+    ok(wu_drivers() == "1", "with a block, Windows Update installs no drivers on the VM")
+    ok(display() == before, "nothing was installed")
+    api(f"/drivers/blocks/{block['id']}", method="DELETE")
+    sync()
+    ok(wu_drivers() == wu_before, "with the block lifted, Windows Update's setting is back as it was")
 
     # Optional first: offered in the App store, nothing installed.
     api(f"/drivers/{drv['update_id']}/approve", {"group_id": group["id"], "action": "optional"})
@@ -147,6 +191,12 @@ try:
     rep = api(f"/devices/{dev}/reports")
     ok(any(s["type"].startswith("windows.driver_updates") and s["state"] == "applied" and "1 installed" in (s["detail"] or "")
            for r in rep for s in r["settings"]), "the device reports the driver installed")
+
+    # Blocked after the install: out of the policy, still in use.
+    block = api("/drivers/blocks", {"group_id": group["id"], "update_id": drv["update_id"]})
+    out = sync()
+    ok(display() == after, "a driver blocked after its install stays in use")
+    api(f"/drivers/blocks/{block['id']}", method="DELETE")
 
     # Roll back: the previous driver is back.
     api(f"/drivers/{drv['update_id']}/approve", {"group_id": group["id"], "action": "uninstall"})

@@ -204,6 +204,7 @@ async fn downloads_section_filter_and_pause_events(opts: PgPoolOptions, connect:
         Some(json!({"settings": [], "events": [
             {"type": "download_pause_started", "at": started.to_rfc3339(), "data": {"who": "user", "until": until.to_rfc3339()}},
             {"type": "download_pause_ended", "at": ended.to_rfc3339(), "data": {"who": "user"}},
+            {"type": "install_prompt_answered", "at": ended.to_rfc3339(), "data": {"answer": "now", "names": ["Zoom"]}},
             {"type": "something_else", "at": ended.to_rfc3339(), "data": {}}
         ]})),
     )
@@ -230,6 +231,8 @@ async fn downloads_section_filter_and_pause_events(opts: PgPoolOptions, connect:
         .expect("started row");
     assert!(i_end < i_start, "newest first: {keys:?}");
     assert!(!keys.contains(&"event.something_else"), "{keys:?}");
+    // Install prompts are shown the same way (contract §56.4).
+    assert!(keys.contains(&"event.install_prompt_answered"), "{keys:?}");
     let row = &tl["items"][i_start];
     assert_eq!(row["kind"], "management");
     assert_eq!(row["params"]["who"], "user");

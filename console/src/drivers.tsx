@@ -8,9 +8,10 @@
 // Microsoft.
 
 import { useEffect, useMemo, useState } from "react";
-import { Check, Cpu, HardDrive, Plus, RotateCcw, Search, Store, Trash2 } from "lucide-react";
+import { Ban, Check, Cpu, HardDrive, Plus, RotateCcw, Search, Store, Trash2 } from "lucide-react";
 import { api } from "./api";
 import { AddDriver } from "./driverAdd";
+import { BlockForm, BlockList, type Block, type BlockedDriver } from "./driverBlocks";
 import { formatBytes, usePaged } from "./readable";
 import { Empty, Note, Section, Stat, Status } from "./ui";
 import { useLoad } from "./pages";
@@ -47,10 +48,14 @@ interface Approval {
 interface Row {
   driver: Driver;
   devices_needing: number;
+  devices_blocked: number;
+  /** Blocked for every group. */
+  blocked: boolean;
   approvals: Approval[];
 }
 interface List {
   drivers: Row[];
+  blocks: Block[];
   devices: { windows: number; reporting: number };
   cache: { bytes: number; max_bytes: number; max_file_bytes: number };
   /** PCs use the organization's own WSUS server: no lookups or approvals here. */
@@ -66,6 +71,7 @@ interface Group {
 /** What the MDM does with the driver now. */
 function state(r: Row): { value: string; label: string } {
   if (r.driver.signature_error) return { value: "failed", label: t("Signature check failed") };
+  if (r.blocked) return { value: "disabled", label: t("Blocked") };
   const installs = r.approvals.filter((a) => a.action === "install" || a.action === "optional");
   if (r.approvals.some((a) => a.action === "uninstall") && installs.length === 0) return { value: "needs_review", label: t("Rolled back") };
   if (installs.length === 0) return { value: "pending", label: t("Not approved") };
@@ -84,6 +90,8 @@ export function DriverUpdates() {
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
+  /** The Block form: open for a driver's row, or empty; undefined = closed. */
+  const [blocking, setBlocking] = useState<BlockedDriver | null | undefined>(undefined);
   const [me] = useLoad<Me>("/me");
   const load = () =>
     api
@@ -153,6 +161,23 @@ export function DriverUpdates() {
     }
     setBusy(false);
   };
+  const lift = async (b: Block, label: string) => {
+    if (!window.confirm(t("Lift the block of {drivers} for {where}? Approved drivers are then installed again.", { drivers: label, where: groupName(b.device_group_id) }))) return;
+    setBusy(true);
+    setMsg(null);
+    try {
+      await api.del(`/drivers/blocks/${b.id}`);
+      setMsg({ ok: true, text: t("Block lifted.") });
+      load();
+    } catch (x) {
+      setMsg({ ok: false, text: (x as Error).message });
+    }
+    setBusy(false);
+  };
+  const openBlock = (d: BlockedDriver | null) => {
+    setMsg(null);
+    setBlocking(d);
+  };
   /** Show the new driver, also when no device needs it. */
   const added = (title: string) => {
     setAdding(false);
@@ -192,6 +217,21 @@ export function DriverUpdates() {
       )}
       {msg && <Note tone={msg.ok ? "ok" : "bad"}>{msg.text}</Note>}
       {adding && <AddDriver maxFile={data.cache.max_file_bytes} onAdded={added} onClose={() => setAdding(false)} />}
+      {blocking !== undefined && (
+        <BlockForm
+          key={blocking?.update_id ?? ""}
+          driver={blocking}
+          drivers={data.drivers.map((r) => r.driver)}
+          groups={groups}
+          group={target}
+          onAdded={() => {
+            setBlocking(undefined);
+            setMsg({ ok: true, text: t("Blocked.") });
+            load();
+          }}
+          onClose={() => setBlocking(undefined)}
+        />
+      )}
       <Section
         title={t("Drivers")}
         icon={Cpu}
@@ -257,7 +297,10 @@ export function DriverUpdates() {
                         {d.version ?? "—"}
                         {d.version_date && <div className="hint">{d.version_date}</div>}
                       </td>
-                      <td>{r.devices_needing}</td>
+                      <td>
+                        {r.devices_needing}
+                        {r.devices_blocked > 0 && <div className="hint">{tn(r.devices_blocked, "{n} more with it blocked", "{n} more with it blocked")}</div>}
+                      </td>
                       <td>{formatBytes(d.file_size ?? d.size ?? 0)}</td>
                       <td>
                         <Status value={s.value} label={s.label} />
@@ -275,15 +318,20 @@ export function DriverUpdates() {
                         {d.signer && !d.signature_error && <div className="hint">{t("Signed by {signer}", { signer: d.signer })}</div>}
                       </td>
                       <td className="actions">
-                        <button disabled={busy || data.own_wsus} onClick={() => decide(r, "install")}>
+                        <button disabled={busy || data.own_wsus || r.blocked} onClick={() => decide(r, "install")}>
                           <Check size={16} aria-hidden="true" /> {t("Approve")}
                         </button>
-                        <button disabled={busy || data.own_wsus} onClick={() => decide(r, "optional")} title={t("Users choose it in the App store")}>
+                        <button disabled={busy || data.own_wsus || r.blocked} onClick={() => decide(r, "optional")} title={t("Users choose it in the App store")}>
                           <Store size={16} aria-hidden="true" /> {t("Offer")}
                         </button>
                         {r.approvals.some((a) => a.action === "install" || a.action === "optional") && (
                           <button disabled={busy} onClick={() => decide(r, "uninstall")}>
                             <RotateCcw size={16} aria-hidden="true" /> {t("Roll back")}
+                          </button>
+                        )}
+                        {!r.blocked && can(me, "app.update.approve") && (
+                          <button disabled={busy} onClick={() => openBlock(d)}>
+                            <Ban size={16} aria-hidden="true" /> {t("Block")}
                           </button>
                         )}
                         {d.found_for === "manual" && r.approvals.length === 0 && (
@@ -301,6 +349,14 @@ export function DriverUpdates() {
           </>
         )}
       </Section>
+      <BlockList
+        blocks={data.blocks ?? []}
+        groupName={groupName}
+        busy={busy}
+        editable={can(me, "app.update.approve")}
+        onNew={blocking === undefined ? () => openBlock(null) : undefined}
+        onLift={(b, label) => void lift(b, label)}
+      />
     </>
   );
 }

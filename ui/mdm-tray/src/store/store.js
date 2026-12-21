@@ -19,7 +19,7 @@ let lastStore = null;
 /** The icon set the agent picked for this device (`store.icon_set`; older agents send none). */
 let iconSet = "";
 
-/** One of MyDM's bundled icons: `{kind}` or `{category}` (served by the tray, never the agent). */
+/** One of MyDM's bundled icons: `{kind}` or `{category, name}` (served by the tray, never the agent). */
 function glyph(q, cls) {
   const img = el("img", cls);
   img.alt = "";
@@ -72,7 +72,7 @@ function iconFor(app) {
     img.onerror = () => img.replaceWith(letter(app.name));
     return img;
   }
-  return iconSet ? glyph({ category: app.category || "" }, "icon") : letter(app.name);
+  return iconSet ? glyph({ category: app.category || "", name: app.name || "" }, "icon") : letter(app.name);
 }
 
 function letter(name) {
@@ -155,7 +155,7 @@ function appCard(a) {
 
 function catalogCard(c) {
   const li = el("li", "app");
-  li.appendChild(iconSet ? glyph({ category: c.category || "" }, "icon") : letter(c.name));
+  li.appendChild(iconSet ? glyph({ category: c.category || "", name: c.name || "" }, "icon") : letter(c.name));
   const info = el("div", "info");
   info.appendChild(el("p", "name", c.name));
   const meta = [c.publisher, c.version, c.source ? t("From {source}", { source: c.source }) : null].filter(Boolean).join(" · ");

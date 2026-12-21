@@ -521,12 +521,15 @@ impl Server {
                     .to_string()
                     .as_bytes(),
             ),
-            // MyDM's own bundled icons (mdm_core::store_icons), by set and kind or category: no
+            // MyDM's own bundled icons (mdm_core::store_icons), by set and kind, or category and name: no
             // agent call, only names the table knows (anything else gives the general apps icon).
             ("GET", "/api/glyph") => {
                 let set = query_param(&r.query, "set").unwrap_or_default();
                 let kind = match query_param(&r.query, "category") {
-                    Some(c) => mdm_core::store_icons::kind_for(Some(&c)).to_string(),
+                    Some(c) => {
+                        let name = query_param(&r.query, "name").unwrap_or_default();
+                        mdm_core::store_icons::kind_for_app(&name, Some(&c)).to_string()
+                    }
                     None => query_param(&r.query, "kind").unwrap_or_default(),
                 };
                 let (ty, bytes) = kind_icon(&kind, &set);
