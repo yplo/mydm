@@ -43,6 +43,7 @@
     <string name="setting_android_system_update">Kemas kini sistem</string>
     <string name="setting_android_wifi">Rangkaian Wi-Fi</string>
     <string name="setting_android_time">Masa dan zon waktu</string>
+    <string name="setting_android_usb">USB</string>
     <string name="setting_android_ca_certificate">Sijil dipercayai</string>
     <string name="setting_android_applications">Aplikasi terurus</string>
     <string name="setting_android_kiosk">Mod kiosk</string>
@@ -326,4 +327,9 @@
     <plurals name="prompt_left">
         <item quantity="other">Anda boleh menangguhkannya %1$d kali lagi.</item>
     </plurals>
+    <string name="contact_loss_title">Sudah lama tidak berhubung</string>
+    <string name="contact_loss_body">Peranti ini tidak menghubungi organisasi anda sejak %1$s. Sambungkannya ke internet, atau tanya jabatan IT anda. Tetapan anda kekal berkuat kuasa.</string>
+    <string name="contact_lock_body">Telefon ini dikunci kerana tidak menghubungi organisasi anda sejak %1$s. Sambungkan ke Wi-Fi yang dikenali, atau minta kod buka kunci daripada jabatan IT.</string>
+    <string name="contact_lock_retry">Cuba lagi</string>
+    <string name="setting_mdm_contact_loss">Lama tanpa hubungan</string>
 </resources>

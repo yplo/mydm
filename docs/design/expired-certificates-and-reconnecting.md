@@ -138,7 +138,10 @@ another tenant's admin can't allow it; a role without the permission gets 403.
 
 ## Build spec: what a device does after a long time without contact
 
-Written and approved by the owner 20 Dec 2026.
+Written and approved by the owner 20 Dec 2026, built the same day on `feature/contact-loss` (contract
+§57). Code: `mdm_core::contact_loss`, agent `contact_loss.rs`, Java `core/ContactLoss`, Android
+`backend/ContactLossGuard` and `sync/ContactLossJob`. Security path: a lock without an admin's command,
+so the owner reviews the code before it is merged.
 
 **Why.** A lost or forgotten device keeps its last policy for ever. Some sites want it to do more once it
 has not reached the server for months.
@@ -153,9 +156,11 @@ compliant):
 
 Without the setting nothing changes: the device keeps enforcing its policy.
 
-**What counts as contact:** a full round with a verified answer from the server. Days are counted on the
-signed time of contract §33, never on a system clock someone can change, and a clock that jumped ahead
-can't start the action.
+**What counts as contact:** a full round with a verified answer from the server. A device without contact
+gets no signed time either, so as built it counts the time that passed, not the date: the monotonic
+clock while the machine runs or sleeps, and across a restart the system clock's difference, at most 7
+days each time and never backwards. A clock that jumped ahead can't start the action. A device that lay
+switched off for months therefore shows its notice some days after it is on again, not at once.
 
 **The risk.** If the server is down, or its address or certificates break, *every* device loses contact
 at the same time. So a mistake on the server side must never destroy devices:
@@ -163,7 +168,9 @@ at the same time. So a mistake on the server side must never destroy devices:
 - nothing is wiped or released by this setting (decision 2 below);
 - the lock ends by itself at the next contact, and an offline unlock code ends it without any network;
 - lock needs at least 14 days, and the person sees the notice at least 7 days before it;
-- the publish check warns when the group has devices without an offline secret, which no code could unlock.
+- a phone without an offline secret never locks, because no code could open it; it says so in the
+  setting's detail. (The spec had a warning at publish; refusing on the phone is safer, since the phone
+  knows what it holds.)
 
 **Where the lock works:** fully managed Android phones (the lost-mode screen). On Windows, Linux, FreeBSD
 and work profiles only the notice is shown, and `lock_after_days` is reported as not supported there.

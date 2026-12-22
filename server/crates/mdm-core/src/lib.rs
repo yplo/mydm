@@ -15,6 +15,7 @@ pub mod arch;
 pub mod backoff;
 pub mod canonical;
 pub mod compliance;
+pub mod contact_loss;
 pub mod containers;
 pub mod device_address;
 pub mod device_setup;

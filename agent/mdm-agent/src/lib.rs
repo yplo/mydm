@@ -29,6 +29,7 @@ pub mod cert;
 pub mod clock;
 pub mod compliance;
 pub mod compliance_profile;
+pub mod contact_loss;
 pub mod containers;
 pub mod content;
 pub mod cpu;

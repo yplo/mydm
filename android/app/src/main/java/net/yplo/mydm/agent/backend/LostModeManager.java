@@ -84,6 +84,34 @@ public final class LostModeManager {
     }
 
     /**
+     * Lock because the server hasn't answered for too long (contract §57): the lost-mode screen with
+     * the date of the last contact, without location reports. False when the phone is lost already
+     * or isn't fully managed.
+     */
+    static boolean lockForLostContact(Context ctx, String message, String phone) {
+        AgentStore store = AgentStore.get(ctx);
+        JSONObject st = store.lostMode();
+        if (LostMode.active(st) || !ManagementMode.FULLY_MANAGED.equals(DpcBackend.currentMode(ctx))) return false;
+        if (LostMode.startContactLoss(st, message, phone, HttpClient.nowMs()) != null) return false;
+        store.saveLostMode(st);
+        store.queueEvent("contact_loss.locked", Instant.now(), new JSONObject());
+        turnWifiOn(ctx);
+        enforce(ctx);
+        return true;
+    }
+
+    /** The way back is a connection, and the person can't open the settings behind the lock. */
+    @SuppressWarnings("deprecation") // still works for the device owner
+    private static void turnWifiOn(Context ctx) {
+        try {
+            android.net.wifi.WifiManager wifi = ctx.getApplicationContext().getSystemService(android.net.wifi.WifiManager.class);
+            if (wifi != null) wifi.setWifiEnabled(true);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Wi-Fi not turned on", e);
+        }
+    }
+
+    /**
      * Hold the phone in lost mode: called after start, after each policy apply (which may have
      * changed lock task or restrictions) and after boot. Remembers the earlier state once.
      */
@@ -104,7 +132,7 @@ public final class LostModeManager {
             if (Build.VERSION.SDK_INT >= 28) LostMode.remember(st, "lock_task_features", dpm.getLockTaskFeatures(admin));
             android.os.Bundle had = dpm.getUserRestrictions(admin);
             for (String r : restrictions()) LostMode.remember(st, "had_" + r, had.getBoolean(r, false));
-            if (Build.VERSION.SDK_INT >= 30) {
+            if (Build.VERSION.SDK_INT >= 30 && LostMode.reportsLocation(st)) {
                 android.location.LocationManager lm = ctx.getSystemService(android.location.LocationManager.class);
                 LostMode.remember(st, "location_was_on", lm.isLocationEnabled());
             }
@@ -125,8 +153,10 @@ public final class LostModeManager {
             if (Build.VERSION.SDK_INT >= 28) dpm.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_NONE);
             for (String r : restrictions()) dpm.addUserRestriction(admin, r);
             dpm.setStatusBarDisabled(admin, true);
-            grantLocation(dpm, admin, pkg);
-            if (Build.VERSION.SDK_INT >= 30) dpm.setLocationEnabled(admin, true);
+            if (LostMode.reportsLocation(st)) {
+                grantLocation(dpm, admin, pkg);
+                if (Build.VERSION.SDK_INT >= 30) dpm.setLocationEnabled(admin, true);
+            }
         } catch (RuntimeException e) {
             Log.w(TAG, "lost mode not fully enforced", e);
         }
@@ -156,9 +186,12 @@ public final class LostModeManager {
     public static boolean stop(Context ctx, String endedBy) {
         AgentStore store = AgentStore.get(ctx);
         JSONObject st = store.lostMode();
+        boolean contactLoss = LostMode.contactLoss(st);
         JSONObject was = LostMode.stop(st, endedBy);
         if (was == null) return false;
         store.saveLostMode(st);
+        // An offline code: not locked again before the server answers.
+        if (contactLoss && "offline_code".equals(endedBy)) ContactLossGuard.released(ctx);
         DevicePolicyManager dpm = ctx.getSystemService(DevicePolicyManager.class);
         ComponentName admin = AdminReceiver.component(ctx);
         String pkg = ctx.getPackageName();
@@ -193,7 +226,7 @@ public final class LostModeManager {
             bs.put(WAITING, all);
             store.saveBackendState(bs);
         }
-        store.queueEvent("lost_mode.stopped", Instant.now(), new JSONObject().put("ended_by", endedBy));
+        store.queueEvent(contactLoss ? "contact_loss.unlocked" : "lost_mode.stopped", Instant.now(), new JSONObject().put("ended_by", endedBy));
         LocationReporter.arm(ctx);
         // The next apply brings back the kiosk or sign-in screen (persistent home) and runs what waited.
         SyncJobService.syncNow(ctx);

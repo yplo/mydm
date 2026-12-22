@@ -914,7 +914,14 @@ pub fn convert<R>(pkg: &Package<R>, arch64: bool) -> Resolved {
     if format == Format::Exe && args.is_empty() {
         review.push("EXE installer without silent switches".into());
     }
-    let display_name = get("softwarename").filter(|s| !s.contains(['*', '?']));
+    let (display_name, display_name_prefix) =
+        match get("softwarename").and_then(|s| software_name(&s)) {
+            Some((name, prefix)) => (Some(name), prefix),
+            None => match n.title.as_deref().map(title_name) {
+                Some((name, prefix)) => (Some(name), prefix),
+                None => (None, false),
+            },
+        };
     let mut plan = InstallerPlan {
         format,
         url: None,
@@ -926,7 +933,8 @@ pub fn convert<R>(pkg: &Package<R>, arch64: bool) -> Resolved {
         install_args: args,
         msi_properties: props,
         product_code: None,
-        display_name: display_name.or_else(|| n.title.clone()),
+        display_name,
+        display_name_prefix,
         display_version: None,
         android: None,
         alpine: None,
@@ -1018,6 +1026,49 @@ pub fn script_shape(script: &str) -> String {
         })
         .collect();
     words.join(" ")
+}
+
+/// The name Windows lists the app under, from Chocolatey's `softwareName`: as it is, or the start
+/// of it when the package matches with a trailing `*` (`'Notepad\+\+*'`, written for `-match`
+/// or `-like`). Any other pattern says nothing usable.
+fn software_name(s: &str) -> Option<(String, bool)> {
+    let s = s.trim();
+    let (body, prefix) = match s.strip_suffix('*') {
+        // `App.*` as a regex: the dot is part of the wildcard.
+        Some(b) => (
+            b.strip_suffix('.')
+                .filter(|x| !x.ends_with('\\'))
+                .unwrap_or(b),
+            true,
+        ),
+        None => (s, false),
+    };
+    if body.contains(['*', '?']) {
+        return None;
+    }
+    // Regex escapes of punctuation (`\+`, `\.`) stand for the character itself.
+    let mut out = String::new();
+    let mut chars = body.chars().peekable();
+    while let Some(c) = chars.next() {
+        match (c, chars.peek()) {
+            ('\\', Some(&n)) if !n.is_alphanumeric() => {
+                out.push(n);
+                chars.next();
+            }
+            _ => out.push(c),
+        }
+    }
+    let out = out.trim_end().to_string();
+    (!out.is_empty()).then_some((out, prefix))
+}
+
+/// The package title as a name to look for: Chocolatey's `.install` packages add " (Install)",
+/// which Windows never shows, so only the start of the name is known.
+fn title_name(t: &str) -> (String, bool) {
+    match t.trim().strip_suffix("(Install)").map(str::trim_end) {
+        Some(b) if !b.is_empty() => (b.to_string(), true),
+        _ => (t.trim().to_string(), false),
+    }
 }
 
 #[cfg(test)]
@@ -1128,13 +1179,62 @@ Write-Host "done"
         );
         assert_eq!(p.checksum.as_ref().unwrap().hex, "b".repeat(64));
         assert_eq!(p.msi_properties, vec!["ALLUSERS=1"]);
-        assert_eq!(p.display_name.as_deref(), Some("Test App"));
+        // softwareName '7-Zip*': the start of the name Windows lists.
+        assert_eq!(p.display_name.as_deref(), Some("7-Zip"));
+        assert!(p.display_name_prefix);
         assert_eq!(r.name.as_deref(), Some("Test App"));
         let r32 = convert(&pkg, false);
         assert_eq!(
             r32.installer.unwrap().url.as_deref(),
             Some("https://www.7-zip.org/a/7z2408.msi")
         );
+    }
+
+    #[test]
+    fn software_name_patterns() {
+        assert_eq!(
+            software_name("Notepad\\+\\+*"),
+            Some(("Notepad++".into(), true))
+        );
+        assert_eq!(
+            software_name("Git version 2.*"),
+            Some(("Git version 2".into(), true))
+        );
+        assert_eq!(software_name("7-Zip.*"), Some(("7-Zip".into(), true)));
+        assert_eq!(
+            software_name("Notepad++ (64-bit x64)"),
+            Some(("Notepad++ (64-bit x64)".into(), false))
+        );
+        assert_eq!(software_name("C:\\Apps"), Some(("C:\\Apps".into(), false)));
+        assert_eq!(software_name("*Zip*"), None);
+        assert_eq!(software_name("App ? x64"), None);
+        assert_eq!(software_name("*"), None);
+        assert_eq!(
+            title_name("Notepad++ (Install)"),
+            ("Notepad++".into(), true)
+        );
+        assert_eq!(title_name("WinMerge"), ("WinMerge".into(), false));
+    }
+
+    #[test]
+    fn wildcard_software_name_is_a_prefix() {
+        // As notepadplusplus.install 8.9.9.1 writes it: the name Windows shows was "Notepad++
+        // (Install)", the package title, and the installed app was never found.
+        let script = "$toolsPath = Split-Path -parent $MyInvocation.MyCommand.Definition\n\
+            $packageArgs = @{\n  packageName = $env:ChocolateyPackageName\n  fileType = 'exe'\n\
+            file64 = \"$toolsPath\\npp.8.9.9.1.Installer.x64.exe\"\n  softwareName = 'Notepad\\+\\+*'\n\
+            silentArgs = '/S'\n  validExitCodes = @(0)\n}\nInstall-ChocolateyInstallPackage @packageArgs\n";
+        let pkg = Package::open(nupkg(
+            "notepadplusplus.install",
+            "8.9.9.1",
+            Some(script),
+            &[("tools/npp.8.9.9.1.Installer.x64.exe", b"MZ")],
+            "",
+        ))
+        .unwrap();
+        let p = convert(&pkg, true).installer.unwrap();
+        assert_eq!(p.display_name.as_deref(), Some("Notepad++"));
+        assert!(p.display_name_prefix);
     }
 
     #[test]
@@ -1160,6 +1260,7 @@ Write-Host "done"
         );
         assert_eq!(p.install_args, vec!["/S"]);
         assert_eq!(p.display_name.as_deref(), Some("Notepad++ (64-bit x64)"));
+        assert!(!p.display_name_prefix);
         let mut pkg = pkg;
         assert_eq!(
             pkg.file("tools/npp.8.7.Installer.x64.exe", 10).unwrap(),

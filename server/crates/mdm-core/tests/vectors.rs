@@ -857,6 +857,120 @@ fn backoff() {
     check("backoff.json", &json!({"delays": delays, "busy": busy}));
 }
 
+/// Counting the time without contact (`mdm_core::contact_loss`, contract §57); the Android agent's
+/// `ContactLossTest` replays these.
+#[test]
+fn contact_loss() {
+    use mdm_core::contact_loss::{Clock, Count, Setting};
+    const DAY: i64 = 24 * 3600;
+    // (operation, start of the machine, monotonic days, system clock days)
+    type Step = (&'static str, &'static str, i64, i64);
+    let cases: [(&str, serde_json::Value, &[Step]); 7] = [
+        (
+            "defaults: a notice after 30 days, never a lock",
+            json!({}),
+            &[
+                ("tick", "a", 29, 1029),
+                ("tick", "a", 30, 1030),
+                ("tick", "a", 900, 1900),
+            ],
+        ),
+        (
+            "the lock after a week of notice, ended by a contact",
+            json!({"notice_after_days": 10, "lock_after_days": 20}),
+            &[
+                ("tick", "a", 9, 1009),
+                ("tick", "a", 10, 1010),
+                ("tick", "a", 19, 1019),
+                ("tick", "a", 20, 1020),
+                ("contact", "a", 21, 1021),
+                ("tick", "a", 30, 1030),
+                ("tick", "a", 31, 1031),
+            ],
+        ),
+        (
+            "asleep past both limits: the notice still comes first",
+            json!({"notice_after_days": 90, "lock_after_days": 14}),
+            &[
+                ("tick", "a", 60, 1060),
+                ("tick", "a", 66, 1066),
+                ("tick", "a", 67, 1067),
+            ],
+        ),
+        (
+            "an offline code ends the lock until the next contact",
+            json!({"notice_after_days": 1, "lock_after_days": 14}),
+            &[
+                ("tick", "a", 1, 1001),
+                ("tick", "a", 14, 1014),
+                ("release", "a", 14, 1014),
+                ("tick", "a", 100, 1100),
+                ("contact", "a", 101, 1101),
+                ("tick", "a", 102, 1102),
+                ("tick", "a", 115, 1115),
+            ],
+        ),
+        (
+            "the system clock moved while running: ignored",
+            json!({"notice_after_days": 5}),
+            &[
+                ("tick", "a", 1, 9000),
+                ("tick", "a", 4, 0),
+                ("tick", "a", 5, 1005),
+            ],
+        ),
+        (
+            "restarts: at most 7 days each, and nothing for a clock set back",
+            json!({"notice_after_days": 14, "lock_after_days": 21}),
+            &[
+                ("tick", "b", 0, 4650),
+                ("tick", "c", 0, 0),
+                ("tick", "d", 0, 3),
+                ("tick", "e", 0, 400),
+                ("tick", "f", 0, 407),
+            ],
+        ),
+        (
+            "numbers outside the range are brought into it",
+            json!({"notice_after_days": 0, "lock_after_days": 2}),
+            &[
+                ("tick", "a", 1, 1001),
+                ("tick", "a", 13, 1013),
+                ("tick", "a", 14, 1014),
+            ],
+        ),
+    ];
+    let cases: Vec<_> = cases
+        .into_iter()
+        .map(|(name, value, steps)| {
+            let s = Setting::from_value(&value);
+            let at = |run: &str, mono: i64, wall: i64| Clock {
+                run: run.into(),
+                mono: (mono * DAY) as u64,
+                wall: wall * DAY,
+            };
+            let mut c = Count::new(1000 * DAY, &at("a", 0, 1000));
+            let steps: Vec<_> = steps
+                .iter()
+                .map(|(op, run, mono, wall)| {
+                    let k = at(run, *mono, *wall);
+                    match *op {
+                        "contact" => c = Count::new(k.wall, &k),
+                        "release" => c.released = true,
+                        _ => {}
+                    }
+                    let stage = c.step(&k, Some(&s));
+                    json!({"op": op, "run": run, "mono": k.mono, "wall": k.wall,
+                           "counted": c.counted_secs, "stage": stage})
+                })
+                .collect();
+            json!({"name": name, "value": value,
+                   "start": {"run": "a", "mono": 0, "wall": 1000 * DAY}, "steps": steps})
+        })
+        .collect();
+    check("contact-loss.json", &json!({ "cases": cases }));
+}
+
 /// Storage budget and pruning plan (`mdm_core::storage`); the Android agent's `StorageTest`
 /// replays these.
 #[test]

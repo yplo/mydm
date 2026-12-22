@@ -19,12 +19,12 @@ When `MDM_PUBLIC_LISTEN` is set (the image sets `0.0.0.0:8080`) it owns the cons
 ```sh
 cd server
 MDM_ROLE=server MDM_BIN_DIR=target/debug cargo run -p mdm-supervisor
-cargo test -p mdm-supervisor     # unit tests in front.rs, status.rs, resources.rs
+cargo test -p mdm-supervisor     # unit tests in front.rs, status.rs, resources.rs, shares.rs
 ```
 
 ## Configuration
 
-`MDM_ROLE`, `MDM_BIN_DIR`, `MDM_SUPERVISOR_LISTEN`, `MDM_PUBLIC_LISTEN`, `MDM_API_INTERNAL_LISTEN`, `MDM_STAGING`. Every variable is described in [`AGENTS.md`](../../../AGENTS.md) §5 and [`server/README.md`](../../../server/README.md); numbers an admin may change are server settings (Settings page), not variables.
+`MDM_ROLE`, `MDM_BIN_DIR`, `MDM_SUPERVISOR_LISTEN`, `MDM_PUBLIC_LISTEN`, `MDM_API_INTERNAL_LISTEN`, `MDM_STAGING`, `MDM_DB_CONNECTIONS`. Every variable is described in [`AGENTS.md`](../../../AGENTS.md) §5 and [`server/README.md`](../../../server/README.md); numbers an admin may change are server settings (Settings page), not variables.
 
 ## See also
 
@@ -42,6 +42,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `main.rs` | `mdm-supervisor`: PID 1 of the `mdm` container (PLAN.md, "Server deployment (Docker)"; ARCHITECTURE.md §4). |
 | `resources.rs` | What the container has to work with, for the sizing page in the web admin and the sizing step of first-run setup (PLAN.md, "Server sizing and feature recommendations"). |
 | `restore.rs` | `mdm-supervisor restore --from <backup folder> --identity <key file> [--content-dir DIR]` (docs/design/backup-upgrade-and-rollback.md, "First build"): checks the backup against its manifest, decrypts it with the offline backup key, loads … |
+| `shares.rs` | What each service gets of what they share (docs/design/ scalability-device-side-decisions-queues-and-server-pools.md, "Build spec: connections and CPU"): |
 | `status.rs` | System status for the web admin (PLAN.md, "First-run setup, recovery and system status in the web admin"): the supervisor's state, the step it is on with its progress, a short log and the services, served at `/system/v1/status` and … |
 <!-- modules:end -->
 

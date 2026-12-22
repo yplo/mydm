@@ -78,9 +78,10 @@ namespace MyDMStore
             Fail(L"unreachable", L"The MyDM agent isn't running.");
         if (!test)
         {
-            ULONG pid = 0;
-            DWORD session = 1;
-            if (!GetNamedPipeServerProcessId(p.h, &pid) || !ProcessIdToSessionId(pid, &session) || session != 0)
+            // The pipe's own record of the server's session: ProcessIdToSessionId would need to open
+            // the SYSTEM process, which a user without elevation may not (as in mdm-ui-core).
+            ULONG session = 1;
+            if (!GetNamedPipeServerSessionId(p.h, &session) || session != 0)
                 Fail(L"untrusted", L"The pipe isn't served by the MyDM agent service.");
         }
         req.SetNamedValue(L"v", JsonValue::CreateNumberValue(1));

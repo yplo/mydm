@@ -78,6 +78,7 @@ public final class SyncJobService extends JobService {
                 .setPeriodic(15 * 60 * 1000L)
                 .setPersisted(true)
                 .build());
+        ContactLossJob.schedule(ctx);
     }
 
     /** A round is running (the status screen shows it). */
@@ -234,6 +235,9 @@ public final class SyncJobService extends JobService {
             recoverCommands(ctx, store, http, engine, st, now, refused.contains("\"reenrollment_needed\""));
             return;
         }
+        // The answer was verified: the phone has contact (contract §57). Before anything else, so a
+        // lock for lost contact is off when this round's settings and commands come.
+        net.yplo.mydm.agent.backend.ContactLossGuard.contact(ctx);
         ServerRoots.follow(store, st, credential);
         store.saveState(st); // held manifests, revisions and seen commands survive a crash below
 

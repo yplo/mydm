@@ -36,6 +36,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `Backoff.java` | Shared backoff (ARCHITECTURE.md §9.4; docs/contracts/v1.md §37): from 1 minute, doubling, ±20% jitter, capped at 3 days. |
 | `ComplianceFacts.java` | The facts of `android` compliance checks (docs/contracts/v1.md §55.2): what each one is made of, and which a personal phone never tells. |
 | `ComplianceProfile.java` | Compliance profiles on a phone (`android.compliance_profile@1`, docs/contracts/v1.md §55): the rules, tailoring and exceptions evaluated over what the phone says about itself, the score and the fixes of enforce mode. |
+| `ContactLoss.java` | A long time without contact with the server (`mdm.contact_loss@1`, contract §57). |
 | `DeviceAddress.java` | A device address without a DNS record of its own (docs/design/device-api-behind-a-reverse-proxy.md, "One DNS name"). |
 | `Discovery.java` | The signed discovery document (docs/contracts/v1.md §8). |
 | `DiskEncryption.java` | `mdm.disk_encryption@1` on Android (docs/contracts/v1.md §22): phones from Android 10 on use file-based encryption whose credential-encrypted storage is unlocked by the screen lock, so there is no separate pre-boot PIN. |
@@ -69,6 +70,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `TrustStore.java` | Roots from enrollment plus the newest accepted key manifest (docs/contracts/v1.md §3-4). |
 | `Unlock.java` | Offline unlock codes `unlock@1` (docs/contracts/v1.md §10). |
 | `UpdateSchedule.java` | `mdm.update_schedule@1`: business hours, maintenance windows, activity holds and deferral limits (docs/design/business-hours-and-activity-aware-updates.md). |
+| `UsbAccess.java` | What `android.usb@1` does on a phone (docs/design/usb-device-control.md, "Build spec: USB on Android"): which user restrictions the agent keeps on, whether it turns USB data signaling off, and what it reports when the phone can't do what … |
 | `UserSync.java` | User settings sync `user_sync@1` on Android (docs/contracts/v1.md §36; twin of `mdm_core::user_sync::crypto`): opens a vault header with the sync password or a recovery code, computes item IDs, and opens and seals items. |
 | `UserSyncView.java` | What the Android agent's My settings screen lists from a person's synced items (docs/design/user-settings-sync.md, "Android"): git logins, `gh` and `glab` tokens and environment variables, each with the secret the person may copy. |
 | `VaultSeal.java` | Credential vault sealing, `vault_seal@1` (docs/contracts/v1.md §13; PLAN.md, "Credential vault"). |

@@ -44,6 +44,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `compliance/mod.rs` | Compliance engine core: the rule model, tailoring, exceptions, evaluation against a device and the remediation plan for enforce mode (PLAN.md, Compliance configuration; README phase 6). |
 | `compliance/scap.rs` | XCCDF/OVAL import (stub): converts the rules of an XCCDF benchmark whose OVAL checks map one-to-one onto MDM check types, and flags everything else for manual review (PLAN.md, Compliance configuration: "Imported XCCDF/OVAL content is … |
 | `compliance/setting.rs` | The setting `desktop.compliance_profile@1` and the results upload (docs/contracts/v1.md §20; PLAN.md, Compliance configuration). |
+| `contact_loss.rs` | A long time without contact with the server (`mdm.contact_loss@1`, contract §57; docs/design/expired-certificates-and-reconnecting.md "Build spec: what a device does after a long time without contact"). |
 | `containers.rs` | Container engines inventory (PLAN.md, Device inventory and change history: "Container engines"): the Docker and Podman engines on a Windows or Linux device, how each runs (native service, rootless per user, Docker Desktop, Podman machine, … |
 | `device_address.rs` | A device address without a DNS record of its own (docs/design/device-api-behind-a-reverse-proxy.md, "One DNS name"). |
 | `device_setup.rs` | Automatic setup of what a setting needs on the device (`mdm.device_setup@1`; docs/contracts/v1.md §48, docs/design/dependency-checks-and-automatic-setup.md "Build spec, step 2"). |

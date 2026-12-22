@@ -639,6 +639,7 @@ pub fn resolve(
                 product_code: None,
                 display_name: app.name.clone(),
                 display_version: Some(apk.version_name.clone()),
+                display_name_prefix: false,
                 android: Some(crate::ApkPlan {
                     version_code: apk.version_code,
                     signers: apk.signers.clone(),

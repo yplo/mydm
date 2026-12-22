@@ -4320,6 +4320,9 @@
   "No driver is blocked. Block graphics drivers, for example, when PCs use the maker's own.": "没有阻止任何驱动程序。例如，当电脑使用制造商自己的驱动程序时，可以阻止显卡驱动程序。",
   "Only {driver}": "仅 {driver}",
   "Windows Update then installs no drivers by itself on these PCs: Windows can only turn that off for all drivers together. Approve the other drivers here.": "之后 Windows 更新不会在这些电脑上自行安装驱动程序：Windows 只能对所有驱动程序一起关闭此功能。请在此处批准其他驱动程序。",
+  "{n} more keeps a driver that isn't from Windows": [
+    "另有 {n} 台保留非 Windows 提供的驱动程序"
+  ],
   "{n} more with it blocked": [
     "另有 {n} 台已阻止"
   ],

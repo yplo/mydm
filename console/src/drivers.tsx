@@ -49,6 +49,8 @@ interface Row {
   driver: Driver;
   devices_needing: number;
   devices_blocked: number;
+  /** Left out: the driver in use didn't come from Windows. Absent from older servers. */
+  devices_own_driver?: number;
   /** Blocked for every group. */
   blocked: boolean;
   approvals: Approval[];
@@ -300,6 +302,7 @@ export function DriverUpdates() {
                       <td>
                         {r.devices_needing}
                         {r.devices_blocked > 0 && <div className="hint">{tn(r.devices_blocked, "{n} more with it blocked", "{n} more with it blocked")}</div>}
+                        {(r.devices_own_driver ?? 0) > 0 && <div className="hint">{tn(r.devices_own_driver ?? 0, "{n} more keeps a driver that isn't from Windows", "{n} more keep a driver that isn't from Windows")}</div>}
                       </td>
                       <td>{formatBytes(d.file_size ?? d.size ?? 0)}</td>
                       <td>

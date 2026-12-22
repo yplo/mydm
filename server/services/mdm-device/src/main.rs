@@ -14,8 +14,8 @@ async fn main() -> anyhow::Result<()> {
     let db_url = std::env::var("MDM_DATABASE_URL").context("MDM_DATABASE_URL is not set")?;
     let listen = std::env::var("MDM_DEVICE_LISTEN").unwrap_or_else(|_| "127.0.0.1:8081".into());
 
-    const CONNECTIONS: u32 = 20;
-    let pool = mdm_db::connect(&db_url, CONNECTIONS)
+    let connections = mdm_db::pool_size(20);
+    let pool = mdm_db::connect(&db_url, connections)
         .await
         .context("connecting to PostgreSQL")?;
     // Safe to run from several services: sqlx serialises migrations with a lock.
@@ -141,7 +141,7 @@ async fn main() -> anyhow::Result<()> {
         state = state.with_boot(cfg);
     }
     // Reports taken while busy are applied here, on at most a quarter of the connections.
-    mdm_device::ingest::spawn(&state, CONNECTIONS / 4);
+    mdm_device::ingest::spawn(&state, connections / 4);
     // Devices through a reverse proxy on 443 (docs/design/device-api-behind-a-reverse-proxy.md).
     if let Some(keys) = env("MDM_DEVICE_PROXY_KEYS") {
         let trusted = mdm_http::guard::TrustedProxies::from_env();

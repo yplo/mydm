@@ -67,6 +67,7 @@ What MyDM does today: everything below is built and on `main`. What is planned, 
   - [Certificates and mutual TLS](#certificates-and-mutual-tls)
   - [Code signing](#code-signing)
   - [Wrong device clocks](#wrong-device-clocks)
+  - [Devices out of contact](#devices-out-of-contact)
   - [Credential vault](#credential-vault)
   - [Remote password reset](#remote-password-reset)
   - [BitLocker recovery keys](#bitlocker-recovery-keys)
@@ -108,7 +109,7 @@ Each name links to its description below.
 | [Network boot](#network-boot) | [Network boot installs](#network-boot-installs) · [Reinstall and recovery](#reinstall-and-recovery) · [Replace device](#replace-device) · [Boot menu with IPv4 and IPv6](#boot-menu-with-ipv4-and-ipv6) |
 | [Policies and hardening](#policies-and-hardening) | [Policies and groups](#policies-and-groups) · [Windows and Linux settings](#windows-and-linux-settings) · [Android settings and commands](#android-settings-and-commands) · [Setting types by platform](#setting-types-by-platform) · [Policy templates](#policy-templates) · [CIS hardening templates](#cis-hardening-templates) · [Administrative Templates](#administrative-templates) · [Compare and merge policies](#compare-and-merge-policies) · [Effective policy](#effective-policy) · [Policy drafts](#policy-drafts) · [Install plans](#install-plans) · [Readiness report](#readiness-report) · [Automatic setup](#automatic-setup) · [Virtual machines](#virtual-machines) · [Branding images](#branding-images) · [Icon styles](#icon-styles) |
 | [Apps and updates](#apps-and-updates) | [App store and install progress](#app-store-and-install-progress) · [Desktop applications](#desktop-applications) · [Upstream app updates](#upstream-app-updates) · [Application templates](#application-templates) · [Package browser](#package-browser) · [F-Droid and Google Play apps](#f-droid-and-google-play-apps) · [Windows updates from the offline catalog](#windows-updates-from-the-offline-catalog) · [Built-in WSUS endpoint](#built-in-wsus-endpoint) · [Driver updates](#driver-updates) · [Business hours and update timing](#business-hours-and-update-timing) · [Ask before updates and restarts](#ask-before-updates-and-restarts) · [Roaming, metered networks and pauses](#roaming-metered-networks-and-pauses) · [Nightly cleanup](#nightly-cleanup) · [Storage budget](#storage-budget) |
-| [Security](#security) | [Signing and key rotation](#signing-and-key-rotation) · [Certificates and mutual TLS](#certificates-and-mutual-tls) · [Wrong device clocks](#wrong-device-clocks) · [Credential vault](#credential-vault) · [Remote password reset](#remote-password-reset) · [BitLocker recovery keys](#bitlocker-recovery-keys) · [Disk encryption and startup PIN](#disk-encryption-and-startup-pin) · [Offline codes and break-glass codes](#offline-codes-and-break-glass-codes) · [Settings sync](#settings-sync) · [Temporary admin rights](#temporary-admin-rights) · [App allow and block lists](#app-allow-and-block-lists) · [Ransomware protection](#ransomware-protection) · [Windows service hardening](#windows-service-hardening) · [Access control and sign-in](#access-control-and-sign-in) · [Audit log](#audit-log) · [Quiet to strangers and bans](#quiet-to-strangers-and-bans) |
+| [Security](#security) | [Signing and key rotation](#signing-and-key-rotation) · [Certificates and mutual TLS](#certificates-and-mutual-tls) · [Wrong device clocks](#wrong-device-clocks) · [Devices out of contact](#devices-out-of-contact) · [Credential vault](#credential-vault) · [Remote password reset](#remote-password-reset) · [BitLocker recovery keys](#bitlocker-recovery-keys) · [Disk encryption and startup PIN](#disk-encryption-and-startup-pin) · [Offline codes and break-glass codes](#offline-codes-and-break-glass-codes) · [Settings sync](#settings-sync) · [Temporary admin rights](#temporary-admin-rights) · [App allow and block lists](#app-allow-and-block-lists) · [Ransomware protection](#ransomware-protection) · [Windows service hardening](#windows-service-hardening) · [Access control and sign-in](#access-control-and-sign-in) · [Audit log](#audit-log) · [Quiet to strangers and bans](#quiet-to-strangers-and-bans) |
 | [Inventory and compliance](#inventory-and-compliance) | [Device inventory](#device-inventory) · [Security tools inventory](#security-tools-inventory) · [Container inventory](#container-inventory) · [Compliance profiles](#compliance-profiles) |
 | [Admin tools](#admin-tools) | [Web console](#web-console) · [Admin command line](#admin-command-line) · [Scripts and commands](#scripts-and-commands) · [Settings page](#settings-page) · [System status page](#system-status-page) · [Device users](#device-users) · [Desktop tray app](#desktop-tray-app) |
 
@@ -407,7 +408,7 @@ Passcode, screen lock, restrictions, system updates, Wi-Fi (also company Wi-Fi w
 | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
 | — | — | — | — | — | — | — | — | ✓ |
 
-**Guide:** [Managing Android devices](docs/ANDROID-MANAGEMENT.md) · **Setting types:** `android.password@1`, `android.screen_lock@1`, `android.restrictions@1`
+**Guide:** [Managing Android devices](docs/ANDROID-MANAGEMENT.md) · **Setting types:** `android.password@1`, `android.screen_lock@1`, `android.restrictions@1`, `android.usb@1`
 
 ![Android settings and commands](docs/images/android-status.png)
 <!-- os:android-settings-and-commands:end -->
@@ -698,7 +699,7 @@ Windows Update itself uses MyDM as its update server and installs only the appro
 
 ### Driver updates
 
-Driver updates for the hardware Windows devices report, found on staging in the Microsoft Update Catalog and approved or rolled back per group on the **Driver updates** page. MyDM downloads only approved drivers, within a size cap (20 GB by default), and devices install them from MyDM where the driver fits their hardware and is newer: they never contact Microsoft for drivers. Drivers can be blocked per group or everywhere (one driver, a class or maker such as NVIDIA graphics drivers, or all), and a driver dated before the one in use is never an update, however different the version numbers of the maker and Windows Update are. If the catalog's pages change, lookups stop with a warning on the page, approved drivers keep reaching devices, and drivers can be added by hand from a downloaded .cab, whose name, version and hardware IDs MyDM reads from the package. A driver can also be **offered** instead of required: it then shows in the tray's App store on PCs it fits, and installs when the user picks it. Tested on a Windows 11 lab VM: a display driver found, installed from MyDM and rolled back. The server keeps a driver file only when it is signed by Microsoft, checked in Rust against Microsoft's pinned root certificates.
+Driver updates for the hardware Windows devices report, found on staging in the Microsoft Update Catalog and approved or rolled back per group on the **Driver updates** page. MyDM downloads only approved drivers, within a size cap (20 GB by default), and devices install them from MyDM where the driver fits their hardware and is newer: they never contact Microsoft for drivers. Drivers can be blocked per group or everywhere (one driver, a class or maker such as NVIDIA graphics drivers, or all), and the drivers' dates decide which one is newer, however different the version numbers of the maker and Windows Update are. A working driver that didn't come from Windows, such as one from NVIDIA's own installer, is never replaced ([how it decides](docs/DRIVER-UPDATES.md#which-drivers-get-replaced)). If the catalog's pages change, lookups stop with a warning on the page, approved drivers keep reaching devices, and drivers can be added by hand from a downloaded .cab, whose name, version and hardware IDs MyDM reads from the package. A driver can also be **offered** instead of required: it then shows in the tray's App store on PCs it fits, and installs when the user picks it. Tested on a Windows 11 lab VM: a display driver found, installed from MyDM and rolled back. The server keeps a driver file only when it is signed by Microsoft, checked in Rust against Microsoft's pinned root certificates.
 
 <!-- os:driver-updates:begin -->
 | Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
@@ -811,6 +812,18 @@ A device whose clock reset (dead battery, a VM restored from an old snapshot) or
 
 **Setting types:** `mdm.signed_time@1`
 <!-- os:wrong-device-clocks:end -->
+
+### Devices out of contact
+
+A device whose certificate ended while it was away renews it by itself for 180 days. After that it keeps its settings, says **Re-enrollment needed**, and shows up on the home page: one press on **Let it reconnect** gives it a new certificate, and it goes on as the same device with its group, user and history. The setting **Long time without contact** tells the person after a number of days without contact, and can lock a fully managed phone until it reaches the server or an offline code is entered. Nothing is ever wiped because the server can't be reached.
+
+<!-- os:devices-out-of-contact:begin -->
+| Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
+| :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+
+**Guide:** [The web admin console](docs/WEB-ADMIN.md) · **Setting types:** `mdm.contact_loss@1`
+<!-- os:devices-out-of-contact:end -->
 
 ### Credential vault
 

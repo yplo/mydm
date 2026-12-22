@@ -81,6 +81,8 @@ pub struct DriverRow {
     devices_needing: usize,
     /// Devices it would be an update for, if it weren't blocked for their group.
     devices_blocked: usize,
+    /// Devices it is newer for but left out, because the driver in use didn't come from Windows.
+    devices_own_driver: usize,
     /// Blocked for every group, or for the group asked about (`group_id`).
     blocked: bool,
     approvals: Vec<update_approvals::Approval>,
@@ -172,6 +174,7 @@ pub async fn list(
                 .collect(),
             devices_needing: needing.len(),
             devices_blocked: stopped.len(),
+            devices_own_driver: db::devices_with_own_driver(&fleet, &d),
             blocked: db::blocked(&blocks, &d, q.group_id),
             driver: d,
         });

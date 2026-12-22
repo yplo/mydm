@@ -9,6 +9,7 @@ image to the one that carries the agent packages, see
 **Contents**
 
 - [Next release (not released yet)](#next-release-not-released-yet)
+- [26.12.22](#261222)
 - [26.12.21](#261221)
 - [26.12.19](#261219)
 - [26.12.18](#261218)
@@ -20,6 +21,46 @@ image to the one that carries the agent packages, see
 ## Next release (not released yet)
 
 Nothing yet.
+
+## 26.12.22
+
+- **Long time without contact** ([guide](WEB-ADMIN.md#tell-the-person-or-lock-after-a-long-time-without-contact)). New setting `mdm.contact_loss@1`: a notice after a number of days without contact, and on fully managed phones a lock if you set one. No migration, variable or port.
+  - **Runs by itself:** nothing. Devices do as before until a policy has the setting.
+  - **By hand:** nothing.
+  - **Older agents:** report the setting as unsupported and stay compliant.
+
+- **Driver dates and origin** ([guide](DRIVER-UPDATES.md#graphics-drivers-with-different-version-numbers)). No migration, variable, secret or port.
+  - **The date decides which driver is newer, not the version number.** With the new agent, an approved driver dated after the one in use is installed even if its version number is lower, and one with the same or an earlier date isn't. The number of devices needing a driver on the **Driver updates** page can go up or down. Look through your approved drivers before you roll out the new agent, and revoke those you don't want on that basis. Older agents ignore the date and still go by the version number, so until they are updated the page can count PCs that don't install the driver yet.
+  - **Drivers that didn't come from Windows are left alone** ([guide](DRIVER-UPDATES.md#drivers-that-did-not-come-from-windows)). The new agent never replaces a working driver that came from the maker's installer, another program or the PC maker's image, or whose origin the PC can't tell, also when an approved driver is newer. PCs that still run their factory drivers therefore no longer get approved drivers for that hardware until the factory driver is removed; the **Driver updates** page shows how many there are. Older agents don't report where a driver came from and still replace it.
+  - **Runs by itself:** each `Drivers: <group>` policy with approved drivers gets one new signed version with the drivers' dates.
+  - **By hand:** nothing.
+  - **Rolling back:** the older release and older agents go by the version number again and replace drivers whatever their origin.
+
+- **A limit on database connections** ([design](design/scalability-device-side-decisions-queues-and-server-pools.md#build-spec-connections-and-cpu)). The new variable `MDM_DB_CONNECTIONS` limits how many PostgreSQL connections the container opens, for managed databases that allow few and for several nodes on one database. No migration, setting, secret or port.
+  - **Runs by itself:** nothing changes while the variable is empty (at most 40 connections, 49 with staging). Staging now gives way to the other services when the CPU is busy, so downloads and scans can take longer on a busy server.
+  - **By hand:** nothing. To use it, add `MDM_DB_CONNECTIONS` to the container's environment as in `deploy/compose.yml`; at least 11, or 17 with staging.
+  - **Rolling back:** the older release ignores the variable.
+
+- **Upgrade where installed: apps listed twice in Windows** (fix, 15 Dec 2026). When the vendor moved from an EXE to an MSI installer (LLVM, Notepad++), Windows keeps listing the old copy beside the new one. **Upgrade where installed** (`desktop.app_upgrade@1`) could read the old entry, report the upgrade as failed and install it again every round. It now counts the newest version listed. No migration, variable, secret, port or setting.
+  - **Runs by itself:** everything, once the agent is updated.
+  - **By hand:** nothing. The old entry stays in Apps and features; its uninstaller may remove files the new copy uses, so leave it alone.
+  - **Rolling back:** an older agent may report such an app as failed again.
+
+- **Chocolatey apps found after they install.** Packages whose install script names the app with a wildcard (`softwareName = 'Notepad\+\+*'`) or only by a package title ending in "(Install)" were looked for under that title ("Notepad++ (Install)"), so the agent reported them `failed` ("the installer finished but … is not detected") and ran the installer again at every check. New versions now look for the start of the name ("Notepad++"). No migration, setting, variable, secret or port.
+  - **Runs by itself:** the next version staging converts from such a package gets the right name, and it reaches your policies with that version's rollout.
+  - **By hand:** an app already in a policy with a version converted before the upgrade keeps the old name until its next version. To fix it now, open the app's setting in the policy, set **Installed name** to the start of the name Windows shows (such as `Notepad++`), set **Match the installed name** to "The installed name starts with this" and publish. A name you set by hand stays when later versions roll out.
+  - **Rolling back:** the older release reads the stored versions as before and converts new ones with the package title again.
+
+- **The Windows App Store reaches the agent again** (fix, 22 Dec 2026). The App Store of 26.12.21 and earlier showed "The store can't reach the MyDM agent." and an empty list for everyone who didn't run it as administrator, although the agent was running. No migration, variable, secret, port or setting.
+  - **Runs by itself:** everything, once the updated agent package is installed (the store is part of it).
+  - **By hand:** nothing. Until then, policies, updates and the tray work as usual; only this window is affected.
+  - **Rolling back:** the older package shows the message again.
+
+- **USB on Android** ([guide](ANDROID-MANAGEMENT.md#usb), contract §58). New setting type `android.usb@1` and inventory section `usb`. No migration, variable, secret or port.
+  - **Runs by itself:** nothing changes until a policy carries the setting.
+  - **By hand:** nothing. A phone you test over adb loses USB debugging with **Charging only**.
+  - **Older agents:** report it as not supported, which counts as compliant.
+  - **Rolling back:** take the setting out of your policies first (phones turn USB data back on); an older server can't publish a policy that has it.
 
 ## 26.12.21
 

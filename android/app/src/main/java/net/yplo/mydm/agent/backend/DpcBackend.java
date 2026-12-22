@@ -25,6 +25,7 @@ import net.yplo.mydm.agent.sync.ResetTokenVault;
 import net.yplo.mydm.agent.sync.SyncJobService;
 import net.yplo.mydm.agent.ui.Notifications;
 import net.yplo.mydm.core.ManagedBookmarks;
+import net.yplo.mydm.core.UsbAccess;
 import net.yplo.mydm.core.DiskEncryption;
 import net.yplo.mydm.core.EnterpriseWifi;
 import net.yplo.mydm.core.DownloadTurn;
@@ -57,6 +58,9 @@ public final class DpcBackend implements PolicyBackend {
     private final WebAppShortcuts webApps;
     private final NetworkSettings net;
     private final TimeSettings time;
+    private final UsbControl usb;
+    /** Restrictions android.usb@1 keeps on this round: android.restrictions@1 never turns them off. */
+    private java.util.Set<String> usbForced = new java.util.HashSet<>();
     private final KioskManager kiosk;
     private final SigninManager signin;
     private final AppControlManager appControl;
@@ -84,6 +88,7 @@ public final class DpcBackend implements PolicyBackend {
         this.webApps = new WebAppShortcuts(this.ctx, http);
         this.net = new NetworkSettings(this.ctx, dpm, admin);
         this.time = new TimeSettings(this.ctx, dpm, admin);
+        this.usb = new UsbControl(dpm, admin);
         this.kiosk = new KioskManager(this.ctx, dpm, admin);
         this.signin = new SigninManager(this.ctx, dpm, admin);
         this.appControl = new AppControlManager(this.ctx, dpm, admin);
@@ -280,6 +285,22 @@ public final class DpcBackend implements PolicyBackend {
                 }
             }
         }
+        // USB (android.usb@1): what it keeps on is known before android.restrictions@1 runs, so a
+        // restriction both ask for is never turned off and on again in one round.
+        JSONObject usbState = bs.optJSONObject(UsbControl.STATE);
+        if (usbState == null) usbState = new JSONObject();
+        UsbAccess.Plan usbPlan = null;
+        usbForced = new java.util.HashSet<>();
+        for (PolicyMerge.Merged m : settings) {
+            PolicyMerge.Setting s = m.setting;
+            if (!"android.usb".equals(s.typeName()) || s.major() != 1 || usbPlan != null) continue;
+            ManagementMode.Target t = ManagementMode.place(mode, s.scope, s.typeName(), s.value).target;
+            if (t == ManagementMode.Target.DEVICE || t == ManagementMode.Target.PROFILE) {
+                usbPlan = usb.plan((JSONObject) s.value, mode);
+                usbForced.addAll(usbPlan.restrictions);
+            }
+        }
+        boolean sawUsb = false;
         RuntimeException noCertificate = null;
         try {
             net.prepare(tlsNetworks, wifiState, wifiCert, http);
@@ -373,6 +394,16 @@ public final class DpcBackend implements PolicyBackend {
                                 wifiGuids.add(((JSONObject) s.value).getString("GUID"));
                                 if (noCertificate != null && EnterpriseWifi.needsCertificate((JSONObject) s.value)) throw noCertificate;
                                 r = net.wifi((JSONObject) s.value, wifiState);
+                            }
+                            break;
+                        case "android.usb":
+                            if (s.major() != 1) {
+                                r = unsupportedMajor(s);
+                            } else if (sawUsb || usbPlan == null) {
+                                r = Result.of("compliant"); // a second copy: the first one decides
+                            } else {
+                                sawUsb = true;
+                                r = applyUsb(usbPlan, usbState, wantRestrictions);
                             }
                             break;
                         case "android.time":
@@ -539,6 +570,12 @@ public final class DpcBackend implements PolicyBackend {
                             if (s.major() == 1) StoreIconOverrides.fetch(ctx, http, (JSONObject) s.value);
                             r = s.major() == 1 ? Result.of("compliant") : unsupportedMajor(s);
                             break;
+                        case "mdm.contact_loss":
+                            // Read by ContactLossGuard from the merged policy.
+                            r = s.major() == 1
+                                    ? ContactLossGuard.result(AgentStore.get(ctx), (JSONObject) s.value, ManagementMode.FULLY_MANAGED.equals(currentMode(ctx)))
+                                    : unsupportedMajor(s);
+                            break;
                         case "mdm.helpdesk":
                             // Read by the agent itself (status screen) from the merged policy.
                             r = s.major() == 1 ? Result.of("compliant") : unsupportedMajor(s);
@@ -658,6 +695,10 @@ public final class DpcBackend implements PolicyBackend {
             // What went wrong with the site's edges this round (devices report misbehaving edges).
             http.sendEdgeReports();
             if (!sawTime && timeBefore.length() > 0) time.apply(null, timeBefore);
+            if (!sawUsb) {
+                usb.signaling(UsbAccess.plan(null, mode, android.os.Build.VERSION.SDK_INT, false), usbState);
+                usbState.remove("monitor");
+            }
             if (isDeviceOwner() || isProfileOwner()) net.removeWifiExcept(wifiState, wifiGuids);
             if (noCertificate == null) net.finish(!tlsNetworks.isEmpty(), wifiState);
             net.removeCertsExcept(certState, certGuids);
@@ -705,6 +746,7 @@ public final class DpcBackend implements PolicyBackend {
         bs.put("ca_certs", certState);
         bs.put(WifiCertificate.STATE, wifiCert);
         bs.put(TimeSettings.STATE, timeBefore);
+        bs.put(UsbControl.STATE, usbState);
         bs.put("apps_state", appState);
         // Storage budget (mdm.agent_storage@1, or its defaults), at most once an hour.
         try {
@@ -899,6 +941,32 @@ public final class DpcBackend implements PolicyBackend {
         return f;
     }
 
+    // ---- android.usb@1 ----
+
+    private Result applyUsb(UsbAccess.Plan plan, JSONObject state, JSONObject wanted) {
+        if (!isDeviceOwner() && !isProfileOwner()) return new Result("not_allowed", "USB settings need device or profile owner");
+        boolean changed = false;
+        Bundle current = dpm.getUserRestrictions(admin);
+        for (String k : plan.restrictions) {
+            String r = USER_RESTRICTIONS.get(k);
+            try {
+                if (!current.getBoolean(r)) { setUserRestriction(dpm, r, true); changed = true; }
+                wanted.put(k, true);
+            } catch (SecurityException e) {
+                return new Result("not_allowed", "Android refused " + k + " in this management mode");
+            }
+        }
+        try {
+            changed |= usb.signaling(plan, state);
+        } catch (RuntimeException e) {
+            return new Result("failed", "USB data signaling: " + e.getMessage());
+        }
+        if (plan.monitor) state.put("monitor", true);
+        else state.remove("monitor");
+        if (plan.unsupported != null) return new Result("unsupported", plan.unsupported);
+        return Result.of(changed ? "applied" : "compliant");
+    }
+
     // ---- android.restrictions@1 ----
 
     private Result restrictions(DevicePolicyManager d, JSONObject v, JSONObject wanted) {
@@ -938,6 +1006,8 @@ public final class DpcBackend implements PolicyBackend {
                 default: {
                     String r = USER_RESTRICTIONS.get(k);
                     if (r == null) { unsupported.add(k); break; }
+                    // android.usb@1 keeps it on this round: an "off" here leaves it as it is.
+                    if (!on && d == dpm && usbForced.contains(k)) break;
                     if (current.getBoolean(r) != on) { setUserRestriction(d, r, on); changed = true; }
                     if (on) wanted.put(k, true);
                 }

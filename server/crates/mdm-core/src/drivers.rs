@@ -70,6 +70,55 @@ pub struct DriverInUse {
     /// device's hardware or compatible IDs. A generic class driver matches a compatible ID.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub matching_id: Option<String>,
+    /// Where the driver came from; absent from agents up to 26.12.19.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<DriverOrigin>,
+}
+
+/// Where the driver in use came from. The signer doesn't tell: makers' own drivers and those on
+/// Windows Update carry the same Microsoft hardware signature.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DriverOrigin {
+    /// Part of Windows.
+    Windows,
+    WindowsUpdate,
+    /// Installed by MyDM, from the Microsoft Update Catalog.
+    Mydm,
+    /// Anything else: the maker's installer, another program, the PC maker's image.
+    Other,
+    /// The PC can't tell (or a newer agent's value).
+    #[serde(other)]
+    Unknown,
+}
+
+/// The origin of a driver from its INF name and the folder the driver store says its package was
+/// imported from. `Unknown` without a folder on record, or with one an upgrade of Windows carried
+/// the package over from; `None` without a driver.
+pub fn origin_of(inf: Option<&str>, source: Option<&str>) -> Option<DriverOrigin> {
+    if !inf?.trim().to_ascii_lowercase().starts_with("oem") {
+        return Some(DriverOrigin::Windows);
+    }
+    let dir = source
+        .unwrap_or_default()
+        .trim()
+        .replace('/', "\\")
+        .to_ascii_lowercase();
+    let dir = format!("{}\\", dir.trim_end_matches('\\'));
+    if dir == "\\" {
+        return Some(DriverOrigin::Unknown);
+    }
+    if dir.contains("\\softwaredistribution\\") {
+        return Some(DriverOrigin::WindowsUpdate);
+    }
+    if dir.contains("\\programdata\\mydm\\") {
+        return Some(DriverOrigin::Mydm);
+    }
+    let carried = ["\\driverstore\\", "\\windows.old\\", "\\$windows.~"];
+    if carried.iter().any(|c| dir.contains(c)) {
+        return Some(DriverOrigin::Unknown);
+    }
+    Some(DriverOrigin::Other)
 }
 
 /// Check and normalise a reported section: bounded, every device keyed, sorted by instance ID
@@ -181,20 +230,43 @@ pub fn current_rank(device: &PnpDevice) -> Option<usize> {
 /// Whether an approved package (`ids`, `version`) is an update for `device`, ranked as Windows
 /// ranks drivers: it must fit; a package matching a more specific ID than the driver in use wins
 /// whatever its version (a hardware maker's driver over a generic class driver such as Microsoft
-/// Basic Display); one matching a less specific ID never does; at the same match, only a newer
-/// version is an update. No driver, or one failing to load (problem 28), always takes it. Equal
-/// or newer drivers in use mean "not applicable", never an update and never a failure.
+/// Basic Display); one matching a less specific ID never does; at the same match, the newer
+/// driver wins ([`newer`]: by date, not by version number). No driver, or one failing to load
+/// (problem 28), always takes it. Equal or newer drivers in use mean "not applicable", never an
+/// update and never a failure. `date` is the package's driver date (`YYYY-MM-DD`) when known.
 ///
-/// `date` is the package's driver date (`YYYY-MM-DD`) when known. Windows compares dates before
-/// versions at the same match, and makers number the drivers on their own site and those on
-/// Windows Update differently (graphics drivers above all), so a package dated before the driver
-/// in use is never an update, however high its version number: Windows would keep its driver.
+/// A working driver that didn't come from Windows, Windows Update or MyDM is never replaced
+/// (owner, 19 Dec 2026), whatever its date: see [`keeps_own_driver`].
 pub fn is_update_for(
     device: &PnpDevice,
     ids: &[String],
     version: &str,
     date: Option<&str>,
 ) -> bool {
+    !has_own_driver(device) && is_newer_for(device, ids, version, date)
+}
+
+/// Whether the package would be an update for `device`, if the driver in use didn't come from
+/// somewhere other than Windows. For telling admins what is left alone, and why.
+pub fn keeps_own_driver(
+    device: &PnpDevice,
+    ids: &[String],
+    version: &str,
+    date: Option<&str>,
+) -> bool {
+    has_own_driver(device) && is_newer_for(device, ids, version, date)
+}
+
+/// A driver that came from somewhere other than Windows, and works. One whose origin the PC can't
+/// tell counts too: a missed update shows and does no harm, a replaced maker's driver does. An
+/// older agent reports no origin at all, and replaces drivers by its own rules.
+fn has_own_driver(device: &PnpDevice) -> bool {
+    let origin = device.driver.as_ref().and_then(|d| d.origin);
+    device.problem != Some(28)
+        && matches!(origin, Some(DriverOrigin::Other | DriverOrigin::Unknown))
+}
+
+fn is_newer_for(device: &PnpDevice, ids: &[String], version: &str, date: Option<&str>) -> bool {
     let Some(rank) = match_rank(device, ids) else {
         return false;
     };
@@ -209,15 +281,28 @@ pub fn is_update_for(
         Some(cur) if rank > cur => false,
         _ => {
             let used = device.driver.as_ref().and_then(|d| d.date.as_deref());
-            !dated_before(date, used) && compare_versions(version, v) == Ordering::Greater
+            newer((version, date), (v, used))
         }
     }
 }
 
-/// Whether `a` is an earlier day than `b`; false when either is missing or isn't `YYYY-MM-DD`.
-fn dated_before(a: Option<&str>, b: Option<&str>) -> bool {
+/// Whether driver `a` is newer than driver `b`, each a version and a date (`YYYY-MM-DD`). The
+/// date decides (owner, 19 Dec 2026), as Windows ranks drivers: makers number the drivers on
+/// their own site, those of PC makers and those on Windows Update differently (graphics drivers
+/// above all), so a later driver can have the lower number. The same day is not newer. The version
+/// counts in two cases only: the same version is the same driver, whatever the dates say (so a
+/// catalog date that differs from the package's own never installs a driver again and again), and
+/// where either date is missing or unreadable there is nothing else to go by.
+pub fn newer(a: (&str, Option<&str>), b: (&str, Option<&str>)) -> bool {
     let day = |s: &str| chrono::NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d").ok();
-    matches!((a.and_then(day), b.and_then(day)), (Some(a), Some(b)) if a < b)
+    let versions = compare_versions(a.0, b.0);
+    if versions == Ordering::Equal {
+        return false;
+    }
+    match (a.1.and_then(day), b.1.and_then(day)) {
+        (Some(a), Some(b)) => a > b,
+        _ => versions == Ordering::Greater,
+    }
 }
 
 /// Whether two driver class names mean the same kind of driver. The Microsoft Update Catalog and
@@ -322,7 +407,7 @@ mod tests {
     }
 
     #[test]
-    fn a_driver_dated_before_the_one_in_use_is_no_update() {
+    fn the_date_decides_not_the_version() {
         // A graphics driver from the maker's site, and Windows Update's with a higher number.
         let ids = vec!["PCI\\VEN_8086&DEV_15BB".to_string()];
         let mut d = dev(Some("31.0.24027.1012"));
@@ -332,10 +417,13 @@ mod tests {
         used(&mut d, Some("2026-11-20"));
         let offered = |d: &PnpDevice, date| is_update_for(d, &ids, "32.0.11000.5", date);
         assert!(!offered(&d, Some("2026-06-03")));
-        assert!(offered(&d, Some("2026-11-20")));
+        assert!(!offered(&d, Some("2026-11-20")), "the same day");
         assert!(offered(&d, Some("2026-12-01")));
-        // A later date alone is not enough: the version must be newer too.
-        assert!(!is_update_for(&d, &ids, "31.0.1.1", Some("2026-12-01")));
+        // Later with a lower version number: an update.
+        assert!(is_update_for(&d, &ids, "31.0.1.1", Some("2026-12-01")));
+        // The version in use is never installed again, whatever the catalog's date says.
+        let same = "31.0.24027.1012";
+        assert!(!is_update_for(&d, &ids, same, Some("2026-12-01")));
         // Without both dates only the version counts, as before.
         assert!(offered(&d, None));
         assert!(offered(&d, Some("soon")));
@@ -345,6 +433,74 @@ mod tests {
         used(&mut d, Some("2026-11-20"));
         d.problem = Some(28);
         assert!(offered(&d, Some("2026-06-03")));
+    }
+
+    #[test]
+    fn a_driver_from_elsewhere_is_never_replaced() {
+        let ids = vec!["PCI\\VEN_8086&DEV_15BB".to_string()];
+        let mut d = dev(Some("31.0.24027.1012"));
+        let used = |d: &mut PnpDevice, o| {
+            let x = d.driver.as_mut().unwrap();
+            x.date = Some("2026-06-03".into());
+            x.origin = o;
+        };
+        let later = Some("2026-12-01");
+        for o in [
+            None,
+            Some(DriverOrigin::Windows),
+            Some(DriverOrigin::WindowsUpdate),
+            Some(DriverOrigin::Mydm),
+        ] {
+            used(&mut d, o);
+            assert!(is_update_for(&d, &ids, "32.0.1.1", later), "{o:?}");
+            assert!(!keeps_own_driver(&d, &ids, "32.0.1.1", later));
+        }
+        used(&mut d, Some(DriverOrigin::Unknown));
+        assert!(!is_update_for(&d, &ids, "32.0.1.1", later));
+        used(&mut d, Some(DriverOrigin::Other));
+        assert!(!is_update_for(&d, &ids, "32.0.1.1", later));
+        assert!(keeps_own_driver(&d, &ids, "32.0.1.1", later));
+        // Not even by a package made for exactly this hardware.
+        let exact = vec![d.hardware_ids[0].clone()];
+        d.driver.as_mut().unwrap().matching_id = Some(ids[0].clone());
+        assert!(!is_update_for(&d, &exact, "32.0.1.1", later));
+        // Nothing to say about a driver that isn't newer.
+        assert!(!keeps_own_driver(&d, &ids, "32.0.1.1", Some("2026-01-01")));
+        // No working driver: there is nothing to keep.
+        d.problem = Some(28);
+        assert!(is_update_for(&d, &ids, "32.0.1.1", later));
+        assert!(!keeps_own_driver(&d, &ids, "32.0.1.1", later));
+    }
+
+    #[test]
+    fn origin_from_the_driver_store() {
+        use DriverOrigin::*;
+        let of = |dir| origin_of(Some("oem12.inf"), Some(dir));
+        assert_eq!(origin_of(Some("display.inf"), None), Some(Windows));
+        let wu = "C:\\WINDOWS\\SoftwareDistribution\\Download\\Install";
+        assert_eq!(of(wu), Some(WindowsUpdate));
+        let ours = "c:\\programdata\\mydm\\drivers\\11111111-aaaa-4bbb-8ccc-000000000001";
+        assert_eq!(of(ours), Some(Mydm));
+        for dir in [
+            "C:\\NVIDIA\\DisplayDriver\\581.80\\Win11_Win10-DCH_64\\International\\Display.Driver",
+            "C:\\Users\\someone\\AppData\\Local\\Temp\\ftdi-driver",
+            "D:\\Drivers\\",
+        ] {
+            assert_eq!(of(dir), Some(Other), "{dir}");
+        }
+        for dir in [
+            "",
+            "C:\\Windows.old\\x",
+            "C:\\$WINDOWS.~BT\\Drivers",
+            "C:\\Windows\\System32\\DriverStore\\FileRepository\\x.inf_amd64_1",
+        ] {
+            assert_eq!(of(dir), Some(Unknown), "{dir}");
+        }
+        assert_eq!(origin_of(Some("oem12.inf"), None), Some(Unknown));
+        assert_eq!(origin_of(None, Some(wu)), None);
+        // A newer agent's value is read as unknown.
+        let d: DriverInUse = serde_json::from_str(r#"{"origin":"moon"}"#).unwrap();
+        assert_eq!(d.origin, Some(Unknown));
     }
 
     #[test]

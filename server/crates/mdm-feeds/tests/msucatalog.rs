@@ -236,6 +236,12 @@ fn choose_prefers_newest_then_the_computers_maker() {
         product: Some("Windows 11"),
     };
     assert_eq!(msucatalog::choose(&all, &t).unwrap().update_id, "c");
+    // The driver's date goes before its version number.
+    let mut dated = all.clone();
+    for (d, day) in dated.iter_mut().zip([20, 8, 8, 8]) {
+        d.version_date = chrono::NaiveDate::from_ymd_opt(2026, 2, day);
+    }
+    assert_eq!(msucatalog::choose(&dated, &t).unwrap().update_id, "a");
     // No submission from the maker: the driver's own provider.
     t.manufacturer = Some("LENOVO");
     assert_eq!(msucatalog::choose(&all, &t).unwrap().update_id, "e");

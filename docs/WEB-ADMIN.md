@@ -19,6 +19,7 @@ public admin API (`/api/v1`), so anything it does can also be scripted.
   - [Devices](#devices)
   - [Let a device back in](#let-a-device-back-in)
   - [Serial number and hardware name](#serial-number-and-hardware-name)
+  - [Tell the person, or lock, after a long time without contact](#tell-the-person-or-lock-after-a-long-time-without-contact)
   - [Device users](#device-users)
   - [Compliance](#compliance)
   - [Security tools](#security-tools)
@@ -565,6 +566,24 @@ none, and the page says so below the number. The console hides such placeholders
 inventory of older agents (**View as JSON** shows what the device sent). MyDM never takes two PCs for the same one because they
 share a placeholder. A network install recognizes such a PC by its UUID or MAC address, since a PC
 doesn't give its mainboard's serial number when it boots.
+
+### Tell the person, or lock, after a long time without contact
+
+Add the setting **Long time without contact** to a policy. **Tell the person after** (30 days) shows a
+notice on the device with the date of its last contact and asks the person to connect it or to ask IT.
+It works on Windows, Linux, FreeBSD and Android.
+
+**Lock the phone after** is off until you set it, and works on fully managed Android phones. The phone then shows only
+that message, your helpdesk number and **Try again**. It opens by itself at its next contact. Without a
+network, tap the title seven times and enter an **unlock code** for *Leave lost mode* from the device's
+page; it then stays open until the phone has had contact again. The person always sees the notice for at
+least 7 days first. A phone without an offline secret never locks, because no code could open it.
+
+Think of your own server before you set a lock: if it can't be reached for that long, every phone with
+this setting locks. That is also why MyDM never wipes or releases a device for lost contact.
+
+The time counts while the device is on or asleep. For each time it was switched off at most 7 days
+count, so a wrong clock can't lock a phone.
 
 ### Device users
 

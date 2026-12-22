@@ -43,6 +43,7 @@
     <string name="setting_android_system_update">시스템 업데이트</string>
     <string name="setting_android_wifi">Wi-Fi 네트워크</string>
     <string name="setting_android_time">시간 및 시간대</string>
+    <string name="setting_android_usb">USB</string>
     <string name="setting_android_ca_certificate">신뢰할 수 있는 인증서</string>
     <string name="setting_android_applications">관리되는 앱</string>
     <string name="setting_android_kiosk">키오스크 모드</string>
@@ -326,4 +327,9 @@
     <plurals name="prompt_left">
         <item quantity="other">%1$d번 더 미룰 수 있습니다.</item>
     </plurals>
+    <string name="contact_loss_title">오랫동안 연결되지 않음</string>
+    <string name="contact_loss_body">이 기기는 %1$s 이후 조직에 연결되지 않았습니다. 인터넷에 연결하거나 IT 부서에 문의하세요. 설정은 계속 적용됩니다.</string>
+    <string name="contact_lock_body">%1$s 이후 조직에 연결되지 않아 이 휴대전화가 잠겼습니다. 알려진 Wi-Fi에 연결하거나 IT 부서에 잠금 해제 코드를 요청하세요.</string>
+    <string name="contact_lock_retry">다시 시도</string>
+    <string name="setting_mdm_contact_loss">장기간 연결 없음</string>
 </resources>

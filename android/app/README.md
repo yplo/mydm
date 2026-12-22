@@ -41,6 +41,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `backend/ChromeBookmarks.java` | Puts the person's synced bookmarks into Chrome as its read-only managed bookmarks (docs/design/user-settings-sync.md, "Bookmarks on Android"), through Chrome's managed configuration key `ManagedBookmarks` (a JSON string), set by the agent … |
 | `backend/ComplianceManager.java` | `android.compliance_profile@1` (docs/contracts/v1.md §55): tests the phone against the profile after the other settings of a round, and in enforce mode adds the fixes of failing rules to the settings, so they are applied, kept and undone … |
 | `backend/CompliancePhone.java` | The facts of compliance checks as Android tells them (`ComplianceFacts`, contract §55.2). |
+| `backend/ContactLossGuard.java` | Notice and lock after a long time without contact (`mdm.contact_loss@1`, contract §57; counting in core `ContactLoss`). |
 | `backend/DownloadGate.java` | Roaming, metered networks and the user's pause on Android (`mdm.download_rules@1`; docs/contracts/v1.md §45). |
 | `backend/DpcBackend.java` | Offline mode: the agent is device owner (or profile owner) and applies AMAPI-shaped settings with DevicePolicyManager (PLAN.md, "Google Android Management API (AMAPI) compatibility"). |
 | `backend/HomeScreens.java` | The agent's home apps: lost mode, the sign-in screen and the two kiosk screens. |
@@ -62,6 +63,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `backend/StoreIconOverrides.java` | The admin's own icon pictures and icon package (owner, 5 Dec 2026; `mdm.agent_ui@1 store_icon_overrides` and `store_icon_pack`): each is downloaded by its SHA-256 from the content store during the sync (checked by `HttpClient#download`) … |
 | `backend/TimeSettings.java` | `android.time@1` (docs/design/certificates-and-wpa-enterprise-802-1x-radius.md, "Build spec"): automatic date and time, and a fixed time zone. |
 | `backend/UpdateGate.java` | Business hours and activity holds on Android (`mdm.update_schedule@1`; docs/design/business-hours-and-activity-aware-updates.md). |
+| `backend/UsbControl.java` | `android.usb@1` on the phone (docs/design/usb-device-control.md, "Build spec: USB on Android"): USB data signaling, which only the agent turns back on when it turned it off, and the inventory section `usb` while the setting's `monitor` is … |
 | `backend/WebAppShortcuts.java` | `android.web_app@1` in offline mode (contract §28.4): a home screen shortcut with the web app's own icon that opens `WebAppActivity`. |
 | `backend/WifiCertificate.java` | The phone's network certificate for company Wi-Fi with EAP-TLS (docs/contracts/v1.md §54). |
 | `backend/WorkAppsPause.java` | Pausing work apps while a device is not compliant: the `pause_work_apps` command (docs/design/compliance-configuration.md, "How actions are built"; contract command@1). |
@@ -83,6 +85,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `sync/BootReceiver.java` | After boot or an agent update: lost mode back on screen, the periodic job, location alarm and download pause reminder re-armed, one check-in. |
 | `sync/BreakglassVault.java` | Break-glass codes in the credential vault (docs/contracts/v1.md §27.3), one per action the held `mdm.offline_codes@1` lists, as accounts `breakglass:<action>`. |
 | `sync/ClockGuard.java` | Wrong clocks on Android (docs/contracts/v1.md §33; rules in `SignedTime`): before each round the clock is checked against the build date and the last-known-good time (the last verified signed time, moved on by the time since boot); while … |
+| `sync/ContactLossJob.java` | Looks every few hours how long the server hasn't answered (`ContactLossGuard`). |
 | `sync/Inventory.java` | Inventory for Android (PLAN.md, "Device inventory and change history"): hardware, OS, apps, security posture, network and MDM facts. |
 | `sync/NoticeJobService.java` | The personal side's periodic look at its work profile (docs/design/android-work-profile-follow-ups.md, part 1): Android sends profile broadcasts only to apps that run, so this job checks quiet mode and the profile's presence every few … |
 | `sync/ResetTokenVault.java` | The Android passcode reset token in the credential vault (PLAN.md, "Credential vault": "the passcode reset token follows the same versioning"; docs/contracts/v1.md §13). |

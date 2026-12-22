@@ -43,6 +43,7 @@
     <string name="setting_android_system_update">Pembaruan sistem</string>
     <string name="setting_android_wifi">Jaringan Wi-Fi</string>
     <string name="setting_android_time">Waktu dan zona waktu</string>
+    <string name="setting_android_usb">USB</string>
     <string name="setting_android_ca_certificate">Sertifikat tepercaya</string>
     <string name="setting_android_applications">Aplikasi terkelola</string>
     <string name="setting_android_kiosk">Mode kios</string>
@@ -326,4 +327,9 @@
     <plurals name="prompt_left">
         <item quantity="other">Anda dapat menundanya %1$d kali lagi.</item>
     </plurals>
+    <string name="contact_loss_title">Sudah lama tidak terhubung</string>
+    <string name="contact_loss_body">Perangkat ini tidak terhubung dengan organisasi Anda sejak %1$s. Hubungkan ke internet, atau tanyakan departemen TI Anda. Setelan Anda tetap berlaku.</string>
+    <string name="contact_lock_body">Ponsel ini dikunci karena tidak terhubung dengan organisasi Anda sejak %1$s. Hubungkan ke Wi-Fi yang dikenal, atau minta kode pembuka dari departemen TI.</string>
+    <string name="contact_lock_retry">Coba lagi</string>
+    <string name="setting_mdm_contact_loss">Lama tanpa kontak</string>
 </resources>

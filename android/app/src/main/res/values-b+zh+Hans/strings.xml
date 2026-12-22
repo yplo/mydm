@@ -43,6 +43,7 @@
     <string name="setting_android_system_update">系统更新</string>
     <string name="setting_android_wifi">Wi-Fi 网络</string>
     <string name="setting_android_time">时间和时区</string>
+    <string name="setting_android_usb">USB</string>
     <string name="setting_android_ca_certificate">受信任的证书</string>
     <string name="setting_android_applications">受管应用</string>
     <string name="setting_android_kiosk">Kiosk 模式</string>
@@ -326,4 +327,9 @@
     <plurals name="prompt_left">
         <item quantity="other">您还可以推迟 %1$d 次。</item>
     </plurals>
+    <string name="contact_loss_title">长时间未联系</string>
+    <string name="contact_loss_body">此设备自 %1$s 起未能连接到您的组织。请将其连接到互联网，或联系 IT 部门。您的设置仍然有效。</string>
+    <string name="contact_lock_body">此手机自 %1$s 起未能连接到您的组织，因此已锁定。请连接到已知的 Wi-Fi，或向 IT 部门索取解锁码。</string>
+    <string name="contact_lock_retry">重试</string>
+    <string name="setting_mdm_contact_loss">长时间失去联系</string>
 </resources>

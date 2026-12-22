@@ -153,6 +153,19 @@ pub async fn migrate(pool: &PgPool) -> Result<(), sqlx::migrate::MigrateError> {
     Ok(())
 }
 
+/// How many connections a service's pool may open: its part of `MDM_DB_CONNECTIONS`, which the
+/// supervisor hands it as `MDM_DB_POOL`, else `normal`.
+pub fn pool_size(normal: u32) -> u32 {
+    pool_size_from(std::env::var("MDM_DB_POOL").ok().as_deref(), normal)
+}
+
+fn pool_size_from(given: Option<&str>, normal: u32) -> u32 {
+    given
+        .and_then(|v| v.trim().parse().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(normal)
+}
+
 /// A pool whose connections carry the request's tenant for row-level security
 /// ([`tenant_scope`]).
 pub async fn connect(url: &str, max_connections: u32) -> sqlx::Result<PgPool> {
@@ -160,4 +173,15 @@ pub async fn connect(url: &str, max_connections: u32) -> sqlx::Result<PgPool> {
         .max_connections(max_connections)
         .connect(url)
         .await
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_pool_is_what_was_handed_out_or_the_normal_size() {
+        assert_eq!(super::pool_size_from(Some("7"), 20), 7);
+        for none in [None, Some(""), Some("0"), Some("-3"), Some("many")] {
+            assert_eq!(super::pool_size_from(none, 20), 20, "{none:?}");
+        }
+    }
 }

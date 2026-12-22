@@ -529,5 +529,8 @@
   "Kubernetes (k3s)": "Kubernetes (k3s)",
   "Apps on Kubernetes": "Apps auf Kubernetes",
   "Re-enrollment needed": "Erneute Registrierung nötig",
-  "This device was out of contact for too long to reconnect by itself. Your settings stay in force. Ask your IT department to enroll it again.": "Dieses Gerät war zu lange ohne Verbindung und kann sich nicht mehr selbst verbinden. Ihre Einstellungen bleiben in Kraft. Bitten Sie Ihre IT-Abteilung, es neu zu registrieren."
+  "This device was out of contact for too long to reconnect by itself. Your settings stay in force. Ask your IT department to enroll it again.": "Dieses Gerät war zu lange ohne Verbindung und kann sich nicht mehr selbst verbinden. Ihre Einstellungen bleiben in Kraft. Bitten Sie Ihre IT-Abteilung, es neu zu registrieren.",
+  "Long time without contact": "Lange Zeit ohne Verbindung",
+  "No contact for a long time": "Lange kein Kontakt",
+  "This device has not reached your organization since {date}. Connect it to the internet, or ask your IT department. Your settings stay in force.": "Dieses Gerät hat Ihre Organisation seit {date} nicht erreicht. Verbinden Sie es mit dem Internet oder fragen Sie Ihre IT-Abteilung. Ihre Einstellungen bleiben in Kraft."
 }

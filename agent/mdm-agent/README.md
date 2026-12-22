@@ -53,6 +53,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `clock.rs` | Wrong device clocks and signed server time (docs/contracts/v1.md §33; shared rules in `mdm_core::signed_time`). |
 | `compliance.rs` | Compliance checks on this device: the agent's [`Probe`] for the shared compliance engine (`mdm_core::compliance`), and a local audit of a profile file (PLAN.md, Compliance configuration: "Check types the agent understands"). |
 | `compliance_profile.rs` | The setting `desktop.compliance_profile@1` (docs/contracts/v1.md §20; PLAN.md, Compliance configuration): test the device against a profile from the signed policy, in audit or enforce mode, and keep the result for the server. |
+| `contact_loss.rs` | A long time without contact (`mdm.contact_loss@1`, contract §57; rules in `mdm_core::contact_loss`). |
 | `containers.rs` | Container engines inventory for Windows and Linux (PLAN.md, Device inventory and change history: container engines): Docker and Podman engines, how each runs, and their containers and images. |
 | `content.rs` | Content cache (README phase 5, Core: content cache): packages that desktop, Windows and Linux settings reference by SHA-256 (`value.mdm.sha256`) are downloaded once from `/device/v1/content/{sha256}`, checked against their hash and kept in … |
 | `cpu.rs` | The device's own processor architecture, for packages built for another CPU (`mdm_core::arch`). |

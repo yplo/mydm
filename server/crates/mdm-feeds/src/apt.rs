@@ -670,6 +670,7 @@ pub fn resolve(base: &str, index: &Index, id: &str, version: &str) -> Result<Res
             product_code: None,
             display_name: Some(p.package.clone()),
             display_version: Some(p.version.clone()),
+            display_name_prefix: false,
             android: None,
             alpine: None,
             abi: None,

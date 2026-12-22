@@ -191,6 +191,11 @@
             android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <service
+            android:name=".sync.ContactLossJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <service
             android:name=".sync.NoticeJobService"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />

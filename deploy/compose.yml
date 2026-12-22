@@ -41,6 +41,9 @@ services:
         condition: service_healthy
     environment:
       MDM_DATABASE_URL: postgres://mdm:${MDM_DB_PASSWORD}@db:5432/mdm
+      # Database connections this container may open at most, divided among its services. Empty: 40,
+      # and 49 with staging. PostgreSQL allows 100 unless you raise its max_connections.
+      MDM_DB_CONNECTIONS: ${MDM_DB_CONNECTIONS:-}
       MDM_KEK: ${MDM_KEK:?set MDM_KEK}
       MDM_ADMIN_TOKENS: ${MDM_ADMIN_TOKENS:?set MDM_ADMIN_TOKENS}
       MDM_PUBLIC_URL: ${MDM_PUBLIC_URL:-}

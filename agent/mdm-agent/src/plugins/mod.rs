@@ -159,6 +159,7 @@ pub fn all() -> Vec<Box<dyn Plugin>> {
         Box::new(kiosk::LinuxKiosk),
         Box::new(crate::kiosk_unlock::OfflineCodes),
         Box::new(crate::clock::SignedTime),
+        Box::new(crate::contact_loss::ContactLoss),
         Box::new(crate::install_plan::Setting),
         Box::new(crate::device_setup::DeviceSetupPlugin),
         Box::new(vm_tools::VmGuestTools),

@@ -302,6 +302,10 @@ pub struct InstallerPlan {
     pub product_code: Option<String>,
     /// Name under Apps and features (EXE detection).
     pub display_name: Option<String>,
+    /// `display_name` is only the start of that name (Chocolatey's `softwareName 'App*'`, or
+    /// its package title): Windows lists the app with more after it ("Notepad++ (64-bit x64)").
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub display_name_prefix: bool,
     /// Version under Apps and features, when the source says (winget `AppsAndFeaturesEntries`).
     #[serde(default)]
     pub display_version: Option<String>,

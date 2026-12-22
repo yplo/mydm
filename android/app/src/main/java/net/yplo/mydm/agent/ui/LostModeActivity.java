@@ -106,7 +106,8 @@ public final class LostModeActivity extends AgentActivity {
         col.setPadding(pad, pad, pad, pad);
 
         TextView title = new TextView(this);
-        title.setText(R.string.lost_mode_title);
+        boolean contactLoss = LostMode.contactLoss(st);
+        title.setText(contactLoss ? R.string.contact_loss_title : R.string.lost_mode_title);
         title.setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_HeadlineMedium);
         title.setGravity(Gravity.CENTER);
         title.setOnTouchListener(this::titleTap);
@@ -141,6 +142,18 @@ public final class LostModeActivity extends AgentActivity {
                 lp.topMargin = pad / 2;
                 col.addView(call, lp);
             }
+        }
+        if (contactLoss) {
+            // Locked for want of contact (contract §57): nothing about location, but a way to try again.
+            MaterialButton retry = new MaterialButton(this);
+            retry.setText(R.string.contact_lock_retry);
+            retry.setOnClickListener(v -> net.yplo.mydm.agent.sync.SyncJobService.syncNow(this));
+            LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            rp.topMargin = pad;
+            col.addView(retry, rp);
+            setContentView(col);
+            return;
         }
         String foot = LostMode.footnote(st);
         TextView note = new TextView(this);

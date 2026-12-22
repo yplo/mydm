@@ -16,7 +16,7 @@ async fn main() -> anyhow::Result<()> {
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
     let db_url = env("MDM_DATABASE_URL").context("MDM_DATABASE_URL is not set")?;
     let listen = env("MDM_BROKER_LISTEN").unwrap_or_else(|| "127.0.0.1:8883".into());
-    let pool = mdm_db::connect(&db_url, 10)
+    let pool = mdm_db::connect(&db_url, mdm_db::pool_size(10))
         .await
         .context("connecting to PostgreSQL")?;
     mdm_db::migrate(&pool).await.context("running migrations")?;

@@ -4320,6 +4320,9 @@
   "No driver is blocked. Block graphics drivers, for example, when PCs use the maker's own.": "Tiada pemacu disekat. Sekat pemacu grafik, contohnya, apabila PC menggunakan pemacu daripada pembuatnya.",
   "Only {driver}": "Hanya {driver}",
   "Windows Update then installs no drivers by itself on these PCs: Windows can only turn that off for all drivers together. Approve the other drivers here.": "Windows Update kemudian tidak memasang pemacu sendiri pada PC ini: Windows hanya boleh mematikannya untuk semua pemacu sekali gus. Luluskan pemacu lain di sini.",
+  "{n} more keeps a driver that isn't from Windows": [
+    "{n} lagi mengekalkan pemacu yang bukan daripada Windows"
+  ],
   "{n} more with it blocked": [
     "{n} lagi yang disekat"
   ],

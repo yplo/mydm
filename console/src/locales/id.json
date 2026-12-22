@@ -4320,6 +4320,9 @@
   "No driver is blocked. Block graphics drivers, for example, when PCs use the maker's own.": "Tidak ada driver yang diblokir. Blokir driver grafis, misalnya, bila PC memakai driver dari pembuatnya.",
   "Only {driver}": "Hanya {driver}",
   "Windows Update then installs no drivers by itself on these PCs: Windows can only turn that off for all drivers together. Approve the other drivers here.": "Windows Update lalu tidak memasang driver sendiri di PC ini: Windows hanya dapat mematikannya untuk semua driver sekaligus. Setujui driver lainnya di sini.",
+  "{n} more keeps a driver that isn't from Windows": [
+    "{n} lainnya mempertahankan driver yang bukan dari Windows"
+  ],
   "{n} more with it blocked": [
     "{n} lagi yang diblokir"
   ],

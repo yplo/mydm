@@ -169,6 +169,7 @@ public final class ManagementMode {
             hw.remove("mac_addresses");
         }
         sections.remove("network");
+        sections.remove(UsbAccess.SECTION); // what is plugged into a personal phone is its owner's
         // Roaming says the person is abroad (contract §45.4): only what waits is sent.
         JSONObject dl = sections.optJSONObject("downloads");
         if (dl != null) dl.remove("network");

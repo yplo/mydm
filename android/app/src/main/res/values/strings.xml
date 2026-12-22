@@ -61,6 +61,7 @@
     <string name="setting_android_system_update">System updates</string>
     <string name="setting_android_wifi">Wi-Fi networks</string>
     <string name="setting_android_time">Time and time zone</string>
+    <string name="setting_android_usb">USB</string>
     <string name="setting_android_ca_certificate">Trusted certificate</string>
     <string name="setting_android_applications">Managed app</string>
     <string name="setting_android_kiosk">Kiosk mode</string>
@@ -363,4 +364,9 @@
         <item quantity="one">You can put it off %1$d more time.</item>
         <item quantity="other">You can put it off %1$d more times.</item>
     </plurals>
+    <string name="contact_loss_title">No contact for a long time</string>
+    <string name="contact_loss_body">This device has not reached your organization since %1$s. Connect it to the internet, or ask your IT department. Your settings stay in force.</string>
+    <string name="contact_lock_body">This phone is locked because it has not reached your organization since %1$s. Connect it to a known Wi-Fi network, or ask your IT department for an unlock code.</string>
+    <string name="contact_lock_retry">Try again</string>
+    <string name="setting_mdm_contact_loss">Long time without contact</string>
 </resources>

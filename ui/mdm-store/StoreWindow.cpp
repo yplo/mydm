@@ -446,6 +446,7 @@ namespace MyDMStore
             co_return;
         if (err)
         {
+            Log(L"agent: " + err->code + L": " + err->message);
             if (err->code == L"unavailable" && err->message.find(L"turned off") != std::wstring::npos)
                 Banner(T[L"The app store is turned off on this device."], true);
             else if (err->code == L"unreachable" || err->code == L"untrusted")

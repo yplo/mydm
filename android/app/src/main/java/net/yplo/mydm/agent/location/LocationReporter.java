@@ -83,7 +83,7 @@ public final class LocationReporter {
     static Location.Setting active(AgentStore store) {
         JSONObject st = store.locationState();
         Location.Setting s = Location.Setting.from(st.optJSONObject("setting"));
-        if (LostMode.active(store.lostMode())) return s != null ? s : Location.Setting.lostModeDefault();
+        if (LostMode.reportsLocation(store.lostMode())) return s != null ? s : Location.Setting.lostModeDefault();
         if (!st.optBoolean("allowed", false) || st.optBoolean("blocked", false)) return null;
         return s;
     }
@@ -98,7 +98,7 @@ public final class LocationReporter {
         AgentStore store = AgentStore.get(ctx);
         Location.Setting s = active(store);
         // Lost mode always says so; a work profile can't hide it (§42.1).
-        return s != null && (s.showIndicator || LostMode.active(store.lostMode())
+        return s != null && (s.showIndicator || LostMode.reportsLocation(store.lostMode())
                 || !net.yplo.mydm.core.ManagementMode.FULLY_MANAGED.equals(
                         net.yplo.mydm.agent.backend.DpcBackend.currentMode(ctx)));
     }
@@ -141,7 +141,7 @@ public final class LocationReporter {
             }
             return;
         }
-        boolean lost = LostMode.active(store.lostMode());
+        boolean lost = LostMode.reportsLocation(store.lostMode());
         long every = lost ? LostMode.REPORT_EVERY_MS : s.intervalMinutes * 60_000L;
         long now = SystemClock.elapsedRealtime();
         if (!Location.alarmStands(st, now, every)) {
@@ -205,7 +205,7 @@ public final class LocationReporter {
                 }
                 case Intent.ACTION_SHUTDOWN: {
                     Location.Setting s = active(store);
-                    if (s != null && (s.reportOnShutdown || LostMode.active(store.lostMode()))) {
+                    if (s != null && (s.reportOnShutdown || LostMode.reportsLocation(store.lostMode()))) {
                         report(ctx, "shutdown", null, true); // the cached fix only: no time to wait
                         send(ctx);
                     }
@@ -240,7 +240,7 @@ public final class LocationReporter {
     private static void tick(Context ctx, android.location.Location fix) {
         AgentStore store = AgentStore.get(ctx);
         JSONObject lost = store.lostMode();
-        if (LostMode.active(lost)) {
+        if (LostMode.reportsLocation(lost)) {
             LostMode.observe(lost, HttpClient.nowMs());
             store.saveLostMode(lost);
             if (LostMode.wipeDue(lost, HttpClient.nowMs())) {
@@ -251,7 +251,7 @@ public final class LocationReporter {
         Location.Setting s = active(store);
         if (s == null) return;
         String trigger;
-        if (LostMode.active(lost)) {
+        if (LostMode.reportsLocation(lost)) {
             JSONObject st = store.locationState();
             long last = st.optLong("last_ms", 0);
             long now = System.currentTimeMillis();

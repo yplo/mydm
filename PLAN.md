@@ -92,7 +92,7 @@ Build the Java agent for all three Android modes with the full configuration set
 
 **Done when:** an emulator per mode enrolls, gets its policy, EAP-TLS profile and certificate (authentication checked with `eapol_test`), fixes drift, shows progress and an install prompt, and recovers after its clock is moved past certificate expiry.
 
-Progress: 5 of 11 work items done; see [`TODO.md`](TODO.md#phase-3--android-agent-and-configuration-weeks-1115).
+Progress: 6 of 11 work items done; see [`TODO.md`](TODO.md#phase-3--android-agent-and-configuration-weeks-1115).
 
 ### Phase 4 — Android kiosk, location and app distribution (weeks 16–19), then Android pilot (weeks 20–21)
 

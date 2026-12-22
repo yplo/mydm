@@ -529,6 +529,24 @@ pub fn devices_needing(fleet: &[DeviceHardware], d: &DriverUpdate) -> Vec<Uuid> 
         .collect()
 }
 
+/// How many devices would get the driver if the one in use hadn't come from somewhere other than
+/// Windows ([`mdm_core::drivers::keeps_own_driver`]), and get it for no other hardware either.
+pub fn devices_with_own_driver(fleet: &[DeviceHardware], d: &DriverUpdate) -> usize {
+    let Some(version) = d.version.as_deref() else {
+        return 0;
+    };
+    let date = d.version_date.map(|v| v.to_string());
+    let keeps = |x: &PnpDevice| {
+        mdm_core::drivers::keeps_own_driver(x, &d.hardware_ids, version, date.as_deref())
+    };
+    fleet
+        .iter()
+        .filter(|h| arch_fits(h.arch.as_deref(), &d.architectures))
+        .filter(|h| h.devices.iter().any(keeps))
+        .filter(|h| !h.devices.iter().any(|x| is_update(x, d, version)))
+        .count()
+}
+
 /// Whether the driver is an update for one device of a PC.
 pub fn is_update(x: &PnpDevice, d: &DriverUpdate, version: &str) -> bool {
     let date = d.version_date.map(|v| v.to_string());

@@ -401,6 +401,16 @@ fn notify_changes(
             warning: true,
         });
     }
+    if before.is_none_or(|b| b.no_contact_since.is_none()) {
+        if let Some(body) = text::no_contact_body(now) {
+            *asked = None;
+            emit(Event::Notify {
+                title: tr("No contact for a long time"),
+                body,
+                warning: true,
+            });
+        }
+    }
     // The policy now asks for a startup PIN.
     if let Some(n) = now
         .startup_pin

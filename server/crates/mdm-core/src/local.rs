@@ -664,6 +664,10 @@ pub struct Status {
     /// expired too long ago (added 20 Dec 2026; older services leave it out).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reenrollment_needed: Option<DateTime<Utc>>,
+    /// The last contact with the server, once that is so long ago that `mdm.contact_loss@1` tells
+    /// the person (added 20 Dec 2026; older services leave it out).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_contact_since: Option<DateTime<Utc>>,
     /// A round is running now.
     #[serde(default)]
     pub syncing: bool,
@@ -952,6 +956,7 @@ pub fn setting_title(setting_type: &str) -> String {
         "mdm.install_plan" => "Install plan check",
         "mdm.offline_codes" => "Offline codes",
         "mdm.script" => "Scripts",
+        "mdm.contact_loss" => "Long time without contact",
         "mdm.signed_time" => "Device clock",
         "mdm.update_schedule" => "Business hours and update timing",
         "windows.admin_templates" => "Administrative Templates",

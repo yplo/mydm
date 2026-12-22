@@ -42,8 +42,9 @@ pub fn is_personal(mode: Option<&str>) -> bool {
 
 /// Hardware fields never kept for a personal phone.
 const HARDWARE_FIELDS: [&str; 3] = ["serial", "imeis", "mac_addresses"];
-/// Whole sections never kept for a personal phone.
-const SECTIONS: [&str; 1] = ["network"];
+/// Whole sections never kept for a personal phone: its networks, and what is plugged into it
+/// (`usb`, docs/design/usb-device-control.md "Build spec: USB on Android").
+const SECTIONS: [&str; 2] = ["network", "usb"];
 
 /// Whether a compliance rule may read `fact` on a device in `mode`. On a personal phone only what
 /// belongs to the work profile and what an employer needs to protect it: never the owner's own
@@ -129,6 +130,7 @@ mod tests {
             "hardware": {"model": "Pixel 9", "serial": "XYZ", "imeis": ["358240051111110"]},
             "network": {"interfaces": [{"name": "wlan0", "addresses": ["192.168.1.20"]}]},
             "apps": [{"app_key": "com.example.work"}],
+            "usb": {"connected_to_computer": true, "devices": [{"vendor_id": "0781", "product_id": "5583"}]},
             "downloads": {"network": {"roaming": true, "metered": true}, "held": [{"kind": "app", "id": "com.example.work"}]}
         }}))
         .unwrap()
@@ -138,7 +140,8 @@ mod tests {
     fn personal_phones_keep_no_hardware_ids_or_networks() {
         let mut r = report();
         let t = strip_inventory(Some(BYOD), &mut r);
-        assert_eq!(t, vec!["network", "downloads", "hardware"]);
+        assert_eq!(t, vec!["network", "usb", "downloads", "hardware"]);
+        assert!(!r.sections.contains_key("usb"));
         assert!(!r.sections.contains_key("network"));
         assert_eq!(
             r.sections["downloads"],
@@ -155,7 +158,7 @@ mod tests {
         for m in [None, Some(FULLY_MANAGED), Some(COPE), Some("future_mode")] {
             let mut r = report();
             assert!(strip_inventory(m, &mut r).is_empty());
-            assert_eq!(r.sections.len(), 4);
+            assert_eq!(r.sections.len(), 5);
         }
         assert!(is_mode(COPE) && !is_mode("work"));
     }

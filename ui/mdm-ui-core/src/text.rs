@@ -37,6 +37,9 @@ pub fn headline(s: Option<&Status>) -> (String, Tone) {
     if s.reenrollment_needed.is_some() {
         return (tr("Re-enrollment needed"), Tone::Attention);
     }
+    if s.no_contact_since.is_some() {
+        return (tr("No contact for a long time"), Tone::Attention);
+    }
     match s.compliance {
         Compliance::Compliant => (
             tr("This device meets your organization's policy"),
@@ -73,6 +76,22 @@ pub fn needs_attention(s: SettingState) -> bool {
 /// What "Re-enrollment needed" means for the person using the device.
 pub fn reenroll_body() -> String {
     tr("This device was out of contact for too long to reconnect by itself. Your settings stay in force. Ask your IT department to enroll it again.")
+}
+
+/// What "No contact for a long time" means for the person, when that is what to tell them: a
+/// device that must be enrolled again says so instead.
+pub fn no_contact_body(s: &Status) -> Option<String> {
+    let since = s
+        .no_contact_since
+        .filter(|_| s.reenrollment_needed.is_none())?;
+    let date = since
+        .with_timezone(&chrono::Local)
+        .format("%Y-%m-%d")
+        .to_string();
+    Some(trf(
+        "This device has not reached your organization since {date}. Connect it to the internet, or ask your IT department. Your settings stay in force.",
+        &[("date", &date)],
+    ))
 }
 
 /// "Last sync: 3 minutes ago", or the failure when the last round failed.
@@ -178,6 +197,9 @@ pub fn details(s: Option<&Status>, now: DateTime<Utc>) -> String {
     }
     if s.reenrollment_needed.is_some() {
         out.push_str(&format!("{}\n", reenroll_body()));
+    }
+    if let Some(b) = no_contact_body(s) {
+        out.push_str(&format!("{b}\n"));
     }
     out.push_str(&format!("{}\n", sync_line(s, now)));
     if let Some(e) = &s.last_error {
@@ -671,6 +693,29 @@ pub(crate) mod tests {
         s.reenrollment_needed = None;
         assert_eq!(headline(Some(&s)).1, Tone::Good);
         assert!(sync_line(&s, now).starts_with("Can't reach the server"));
+    }
+
+    #[test]
+    fn says_since_when_there_was_no_contact() {
+        let _g = english();
+        let now = Utc::now();
+        let mut s = Status {
+            enrolled: true,
+            compliance: Compliance::Compliant,
+            no_contact_since: DateTime::from_timestamp(1_790_000_000, 0),
+            ..Default::default()
+        };
+        assert_eq!(
+            headline(Some(&s)),
+            ("No contact for a long time".into(), Tone::Attention)
+        );
+        assert!(details(Some(&s), now).contains("since 2026-09-2"));
+        let tab = format!("{:?}", crate::info::build(Some(&s), None, now).tabs[0]);
+        assert!(tab.contains("since 2026-09-2"), "{tab}");
+        // Having to enroll again says more.
+        s.reenrollment_needed = Some(now);
+        assert_eq!(no_contact_body(&s), None);
+        assert_eq!(headline(Some(&s)).0, "Re-enrollment needed");
     }
 
     #[test]

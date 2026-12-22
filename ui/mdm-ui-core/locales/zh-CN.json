@@ -518,5 +518,8 @@
   "Kubernetes (k3s)": "Kubernetes (k3s)",
   "Apps on Kubernetes": "Kubernetes 上的应用",
   "Re-enrollment needed": "需要重新注册",
-  "This device was out of contact for too long to reconnect by itself. Your settings stay in force. Ask your IT department to enroll it again.": "此设备失去联系的时间过长，无法自行重新连接。您的设置仍然有效。请联系 IT 部门重新注册此设备。"
+  "This device was out of contact for too long to reconnect by itself. Your settings stay in force. Ask your IT department to enroll it again.": "此设备失去联系的时间过长，无法自行重新连接。您的设置仍然有效。请联系 IT 部门重新注册此设备。",
+  "Long time without contact": "长时间失去联系",
+  "No contact for a long time": "长时间未联系",
+  "This device has not reached your organization since {date}. Connect it to the internet, or ask your IT department. Your settings stay in force.": "此设备自 {date} 起未能连接到您的组织。请将其连接到互联网，或联系 IT 部门。您的设置仍然有效。"
 }

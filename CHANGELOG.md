@@ -8,12 +8,52 @@ is in [`docs/UPGRADING.md`](docs/UPGRADING.md); the full list of features is in
 <!-- toc:begin -->
 **Contents**
 
+- [26.12.22](#261222)
 - [26.12.21](#261221)
 - [26.12.19](#261219)
 - [26.12.18](#261218)
 - [26.12.16](#261216)
 - [26.12.15](#261215)
 <!-- toc:end -->
+
+## 26.12.22
+
+Devices can show a notice, and fully managed phones lock, after a long time without contact;
+driver updates follow the driver's date and leave drivers that didn't come from Windows alone; the
+number of database connections can be limited; USB can be controlled on Android phones; the
+Windows App Store works again for people who aren't administrators; and two app install fixes.
+
+Upgrading from 26.12.21 runs by itself, with no database migration. Before you roll the new agent
+out, look through your approved drivers: the date now decides which driver is newer, and drivers
+from a maker's installer or the PC's factory image are no longer replaced. A Chocolatey app already
+in a policy that keeps reinstalling can be fixed by hand now or waits for its next version; the
+details are in
+[`docs/UPGRADING.md`](https://github.com/yplo/mydm/blob/main/docs/UPGRADING.md#261222).
+
+**Server and console**
+
+- New setting **Long time without contact** (`mdm.contact_loss@1`) for Windows, Linux, FreeBSD and
+  Android: a notice to the person after a number of days without contact, and on fully managed
+  phones a lock if you set one.
+- New variable `MDM_DB_CONNECTIONS` limits how many PostgreSQL connections the container opens,
+  divided among its services; staging gives way to the other services when the CPU is busy.
+- Chocolatey packages that name their app with a wildcard or only by an "(Install)" title are
+  now found after they install, instead of being installed again at every check.
+- README's current status and TODO.md brought up to date.
+
+**Android**
+
+- New setting **USB** (`android.usb@1`): turn off USB file transfer, or all USB data, where
+  Android and the phone allow it, and report USB devices and connections in a new inventory
+  section `usb` (left out on personal phones).
+
+**Windows, Linux and FreeBSD**
+
+- Driver updates: the date decides which driver is newer, not the version number, and a working
+  driver that came from the maker's installer, another program or the factory image is left alone.
+- **Upgrade where installed** counts the newest copy when Windows lists an app twice (after a
+  vendor moved from an EXE to an MSI installer), instead of reporting it failed and reinstalling.
+- The Windows App Store reaches the agent again for people who don't run it as administrator.
 
 ## 26.12.21
 

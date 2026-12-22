@@ -7,7 +7,9 @@
 //! The server writes the group's approved drivers into a managed policy (`Drivers: <group>`).
 //! The device decides: a driver is installed only where a present device fits it and runs an older
 //! driver (or none, or a failing one: [`mdm_core::drivers::is_update_for`]), so most approved
-//! drivers are "not applicable" on most PCs and are never downloaded ([`wanted_files`]). Devices
+//! drivers are "not applicable" on most PCs and are never downloaded ([`wanted_files`]). A working
+//! driver that didn't come from Windows, Windows Update or MyDM is left alone, and the report says
+//! so ([`mdm_core::drivers::keeps_own_driver`]). Devices
 //! never contact Microsoft for drivers; Windows Update's own driver installs are turned off
 //! (`ExcludeWUDriversInQualityUpdate`, put back when the setting goes).
 //!
@@ -22,7 +24,9 @@
 
 use super::{registry::Registry, Applied, Plugin};
 use crate::sys::Sys;
-use mdm_core::drivers::{is_update_for, PnpDevice, PnpDevices};
+use mdm_core::drivers::{
+    is_update_for, keeps_own_driver, DriverInUse, DriverOrigin, PnpDevice, PnpDevices,
+};
 use mdm_core::policy::SettingState;
 use mdm_core::Platform;
 use serde_json::{json, Map, Value};
@@ -120,6 +124,27 @@ pub fn target<'a>(item: &Item, devices: &'a [PnpDevice]) -> Option<&'a PnpDevice
             )
         })
         .min_by_key(|d| mdm_core::drivers::match_rank(d, &item.hardware_ids))
+}
+
+/// After an install: the devices the item was an update for now use it, so an older approved
+/// driver later in the list isn't installed after it.
+fn now_in_use(item: &Item, devices: &mut [PnpDevice]) {
+    while let Some(id) = target(item, devices).map(|d| d.instance_id.clone()) {
+        let Some(d) = devices.iter_mut().find(|d| d.instance_id == id) else {
+            return;
+        };
+        let matching_id = mdm_core::drivers::match_rank(d, &item.hardware_ids)
+            .and_then(|n| d.hardware_ids.iter().chain(&d.compatible_ids).nth(n))
+            .cloned();
+        d.problem = None;
+        d.driver = Some(DriverInUse {
+            version: Some(item.version.clone()),
+            date: item.version_date.clone(),
+            matching_id,
+            origin: Some(DriverOrigin::Mydm),
+            ..Default::default()
+        });
+    }
 }
 
 /// The files the content cache should fetch for this setting: only drivers to install that fit
@@ -259,6 +284,8 @@ struct Tally {
     installed: usize,
     rolled_back: usize,
     not_applicable: usize,
+    /// Newer than a driver in use that isn't known to come from Windows, so left alone.
+    own_driver: usize,
     offered: usize,
     waiting: usize,
     /// Held back by the update schedule (`mdm.update_schedule@1`): why, for the first one.
@@ -313,9 +340,11 @@ impl Plugin for DriverUpdates {
             }
         }
 
-        let list = items(value);
+        let mut list = items(value);
+        // Newest first by date: of several approved drivers a device gets only the newest.
+        list.sort_by(|a, b| b.version_date.cmp(&a.version_date));
         if !list.is_empty() {
-            let Some(PnpDevices { devices }) = crate::drivers::collect(sys) else {
+            let Some(PnpDevices { mut devices }) = crate::drivers::collect(sys) else {
                 return Applied {
                     state: SettingState::Failed,
                     detail: Some("couldn't read the PC's devices".into()),
@@ -329,8 +358,15 @@ impl Plugin for DriverUpdates {
                 .unwrap_or_default();
             for item in &list {
                 if item.install {
-                    let Some(dev) = target(item, &devices) else {
-                        t.not_applicable += 1;
+                    let Some(dev) = target(item, &devices).cloned() else {
+                        if devices.iter().any(|d| {
+                            let date = item.version_date.as_deref();
+                            keeps_own_driver(d, &item.hardware_ids, &item.version, date)
+                        }) {
+                            t.own_driver += 1;
+                        } else {
+                            t.not_applicable += 1;
+                        }
                         continue;
                     };
                     // Optional: offered in the App store, installed when someone asks for it.
@@ -398,6 +434,7 @@ impl Plugin for DriverUpdates {
                         );
                         t.installed += 1;
                         changed = true;
+                        now_in_use(item, &mut devices);
                     } else if kept {
                         // Windows ranks the driver in use higher: not an error, nothing changed.
                         t.not_applicable += 1;
@@ -472,6 +509,12 @@ impl Plugin for DriverUpdates {
         if t.not_applicable > 0 {
             parts.push(format!("{} not for this PC", t.not_applicable));
         }
+        if t.own_driver > 0 {
+            parts.push(format!(
+                "{} left out: the driver in use isn't known to come from Windows",
+                t.own_driver
+            ));
+        }
         if t.offered > 0 {
             parts.push(format!("{} offered to users", t.offered));
         }
@@ -519,7 +562,8 @@ mod tests {
     fn hardware(version: &str) -> String {
         json!({"devices": [{"id": NIC, "class": "Net",
             "hw": [r"PCI\VEN_8086&DEV_15BB&SUBSYS_00008086&REV_10", r"PCI\VEN_8086&DEV_15BB"],
-            "compat": [r"PCI\CC_020000"], "problem": 0, "inf": "oem12.inf", "provider": "Intel", "version": version}]})
+            "compat": [r"PCI\CC_020000"], "problem": 0, "inf": "oem12.inf",
+            "source": r"C:\Windows\SoftwareDistribution\Download\Install", "provider": "Intel", "version": version}]})
         .to_string()
     }
 
@@ -690,6 +734,94 @@ mod tests {
         let a = DriverUpdates.apply(&sys, "default", &lifted, a.record.as_ref());
         assert_eq!(a.state, SettingState::Applied, "{:?}", a.detail);
         assert_eq!(wu(), None);
+    }
+
+    #[test]
+    fn the_newest_by_date_is_installed_whatever_its_version() {
+        let _l = crate::drivers::TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let sys = FakeSys::new(Platform::Windows);
+        let mut hw: Value = serde_json::from_str(&hardware("31.0.24027.1012")).unwrap();
+        hw["devices"][0]["date"] = json!("2026-06-03");
+        // A second device of the same kind.
+        let mut second = hw["devices"][0].clone();
+        second["id"] = json!(format!("{NIC}2"));
+        hw["devices"].as_array_mut().unwrap().push(second);
+        sys.answer(INVENTORY, 0, &hw.to_string());
+        sys.answer(
+            "powershell.exe -NoProfile -NonInteractive -Command $ErrorActionPreference = 'Stop'; $c",
+            0,
+            r#"{"infs":["C:\\x\\display.inf"]}"#,
+        );
+        sys.answer(
+            "powershell.exe -NoProfile -NonInteractive -Command $ErrorActionPreference = 'Stop'; $id",
+            0,
+            r#"{"inf":"oem45.inf"}"#,
+        );
+        sys.answer("pnputil.exe /add-driver", 0, "");
+        // Two approved drivers: the first in the list has the higher version, the second is later.
+        const LATER: &str = "22222222-aaaa-4bbb-8ccc-000000000002";
+        let mut v = setting("install", true);
+        v["drivers"][0]["version"] = json!("32.0.11000.5");
+        v["drivers"][0]["version_date"] = json!("2026-09-01");
+        let mut later = v["drivers"][0].clone();
+        later["update_id"] = json!(LATER);
+        later["version"] = json!("30.0.1.1");
+        later["version_date"] = json!("2026-11-20");
+        v["drivers"].as_array_mut().unwrap().push(later);
+        let a = DriverUpdates.apply(&sys, "default", &v, None);
+        assert_eq!(a.state, SettingState::Applied, "{:?}", a.detail);
+        let rec = a.record.unwrap();
+        assert_eq!(rec["installed"][LATER]["version"], "30.0.1.1");
+        assert!(rec["installed"].get(ID).is_none(), "{rec}");
+        let added = |sys: &FakeSys| {
+            let ran = sys.ran();
+            ran.iter()
+                .filter(|c| c.starts_with("pnputil.exe /add-driver"))
+                .count()
+        };
+        assert_eq!(added(&sys), 1);
+
+        // In use now: nothing more to do, also when Windows reports the date a day earlier.
+        for day in ["2026-11-20", "2026-11-19"] {
+            for d in hw["devices"].as_array_mut().unwrap() {
+                d["version"] = json!("30.0.1.1");
+                d["date"] = json!(day);
+            }
+            sys.answer(INVENTORY, 0, &hw.to_string());
+            let a = DriverUpdates.apply(&sys, "default", &v, Some(&rec));
+            assert_eq!(a.state, SettingState::Compliant, "{:?}", a.detail);
+        }
+        assert_eq!(added(&sys), 1);
+    }
+
+    #[test]
+    fn a_driver_that_did_not_come_from_windows_stays() {
+        let _l = crate::drivers::TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let sys = FakeSys::new(Platform::Windows);
+        let mut hw: Value = serde_json::from_str(&hardware("12.19.2.66")).unwrap();
+        hw["devices"][0]["source"] = json!(r"C:\Intel\PRO1000\Winx64");
+        sys.answer(INVENTORY, 0, &hw.to_string());
+        for action in ["install", "optional"] {
+            let mut v = setting(action, true);
+            v["drivers"][0]["requested"] = json!(true);
+            let a = DriverUpdates.apply(&sys, "default", &v, None);
+            assert_eq!(a.state, SettingState::Applied, "{:?}", a.detail); // the registry value
+            let detail = a.detail.unwrap();
+            assert!(detail.contains("1 left out"), "{detail}");
+            assert!(wanted_files(&v).is_empty());
+            sys.reg_delete(WU, "ExcludeWUDriversInQualityUpdate")
+                .unwrap();
+        }
+        assert!(!sys.ran().iter().any(|c| c.starts_with("pnputil")));
+        // The same driver from Windows Update is replaced.
+        hw["devices"][0]["source"] = json!(r"C:\Windows\SoftwareDistribution\Download\Install");
+        sys.answer(INVENTORY, 0, &hw.to_string());
+        let _ = crate::drivers::collect(&sys);
+        assert_eq!(wanted_files(&setting("install", true)).len(), 1);
     }
 
     #[test]

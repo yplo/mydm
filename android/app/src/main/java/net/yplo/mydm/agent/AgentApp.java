@@ -80,6 +80,20 @@ public final class AgentApp extends Application {
                 if (!half) SyncJobService.appsChanged(c);
             }
         }, apps);
+        // USB plugged in or taken out, or the port connected to a computer (android.usb@1 monitor):
+        // a round soon, which sends the inventory section usb only when it changed.
+        android.content.IntentFilter usb = new android.content.IntentFilter();
+        usb.addAction(net.yplo.mydm.agent.backend.UsbControl.USB_STATE);
+        usb.addAction(android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED);
+        usb.addAction(android.hardware.usb.UsbManager.ACTION_USB_DEVICE_DETACHED);
+        usb.addAction(android.hardware.usb.UsbManager.ACTION_USB_ACCESSORY_DETACHED);
+        registerProtected(new android.content.BroadcastReceiver() {
+            @Override
+            public void onReceive(android.content.Context c, android.content.Intent i) {
+                if (isInitialStickyBroadcast()) return; // the port's state when the app started
+                if (net.yplo.mydm.agent.backend.UsbControl.monitoring(c)) SyncJobService.appsChanged(c);
+            }
+        }, usb);
         if (AgentStore.get(this).isEnrolled()) {
             // Revoked CA certificates of the server, refused from the first connection on (contract §50.1).
             com.github.openjson.JSONObject revokedCfg = AgentStore.get(this).config();

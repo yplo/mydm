@@ -58,21 +58,14 @@ Status words: **review** = done and tested, waiting for the owner's review and a
 
 ## 1. Branches in progress
 
-Every branch below is on GitLab and not on main yet (checked 19 Dec 2026); most have their own folder beside the main checkout (never switch the branch of `F:\Development\mydm`). Merge order matters: see section 7. What each one still needs is in the branch's own `TODO.md` and design.
+Every branch below is on GitLab and not on main yet (checked 21 Dec 2026); most have their own folder beside the main checkout (never switch the branch of `F:\Development\mydm`). Merge order matters: see section 7. What each one still needs is in the branch's own `TODO.md` and design.
 
-- [ ] `feature/agent-variants`: every agent variant, platform names and supported systems in each release (security path: the owner's review)
-- [ ] `feature/antivirus`: other antivirus products (Norton, Avast, AVG, Kaspersky, ESET, Bitdefender, ClamAV) detected, counted in compliance, a suite's own firewall named instead of claimed; reports with NUL characters no longer refused (lab runs done 21 Dec 2026; security path: firewall and ransomware cut-off, the owner's review)
 - [ ] `feature/company-admin`: a company administrator on devices and MyDM sign-in by default (security path: the owner's review)
 - [ ] `feature/container-runtimes` (with the older `feature/k3s-inventory`): containerd, CRI-O, LXC, Kubernetes clusters and others in the container inventory (security path: the owner's review)
-- [ ] `feature/placeholder-serials`: no firmware placeholders as serial numbers, hardware name from the firmware, contract §44.7, migration `20261220000800` (security path: the owner's review of device matching at enrollment and the serial a network install token is bound to)
 - [ ] `feature/removal-requests`: people ask for their device to be removed, the request queue, contract §51 (lab runs; security path: the owner's review)
 - [ ] `feature/service-db-roles`: a database login per service (security path: the owner's review)
-- [x] `feature/save-bar`: the console's save bar: Save and Discard stay in sight while there are changes, with a list of what changes (merged 20 Dec 2026)
-- [x] `fix/rls-new-connections`: row-level security on new database connections and after a restore (merged 20 Dec 2026 with the owner's approval)
 - [ ] `feature/stale-server-update`: server update approvals the server is already past are closed
-- [ ] `feature/upgrade-copies`: copies of an app left behind by an upgrade
 - [ ] `fix/store-agent-session`: the Windows App Store reaches the agent without elevation
-- [ ] `feature/installed-apps-tracking`: **Installed apps on devices** lists Windows and Linux apps again (they all came as system packages), matches each to a tracked app or feed package and tracks it in one step (lab check on the demo data 21 Dec 2026: 62 apps listed, 39 of 48 desktop apps matched). Lab check found and fixed: a package of another publisher with the same plain name (MyDM Agent and Docker's agent), 32-bit, 64-bit and Arm64 packages mixed up, and other version lines of one family (the installed major version now decides).
 
 Security reviews the owner still owes on code already on main (flagged in commits, not yet recorded as reviewed): the credential vault (secret storage), the compliance engine, and network boot (enrollment path, unauthenticated `/boot/v1`).
 
@@ -118,14 +111,14 @@ The spike of the Android Management API was taken off this phase by the owner (1
 - [ ] `mdm` container services. Left: `mdm-gateway`, `mdm-pki`, `mdm-signer` and `mdm-worker` as their own services (libraries inside api and device today), Unix sockets with per-service users, a DB role per service
 - [x] Tenant-ready data model with row-level security
 - [x] Built-in PKI with root CA rotation
-  - [ ] The next root CA made in the browser, and CA files as PEM, CER, DER and P12 (branch `feature/next-root-browser`, built 20 Dec 2026; security path: the owner's review, then the merge)
+  - [x] The next root CA made in the browser, and CA files as PEM, CER, DER and P12 (merged 21 Dec 2026 with the owner's approval; browser lab 33/33)
   - [ ] Follow-ups: a lab run on the Windows, Linux and Android test devices; a root made with other tools whose name uses another text type can be followed by neither the browser nor `ca-root-next`
   - [x] A reminder before the root ends
 - [x] Enrollment tokens with use limits; device registry; per-device offline secret
 - [x] Policy store
   - [x] Policy drafts
   - [x] Install plans and short-lived signed approvals (contract §38)
-- [ ] Device API and sync. Left ([design](docs/design/scalability-device-side-decisions-queues-and-server-pools.md), "Later steps"): batched `COPY`, connection pools and CPU shares from the supervisor. Download pacing per group is done (merged 20 Dec 2026)
+- [ ] Device API and sync. Left ([design](docs/design/scalability-device-side-decisions-queues-and-server-pools.md), "Later steps"): batched `COPY`. Download pacing per group is done (merged 20 Dec 2026); connection pools and CPU shares from the supervisor are built (`feature/pool-shares`, tests and lab run passed 22 Dec 2026, waiting to merge)
 - [x] Recovery endpoint for expired certificates; signed server timestamps
   - [x] Signed time lab run on FreeBSD
 - [x] Settings registry and dependencies, with automatic setup on Linux
@@ -169,15 +162,15 @@ The spike of the Android Management API was taken off this phase by the owner (1
 
 - [ ] QR provisioning and enrollment by token or sign-in. Left: a link that requires signing in, tried on a phone or the emulator with a real identity provider (tested on the server only)
 - [x] Modes: fully managed, BYOD work profile, company-owned work profile
-- [ ] Configuration, with company Wi-Fi (WPA-Enterprise, certificates from the network CA) and time settings (20 Dec 2026, branch `feature/android-network`). Emulator 22/22 and RADIUS lab 16/16 (21 Dec 2026). Left: joining a real company network with a phone, Android 8 to 11 (no emulator run), pinning mode
+- [ ] Configuration, with company Wi-Fi (WPA-Enterprise, certificates from the network CA) and time settings (merged 21 Dec 2026; emulator 22/22, RADIUS lab 16/16). Left: joining a real company network with a phone, Android 8 to 11 (no emulator run), pinning mode
 - [x] MQTT in a foreground service, HTTPS polling, backoff and network-change retry
 - [ ] Remote actions. Left: people asking for their device to be removed (built on `feature/removal-requests`)
 - [x] Offline unlock screen with lockout and audit upload
-- [ ] Recovery behaviour. Enrolling again into the existing record is done (merged 20 Dec 2026). Left: an action after long loss of contact ([spec](docs/design/expired-certificates-and-reconnecting.md) approved 20 Dec 2026). The notice is done on Android (19 Dec 2026) and on Windows, Linux and FreeBSD (20 Dec 2026, branch `feature/reenroll-desktop`)
-- [x] Compliance checks on Android: passcode, encryption, restrictions, patch level, verified boot; audit and enforce; actions (contract §55, branch `feature/android-compliance`; emulator 25/25, 21 Dec 2026). Follow-ups: verified boot on a real phone, the attestation checked by the server
-- [ ] Inventory, with app changes sent when they happen (20 Dec 2026, branch `feature/app-changes`). Left: on-device dependency setup for Android options
-- [x] UI. Install prompts with snooze and deadline: built 20 Dec 2026 on `feature/install-prompts` (contract §56, [design](docs/design/progress-and-notifications-on-devices.md#build-spec-install-prompts-on-android)); emulator 44/44, 21 Dec 2026; merge left
-- [ ] USB. Left: attach monitoring and class restrictions (blocking file transfer and USB storage is in `android.restrictions@1`)
+- [x] Recovery behaviour. Enrolling again into the existing record (merged 20 Dec 2026); the notice on Android (19 Dec 2026) and on Windows, Linux and FreeBSD (`feature/reenroll-desktop`, merged 21 Dec 2026); the notice and lock after a long loss of contact (`feature/contact-loss`, emulator 21/21, owner approved and merged 21 Dec 2026; [spec](docs/design/expired-certificates-and-reconnecting.md))
+- [x] Compliance checks on Android: passcode, encryption, restrictions, patch level, verified boot; audit and enforce; actions (contract §55; emulator 25/25, merged 21 Dec 2026). Follow-ups: verified boot on a real phone, the attestation checked by the server
+- [ ] Inventory, with app changes sent when they happen (merged 20 Dec 2026). Left: on-device dependency setup for Android options
+- [x] UI. Install prompts with snooze and deadline: built 20 Dec 2026 on `feature/install-prompts` (contract §56, [design](docs/design/progress-and-notifications-on-devices.md#build-spec-install-prompts-on-android)); emulator 44/44, merged 21 Dec 2026
+- [ ] USB: `android.usb@1` (file transfer or all USB data off, contract §58) and the inventory section `usb` for what is plugged in (21 Dec 2026, branch `feature/android-usb`; Android can't block devices by class or ID). Emulator 12/12 (22 Dec 2026, `android/scripts/usb-emulator-test.py`; the API 35 emulator turns USB data signaling off, so the fallback to restrictions ran only in the JVM tests). Left: a real phone for data signaling and host devices, the owner's review of contract §58, merge
 - [ ] Exit test: an emulator per mode enrolls, gets its policy, EAP-TLS profile and certificate (authentication checked with `eapol_test`), fixes drift, shows progress and an install prompt, and recovers after its clock is moved past certificate expiry.
 
 ### Phase 4 — Android kiosk, location and app distribution (weeks 16–19), then Android pilot (weeks 20–21)
@@ -324,7 +317,7 @@ The spike of the Android Management API was taken off this phase by the owner (1
 ### Phase 15 — Network boot installs and recovery (about 3 weeks; after phase 5)
 
 - [x] Router setup in the guide (`docs/NETBOOT.md`)
-  - [ ] A run on each real router; Arm64
+  - [ ] A run on each real router; Arm64. Ubuntu and Windows 11 installed through a real router's DHCP options (13 Dec 2026); Windows 10, Windows 7 and Arm64 left
 - [x] `mdm-netboot` TFTP and loaders
   - [ ] Optional proxyDHCP
 - [x] `/boot/v1` menu decisions (security review pending, section 1)
@@ -361,12 +354,12 @@ The spike of the Android Management API was taken off this phase by the owner (1
 ### Network edge and staging sites (owner, 5 Dec 2026; spec approved: `docs/design/network-edge-and-staging-sites.md`; phase 1 merged 5 Dec 2026, MR !23; phase 2 merged 13 Dec 2026)
 
 - [x] Spec with the owner's decisions
-- [ ] Phase 1, edge content cache. Left: a lab run with a branch VM
+- [ ] Phase 1, edge content cache. Left: a lab run with a branch VM (`server/deploy/lab-edge-test.py` passed against containers only, 9 Dec 2026)
 - [x] Devices report misbehaving edges and the server revokes them
 - [x] Phase 2, staging over HTTPS and bundles
 - [ ] Phase 3 (optional): edge relay of the device API for branches offline from the WAN
 - [x] Deprecation warning for `MDM_ROLE=edge` with a database URL
-- [ ] Remove the database-connected edge (`services_for_with` in `mdm-supervisor`, the warning in `mdm-device` `main.rs` and the `legacy_edge` check) one release after the warning shipped
+- [ ] Remove the database-connected edge (`services_for_with` in `mdm-supervisor`, the warning in `mdm-device` `main.rs` and the `legacy_edge` check) one release after the warning shipped (it shipped in 26.12.15, so this is due now)
 
 ### Phase 18 — FreeBSD agent (about 3–4 weeks; after phase 5)
 
@@ -445,7 +438,6 @@ What is still missing from features that are otherwise built and on `main`.
 
 ### Services
 
-- [x] CIS, NIST and PCI DSS templates for Linux: the service controls have a fix through `linux.systemd_unit@1`, only in newly made policies (decision 3 of `docs/design/linux-systemd-units.md`); merged 19 Dec 2026, lab runs passed on Ubuntu 24.04 and Rocky 9. Firewalls (`ufw`, `firewalld`) and the STIG templates' own service rules stay report-only
 
 ### Screenshots
 
@@ -526,8 +518,6 @@ Design: [`docs/design/identity-sso-and-sign-in-security.md`](docs/design/identit
 
 - [ ] Demo mode makes no release key, so a demo server can't send agent updates until one is made by hand
 - [ ] A real run of the host updater and of the release workflow
-- [x] Every agent variant in each GitHub release (Windows 7 to 8.1, FreeBSD i686 and the Android app were missing), the platform in every file name, and supported systems with oldest and newest release in the agent index (owner, 15 Dec 2026; branch `feature/agent-variants`, `schema/agents/variants.json`)
-- [x] The tray by default on every device with a desktop, also on existing installs and for people already signed in (owner, 15 Dec 2026; same branch, `agent/mdm-agent/src/tray_start.rs`)
 - [ ] Tray by default: lab run on the Windows 11 VM and a Linux desktop VM. No tray yet on FreeBSD desktops and with the static Linux agent (Bazzite and other image-based desktops): it needs a package key that older servers accept in the index
 - [ ] Agent variants: the MSIs stay unsigned until the owner sets up a code-signing provider (AGENTS.md §5); the Android app is signed since 26.12.18. Not lab-run: the FreeBSD i686 package. The first release with the new names still has to be checked
 - [ ] Staging's internet path tested only through the bundle path's shared code

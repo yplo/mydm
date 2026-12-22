@@ -165,6 +165,27 @@ public final class Notifications {
         ctx.getSystemService(NotificationManager.class).cancel(REENROLL_ID);
     }
 
+    private static final int NO_CONTACT_ID = 0x6d79_0047;
+
+    /** No contact for a long time (contract §57); a tap opens the status screen. */
+    public static void noContact(Context ctx, String body) {
+        Context c = Lang.wrap(ctx);
+        Intent open = new Intent(ctx, StatusActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        ctx.getSystemService(NotificationManager.class).notify(NO_CONTACT_ID, new Notification.Builder(ctx, AgentApp.CHANNEL)
+                .setSmallIcon(net.yplo.mydm.agent.R.drawable.ic_stat_shield)
+                .setContentTitle(c.getString(net.yplo.mydm.agent.R.string.contact_loss_title))
+                .setContentText(body)
+                .setStyle(new Notification.BigTextStyle().bigText(body))
+                .setContentIntent(PendingIntent.getActivity(ctx, NO_CONTACT_ID, open,
+                        PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
+                .build());
+    }
+
+    public static void cancelNoContact(Context ctx) {
+        ctx.getSystemService(NotificationManager.class).cancel(NO_CONTACT_ID);
+    }
+
     /** The pause ended early (Resume): its reminder is no longer true. */
     public static void cancelPauseEnding(Context ctx) {
         ctx.getSystemService(NotificationManager.class).cancel(PAUSE_ENDING_ID);

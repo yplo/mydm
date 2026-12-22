@@ -998,7 +998,10 @@ impl Local {
     fn status_plain(&self) -> Status {
         let syncing = self.syncing.load(Ordering::SeqCst);
         match Store::new(self.dir.clone()).load() {
-            Ok(Some(st)) => status_with(&st, syncing, &crate::appstore::load(&self.dir)),
+            Ok(Some(st)) => Status {
+                no_contact_since: crate::contact_loss::since(&self.dir),
+                ..status_with(&st, syncing, &crate::appstore::load(&self.dir))
+            },
             Ok(None) => Status {
                 agent_version: crate::net::AGENT_VERSION.to_string(),
                 syncing,
@@ -1075,6 +1078,7 @@ pub fn status_with(st: &State, syncing: bool, requests: &crate::appstore::Reques
         last_sync: st.last_sync,
         last_error: st.last_error.clone(),
         reenrollment_needed: st.reenroll_since,
+        no_contact_since: None, // filled by `Local::status_plain`
         syncing,
         compliance,
         checked_at: st.last_checked_at,

@@ -14,7 +14,9 @@
 //! a new agent still works with an older server. Not collected on Linux.
 
 use crate::sys::Sys;
-use mdm_core::drivers::{is_lookup_id, DriverInUse, PnpDevice, PnpDevices, MAX_DEVICES, MAX_IDS};
+use mdm_core::drivers::{
+    is_lookup_id, origin_of, DriverInUse, PnpDevice, PnpDevices, MAX_DEVICES, MAX_IDS,
+};
 use mdm_core::Platform;
 use serde_json::Value;
 
@@ -74,15 +76,24 @@ fn read(sys: &dyn Sys) -> Option<PnpDevices> {
 
 /// One CIM round: present devices and their driver's live device properties. (Not
 /// `Win32_PnPSignedDriver`: on the Windows 11 lab VM it still showed the old driver after
-/// `pnputil` had replaced it, 2 Dec 2026.)
+/// `pnputil` had replaced it, 2 Dec 2026.) Windows keeps a driver's date as midnight UTC and
+/// PowerShell hands it over in local time: without the way back, PCs west of UTC would report
+/// the day before, and the date decides which driver is newer. `source` is the folder the driver
+/// store recorded when the package was imported (`OemPath`); it stays on the PC, since it can hold
+/// a person's name: only what it says about the origin is reported. Drivers Windows needs to start
+/// are recorded under `SYSTEM`; all others in a hive of their own (`HKLM\DRIVERS`), which Windows
+/// loads only while something uses the driver store, so `pnputil` lists the drivers first.
 const SCRIPT: &str = "$ErrorActionPreference = 'Stop'; \
 $e = @(Get-CimInstance Win32_PnPEntity | Where-Object { $_.Present -ne $false -and $_.HardwareID }); \
 $k = [string[]]@('DEVPKEY_Device_MatchingDeviceId','DEVPKEY_Device_DriverInfPath','DEVPKEY_Device_DriverProvider','DEVPKEY_Device_DriverVersion','DEVPKEY_Device_DriverDate'); \
 $m = @{}; try { $e | Invoke-CimMethod -MethodName GetDeviceProperties -Arguments @{ devicePropertyKeys = $k } -ErrorAction Stop | ForEach-Object { foreach ($p in $_.deviceProperties) { if ($p.Data) { $m[\"$($p.DeviceID)|$($p.KeyName)\"] = $p.Data } } } } catch { }; \
+try { & pnputil.exe /enum-drivers | Out-Null } catch { }; $src = @{}; \
 $l = @($e | ForEach-Object { $id = $_.DeviceID; $v = { param($n) $m[\"$id|DEVPKEY_Device_$n\"] }; \
-  $date = & $v 'DriverDate'; if ($date -is [datetime]) { $date = $date.ToString('yyyy-MM-dd') } elseif ($date) { $date = \"$date\".Substring(0, [Math]::Min(8, \"$date\".Length)); if ($date -match '^\\d{8}$') { $date = $date.Substring(0,4) + '-' + $date.Substring(4,2) + '-' + $date.Substring(6,2) } else { $date = $null } }; \
+  $date = & $v 'DriverDate'; if ($date -is [datetime]) { $date = $date.ToUniversalTime().ToString('yyyy-MM-dd') } elseif ($date) { $date = \"$date\".Substring(0, [Math]::Min(8, \"$date\".Length)); if ($date -match '^\\d{8}$') { $date = $date.Substring(0,4) + '-' + $date.Substring(4,2) + '-' + $date.Substring(6,2) } else { $date = $null } }; \
+  $inf = & $v 'DriverInfPath'; \
+  if ($inf -like 'oem*' -and -not $src[$inf]) { foreach ($db in 'HKLM:\\DRIVERS\\DriverDatabase', 'HKLM:\\SYSTEM\\DriverDatabase') { try { $a = (Get-Item -LiteralPath \"$db\\DriverInfFiles\\$inf\").GetValue('Active'); if ($a -and -not $src[$inf]) { $src[$inf] = (Get-Item -LiteralPath \"$db\\DriverPackages\\$a\").GetValue('OemPath') } } catch { } } }; \
   [ordered]@{ id = \"$id\"; name = $_.Name; class = $_.PNPClass; hw = @($_.HardwareID); compat = @($_.CompatibleID); \
-    problem = [int]$_.ConfigManagerErrorCode; inf = & $v 'DriverInfPath'; provider = & $v 'DriverProvider'; version = & $v 'DriverVersion'; date = $date; matching = & $v 'MatchingDeviceId' } }); \
+    problem = [int]$_.ConfigManagerErrorCode; inf = $inf; source = $(if ($inf) { $src[$inf] }); provider = & $v 'DriverProvider'; version = & $v 'DriverVersion'; date = $date; matching = & $v 'MatchingDeviceId' } }); \
 ConvertTo-Json -Compress -Depth 3 @{ devices = $l }";
 
 fn s(v: &Value) -> Option<String> {
@@ -116,6 +127,7 @@ pub fn from_json(v: &Value) -> PnpDevices {
                 return None;
             }
             let driver = DriverInUse {
+                origin: origin_of(d["inf"].as_str(), d["source"].as_str()),
                 inf: s(&d["inf"]),
                 provider: s(&d["provider"]),
                 version: s(&d["version"]),
@@ -150,7 +162,7 @@ mod tests {
             {"id": "SWD\\MMDEVAPI\\X", "hw": ["SWD\\MMDEVAPI"], "class": "AudioEndpoint"},
             {"id": "PCI\\VEN_8086&DEV_15BB&SUBSYS_00008086\\3&1&0&FE", "name": "Ethernet", "class": "Net",
              "hw": ["PCI\\VEN_8086&DEV_15BB&SUBSYS_00008086&REV_10", "PCI\\VEN_8086&DEV_15BB"],
-             "compat": "PCI\\CC_020000", "problem": 0, "inf": "oem12.inf", "provider": "Intel",
+             "compat": "PCI\\CC_020000", "problem": 0, "inf": "oem12.inf", "source": "C:\\Users\\someone\\Intel\\PRO1000", "provider": "Intel",
              "version": "12.19.2.66", "date": "2025-11-16", "signer": "Microsoft Windows Hardware Compatibility Publisher"},
             {"id": "ACPI\\VMW0003\\4&1", "hw": "ACPI\\VMW0003", "problem": 28, "inf": null, "version": null},
         ]});
@@ -169,6 +181,10 @@ mod tests {
             nic.driver.as_ref().unwrap().version.as_deref(),
             Some("12.19.2.66")
         );
+        // The origin is reported, the folder isn't.
+        let origin = nic.driver.as_ref().unwrap().origin;
+        assert_eq!(origin, Some(mdm_core::drivers::DriverOrigin::Other));
+        assert!(!serde_json::to_string(&d).unwrap().contains("someone"));
     }
 
     #[test]

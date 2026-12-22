@@ -101,7 +101,7 @@ async fn own_database(st: &remote::State) -> anyhow::Result<sqlx::PgPool> {
         "MDM_DATABASE_URL is not set (a remote staging machine has a database of its own)",
     )?;
     let pool = sqlx::postgres::PgPoolOptions::new()
-        .max_connections(8)
+        .max_connections(mdm_db::pool_size(8))
         .connect(&url)
         .await
         .context("connecting to this machine's database")?;
@@ -310,7 +310,7 @@ async fn serve_beside_the_server() -> anyhow::Result<()> {
     // The role may not exist yet: mdm-api creates it after migrating. Retry until it can connect.
     let pool = loop {
         match sqlx::postgres::PgPoolOptions::new()
-            .max_connections(5)
+            .max_connections(mdm_db::pool_size(5))
             .connect_with(opts.clone())
             .await
         {
@@ -349,7 +349,7 @@ async fn serve_beside_the_server() -> anyhow::Result<()> {
     serve(std::sync::Arc::new(staging)).await
 }
 
-/// How many `PgListener`s [`serve`] opens: web app icons, the Windows update catalog, agent packages
+/// How many `PgListener`s (counted by the supervisor too: `STAGING_LISTENERS`) [`serve`] opens: web app icons, the Windows update catalog, agent packages
 /// and package searches.
 const LISTENERS: u32 = 4;
 

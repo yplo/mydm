@@ -128,10 +128,7 @@ pub(crate) fn installed_version(sys: &dyn Sys, o: &Installed) -> Option<String> 
         return Some(v);
     }
     if !msi || !o.display_names.is_empty() {
-        if let Some(v) = o.display_names.iter().find_map(|n| {
-            let a = probe("exe", None, None, Some(n.clone()), o.display_prefix);
-            detect(sys, &a)
-        }) {
+        if let Some(v) = newest_listed(sys, &o.display_names, o.display_prefix) {
             return Some(v);
         }
     }
@@ -312,15 +309,23 @@ fn msi_updating_from(sys: &dyn Sys, a: &App, prev: Option<&Value>) -> Option<(St
 /// a bracket or a dash ("Notepad++ (64-bit x64)", "WinMerge 2.16.60.2 x64"), compared without
 /// wildcards; the exact name before longer ones ("Git" before "Git LFS").
 fn exe_entry(a: &App) -> Option<String> {
-    let name = ps_quote(a.display_name.as_deref()?);
-    let filter = if a.display_prefix {
+    Some(format!(
+        "{} | Sort-Object {{ $_.DisplayName -ne $n }} | Select-Object -First 1",
+        listed(a.display_name.as_deref()?, a.display_prefix)
+    ))
+}
+
+/// PowerShell that sets `$n` and yields every Apps and features entry with this name.
+fn listed(name: &str, prefix: bool) -> String {
+    let name = ps_quote(name);
+    let filter = if prefix {
         "$d -and ($d -eq $n -or ($d.StartsWith($n, [StringComparison]::OrdinalIgnoreCase) -and ' ([-'.Contains([string]$d[$n.Length])))"
     } else {
         "$d -eq $n"
     };
-    Some(format!(
-        "$n = '{name}'; Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' -ErrorAction SilentlyContinue | Where-Object {{ $d = $_.DisplayName; {filter} }} | Sort-Object {{ $_.DisplayName -ne $n }} | Select-Object -First 1"
-    ))
+    format!(
+        "$n = '{name}'; Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' -ErrorAction SilentlyContinue | Where-Object {{ $d = $_.DisplayName; {filter} }}"
+    )
 }
 
 /// The MSI product code behind an EXE-installed app: many EXE installers (VMware Tools, most
@@ -443,6 +448,41 @@ fn unregistered(a: &App) -> String {
         a.product_code.as_deref().unwrap_or_default(),
         a.name
     )
+}
+
+/// The newest version Windows lists under one of these names; `Some("")` when no entry gives a
+/// version. An app can be listed twice: an MSI installed over a copy from the vendor's EXE leaves
+/// the EXE's entry, with its old version, beside its own (LLVM, Notepad++). For each name the
+/// exact one counts before longer ones ("Git" before "Git LFS").
+fn newest_listed(sys: &dyn Sys, names: &[String], prefix: bool) -> Option<String> {
+    names
+        .iter()
+        .filter_map(|n| {
+            let ps = format!(
+                "$e = @({}); $x = @($e | Where-Object {{ $_.DisplayName -eq $n }}); if ($x.Count) {{ $e = $x }}; $e | ForEach-Object {{ 'found:' + $_.DisplayVersion }}",
+                listed(n, prefix)
+            );
+            let o = sys
+                .run(
+                    "powershell.exe",
+                    &["-NoProfile", "-NonInteractive", "-Command", &ps],
+                )
+                .ok()?;
+            o.stdout
+                .lines()
+                .filter_map(|l| l.trim().strip_prefix("found:"))
+                .map(|v| v.trim().to_string())
+                .reduce(newer)
+        })
+        .reduce(newer)
+}
+
+fn newer(a: String, b: String) -> String {
+    if a.is_empty() || version_older(&a, &b) {
+        b
+    } else {
+        a
+    }
 }
 
 pub(super) fn detect(sys: &dyn Sys, a: &App) -> Option<String> {
@@ -1201,26 +1241,14 @@ pub(crate) fn version_older(installed: &str, target: &str) -> bool {
 fn find_existing(sys: &dyn Sys, a: &App, detect: &Value) -> Option<String> {
     if sys.platform() == Platform::Windows {
         let prefix = detect["match"].as_str() != Some("exact");
-        strings(&detect["display_names"]).iter().find_map(|n| {
-            let probe = App {
-                format: "exe".into(),
-                display_name: Some(n.clone()),
-                display_prefix: prefix,
-                ..a.clone()
-            };
-            detect_installed(sys, &probe)
-        })
+        newest_listed(sys, &strings(&detect["display_names"]), prefix)
     } else {
         let probe = App {
             package_name: opt(&detect["package_name"]).or_else(|| a.package_name.clone()),
             ..a.clone()
         };
-        detect_installed(sys, &probe)
+        self::detect(sys, &probe)
     }
-}
-
-fn detect_installed(sys: &dyn Sys, a: &App) -> Option<String> {
-    detect(sys, a)
 }
 
 impl Plugin for AppUpgrade {
@@ -2099,7 +2127,12 @@ mod tests {
     #[test]
     fn the_installed_version_of_an_msi_without_product_comes_from_its_name() {
         let sys = FakeSys::new(Platform::Windows);
-        sys.answer(BY_NAME, 0, "found:146.0\n");
+        // installed_version reads every entry of the name (newest_listed), not one probe.
+        sys.answer(
+            "powershell.exe -NoProfile -NonInteractive -Command $e = @($n = 'Mozilla Firefox (x64 en-US)'",
+            0,
+            "found:146.0\n",
+        );
         let o = Installed {
             app_id: Default::default(),
             format: "msi".into(),
@@ -2168,6 +2201,21 @@ mod tests {
         // Removing the setting never uninstalls.
         assert!(AppUpgrade.remove(&sys, &json!({"format": "msi"})).is_ok());
         assert!(!sys.ran().iter().any(|c| c.contains("/x")));
+    }
+
+    #[test]
+    fn upgrade_counts_the_newest_of_two_listed_copies() {
+        // The vendor's EXE entry stays listed after its MSI went over it, in either order.
+        for out in ["found:23.01\nfound:24.08\n", "found:24.08\nfound:23.01\n"] {
+            let sys = FakeSys::new(Platform::Windows);
+            sys.answer("powershell.exe", 0, out);
+            let r = AppUpgrade.apply(&sys, "7zip", &upgrade(), None);
+            assert_eq!(r.state, SettingState::Compliant, "{:?}", r.detail);
+            assert!(!sys.ran().iter().any(|c| c.starts_with("msiexec")));
+        }
+        assert_eq!(newer(String::new(), "1.0".into()), "1.0");
+        assert_eq!(newer("1.0".into(), String::new()), "1.0");
+        assert_eq!(newer("22.1.0".into(), "23.1.7".into()), "23.1.7");
     }
 
     #[test]

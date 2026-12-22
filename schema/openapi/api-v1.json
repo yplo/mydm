@@ -32018,6 +32018,11 @@
       "minimum": 0,
       "description": "Devices it would be an update for, if it weren't blocked for their group."
      },
+     "devices_own_driver": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Devices it is newer for but left out, because the driver in use didn't come from Windows."
+     },
      "blocked": {
       "type": "boolean",
       "description": "Blocked for every group, or for the group asked about (`group_id`)."
@@ -32033,6 +32038,7 @@
      "driver",
      "devices_needing",
      "devices_blocked",
+     "devices_own_driver",
      "blocked",
      "approvals"
     ]
@@ -42318,8 +42324,36 @@
        "null"
       ],
       "description": "The device ID the driver was chosen for (`DEVPKEY_Device_MatchingDeviceId`): one of the device's hardware or compatible IDs."
+     },
+     "origin": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/core.drivers.DriverOrigin"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Where the driver came from; absent from agents up to 26.12.19."
      }
     }
+   },
+   "core.drivers.DriverOrigin": {
+    "description": "Where the driver in use came from.",
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "windows",
+       "windows_update",
+       "mydm",
+       "other"
+      ]
+     },
+     {
+      "type": "string"
+     }
+    ]
    },
    "core.envelope.Envelope": {
     "type": "object",

@@ -153,12 +153,18 @@ public final class StatusActivity extends AgentActivity {
                     ? getString(R.string.status_enroll_waiting)
                     : managesSomething ? getString(R.string.status_ask_it) : getString(R.string.wp_setup_offer);
         } else {
+            // Having to enroll again says more than no contact.
+            String noContact = status.has(AgentStore.REENROLL_SINCE) ? null
+                    : net.yplo.mydm.agent.backend.ContactLossGuard.notice(this);
             if (syncing) {
                 tone = Ui.Tone.BUSY;
                 head = getString(R.string.status_syncing);
             } else if (status.has(AgentStore.REENROLL_SINCE)) {
                 tone = Ui.Tone.ATTENTION;
                 head = getString(R.string.reenroll_title);
+            } else if (noContact != null) {
+                tone = Ui.Tone.ATTENTION;
+                head = getString(R.string.contact_loss_title);
             } else if (!status.has("checked_at")) {
                 tone = Ui.Tone.BUSY;
                 head = getString(R.string.status_checking);
@@ -172,6 +178,7 @@ public final class StatusActivity extends AgentActivity {
             String last = status.has("last_sync") ? Labels.ago(this, Instant.parse(status.getString("last_sync")), now) : getString(R.string.status_never);
             sub = status.has(AgentStore.REENROLL_SINCE)
                     ? getString(R.string.reenroll_body) + " " + getString(R.string.status_last_sync, last)
+                    : noContact != null ? noContact
                     : status.has("last_error")
                     ? getString(R.string.status_offline, last)
                     : getString(R.string.status_last_sync, last);
@@ -546,7 +553,7 @@ public final class StatusActivity extends AgentActivity {
     }
 
     /** The value of a @1 object setting from the held, verified policy, or null. */
-    static JSONObject setting(AgentStore store, String type) {
+    public static JSONObject setting(AgentStore store, String type) {
         PolicyMerge.Result m = held(store);
         if (m != null) {
             for (PolicyMerge.Merged x : m.settings) {

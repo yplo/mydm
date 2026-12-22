@@ -866,6 +866,7 @@ pub fn resolve(index: &Index, id: &str, version: &str) -> Result<Resolved> {
             product_code: None,
             display_name: Some(p.name.clone()),
             display_version: Some(p.version.clone()),
+            display_name_prefix: false,
             android: None,
             alpine: Some(AlpinePlan {
                 name: p.name.clone(),

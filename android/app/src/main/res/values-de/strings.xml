@@ -48,6 +48,7 @@
     <string name="setting_android_system_update">Systemupdates</string>
     <string name="setting_android_wifi">WLAN-Netzwerke</string>
     <string name="setting_android_time">Uhrzeit und Zeitzone</string>
+    <string name="setting_android_usb">USB</string>
     <string name="setting_android_ca_certificate">Vertrauenswürdiges Zertifikat</string>
     <string name="setting_android_applications">Verwaltete App</string>
     <string name="setting_android_kiosk">Kioskmodus</string>
@@ -342,4 +343,9 @@
         <item quantity="one">Sie können es noch %1$d Mal verschieben.</item>
         <item quantity="other">Sie können es noch %1$d Mal verschieben.</item>
     </plurals>
+    <string name="contact_loss_title">Lange kein Kontakt</string>
+    <string name="contact_loss_body">Dieses Gerät hat Ihre Organisation seit %1$s nicht erreicht. Verbinden Sie es mit dem Internet oder fragen Sie Ihre IT-Abteilung. Ihre Einstellungen bleiben in Kraft.</string>
+    <string name="contact_lock_body">Gesperrt, weil dieses Telefon Ihre Organisation seit %1$s nicht erreicht hat. Verbinden Sie es mit einem bekannten WLAN oder bitten Sie die IT um einen Entsperrcode.</string>
+    <string name="contact_lock_retry">Erneut versuchen</string>
+    <string name="setting_mdm_contact_loss">Lange Zeit ohne Verbindung</string>
 </resources>

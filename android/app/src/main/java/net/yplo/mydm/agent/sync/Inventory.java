@@ -20,6 +20,7 @@ import com.github.openjson.JSONObject;
 
 import net.yplo.mydm.agent.AgentStore;
 import net.yplo.mydm.agent.BuildConfig;
+import net.yplo.mydm.core.UsbAccess;
 import net.yplo.mydm.core.B64;
 import net.yplo.mydm.core.Jcs;
 import net.yplo.mydm.core.ManagementMode;
@@ -62,6 +63,8 @@ public final class Inventory {
         s.put("network", network());
         JSONObject downloads = net.yplo.mydm.agent.backend.DownloadGate.inventory(ctx);
         if (downloads != null) s.put("downloads", downloads); // contract §45.4; only with the setting
+        JSONObject usb = net.yplo.mydm.agent.backend.UsbControl.inventory(ctx);
+        if (usb != null) s.put(UsbAccess.SECTION, usb); // only while android.usb@1 asks to monitor
         JSONObject mdm = new JSONObject();
         mdm.put("agent_version", BuildConfig.VERSION_NAME);
         mdm.put("agent_flavor", BuildConfig.FLAVOR);
@@ -229,7 +232,7 @@ public final class Inventory {
         body.put("observed_at", now.toString());
         body.put("sections", changed);
         SyncEngine.Response r = http.post("/device/v1/inventory", body);
-        for (String newer : new String[]{"downloads", Provenance.SECTION, SecurityTools.SECTION}) {
+        for (String newer : new String[]{UsbAccess.SECTION, "downloads", Provenance.SECTION, SecurityTools.SECTION}) {
             // A server older than these sections refuses them: send the rest without, the newest
             // left out first (newer servers ignore unknown sections).
             if (r.status != 400 || !changed.has(newer) || changed.length() < 2) continue;

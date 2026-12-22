@@ -237,6 +237,14 @@ fn status_tab(status: Option<&Status>, now: DateTime<Utc>) -> Tab {
                 tone: Some(tone(Tone::Attention)),
             });
         }
+        if let Some(value) = text::no_contact_body(s) {
+            rows.push(Row {
+                switch: None,
+                label: tr("No contact for a long time"),
+                value,
+                tone: Some(tone(Tone::Attention)),
+            });
+        }
         rows.push(Row {
             switch: None,
             label: tr("Last sync"),

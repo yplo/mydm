@@ -43,7 +43,7 @@ async fn serve() -> anyhow::Result<()> {
         bail!("every admin token must be at least 32 characters");
     }
 
-    let pool = mdm_db::connect(&db_url, 10)
+    let pool = mdm_db::connect(&db_url, mdm_db::pool_size(10))
         .await
         .context("connecting to PostgreSQL")?;
     mdm_db::migrate(&pool).await.context("running migrations")?;

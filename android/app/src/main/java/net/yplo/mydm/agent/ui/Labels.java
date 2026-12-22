@@ -27,6 +27,7 @@ final class Labels {
             case "android.system_update": id = R.string.setting_android_system_update; break;
             case "android.wifi": id = R.string.setting_android_wifi; break;
             case "android.time": id = R.string.setting_android_time; break;
+            case "android.usb": id = R.string.setting_android_usb; break;
             case "android.ca_certificate": id = R.string.setting_android_ca_certificate; break;
             case "android.applications": id = R.string.setting_android_applications; break;
             case "android.kiosk": id = R.string.setting_android_kiosk; break;
@@ -45,6 +46,7 @@ final class Labels {
             case "android.work_profile": id = R.string.setting_android_work_profile; break;
             case "mdm.install_plan": id = R.string.setting_mdm_install_plan; break;
             case "mdm.offline_codes": id = R.string.setting_mdm_offline_codes; break;
+            case "mdm.contact_loss": id = R.string.setting_mdm_contact_loss; break;
             case "mdm.signed_time": id = R.string.setting_mdm_signed_time; break;
             case "mdm.location": id = R.string.setting_mdm_location; break;
             case "mdm.update_schedule": id = R.string.setting_mdm_update_schedule; break;

@@ -749,6 +749,7 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
     st.last_ok_started = Some(now.timestamp());
     st.last_error = None;
     st.reenroll_since = None;
+    crate::contact_loss::contact(&store.dir);
     out.next_secs = st.poll_interval_secs;
     store.save(&st)?;
     crate::update::mark_healthy(&store.dir);
@@ -1370,10 +1371,13 @@ pub async fn run(store: &Store, sys: &dyn Sys) -> Result<()> {
         let nudge = nudge.clone();
         tokio::spawn(async move {
             let mut every = tokio::time::interval(Duration::from_secs(60));
+            let mut minute = 0u32;
             loop {
                 every.tick().await;
                 let d = dir.clone();
                 let n = nudge.clone();
+                let tenth = minute.is_multiple_of(10);
+                minute = minute.wrapping_add(1);
                 let ended = tokio::task::spawn_blocking(move || {
                     // Temporary passwords (contract §40): changed, or run out.
                     if crate::password_reset::tick(&d, &crate::sys::OsSys::new()) {
@@ -1381,6 +1385,14 @@ pub async fn run(store: &Store, sys: &dyn Sys) -> Result<()> {
                     }
                     // Second-factor lockouts and bypasses count the same way (contract §35).
                     crate::signin_factors::tick(&d);
+                    // How long the server hasn't answered (contract §57): counted in days, so
+                    // every ten minutes is often enough to read the held policy for it.
+                    if tenth {
+                        if let Ok(Some(st)) = Store::new(d.clone()).load() {
+                            let s = crate::contact_loss::setting(&st, &crate::sys::OsSys::new());
+                            crate::contact_loss::tick(&d, s.as_ref(), st.last_sync);
+                        }
+                    }
                     crate::kiosk_unlock::tick(&d)
                 })
                 .await

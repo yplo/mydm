@@ -1,6 +1,6 @@
 # Driver updates for Windows devices
 
-MyDM keeps the drivers of your Windows PCs up to date without the PCs ever contacting Microsoft. The agents report the hardware each PC has; MyDM's staging service looks those hardware IDs up in the Microsoft Update Catalog; you approve a driver for a device group, and the PCs that have that hardware and an older driver install it from MyDM. This guide shows how to work with the **Driver updates** page. The feature's summary is in [FEATURES.md](../FEATURES.md#driver-updates); the design is [Driver updates from Windows Update](design/windows-updates-from-the-wsus-catalog.md).
+MyDM keeps the drivers of your Windows PCs up to date without the PCs ever contacting Microsoft. The agents report the hardware each PC has; MyDM's staging service looks those hardware IDs up in the Microsoft Update Catalog; you approve a driver for a device group, and the PCs that have that hardware and an older driver install it from MyDM. A driver that came from the maker's own installer is left alone. This guide shows how to work with the **Driver updates** page. The feature's summary is in [FEATURES.md](../FEATURES.md#driver-updates); the design is [Driver updates from Windows Update](design/windows-updates-from-the-wsus-catalog.md).
 
 <!-- toc:begin -->
 **Contents**
@@ -8,8 +8,10 @@ MyDM keeps the drivers of your Windows PCs up to date without the PCs ever conta
 - [How it works](#how-it-works)
 - [The Driver updates page](#the-driver-updates-page)
 - [Approve, offer or roll back a driver](#approve-offer-or-roll-back-a-driver)
+- [Which drivers get replaced](#which-drivers-get-replaced)
 - [Block driver updates](#block-driver-updates)
   - [Graphics drivers with different version numbers](#graphics-drivers-with-different-version-numbers)
+  - [Drivers that did not come from Windows](#drivers-that-did-not-come-from-windows)
 - [Add a driver by hand](#add-a-driver-by-hand)
 - [When the catalog can't be read](#when-the-catalog-cant-be-read)
 - [Settings](#settings)
@@ -38,7 +40,7 @@ sequenceDiagram
     St->>S: keep it if signed by Microsoft
     S->>PC: Drivers policy of the group (windows.driver_updates@1)
     PC->>S: download the .cab by SHA-256
-    PC->>PC: pnputil install where it fits and is newer
+    PC->>PC: pnputil install where it fits, is dated later and the driver in use came from Windows
 ```
 
 - Only hardware IDs are sent to Microsoft, never device names or users.
@@ -62,11 +64,37 @@ Search by name, provider or hardware ID, and pick a group to see what is approve
 
 Pick the group in **Approve for**, then on a driver's row:
 
-- **Approve**: the PCs of that group that have the hardware and an older driver install it at their next sync (within the group's [business hours and update timing](WINDOWS-LINUX.md), if a policy sets them).
+- **Approve**: the PCs of that group that have the hardware and an older driver from Windows install it at their next sync (within the group's [business hours and update timing](WINDOWS-LINUX.md), if a policy sets them).
 - **Offer**: the driver isn't installed by itself; it shows in the tray's **App store** on the PCs it fits, as an update of the driver in use, and installs when the person picks it.
 - **Roll back**: the PCs of that group go back to the driver they had before (`pnputil` removes the newer package).
 
 Every approval, offer and rollback is in the audit log.
+
+## Which drivers get replaced
+
+For every approved driver, the PC goes through these questions (`is_update_for` in `server/crates/mdm-core/src/drivers.rs`; the server uses the same rule to count devices on the page):
+
+```mermaid
+flowchart TD
+    A[Approved driver] --> B{Blocked for the group?}
+    B -- yes --> K[Keep the driver in use]
+    B -- no --> C{Fits hardware in this PC?}
+    C -- no --> K
+    C -- yes --> D{Has the device a working driver?}
+    D -- no --> I[Install the approved driver]
+    D -- yes --> E{Where did the driver in use come from?}
+    E -->|"maker's installer, PC maker's image, can't tell"| K
+    E -->|"Windows, Windows Update, MyDM"| F{Which one fits the hardware more exactly?}
+    F -- the approved one --> I
+    F -- the one in use --> K
+    F -- both the same --> G{Same version?}
+    G -- yes --> K
+    G -- no --> H{Is the approved one dated later?}
+    H -- yes --> I
+    H -- no --> K
+```
+
+So a PC with NVIDIA's own driver keeps it, and a PC with the driver from Windows only gets newer ones from Microsoft's catalog. Where a date is missing, the higher version number counts instead. The two rules are explained under [Graphics drivers with different version numbers](#graphics-drivers-with-different-version-numbers) and [Drivers that did not come from Windows](#drivers-that-did-not-come-from-windows).
 
 ## Block driver updates
 
@@ -86,9 +114,37 @@ With `mydmctl`: `drivers block --class Display --provider NVIDIA --group Laptops
 
 ### Graphics drivers with different version numbers
 
-Makers number the graphics drivers on their own site and those on Windows Update from different lines, so the driver on Windows Update can have the higher number and still be the older one. MyDM therefore compares the drivers' dates too: at the same hardware match, a driver dated before the one in use is never an update, whatever its version number. Such a driver isn't counted, offered or installed on that PC. This works by itself; Windows ranks drivers the same way.
+Makers number the graphics drivers on their own site and those on Windows Update from different lines, so the driver on Windows Update can have the higher number and still be the older one, or the lower number and be the newer one. MyDM therefore goes by the drivers' dates, not by their version numbers, for every kind of driver:
 
-Where the driver from Windows Update is really newer but you want to keep the maker's own line (a studio driver, say), block the maker's `Display` drivers for the group.
+- A driver with a later date than the one in use is an update, also when its version number is lower.
+- A driver with the same or an earlier date isn't: it isn't counted, offered or installed on that PC.
+- Of several approved drivers for the same hardware, the PC installs the one with the latest date.
+- The version that is already in use is never installed again.
+
+Drivers that didn't come from Windows are left alone whatever their date: see [the next section](#drivers-that-did-not-come-from-windows).
+
+Two things come before the date, as in Windows itself: a driver made for exactly that hardware wins over a generic one, and a device without a working driver takes any approved driver that fits. The version number counts only where a date is missing, for example for a driver added by hand with a version other than the one in its package.
+
+### Drivers that did not come from Windows
+
+MyDM never replaces a working driver that came from somewhere else than Windows: the maker's own installer (NVIDIA, AMD, Intel), another program, or the image the PC maker installed. Windows' driver store remembers the folder each driver was installed from, and the agent goes by that:
+
+| The driver in use | Replaced by a newer approved driver |
+| --- | --- |
+| Part of Windows | Yes |
+| From Windows Update or your own WSUS server | Yes |
+| Installed by MyDM | Yes |
+| From anywhere else | No |
+| The PC can't tell, for example for a driver carried over by an upgrade of Windows | No |
+| Doesn't work or is missing (Device Manager code 28) | Yes |
+
+Such PCs aren't counted as needing the driver. Under **Devices** the page says how many **keep a driver that isn't from Windows**, the PC's compliance report says that the driver was left out, and the App store doesn't offer it there. To hand such a device back to MyDM, remove the maker's driver on the PC (Device Manager, **Uninstall device**, with **Attempt to remove the driver for this device**); Windows then uses its own driver and the approved one follows. The counts on the page come from the PC's inventory, so a driver installed by hand shows there within 6 hours; the PC itself leaves the driver alone from its next round.
+
+Agents up to 26.12.19 don't look at where a driver came from and still replace it.
+
+Only where the driver came from is reported to the server, never the folder.
+
+The other way round, MyDM never puts a maker's own driver over one from Windows: it only delivers packages from the Microsoft Update Catalog, also when you [add a driver by hand](#add-a-driver-by-hand), and both the server and the PC refuse a package Microsoft didn't sign. It doesn't stop a person with administrator rights, or an app you deploy, from running a maker's driver installer.
 
 ## Add a driver by hand
 
@@ -124,4 +180,4 @@ On **Settings → Windows and driver updates**, part **Driver updates**:
 
 ## What the PC does
 
-The agent reads the drivers in use from the live device properties, installs an approved driver with `pnputil` only where the PC has hardware it fits and runs an older driver (a lower version, and not a later date), checks Microsoft's signatures first, and reports each driver in its compliance report. Windows Update stops installing drivers on its own on PCs that get the setting. Windows 7, 8 and 8.1 PCs report the setting `unsupported`.
+The agent reads the drivers in use from the live device properties, installs an approved driver with `pnputil` only where the PC has hardware it fits and runs an older driver (one with an earlier [date](#graphics-drivers-with-different-version-numbers)) that [came from Windows](#drivers-that-did-not-come-from-windows), checks Microsoft's signatures first, and reports each driver in its compliance report. Windows Update stops installing drivers on its own on PCs that get the setting. Windows 7, 8 and 8.1 PCs report the setting `unsupported`.

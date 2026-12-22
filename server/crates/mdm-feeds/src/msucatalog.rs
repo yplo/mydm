@@ -419,7 +419,8 @@ fn same_company(a: &str, b: &str) -> bool {
     !a.is_empty() && !b.is_empty() && (a.contains(&b) || b.contains(&a) || first(&a) == first(&b))
 }
 
-/// The newest driver version for `t` among `candidates`, and among that version's submissions
+/// The newest driver for `t` among `candidates` (by driver date, then by version: makers number
+/// their drivers differently), and among that driver's submissions
 /// the one to offer: from the computer's maker, else from the driver's provider, else the
 /// newest. `None` when nothing matches the hardware ID, architecture and product.
 pub fn choose<'a>(candidates: &'a [Details], t: &Target<'_>) -> Option<&'a Details> {
@@ -442,17 +443,15 @@ pub fn choose<'a>(candidates: &'a [Details], t: &Target<'_>) -> Option<&'a Detai
         })
         .filter(|d| d.version.is_some())
         .collect();
-    let newest = fits
-        .iter()
-        .map(|d| d.version.as_deref().unwrap_or_default())
-        .max_by(|a, b| compare_driver_versions(a, b))?
-        .to_string();
+    let order = |a: &Details, b: &Details| {
+        let v = |d: &Details| d.version.clone().unwrap_or_default();
+        let dates = a.version_date.cmp(&b.version_date);
+        dates.then_with(|| compare_driver_versions(&v(a), &v(b)))
+    };
+    let newest = fits.iter().copied().max_by(|a, b| order(a, b))?;
     let same: Vec<&Details> = fits
         .into_iter()
-        .filter(|d| {
-            compare_driver_versions(d.version.as_deref().unwrap_or_default(), &newest)
-                == Ordering::Equal
-        })
+        .filter(|d| order(d, newest) == Ordering::Equal)
         .collect();
     let rank = |d: &Details| {
         let company = d.company.as_deref().unwrap_or_default();

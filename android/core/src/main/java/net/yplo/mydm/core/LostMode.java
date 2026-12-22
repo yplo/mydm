@@ -31,6 +31,25 @@ public final class LostMode {
         return st != null && st.optBoolean("active", false);
     }
 
+    /** The phone is locked because it had no contact for too long (contract §57), not reported lost. */
+    public static boolean contactLoss(JSONObject st) {
+        return active(st) && "contact_loss".equals(st.optString("cause", null));
+    }
+
+    /** Whether lost mode reports where the phone is; the lock for lost contact never does. */
+    public static boolean reportsLocation(JSONObject st) {
+        return active(st) && !contactLoss(st);
+    }
+
+    /** Lock for lost contact: the same screen, without sound, location or wipe. Null when it started. */
+    public static String startContactLoss(JSONObject st, String message, String phone, long nowMs) {
+        JSONObject p = new JSONObject().put("message", message);
+        if (phone != null && phone.length() <= 32 && phone.matches("[0-9 +\\-()]+")) p.put("phone", phone);
+        String bad = start(st, p, null, nowMs);
+        if (bad == null) st.put("cause", "contact_loss");
+        return bad;
+    }
+
     /**
      * Start (or update) lost mode. Returns the name of the bad parameter, or null when it started.
      * The checks match the server's {@code check_lost_mode_params}.
@@ -56,6 +75,7 @@ public final class LostMode {
             if (wipe < 0 || wipe > 720) return "wipe_after_hours";
         }
         boolean wasActive = active(st);
+        st.remove("cause");
         st.put("active", true).put("message", msg).put("play_sound", p.optBoolean("play_sound", false))
                 .put("wipe_after_hours", wipe);
         if (phone != null) st.put("phone", phone); else st.remove("phone");

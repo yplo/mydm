@@ -708,6 +708,7 @@ Every setting type (one schema in `schema/settings/`), the agent code that appli
 | `android.screen_lock@1` | Android | Android `DpcBackend`, `Labels` | `setup` |
 | `android.system_update@1` | Android | Android `DpcBackend`, `Labels` | schema validation only |
 | `android.time@1` | Android | Android `DpcBackend`, `Labels` | schema validation only |
+| `android.usb@1` | Android | Android `DpcBackend`, `Labels` | schema validation only |
 | `android.user_signin@1` | Android | Android `DpcBackend`, `Labels`, `SigninActivity`, `StatusActivity` | schema validation only |
 | `android.user_sync@1` | Android | Android `DpcBackend`, `Labels`, `SyncActivity` | schema validation only |
 | `android.web_app@1` | Android | Android `DpcBackend`, `Labels`, `StoreActivity`, `WebAppActivity` | `web_apps` |
@@ -752,11 +753,12 @@ Every setting type (one schema in `schema/settings/`), the agent code that appli
 | `mdm.agent_protection@1` | Windows | Rust agent `protection.rs` (`AgentProtectionPlugin`) | `default_policies`, `policy` |
 | `mdm.agent_storage@1` | Windows, Linux, Freebsd, Android | Rust agent `plugins/agent_config.rs` (`AgentStorage`); Android `DpcBackend`, `StorageJob`, `Labels` | schema validation only |
 | `mdm.agent_ui@1` | Android, Windows, Linux, Freebsd | Rust agent `plugins/agent_config.rs` (`AgentUi`); Android `DpcBackend`, `Labels`, `StatusActivity` | `default_policies`, `policy` |
+| `mdm.contact_loss@1` | Windows, Linux, Freebsd, Android | Rust agent `contact_loss.rs` (`ContactLoss`); Android `DpcBackend`, `Labels` | schema validation only |
 | `mdm.content_sources@1` | Android, Windows, Linux, Freebsd | Rust agent `plugins/agent_config.rs` (`ContentSources`); Android `DpcBackend`, `Labels` | `sites` |
 | `mdm.device_setup@1` | Linux | Rust agent `device_setup.rs` (`DeviceSetupPlugin`) | schema validation only |
 | `mdm.disk_encryption@1` | Windows, Linux, Android | Rust agent `disk_encryption.rs` (`DiskEncryption`); Android `DpcBackend`, `Labels` | schema validation only |
 | `mdm.download_rules@1` | Android | Android `DpcBackend`, `Labels` | `app_force` |
-| `mdm.helpdesk@1` | Android, Windows, Linux, Freebsd | Rust agent `plugins/agent_config.rs` (`Helpdesk`); Android `DpcBackend`, `Labels`, `StatusActivity` | `setup` |
+| `mdm.helpdesk@1` | Android, Windows, Linux, Freebsd | Rust agent `plugins/agent_config.rs` (`Helpdesk`); Android `ContactLossGuard`, `DpcBackend`, `Labels`, `StatusActivity` | `setup` |
 | `mdm.install_plan@1` | Windows, Linux, Freebsd, Android | Rust agent `install_plan.rs` (`Setting`); Android `DpcBackend`, `Labels` | schema validation only |
 | `mdm.install_prompts@1` | Android | Android `DpcBackend`, `Labels` | schema validation only |
 | `mdm.kiosk_unlock@1` | Android | Android `DpcBackend`, `Labels` | schema validation only |

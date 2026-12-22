@@ -43,6 +43,7 @@
     <string name="setting_android_system_update">システム アップデート</string>
     <string name="setting_android_wifi">Wi-Fi ネットワーク</string>
     <string name="setting_android_time">時刻とタイムゾーン</string>
+    <string name="setting_android_usb">USB</string>
     <string name="setting_android_ca_certificate">信頼された証明書</string>
     <string name="setting_android_applications">管理対象アプリ</string>
     <string name="setting_android_kiosk">キオスク モード</string>
@@ -326,4 +327,9 @@
     <plurals name="prompt_left">
         <item quantity="other">あと %1$d 回延期できます。</item>
     </plurals>
+    <string name="contact_loss_title">長期間接続されていません</string>
+    <string name="contact_loss_body">このデバイスは %1$s 以降、組織に接続していません。インターネットに接続するか、IT 部門に問い合わせてください。設定は引き続き有効です。</string>
+    <string name="contact_lock_body">%1$s 以降、組織に接続していないため、このスマートフォンはロックされています。既知の Wi-Fi に接続するか、IT 部門にロック解除コードを依頼してください。</string>
+    <string name="contact_lock_retry">再試行</string>
+    <string name="setting_mdm_contact_loss">長期間の未接続</string>
 </resources>

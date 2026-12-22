@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/android.usb@1",
+  "title": "USB (Android)",
+  "description": "What the phone may do over USB, and a record of what is plugged in. Android doesn't let a management app block USB devices by type or ID: this setting turns USB file transfer or all USB data off, where Android and the phone's hardware allow it. Blocking SD cards and USB storage is in Restrictions.",
+  "x-category": "Security",
+  "x-platforms": [
+    "android"
+  ],
+  "x-impact": "With USB data off the phone only charges over USB: no file transfer, no USB tethering, no USB debugging, no keyboards or drives. With file transfer off, a computer can't read the phone's files. Monitoring sends what is plugged in, and when, to the server; never on a personal phone. Dropping the setting turns USB data back on if MyDM turned it off.",
+  "x-amapi": {
+    "field": "deviceConnectivityManagement.usbDataAccess",
+    "amapi_mode": "usbDataAccess maps directly; monitor is unsupported in AMAPI mode",
+    "checked_against": "androidmanagement v1, 2026-12"
+  },
+  "type": "object",
+  "properties": {
+    "usbDataAccess": {
+      "type": "string",
+      "enum": [
+        "ALLOW_USB_DATA_TRANSFER",
+        "DISALLOW_USB_FILE_TRANSFER",
+        "DISALLOW_USB_DATA_TRANSFER"
+      ],
+      "default": "ALLOW_USB_DATA_TRANSFER",
+      "title": "USB data",
+      "description": "Turning USB data off needs Android 12, a fully managed phone or a company-owned phone with a work profile, and hardware that supports it. Elsewhere MyDM blocks USB file transfer and USB storage instead and reports the setting as not supported, naming what it did.",
+      "x-enum-descriptions": {
+        "ALLOW_USB_DATA_TRANSFER": "Allowed",
+        "DISALLOW_USB_FILE_TRANSFER": "No file transfer to computers (charging and other USB use still work)",
+        "DISALLOW_USB_DATA_TRANSFER": "Charging only: all USB data off"
+      },
+      "x-stricter": {
+        "order": [
+          "ALLOW_USB_DATA_TRANSFER",
+          "DISALLOW_USB_FILE_TRANSFER",
+          "DISALLOW_USB_DATA_TRANSFER"
+        ]
+      }
+    },
+    "monitor": {
+      "type": "boolean",
+      "default": false,
+      "title": "Report USB devices and connections",
+      "description": "Sends what is plugged into the phone, and whether it is connected to a computer, as it changes, so the device's history shows when. Company-owned phones only.",
+      "x-stricter": {
+        "order": "on"
+      }
+    }
+  }
+}

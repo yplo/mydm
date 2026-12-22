@@ -187,6 +187,19 @@ try:
         in_session(cmd, "Open")
         ok(shot("windows-11-store"), "screenshot: the WinUI 3 store")
         vm("Stop-Process -Name MyDM.Store -Force -ErrorAction SilentlyContinue")
+        # With MDM_AGENT_SOCKET the store skips its check that the agent service serves the pipe. Open
+        # it once more as people do: on the installed agent's own pipe, without elevation.
+        if "MyDM.Agent" in vm("[IO.Directory]::GetFiles('//./pipe/') | Where-Object { $_ -like '*MyDM.Agent' }"):
+            log = "C:/Users/lab/AppData/Local/Temp/mydm-store.log"
+            vm(f"Remove-Item -Force {log} -ErrorAction SilentlyContinue")
+            in_session(f"{DIR}\\store\\MyDM.Store.exe", "Own")
+            time.sleep(10)
+            ok(vm("(Get-Process MyDM.Store -ErrorAction SilentlyContinue).Count") == "1"
+               and "agent: un" not in vm(f"Get-Content {log} -ErrorAction SilentlyContinue"),
+               "without elevation the store reaches the installed agent")
+            vm("Stop-Process -Name MyDM.Store -Force -ErrorAction SilentlyContinue")
+        else:
+            ok(False, "the VM's own agent runs (needed to check the store without elevation)")
 
     # Install Team Notes from the store; it shows as installed.
     a = local({"op": "install_app", "id": "teamnotes-windows"})

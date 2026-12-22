@@ -4468,6 +4468,10 @@
   "No driver is blocked. Block graphics drivers, for example, when PCs use the maker's own.": "Kein Treiber ist blockiert. Blockieren Sie zum Beispiel Grafiktreiber, wenn PCs die des Herstellers verwenden.",
   "Only {driver}": "Nur {driver}",
   "Windows Update then installs no drivers by itself on these PCs: Windows can only turn that off for all drivers together. Approve the other drivers here.": "Windows Update installiert auf diesen PCs dann von sich aus keine Treiber mehr: Windows kann das nur für alle Treiber zusammen abschalten. Geben Sie die anderen Treiber hier frei.",
+  "{n} more keeps a driver that isn't from Windows": [
+    "{n} weiterer behält einen Treiber, der nicht von Windows stammt",
+    "{n} weitere behalten einen Treiber, der nicht von Windows stammt"
+  ],
   "{n} more with it blocked": [
     "{n} weitere, für die er blockiert ist",
     "{n} weitere, für die er blockiert ist"

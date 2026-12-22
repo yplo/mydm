@@ -305,6 +305,7 @@ pub fn plan(
         product_code,
         display_name: s(&entry["DisplayName"]),
         display_version: s(&entry["DisplayVersion"]),
+        display_name_prefix: false,
         android: None,
         alpine: None,
         abi: None,

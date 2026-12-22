@@ -4320,6 +4320,9 @@
   "No driver is blocked. Block graphics drivers, for example, when PCs use the maker's own.": "차단된 드라이버가 없습니다. 예를 들어 PC에서 제조업체의 자체 드라이버를 사용하면 그래픽 드라이버를 차단하세요.",
   "Only {driver}": "{driver}만",
   "Windows Update then installs no drivers by itself on these PCs: Windows can only turn that off for all drivers together. Approve the other drivers here.": "그러면 이 PC에서 Windows Update가 드라이버를 스스로 설치하지 않습니다. Windows는 모든 드라이버에 대해 한꺼번에만 끌 수 있습니다. 다른 드라이버는 여기에서 승인하세요.",
+  "{n} more keeps a driver that isn't from Windows": [
+    "{n}대 더: Windows에서 제공하지 않은 드라이버를 유지"
+  ],
   "{n} more with it blocked": [
     "차단된 장치 {n}대 더 있음"
   ],

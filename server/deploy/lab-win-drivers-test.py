@@ -16,7 +16,9 @@ the agent installs it from the MDM (Windows now uses that driver); offered as op
 shows in the agent's App store; rolled back, the VM is back on its previous driver. Blocks: with the maker's class of drivers blocked
 the driver can't be approved, isn't counted and Windows Update's own drivers are off on the VM;
 lifted, Windows Update's value is back; blocked after the install, the driver leaves the policy and
-stays in use. Prints PASS /
+stays in use. Dates: the same in every time zone, and of two approved drivers only the one with
+the later date is installed. Origin: a driver put on by hand is left alone, one from Windows or MyDM
+isn't. Prints PASS /
 FAIL lines and a total, then removes the copy (the test server is dropped afterwards; revert the VM to its snapshot to
 leave it exactly as found).
 """
@@ -106,6 +108,12 @@ def _devices(v):
     return [d for x in v for d in _devices(x)] if isinstance(v, list) else []
 
 
+def blob(sha):
+    """The lab server's copy of a content-store file."""
+    top = os.path.join(LAB, "content")
+    return next(os.path.join(d, f) for d, _, fs in os.walk(top) for f in fs if f.startswith(sha))
+
+
 def sync():
     return vm(f"{A} sync 2>&1 | Out-String")
 
@@ -127,8 +135,8 @@ try:
                     f"lab@{ip}:C:/Users/lab/mdm-agent-drivers.exe"], check=True)
     vm(f'New-Item -ItemType Directory -Force "{DIR}" | Out-Null; Copy-Item C:\\Users\\lab\\mdm-agent-drivers.exe "{DIR}\\mdm-agent.exe" -Force')
 
-    group = next((g for g in api("/device-groups") if g["name"] == "Drivers lab"), None) \
-        or api("/device-groups", {"name": "Drivers lab"})
+    # A group of its own per run: approvals an earlier run left would install at the first sync.
+    group = api("/device-groups", {"name": time.strftime("Drivers lab %Y-%m-%d %H:%M:%S")})
     token = api("/enrollment-tokens", {"platform": "windows", "device_group_id": group["id"]})["token"]
     vm(f"{A} enroll --server http://127.0.0.1:18681 --token {token} --allow-http 2>&1 | Out-Null")
     sync()
@@ -139,6 +147,25 @@ try:
 
     shown = [d for s in ([inv] if isinstance(inv, dict) else inv) for d in _devices(s) if d["instance_id"].upper().startswith(hwid.upper())]
     ok(bool(shown) and bool((shown[0].get("driver") or {}).get("date")), "the agent reports the date of the driver in use")
+
+    # Windows keeps the date in UTC: west of it the agent must not report the day before.
+    def dates():
+        got = json.loads(vm(f"{A} inventory pnp_devices") or "{}")
+        return {d["instance_id"]: (d.get("driver") or {}).get("date") for d in _devices(got)}
+
+    def origin():
+        got = json.loads(vm(f"{A} inventory pnp_devices") or "{}")
+        return next(((d.get("driver") or {}).get("origin") for d in _devices(got) if d["instance_id"].upper().startswith(hwid.upper())), None)
+    ok(origin() == "windows", "the agent reports that the driver is part of Windows")
+    zone = vm("tzutil /g")
+    try:
+        vm('tzutil /s "UTC"')
+        utc = dates()
+        vm('tzutil /s "Pacific Standard Time"')
+        pacific = dates()
+    finally:
+        vm(f'tzutil /s "{zone}"')
+    ok(any(utc.values()) and utc == pacific, "drivers have the same date in every time zone")
 
     # Staging looks the hardware up (2 s between requests; about 30 hardware IDs on a VM).
     def candidates():
@@ -156,6 +183,12 @@ try:
         raise SystemExit("nothing to install")
     pick = max(needed, key=lambda d: (d["driver"].get("version_date") or "", d["driver"].get("version") or ""))
     drv = pick["driver"]
+    for d in found:
+        d = d["driver"]
+        print("  candidate", d.get("version_date"), d.get("version"), d["update_id"], flush=True)
+    older = [d["driver"] for d in needed if d["driver"].get("version_date") and d["driver"]["version_date"] < (drv.get("version_date") or "")]
+    # A later driver with the lower version number, where the catalog has such a pair.
+    older.sort(key=lambda d: tuple(int(p) for p in d["version"].split(".")), reverse=True)
     print(f"  picked {drv['title']} {drv['version']} ({drv['update_id']})", flush=True)
 
     # Blocked: not counted, not approvable, and Windows Update installs no drivers by itself.
@@ -181,16 +214,25 @@ try:
     ok("offered to users" in out, "the agent offers it to users")
     ok(display() == before, "an optional driver isn't installed until a user asks")
 
-    # Required: installed from the MDM.
+    # Required: installed from the MDM. With an older driver approved too, only the newest is.
+    if older:
+        api(f"/drivers/{older[0]['update_id']}/approve", {"group_id": group["id"], "action": "install"})
+        ok(bool(wait("the older driver's download", lambda: api(f"/drivers/{older[0]['update_id']}")["driver"].get("file_sha256"), minutes=15)),
+           f"an older driver is approved too ({older[0]['version_date']}, {older[0]['version']})")
     api(f"/drivers/{drv['update_id']}/approve", {"group_id": group["id"], "action": "install"})
     time.sleep(20)
     out = sync()
     after = wait("the install", lambda: (lambda d: d if d != before else None)(display()), minutes=5, every=10)
     print("  device after:", after, flush=True)
     ok(after is not None and drv["version"] in after, "the approved driver is in use on the VM")
+    ok(origin() == "mydm", "the agent reports that MyDM installed it")
     rep = api(f"/devices/{dev}/reports")
     ok(any(s["type"].startswith("windows.driver_updates") and s["state"] == "applied" and "1 installed" in (s["detail"] or "")
            for r in rep for s in r["settings"]), "the device reports the driver installed")
+    if older:
+        sync()
+        ok(display() == after, "the older approved driver doesn't replace it")
+        api(f"/drivers/{older[0]['update_id']}/approve", {"group_id": group["id"], "action": "uninstall"})
 
     # Blocked after the install: out of the policy, still in use.
     block = api("/drivers/blocks", {"group_id": group["id"], "update_id": drv["update_id"]})
@@ -205,6 +247,32 @@ try:
     back = wait("the rollback", lambda: (lambda d: d if d == before else None)(display()), minutes=5, every=10)
     print("  device after rollback:", display(), flush=True)
     ok(back is not None, "rolled back to the previous driver")
+
+    # A driver that didn't come from Windows: the older one, put on by hand from a folder of its own.
+    if older:
+        cab = api(f"/drivers/{older[0]['update_id']}")["driver"]["file_sha256"]
+        src = r"C:\Users\lab\maker-driver"
+        subprocess.run(["scp", "-q", "-i", KEY, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no",
+                        "-o", "UserKnownHostsFile=/dev/null", blob(cab), f"lab@{ip}:C:/Users/lab/maker.cab"], check=True)
+        vm(f"New-Item -ItemType Directory -Force {src} | Out-Null; expand.exe C:\\Users\\lab\\maker.cab -F:* {src} | Out-Null; "
+           f"Get-ChildItem {src} -Recurse -Filter *.inf | ForEach-Object {{ pnputil /add-driver $_.FullName /install }} | Out-Null")
+        own = display()
+        ok(older[0]["version"] in own, "the older driver is in use, installed by hand")
+        ok(origin() == "other", "the agent reports that it didn't come from Windows")
+        api(f"/drivers/{drv['update_id']}/approve", {"group_id": group["id"], "action": "install"})
+        time.sleep(20)
+        out = sync()
+        ok(display() == own and "left out" in out, "a newer approved driver doesn't replace it")
+        # The page goes by the inventory, which the agent sends every 6 hours: have it sent now.
+        vm(f"$f = '{DIR}\\state.json'; $q = [char]34; $k = $q + 'inventory_at' + $q + ':'; "
+           "$t = [IO.File]::ReadAllText($f) -replace ($k + '\\s*' + $q + '[^' + $q + ']*' + $q), ($k + 'null'); "
+           "[IO.File]::WriteAllText($f, $t)")
+        sync()
+        row = next(d for d in api("/drivers")["drivers"] if d["driver"]["update_id"] == drv["update_id"])
+        print("  needing it:", row["devices_needing"], " keeping their own:", row["devices_own_driver"], flush=True)
+        ok(row["devices_needing"] == 0 and row["devices_own_driver"] == 1, "the page counts it as kept, not as needed")
+    else:
+        print("SKIP: no second driver to install by hand", flush=True)
 finally:
     try:
         vm(f'Remove-Item -Recurse -Force "{DIR}","C:\\Users\\lab\\mdm-agent-drivers.exe" -ErrorAction SilentlyContinue')

@@ -18,6 +18,10 @@ pub const IMAGE_SECTION: &str = "image";
 /// FreeBSD jails (docs/design/freebsd-agent.md): id, name, host name, path, addresses.
 pub const JAILS_SECTION: &str = "jails";
 
+/// USB on Android (docs/contracts/v1.md §58.2): what is plugged in, sent only while
+/// `android.usb@1` asks to monitor.
+pub const USB_SECTION: &str = "usb";
+
 /// Sections the server accepts (PLAN.md, "What is collected").
 pub const SECTIONS: &[&str] = &[
     "hardware",
@@ -39,6 +43,7 @@ pub const SECTIONS: &[&str] = &[
     crate::password_reset::SECTION,
     crate::provenance::SECTION,
     crate::downloads::SECTION,
+    USB_SECTION,
     crate::device_setup::SECTION,
     crate::virtualization::SECTION,
 ];
@@ -281,6 +286,10 @@ fn comparable(section: &str, item: &str, value: &Value) -> Value {
                 })
                 .collect(),
         ),
+        // Android's USB section (docs/design/usb-device-control.md): devices in any order.
+        ("usb", "devices" | "accessories" | "functions", Value::Array(items)) => {
+            sorted(items.clone())
+        }
         ("network", "interfaces", Value::Array(ifs)) => {
             sorted(ifs.iter().filter_map(comparable_interface).collect())
         }
@@ -475,6 +484,17 @@ fn diff_maps(old: BTreeMap<String, Value>, new: BTreeMap<String, Value>) -> Vec<
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn usb_devices_in_another_order_are_no_change() {
+        let a = json!({"connected_to_computer": false, "devices": [
+            {"vendor_id": "0781", "product_id": "5583"}, {"vendor_id": "046d", "product_id": "c52b"}]});
+        let b = json!({"connected_to_computer": false, "devices": [
+            {"vendor_id": "046d", "product_id": "c52b"}, {"vendor_id": "0781", "product_id": "5583"}]});
+        assert!(diff_section("usb", Some(&a), &b).is_empty());
+        let unplugged = json!({"connected_to_computer": false, "devices": [{"vendor_id": "046d", "product_id": "c52b"}]});
+        assert_eq!(diff_section("usb", Some(&a), &unplugged).len(), 1);
+    }
 
     #[test]
     fn hash_ignores_key_order() {

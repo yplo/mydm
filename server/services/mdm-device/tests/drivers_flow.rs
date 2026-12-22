@@ -248,6 +248,14 @@ const DRIVER: &str = "11111111-aaaa-4bbb-8ccc-000000000001";
 const BIG: &str = "22222222-aaaa-4bbb-8ccc-000000000002";
 
 async fn report_hardware(l: &Lab, a: &Agent, version: &str) {
+    report_hardware_from(l, a, version, None).await
+}
+
+async fn report_hardware_from(l: &Lab, a: &Agent, version: &str, origin: Option<&str>) {
+    let mut driver = json!({"inf": "oem12.inf", "provider": "Intel", "version": version});
+    if let Some(o) = origin {
+        driver["origin"] = json!(o);
+    }
     let (s, _, v) = call(
         &l.device,
         Method::POST,
@@ -259,7 +267,7 @@ async fn report_hardware(l: &Lab, a: &Agent, version: &str) {
                 {"instance_id": "PCI\\VEN_8086&DEV_15BB&SUBSYS_00008086\\3&1&0&FE", "class": "Net",
                  "hardware_ids": [format!("{NIC}&REV_10"), NIC, "PCI\\VEN_8086&DEV_15BB"],
                  "compatible_ids": ["PCI\\CC_020000"], "problem": 0,
-                 "driver": {"inf": "oem12.inf", "provider": "Intel", "version": version}},
+                 "driver": driver},
                 {"instance_id": "SWD\\MMDEVAPI\\X", "hardware_ids": ["SWD\\MMDEVAPI"]}
             ]}
         }})),
@@ -353,6 +361,13 @@ async fn approved_driver_reaches_the_group_once_kept(
     assert_eq!(s, StatusCode::OK, "{list}");
     assert_eq!(list["drivers"][0]["devices_needing"], 1, "{list}");
     assert_eq!(list["devices"], json!({"windows": 2, "reporting": 1}));
+    assert_eq!(list["drivers"][0]["devices_own_driver"], 0, "{list}");
+    // A driver that didn't come from Windows isn't replaced: not counted, and the list says so.
+    report_hardware_from(&l, &a, "12.19.2.66", Some("other")).await;
+    let (_, own) = admin(&l, Method::GET, "/api/v1/drivers", None).await;
+    assert_eq!(own["drivers"][0]["devices_needing"], 0, "{own}");
+    assert_eq!(own["drivers"][0]["devices_own_driver"], 1, "{own}");
+    report_hardware_from(&l, &a, "12.19.2.66", Some("windows_update")).await;
     let (s, one) = admin(&l, Method::GET, &format!("/api/v1/drivers/{DRIVER}"), None).await;
     assert_eq!(s, StatusCode::OK, "{one}");
     assert_eq!(

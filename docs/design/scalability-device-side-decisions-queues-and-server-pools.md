@@ -55,6 +55,7 @@ The server never computes applicability for each device across the whole catalog
 **Contents**
 
 - [Build spec: ingest queue](#build-spec-ingest-queue)
+- [Build spec: connections and CPU](#build-spec-connections-and-cpu)
 - [Build spec: monthly partitions](#build-spec-monthly-partitions)
 - [Build spec: download pacing per group](#build-spec-download-pacing-per-group)
 <!-- toc:end -->
@@ -175,12 +176,43 @@ until nothing is waiting; an older server ignores the table and would leave its 
 partitioned by month; (3) summary tables for the dashboards: not needed so far, measured 19 Dec 2026
 with 10,000 devices and 6.6 million compliance results (the home page's fleet queries take 16 ms, the
 failing rules 0.8 s; the framework view took 21 s and was rewritten to about 4 s); (4) rollout pacing per group; (5) pools
-and CPU shares from the supervisor.
+and CPU shares from the supervisor ([built](#build-spec-connections-and-cpu) 20 Dec 2026).
 
 **Decided by the owner** (7 Dec 2026)
 
 1. Queue only when busy (not always).
 2. `ingest.max_waiting` is 50,000 by default (not 0, off until an admin turns it on).
+
+## Build spec: connections and CPU
+
+Step 5 of the later steps above, built 20 Dec 2026. Server only: no change to a contract, the database or
+an agent.
+
+**Connections.** Each service opens its own pool: 10 connections for `mdm-api`, 20 for `mdm-device`, 10 for
+`mdm-broker`, 5 and one for each of its 4 listeners for `mdm-staging`. PostgreSQL allows 100 by default,
+so a second node still fits and a third doesn't, and small managed databases often allow fewer than 49.
+
+- `MDM_DB_CONNECTIONS` says how many one container may open. The supervisor (`shares.rs`) first gives every
+  service the least it works with (4, 4, 3 and 2 + 4), then divides the rest in the proportion of the built-in
+  numbers, and hands each its part as `MDM_DB_POOL`. The sum never exceeds the limit.
+- Too small a number stops the supervisor with the smallest one that works. Unset, everything stays as it was.
+- With several nodes, each gets its own number, and together they stay below PostgreSQL's `max_connections`
+  with a few left for backups and `psql`.
+- It is a variable and not a server setting: the pools are open before settings can be read.
+- The ingest workers stay at a quarter of `mdm-device`'s pool.
+- Not counted: the one connection a restore test or a backup opens for a while.
+
+**CPU.** `mdm-staging` runs at niceness 10, and so does everything it starts. On busy cores it gets
+about a tenth of the time of a service that answers devices or admins, and all of it on idle ones. Nothing to set.
+
+**Not built:** memory limits and fixed CPU shares per service. Both need cgroups of the supervisor's own, which
+a container without extra rights can't make; limit the whole container instead.
+
+**Tests.** `shares.rs`: the built-in numbers come out of their own total, no total is exceeded, too few are
+refused, and on Linux the priority a started program has. Lab run (22 Dec 2026, `lab.sh up poolshares` with
+staging and `MDM_DB_CONNECTIONS=20`): the parts were 4, 5, 3 and 2, staging ran at niceness 10, and under 60
+parallel API and device requests the services held at most 15 connections (api 4, device 3, broker 2, staging
+6 with its listeners), counted per process from `/proc` in the container.
 
 ## Build spec: monthly partitions
 

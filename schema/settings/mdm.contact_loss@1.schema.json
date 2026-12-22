@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/mdm.contact_loss@1",
+  "title": "Long time without contact",
+  "description": "What a device does when it has not reached the server for a long time: it tells the person, and a fully managed Android phone can also lock. It never wipes or releases itself. Contract docs/contracts/v1.md §57.",
+  "x-category": "Agent",
+  "x-platforms": [
+    "windows",
+    "linux",
+    "freebsd",
+    "android"
+  ],
+  "x-impact": "The person sees since when the device has had no contact and is asked to connect it or to ask IT support. With a lock set, a fully managed phone then shows only that message until it reaches the server or an offline unlock code is entered. If your server is down for that long, every phone with a lock set locks; each opens by itself at its next contact.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "unsupported"
+  },
+  "type": "object",
+  "properties": {
+    "notice_after_days": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 365,
+      "default": 30,
+      "title": "Tell the person after",
+      "description": "Time without contact, not counting more than 7 days for each time the device was switched off.",
+      "x-unit": "days"
+    },
+    "lock_after_days": {
+      "type": "integer",
+      "minimum": 14,
+      "maximum": 730,
+      "title": "Lock the phone after",
+      "description": "Fully managed Android phones only; other devices show the notice. Leave empty to never lock. The person sees the notice for at least 7 days first. A phone without an offline secret never locks, because no code could open it.",
+      "x-unit": "days"
+    }
+  }
+}

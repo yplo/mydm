@@ -33,4 +33,6 @@
     <string name="wp_signin_body">Your organisation asks you to sign in before this phone\'s work apps are set up. Tap to sign in; the page shows the code %1$s.</string>
     <string name="reenroll_title">Re-enrolment needed</string>
     <string name="reenroll_body">This device was out of contact for too long to reconnect by itself. Your settings stay in force. Ask your IT department to enrol it again.</string>
+    <string name="contact_loss_body">This device has not reached your organisation since %1$s. Connect it to the internet, or ask your IT department. Your settings stay in force.</string>
+    <string name="contact_lock_body">This phone is locked because it has not reached your organisation since %1$s. Connect it to a known Wi-Fi network, or ask your IT department for an unlock code.</string>
 </resources>

@@ -27,6 +27,7 @@ mod demo;
 mod front;
 mod resources;
 mod restore;
+mod shares;
 mod status;
 
 use anyhow::{bail, Context};
@@ -190,7 +191,9 @@ async fn supervise(
             .as_deref()
             .map(demo::service_env)
             .unwrap_or_default();
-        let mut child = match Command::new(&exe)
+        let mut command = Command::new(&exe);
+        shares::give_way(&mut command, name);
+        let mut child = match command
             .envs(env.iter().map(|(k, v)| (k, v)))
             .envs(demo_env.iter().map(|(k, v)| (k, v)))
             .stdout(Stdio::piped())
@@ -457,10 +460,19 @@ async fn main() -> anyhow::Result<()> {
     let demo_token = demo_on.then(|| mdm_core::secrets::generate_secret("mdmdemo"));
     let restart = Arc::new(tokio::sync::Notify::new());
 
+    // Each service's part of the database connections this container may open (shares.rs).
+    let pools = shares::pools_from_env(&names).map_err(anyhow::Error::msg)?;
+    if !pools.is_empty() {
+        tracing::info!(?pools, "database connections");
+    }
+
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     let mut tasks = Vec::new();
     for (i, n) in names.iter().enumerate() {
         let mut env = vec![];
+        if let Some((_, size)) = pools.iter().find(|(s, _)| s == n) {
+            env.push(("MDM_DB_POOL".to_string(), size.to_string()));
+        }
         if let Some(k) = &fetch_key {
             if *n == "mdm-staging" {
                 env.push(("MDM_STAGING_FETCH_LISTEN".to_string(), fetch_listen.clone()));

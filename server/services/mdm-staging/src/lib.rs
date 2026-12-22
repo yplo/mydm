@@ -2005,7 +2005,9 @@ pub fn build_setting(
             // The package's title, where the source doesn't say what Windows lists: installers add
             // the version or architecture to it ("WinMerge x64"), and an app that isn't found would
             // be installed again at every check.
-            if fixed_name.is_none() && display == r.name.as_deref().unwrap_or(&r.id) {
+            if fixed_name.is_none()
+                && (plan.display_name_prefix || display == r.name.as_deref().unwrap_or(&r.id))
+            {
                 v["display_name_match"] = json!("prefix");
             }
             let from_display = plan.display_version.clone().filter(|x| valid_version(x));

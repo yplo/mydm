@@ -13,6 +13,7 @@ phone. Everything below works offline: the phone only needs your server, never t
   - [Apps from F-Droid](#apps-from-f-droid)
   - [Apps from Google Play](#apps-from-google-play)
 - [Company Wi-Fi](#company-wi-fi)
+- [USB](#usb)
 - [Kiosk](#kiosk)
 - [Wallpaper](#wallpaper)
 - [Work profiles](#work-profiles)
@@ -183,6 +184,30 @@ sequenceDiagram
 **Renewal and losing access.** Phones renew by themselves after 70% of the certificate's life. The old certificate works for seven more days. Retiring, wiping or replacing a phone revokes its certificate at once; dropping the network from its policy does so within ten minutes. How soon the RADIUS server turns the phone away depends on how often it reads the list.
 
 **A phone that can't join** shows the reason at the setting on its device page. If the setting is fine but the phone doesn't connect, look in the RADIUS server's log: the phone names itself by its device ID. Keep another way to reach MyDM (mobile data or a second network), because a phone must get its first certificate before it can join.
+
+## USB
+
+Android doesn't let a management app block a USB device by its type or ID, so the **USB** setting
+(`android.usb@1`) does what Android allows:
+
+| USB data | What the phone does |
+| --- | --- |
+| Allowed | Nothing changes |
+| No file transfer to computers | A computer can't read the phone's files; charging and other USB use still work |
+| Charging only | All USB data off: no file transfer, tethering, debugging, keyboards or drives |
+
+**Charging only** needs Android 12, a fully managed phone or a company-owned phone with a work
+profile, and hardware that supports it. Elsewhere MyDM blocks USB file transfer and USB storage
+instead and shows the setting as not supported, with what it did. On a personal phone only file
+transfer from the work profile is blocked. USB debugging goes off with USB data, so a phone you
+test with adb needs a policy without it.
+
+**Report USB devices and connections** sends, as it changes, whether the phone is connected to a
+computer (and for what: files, photos, tethering, MIDI, debugging) and what is plugged into it:
+vendor and product ID, device type and names, and the serial number where Android lets MyDM read
+it. The device's history then shows when each device was plugged in and taken out. Personal phones
+never send it. Blocking SD cards and USB storage stays under **Restrictions**; if both settings
+block USB file transfer, it stays blocked until neither asks for it.
 
 ## Kiosk
 

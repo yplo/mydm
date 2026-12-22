@@ -351,6 +351,22 @@
           "notes": "Verified boot needs a phone with key attestation; personal phones are tested for their work profile only"
         },
         {
+          "type": "android.usb@1",
+          "title": "USB (Android)",
+          "support": {
+            "windows": "—",
+            "windows_legacy": "—",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "✓"
+          },
+          "notes": "USB data off needs Android 12 and hardware that supports it, else file transfer and storage are blocked; no reports from personal phones"
+        },
+        {
           "type": "windows.bitlocker@1",
           "title": "BitLocker recovery keys",
           "support": {
@@ -445,6 +461,22 @@
             "android": "✓"
           },
           "notes": "When the agent may set the clock from the server's signed time: only when it is impossible (default), also when it is off with no time source, or never. Windows: `SetSystemTime`; Linux: `date` and `hwclock`; FreeBSD: `date -f %s`; Android 9+: as device owner, only with automatic date and time off"
+        },
+        {
+          "type": "mdm.contact_loss@1",
+          "title": "long time without contact",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "✓",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "✓",
+            "yocto": "✓",
+            "freebsd": "✓",
+            "android": "✓"
+          },
+          "notes": "Tells the person after a number of days without contact (default 30). Locking after more days works on fully managed Android phones only; elsewhere the notice is all. Never wipes or releases a device"
         },
         {
           "type": "mdm.location@1",
@@ -1785,7 +1817,8 @@
       "types": [
         "android.password@1",
         "android.screen_lock@1",
-        "android.restrictions@1"
+        "android.restrictions@1",
+        "android.usb@1"
       ],
       "guides": [
         "docs/ANDROID-MANAGEMENT.md"
@@ -2089,6 +2122,15 @@
       "section": "Wrong device clocks",
       "types": [
         "mdm.signed_time@1"
+      ]
+    },
+    {
+      "section": "Devices out of contact",
+      "types": [
+        "mdm.contact_loss@1"
+      ],
+      "guides": [
+        "docs/WEB-ADMIN.md"
       ]
     },
     {

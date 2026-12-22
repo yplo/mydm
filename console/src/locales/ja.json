@@ -4320,6 +4320,9 @@
   "No driver is blocked. Block graphics drivers, for example, when PCs use the maker's own.": "ブロック中のドライバーはありません。たとえば、PC がメーカー独自のドライバーを使う場合はグラフィックスドライバーをブロックします。",
   "Only {driver}": "{driver} のみ",
   "Windows Update then installs no drivers by itself on these PCs: Windows can only turn that off for all drivers together. Approve the other drivers here.": "これらの PC では Windows Update がドライバーを自動でインストールしなくなります。Windows ではすべてのドライバーをまとめてしか無効にできません。ほかのドライバーはここで承認してください。",
+  "{n} more keeps a driver that isn't from Windows": [
+    "ほかに {n} 台は Windows 以外から入れたドライバーを維持"
+  ],
   "{n} more with it blocked": [
     "ほかに {n} 台でブロック中"
   ],

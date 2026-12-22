@@ -1,0 +1,346 @@
+{
+  "cases": [
+    {
+      "name": "defaults: a notice after 30 days, never a lock",
+      "start": {
+        "mono": 0,
+        "run": "a",
+        "wall": 86400000
+      },
+      "steps": [
+        {
+          "counted": 2505600,
+          "mono": 2505600,
+          "op": "tick",
+          "run": "a",
+          "stage": "none",
+          "wall": 88905600
+        },
+        {
+          "counted": 2592000,
+          "mono": 2592000,
+          "op": "tick",
+          "run": "a",
+          "stage": "notice",
+          "wall": 88992000
+        },
+        {
+          "counted": 77760000,
+          "mono": 77760000,
+          "op": "tick",
+          "run": "a",
+          "stage": "notice",
+          "wall": 164160000
+        }
+      ],
+      "value": {}
+    },
+    {
+      "name": "the lock after a week of notice, ended by a contact",
+      "start": {
+        "mono": 0,
+        "run": "a",
+        "wall": 86400000
+      },
+      "steps": [
+        {
+          "counted": 777600,
+          "mono": 777600,
+          "op": "tick",
+          "run": "a",
+          "stage": "none",
+          "wall": 87177600
+        },
+        {
+          "counted": 864000,
+          "mono": 864000,
+          "op": "tick",
+          "run": "a",
+          "stage": "notice",
+          "wall": 87264000
+        },
+        {
+          "counted": 1641600,
+          "mono": 1641600,
+          "op": "tick",
+          "run": "a",
+          "stage": "notice",
+          "wall": 88041600
+        },
+        {
+          "counted": 1728000,
+          "mono": 1728000,
+          "op": "tick",
+          "run": "a",
+          "stage": "lock",
+          "wall": 88128000
+        },
+        {
+          "counted": 0,
+          "mono": 1814400,
+          "op": "contact",
+          "run": "a",
+          "stage": "none",
+          "wall": 88214400
+        },
+        {
+          "counted": 777600,
+          "mono": 2592000,
+          "op": "tick",
+          "run": "a",
+          "stage": "none",
+          "wall": 88992000
+        },
+        {
+          "counted": 864000,
+          "mono": 2678400,
+          "op": "tick",
+          "run": "a",
+          "stage": "notice",
+          "wall": 89078400
+        }
+      ],
+      "value": {
+        "lock_after_days": 20,
+        "notice_after_days": 10
+      }
+    },
+    {
+      "name": "asleep past both limits: the notice still comes first",
+      "start": {
+        "mono": 0,
+        "run": "a",
+        "wall": 86400000
+      },
+      "steps": [
+        {
+          "counted": 5184000,
+          "mono": 5184000,
+          "op": "tick",
+          "run": "a",
+          "stage": "notice",
+          "wall": 91584000
+        },
+        {
+          "counted": 5702400,
+          "mono": 5702400,
+          "op": "tick",
+          "run": "a",
+          "stage": "notice",
+          "wall": 92102400
+        },
+        {
+          "counted": 5788800,
+          "mono": 5788800,
+          "op": "tick",
+          "run": "a",
+          "stage": "lock",
+          "wall": 92188800
+        }
+      ],
+      "value": {
+        "lock_after_days": 14,
+        "notice_after_days": 90
+      }
+    },
+    {
+      "name": "an offline code ends the lock until the next contact",
+      "start": {
+        "mono": 0,
+        "run": "a",
+        "wall": 86400000
+      },
+      "steps": [
+        {
+          "counted": 86400,
+          "mono": 86400,
+          "op": "tick",
+          "run": "a",
+          "stage": "notice",
+          "wall": 86486400
+        },
+        {
+          "counted": 1209600,
+          "mono": 1209600,
+          "op": "tick",
+          "run": "a",
+          "stage": "lock",
+          "wall": 87609600
+        },
+        {
+          "counted": 1209600,
+          "mono": 1209600,
+          "op": "release",
+          "run": "a",
+          "stage": "notice",
+          "wall": 87609600
+        },
+        {
+          "counted": 8640000,
+          "mono": 8640000,
+          "op": "tick",
+          "run": "a",
+          "stage": "notice",
+          "wall": 95040000
+        },
+        {
+          "counted": 0,
+          "mono": 8726400,
+          "op": "contact",
+          "run": "a",
+          "stage": "none",
+          "wall": 95126400
+        },
+        {
+          "counted": 86400,
+          "mono": 8812800,
+          "op": "tick",
+          "run": "a",
+          "stage": "notice",
+          "wall": 95212800
+        },
+        {
+          "counted": 1209600,
+          "mono": 9936000,
+          "op": "tick",
+          "run": "a",
+          "stage": "lock",
+          "wall": 96336000
+        }
+      ],
+      "value": {
+        "lock_after_days": 14,
+        "notice_after_days": 1
+      }
+    },
+    {
+      "name": "the system clock moved while running: ignored",
+      "start": {
+        "mono": 0,
+        "run": "a",
+        "wall": 86400000
+      },
+      "steps": [
+        {
+          "counted": 86400,
+          "mono": 86400,
+          "op": "tick",
+          "run": "a",
+          "stage": "none",
+          "wall": 777600000
+        },
+        {
+          "counted": 345600,
+          "mono": 345600,
+          "op": "tick",
+          "run": "a",
+          "stage": "none",
+          "wall": 0
+        },
+        {
+          "counted": 432000,
+          "mono": 432000,
+          "op": "tick",
+          "run": "a",
+          "stage": "notice",
+          "wall": 86832000
+        }
+      ],
+      "value": {
+        "notice_after_days": 5
+      }
+    },
+    {
+      "name": "restarts: at most 7 days each, and nothing for a clock set back",
+      "start": {
+        "mono": 0,
+        "run": "a",
+        "wall": 86400000
+      },
+      "steps": [
+        {
+          "counted": 604800,
+          "mono": 0,
+          "op": "tick",
+          "run": "b",
+          "stage": "none",
+          "wall": 401760000
+        },
+        {
+          "counted": 604800,
+          "mono": 0,
+          "op": "tick",
+          "run": "c",
+          "stage": "none",
+          "wall": 0
+        },
+        {
+          "counted": 864000,
+          "mono": 0,
+          "op": "tick",
+          "run": "d",
+          "stage": "none",
+          "wall": 259200
+        },
+        {
+          "counted": 1468800,
+          "mono": 0,
+          "op": "tick",
+          "run": "e",
+          "stage": "notice",
+          "wall": 34560000
+        },
+        {
+          "counted": 2073600,
+          "mono": 0,
+          "op": "tick",
+          "run": "f",
+          "stage": "lock",
+          "wall": 35164800
+        }
+      ],
+      "value": {
+        "lock_after_days": 21,
+        "notice_after_days": 14
+      }
+    },
+    {
+      "name": "numbers outside the range are brought into it",
+      "start": {
+        "mono": 0,
+        "run": "a",
+        "wall": 86400000
+      },
+      "steps": [
+        {
+          "counted": 86400,
+          "mono": 86400,
+          "op": "tick",
+          "run": "a",
+          "stage": "notice",
+          "wall": 86486400
+        },
+        {
+          "counted": 1123200,
+          "mono": 1123200,
+          "op": "tick",
+          "run": "a",
+          "stage": "notice",
+          "wall": 87523200
+        },
+        {
+          "counted": 1209600,
+          "mono": 1209600,
+          "op": "tick",
+          "run": "a",
+          "stage": "lock",
+          "wall": 87609600
+        }
+      ],
+      "value": {
+        "lock_after_days": 2,
+        "notice_after_days": 0
+      }
+    }
+  ]
+}

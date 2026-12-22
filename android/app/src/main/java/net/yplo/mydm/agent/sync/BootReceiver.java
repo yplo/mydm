@@ -18,6 +18,7 @@ public final class BootReceiver extends BroadcastReceiver {
             net.yplo.mydm.agent.backend.LostModeManager.enforce(context);
             SyncJobService.schedulePeriodic(context);
             SyncJobService.syncNow(context);
+            net.yplo.mydm.agent.backend.ContactLossGuard.tick(context, true);
             // Alarms don't survive a reboot: the download pause reminder's is set again.
             net.yplo.mydm.agent.backend.DownloadGate.remindIfDue(context);
             // Likewise the install prompt's next step; its notification is shown again.
