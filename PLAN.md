@@ -65,7 +65,7 @@ Set up the project and prove the riskiest assumptions before building on them. A
 
 **Done when:** contracts reviewed and frozen; every spike has a written pass/fail and, where it failed, the fallback chosen.
 
-Progress: 7 of 9 work items done; see [`TODO.md`](TODO.md#phase-0--foundations-and-risk-spikes-weeks-13).
+Progress: 8 of 9 work items done; see [`TODO.md`](TODO.md#phase-0--foundations-and-risk-spikes-weeks-13).
 
 ### Phase 1 — Core platform (weeks 4–8)
 
@@ -83,7 +83,7 @@ Give admins a working console early, so every later feature is configured and te
 
 **Done when:** an admin builds a passcode policy, assigns it and generates an enrollment QR entirely in the console; a Helpdesk user can lock a device but not edit policies.
 
-Progress: 8 of 9 work items done; see [`TODO.md`](TODO.md#phase-2--admin-console-mvp-weeks-910).
+Progress: 9 of 9 work items done; see [`TODO.md`](TODO.md#phase-2--admin-console-mvp-weeks-910).
 
 ### Phase 3 — Android agent and configuration (weeks 11–15)
 
@@ -92,7 +92,7 @@ Build the Java agent for all three Android modes with the full configuration set
 
 **Done when:** an emulator per mode enrolls, gets its policy, EAP-TLS profile and certificate (authentication checked with `eapol_test`), fixes drift, shows progress and an install prompt, and recovers after its clock is moved past certificate expiry.
 
-Progress: 6 of 11 work items done; see [`TODO.md`](TODO.md#phase-3--android-agent-and-configuration-weeks-1115).
+Progress: 8 of 11 work items done; see [`TODO.md`](TODO.md#phase-3--android-agent-and-configuration-weeks-1115).
 
 ### Phase 4 — Android kiosk, location and app distribution (weeks 16–19), then Android pilot (weeks 20–21)
 
@@ -124,7 +124,7 @@ Add the deeper security controls for desktops once the base agent is stable.
 
 **Done when:** a CIS Level 1 profile in audit mode scores both VMs, enforce mode raises the score, a blocked USB stick is refused and logged, and an unlisted program is blocked on Ubuntu with eBPF and with the fanotify fallback.
 
-Progress: 6 of 10 work items done; see [`TODO.md`](TODO.md#phase-6--compliance-engine-usb-control-and-linux-ebpf-weeks-2729).
+Progress: 6 of 11 work items done; see [`TODO.md`](TODO.md#phase-6--compliance-engine-usb-control-and-linux-ebpf-weeks-2729).
 
 ### Phase 7 — Updates, app feeds, mirrors and desktop UIs (weeks 30–34)
 
@@ -227,7 +227,7 @@ Replace the C `guacd` and the Go Headscale with Rust services inside the MDM (PL
 
 **Done when:** a Windows 11 VM (attended, through a UAC prompt) and a Linux VM (VNC and SSH) are helped over the Rust engine with recordings playing back; Tailscale clients on Windows, Linux and the emulator join `mdm-mesh`, reach each other directly and through the Rust relay, and the mesh route works; no `guacd` in the image.
 
-Progress: 4 of 11 work items done; see [`TODO.md`](TODO.md#phase-17--rust-engines-for-remote-assistance-and-the-mesh-about-812-weeks-after-phase-16).
+Progress: 5 of 11 work items done; see [`TODO.md`](TODO.md#phase-17--rust-engines-for-remote-assistance-and-the-mesh-about-812-weeks-after-phase-16).
 
 ### Phase 18 — FreeBSD agent (about 3–4 weeks; after phase 5)
 
@@ -236,7 +236,7 @@ FreeBSD servers and appliances managed like Linux machines with the same Rust ag
 
 **Done when:** a FreeBSD 14 VM in VMware enrolls by the one-liner, applies every FreeBSD setting with drift put back and undo on drop, installs a package from the content store, escrows a rotated root password, reports its inventory and compliance, and unenrolls removing the agent; an older agent and server are unaffected.
 
-Progress: 8 of 9 work items done; see [`TODO.md`](TODO.md#phase-18--freebsd-agent-about-34-weeks-after-phase-5).
+Progress: 10 of 11 work items done; see [`TODO.md`](TODO.md#phase-18--freebsd-agent-about-34-weeks-after-phase-5).
 
 ## Working rules
 

@@ -40,6 +40,9 @@ const MAX_DRAFT_BYTES: usize = 4 << 20;
 pub struct DraftOut {
     pub policy_id: Uuid,
     pub settings: Value,
+    /// A stacked draft's layers and exceptions.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stack: Option<Value>,
     pub base_version: Option<i64>,
     /// The latest published version now; when it is above `base_version` the draft is outdated.
     pub latest_version: Option<i64>,
@@ -60,6 +63,9 @@ pub struct SaveDraft {
     /// The published version the draft starts from; default: the latest now.
     #[serde(default)]
     base_version: Option<i64>,
+    /// A stacked policy's layers and exceptions (docs/design/policy-stacking.md).
+    #[serde(default)]
+    stack: Option<mdm_core::policy_stack::Stack>,
 }
 
 #[derive(Deserialize, Default)]
@@ -79,15 +85,39 @@ async fn live_policy(st: &AppState, id: Uuid) -> ApiResult<policies::Policy> {
 async fn out(st: &AppState, d: policies::Draft, latest: Option<i64>) -> ApiResult<DraftOut> {
     let body: PublishVersion =
         serde_json::from_value(d.body.0.clone()).map_err(|e| ApiError::Internal(e.into()))?;
-    let warnings = crate::policy::service_warnings(&body.settings);
-    let (_, problems) = match check_settings(st, d.policy_id, body.settings).await {
+    // A stacked draft is checked as what it resolves to.
+    let mut stack_problems = vec![];
+    let settings = match &body.stack {
+        Some(stack) => {
+            let mut conn = st.pool.acquire().await?;
+            match crate::stacks::load(st, &mut conn, Some(d.policy_id), stack, &body.settings).await
+            {
+                Ok(loaded) => {
+                    let (r, p) = crate::stacks::resolve_loaded(&loaded);
+                    stack_problems = p;
+                    r.settings
+                }
+                Err(ApiError::BadRequest(m)) => {
+                    stack_problems.push(m);
+                    body.settings.clone()
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        None => body.settings.clone(),
+    };
+    let warnings = crate::policy::service_warnings(&settings);
+    let (_, mut problems) = match check_settings(st, d.policy_id, settings).await {
         Ok(v) => v,
         Err(ApiError::BadRequest(m)) => (vec![], vec![m]),
         Err(e) => return Err(e),
     };
+    stack_problems.append(&mut problems);
+    let problems = stack_problems;
     Ok(DraftOut {
         policy_id: d.policy_id,
         settings: d.body.0.get("settings").cloned().unwrap_or(json!([])),
+        stack: d.body.0.get("stack").cloned(),
         base_version: d.base_version,
         latest_version: latest,
         outdated: latest.unwrap_or(0) > d.base_version.unwrap_or(0),
@@ -150,7 +180,10 @@ pub async fn save(
             "`base_version` must be a published version of this policy".into(),
         ));
     }
-    let stored = json!({"settings": body.settings});
+    let stored = match &body.stack {
+        Some(s) => json!({"settings": body.settings, "stack": s}),
+        None => json!({"settings": body.settings}),
+    };
     if stored.to_string().len() > MAX_DRAFT_BYTES {
         return Err(ApiError::BadRequest(format!(
             "a draft is at most {} MiB",

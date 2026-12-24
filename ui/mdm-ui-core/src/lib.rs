@@ -192,12 +192,40 @@ impl Client {
             .context("the agent sent no status")
     }
 
+    /// The status, as the tray asks for it: with the messages from IT it should show
+    /// (`Status::messages`, contract §60).
+    pub fn status_notifying(&mut self) -> Result<Status> {
+        let mut req = Request::new(self.v, Op::Status);
+        req.notifies = true;
+        self.call_req(req)?
+            .status
+            .context("the agent sent no status")
+    }
+
+    /// The tray showed message `id` (contract §60). Older services answer `unsupported`, which is
+    /// an error here: the caller stops sending it.
+    pub fn message_shown(&mut self, id: &str) -> Result<()> {
+        let mut req = Request::new(self.v, Op::MessageShown);
+        req.id = Some(id.to_string());
+        self.call_req(req).map(|_| ())
+    }
+
     /// Tell the service what this user is doing, for business hours and activity holds
     /// (`Status::activity_wanted`).
     pub fn activity(&mut self, a: mdm_core::update_schedule::Activity) -> Result<()> {
         let mut req = Request::new(self.v, Op::Activity);
         req.activity = Some(a);
         self.call_req(req).map(|_| ())
+    }
+
+    /// **Troubleshoot connection** (docs/design/network-troubleshooter.md): the checks and, with
+    /// `recover`, the steps the policy allows. Older agents answer `unsupported`.
+    pub fn network_check(&mut self, recover: bool) -> Result<SyncAccepted> {
+        let mut req = Request::new(self.v, Op::NetworkCheck);
+        req.recover = recover;
+        self.call_req(req)?
+            .network_check
+            .context("the agent sent no answer")
     }
 
     pub fn sync_now(&mut self) -> Result<SyncAccepted> {
@@ -304,6 +332,22 @@ impl Client {
             Some(true) => Ok(()),
             _ => bail!("the agent sent no answer"),
         }
+    }
+
+    /// Ask for the device's removal from management, while `Status::removal` says so.
+    pub fn removal_request(&mut self, reason: &str) -> Result<mdm_core::removal::RemovalAnswer> {
+        let mut req = Request::new(self.v, Op::RemovalRequest);
+        req.reason = Some(reason.to_string());
+        self.call_req(req)?
+            .removal
+            .context("the agent sent no answer")
+    }
+
+    /// Take the caller's pending removal request back.
+    pub fn removal_withdraw(&mut self) -> Result<mdm_core::removal::RemovalAnswer> {
+        self.call_req(Request::new(self.v, Op::RemovalWithdraw))?
+            .removal
+            .context("the agent sent no answer")
     }
 
     /// Ask the service to install an app the app store offers (`StoreApp::id`).

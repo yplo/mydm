@@ -6,17 +6,34 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+default = ["packages"]
+# Packages, drawings and WebP, for the server. Without it: only the icon of a program or an .ico
+# file, for the agent (crate::of_file).
+packages = [
+    "dep:mdm-apk",
+    "dep:msi",
+    "dep:cab",
+    "dep:tar",
+    "dep:flate2",
+    "dep:lzma-rust2",
+    "dep:ruzstd",
+    "dep:resvg",
+    "dep:image-webp",
+]
+
 [dependencies]
-mdm-apk = { path = "../mdm-apk" }
+mdm-apk = { path = "../mdm-apk", optional = true }
 thiserror.workspace = true
-msi.workspace = true
-cab.workspace = true
-tar.workspace = true
-flate2.workspace = true
-lzma-rust2.workspace = true
-ruzstd.workspace = true
-resvg.workspace = true
-image-webp.workspace = true
+tiny-skia.workspace = true
+msi = { workspace = true, optional = true }
+cab = { workspace = true, optional = true }
+tar = { workspace = true, optional = true }
+flate2 = { workspace = true, optional = true }
+lzma-rust2 = { workspace = true, optional = true }
+ruzstd = { workspace = true, optional = true }
+resvg = { workspace = true, optional = true }
+image-webp = { workspace = true, optional = true }
 
 [dev-dependencies]
 zip.workspace = true

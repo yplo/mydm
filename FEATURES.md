@@ -19,13 +19,16 @@ What MyDM does today: everything below is built and on `main`. What is planned, 
   - [Android enrollment](#android-enrollment)
   - [Agent self-update](#agent-self-update)
   - [Older Windows versions](#older-windows-versions)
+  - [Waiting devices](#waiting-devices)
   - [Unenroll keeping the hardening](#unenroll-keeping-the-hardening)
+  - [Removal requests](#removal-requests)
   - [Sign in with a MyDM account](#sign-in-with-a-mydm-account)
   - [Linux sign-in with directory accounts](#linux-sign-in-with-directory-accounts)
   - [Kiosks](#kiosks)
 - [Network boot](#network-boot)
   - [Network boot installs](#network-boot-installs)
   - [Reinstall and recovery](#reinstall-and-recovery)
+  - [Device names](#device-names)
   - [Replace device](#replace-device)
   - [Boot menu with IPv4 and IPv6](#boot-menu-with-ipv4-and-ipv6)
 - [Policies and hardening](#policies-and-hardening)
@@ -39,6 +42,9 @@ What MyDM does today: everything below is built and on `main`. What is planned, 
   - [Compare and merge policies](#compare-and-merge-policies)
   - [Effective policy](#effective-policy)
   - [Policy drafts](#policy-drafts)
+  - [Stacked policies](#stacked-policies)
+  - [Untrusted device template](#untrusted-device-template)
+  - [Network troubleshooter](#network-troubleshooter)
   - [Install plans](#install-plans)
   - [Readiness report](#readiness-report)
   - [Automatic setup](#automatic-setup)
@@ -83,10 +89,12 @@ What MyDM does today: everything below is built and on `main`. What is planned, 
   - [Silent sign-in to web apps on managed devices](#silent-sign-in-to-web-apps-on-managed-devices)
   - [Quiet to strangers and bans](#quiet-to-strangers-and-bans)
   - [Audit log](#audit-log)
+  - [Log forwarding](#log-forwarding)
 - [Inventory and compliance](#inventory-and-compliance)
   - [Device inventory](#device-inventory)
   - [Security tools inventory](#security-tools-inventory)
   - [Container inventory](#container-inventory)
+  - [Games inventory](#games-inventory)
   - [Compliance profiles](#compliance-profiles)
 - [Admin tools](#admin-tools)
   - [Admin command line](#admin-command-line)
@@ -105,12 +113,12 @@ Each name links to its description below.
 | Area | Features |
 | --- | --- |
 | [Server and platform](#server-and-platform) | [One container server](#one-container-server) · [Updates from the console](#updates-from-the-console) · [Branch sites and edges](#branch-sites-and-edges) · [Versioned APIs](#versioned-apis) · [MQTT push](#mqtt-push) · [Languages](#languages) |
-| [Enrollment and provisioning](#enrollment-and-provisioning) | [One-line install for Windows and Linux](#one-line-install-for-windows-and-linux) · [Android enrollment](#android-enrollment) · [Agent self-update](#agent-self-update) · [Older Windows versions](#older-windows-versions) · [Unenroll keeping the hardening](#unenroll-keeping-the-hardening) · [Sign in with a MyDM account](#sign-in-with-a-mydm-account) · [Linux sign-in with directory accounts](#linux-sign-in-with-directory-accounts) · [Kiosks](#kiosks) |
-| [Network boot](#network-boot) | [Network boot installs](#network-boot-installs) · [Reinstall and recovery](#reinstall-and-recovery) · [Replace device](#replace-device) · [Boot menu with IPv4 and IPv6](#boot-menu-with-ipv4-and-ipv6) |
-| [Policies and hardening](#policies-and-hardening) | [Policies and groups](#policies-and-groups) · [Windows and Linux settings](#windows-and-linux-settings) · [Android settings and commands](#android-settings-and-commands) · [Setting types by platform](#setting-types-by-platform) · [Policy templates](#policy-templates) · [CIS hardening templates](#cis-hardening-templates) · [Administrative Templates](#administrative-templates) · [Compare and merge policies](#compare-and-merge-policies) · [Effective policy](#effective-policy) · [Policy drafts](#policy-drafts) · [Install plans](#install-plans) · [Readiness report](#readiness-report) · [Automatic setup](#automatic-setup) · [Virtual machines](#virtual-machines) · [Branding images](#branding-images) · [Icon styles](#icon-styles) |
+| [Enrollment and provisioning](#enrollment-and-provisioning) | [One-line install for Windows and Linux](#one-line-install-for-windows-and-linux) · [Android enrollment](#android-enrollment) · [Removal requests](#removal-requests) · [Waiting devices](#waiting-devices) · [Agent self-update](#agent-self-update) · [Older Windows versions](#older-windows-versions) · [Unenroll keeping the hardening](#unenroll-keeping-the-hardening) · [Sign in with a MyDM account](#sign-in-with-a-mydm-account) · [Linux sign-in with directory accounts](#linux-sign-in-with-directory-accounts) · [Kiosks](#kiosks) |
+| [Network boot](#network-boot) | [Network boot installs](#network-boot-installs) · [Reinstall and recovery](#reinstall-and-recovery) · [Device names](#device-names) · [Replace device](#replace-device) · [Boot menu with IPv4 and IPv6](#boot-menu-with-ipv4-and-ipv6) |
+| [Policies and hardening](#policies-and-hardening) | [Policies and groups](#policies-and-groups) · [Windows and Linux settings](#windows-and-linux-settings) · [Android settings and commands](#android-settings-and-commands) · [Setting types by platform](#setting-types-by-platform) · [Policy templates](#policy-templates) · [CIS hardening templates](#cis-hardening-templates) · [Administrative Templates](#administrative-templates) · [Compare and merge policies](#compare-and-merge-policies) · [Effective policy](#effective-policy) · [Policy drafts](#policy-drafts) · [Stacked policies](#stacked-policies) · [Untrusted device template](#untrusted-device-template) · [Network troubleshooter](#network-troubleshooter) · [Install plans](#install-plans) · [Readiness report](#readiness-report) · [Automatic setup](#automatic-setup) · [Virtual machines](#virtual-machines) · [Branding images](#branding-images) · [Icon styles](#icon-styles) |
 | [Apps and updates](#apps-and-updates) | [App store and install progress](#app-store-and-install-progress) · [Desktop applications](#desktop-applications) · [Upstream app updates](#upstream-app-updates) · [Application templates](#application-templates) · [Package browser](#package-browser) · [F-Droid and Google Play apps](#f-droid-and-google-play-apps) · [Windows updates from the offline catalog](#windows-updates-from-the-offline-catalog) · [Built-in WSUS endpoint](#built-in-wsus-endpoint) · [Driver updates](#driver-updates) · [Business hours and update timing](#business-hours-and-update-timing) · [Ask before updates and restarts](#ask-before-updates-and-restarts) · [Roaming, metered networks and pauses](#roaming-metered-networks-and-pauses) · [Nightly cleanup](#nightly-cleanup) · [Storage budget](#storage-budget) |
-| [Security](#security) | [Signing and key rotation](#signing-and-key-rotation) · [Certificates and mutual TLS](#certificates-and-mutual-tls) · [Wrong device clocks](#wrong-device-clocks) · [Devices out of contact](#devices-out-of-contact) · [Credential vault](#credential-vault) · [Remote password reset](#remote-password-reset) · [BitLocker recovery keys](#bitlocker-recovery-keys) · [Disk encryption and startup PIN](#disk-encryption-and-startup-pin) · [Offline codes and break-glass codes](#offline-codes-and-break-glass-codes) · [Settings sync](#settings-sync) · [Temporary admin rights](#temporary-admin-rights) · [App allow and block lists](#app-allow-and-block-lists) · [Ransomware protection](#ransomware-protection) · [Windows service hardening](#windows-service-hardening) · [Access control and sign-in](#access-control-and-sign-in) · [Audit log](#audit-log) · [Quiet to strangers and bans](#quiet-to-strangers-and-bans) |
-| [Inventory and compliance](#inventory-and-compliance) | [Device inventory](#device-inventory) · [Security tools inventory](#security-tools-inventory) · [Container inventory](#container-inventory) · [Compliance profiles](#compliance-profiles) |
+| [Security](#security) | [Signing and key rotation](#signing-and-key-rotation) · [Certificates and mutual TLS](#certificates-and-mutual-tls) · [Wrong device clocks](#wrong-device-clocks) · [Devices out of contact](#devices-out-of-contact) · [Credential vault](#credential-vault) · [Remote password reset](#remote-password-reset) · [BitLocker recovery keys](#bitlocker-recovery-keys) · [Disk encryption and startup PIN](#disk-encryption-and-startup-pin) · [Offline codes and break-glass codes](#offline-codes-and-break-glass-codes) · [Settings sync](#settings-sync) · [Temporary admin rights](#temporary-admin-rights) · [App allow and block lists](#app-allow-and-block-lists) · [Ransomware protection](#ransomware-protection) · [Windows service hardening](#windows-service-hardening) · [Access control and sign-in](#access-control-and-sign-in) · [Audit log](#audit-log) · [Quiet to strangers and bans](#quiet-to-strangers-and-bans) · [Log forwarding](#log-forwarding) |
+| [Inventory and compliance](#inventory-and-compliance) | [Device inventory](#device-inventory) · [Security tools inventory](#security-tools-inventory) · [Container inventory](#container-inventory) · [Games inventory](#games-inventory) · [Compliance profiles](#compliance-profiles) |
 | [Admin tools](#admin-tools) | [Web console](#web-console) · [Admin command line](#admin-command-line) · [Scripts and commands](#scripts-and-commands) · [Settings page](#settings-page) · [System status page](#system-status-page) · [Device users](#device-users) · [Desktop tray app](#desktop-tray-app) |
 
 ## Supported platforms
@@ -247,6 +255,18 @@ A separate build of the Windows agent and tray for Windows 7 SP1, 8 and 8.1 (Rus
 ![Older Windows versions](docs/images/windows-7-store.png)
 <!-- os:older-windows-versions:end -->
 
+### Waiting devices
+
+Prepare a device before it is handed out: name, group, user and Android mode. A short one-time pairing code, which any agent accepts in place of an enrollment token, hands them to the device that enrolls with it. Demo mode adds three for an emulator and two VMs. Guide: [Waiting devices](docs/WEB-ADMIN.md#waiting-devices).
+
+<!-- os:waiting-devices:begin -->
+| Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
+| :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ |
+
+**Guide:** [The web admin console](docs/WEB-ADMIN.md)
+<!-- os:waiting-devices:end -->
+
 ### Unenroll keeping the hardening
 
 Harden a machine through the MDM, unenroll it to run offline and keep the hardening, then undo it later with `mydm-agent restore-settings`; the default unenroll still removes every setting.
@@ -256,6 +276,18 @@ Harden a machine through the MDM, unenroll it to run offline and keep the harden
 | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — |
 <!-- os:unenroll-keeping-the-hardening:end -->
+
+### Removal requests
+
+People ask on their device to take it out of management, where a policy allows it: from the tray menu, the Android status screen or `mydm-agent request-removal`. An admin approves or declines in the console; requests from personal phones can be approved automatically. After an approval the device gives notice before it leaves. Guide: [Removal requests](docs/WEB-ADMIN.md#removal-requests).
+
+<!-- os:removal-requests:begin -->
+| Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
+| :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ◐ | ✓ |
+
+**Guide:** [The web admin console](docs/WEB-ADMIN.md) · **Setting types:** `mdm.removal_request@1`
+<!-- os:removal-requests:end -->
 
 ### Sign in with a MyDM account
 
@@ -294,7 +326,7 @@ People sign in to Linux with their Microsoft Entra ID or OpenID Connect (Keycloa
 | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
 | ◐ | — | ◐ | ◐ | ◐ | ◐ | ◐ | — | ✓ |
 
-**Guide:** [Kiosks](docs/KIOSK.md) · **Setting types:** `windows.kiosk@1`, `linux.kiosk@1`, `android.kiosk@1`
+**Guide:** [Kiosks](docs/KIOSK.md) · **Setting types:** `windows.kiosk@1`, `linux.kiosk@1`, `android.kiosk@1`, `android.kiosk_home@1`
 
 ![Kiosks](docs/images/windows-11-kiosk-edge.png)
 <!-- os:kiosks:end -->
@@ -340,6 +372,18 @@ Known devices reinstall back to their group, name, apps and accounts (same OS fa
 
 ![Reinstall and recovery](docs/images/console-netboot-reinstall-armed.png)
 <!-- os:reinstall-and-recovery:end -->
+
+### Device names
+
+Give a device a name of your own that shows everywhere in MyDM and stays when the device reports in. On Windows, Linux and FreeBSD the computer's own host name can change with it. New devices are named by themselves, by user and model or another template; policies set it per device group. Guide: [Rename a device](docs/WEB-ADMIN.md#rename-a-device), [Name devices by themselves](docs/WEB-ADMIN.md#name-devices-by-themselves).
+
+<!-- os:device-names:begin -->
+| Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
+| :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+
+**Guide:** [The web admin console](docs/WEB-ADMIN.md) · **Setting types:** `mdm.device_naming@1`
+<!-- os:device-names:end -->
 
 ### Replace device
 
@@ -419,24 +463,24 @@ Every setting a policy can carry and the operating systems that carry it out, wi
 
 ### Policy templates
 
-Ready-made policies: Windows debloat (remove preinstalled apps, OneDrive/Office/Copilot, telemetry, tips and ads, standard taskbar pins) and Windows and Linux compliance baselines.
+Ready-made policies: Windows debloat (remove preinstalled apps, OneDrive/Office/Copilot, telemetry, tips and ads, standard taskbar pins) Windows, Linux and FreeBSD compliance baselines, and basic hardening, a pf firewall and automatic updates for FreeBSD.
 
 <!-- os:policy-templates:begin -->
 | Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
 | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
-| ✓ | ◐ | ✓ | ✓ | ◐ | ◐ | ◐ | — | ✓ |
+| ✓ | ◐ | ✓ | ✓ | ◐ | ◐ | ◐ | ✓ | ✓ |
 
 ![Policy templates](docs/images/console-kiosk-templates.png)
 <!-- os:policy-templates:end -->
 
 ### CIS hardening templates
 
-CIS-aligned hardening templates at Level 1 and Level 2 for Windows 11, Windows Server, Ubuntu 24.04 and 26.04, Rocky Linux 9 and 10, the RHEL 9 family and Android: settings enforce what MyDM can change, and a compliance profile tests every recommendation by its CIS number. Microsoft's security baselines too: ready-made templates for Windows 11 and Windows Server 2025 (member server, domain controller), import of any Security Compliance Toolkit release, and compliance by framework (Microsoft, CIS, PCI DSS, NIST, DISA STIG) with an export for auditors. Templates for NIST SP 800-53 Rev. 5 and PCI DSS 4.0 for Windows 11, Windows Server, Ubuntu 24.04, the RHEL 9 family and Android, every rule naming the controls it serves. DISA STIG templates for Windows 11 and the RHEL 9 and RHEL 10 families (also Rocky Linux), every rule with its STIG ID. Guide: [CIS hardening templates](docs/CIS-HARDENING.md).
+CIS-aligned hardening templates at Level 1 and Level 2 for Windows 11, Windows Server, Ubuntu 24.04 and 26.04, Rocky Linux 9 and 10, the RHEL 9 family, FreeBSD 14 and Android: settings enforce what MyDM can change, and a compliance profile tests every recommendation by its CIS number. Microsoft's security baselines too: ready-made templates for Windows 11 and Windows Server 2025 (member server, domain controller), import of any Security Compliance Toolkit release, and compliance by framework (Microsoft, CIS, PCI DSS, NIST, DISA STIG) with an export for auditors. Templates for NIST SP 800-53 Rev. 5 and PCI DSS 4.0 for Windows 11, Windows Server, Ubuntu 24.04, the RHEL 9 family, FreeBSD 14 and Android, every rule naming the controls it serves. DISA STIG templates for Windows 11 and the RHEL 9 and RHEL 10 families (also Rocky Linux), every rule with its STIG ID. Guide: [CIS hardening templates](docs/CIS-HARDENING.md).
 
 <!-- os:cis-hardening-templates:begin -->
 | Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
 | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
-| ✓ | — | ✓ | ✓ | — | — | — | — | ✓ |
+| ✓ | — | ✓ | ✓ | — | — | — | ✓ | ✓ |
 
 **Guide:** [CIS hardening templates](docs/CIS-HARDENING.md)
 
@@ -494,6 +538,42 @@ Policy changes can be saved as a draft that no device sees until it is published
 
 **Guide:** [The web admin console](docs/WEB-ADMIN.md)
 <!-- os:policy-drafts:end -->
+
+### Stacked policies
+
+A policy can be built on templates and other policies, with its own settings on top and exceptions that relax what the layers set: leave a setting out, change its fields, or take entries out of a list or add them, each with a reason kept in the policy and the audit log. The server resolves the stack into one ordinary signed policy, so agents need nothing new; compliance checks of what an exception relaxes are turned off in the result. A policy's **Dependencies** show what it is built from and what is built on it, and **Refresh dependent policies** brings them all up to date, as drafts or published ([guide](docs/STACKED-POLICIES.md)).
+
+<!-- os:stacked-policies:begin -->
+| Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
+| :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+
+**Guide:** [Stacked policies and the untrusted device template](docs/STACKED-POLICIES.md)
+<!-- os:stacked-policies:end -->
+
+### Untrusted device template
+
+**Untrusted device (full hardening)**: one template for Windows, Linux, FreeBSD and Android with everything the CIS Level 2 benchmarks and the DISA STIGs ask for and compliance profiles that check it, in named areas (camera, Remote Desktop, user rights, each service by its name) so it can be relaxed step by step with exceptions as a device earns trust ([guide](docs/STACKED-POLICIES.md#the-untrusted-device-template)).
+
+<!-- os:untrusted-device-template:begin -->
+| Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
+| :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| ✓ | — | ✓ | ✓ | — | — | — | ✓ | ✓ |
+
+**Guide:** [Stacked policies and the untrusted device template](docs/STACKED-POLICIES.md)
+<!-- os:untrusted-device-template:end -->
+
+### Network troubleshooter
+
+The built-in policy **MyDM connection**, on every device group at the highest priority, keeps the agent able to reach MyDM through any firewall other policies set: outbound only, only to MyDM's own addresses, resolved, pinned or both. When a device has lost MyDM anyway, its agent checks the network (link, gateway, names, route, proxy, TLS, captive portal, firewall) and relaxes MyDM's own network settings one area at a time until MyDM answers, each step optional and on by default, everything back after the next sync or two hours. **Troubleshoot connection…** in the tray, reports on the device page ([guide](docs/NETWORK-TROUBLESHOOTER.md)).
+
+<!-- os:network-troubleshooter:begin -->
+| Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
+| :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| ✓ | — | ✓ | ✓ | ✓ | — | — | ✓ | — |
+
+**Guide:** [Network troubleshooter and the MyDM connection](docs/NETWORK-TROUBLESHOOTER.md)
+<!-- os:network-troubleshooter:end -->
 
 ### Install plans
 
@@ -699,14 +779,14 @@ Windows Update itself uses MyDM as its update server and installs only the appro
 
 ### Driver updates
 
-Driver updates for the hardware Windows devices report, found on staging in the Microsoft Update Catalog and approved or rolled back per group on the **Driver updates** page. MyDM downloads only approved drivers, within a size cap (20 GB by default), and devices install them from MyDM where the driver fits their hardware and is newer: they never contact Microsoft for drivers. Drivers can be blocked per group or everywhere (one driver, a class or maker such as NVIDIA graphics drivers, or all), and the drivers' dates decide which one is newer, however different the version numbers of the maker and Windows Update are. A working driver that didn't come from Windows, such as one from NVIDIA's own installer, is never replaced ([how it decides](docs/DRIVER-UPDATES.md#which-drivers-get-replaced)). If the catalog's pages change, lookups stop with a warning on the page, approved drivers keep reaching devices, and drivers can be added by hand from a downloaded .cab, whose name, version and hardware IDs MyDM reads from the package. A driver can also be **offered** instead of required: it then shows in the tray's App store on PCs it fits, and installs when the user picks it. Tested on a Windows 11 lab VM: a display driver found, installed from MyDM and rolled back. The server keeps a driver file only when it is signed by Microsoft, checked in Rust against Microsoft's pinned root certificates.
+Driver updates for the hardware Windows devices report, found on staging in the Microsoft Update Catalog and approved or rolled back per group on the **Driver updates** page. MyDM downloads only approved drivers, within a size cap (20 GB by default), and devices install them from MyDM where the driver fits their hardware and is newer: they never contact Microsoft for drivers. Drivers can be blocked per group or everywhere (one driver, a class or maker such as NVIDIA graphics drivers, or all), and the drivers' dates decide which one is newer, however different the version numbers of the maker and Windows Update are. A working driver that didn't come from Windows, such as one from NVIDIA's own installer, is never replaced ([how it decides](docs/DRIVER-UPDATES.md#which-drivers-get-replaced)). If the catalog's pages change, lookups stop with a warning on the page, approved drivers keep reaching devices, and drivers can be added by hand from a downloaded .cab, whose name, version and hardware IDs MyDM reads from the package. A driver can also be **offered** instead of required: it then shows in the tray's App store on PCs it fits, and installs when the user picks it. Tested on a Windows 11 lab VM: a display driver found, installed from MyDM and rolled back. The server keeps a driver file only when it is signed by Microsoft, checked in Rust against Microsoft's pinned root certificates. Linux and FreeBSD devices report their PCI and USB hardware too, and get driver packages from your own apt, dnf and FreeBSD feeds: packages that declare the hardware they serve, or that you link to it by hand, approved, rolled back or blocked (held) per group, each platform on its own ([guide](docs/DRIVER-UPDATES.md#linux-and-freebsd)).
 
 <!-- os:driver-updates:begin -->
 | Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
 | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
-| ✓ | — | — | — | — | — | — | — | — |
+| ✓ | — | ✓ | ✓ | ✓ | — | — | ✓ | — |
 
-**Guide:** [Driver updates for Windows devices](docs/DRIVER-UPDATES.md) · **Setting types:** `windows.driver_updates@1`
+**Guide:** [Driver updates](docs/DRIVER-UPDATES.md) · **Setting types:** `windows.driver_updates@1`, `desktop.driver_package@1`
 
 ![Driver updates](docs/images/console-drivers.png)
 <!-- os:driver-updates:end -->
@@ -751,7 +831,7 @@ Phones hold back app installs and updates while they are roaming, and on a meter
 
 ### Nightly cleanup
 
-Once a day MyDM revokes approvals of Windows updates that newer approved updates replaced, retires old approved app versions and lists (or, if allowed, deletes) content-store files nothing uses any more.
+Once a day MyDM revokes approvals of Windows updates that newer approved updates replaced, retires old approved app versions, deletes the publisher's agent packages that newer versions replaced (keeping the current one, one to go back to and any still in use) and lists (or, if allowed, deletes) content-store files nothing uses any more.
 
 <!-- os:nightly-cleanup:begin -->
 Runs on the server: works the same for devices of every operating system.
@@ -759,7 +839,7 @@ Runs on the server: works the same for devices of every operating system.
 
 ### Storage budget
 
-Every hour the server checks the content store against a storage budget (by default what it holds plus 80% of the free space, keeping at least 2 GB free). The Settings page shows usage, how much each kind of content takes (apps, Windows updates and their catalogs, drivers, agent packages, boot images and more), unused files and the database's largest tables; when the budget is reached it warns, or, if allowed, deletes unused files oldest first until usage is back under the stop mark. Files in use are never deleted.
+Every hour the server checks the content store against a storage budget (by default what it holds plus 80% of the free space, keeping at least 2 GB free). The Settings page shows usage, how much each kind of content takes (apps, Windows updates and their catalogs, drivers, agent packages, boot images and more), unused files, the database's largest tables and, after a week of measuring, the day the budget is expected to be reached; when the budget is reached it warns, or, if allowed, deletes unused files oldest first until usage is back under the stop mark. Files in use are never deleted.
 
 <!-- os:storage-budget:begin -->
 Runs on the server: works the same for devices of every operating system.
@@ -827,7 +907,7 @@ A device whose certificate ended while it was away renews it by itself for 180 d
 
 ### Credential vault
 
-Rotating local admin passwords on Windows and Linux, escrowed before they change, with step-up viewing, four-eyes approval and checkout. Guide: [Windows and Linux devices](docs/WINDOWS-LINUX.md).
+Rotating local admin passwords on Windows and Linux, escrowed before they change, with step-up viewing, four-eyes approval and checkout. Both setup wizards offer a local administrator named after the organization for every device, and disable the built-in Windows Administrator once it works. Guide: [Windows and Linux devices](docs/WINDOWS-LINUX.md).
 
 <!-- os:credential-vault:begin -->
 | Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
@@ -1015,6 +1095,14 @@ Runs on the server: works the same for devices of every operating system.
 ![Audit log](docs/images/console-audit.png)
 <!-- os:audit-log:end -->
 
+### Log forwarding
+
+The audit log goes to a syslog server or SIEM on your network as it is written, over TLS, TCP or UDP, as JSON or CEF. Entries wait while the server is away, carry their number and hash so that gaps show, and older ones can be sent afterwards. MyDM sends only to private addresses.
+
+<!-- os:log-forwarding:begin -->
+Runs on the server: works the same for devices of every operating system.
+<!-- os:log-forwarding:end -->
+
 ## Inventory and compliance
 
 ### Device inventory
@@ -1045,13 +1133,27 @@ Anti-malware, EDR, SIEM, vulnerability and network access agents found on Window
 
 ### Container inventory
 
-Docker and Podman engines on Windows and Linux (native, rootless per user, Docker Desktop, Podman machines on WSL or Hyper-V) with their containers (name, image, state, ports, created) and images, read without ever starting or stopping anything.
+Container engines on Windows and Linux (Docker, Podman, containerd, CRI-O, LXC, LXD, Incus, systemd-nspawn and Apptainer; system-wide, rootless per person, Docker Desktop, Rancher Desktop, Podman machines) with their containers and images, and Kubernetes clusters (K3s, RKE2, kubeadm, MicroK8s, k0s, MicroShift, kind, k3d, minikube and others) with their nodes, Helm apps, workloads and pods. Read without ever starting, stopping or changing anything.
 
 <!-- os:container-inventory:begin -->
 | Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
 | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
 | ✓ | — | ✓ | ✓ | ✓ | ✓ | ◐ | ◐ | — |
 <!-- os:container-inventory:end -->
+
+### Games inventory
+
+Games installed through Steam, Epic Games, GOG, the Xbox app and Android, which the app list often doesn't have, across the fleet with the devices that have each one, and **Block** through an app control list (the game's folder or package, or its launcher). Off until an admin turns it on, shown to the device's people while it is on, and never on personal phones. Devices that don't report and launchers that could not be read are counted apart.
+
+<!-- os:games-inventory:begin -->
+| Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
+| :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| ✓ | ◐ | ✓ | ✓ | ✓ | — | — | — | ✓ |
+
+**Guide:** [The web admin console](docs/WEB-ADMIN.md)
+
+![Games inventory](docs/images/console-games.png)
+<!-- os:games-inventory:end -->
 
 ### Compliance profiles
 

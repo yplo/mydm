@@ -1,0 +1,19 @@
+{
+  "description": "The local administrator's name made from the organization's name (mdm_core::company_admin, console companyAdmin.ts)",
+  "names": [
+    {"organization": "Acme Pte Ltd", "account": "acme-pte-ltd-admin"},
+    {"organization": "ACME", "account": "acme-admin"},
+    {"organization": "  Müller & Söhne GmbH ", "account": "muller-sohne-g-admin"},
+    {"organization": "Straße", "account": "strasse-admin"},
+    {"organization": "Crédit Agricole", "account": "credit-agricol-admin"},
+    {"organization": "Northwind Traders International", "account": "northwind-trad-admin"},
+    {"organization": "Thirteen char X", "account": "thirteen-char-admin"},
+    {"organization": "3M", "account": "co-3m-admin"},
+    {"organization": "O'Brien, Inc.", "account": "o-brien-inc-admin"},
+    {"organization": "株式会社", "account": "mydm-admin"},
+    {"organization": "株式会社 Example", "account": "example-admin"},
+    {"organization": "!!!", "account": "mydm-admin"},
+    {"organization": "", "account": "mydm-admin"},
+    {"organization": "MDM", "account": "mydm-admin"}
+  ]
+}

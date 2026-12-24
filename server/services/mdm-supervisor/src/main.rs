@@ -3,7 +3,8 @@
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! `mdm-supervisor`: PID 1 of the `mdm` container (PLAN.md, "Server deployment (Docker)";
 //! ARCHITECTURE.md §4). Starts the services of `MDM_ROLE`, restarts any that exit with a growing
-//! delay, reports health, and on SIGTERM/Ctrl-C stops them all.
+//! delay, reports health, and on SIGTERM/Ctrl-C stops them all. As PID 1 it runs as two processes:
+//! `init.rs` collects ended processes and starts the supervisor itself.
 //!
 //! - Roles: `server` (api, device, broker; plus `mdm-staging` with `MDM_STAGING=connected`, the
 //!   interim one-host connected mode), `edge` (device only for now: content and mirror join later),
@@ -23,8 +24,11 @@
 //! database role. Per-service Unix users with dropped privileges, Unix sockets with peer-UID checks,
 //! per-service PostgreSQL roles and the KEK unlock (TPM or passphrase) replace this before go-live.
 
+mod db_login;
 mod demo;
 mod front;
+#[cfg(target_os = "linux")]
+mod init;
 mod resources;
 mod restore;
 mod shares;
@@ -67,9 +71,8 @@ fn services_for(role: &str, staging: Option<&str>) -> anyhow::Result<Vec<&'stati
 }
 
 /// The services of a role. `edge` runs `mdm-edge` (the branch content cache, which talks to the
-/// server over HTTPS) when `MDM_SERVER_URL` is set; without it, the older interim edge
-/// (`mdm-device` on the central database), deprecated for one release
-/// (docs/design/network-edge-and-staging-sites.md).
+/// server over HTTPS) and needs `MDM_SERVER_URL`: the interim edge on the central database that ran
+/// without it is gone (docs/design/network-edge-and-staging-sites.md, "Migration").
 fn services_for_with(
     role: &str,
     staging: Option<&str>,
@@ -80,13 +83,11 @@ fn services_for_with(
         ("server", None | Some("") | Some("off")) => vec!["mdm-api", "mdm-device", "mdm-broker"],
         ("server", Some(other)) => bail!("MDM_STAGING must be `connected` or `off`, not `{other}`"),
         ("edge", _) if edge_server => vec!["mdm-edge"],
-        ("edge", _) => {
-            tracing::warn!(
-                "MDM_ROLE=edge without MDM_SERVER_URL runs the old database-connected edge, which \
-                 will be removed: give the edge its server address and a join token instead"
-            );
-            vec!["mdm-device"]
-        }
+        ("edge", _) => bail!(
+            "MDM_ROLE=edge needs MDM_SERVER_URL: the old edge on the central database was removed. \
+             Add an edge under Settings → Sites in the console, then start this one with \
+             MDM_SERVER_URL and its join token instead of MDM_DATABASE_URL"
+        ),
         ("staging", _) => vec!["mdm-staging"],
         (other, _) => {
             bail!("MDM_ROLE `{other}` is not available in this build (server, edge, staging)")
@@ -113,6 +114,7 @@ fn pump<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
     idx: usize,
     name: &'static str,
     status: Status,
+    roles: Arc<db_login::Roles>,
 ) {
     tokio::spawn(async move {
         let mut lines = BufReader::new(out).lines();
@@ -126,6 +128,10 @@ fn pump<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
                 continue;
             }
             if !to_stderr && name == "mdm-api" {
+                if let Some(ready) = db_login::parse(&line) {
+                    roles.send_replace(Some(ready));
+                    continue;
+                }
                 if let Some(b) = status::parse_backup(&line) {
                     status.backup(b).await;
                     continue;
@@ -161,16 +167,25 @@ struct DemoHooks {
     dir: Option<PathBuf>,
 }
 
+/// What a service finds in its environment beyond the supervisor's own: extra variables and its
+/// database login (db_login.rs), with the channel where `mdm-api`'s answer arrives.
+struct ServiceEnv {
+    vars: Vec<(String, String)>,
+    db_url: Option<String>,
+    roles: Arc<db_login::Roles>,
+}
+
 /// Run one service forever: start, wait, record the exit, wait 1 s doubling to 60 s, start again.
 async fn supervise(
     idx: usize,
     name: &'static str,
     states: States,
     status: Status,
-    env: Vec<(String, String)>,
+    env: ServiceEnv,
     mut stop: tokio::sync::watch::Receiver<bool>,
     demo: DemoHooks,
 ) {
+    let mut answer = env.roles.subscribe();
     let DemoHooks {
         restart,
         dir: demo_dir,
@@ -191,10 +206,27 @@ async fn supervise(
             .as_deref()
             .map(demo::service_env)
             .unwrap_or_default();
+        // Its own database login once mdm-api has made the roles, the owner's where it can't.
+        let own_url = match &env.db_url {
+            Some(u) => tokio::select! {
+                own = db_login::own_login(&mut answer) => own.then(|| u.clone()),
+                _ = stop.changed() => return,
+            },
+            None => None,
+        };
         let mut command = Command::new(&exe);
         shares::give_way(&mut command, name);
+        for k in db_login::hidden(name) {
+            command.env_remove(k);
+        }
+        if let Some(u) = own_url {
+            command.env("MDM_DATABASE_URL", &u);
+            if name == "mdm-staging" {
+                command.env("MDM_STAGING_DATABASE_URL", &u);
+            }
+        }
         let mut child = match command
-            .envs(env.iter().map(|(k, v)| (k, v)))
+            .envs(env.vars.iter().map(|(k, v)| (k, v)))
             .envs(demo_env.iter().map(|(k, v)| (k, v)))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -213,10 +245,10 @@ async fn supervise(
             }
         };
         if let Some(o) = child.stdout.take() {
-            pump(o, false, idx, name, status.clone());
+            pump(o, false, idx, name, status.clone(), env.roles.clone());
         }
         if let Some(e) = child.stderr.take() {
-            pump(e, true, idx, name, status.clone());
+            pump(e, true, idx, name, status.clone(), env.roles.clone());
         }
         states.lock().await[idx].running = true;
         status.service(idx, |s| s.running = true).await;
@@ -395,8 +427,17 @@ async fn demo_setup(
     }
 }
 
+fn main() -> anyhow::Result<()> {
+    // Before any thread starts: PID 1 only starts this program again and collects what ends.
+    #[cfg(target_os = "linux")]
+    if let Some(code) = init::take_over() {
+        std::process::exit(code);
+    }
+    supervisor()
+}
+
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn supervisor() -> anyhow::Result<()> {
     // `mdm-supervisor restore …`: put a backup back, then exit (docs/design/backup-upgrade-and-rollback.md).
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     // The image's entrypoint is the supervisor, so `docker compose run mdm mdm-supervisor restore …`
@@ -460,6 +501,14 @@ async fn main() -> anyhow::Result<()> {
     let demo_token = demo_on.then(|| mdm_core::secrets::generate_secret("mdmdemo"));
     let restart = Arc::new(tokio::sync::Notify::new());
 
+    let set = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
+    let logins = db_login::Logins::new(&set("MDM_DATABASE_URL").unwrap_or_default(), &names, set)?;
+    if logins.is_empty() && names.len() > 1 {
+        tracing::warn!(
+            "MDM_DATABASE_URL has no password to derive from: every service uses the same database login"
+        );
+    }
+    let roles: Arc<db_login::Roles> = Arc::new(tokio::sync::watch::channel(None).0);
     // Each service's part of the database connections this container may open (shares.rs).
     let pools = shares::pools_from_env(&names).map_err(anyhow::Error::msg)?;
     if !pools.is_empty() {
@@ -470,6 +519,9 @@ async fn main() -> anyhow::Result<()> {
     let mut tasks = Vec::new();
     for (i, n) in names.iter().enumerate() {
         let mut env = vec![];
+        if *n == "mdm-api" {
+            env.extend(logins.for_api());
+        }
         if let Some((_, size)) = pools.iter().find(|(s, _)| s == n) {
             env.push(("MDM_DB_POOL".to_string(), size.to_string()));
         }
@@ -510,7 +562,11 @@ async fn main() -> anyhow::Result<()> {
             n,
             states.clone(),
             status.clone(),
-            env,
+            ServiceEnv {
+                vars: env,
+                db_url: logins.url(n),
+                roles: roles.clone(),
+            },
             stop_rx.clone(),
             DemoHooks {
                 restart: restarts,
@@ -524,6 +580,10 @@ async fn main() -> anyhow::Result<()> {
             status: status.clone(),
             ready: Arc::new(AtomicBool::new(false)),
             api: format!("http://{api_internal}"),
+            device: names
+                .contains(&"mdm-device")
+                .then(|| set("MDM_DEVICE_LISTEN").unwrap_or_else(|| "127.0.0.1:8081".into()))
+                .and_then(|l| front::local_url(&l)),
             client: front::client(),
             resources: {
                 let mut all = names.clone();
@@ -632,15 +692,13 @@ async fn main() -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn edge_role_runs_the_cache_when_it_has_a_server() {
+    fn edge_role_runs_the_cache_and_needs_a_server() {
         assert_eq!(
             super::services_for_with("edge", None, true).unwrap(),
             ["mdm-edge"]
         );
-        assert_eq!(
-            super::services_for_with("edge", None, false).unwrap(),
-            ["mdm-device"]
-        );
+        let e = super::services_for_with("edge", None, false).unwrap_err();
+        assert!(e.to_string().contains("MDM_SERVER_URL"), "{e}");
         assert_eq!(
             super::services_for_with("staging", None, true).unwrap(),
             ["mdm-staging"]

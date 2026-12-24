@@ -253,6 +253,11 @@ pub struct AptPackage {
     /// Every installation has it: `Essential: yes` or priority `required`.
     #[serde(default)]
     pub essential: bool,
+    /// The hardware the package's kernel modules serve, from `Modaliases:` (driver updates on
+    /// Linux, docs/design/driver-updates-on-every-platform.md): modalias patterns as modprobe
+    /// matches them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modaliases: Vec<String>,
 }
 
 /// Parse a `Packages` index. Stanzas without a name, version or file name are skipped.
@@ -299,6 +304,7 @@ pub fn parse_packages<R: BufRead>(r: R) -> Result<Vec<AptPackage>> {
                 cur.depends = short(&d, 8000);
             }
             "Provides" => cur.provides = short(v, 8000),
+            "Modaliases" => cur.modaliases = crate::modalias::of_apt(v),
             "Essential" => cur.essential |= v == "yes",
             "Priority" => cur.essential |= v == "required",
             _ => {}

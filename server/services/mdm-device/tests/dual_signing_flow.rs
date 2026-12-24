@@ -86,7 +86,9 @@ async fn dual_signed_policies_reach_the_device(opts: PgPoolOptions, connect: PgC
         )
         .with_kek(kek.clone()),
     );
-    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()).with_kek(kek));
+    let device = mdm_device::router(
+        mdm_device::AppState::new(mdm_db::roles::as_device(&pool)).with_kek(kek),
+    );
 
     // Classic setup first: Ed25519 root, policy and command keys, manifest v1.
     let root = SigningKey::from_bytes(&[7; 32]);

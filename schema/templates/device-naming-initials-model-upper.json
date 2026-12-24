@@ -1,0 +1,31 @@
+{
+  "template_format": 1,
+  "id": "device-naming-initials-model-upper",
+  "name": "Name devices by initials and model in upper case",
+  "description": "Names devices by themselves, such as ML-PIXEL-9. A name you give a device yourself always wins. Host names stay as they are unless you turn that on in the setting.",
+  "category": "Device naming",
+  "platforms": [
+    "windows",
+    "linux",
+    "freebsd",
+    "android"
+  ],
+  "settings": [
+    {
+      "type": "mdm.device_naming@1",
+      "id": "default",
+      "platforms": [
+        "windows",
+        "linux",
+        "freebsd",
+        "android"
+      ],
+      "value": {
+        "enabled": true,
+        "template": "{upper}{initials}-{model}",
+        "change_hostname": false,
+        "restart": false
+      }
+    }
+  ]
+}

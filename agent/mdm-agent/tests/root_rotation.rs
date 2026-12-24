@@ -218,7 +218,7 @@ async fn a_root_is_replaced_without_losing_a_device(
         mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
             .with_kek(kek.clone()),
     );
-    let dstate = mdm_device::AppState::new(pool.clone()).with_kek(kek.clone());
+    let dstate = mdm_device::AppState::new(mdm_db::roles::as_device(&pool)).with_kek(kek.clone());
     signing(&api).await;
 
     let pem = mdm_pki::der_to_pem;

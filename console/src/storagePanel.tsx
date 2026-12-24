@@ -14,7 +14,7 @@ import { api } from "./api";
 import { useServerPage } from "./pages";
 import { formatBytes } from "./readable";
 import { InnerLink, PlatformIcon, Note, Section, Status } from "./ui";
-import { fmtDateTime, t, tn } from "./i18n";
+import { fmtDate, fmtDateTime, t, tn } from "./i18n";
 
 export interface StorageCheck {
   at: string;
@@ -36,6 +36,46 @@ export interface StorageCheck {
   database?: { bytes: number; tables: { name: string; bytes: number }[] } | null;
   /** The content store by category, largest first (absent from servers before 16 Dec 2026). */
   categories?: { category: string; files: number; bytes: number }[];
+  /** When pruning is expected to start (absent from servers before the release after 26.12.22). */
+  projection?: StorageProjection | null;
+}
+
+export interface StorageProjection {
+  state: string;
+  /** A day, `YYYY-MM-DD` (state `expected`). */
+  on?: string | null;
+  /** `budget` or `free_space`: what is reached first. */
+  limit?: string | null;
+  growth_bytes_per_day?: number | null;
+  days_measured: number;
+}
+
+/** When the budget is expected to be reached, in words; null when there is nothing to say. */
+export function projectionText(p: StorageProjection | null | undefined): string | null {
+  switch (p?.state) {
+    case "measuring":
+      return t("Not known yet: the server needs about a week of measurements");
+    case "reached":
+      return t("Reached now");
+    case "not_soon":
+      return t("Not within a year at the present growth");
+    case "expected": {
+      if (!p.on) return null;
+      // Midnight here, not in UTC, or the day before shows west of Greenwich.
+      const date = fmtDate(`${p.on}T00:00:00`);
+      return p.limit === "free_space" ? t("Around {date}, when free space falls below the minimum", { date }) : t("Around {date}, when the start mark is reached", { date });
+    }
+    default:
+      return null;
+  }
+}
+
+/** What the store grows by a day, in words; null while it isn't known. */
+export function growthText(p: StorageProjection | null | undefined): string | null {
+  const g = p?.growth_bytes_per_day;
+  if (g == null) return null;
+  if (g > 0) return t("{size} a day over the last {days} days measured", { size: formatBytes(g), days: p!.days_measured });
+  return t("Not growing over the last {days} days measured", { days: p!.days_measured });
 }
 
 /** A content category in words (mdm_db::cleanup::content_by_category). */
@@ -120,6 +160,8 @@ export function StoragePanel({ canRun }: { canRun: boolean }) {
   };
   const pct = check && budgetPercent(check);
   const b = check?.budget;
+  const expected = projectionText(check?.projection);
+  const growth = growthText(check?.projection);
   return (
     <Section
       title={t("Storage")}
@@ -170,6 +212,18 @@ export function StoragePanel({ canRun }: { canRun: boolean }) {
             <dd>{t("{files} files, {size}", { files: check.content_files, size: formatBytes(check.content_bytes) })}</dd>
             <dt>{t("Unused files")}</dt>
             <dd>{t("{files} files, {size}", { files: check.unused_files, size: formatBytes(check.unused_bytes) })}</dd>
+            {growth && (
+              <>
+                <dt>{t("Growth")}</dt>
+                <dd>{growth}</dd>
+              </>
+            )}
+            {expected && (
+              <>
+                <dt>{t("Budget expected to be reached")}</dt>
+                <dd>{expected}</dd>
+              </>
+            )}
             {check.database && (
               <>
                 <dt>{t("Database")}</dt>

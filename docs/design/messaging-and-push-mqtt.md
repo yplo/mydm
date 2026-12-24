@@ -43,7 +43,10 @@ When the server can't be reached at all, both MQTT reconnects and HTTPS polls ba
 | 13 and after | 3 days (cap) |
 
 - **Reset:** one successful sync resets the wait to 1 minute.
-- **Retry early:** a network change (new Wi-Fi, cable plugged in, VPN or mesh up) triggers an immediate attempt instead of waiting out the backoff. Agents listen for this through Windows network notifications, NetworkManager on Linux and ConnectivityManager on Android.
+- **Retry early:** a network change (new Wi-Fi, cable plugged in, VPN or mesh up) triggers an immediate attempt instead of waiting out the backoff. Agents listen for this through Windows network notifications, the kernel's own messages on Linux (netlink) and FreeBSD (routing socket), and ConnectivityManager on Android.
+  - Built on Windows, Linux and FreeBSD on 22 Dec 2026 (`agent/mdm-agent/src/network.rs`); Android had it. The kernel is asked directly on Linux because servers often run without NetworkManager.
+  - Addresses change all day on a container host, so only a new way to the server counts: the local address the system would use towards it is another one, or there was none before. The agent looks 2, 7 and 22 seconds after an event, waits up to 5 more seconds so a whole site doesn't come back at once, and passes on one change per 30 seconds at most.
+  - A change ends the wait after a failed round, but not the wait a busy server asked for (`Retry-After`). The MQTT connection is always made again, since the old one would look alive for minutes.
 - **Policy keeps working:** during backoff the agent still enforces its last policy and fixes drift on its local timer. Reports and acknowledgements queue on the device and upload on the next success.
 - **Android:** the poll runs as a scheduled background job, which Android may delay further in battery-saving modes. The foreground MQTT service is not needed while polling.
 - **Server side:** the console shows each device's last check-in, its channel (MQTT or HTTPS) and current backoff. Devices silent for more than 3 days plus a margin are flagged as offline.

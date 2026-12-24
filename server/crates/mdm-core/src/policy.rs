@@ -351,6 +351,9 @@ pub enum CommandType {
     /// Linux: set up the missing dependencies in `params.recipes` once, where the device's policy
     /// asks for an approval (`mdm_core::device_setup`; docs/contracts/v1.md §48).
     DeviceSetup,
+    /// Windows, Linux, FreeBSD: change the computer's own host name (`params`:
+    /// `mdm_core::device_name::SetHostname`; docs/contracts/v1.md §65).
+    SetHostname,
     #[serde(other)]
     Unknown,
 }
@@ -383,6 +386,7 @@ impl CommandType {
             CommandType::RansomwareAction => "ransomware_action",
             CommandType::PauseWorkApps => "pause_work_apps",
             CommandType::DeviceSetup => "device_setup",
+            CommandType::SetHostname => "set_hostname",
             CommandType::Unknown => "unknown",
         }
     }

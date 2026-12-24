@@ -450,6 +450,47 @@ pub async fn find_host(
     Ok(None)
 }
 
+/// What the server knows already about a machine that is to be registered ([`known_machine`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Known {
+    /// A device that isn't retired runs on it.
+    Enrolled,
+    /// It is registered.
+    Registered,
+}
+
+/// Whether any of these identifiers belongs to an enrolled device (through its own serial number
+/// or the machine it was installed on) or to a registered machine. A machine that only booted
+/// once, without either, is `None`.
+pub async fn known_machine(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    smbios_uuid: Option<&str>,
+    serial: Option<&str>,
+    macs: &[String],
+) -> sqlx::Result<Option<Known>> {
+    let (enrolled, registered): (bool, bool) = sqlx::query_as(
+        "WITH h AS (
+             SELECT registered, device_id FROM boot_hosts
+              WHERE tenant_id = $1 AND (smbios_uuid = $2 OR serial = $3 OR macs && $4))
+         SELECT EXISTS (SELECT 1 FROM devices d
+                         WHERE d.tenant_id = $1 AND d.status <> 'retired'
+                           AND (d.serial = $3 OR d.id IN (SELECT device_id FROM h))),
+                EXISTS (SELECT 1 FROM h WHERE registered)",
+    )
+    .bind(tenant_id)
+    .bind(smbios_uuid)
+    .bind(serial)
+    .bind(macs)
+    .fetch_one(conn)
+    .await?;
+    Ok(match (enrolled, registered) {
+        (true, _) => Some(Known::Enrolled),
+        (_, true) => Some(Known::Registered),
+        _ => None,
+    })
+}
+
 /// Record a boot: fill in facts the host didn't have yet (never overwrite a registered identity
 /// with a different one) and remember when and from where it booted.
 pub async fn touch_host(

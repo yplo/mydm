@@ -376,6 +376,26 @@ pub async fn resolve(host: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> 
     Ok(tokio::net::lookup_host((host, port)).await?.collect())
 }
 
+/// [`resolve`] for code that isn't async. Everything that looks the server's name up goes through
+/// one of the two: the system's resolver alone doesn't know a device address without a record.
+pub fn resolve_blocking(host: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
+    use std::net::ToSocketAddrs;
+    if let Some(parent) = mdm_core::device_address::dns_fallback(host) {
+        if !no_record(host) {
+            let full = format!("{}.", host.trim_end_matches('.'));
+            let found = (full.as_str(), port).to_socket_addrs();
+            note_record(host, found.is_ok());
+            if let Ok(a) = found {
+                return Ok(a.collect());
+            }
+        }
+        if let Ok(a) = (parent, port).to_socket_addrs() {
+            return Ok(a.collect());
+        }
+    }
+    Ok((host, port).to_socket_addrs()?.collect())
+}
+
 struct DeviceDns;
 
 impl reqwest::dns::Resolve for DeviceDns {
@@ -563,22 +583,31 @@ impl Client {
         body: Option<&B>,
         etag: Option<&str>,
     ) -> Result<Resp> {
-        let mut r = self
-            .http
-            .request(method, format!("{}{path}", self.base))
-            .header(
-                "Mdm-Agent-Version",
-                format!("{AGENT_VERSION}; device-api=1"),
-            );
-        if let Some(t) = &self.bearer {
-            r = r.bearer_auth(t);
-        }
+        let mut r = self.request(method, path);
         if let Some(e) = etag {
             r = r.header(header::IF_NONE_MATCH, e);
         }
         if let Some(b) = body {
             r = r.json(b);
         }
+        self.answer(r).await
+    }
+
+    fn request(&self, method: Method, path: &str) -> reqwest::RequestBuilder {
+        let r = self
+            .http
+            .request(method, format!("{}{path}", self.base))
+            .header(
+                "Mdm-Agent-Version",
+                format!("{AGENT_VERSION}; device-api=1"),
+            );
+        match &self.bearer {
+            Some(t) => r.bearer_auth(t),
+            None => r,
+        }
+    }
+
+    async fn answer(&self, r: reqwest::RequestBuilder) -> Result<Resp> {
         let resp = r
             .send()
             .await
@@ -735,6 +764,19 @@ impl Client {
     pub async fn post<B: Serialize>(&self, path: &str, body: &B) -> Result<Resp> {
         self.send(Method::POST, path, Some(body), None).await
     }
+
+    pub async fn delete(&self, path: &str) -> Result<Resp> {
+        self.send::<()>(Method::DELETE, path, None, None).await
+    }
+
+    /// Send a file's bytes.
+    pub async fn put_bytes(&self, path: &str, kind: &str, body: Vec<u8>) -> Result<Resp> {
+        let r = self
+            .request(Method::PUT, path)
+            .header(header::CONTENT_TYPE, kind)
+            .body(body);
+        self.answer(r).await
+    }
 }
 
 /// Before enrollment: connect once, take the chain the server presents, and return the root
@@ -844,8 +886,18 @@ pub fn client_for(st: &crate::state::State, device_key: Option<&str>) -> Result<
 
 #[cfg(test)]
 mod tests {
-    use super::still_missing;
+    use super::{resolve_blocking, still_missing};
+    use std::net::SocketAddr;
     use std::time::{Duration, Instant};
+
+    /// The network troubleshooter, the MyDM connection policy and the ransomware cut-off look the
+    /// server up without async: a device address with no record leads to the console's name.
+    #[test]
+    fn a_device_address_without_a_record_is_where_the_console_is() {
+        let a = resolve_blocking("mydm-device.127.0.0.1", 8443).unwrap();
+        assert_eq!(a, vec!["127.0.0.1:8443".parse::<SocketAddr>().unwrap()]);
+        assert!(resolve_blocking("other.127.0.0.1", 8443).is_err());
+    }
 
     #[test]
     fn a_missing_record_is_remembered_for_the_set_time() {

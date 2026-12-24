@@ -61,6 +61,16 @@ public final class StoreList {
         return true;
     }
 
+    /**
+     * How long to wait after the last key before searching, in milliseconds. Unapproved apps are
+     * searched on the server ({@code remote}): a letter or two may be a slip and matches most of
+     * them, so it waits longer. In scripts such as Chinese, two characters are often a name.
+     */
+    public static long typingPause(String query, boolean remote) {
+        String q = query == null ? "" : query.trim();
+        return remote && q.matches("[\\x20-\\x7e]{1,2}") ? 1000 : 250;
+    }
+
     private static boolean contains(String s, String w) {
         return s != null && s.toLowerCase(Locale.ROOT).contains(w);
     }

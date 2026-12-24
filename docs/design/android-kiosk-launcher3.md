@@ -14,6 +14,7 @@ Build spec, 14 Dec 2026, **approved by the owner on 14 Dec 2026** with both reco
 - [Failure cases](#failure-cases)
 - [Tests](#tests)
 - [Left for later](#left-for-later)
+- [Build spec: kiosk home screen options](#build-spec-kiosk-home-screen-options)
 - [Decisions for the owner](#decisions-for-the-owner)
 <!-- toc:end -->
 
@@ -100,6 +101,34 @@ If the fork crashes three times within ten minutes, the agent puts `KioskActivit
 ## Left for later
 
 Progress banner for installs on the home screen; wallpaper and icon grid size from the kiosk profile; a multi-app kiosk on the parent profile of company-owned work profiles.
+
+## Build spec: kiosk home screen options
+
+*22 Dec 2026, built on branch `feature/kiosk-home`; not merged before the owner approves it. Carries out the first two items of "Left for later".*
+
+**Setting.** A new type `android.kiosk_home@1`, since `android.kiosk@1` is published and never edited. It applies to multi-app kiosks:
+
+| Field | Values | Default |
+| --- | --- | --- |
+| `wallpaper.image` | A picture from the content store, with the console's upload and generator | The phone's own, or that of `android.branding@1` |
+| `columns` | 3 to 6 | As the launcher picks for the screen |
+| `rows` | 3 to 8 | The same |
+| `icon_size` | `small`, `medium`, `large` | `medium` |
+| `show_installs` | on, off | on |
+
+**Wallpaper.** The launcher draws it behind the apps itself. The phone's wallpaper isn't touched, so nothing has to be put back when the kiosk ends, and it wins over `android.branding@1` only while the kiosk is shown.
+
+**Grid.** More columns than fit with icons a finger can hit (48 dp) are lowered to what fits. Apps keep their order when the grid changes and go on to further pages.
+
+**Installs.** While the agent installs or updates one of the kiosk's apps, a bar at the bottom says so: "Installing Notes, 40 %", "Waiting for Wi-Fi", "Could not install Notes". It can't be tapped, takes no notification permission, and goes away 10 seconds after the last install. An app being updated stays in its place, greyed, instead of disappearing.
+
+**Compatibility.** An older agent reports the type `unsupported`, which counts as compliant, and keeps its home screen. With a single-app kiosk or none, the setting is reported as applied and does nothing. After three crashes the basic grid takes over as today, without these options. No server migration.
+
+**Tests.** Grid and order as JVM tests in `android/core`; emulator run in portrait and landscape: wallpaper, grid, an install from start to end, an update, dropping the setting, an agent without it.
+
+**As built.** The agent works the setting out (`backend/KioskLookManager`) and hands it to the launcher in the kiosk's configuration under `home`. The launcher takes the grid and icon size in `InvariantDeviceProfile` and draws the picture (`launcher/KioskLook`); a change starts its activity anew. The limits and the bar's choices are in `android/core` (`KioskHome.grid`, `KioskInstalls`), the bar is the agent's (`ui/KioskInstallBar`). Without the setting nothing changes: the bar shows only with it. The percentage counts the download; while Android installs, the bar moves without a number. A fallback to the basic grid is tried again when this setting changes too.
+
+**Decision for the owner:** build it as above (recommended), or leave the home screen as it is.
 
 ## Decisions for the owner
 

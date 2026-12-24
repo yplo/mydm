@@ -168,7 +168,7 @@ async fn scripts_library_runs_and_results(opts: PgPoolOptions, connect: PgConnec
             .with_content(store.clone()),
     );
     let dev = mdm_device::router(
-        mdm_device::AppState::new(pool.clone())
+        mdm_device::AppState::new(mdm_db::roles::as_device(&pool))
             .with_kek(mdm_signer::Kek::parse(&spec).unwrap())
             .with_content(store.clone()),
     );

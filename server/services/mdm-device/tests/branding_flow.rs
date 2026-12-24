@@ -143,7 +143,7 @@ async fn branding_images(opts: PgPoolOptions, connect: PgConnectOptions) {
             .with_content(store.clone()),
     );
     let device = mdm_device::router(
-        mdm_device::AppState::new(pool.clone())
+        mdm_device::AppState::new(mdm_db::roles::as_device(&pool))
             .with_kek(kek)
             .with_content(store.clone()),
     );
@@ -377,7 +377,7 @@ async fn content_only_for_the_devices_group(opts: PgPoolOptions, connect: PgConn
             .with_content(store.clone()),
     );
     let device = mdm_device::router(
-        mdm_device::AppState::new(pool.clone())
+        mdm_device::AppState::new(mdm_db::roles::as_device(&pool))
             .with_kek(kek)
             .with_content(store.clone()),
     );

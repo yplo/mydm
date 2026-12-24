@@ -38,11 +38,12 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
+use mdm_core::company_admin::{self, Choices};
 use mdm_core::secrets::{hash_secret, verify_secret};
 use mdm_db::{audit, settings, setup, users};
 use mdm_http::{check_len, guard, ApiError, ApiResult};
 use rand::RngCore;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::Mutex;
 
@@ -229,8 +230,22 @@ pub async fn status(State(st): State<AppState>) -> Response {
             "sources": ["unmanaged", "mydm", "wsus"],
             "mydm_available": crate::windows_update::mydm_address(&st).is_some(),
         },
+        // Names the administrator on devices can't have (company-admin design, "New and
+        // existing installations").
+        "reserved_accounts": mdm_core::user_signin::RESERVED_NAMES,
     }))
     .into_response()
+}
+
+/// What staging's internet check says so far (`waiting`, `reached`, `failed`), without its error
+/// text. `None`: there is nothing to check.
+fn internet_state(outcome: &str) -> Option<&'static str> {
+    match outcome.split(':').next() {
+        Some("pending") => Some("waiting"),
+        Some("reached") => Some("reached"),
+        Some("failed") => Some("failed"),
+        _ => None,
+    }
 }
 
 #[derive(Deserialize)]
@@ -247,6 +262,35 @@ pub async fn check_code(State(st): State<AppState>, Json(b): Json<Code>) -> Resp
         StatusCode::NO_CONTENT.into_response()
     } else {
         ApiError::Unauthorized.into_response()
+    }
+}
+
+/// Answer of `POST /api/v1/setup/wizard/internet`.
+#[derive(Debug, Serialize)]
+pub struct Internet {
+    /// `waiting`, `reached` or `failed`; `null`: there is nothing to check.
+    internet: Option<&'static str>,
+}
+
+/// `POST /api/v1/setup/wizard/internet`: whether staging reached the feeds so far, only for who
+/// holds the setup code.
+pub async fn internet(State(st): State<AppState>, Json(b): Json<Code>) -> Response {
+    if !st.wizard.is_open() {
+        return guard::unrecognised();
+    }
+    if !st.wizard.check(&b.code) {
+        return ApiError::Unauthorized.into_response();
+    }
+    let outcome = match st.pool.acquire().await {
+        Ok(mut c) => setup::outcome(&mut c, st.tenant_id, "internet_check").await,
+        Err(e) => Err(e),
+    };
+    match outcome {
+        Ok(o) => Json(Internet {
+            internet: o.as_deref().and_then(internet_state),
+        })
+        .into_response(),
+        Err(e) => ApiError::from(e).into_response(),
     }
 }
 
@@ -313,6 +357,10 @@ pub struct Apply {
     groups: Vec<String>,
     #[serde(default)]
     windows_updates: Option<WindowsUpdates>,
+    /// The local administrator and the MyDM sign-in in the default policies; absent: both, with
+    /// the name made from the organization's name.
+    #[serde(default)]
+    device_admin: Choices,
 }
 
 fn yes() -> bool {
@@ -439,6 +487,8 @@ async fn apply_checked(st: &AppState, b: Apply) -> ApiResult<Value> {
             .map_err(|e| ApiError::BadRequest(e.into()))?;
     }
 
+    b.device_admin.validate().map_err(ApiError::BadRequest)?;
+
     let mut tx = st.pool.begin().await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('setup_steps', 0))")
         .execute(&mut *tx)
@@ -511,6 +561,11 @@ async fn apply_checked(st: &AppState, b: Apply) -> ApiResult<Value> {
     // Proxy (MDM_PROXY and MDM_NO_PROXY fix them instead).
     if env_set("MDM_PROXY").is_none() && !b.proxy_url.trim().is_empty() {
         set(&mut tx, st, "network.proxy_url", json!(b.proxy_url.trim())).await?;
+        // A check that failed without the proxy says nothing about the way through it.
+        let before = setup::outcome(&mut tx, st.tenant_id, "internet_check").await?;
+        if before.is_some_and(|o| internet_state(&o) == Some("failed")) {
+            setup::set_outcome(&mut tx, st.tenant_id, "internet_check", "pending").await?;
+        }
     }
     if env_set("MDM_NO_PROXY").is_none() && !b.no_proxy.trim().is_empty() {
         set(&mut tx, st, "network.no_proxy", json!(b.no_proxy.trim())).await?;
@@ -602,6 +657,13 @@ async fn apply_checked(st: &AppState, b: Apply) -> ApiResult<Value> {
             made_groups.push(json!({"id": g.id, "name": name, "platform": platform}));
         }
     }
+    // There are no signing keys yet: the setup step `default_policies` puts the choices into the
+    // first version of each default policy once there are.
+    let mut device_admin = b.device_admin.clone();
+    if device_admin.name.is_empty() {
+        device_admin.name = company_admin::account_name(org.name.trim());
+    }
+    crate::company_admin::record(&mut tx, st.tenant_id, &device_admin).await?;
     let outcome = format!("done: Owner {}", made.join(", "));
     setup::claim(&mut tx, st.tenant_id, STEP, &outcome).await?;
     audit::append(
@@ -611,7 +673,8 @@ async fn apply_checked(st: &AppState, b: Apply) -> ApiResult<Value> {
         "setup.wizard",
         "setup:first_run_wizard",
         json!({"accounts": made, "require_second_factor": b.require_second_factor,
-               "feeds_off": off, "groups": made_groups.len(), "windows_updates": source}),
+               "feeds_off": off, "groups": made_groups.len(), "windows_updates": source,
+               "device_admin": device_admin}),
     )
     .await?;
     tx.commit().await?;

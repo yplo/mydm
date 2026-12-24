@@ -87,6 +87,8 @@ sudo k3s kubectl -n gitlab-runner rollout restart deployment gitlab-runner
 
 **App on Kubernetes (Helm chart)** installs any Helm chart: its repository, name and version, its values, limits for the namespace and the secrets it waits for. For devices without internet, upload the chart as a `.tgz` file (700 KB at most). Give each app a namespace of its own.
 
+**Seeing what runs:** the device's page, Inventory, **Containers** lists the k3s cluster with its nodes, its Helm apps with their chart version and state, its workloads and the pods that run now, build jobs included. That also works for a k3s and apps you installed yourself, and for other Kubernetes distributions ([Web admin guide](WEB-ADMIN.md#devices)).
+
 ## A Windows host
 
 Windows 10 2004 or later, or Windows 11, x64, with virtualization on in the firmware.

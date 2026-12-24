@@ -107,6 +107,17 @@ pub struct InventoryReportResponse {
     /// agent sends. Absent from older servers, which refuse such a report instead.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ignored: Vec<String>,
+    /// Icons from the app list the server doesn't have, by SHA-256: the agent sends each to
+    /// `PUT /device/v1/app-icons/{sha256}`. Absent from older servers, which never ask.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub icons_wanted: Vec<String>,
+}
+
+/// `GET /device/v1/app-icons`: what the server still wants, after the agent sent some.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct IconsWanted {
+    #[serde(default)]
+    pub icons_wanted: Vec<String>,
 }
 
 /// `POST /device/v1/checkin`
@@ -198,6 +209,11 @@ pub const CAP_UNENROLL_KEEP_SETTINGS: &str = "unenroll_keep_settings";
 /// Capability: the agent understands the `update_agent` command (contract §14). Older agents get
 /// a `sync` instead and find the update at their next hourly check.
 pub const CAP_UPDATE_AGENT_COMMAND: &str = "update_agent_command";
+
+/// Capability: the agent knows `existing` and `disable_builtin` in `desktop.credential_rotation@1`.
+/// Older agents ignore both, so they would take over an account of the name that is already there
+/// and leave the built-in Windows Administrator enabled (contract §13).
+pub const CAP_ACCOUNT_EXISTING: &str = "account_existing";
 
 /// Whether an `mdm` inventory section lists a capability (absent list: none).
 pub fn has_capability(mdm_section: &serde_json::Value, cap: &str) -> bool {

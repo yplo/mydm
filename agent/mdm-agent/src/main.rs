@@ -79,6 +79,16 @@ enum Cmd {
     },
     /// List the decoy files of ransomware protection on this device (administrators and root).
     Decoys,
+    /// Check why MyDM can't be reached (docs/design/network-troubleshooter.md). With
+    /// `--recover`, relax MyDM's own settings step by step until it answers; they come back after
+    /// the next sync, or after the setting's longest relaxation.
+    Netcheck {
+        #[arg(long)]
+        recover: bool,
+        /// Print the report as JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Audit this device against a compliance profile file (nothing changes). Exits 2 when the
     /// device is not compliant.
     Compliance {
@@ -121,6 +131,15 @@ enum Cmd {
     Admin {
         #[command(subcommand)]
         cmd: AdminCmd,
+    },
+    /// Ask your IT department to take this device out of management, where its policy allows it.
+    RequestRemoval {
+        /// Why.
+        #[arg(long, required_unless_present = "withdraw")]
+        reason: Option<String>,
+        /// Take your waiting request back.
+        #[arg(long, conflicts_with = "reason")]
+        withdraw: bool,
     },
 }
 
@@ -631,8 +650,40 @@ async fn main_inner() -> Result<()> {
                 }
             }
         }
+        Cmd::RequestRemoval { reason, withdraw } => {
+            let mut c = mdm_ui_core::Client::connect()?;
+            let a = if withdraw {
+                c.removal_withdraw()?
+            } else {
+                c.removal_request(&reason.unwrap_or_default())?
+            };
+            match a.request {
+                Some(r) => println!(
+                    "{}",
+                    serde_json::to_value(r.state)?.as_str().unwrap_or("unknown")
+                ),
+                None => println!("no request"),
+            }
+        }
         Cmd::KioskUnlock => mdm_agent::signin::unlock_console(false)?,
         Cmd::OfflineUnlock => mdm_agent::signin::unlock_console(true)?,
+        Cmd::Netcheck { recover, json } => {
+            let plugins = mdm_agent::plugins::all();
+            // Asked from a terminal: the person running it has agreed to every step.
+            let r = mdm_agent::netcheck::run(
+                &store,
+                &sys,
+                &plugins,
+                mdm_core::netcheck::Trigger::Person,
+                recover,
+                &|_| Some(true),
+            )?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&r)?);
+            } else {
+                mdm_agent::netcheck::print(&r);
+            }
+        }
         Cmd::Decoys => {
             for p in mdm_agent::ransomware::decoys(&store.dir)? {
                 println!("{}", p.display());
@@ -640,6 +691,10 @@ async fn main_inner() -> Result<()> {
         }
         Cmd::Inventory { section } => {
             let mut inv = mdm_agent::inventory::collect(&sys);
+            if section.as_deref() == Some(mdm_core::games::SECTION) {
+                // Also where no policy asks for it: this prints it, and sends nothing.
+                mdm_agent::inventory::add_games(&mut inv, &sys, true, &Default::default());
+            }
             if let Some(name) = section {
                 inv.retain(|k, _| *k == name);
                 anyhow::ensure!(!inv.is_empty(), "no inventory section `{name}`");
@@ -683,7 +738,10 @@ async fn main_inner() -> Result<()> {
                 }
             }
             Some(st) => {
-                println!("server:       {}", st.server);
+                println!(
+                    "server:       {}",
+                    mdm_core::device_address::shown(&st.server)
+                );
                 println!("device:       {}", st.device_id);
                 println!("tenant:       {}", st.tenant_id);
                 println!(

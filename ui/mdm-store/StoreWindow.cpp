@@ -172,6 +172,14 @@ namespace MyDMStore
         });
         search.TextChanged([this](auto&&, auto&&) {
             typing.Stop();
+            // Unapproved apps are searched on the server: a letter or two may be a slip, so it
+            // waits longer (as store.js).
+            std::wstring q(search.Text());
+            while (!q.empty() && q.back() == L' ') q.pop_back();
+            while (!q.empty() && q.front() == L' ') q.erase(0, 1);
+            bool shortQuery = showUnapproved && (q.size() == 1 || q.size() == 2);
+            for (wchar_t c : q) shortQuery = shortQuery && c >= 0x20 && c <= 0x7e;
+            typing.Interval(std::chrono::milliseconds(shortQuery ? 1000 : 250));
             typing.Start();
         });
         Grid::SetColumn(search, 1);

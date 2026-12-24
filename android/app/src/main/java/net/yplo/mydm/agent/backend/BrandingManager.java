@@ -6,12 +6,10 @@ package net.yplo.mydm.agent.backend;
 import android.app.WallpaperManager;
 import android.content.Context;
 import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 
 import com.github.openjson.JSONObject;
 
 import net.yplo.mydm.agent.net.HttpClient;
-import net.yplo.mydm.core.B64;
 
 import java.io.File;
 import java.io.IOException;
@@ -28,16 +26,13 @@ import java.util.List;
  */
 final class BrandingManager {
     static final String STATE = "branding";
-    private static final long MAX_IMAGE = 30L * 1024 * 1024;
-    /** Longest edge of the decoded bitmap: enough for any phone or tablet, small enough for memory. */
-    private static final int MAX_EDGE = 4096;
 
     private final Context ctx;
-    private final HttpClient http;
+    private final PolicyImages images;
 
     BrandingManager(Context ctx, HttpClient http) {
         this.ctx = ctx;
-        this.http = http;
+        this.images = new PolicyImages(ctx, http, "branding");
     }
 
     /**
@@ -105,9 +100,9 @@ final class BrandingManager {
                 && (asDefault || s.optInt("id", Integer.MIN_VALUE) == current)) {
             return false;
         }
-        File f = image(sha);
+        File f = images.get(sha);
         if (f == null) return null;
-        Bitmap bm = decode(f);
+        Bitmap bm = PolicyImages.decode(f);
         if (bm == null) throw new IOException("the " + key + " image is not a picture Android can read");
         try {
             wm.setBitmap(bm, null, true, flags);
@@ -121,61 +116,14 @@ final class BrandingManager {
         return true;
     }
 
-    private File dir() {
-        File d = new File(ctx.getFilesDir(), "branding");
-        //noinspection ResultOfMethodCallIgnored
-        d.mkdirs();
-        return d;
-    }
-
-    /** The cached image, downloaded when missing; {@code null} when it can't be fetched now. */
-    private File image(String sha) throws IOException {
-        File f = new File(dir(), sha + ".img");
-        if (f.exists()) {
-            if (B64.sha256Hex(java.nio.file.Files.readAllBytes(f.toPath())).equals(sha)) return f;
-            //noinspection ResultOfMethodCallIgnored
-            f.delete();
-        }
-        if (http == null) return null;
-        try {
-            http.download(sha, f, MAX_IMAGE);
-        } catch (IOException e) {
-            // Offline or not there yet: the next sync tries again.
-            return null;
-        }
-        return f;
-    }
-
-    static int sampleSize(int width, int height, int maxEdge) {
-        int s = 1;
-        while (Math.max(width, height) / s > maxEdge) s *= 2;
-        return s;
-    }
-
-    private static Bitmap decode(File f) {
-        BitmapFactory.Options o = new BitmapFactory.Options();
-        o.inJustDecodeBounds = true;
-        BitmapFactory.decodeFile(f.getPath(), o);
-        if (o.outWidth <= 0 || o.outHeight <= 0) return null;
-        BitmapFactory.Options d = new BitmapFactory.Options();
-        d.inSampleSize = sampleSize(o.outWidth, o.outHeight, MAX_EDGE);
-        return BitmapFactory.decodeFile(f.getPath(), d);
-    }
-
     /** Remove cached images the state no longer names. */
     private void prune(JSONObject state) {
-        File[] files = dir().listFiles();
-        if (files == null) return;
-        for (File f : files) {
-            String name = f.getName();
-            boolean keep = false;
-            for (String k : new String[] {"home", "lock"}) {
-                JSONObject s = state.optJSONObject(k);
-                if (s != null && name.equals(s.optString("sha256") + ".img")) keep = true;
-            }
-            //noinspection ResultOfMethodCallIgnored
-            if (!keep && !name.endsWith(".part")) f.delete();
+        List<String> keep = new ArrayList<>();
+        for (String k : new String[] {"home", "lock"}) {
+            JSONObject s = state.optJSONObject(k);
+            if (s != null) keep.add(s.optString("sha256"));
         }
+        images.keep(keep);
     }
 
     /** The setting was dropped: the system's own wallpaper comes back. */
@@ -187,10 +135,6 @@ final class BrandingManager {
             return; // retried next sync
         }
         bs.remove(STATE);
-        File[] files = dir().listFiles();
-        if (files != null) for (File f : files) {
-            //noinspection ResultOfMethodCallIgnored
-            f.delete();
-        }
+        images.keep(new ArrayList<>());
     }
 }

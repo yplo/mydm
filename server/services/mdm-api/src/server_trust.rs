@@ -139,12 +139,26 @@ pub async fn publish_now(st: &AppState) {
 
 pub fn spawn(st: AppState) {
     tokio::spawn(async move {
+        let mut tick: u64 = 0;
+        let mut connection_published = false;
         loop {
             publish_now(&st).await;
             // The default policies' trust stores follow the roots too (also after an upgrade).
             if let Err(e) = crate::default_policies::sync_roots(&st).await {
                 tracing::warn!(error = %format!("{e:#}"), "default policies: MyDM's roots not updated");
             }
+            // MyDM connection follows the server's addresses (docs/design/server-access-policy.md):
+            // at start and every 15 minutes, so round-robin answers don't publish every minute;
+            // every minute until it is first published (it waits for the roots policy).
+            if !connection_published || tick.is_multiple_of(15) {
+                match crate::server_access::sync(&st).await {
+                    Ok(published) => connection_published |= published,
+                    Err(e) => {
+                        tracing::warn!(error = %format!("{e:#}"), "MyDM connection policy not updated")
+                    }
+                }
+            }
+            tick += 1;
             tokio::time::sleep(EVERY).await;
         }
     });

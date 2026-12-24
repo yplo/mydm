@@ -157,7 +157,7 @@ async fn manages_a_server_end_to_end(opts: PgPoolOptions, connect: PgConnectOpti
     ))
     .await;
     let device = serve(mdm_device::router(
-        mdm_device::AppState::new(pool.clone()).with_kek(kek),
+        mdm_device::AppState::new(mdm_db::roles::as_device(&pool)).with_kek(kek),
     ))
     .await;
     let config = std::env::temp_dir().join(format!("mdmctl-test-{}.json", uuid::Uuid::new_v4()));
@@ -323,6 +323,20 @@ async fn manages_a_server_end_to_end(opts: PgPoolOptions, connect: PgConnectOpti
     assert_eq!(mine["items"][0]["asset_tag"], "A-1");
     assert_eq!(mine["items"][0]["primary_user_name"], "Alice A");
 
+    // A name of the admin's own, and back to the one the device reports.
+    let reported = mine["items"][0]["reported_hostname"].clone();
+    let named = lab
+        .admin(&["-o", "json", "devices", "rename", &dev, "Front desk"])
+        .await
+        .json();
+    assert_eq!(named["device"]["hostname"], "Front desk", "{named}");
+    assert_eq!(named["device"]["reported_hostname"], reported);
+    let back = lab
+        .admin(&["-o", "json", "devices", "rename", &dev, "--reset"])
+        .await
+        .json();
+    assert_eq!(back["device"]["hostname"], reported, "{back}");
+
     // Settings sync: a link code, a limit, an account linked on the device and unlinked, the
     // app definitions.
     let code = lab
@@ -480,6 +494,43 @@ async fn manages_a_server_end_to_end(opts: PgPoolOptions, connect: PgConnectOpti
         .filter_map(|c| c["type"].as_str())
         .collect();
     assert_eq!(types, vec!["lock"]);
+
+    // A removal request a person sent from the device: listed, approved, taken back.
+    let rid = mdm_db::removal_requests::insert(
+        &mut pool.acquire().await.unwrap(),
+        DEFAULT_TENANT_ID,
+        &mdm_db::removal_requests::New {
+            device_id: dev.parse().unwrap(),
+            user_name: Some("ana"),
+            reason: "My own laptop",
+            automatic: false,
+            notice_secs: 300,
+        },
+    )
+    .await
+    .unwrap()
+    .expect("no other open request")
+    .to_string();
+    let open = lab.admin(&["removal-requests", "list"]).await;
+    assert!(open.stdout.contains("My own laptop"), "{}", open.stdout);
+    let r = lab
+        .admin(&[
+            "-o",
+            "json",
+            "removal-requests",
+            "approve",
+            &rid,
+            "--note",
+            "Bye",
+        ])
+        .await
+        .json();
+    assert_eq!(r["state"], "approved", "{r}");
+    let r = lab
+        .admin(&["-o", "json", "removal-requests", "cancel", &rid])
+        .await
+        .json();
+    assert_eq!(r["state"], "cancelled", "{r}");
 
     // A read-only API token: reads work, writes are refused with exit code 3.
     let ro = lab

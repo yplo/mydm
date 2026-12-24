@@ -218,6 +218,8 @@ agent switches to the basic grid below and says so in the setting's detail ("bas
 use"); a new kiosk policy or an agent update tries the launcher again. `single_app` kiosks are
 unchanged.
 
+Add **Kiosk home screen (Android)** (`android.kiosk_home@1`) to the policy for a wallpaper, a grid, an icon size and a bar about installs of its own: [Managing Android devices](ANDROID-MANAGEMENT.md#kiosk).
+
 ![Android multi-app kiosk home screen](images/android-kiosk-home.png)
 
 The basic grid, used after the launcher stopped:

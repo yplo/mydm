@@ -81,9 +81,11 @@ At its first start the edge makes a key, sends a certificate request with the to
 
 ### Moving off the old edge
 
-Before the edge cache, an edge was started with `MDM_ROLE=edge` and the **central database URL** (`MDM_DATABASE_URL`) instead of `MDM_SERVER_URL`. That old edge still starts, but it is deprecated and goes in a later release: it needs the database over the WAN and caches nothing. When one starts, its log says so, and it writes `edge.legacy_running` to the audit log when it starts and once a day while it runs (at most once per host and 12 hours). Until a week after the last entry, **Settings → MyDM updates → After the upgrade** lists **Edges on the central database** with the host names, and Owners and Admins see the upgrade banner on every page.
+Before the edge cache, an edge was started with `MDM_ROLE=edge` and the **central database URL** (`MDM_DATABASE_URL`) instead of `MDM_SERVER_URL`. Releases up to 26.12.22 still ran it with a warning; later releases don't have it. An edge host started that way on a newer image stops at once and its log says `MDM_ROLE=edge needs MDM_SERVER_URL`. The new edge serves files only, so devices that were enrolled with the old edge's address as their server need that name to lead to the central server before you switch the old edge off.
 
-To move it: add the site and an edge here, then start the host again with the env file above (`MDM_SERVER_URL` and a join token, no `MDM_DATABASE_URL`). The check clears a week after the old edge stopped.
+To move it: add the site and an edge here, then start the host again with the env file above (`MDM_SERVER_URL` and a join token, no `MDM_DATABASE_URL`).
+
+A host that still runs an older image keeps noting itself in the audit log (`edge.legacy_running`, daily). Until a week after its last entry, **Settings → MyDM updates → After the upgrade** lists **Edges on the central database** with the host names.
 
 ## Watching and revoking edges
 

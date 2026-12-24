@@ -14,6 +14,7 @@
 
 const W = "windows";
 const L = "linux";
+const F = "freebsd";
 
 export const MAP = [
   // --- Windows: passwords, lockout, accounts ---
@@ -174,6 +175,55 @@ export const MAP = [
   [L, "pkg-telnet-server", "CM-7", "2.2.4 2.2.5"],
   [L, "pkg-(rsh-client|telnet-client|inetutils-telnet|ftp-client|tftp-client)|svc-(ftp-server|telnet-server|tftp-server)", "CM-7", "2.2.4 2.2.5"],
   [L, "pkg-(nis-client|talk-client)|svc-(autofs|avahi|dhcp-server|dns-server|dnsmasq|ldap-server|mail-access|nfs-server|nis-server|cups|rpcbind|rsync|samba|snmp|web-proxy|apache|nginx|xinetd)|apport-off", "CM-7", "2.2.4"],
+  // --- FreeBSD: the same controls as the Linux rules of the same meaning ---
+  [F, "pam-passwdqc-.*", "IA-5(1)", "8.3.6"],
+  [F, "login-conf-max-age", "IA-5", "8.3.9"],
+  [F, "login-conf-hash", "IA-5(1) SC-13", "8.3.2"],
+  [F, "shadowed-passwords", "IA-5(1)", "8.3.2"],
+  [F, "master-passwd-permissions", "AC-3 IA-5", "8.3.2"],
+  [F, "no-empty-passwords|ssh-empty-passwords|pam-nullok-.*", "IA-5", "8.3.1"],
+  [F, "uid0-root-only", "AC-6(5) IA-2", "8.2.1"],
+  [F, "ssh-max-auth-tries", "AC-7", "2.2.6"],
+  [F, "ssh-client-alive-.*", "AC-12 SC-10", "8.2.8"],
+  [F, "ssh-banner", "AC-8", ""],
+  [F, "ssh-root-login", "AC-6(2) IA-2", "2.2.6 8.2.2"],
+  [F, "ssh-access", "AC-3 AC-17", "7.2.2"],
+  [F, "ssh-(hostbased|ignore-rhosts|use-pam)", "IA-2 AC-17", "8.3.1"],
+  [F, "ssh-user-environment|ssh-.*-permissions", "CM-6 AC-3", "2.2.6"],
+  [F, "ssh-weak-.*", "AC-17(2) SC-8(1) SC-13", "2.2.7"],
+  [F, "ssh-log-level", "AU-12 AC-17(1)", "10.2.1"],
+  [F, "ssh-(login-grace|max-startups)", "SC-5", "2.2.6"],
+  [F, "pkg-sudo|su-restricted", "AC-6 AC-6(2)", "7.2.2"],
+  [F, "sudo-log-file", "AC-6(9) AU-12", "10.2.1.2"],
+  [F, "sudo-(password|reauth|timeout)", "IA-11 AC-6", "7.2.2"],
+  [F, "sudo-use-pty", "AC-6", "2.2.6"],
+  [F, "cron-allow|at-allow", "AC-3 AC-6", "7.2.2"],
+  [F, "(passwd|group|shells|crontab|cron-d|loader)-permissions|login-conf-umask|root-group", "AC-3 AC-6", "2.2.6"],
+  [F, "svc-auditd", "AU-2 AU-12", "10.2.1"],
+  [F, "audit-class-lo", "AU-2 AU-12 AC-17(1)", "10.2.1.4"],
+  [F, "audit-class-aa", "AU-2 AU-12 AC-6(9)", "10.2.1.2"],
+  [F, "audit-class-ad", "AU-12 AC-2(4) AC-6(9)", "10.2.1.2 10.2.1.5"],
+  [F, "audit-keep-logs", "AU-11", "10.5.1"],
+  [F, "audit-file-size", "AU-4", ""],
+  [F, "audit-dir-.*|audit-(control|user|event|class|warn)-.*", "AU-9", "10.3.2"],
+  [F, "tool-.*", "AU-9", "10.3.2"],
+  [F, "mount-var-audit", "AU-4 AU-9", ""],
+  [F, "svc-syslogd|syslog-configured", "AU-12", "10.2.1"],
+  [F, "syslog-remote", "AU-4", "10.3.3"],
+  [F, "syslog-no-remote-input", "CM-7", "2.2.4"],
+  [F, "newsyslog-modes", "AU-9", "10.3.1"],
+  [F, "svc-ntpd", "AU-8", "10.6.1"],
+  [F, "pkg-aide", "SI-7 SI-7(1)", "11.5.2"],
+  [F, "update-key|pkg-signatures", "SI-7", "6.3.3"],
+  [F, "svc-ipfw", "SC-7 SC-7(5)", "1.2.1 1.5.1"],
+  [F, "sysctl-net\\.inet6?\\.ip6?\\.forwarding", "CM-7 SC-7", "2.2.6"],
+  [F, "sysctl-net\\.inet\\.(tcp\\.syncookies|icmp\\.(bmcastecho|tstamprepl))", "SC-5", "2.2.6"],
+  [F, "sysctl-net\\..*", "CM-6 SC-7", "2.2.6"],
+  [F, "sysctl-kern\\.elf64\\.aslr\\.enable", "SI-16", "2.2.6"],
+  [F, "savecore-off|dumpdev-off", "SC-4", "2.2.6"],
+  [F, "mount-tmp(-.*)?", "CM-6", "2.2.6"],
+  [F, "svc-(telnet|ftp|tftp)-server", "CM-7", "2.2.4 2.2.5"],
+  [F, "svc-.*|mta-local-only|kmod-(ext2fs|sctp)", "CM-7", "2.2.4"],
 ];
 
 const compiled = MAP.map(([platform, re, nist, pci]) => ({ platform, re: new RegExp(`^(?:${re})$`), nist: nist.split(" ").filter(Boolean), pci: pci.split(" ").filter(Boolean), used: false }));

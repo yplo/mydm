@@ -10,11 +10,14 @@ One file per part of MyDM: what it does, how it works, its rules and decisions. 
 | [ChromeOS](chromeos.md) | Planned: managed Chromebooks through an optional Google connector (spec, 4 Dec 2026) |
 | [User settings sync (end-to-end encrypted)](user-settings-sync.md) | Approved 5 Dec 2026, being built: developer credentials, browser data, KeePass, Credential Manager and Windows settings synced between a person's devices (5 Dec 2026) |
 | [FreeBSD agent](freebsd-agent.md) | Planned: the Rust agent for FreeBSD (spec, 4 Dec 2026) |
+| [Games in the inventory](games-inventory.md) | Approved by the owner (23 Dec 2026): games installed through launchers and stores, for finding and blocking them |
 | [Identity, single sign-on and sign-in security](identity-sso-and-sign-in-security.md) | Proposal (5 Dec 2026): identity providers (OIDC, SAML; Entra ID as example) per surface and OS, MyDM as SSO provider, security keys, TOTP and HOTP at the OS sign-in registered from the tray; step 1 (Entra-ready console OIDC, `identity_providers`) built |
 | [Rust-first server, fewer services](rust-first-server-fewer-services.md) | — |
+| [A database login per service](database-roles-per-service.md) | — |
 | [Plugin modules](plugin-modules.md) | — |
 | [Dependency checks and automatic setup](dependency-checks-and-automatic-setup.md) | — |
 | [Offline content](offline-content.md) | [Pass-through downloads (proxy instead of storing)](offline-content.md#pass-through-downloads-proxy-instead-of-storing) |
+| [Driver updates on every platform](driver-updates-on-every-platform.md) | Linux and FreeBSD hardware and driver packages, rules per platform (spec awaiting approval, 21 Dec 2026) |
 | [Windows updates from the WSUS catalog](windows-updates-from-the-wsus-catalog.md) | [Distribution through the WSUS channel](windows-updates-from-the-wsus-catalog.md#distribution-through-the-wsus-channel) · [Driver updates from Windows Update (planned 1 Dec 2026; built on branch `feature/driver-updates`, 2 Dec 2026, Windows 11 lab VM 10/10)](windows-updates-from-the-wsus-catalog.md#driver-updates-from-windows-update-planned-1-dec-2026-built-on-branch-featuredriver-updates-2-dec-2026-windows-11-lab-vm-1010) |
 | [Linux firmware updates (fwupd)](linux-firmware-updates-fwupd.md) | Planned (8 Dec 2026): firmware from the LVFS approved per group and installed with `fwupdmgr`; spec awaits the owner's approval |
 | [App lifecycle and internal app store](app-lifecycle-and-internal-app-store.md) | — |
@@ -26,21 +29,30 @@ One file per part of MyDM: what it does, how it works, its rules and decisions. 
 | [App provenance tracing](app-provenance-tracing.md) | Install-origin trust in app control, the install trace and the chain in the console are built (7 Dec 2026); learnt traces in policy, usual provenance per app and alerts are not |
 | [Ransomware protection](ransomware-protection.md) | Being built (12 Dec 2026) on `feature/ransomware-protection`: programs that destroy many files quickly are ended, blocked and reported; security path, awaits the owner's review |
 | [Web apps as installable apps](web-apps-as-installable-apps.md) | — |
-| [Waiting devices and pairing codes](waiting-devices-and-pairing-codes.md) | Spec awaiting the owner's approval (6 Dec 2026): pre-staged devices that an agent enrolls into with a one-time code; demo emulator and VM slots |
+| [Waiting devices and pairing codes](waiting-devices-and-pairing-codes.md) | Built, approved by the owner (23 Dec 2026): prepared devices that any agent joins with a short one-time code; emulator and VMs in the demo |
 | [Device inventory and change history](device-inventory-and-change-history.md) | — |
 | [Third-party antivirus](third-party-antivirus.md) | — |
 | [Replace device](replace-device.md) | — |
+| [Device names](device-names.md) | Built on `feature/rename-device` (24 Dec 2026): a name of the admin's own in MyDM, and changing the computer's host name |
+| [Device naming rules](device-naming-rules.md) | Built on `feature/device-naming` (24 Dec 2026): templates such as user and model that name devices by themselves |
 | [Unenrollment: user requests and remote unenroll](unenrollment-user-requests-and-remote-unenroll.md) | — |
+| [Removal requests: a person asks to take a device out of management](removal-requests.md) | — |
 | [Roaming, metered networks and user pause](roaming-metered-networks-and-user-pause.md) | — |
 | [Policy model](policy-model.md) | [Compare and merge policies](policy-model.md#compare-and-merge-policies) |
 | [Built-in default policy per platform](default-agent-policies.md) | Built 14 Dec 2026 on `feature/default-agent-policies`: a default group and agent policy per platform that devices enrolled without a group join |
+| [Company administrator and MyDM sign-in by default](company-admin-and-default-sign-in.md) | Spec approved by the owner (15 Dec 2026), not built yet: a local administrator named after the company, with its password in the vault, and sign-in with a MyDM username in the default policies and network installs |
 | [Policy drafts and install plans](policy-drafts-and-install-plans.md) | Approved 6 Dec 2026: unpublished drafts of a policy (built); signed short-lived approvals of a device's install plan (built on `feature/install-plans`, contract §38 awaiting review) |
+| [Policy stacking and exceptions](policy-stacking.md) | Approved 21 Dec 2026: a policy built from layers (templates, other policies, its own settings) and exceptions that relax single values, resolved by the server before signing; the untrusted device template |
+| [Keeping devices able to reach MyDM](server-access-policy.md) | Approved 21 Dec 2026: setting `mdm.server_access@1` and the built-in policy "MyDM connection" on every group (firewall holes, hosts entries, routes to MyDM) |
+| [Network troubleshooter on the device](network-troubleshooter.md) | Approved 21 Dec 2026: the agent diagnoses why it cannot reach MyDM and relaxes MyDM's own settings step by step, for a limited time, until it can (`mdm.network_recovery@1`) |
 | [Configurable settings](configurable-settings.md) | [Global server settings page (first build, 30 Nov 2026)](configurable-settings.md#global-server-settings-page-first-build-30-nov-2026) · [Device-side settings and group levels (approved and built 30 Nov 2026)](configurable-settings.md#device-side-settings-and-group-levels-approved-and-built-30-nov-2026) |
 | [Storage limits and logging controls](storage-limits-and-logging-controls.md) | — |
+| [Syslog and SIEM forwarding](syslog-and-siem-forwarding.md) (proposal) | — |
 | [Compliance configuration](compliance-configuration.md) | — |
 | [Platform implementation](platform-implementation.md) | — |
 | [Windows 7, 8 and 8.1 agent](windows-7-8-and-8-1-agent.md) | Built on branch `feature/win7-agent`: own agent build, network installs |
 | [Windows group policy without a domain](windows-group-policy-without-a-domain.md) | — |
+| [Windows endpoint security platform (WESP)](windows-endpoint-security-platform.md) | Proposal and spike (22 Dec 2026): tamper protection through Windows' own security driver; not possible today, since Microsoft admits only antivirus vendors |
 | [Windows service hardening](windows-service-hardening.md) | [What exists today](windows-service-hardening.md#what-exists-today) · [A. Setting type `windows.service@1`](windows-service-hardening.md#a-setting-type-windowsservice1) · [Inventory section `services` and the services catalogue](windows-service-hardening.md#inventory-section-services-and-the-services-catalogue) · [Baselines and templates](windows-service-hardening.md#baselines-and-templates) · [B. Hardening MyDM's own Windows service](windows-service-hardening.md#b-hardening-mydms-own-windows-service) · [Windows 7, 8 and 8.1](windows-service-hardening.md#windows-7-8-and-81) · [Compliance reporting](windows-service-hardening.md#compliance-reporting) · [Console, API and CLI](windows-service-hardening.md#console-api-and-cli) · [Build steps and exit tests](windows-service-hardening.md#build-steps-and-exit-tests) · [Decisions (approved by the owner on 3 Dec 2026 as recommended, in bold)](windows-service-hardening.md#decisions-approved-by-the-owner-on-3-dec-2026-as-recommended-in-bold) |
 | [USB device control](usb-device-control.md) | — |
 | [Location, lost mode and power-off protection](location-lost-mode-and-power-off-protection.md) | — |

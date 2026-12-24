@@ -163,11 +163,15 @@ pub async fn replace_counted(
     packages: &[NewPackage<'_>],
     stored: Option<&std::sync::atomic::AtomicU64>,
 ) -> sqlx::Result<()> {
-    sqlx::query("DELETE FROM feed_packages WHERE tenant_id = $1 AND feed_id = $2")
+    for table in ["feed_packages", "feed_package_ids"] {
+        sqlx::query(&format!(
+            "DELETE FROM {table} WHERE tenant_id = $1 AND feed_id = $2"
+        ))
         .bind(tenant_id)
         .bind(feed_id)
         .execute(&mut *conn)
         .await?;
+    }
     for chunk in packages.chunks(5000) {
         let col = |f: for<'b> fn(&'b NewPackage<'_>) -> Option<&'b str>| -> Vec<Option<String>> {
             chunk.iter().map(|p| f(p).map(str::to_string)).collect()
@@ -323,16 +327,124 @@ pub struct Package {
     pub category: Option<String>,
 }
 
+/// What a feed's index says about a package beyond its name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IdKind {
+    /// A key its installers leave in Windows' list of installed programs, in lower case.
+    Product,
+    /// The publisher they write there, as `mdm_feeds::matching::maker_key` reduces it.
+    Maker,
+}
+
+impl IdKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            IdKind::Product => "product",
+            IdKind::Maker => "maker",
+        }
+    }
+}
+
+/// Store the ids of a feed's packages, in the transaction that replaced the list ([`replace`]
+/// removes the old ones): (package id, kind, value).
+pub async fn replace_ids(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    feed_id: Uuid,
+    ids: &[(&str, IdKind, &str)],
+) -> sqlx::Result<()> {
+    for chunk in ids.chunks(20_000) {
+        sqlx::query(
+            "INSERT INTO feed_package_ids (tenant_id, feed_id, package_id, kind, value)
+             SELECT $1, $2, * FROM UNNEST($3::text[], $4::text[], $5::text[])
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(tenant_id)
+        .bind(feed_id)
+        .bind(chunk.iter().map(|i| i.0).collect::<Vec<_>>())
+        .bind(chunk.iter().map(|i| i.1.as_str()).collect::<Vec<_>>())
+        .bind(chunk.iter().map(|i| i.2).collect::<Vec<_>>())
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
+
+/// The packages of enabled feeds whose installers leave one of these keys (lower case), each with
+/// the key.
+pub async fn by_product(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    keys: &[String],
+) -> sqlx::Result<Vec<(String, Candidate)>> {
+    #[derive(FromRow)]
+    struct Row {
+        value: String,
+        #[sqlx(flatten)]
+        package: Candidate,
+    }
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT i.value, p.feed_id, f.name AS feed_name, f.kind AS feed_kind, p.package_id, p.name, p.version, p.publisher
+           FROM feed_package_ids i
+           JOIN feed_packages p ON p.tenant_id = i.tenant_id AND p.feed_id = i.feed_id AND p.package_id = i.package_id
+           JOIN app_feeds f ON f.tenant_id = i.tenant_id AND f.id = i.feed_id AND f.enabled
+          WHERE i.tenant_id = $1 AND i.kind = 'product' AND i.value = ANY($2)
+          ORDER BY i.value, p.package_id",
+    )
+    .bind(tenant_id)
+    .bind(keys)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(|r| (r.value, r.package)).collect())
+}
+
+/// What a feed's list says about a package: its newest version, and who makes it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Listed {
+    pub version: Option<String>,
+    /// The publisher the feed gives and the one the installers write, where the index tells.
+    pub makers: Vec<String>,
+}
+
+/// [`Listed`] of these packages (feed, package id as the feed writes it), by feed and id.
+pub async fn listed(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    packages: &[(Uuid, String)],
+) -> sqlx::Result<std::collections::HashMap<(Uuid, String), Listed>> {
+    type Row = (Uuid, String, String, Option<String>, Vec<String>);
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT p.feed_id, p.package_id, p.version, p.publisher,
+                ARRAY(SELECT i.value FROM feed_package_ids i
+                       WHERE i.tenant_id = p.tenant_id AND i.feed_id = p.feed_id
+                         AND i.package_id = p.package_id AND i.kind = 'maker')
+           FROM (SELECT DISTINCT * FROM UNNEST($2::uuid[], $3::text[])) k(f, id)
+           JOIN feed_packages p ON p.tenant_id = $1 AND p.feed_id = k.f AND p.package_id = k.id",
+    )
+    .bind(tenant_id)
+    .bind(packages.iter().map(|p| p.0).collect::<Vec<_>>())
+    .bind(packages.iter().map(|p| p.1.as_str()).collect::<Vec<_>>())
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(feed, id, version, publisher, mut makers)| {
+            makers.extend(publisher);
+            let listed = Listed {
+                version: Some(version),
+                makers,
+            };
+            ((feed, id), listed)
+        })
+        .collect())
+}
+
 /// Escape `%`, `_` and `\` for a LIKE pattern.
 pub fn like_escape(s: &str) -> String {
     s.replace('\\', "\\\\")
         .replace('%', "\\%")
         .replace('_', "\\_")
 }
-
-/// The text substring and fuzzy matching run on (indexed by `feed_packages_trgm`).
-const MATCH_TEXT: &str =
-    "lower(package_id || ' ' || coalesce(name, '') || ' ' || coalesce(keywords, ''))";
 
 /// A package that may be the same app as another ([`candidates`]).
 #[derive(Debug, Clone, FromRow)]
@@ -356,21 +468,17 @@ pub async fn candidates(
     word: &str,
     limit: i64,
 ) -> sqlx::Result<Vec<Candidate>> {
-    sqlx::query_as(&format!(
+    sqlx::query_as(
         "SELECT p.feed_id, f.name AS feed_name, f.kind AS feed_kind, p.package_id, p.name, p.version, p.publisher
-           FROM (SELECT feed_id, package_id, name, version, publisher, 0 AS o FROM feed_packages
-                  WHERE tenant_id = $1 AND lower(package_id) = ANY($2)
-                 UNION ALL
-                 SELECT feed_id, package_id, name, version, publisher, 1 FROM feed_packages
-                  WHERE tenant_id = $1 AND $3 <> '%%' AND {MATCH_TEXT} LIKE $3
-                    AND lower(package_id) <> ALL($2)) p
-           JOIN app_feeds f ON f.tenant_id = $1 AND f.id = p.feed_id AND f.enabled
-          ORDER BY p.o, length(coalesce(p.name, p.package_id)), p.package_id, f.name
-          LIMIT $4"
-    ))
+           FROM mdm_feed_package_candidates($1, $2, $3, $4)
+                WITH ORDINALITY k(feed_id, package_id, n)
+           JOIN feed_packages p ON p.tenant_id = $1 AND p.feed_id = k.feed_id AND p.package_id = k.package_id
+           JOIN app_feeds f ON f.tenant_id = $1 AND f.id = p.feed_id
+          ORDER BY k.n",
+    )
     .bind(tenant_id)
     .bind(ids)
-    .bind(format!("%{}%", like_escape(word)))
+    .bind((!word.is_empty()).then(|| format!("%{}%", like_escape(word))))
     .bind(limit)
     .fetch_all(pool)
     .await
@@ -386,7 +494,7 @@ pub async fn one(
     sqlx::query_as(
         "SELECT p.feed_id, f.name AS feed_name, f.kind AS feed_kind, p.package_id, p.name, p.version, p.publisher
            FROM feed_packages p JOIN app_feeds f ON f.tenant_id = p.tenant_id AND f.id = p.feed_id
-          WHERE p.tenant_id = $1 AND p.feed_id = $2 AND lower(p.package_id) = lower($3)
+          WHERE p.tenant_id = $1 AND p.feed_id = $2 AND p.package_id = mdm_feed_package_named($1, $2, $3)
           LIMIT 1",
     )
     .bind(tenant_id)
@@ -400,6 +508,10 @@ pub async fn one(
 /// synopsis, or the whole query as a near miss of the id, name or keywords. Exact and prefix
 /// matches first, then substring, then synopsis-only, then near misses. Returns the total too,
 /// for paging.
+///
+/// The matching runs in `mdm_feed_package_search` (migration `20261225000200_feed_search`): only
+/// there can it use the trigram indexes, since row-level security keeps a request's own query
+/// from them.
 pub async fn search(
     pool: &PgPool,
     tenant_id: Uuid,
@@ -409,62 +521,122 @@ pub async fn search(
     skip: i64,
     limit: i64,
 ) -> sqlx::Result<(i64, Vec<Package>)> {
-    let words: Vec<String> = query
+    if query.trim().is_empty() {
+        return browse(pool, tenant_id, feed_id, category, skip, limit).await;
+    }
+    let one = feed_id.map(|f| [f]);
+    let feeds = one.as_ref().map(|f| f.as_slice());
+    search_feeds(pool, tenant_id, feeds, query, category, skip, limit).await
+}
+
+/// [`search`] in some feeds' lists at once (`None` = every feed), for a query that has words.
+pub async fn search_feeds(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    feeds: Option<&[Uuid]>,
+    query: &str,
+    category: Option<&str>,
+    skip: i64,
+    limit: i64,
+) -> sqlx::Result<(i64, Vec<Package>)> {
+    let (words, q) = terms(query);
+    let page = |skip: i64, limit: i64| {
+        sqlx::query_as::<_, Hit>(
+            "SELECT feed_id, package_id, place, similarity, total
+               FROM mdm_feed_package_search($1, $2, $3, $4, $5, true, $6, $7)",
+        )
+        .bind(tenant_id)
+        .bind(feeds)
+        .bind(category)
+        .bind(&words)
+        .bind(&q)
+        .bind(skip)
+        .bind(limit)
+        .fetch_all(pool)
+    };
+    let hits = page(skip, limit).await?;
+    let total = match hits.first() {
+        Some(h) => h.total,
+        // A page past the end still says how many there are.
+        None if skip > 0 => page(0, 1).await?.first().map_or(0, |h| h.total),
+        None => 0,
+    };
+    let rows = sqlx::query_as(&format!(
+        "SELECT {PACKAGE_COLS} FROM UNNEST($2::uuid[], $3::text[]) WITH ORDINALITY k(f, id, n)
+           JOIN feed_packages p ON p.tenant_id = $1 AND p.feed_id = k.f AND p.package_id = k.id
+          ORDER BY k.n"
+    ))
+    .bind(tenant_id)
+    .bind(hits.iter().map(|h| h.feed_id).collect::<Vec<_>>())
+    .bind(
+        hits.iter()
+            .map(|h| h.package_id.clone())
+            .collect::<Vec<_>>(),
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok((total, rows))
+}
+
+const PACKAGE_COLS: &str = "p.feed_id, p.package_id, p.version, p.publisher, p.description, p.section, p.homepage, p.name, p.keywords, p.category";
+
+/// One match of `mdm_feed_package_search`.
+#[derive(Debug, Clone, FromRow)]
+pub struct Hit {
+    pub feed_id: Uuid,
+    pub package_id: String,
+    /// 0 the same id or name, 1 it starts so, 2 it contains the query, 3 every word is somewhere,
+    /// 4 a near miss.
+    pub place: i32,
+    pub similarity: f32,
+    pub total: i64,
+}
+
+/// A query as `mdm_feed_package_search` takes it: a pattern per word, and the whole text.
+pub fn terms(query: &str) -> (Vec<String>, String) {
+    let words = query
         .split_whitespace()
         .take(8)
         .map(|w| format!("%{}%", like_escape(&w.to_lowercase())))
         .collect();
-    let q = query.trim().to_lowercase();
-    // Near misses only for a query long enough to have trigrams worth comparing.
-    let fuzzy = q.chars().count() >= 3;
-    let words_match = format!(
-        "NOT EXISTS (SELECT 1 FROM unnest($3::text[]) w
-                      WHERE {MATCH_TEXT} NOT LIKE w AND lower(coalesce(description, '')) NOT LIKE w)"
+    (words, query.trim().to_lowercase())
+}
+
+/// The lists without a query: the shortest ids first. The total comes from the counts per
+/// category ([`categories`]), which one index holds.
+async fn browse(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    feed_id: Option<Uuid>,
+    category: Option<&str>,
+    skip: i64,
+    limit: i64,
+) -> sqlx::Result<(i64, Vec<Package>)> {
+    // Written out only when it is asked for, so that every plan can use its index. `''` finds the
+    // packages without a category: `fill_categories` leaves none with NULL.
+    let of_category = match category {
+        Some(_) => "p.category = $3",
+        None => "$3::text IS NULL",
+    };
+    let sql = format!(
+        "SELECT {PACKAGE_COLS} FROM feed_packages p
+          WHERE p.tenant_id = $1 AND ($2::uuid IS NULL OR p.feed_id = $2) AND {of_category}
+          ORDER BY length(p.package_id), lower(p.package_id)
+          OFFSET $4 LIMIT $5"
     );
-    let filter = format!(
-        "tenant_id = $1 AND ($2::uuid IS NULL OR feed_id = $2)
-         AND ($10::text IS NULL OR coalesce(category, '') = $10)
-         AND ({words_match} OR ($5 AND $4 <% {MATCH_TEXT}))"
-    );
-    let total: i64 = sqlx::query_scalar(&format!(
-        "SELECT count(*) FROM feed_packages WHERE {filter}"
-    ))
-    .bind(tenant_id)
-    .bind(feed_id)
-    .bind(&words)
-    .bind(&q)
-    .bind(fuzzy)
-    .bind(None::<String>)
-    .bind(None::<String>)
-    .bind(None::<i64>)
-    .bind(None::<i64>)
-    .bind(category)
-    .fetch_one(pool)
-    .await?;
-    let rows = sqlx::query_as(&format!(
-        "SELECT feed_id, package_id, version, publisher, description, section, homepage, name, keywords, category
-           FROM feed_packages WHERE {filter}
-          ORDER BY CASE WHEN $4 = '' THEN 4 WHEN lower(package_id) = $4 OR lower(name) = $4 THEN 0
-                        WHEN lower(package_id) LIKE $6 OR lower(name) LIKE $6 THEN 1
-                        WHEN {MATCH_TEXT} LIKE $7 THEN 2
-                        WHEN {words_match} THEN 3
-                        ELSE 4 END,
-                   CASE WHEN $4 = '' THEN 0 ELSE word_similarity($4, {MATCH_TEXT}) END DESC,
-                   length(package_id), lower(package_id)
-          OFFSET $8 LIMIT $9"
-    ))
-    .bind(tenant_id)
-    .bind(feed_id)
-    .bind(&words)
-    .bind(&q)
-    .bind(fuzzy)
-    .bind(format!("{}%", like_escape(&q)))
-    .bind(format!("%{}%", like_escape(&q)))
-    .bind(skip)
-    .bind(limit)
-    .bind(category)
-    .fetch_all(pool)
-    .await?;
+    let rows = sqlx::query_as(&sql)
+        .bind(tenant_id)
+        .bind(feed_id)
+        .bind(category)
+        .bind(skip)
+        .bind(limit)
+        .fetch_all(pool);
+    let (rows, counts) = tokio::try_join!(rows, categories(pool, tenant_id, feed_id))?;
+    let total = counts
+        .iter()
+        .filter(|(c, _)| category.is_none_or(|want| want == c))
+        .map(|(_, n)| n)
+        .sum();
     Ok((total, rows))
 }
 
@@ -505,11 +677,10 @@ pub async fn suggest(
              FROM app_sources s JOIN apps a ON a.tenant_id = s.tenant_id AND a.id = s.app_id
             WHERE s.tenant_id = $1 AND s.untracked_at IS NULL AND s.variant = '' AND (lower(s.package_id) LIKE $3 OR lower(a.name) LIKE $3)
            UNION ALL
-           SELECT 1, 'index', feed_id, package_id, coalesce(name, package_id), version, publisher,
-                  word_similarity($5, lower(package_id || ' ' || coalesce(name, '') || ' ' || coalesce(keywords, '')))
-             FROM feed_packages WHERE tenant_id = $1
-              AND (lower(package_id || ' ' || coalesce(name, '') || ' ' || coalesce(keywords, '')) LIKE $3
-                   OR ($6 AND $5 <% lower(package_id || ' ' || coalesce(name, '') || ' ' || coalesce(keywords, ''))))
+           SELECT 1, 'index', p.feed_id, p.package_id, coalesce(p.name, p.package_id), p.version, p.publisher, k.similarity
+             FROM mdm_feed_package_search($1, CASE WHEN $6::uuid IS NULL THEN NULL ELSE ARRAY[$6::uuid] END,
+                                          NULL, ARRAY[$3], $5, false, 0, $4) k
+             JOIN feed_packages p ON p.tenant_id = $1 AND p.feed_id = k.feed_id AND p.package_id = k.package_id
            UNION ALL
            SELECT DISTINCT ON (p->>'feed_id', lower(p->>'id')) 2, 'found', (p->>'feed_id')::uuid, p->>'id',
                   coalesce(p->>'name', p->>'id'), p->>'latest_version', p->>'publisher', 0::real
@@ -519,10 +690,10 @@ pub async fn suggest(
            UNION ALL
            SELECT DISTINCT ON (lower(a.name)) 3, 'installed', NULL::uuid, NULL::text, a.name, NULL::text, a.publisher, 0::real
              FROM device_apps a JOIN devices d ON d.id = a.device_id
-            WHERE d.tenant_id = $1 AND d.status <> 'retired' AND lower(a.name) LIKE $3
+            WHERE $6::uuid IS NULL AND d.tenant_id = $1 AND d.status <> 'retired' AND lower(a.name) LIKE $3
          )
          SELECT kind, feed_id, package_id, name, version, publisher FROM s
-          WHERE $7::uuid IS NULL OR feed_id = $7
+          WHERE $6::uuid IS NULL OR feed_id = $6
           ORDER BY src, CASE WHEN lower(coalesce(package_id, name)) LIKE $2 OR lower(name) LIKE $2 THEN 0
                              WHEN lower(coalesce(package_id, '') || ' ' || name) LIKE $3 THEN 1 ELSE 2 END,
                    sim DESC, length(name), lower(name)
@@ -533,7 +704,6 @@ pub async fn suggest(
     .bind(&contains)
     .bind(limit)
     .bind(&p)
-    .bind(p.chars().count() >= 3)
     .bind(feed_id)
     .fetch_all(pool)
     .await

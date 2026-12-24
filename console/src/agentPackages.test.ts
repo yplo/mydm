@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 import { describe, expect, it } from "vitest";
-import { compareVersions, flavourPlatform, olderDevices, packageRows, signCommand, systemText, usableReleases, versionToSign } from "./agentPackages";
+import { compareVersions, flavourPlatform, isReplaced, olderDevices, packageRows, signCommand, systemText, usableReleases, versionToSign } from "./agentPackages";
 import { parseReleaseKey } from "./pages";
 import type { Overview, SourcePackage } from "./updatesPage";
 
@@ -23,6 +23,14 @@ describe("agent packages", () => {
     expect(rows.map((r) => [r.version, r.state, r.current])).toEqual([
       ["26.12.10", "available", false],
       ["26.12.2", "cached", true],
+    ]);
+  });
+  it("tells replaced versions from the rest, but never hides a stored package", () => {
+    const stored = [{ platform: "linux", flavour: "deb-x86_64", version: "26.12.2", sha256: "deb-x86_64-26.12.2", is_current: false }];
+    const rows = packageRows(stored, [pkg("26.12.2", "deb-x86_64", "superseded"), pkg("26.12.2", "msi-x86_64", "superseded"), pkg("26.12.10", "msi-x86_64")]);
+    expect(rows.filter((r) => !isReplaced(r)).map((r) => [r.version, r.flavour])).toEqual([
+      ["26.12.10", "msi-x86_64"],
+      ["26.12.2", "deb-x86_64"],
     ]);
   });
   it("says which systems a package is made for, also once it is stored", () => {

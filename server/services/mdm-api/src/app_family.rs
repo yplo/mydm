@@ -15,7 +15,7 @@ use axum::{
     Json,
 };
 use mdm_db::{app_discovery, app_updates, apps, audit, feed_packages};
-use mdm_feeds::FeedKind;
+use mdm_feeds::{matching, FeedKind};
 use mdm_http::{ApiError, ApiResult};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -350,6 +350,98 @@ pub struct Family {
     pub name: String,
     /// An admin chose the group; otherwise the server worked it out.
     pub custom: bool,
+    /// Windows apps of the same name that weren't grouped with it, since nothing says that the
+    /// same maker is behind both. An admin decides (`PUT /api/v1/apps/{id}/family`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub similar: Vec<Similar>,
+}
+
+/// An app that may be the same one.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Similar {
+    pub app_id: Uuid,
+    pub name: String,
+    /// The feeds offer both in the same version, so they probably are.
+    pub likely: bool,
+}
+
+/// What the feeds' lists say about each tracked app: who makes it, and its newest version there.
+pub type Facts = HashMap<Uuid, feed_packages::Listed>;
+
+/// The [`Facts`] of the catalog's Windows apps.
+pub async fn facts(
+    pool: &sqlx::PgPool,
+    tenant_id: Uuid,
+    catalog: &[apps::App],
+    sources: &[app_updates::Source],
+) -> sqlx::Result<Facts> {
+    let windows: BTreeSet<Uuid> = catalog
+        .iter()
+        .filter(|a| a.platform == "windows")
+        .map(|a| a.id)
+        .collect();
+    let asked: Vec<(Uuid, String)> = sources
+        .iter()
+        .filter(|s| windows.contains(&s.app_id))
+        .map(|s| (s.feed_id, s.package_id.clone()))
+        .collect();
+    let listed = if asked.is_empty() {
+        HashMap::new()
+    } else {
+        feed_packages::listed(pool, tenant_id, &asked).await?
+    };
+    Ok(sources
+        .iter()
+        .filter_map(|s| {
+            let l = listed.get(&(s.feed_id, s.package_id.clone()))?;
+            Some((s.app_id, l.clone()))
+        })
+        .collect())
+}
+
+/// Whether two feeds offer the same version ("0.21" and "0.21.0" are).
+pub fn same_version(a: Option<&str>, b: Option<&str>) -> bool {
+    matches!((a, b), (Some(a), Some(b)) if mdm_feeds::version::compare(a, b).is_eq())
+}
+
+/// The group key without what tells apps of the same name apart.
+pub fn plain_key(key: &str) -> &str {
+    key.split_once('~').map_or(key, |(k, _)| k)
+}
+
+/// The Windows apps of one plain name, one list per app: the same maker's copies belong together,
+/// from whatever feed; copies of one kind of feed also where it names no maker. The app from
+/// winget comes first, since it stays with the name's other platforms.
+fn by_maker<'a>(
+    apps: &[&'a apps::App],
+    src: &HashMap<Uuid, &app_updates::Source>,
+    facts: &Facts,
+) -> Vec<Vec<&'a apps::App>> {
+    let place = |a: &apps::App| {
+        src.get(&a.id)
+            .and_then(|s| Place::of(FeedKind::parse(&s.feed_kind)))
+    };
+    let makers = |a: &apps::App| -> Vec<String> {
+        let listed = facts.get(&a.id).map(|l| l.makers.clone());
+        listed
+            .unwrap_or_default()
+            .into_iter()
+            .chain(a.publisher.clone())
+            .collect()
+    };
+    let mut apps = apps.to_vec();
+    apps.sort_by_key(|a| (place(a) != Some(Place::Winget), a.id));
+    let mut out: Vec<Vec<&apps::App>> = vec![];
+    for a in apps {
+        let joins = |b: &apps::App| {
+            matching::same_maker(&makers(a), &makers(b)).unwrap_or_else(|| place(a) == place(b))
+        };
+        match out.iter_mut().find(|g| g.iter().any(|b| joins(b))) {
+            Some(g) => g.push(a),
+            None => out.push(vec![a]),
+        }
+    }
+    out
 }
 
 fn automatic(app: &apps::App, src: Option<&app_updates::Source>) -> String {
@@ -368,18 +460,62 @@ fn automatic(app: &apps::App, src: Option<&app_updates::Source>) -> String {
     key_of(place, id, Some(&app.name), app.publisher.as_deref()).0
 }
 
-/// The group of every catalog app. `sources` should hold untracked apps too.
-pub fn of(catalog: &[apps::App], sources: &[app_updates::Source]) -> HashMap<Uuid, Family> {
+/// The group of every catalog app. `sources` should hold untracked apps too; `facts` come from
+/// [`facts`].
+pub fn of(
+    catalog: &[apps::App],
+    sources: &[app_updates::Source],
+    facts: &Facts,
+) -> HashMap<Uuid, Family> {
     let src: HashMap<Uuid, &app_updates::Source> = sources.iter().map(|s| (s.app_id, s)).collect();
+    let mut auto: HashMap<Uuid, String> = catalog
+        .iter()
+        .map(|a| (a.id, automatic(a, src.get(&a.id).copied())))
+        .collect();
+    // Two Windows apps that only share a name may be different ones: told apart by their maker.
+    let mut named: BTreeMap<String, Vec<&apps::App>> = BTreeMap::new();
+    for a in catalog {
+        let key = &auto[&a.id];
+        if a.platform == "windows" && a.family.is_none() && key.starts_with("name:") {
+            named.entry(key.clone()).or_default().push(a);
+        }
+    }
+    let mut similar: HashMap<Uuid, Vec<Similar>> = HashMap::new();
+    for (key, apps) in &named {
+        let groups = by_maker(apps, &src, facts);
+        for (n, g) in groups.iter().enumerate() {
+            for a in g {
+                if n > 0 {
+                    auto.insert(a.id, format!("{key}~{}", g[0].id));
+                }
+                let version = |a: &apps::App| facts.get(&a.id).and_then(|l| l.version.clone());
+                let others = groups.iter().enumerate().filter(|(m, _)| *m != n);
+                for b in others.flat_map(|(_, o)| o) {
+                    similar.entry(a.id).or_default().push(Similar {
+                        app_id: b.id,
+                        name: b.name.clone(),
+                        likely: same_version(version(a).as_deref(), version(b).as_deref()),
+                    });
+                }
+            }
+        }
+    }
+    // `app:<id>` is the group of that app: its own (an app set apart), or another one's.
+    let custom = |a: &apps::App| -> Option<String> {
+        let family = a.family.clone()?;
+        let other = family
+            .strip_prefix("app:")
+            .and_then(|id| id.parse::<Uuid>().ok())
+            .filter(|id| *id != a.id)
+            .and_then(|id| catalog.iter().find(|b| b.id == id));
+        Some(match other {
+            Some(b) => b.family.clone().unwrap_or_else(|| auto[&b.id].clone()),
+            None => family,
+        })
+    };
     let keys: Vec<(&apps::App, String)> = catalog
         .iter()
-        .map(|a| {
-            let key = a
-                .family
-                .clone()
-                .unwrap_or_else(|| automatic(a, src.get(&a.id).copied()));
-            (a, key)
-        })
+        .map(|a| (a, custom(a).unwrap_or_else(|| auto[&a.id].clone())))
         .collect();
     let mut names: HashMap<&str, &str> = HashMap::new();
     for (a, key) in &keys {
@@ -399,6 +535,7 @@ pub fn of(catalog: &[apps::App], sources: &[app_updates::Source]) -> HashMap<Uui
                 key: key.clone(),
                 name: names[key.as_str()].to_string(),
                 custom: a.family.is_some(),
+                similar: similar.remove(&a.id).unwrap_or_default(),
             };
             (a.id, f)
         })
@@ -439,15 +576,21 @@ pub async fn set(
         return Err(ApiError::NotFound);
     }
     let sources = app_updates::all_sources(&st.pool, st.tenant_id).await?;
-    let families = of(&catalog, &sources);
+    let facts = facts(&st.pool, st.tenant_id, &catalog, &sources).await?;
+    let families = of(&catalog, &sources, &facts);
     let family = match b.with_app {
-        Some(other) => Some(
-            families
+        Some(other) => {
+            let f = families
                 .get(&other)
-                .ok_or_else(|| ApiError::BadRequest("with_app: no such app".into()))?
-                .key
-                .clone(),
-        ),
+                .ok_or_else(|| ApiError::BadRequest("with_app: no such app".into()))?;
+            // A group worked out from a name can move to another key when more apps of that name
+            // come, so the app itself is kept.
+            Some(if !f.custom && f.key.starts_with("name:") {
+                format!("app:{other}")
+            } else {
+                f.key.clone()
+            })
+        }
         None => b.separate.then(|| format!("app:{id}")),
     };
     let actor = crate::rbac::actor();
@@ -466,7 +609,7 @@ pub async fn set(
     .await?;
     tx.commit().await?;
     let catalog = apps::list_apps(&st.pool, st.tenant_id).await?;
-    of(&catalog, &sources)
+    of(&catalog, &sources, &facts)
         .remove(&id)
         .map(Json)
         .ok_or(ApiError::NotFound)
@@ -489,8 +632,9 @@ pub struct Match {
     pub name: String,
     pub version: Option<String>,
     pub publisher: Option<String>,
-    /// `asked` (the package asked about), `known` (MyDM knows the package) or `name` (only the
-    /// name is the same: it can be a different app).
+    /// `asked` (the package asked about), `known` (MyDM knows the package), `maker` (the same name
+    /// and maker), `likely` (the same name and version, but another maker is named: probably the
+    /// same app) or `name` (only the name is the same: it can be a different app).
     #[serde(rename = "match")]
     pub matched: String,
     /// The tracked app, when this package is tracked already.
@@ -576,6 +720,35 @@ pub async fn matches(
             .collect();
     let mut seen: BTreeSet<(Uuid, String)> = BTreeSet::new();
     let mut packages: Vec<Match> = vec![];
+    let found: Vec<feed_packages::Candidate> =
+        found.into_iter().filter(|c| group(c).0 == key).collect();
+    let looked: Vec<(Uuid, String)> = std::iter::once(&asked)
+        .chain(&found)
+        .map(|c| (c.feed_id, c.package_id.clone()))
+        .collect();
+    let listed = feed_packages::listed(&st.pool, st.tenant_id, &looked).await?;
+    let own = listed
+        .get(&(asked.feed_id, asked.package_id.clone()))
+        .cloned()
+        .unwrap_or_default();
+    let windows = |kind: &str| FeedKind::parse(kind).platform() == "windows";
+    let asked_windows = windows(&asked.feed_kind);
+    // How sure a package of the same name is the app asked about.
+    let by_name = |c: &feed_packages::Candidate| {
+        let it = listed.get(&(c.feed_id, c.package_id.clone()));
+        let same = it.and_then(|l| matching::same_maker(&own.makers, &l.makers));
+        // Distributions name whoever packs an app, so versions say more only between Windows feeds.
+        if same == Some(true) {
+            "maker"
+        } else if asked_windows
+            && windows(&c.feed_kind)
+            && same_version(own.version.as_deref(), c.version.as_deref())
+        {
+            "likely"
+        } else {
+            "name"
+        }
+    };
     for (c, first) in std::iter::once((asked, true)).chain(found.into_iter().map(|c| (c, false))) {
         let (k, sure) = group(&c);
         let at = (c.feed_id, c.package_id.to_ascii_lowercase());
@@ -588,7 +761,7 @@ pub async fn matches(
             matched: match (first, sure) {
                 (true, _) => "asked",
                 (_, true) => "known",
-                _ => "name",
+                _ => by_name(&c),
             }
             .to_string(),
             source_id: t.map(|t| t.0),
@@ -607,7 +780,9 @@ pub async fn matches(
     packages.sort_by_key(|m| match m.matched.as_str() {
         "asked" => 0,
         "known" => 1,
-        _ => 2,
+        "maker" => 2,
+        "likely" => 3,
+        _ => 4,
     });
     let packages = {
         let mut p = without_variants(packages);
@@ -626,14 +801,14 @@ pub async fn matches(
 fn without_variants(packages: Vec<Match>) -> Vec<Match> {
     let sure: Vec<(Uuid, String)> = packages
         .iter()
-        .filter(|m| m.matched != "name")
+        .filter(|m| matches!(m.matched.as_str(), "asked" | "known"))
         .map(|m| (m.feed_id, format!("{}.", m.package_id.to_lowercase())))
         .collect();
     packages
         .into_iter()
         .filter(|m| {
             let id = m.package_id.to_lowercase();
-            m.matched != "name"
+            matches!(m.matched.as_str(), "asked" | "known")
                 || m.source_id.is_some()
                 || !sure
                     .iter()
@@ -749,6 +924,79 @@ mod tests {
         // `code` is Visual Studio Code in Debian's world only.
         assert_eq!(key(Place::Apt, "code", None, None), "known:vscode");
         assert_eq!(key(Place::Chocolatey, "code", None, None), "name:code");
+    }
+
+    fn app(n: u128, name: &str, publisher: Option<&str>) -> apps::App {
+        apps::App {
+            id: Uuid::from_u128(n),
+            platform: "windows".into(),
+            identifier: format!("feed:{n}"),
+            name: name.into(),
+            description: None,
+            created_at: chrono::Utc::now(),
+            latest_version_code: None,
+            icon_sha256: None,
+            category: None,
+            publisher: publisher.map(str::to_string),
+            details_edited_by: None,
+            details_edited_at: None,
+            family: None,
+            untracked_at: None,
+        }
+    }
+
+    fn fact(version: &str, makers: &[&str]) -> feed_packages::Listed {
+        feed_packages::Listed {
+            version: Some(version.into()),
+            makers: makers.iter().map(|m| m.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn windows_apps_of_one_name_are_grouped_by_their_maker() {
+        // One app as winget and Chocolatey have it (like WordCraft), a namesake, and a second copy by its maker.
+        let mut catalog = vec![
+            app(1, "Inkloom", None),
+            app(2, "inkloom", None),
+            app(3, "Inkloom", None),
+            app(4, "Inkloom", Some("Learning Machines")),
+        ];
+        let facts: Facts = HashMap::from([
+            (
+                catalog[0].id,
+                fact("0.21.0", &["learningmachines", "ArtCraft"]),
+            ),
+            (catalog[1].id, fact("0.21.0", &["storytold"])),
+            (catalog[2].id, fact("7.0", &["Other Inc."])),
+        ]);
+        let f = of(&catalog, &[], &facts);
+        let key = |f: &HashMap<Uuid, Family>, n: u128| f[&Uuid::from_u128(n)].key.clone();
+        assert_eq!(key(&f, 1), "name:inkloom");
+        assert_eq!(key(&f, 4), key(&f, 1));
+        assert_ne!(key(&f, 2), key(&f, 1));
+        assert_ne!(key(&f, 3), key(&f, 2));
+        assert_eq!(plain_key(&key(&f, 2)), "name:inkloom");
+        // Never joined silently: shown as probably the same, by its version.
+        let of_choco: Vec<(u128, bool)> = f[&catalog[1].id]
+            .similar
+            .iter()
+            .map(|s| (s.app_id.as_u128(), s.likely))
+            .collect();
+        assert_eq!(of_choco, [(1, true), (4, false), (3, false)]);
+        // The admin says it is the same app: grouped, and no longer asked about.
+        catalog[1].family = Some(format!("app:{}", catalog[0].id));
+        let f = of(&catalog, &[], &facts);
+        assert_eq!(key(&f, 2), key(&f, 1));
+        assert!(f[&catalog[1].id].custom && f[&catalog[1].id].similar.is_empty());
+        assert!(f[&catalog[0].id]
+            .similar
+            .iter()
+            .all(|s| s.app_id != catalog[1].id));
+        // Or that it isn't: a group of its own.
+        catalog[1].family = Some(format!("app:{}", catalog[1].id));
+        let f = of(&catalog, &[], &facts);
+        assert_ne!(key(&f, 2), key(&f, 1));
+        assert!(f[&catalog[1].id].similar.is_empty());
     }
 
     #[test]

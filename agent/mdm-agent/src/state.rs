@@ -111,6 +111,9 @@ pub struct State {
     /// Push broker port from `mdm.agent_config@1` `mqtt_port` (`None`: 8883).
     #[serde(default)]
     pub mqtt_port: Option<u16>,
+    /// `mdm.agent_config@1` `report_games`: the inventory section `games` is sent.
+    #[serde(default)]
+    pub report_games: bool,
     /// What each plugin changed, by `type#id`, so a dropped setting can be undone.
     #[serde(default)]
     pub applied: BTreeMap<String, Value>,
@@ -121,6 +124,9 @@ pub struct State {
     pub inventory_hashes: BTreeMap<String, String>,
     #[serde(default)]
     pub inventory_at: Option<DateTime<Utc>>,
+    /// The host name the last inventory carried.
+    #[serde(default)]
+    pub inventory_host: Option<String>,
     #[serde(default)]
     pub last_sync: Option<DateTime<Utc>>,
     /// When the last successful round started (Unix seconds): safe apply of Windows service
@@ -178,6 +184,10 @@ pub struct State {
     /// (`password_reset::ACCOUNTS_CHECK_SECS`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accounts_checked_at: Option<DateTime<Utc>>,
+    /// The agent version that last completed a round (`update::new_version`); absent before the
+    /// first one and in the state of agents that didn't keep it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub round_version: Option<String>,
 }
 
 #[cfg(test)]
@@ -208,6 +218,9 @@ pub struct VaultAccount {
     /// hash; Windows: PasswordLastSet), to notice a change made outside the MDM.
     #[serde(default)]
     pub os_marker: Option<String>,
+    /// The agent (or MyDM's network install) made the account.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub made: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -288,6 +301,7 @@ impl Store {
     /// Forget the enrollment (after unenroll).
     pub fn clear(&self) -> Result<()> {
         crate::password_reset::clear(&self.dir);
+        crate::removal::clear(&self.dir);
         for p in [self.state_path(), self.key_path()] {
             match std::fs::remove_file(&p) {
                 Ok(()) => {}

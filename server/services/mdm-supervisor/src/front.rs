@@ -12,6 +12,10 @@
 //!   or when a request can't reach it, `/api/…` gets `503 {"error":{"code":"starting"|"unavailable"}}`
 //!   with `Retry-After`, and any other path (the console) gets the status page, which reloads
 //!   itself into the console once the server runs.
+//! - Windows Update's four paths ([`for_windows_update`]) go to `mdm-device`: Windows can only use
+//!   a name that resolves and a certificate it trusts, which behind a reverse proxy is the
+//!   console's address (docs/design/windows-updates-from-the-wsus-catalog.md, "Choosing the update
+//!   server").
 //!
 //! Interim: plain HTTP like the API today; TLS moves to `mdm-gateway`.
 
@@ -38,6 +42,8 @@ pub struct Front {
     pub ready: Arc<AtomicBool>,
     /// `http://127.0.0.1:8079`: where `mdm-api` listens inside the container.
     pub api: String,
+    /// `http://127.0.0.1:8081`: where `mdm-device` listens, when this container runs it.
+    pub device: Option<String>,
     pub client: reqwest::Client,
     pub resources: crate::resources::Probe,
     /// The per-start key `mdm-api` requires on every request (`MDM_INTERNAL_KEY`), so only this
@@ -57,7 +63,29 @@ fn internal(rb: reqwest::RequestBuilder, key: Option<&str>) -> reqwest::RequestB
     }
 }
 
-/// The supervisor's own routes (`/system/v1/*`) answer the bare 404 to a client that sends proxy
+/// What Windows Update calls on its update server (MS-WUSP; `mdm-device`'s `wsus.rs`). Nothing
+/// else of the device service is reachable on the console port.
+pub fn for_windows_update(path: &str) -> bool {
+    [
+        "/ClientWebService/",
+        "/SimpleAuthWebService/",
+        "/ReportingWebService/",
+        "/Content/",
+    ]
+    .iter()
+    .any(|p| path.starts_with(p))
+}
+
+/// Where this supervisor reaches a service that listens on `listen`.
+pub fn local_url(listen: &str) -> Option<String> {
+    let mut a: SocketAddr = listen.trim().parse().ok()?;
+    if a.ip().is_unspecified() {
+        a.set_ip(std::net::Ipv4Addr::LOCALHOST.into());
+    }
+    Some(format!("http://{a}"))
+}
+
+/// The supervisor's own routes (`/system/v1/*`) and Windows Update's paths answer the bare 404 to a client that sends proxy
 /// headers without being a trusted proxy; proxied requests are flagged for the API instead.
 async fn no_spoofing(
     axum::extract::State(trusted): axum::extract::State<mdm_http::guard::TrustedProxies>,
@@ -65,7 +93,8 @@ async fn no_spoofing(
     req: Request,
     next: axum::middleware::Next,
 ) -> Response {
-    if req.uri().path().starts_with("/system/")
+    let path = req.uri().path();
+    if (path.starts_with("/system/") || for_windows_update(path))
         && mdm_http::guard::injected_proxy_headers(req.headers(), peer.ip(), &trusted)
     {
         return mdm_http::guard::not_found();
@@ -169,9 +198,12 @@ async fn forward(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     req: Request,
 ) -> Response {
+    if for_windows_update(req.uri().path()) {
+        return windows_update(&f, peer, req).await;
+    }
     if f.ready.load(Ordering::Relaxed) {
         let path = req.uri().path().to_string();
-        match proxy(&f, peer, req).await {
+        match proxy(&f, &f.api, f.internal_key.as_deref(), peer, req).await {
             Ok(r) => return r,
             Err(e) => {
                 // The API went away between checks: say so now rather than at the next check.
@@ -182,6 +214,35 @@ async fn forward(
         }
     }
     unavailable(&f, req.uri().path()).await
+}
+
+/// Passes a Windows Update request to `mdm-device`, whether or not the admin API runs.
+async fn windows_update(f: &Front, peer: SocketAddr, mut req: Request) -> Response {
+    let Some(device) = &f.device else {
+        return mdm_http::guard::not_found();
+    };
+    // Windows Update shows no device certificate, so nobody gets to claim one here.
+    use mdm_http::proxy_cert::{CERT_HEADER, KEY_HEADER};
+    for h in [CERT_HEADER, KEY_HEADER] {
+        req.headers_mut().remove(h);
+    }
+    match proxy(f, device, None, peer, req).await {
+        Ok(r) => r,
+        Err(e) if e.is_connect() => {
+            tracing::warn!(error = %e, "device service unreachable for Windows Update");
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                [(header::RETRY_AFTER, "30")],
+            )
+                .into_response()
+        }
+        // mdm-device dropped the connection (a banned address, `protection.answer` = drop).
+        Err(_) => {
+            let mut r = mdm_http::guard::not_found();
+            r.extensions_mut().insert(mdm_http::guard::Silence);
+            r
+        }
+    }
 }
 
 async fn unavailable(f: &Front, path: &str) -> Response {
@@ -236,7 +297,14 @@ pub fn copy_headers(from: &HeaderMap, to: &mut HeaderMap) {
     }
 }
 
-async fn proxy(f: &Front, peer: SocketAddr, req: Request) -> Result<Response, reqwest::Error> {
+/// Passes a request on to the service at `to`, with that service's internal `key` if it has one.
+async fn proxy(
+    f: &Front,
+    to: &str,
+    key: Option<&str>,
+    peer: SocketAddr,
+    req: Request,
+) -> Result<Response, reqwest::Error> {
     let (parts, body) = req.into_parts();
     let pq = parts
         .uri
@@ -256,11 +324,7 @@ async fn proxy(f: &Front, peer: SocketAddr, req: Request) -> Result<Response, re
             HeaderValue::from_static("1"),
         );
     }
-    if let Some(k) = f
-        .internal_key
-        .as_deref()
-        .and_then(|k| HeaderValue::from_str(k).ok())
-    {
+    if let Some(k) = key.and_then(|k| HeaderValue::from_str(k).ok()) {
         headers.insert(mdm_http::guard::INTERNAL_KEY_HEADER, k);
     }
     // Keep any address an outer proxy added, then add the one this connection came from.
@@ -280,7 +344,7 @@ async fn proxy(f: &Front, peer: SocketAddr, req: Request) -> Result<Response, re
     }
     let resp = f
         .client
-        .request(parts.method, format!("{}{pq}", f.api))
+        .request(parts.method, format!("{to}{pq}"))
         .headers(headers)
         .body(reqwest::Body::wrap_stream(body.into_data_stream()))
         .send()
@@ -346,6 +410,7 @@ mod tests {
             status: Status::new("server", &["mdm-api"]),
             ready: Arc::new(AtomicBool::new(false)),
             api: api.to_string(),
+            device: None,
             client: client(),
             resources: crate::resources::Probe::new(&["mdm-api"]),
             internal_key: Some("test-internal-key".into()),
@@ -530,6 +595,75 @@ mod tests {
             .unwrap();
         assert_eq!(r.status(), 404);
         assert!(r.headers().get("allow").is_none());
+    }
+
+    /// Windows Update reaches `mdm-device` on the console's address, also before the API answers.
+    #[tokio::test]
+    async fn windows_update_goes_to_the_device_service() {
+        let device = serve(Router::new().fallback(|req: Request| async move {
+            let h = |n: &str| {
+                let v = req.headers().get(n).and_then(|v| v.to_str().ok());
+                v.unwrap_or("-").to_string()
+            };
+            format!(
+                "{} {} {} {} {} {}",
+                req.uri().path(),
+                h("host"),
+                h("x-forwarded-proto"),
+                h("x-forwarded-for"),
+                h("mdm-proxy-key"),
+                h(mdm_http::guard::INTERNAL_KEY_HEADER)
+            )
+        }))
+        .await;
+        let mut f = front("http://127.0.0.1:9");
+        f.device = Some(device);
+        let base = serve(router(f.clone())).await;
+        let http = reqwest::Client::new();
+        let path = "/ClientWebService/client.asmx";
+        // As Nginx Proxy Manager sends it (loopback is a trusted proxy).
+        let r = http
+            .post(format!("{base}{path}"))
+            .header("host", "mdm.example")
+            .header("x-forwarded-proto", "https")
+            .header("x-forwarded-for", "192.0.2.7")
+            .header("mdm-proxy-key", "made-up")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 200);
+        assert_eq!(
+            r.text().await.unwrap(),
+            format!("{path} mdm.example https 192.0.2.7, 127.0.0.1 - -")
+        );
+        // Nothing else of the device service is on the console port.
+        for p in [
+            "/device/v1/sync",
+            "/wsus/v1/Content/x/y",
+            "/boot/v1/menu",
+            "/content/x",
+        ] {
+            let r = http.get(format!("{base}{p}")).send().await.unwrap();
+            assert_eq!(r.status(), 503, "{p}: the console's status page");
+        }
+        // The device service is down, and a container without one.
+        f.device = Some("http://127.0.0.1:9".into());
+        let down = serve(router(f.clone())).await;
+        let r = http.post(format!("{down}{path}")).send().await.unwrap();
+        assert_eq!(r.status(), 503);
+        f.device = None;
+        let none = serve(router(f)).await;
+        let r = http.post(format!("{none}{path}")).send().await.unwrap();
+        assert_eq!(r.status(), 404);
+    }
+
+    #[test]
+    fn local_addresses() {
+        let u = |l| local_url(l);
+        assert_eq!(u("0.0.0.0:8081").as_deref(), Some("http://127.0.0.1:8081"));
+        assert_eq!(u("[::]:8081").as_deref(), Some("http://127.0.0.1:8081"));
+        assert_eq!(u("10.0.0.5:81").as_deref(), Some("http://10.0.0.5:81"));
+        assert_eq!(u("nonsense"), None);
     }
 
     #[tokio::test]

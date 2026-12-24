@@ -8,6 +8,7 @@ import { Plus, Search, X } from "lucide-react";
 import type { SettingType } from "./api";
 import { CategoryIcon } from "./pages";
 import { PlatformIcon, platformLabel } from "./ui";
+import { possiblePlatforms } from "./settingPlatforms";
 import { t, tn } from "./i18n";
 
 export const OTHER = "Other"; // i18n-ignore: category from the schema
@@ -18,9 +19,11 @@ export function typesByCategory(items: SettingType[], q = "", platform = ""): [s
   const s = q.trim().toLowerCase();
   const out = new Map<string, SettingType[]>();
   for (const x of items) {
+    // Another type does its work now; settings that use it stay as they are.
+    if (x.schema["x-replaced-by"]) continue;
     const cat = x.schema["x-category"] ?? OTHER;
-    const on = x.schema["x-platforms"];
-    if (platform && on?.length && !on.includes(platform)) continue;
+    const on = possiblePlatforms(x.schema);
+    if (platform && !on.includes(platform)) continue;
     if (s && ![x.schema.title, x.type, x.schema.description, cat].some((v) => v?.toLowerCase().includes(s))) continue;
     out.set(cat, [...(out.get(cat) ?? []), x]);
   }
@@ -35,7 +38,7 @@ export function SettingPicker({ items, unsupported, onPick, onClose }: { items: 
   const groups = typesByCategory(items, q, platform);
   // A search looks everywhere; a chosen category it doesn't find anything in is left.
   const open = groups.some(([c]) => c === cat) ? cat : "";
-  const platforms = [...new Set(items.flatMap((x) => x.schema["x-platforms"] ?? []))].sort();
+  const platforms = [...new Set(items.flatMap((x) => (x.schema["x-platforms"] ? possiblePlatforms(x.schema) : [])))].sort();
   const total = groups.reduce((n, [, l]) => n + l.length, 0);
   return (
     <div className="setting-picker" role="group" aria-label={t("Add a setting")}>
@@ -84,7 +87,7 @@ export function SettingPicker({ items, unsupported, onPick, onClose }: { items: 
                         <strong>{x.schema.title ?? x.type}</strong> <span className="mono muted small-text">{x.type}</span>
                         {" "}
                         <span className="nav-platforms">
-                          {x.schema["x-platforms"]?.map((p) => (
+                          {x.schema["x-platforms"] && possiblePlatforms(x.schema).map((p) => (
                             <PlatformIcon key={p} platform={p} size={11} />
                           ))}
                         </span>

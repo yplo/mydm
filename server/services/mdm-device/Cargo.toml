@@ -44,6 +44,7 @@ ed25519-dalek.workspace = true
 hex.workspace = true
 
 [dev-dependencies]
+mdm-db = { workspace = true, features = ["test-support"] }
 mdm-bundle.workspace = true
 mdm-saml = { workspace = true, features = ["test-idp"] }
 flate2.workspace = true

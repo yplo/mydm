@@ -210,6 +210,7 @@ fn windows_accounts(sys: &dyn Sys) -> Option<Vec<LocalAccount>> {
             must_change: u.must_change,
             vault: false,
             kiosk: false,
+            builtin: u.rid == 500,
         })
         .collect();
     v.sort_by(|a, b| a.name.cmp(&b.name));
@@ -259,6 +260,7 @@ fn linux_accounts(sys: &dyn Sys) -> Option<Vec<LocalAccount>> {
             must_change: s.is_some_and(|s| s.last_change == Some(0)),
             vault: false,
             kiosk: false,
+            builtin: false,
         });
     }
     v.sort_by(|a: &LocalAccount, b| a.name.cmp(&b.name));
@@ -356,6 +358,7 @@ fn set(sys: &dyn Sys, account: &str, password: &str) -> Result<()> {
                     never_expires: Some(false),
                     must_change: Some(true),
                     unlock: true,
+                    enabled: None,
                 },
             )
             .context("Windows refused the new password");
@@ -463,23 +466,29 @@ fn reset(sys: &dyn Sys, dir: &Path, st: &State, c: &Command) -> Result<String> {
     if let Err(e) = seal_key(dir, now, true) {
         tracing::warn!(error = %format!("{e:#}"), "keeping the password reset key");
     }
-    tell(sys, &a.name);
+    tell(sys, dir, &a.name, now);
     Ok(format!(
         "temporary password set for `{}`; it must be changed at the next sign-in within {hours} hours",
         a.name
     ))
 }
 
-/// Tell the person, where they are signed in. Best effort.
-fn tell(sys: &dyn Sys, account: &str) {
+/// Tell the person, where they are signed in: the tray of that account shows it as a notification,
+/// or the agent delivers it to that account itself (contract §60). Best effort.
+fn tell(sys: &dyn Sys, dir: &Path, account: &str, now: DateTime<Utc>) {
     let text = format!(
         "IT reset the password of the account {account} on this computer. If you didn't ask for this, contact IT."
     );
-    let _ = if sys.platform() == Platform::Windows {
-        sys.run("msg.exe", &[account, "/TIME:3600", &text])
-    } else {
-        sys.run_input("wall", &[], format!("{text}\n").as_bytes())
-    };
+    let id = format!("pwreset:{account}:{}", now.timestamp());
+    let _ = crate::user_messages::deliver(
+        sys,
+        dir,
+        &id,
+        "Your password was reset",
+        &text,
+        Some(account),
+        now,
+    );
 }
 
 /// Whether a password change is still due for `account`; `None` when the account is gone.
@@ -570,6 +579,7 @@ fn expire(sys: &dyn Sys, t: &Temporary) -> Result<()> {
                 never_expires: Some(t.never_expires),
                 must_change: Some(!t.never_expires),
                 unlock: false,
+                enabled: None,
             },
         )?;
         return Ok(());

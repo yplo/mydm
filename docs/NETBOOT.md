@@ -38,12 +38,14 @@ installer's answer files.** User files are not restored.
   - [Boot images from a folder on the server](#boot-images-from-a-folder-on-the-server)
 - [A new machine: pairing from the console](#a-new-machine-pairing-from-the-console)
 - [A new machine: enrolment code](#a-new-machine-enrolment-code)
+- [Debian](#debian)
 - [Windows](#windows)
   - [Windows 7, 8 and 8.1](#windows-7-8-and-81)
 - [Serial console](#serial-console)
 - [Bazzite and other bootc images](#bazzite-and-other-bootc-images)
 - [Recovering a known device](#recovering-a-known-device)
 - [Machines without a boot profile](#machines-without-a-boot-profile)
+- [Registering machines from a list](#registering-machines-from-a-list)
 - [Processor architectures](#processor-architectures)
 - [Troubleshooting](#troubleshooting)
 <!-- toc:end -->
@@ -73,10 +75,10 @@ installer's answer files.** User files are not restored.
 - For IPv6: set `MDM_NETBOOT_URL6` to the service's IPv6 address and listen for TFTP on both
   families (`MDM_NETBOOT_TFTP_LISTEN=0.0.0.0:69,[::]:69`); machines that boot over IPv6 then get IPv6
   addresses in every script. The firmware itself must boot over IPv6 (DHCPv6 boot file URL, or UEFI
-  HTTP boot), and Ubuntu's installer needs IPv4 (dual-stack networks are fine); Windows PE,
+  HTTP boot), and Ubuntu's and Debian's installers need IPv4 (dual-stack networks are fine); Windows PE,
   Rocky/Alma/RHEL and Fedora (Bazzite) install over IPv6 too.
 - On the console's **Network boot** page: a **boot image** (upload the vendor ISO: Ubuntu Server
-  live, Windows 10/11, Rocky/Alma/RHEL DVD, Fedora netinstall for Bazzite and other
+  live, Debian netinst, Windows 10/11, Rocky/Alma/RHEL DVD, Fedora netinstall for Bazzite and other
   [bootc images](#bazzite-and-other-bootc-images)) and a **boot profile** (image, device group, host name
   rule, time zone, locale, keyboard, local accounts). Use the ISO for the machines' processor: see
   [Processor architectures](#processor-architectures). Viewing the page needs `boot.view`; profiles and
@@ -366,7 +368,7 @@ few machines at a time.
   valid), copy or print it, and see how often each code was used.
 - **Boot images**: the uploaded ISOs.
 - **Hardware**: every machine that booted from the network, with its IP configuration, its device and
-  its boot profile, which you can assign here, and registering hardware in advance.
+  its boot profile, which you can assign here, and [registering hardware in advance](#registering-machines-from-a-list), one by one or from a CSV file.
 
 A boot profile decides the OS (through its boot image) and the device group. It isn't a policy: the
 group's policies, which can mix Windows, Linux and Android settings, reach the device after it
@@ -506,6 +508,37 @@ starts after the 10-second warning. Revoke the code when the batch is done.
 
 ![Typing an enrolment code; Windows PE starts](images/netboot-windows-11-code.png)
 
+## Debian
+
+Upload the **netinst** ISO of Debian 13 as a boot image and make a profile for it. The host name,
+language, keyboard, time zone, disk layout, accounts, SSH server and serial console of the profile
+work as for Ubuntu.
+
+- **Memory:** the loader puts the whole ISO into the machine's memory, since Debian's installer
+  can't fetch its packages from the MDM. Give the machine at least 4 GB. The larger DVD images need
+  more than twice their size, so use netinst.
+- **What is installed:** a small system without a desktop, with `sudo` and, if the profile asks for
+  it, the SSH server. The install needs no internet. Desktops and other packages come from the
+  group's policy afterwards.
+- **Package sources:** the machine gets Debian's own (`deb.debian.org` and `security.debian.org`) in
+  `/etc/apt/sources.list.d/debian.sources`. In a network without internet, point apt at your mirror.
+- **Disk:** the first fixed disk is erased; removable disks are left alone.
+- **IPv4:** the installer needs it, like Ubuntu's.
+
+```mermaid
+sequenceDiagram
+  participant P as Machine
+  participant M as MyDM
+  P->>M: boot menu, install approved
+  M-->>P: installer, answer file, scripts and the whole ISO
+  Note over P: debian-early.sh mounts the ISO as the installer's CD
+  P->>M: installing (the disk is chosen)
+  Note over P: Debian is installed from the ISO
+  Note over P: debian-late.sh makes the accounts and the first boot
+  P->>M: installed
+  P->>M: first boot installs the agent and enrolls
+```
+
 ## Windows
 
 Windows installs through Windows PE from the same ISO: the MDM serves `boot.wim` through wimboot,
@@ -516,6 +549,14 @@ install and enroll at first start. Windows setup's own screens are skipped.
 ![The MyDM network install in Windows PE](images/netboot-windows-11-pe.png)
 
 ![Applying the Windows image](images/netboot-windows-11-apply.png)
+
+**The administrator from the policies.** New boot profiles have **Make the administrator from the
+group's policies** ticked. The install then makes the local administrator that the policies of the
+machine's device group keep (`desktop.credential_rotation@1`), instead of one typed into the
+profile, and the agent gives it a password from the credential vault after enrolling. On Linux the
+account is locked until then; on Windows it has no password until then and must choose one if
+somebody signs in first. If no policy of the group makes an administrator, none is made, because its
+password would never be set: the profile page warns about it, and the install's events say so.
 
 The boot profile's **Windows** part chooses the **Edition**, by the name Windows setup shows for it
 (for example `Windows 10 Enterprise` or `Windows 7 ULTIMATE`). Left empty, MyDM installs the Pro
@@ -726,6 +767,41 @@ number can't be recognised at boot: start it from the network once, or register 
 Assigning needs `boot.manage`; arming a reinstall needs `boot.approve`. On the command line:
 `mydmctl boot assign-profile --profile "Office PCs" --host <id> --device <id>`.
 
+## Registering machines from a list
+
+A machine you have unpacked and wired but not started can be registered in advance: it installs its
+boot profile at its next network boot, with nobody at the keyboard. **Network boot → Hardware →
+Register hardware in advance** adds one; **Import from a CSV file** below it adds a whole delivery
+(up to 500 machines per file).
+
+The first row names the columns; other columns are ignored:
+
+| Column | What it holds |
+| --- | --- |
+| `serial`, `uuid` or `mac` | What the machine is known by: serial number, SMBIOS UUID, or MAC addresses (several separated by `;`, in any usual notation). At least one of the three |
+| `profile` | The boot profile's name. Leave it out to use the one picked under **Boot profile for rows that name none** |
+| `hostname` | Optional host name; otherwise the profile's rule makes it |
+
+```csv
+serial,mac,profile,hostname
+5CD1234ABC,00:11:22:AA:BB:CC,Office PCs,front-desk-1
+5CD1234ABD,,Office PCs,
+```
+
+MyDM checks the file first and shows how many machines it would register and which rows it leaves
+out, and why. Nothing is registered until you confirm, because **each registered machine is erased
+at its next network boot**. Rows are left out when:
+
+- the machine is already registered, or listed twice;
+- an enrolled device runs on it (same serial number, or the machine it was installed on). Use
+  [Reinstall](#recovering-a-known-device) on the device's page for those;
+- the row names no boot profile or one that doesn't exist, a host name that isn't valid, or a serial
+  number that says nothing ("To be filled by O.E.M.").
+
+It needs `boot.manage`, and the import is one entry in the audit log (`boot.host.import`). On the
+command line: `mydmctl boot import-hosts machines.csv --profile "Office PCs" --dry-run`, then the
+same without `--dry-run`.
+
 ## Processor architectures
 
 Every boot image is for one processor: **x64**, **Arm64** or **32-bit x86**. The MDM reads it from
@@ -773,6 +849,8 @@ BIOS machines always start the 32-bit BIOS loader, so the boot menu asks the CPU
   compare the file name with the machine's firmware.
 - **The system installs but doesn't enroll**: the new system can't reach `MDM_PUBLIC_URL` from the
   install network.
+- **The Debian installer asks for installation media, or the machine stops while it loads the ISO**: it
+  has too little memory for the ISO. Give it at least 4 GB and use the netinst image.
 - **The Ubuntu installer stops with "out of memory"**: the live installer holds the whole ISO in RAM;
   give the machine at least 8 GB.
 - **The answer file is refused**: the installer asks from the machine's address. One address change

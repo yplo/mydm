@@ -18,6 +18,7 @@ How MyDM's own software is kept up to date from the console: the agents on your 
 
 - [Two signatures](#two-signatures)
 - [Where agent packages come from](#where-agent-packages-come-from)
+  - [Replaced packages are removed](#replaced-packages-are-removed)
   - [Switch to the image with the agents inside](#switch-to-the-image-with-the-agents-inside)
 - [Releasing an agent version to devices](#releasing-an-agent-version-to-devices)
 - [Rollout of agent releases](#rollout-of-agent-releases)
@@ -39,12 +40,47 @@ How MyDM's own software is kept up to date from the console: the agents on your 
 
 The [release page](https://github.com/yplo/mydm/releases/latest) has every agent: Windows 10 and later, Windows 7 to 8.1, Linux (.deb, .rpm, static), FreeBSD and Android. A file's name says its platform and processor, for example `mydm-agent-26.12.17-linux-x86_64.deb`, and the table under **Agents** lists the oldest and newest system each one is made for. The same list is in `agent-index.json` (`platform`, `arch`, `supports`), and the console shows it under **Apps → Agent packages**.
 
-Open **Settings → MyDM updates**. **Agent packages from the publisher** lists the versions the index offers and where each package is: **Listed**, **Downloading**, **Stored**, **Download failed**, or **Bundled in the server image**.
+Open **Settings → MyDM updates**. **Agent packages from the publisher** lists the versions the index offers and where each package is: **Listed**, **Downloading**, **Stored**, **Download failed**, **Replaced** (hidden until you tick **Show replaced packages**), or **Bundled in the server image**.
 
 ![The Updates page](images/console-updates.png)
 
 - With internet access, staging reads the index every 6 hours (**Check now** to read it at once) and downloads a package the first time something needs it: a device, an install script, a signed release, or **Fetch** on this page. **Download new versions at once** under Settings downloads every new version straight away.
 - Without internet access, run the `-agents` image, which carries every package and its signed index, or **Upload offline bundle** (the `mydm-agents-<version>-<arch>.tar.gz` from the release page). Desktop machines get the agent and its desktop add-on together.
+
+### Replaced packages are removed
+
+Every release brings about 20 packages, so the nightly cleanup removes the ones newer versions replaced. It deletes the stored file and takes old versions that were never downloaded off the list. A package stays while one of these is true:
+
+- it is the **current** version, the one install scripts, QR codes and network installs use, or a newer one;
+- it is one of the **earlier versions kept** for going back (one by default);
+- a device still runs that version, or an **Update now** to it isn't finished;
+- a group is **pinned** to it, or it is the newest version at or below a group's pin;
+- a signed release names it and no newer release for the same systems has reached every device;
+- it is the last one for an older system that newer versions dropped;
+- a policy or another record names its file.
+
+Even then it goes only after a newer version has been stored for a week, so there is time to go back. Packages you uploaded yourself are never removed.
+
+Three settings under **Settings → Agent packages** control this: **Remove replaced packages** (on), **Earlier versions kept** (1) and **Keep replaced packages for** (7 days). It doesn't depend on **Delete unused files**. **Preview** in the [cleanup report](WEB-ADMIN.md) lists what the next run would delete, and the audit log records each one as `agent_package.removed`.
+
+To get a removed version back, tick **Show replaced packages** and press **Fetch**; it then stays for at least another week. This works while the publisher's index or the `-agents` image still offers it (the index lists the newest five versions). Without internet access and without that image, upload the release's offline bundle again.
+
+The states of a package from the publisher (`agent_source_packages.state`, moved by staging, the download requests and `mdm_db::agent_retention`):
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> available: the signed index lists it
+  available --> wanted: a device, script, release or Fetch needs it
+  wanted --> cached: downloaded, hash and size match
+  wanted --> failed: download failed
+  failed --> wanted: asked for again
+  available --> superseded: replaced before anyone needed it
+  failed --> superseded: replaced
+  cached --> superseded: replaced, file deleted
+  superseded --> wanted: asked for again
+  superseded --> available: needed again after a settings change
+```
 
 ### Switch to the image with the agents inside
 
@@ -129,10 +165,26 @@ Apps someone asks for in the App Store, critical apps and **Force now**, Windows
 
 The server can't replace its own container. When the index lists a newer server image, **Server** on the Updates page shows it; an Owner approves it (or **Settings → Server updates** approves automatically at a set hour). A small updater on the container host, [`deploy/mdm-host-update.sh`](../deploy/mdm-host-update.sh), notices the approval within a few minutes, backs up the database, pulls the approved image by its digest, restarts the server, and goes back to the previous image if the new one doesn't start. Install it on the host as its README section says; without it, update by hand as [UPGRADING.md](UPGRADING.md) describes.
 
+If you update by hand while an approval is still waiting, the approval is closed as **superseded** when the new version starts: the updater never installs a version that isn't newer than the running one. An approval's status (`server_update_requests.status`, moved by `set_server_update_status`):
+
+```mermaid
+stateDiagram-v2
+  [*] --> approved: Owner, or the set hour
+  approved --> started: updater begins
+  approved --> cancelled: Cancel, or a newer approval
+  approved --> superseded: server already runs it or newer
+  started --> done: new version runs
+  started --> failed: backup or download failed
+  started --> rolled_back: new version did not start
+  started --> superseded: server runs a newer version
+```
+
 ### After the upgrade
 
 The first start of a new server version is recorded. Owners and Admins then see a banner on every console page until one of them has read the upgrade notes: **Settings → MyDM updates → After the upgrade** shows the version that ran before and this one, the notes of every release in between (from [UPGRADING.md](UPGRADING.md), built into the server), and checks of what an upgrade may leave for you to do, such as a missing signing key, a root CA hash in `MDM_CA_SHA256` that no longer matches, or a setting locked by a variable that is gone, each with a link to fix it. **Done, I've read the notes** records it (audited as `upgrade.acknowledged`); **Later** hides the banner until the next sign-in. The banner comes back while a check needs attention. Going back to an older release shows the notes of the releases being undone.
 
 ## What a device does
 
-At each sync the agent asks which release is offered to it (`/device/v1/agent-release`), checks the release's signature with your release key and the package's hash, installs it, and keeps a rollback watchdog: if the new agent can't sync within its time, the previous one is put back and the device reports the rollback, which counts towards the automatic halt. Installs follow the group's [business hours](WINDOWS-LINUX.md) where a policy sets them. Agents built into a Yocto image never update themselves ([yocto/README.md](../yocto/README.md)).
+At most once an hour the agent asks, during a sync, which release is offered to it (`/device/v1/agent-release`), checks the release's signature with your release key and the package's hash, installs it, and keeps a rollback watchdog: if the new agent can't sync within its time, the previous one is put back and the device reports the rollback, which counts towards the automatic halt. Installs follow the group's [business hours](WINDOWS-LINUX.md) where a policy sets them. Agents built into a Yocto image never update themselves ([yocto/README.md](../yocto/README.md)).
+
+After an update (or a rollback) the first sync does in one go what otherwise waits for its turn: the device reports its new version with the capabilities and setting types it supports, asks for its whole policy again and applies what the older agent couldn't, reads which API versions the server serves, and tests its compliance profiles. So the console shows the new version within a minute or two. Agents before this release send their version with the next inventory, up to 6 hours later.

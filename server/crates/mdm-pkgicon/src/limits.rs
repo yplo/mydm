@@ -152,6 +152,30 @@ impl<R: Seek> Seek for Waits<R> {
 /// Read the package at `path`, write its icon to the standard output and end the process. The
 /// program must use [`Capped`] as its allocator.
 pub fn read_one(path: std::ffi::OsString) -> ! {
+    apart(move || {
+        std::fs::File::open(path)
+            .map_err(crate::Error::from)
+            .and_then(|f| crate::icon_from(Waits(f)))
+    })
+}
+
+/// The same for a picture a device sent, from the standard input
+/// ([`crate::raster::reported`]).
+pub fn read_picture(max_px: u32, max_bytes: u64) -> ! {
+    apart(move || {
+        let mut b = Vec::new();
+        Waits(io::stdin().lock())
+            .take(max_bytes + 1)
+            .read_to_end(&mut b)?;
+        if b.len() as u64 > max_bytes {
+            return Err(crate::damaged("too large"));
+        }
+        Ok(crate::raster::reported(&b, max_px))
+    })
+}
+
+/// Do `find` within the limits, write what it finds to the standard output and end the process.
+fn apart(find: impl FnOnce() -> Result<Option<Vec<u8>>, crate::Error> + Send + 'static) -> ! {
     Capped::limit(MEMORY);
     now();
     std::thread::spawn(|| loop {
@@ -161,10 +185,7 @@ pub fn read_one(path: std::ffi::OsString) -> ! {
         }
     });
     let read = move || -> i32 {
-        let found = std::fs::File::open(path)
-            .map_err(crate::Error::from)
-            .and_then(|f| crate::icon_from(Waits(f)));
-        match found {
+        match find() {
             Ok(png) => {
                 let mut out = io::stdout().lock();
                 let written = out.write_all(&png.unwrap_or_default());

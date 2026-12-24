@@ -54,7 +54,7 @@ async fn groups_are_deleted_once_no_active_device_is_left(
         DEFAULT_TENANT_ID,
         &[ADMIN.to_string()],
     ));
-    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()));
+    let device = mdm_device::router(mdm_device::AppState::new(mdm_db::roles::as_device(&pool)));
     let (_, g) = call(
         &admin,
         Method::POST,
@@ -174,7 +174,7 @@ async fn device_list_pages_and_counts_the_whole_filter(
         DEFAULT_TENANT_ID,
         &[ADMIN.to_string()],
     ));
-    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()));
+    let device = mdm_device::router(mdm_device::AppState::new(mdm_db::roles::as_device(&pool)));
     let (_, g) = call(
         &admin,
         Method::POST,

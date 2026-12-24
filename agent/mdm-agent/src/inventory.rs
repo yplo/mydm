@@ -3,7 +3,7 @@
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Inventory for Windows and Linux (PLAN.md, "Device inventory"): the same sections as Android
 //! (`hardware`, `os`, `apps`, `security`, `network`, `mdm`), plus `security_tools`,
-//! `containers` and (Windows) `pnp_devices`, sent only when their hash changed.
+//! `containers` and `pnp_devices` (Windows, Linux, FreeBSD), sent only when their hash changed.
 
 use crate::sys::Sys;
 use mdm_core::api::InventoryReport;
@@ -113,7 +113,8 @@ pub fn collect(sys: &dyn Sys) -> BTreeMap<String, Value> {
     out.insert("apps".into(), Value::Array(apps));
     out.insert(
         crate::containers::SECTION.into(),
-        serde_json::to_value(crate::containers::collect(sys)).unwrap_or_default(),
+        serde_json::to_value(crate::containers::report(sys, &crate::state::default_dir()))
+            .unwrap_or_default(),
     );
     if let Some(d) = crate::drivers::collect(sys) {
         out.insert(
@@ -199,6 +200,7 @@ pub const NEWER_SECTIONS: &[&str] = &[
     mdm_core::provenance::SECTION,
     mdm_core::device_setup::SECTION,
     mdm_core::virtualization::SECTION,
+    mdm_core::games::SECTION,
 ];
 
 /// Windows Update hasn't made one yet.
@@ -405,7 +407,37 @@ pub fn apps(sys: &dyn Sys) -> Vec<Value> {
 /// The packages that put a program in the desktop's menu: those owning a `.desktop` file in
 /// `/usr/share/applications` that isn't hidden. Read-only; empty on a server without any.
 fn desktop_packages(sys: &dyn Sys, kind: &str) -> BTreeSet<String> {
-    let dir = Path::new("/usr/share/applications");
+    owned_entries(sys, kind, "/usr/share")
+        .into_iter()
+        .map(|(package, _)| package)
+        .collect()
+}
+
+/// App key -> its menu entries, for crate::app_icons. `share`: `/usr/share` or FreeBSD's.
+pub(crate) fn menu_entries(sys: &dyn Sys, share: &str) -> BTreeMap<String, Vec<String>> {
+    let kinds: &[&str] = if sys.platform() == mdm_core::Platform::Freebsd {
+        &["pkg"]
+    } else {
+        &["deb", "rpm"]
+    };
+    let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for kind in kinds {
+        for (package, file) in owned_entries(sys, kind, share) {
+            out.entry(format!("{kind}:{package}"))
+                .or_default()
+                .push(file);
+        }
+        if !out.is_empty() {
+            break;
+        }
+    }
+    out
+}
+
+/// (package, menu entry) of every menu entry below `share` that a package owns.
+fn owned_entries(sys: &dyn Sys, kind: &str, share: &str) -> Vec<(String, String)> {
+    let dir = format!("{share}/applications");
+    let dir = Path::new(&dir);
     let shown: Vec<String> = sys
         .list_dir(dir)
         .unwrap_or_default()
@@ -415,9 +447,22 @@ fn desktop_packages(sys: &dyn Sys, kind: &str) -> BTreeSet<String> {
             let text = sys.read_string(&dir.join(f)).ok().flatten();
             text.is_some_and(|t| menu_entry(&t))
         })
-        .map(|f| format!("/usr/share/applications/{f}"))
+        .map(|f| format!("{share}/applications/{f}"))
         .collect();
-    let mut out = BTreeSet::new();
+    let mut out = vec![];
+    if kind == "pkg" {
+        // One file at a time is all `pkg which` takes everywhere.
+        for f in shown.iter().take(300) {
+            let Ok(o) = sys.run("pkg", &["which", "-q", f]) else {
+                break;
+            };
+            // "vlc-3.0.21_4,4"
+            if let Some((name, _)) = o.stdout.trim().rsplit_once('-').filter(|_| o.ok()) {
+                out.push((name.to_string(), f.clone()));
+            }
+        }
+        return out;
+    }
     for files in shown.chunks(200) {
         let mut args = match kind {
             "deb" => vec!["-S"],
@@ -429,23 +474,32 @@ fn desktop_packages(sys: &dyn Sys, kind: &str) -> BTreeSet<String> {
         let Ok(o) = sys.run(program, &args) else {
             continue;
         };
-        for line in o.stdout.lines() {
-            if kind == "deb" {
+        if kind == "deb" {
+            for line in o.stdout.lines() {
                 // "vlc-bin, vlc:amd64: /usr/share/applications/vlc.desktop"
-                let Some((owners, _)) = line.split_once(": /") else {
+                let Some((owners, file)) = line.split_once(": /") else {
                     continue;
                 };
                 // A diversion names no owner.
                 if owners.starts_with("diversion ") {
                     continue;
                 }
-                out.extend(
-                    owners
-                        .split(", ")
-                        .map(|p| p.split(':').next().unwrap_or(p).to_string()),
-                );
-            } else if !line.contains(' ') {
-                out.insert(line.trim().to_string());
+                for p in owners.split(", ") {
+                    let p = p.split(':').next().unwrap_or(p);
+                    out.push((p.to_string(), format!("/{file}")));
+                }
+            }
+        } else {
+            // One answer per file in their order, unless two packages own the same file.
+            let lines: Vec<&str> = o.stdout.lines().collect();
+            let aligned = lines.len() == files.len();
+            for (i, line) in lines.iter().enumerate().filter(|(_, l)| !l.contains(' ')) {
+                let file = if aligned {
+                    files[i].clone()
+                } else {
+                    String::new()
+                };
+                out.push((line.trim().to_string(), file));
             }
         }
     }
@@ -787,11 +841,13 @@ pub const CAPABILITIES: &[&str] = &[
     mdm_core::scripts::CAPABILITY,
     mdm_core::api::CAP_UNENROLL_KEEP_SETTINGS,
     mdm_core::api::CAP_UPDATE_AGENT_COMMAND,
+    mdm_core::api::CAP_ACCOUNT_EXISTING,
     mdm_core::app_control::CAP_APP_CONTROL,
     mdm_core::app_control::CAP_TRAIN,
     mdm_core::app_control::CAP_ALLOW,
     mdm_core::app_control::CAP_SUSPEND,
     mdm_core::ransomware::CAPABILITY,
+    mdm_core::device_name::CAPABILITY,
 ];
 /// BitLocker key protector types (Get-BitLockerVolume) in the words of
 /// `mdm_core::disk_encryption::Unlock`.
@@ -817,6 +873,28 @@ fn windows_unlocks(v: &Value, os: bool) -> Value {
     out.sort();
     out.dedup();
     json!(out)
+}
+
+/// The section `games` while a policy asks for it. Turned off again, a device that had sent one
+/// says so once, which takes its list off the server; one that never did sends nothing.
+pub fn add_games(
+    all: &mut BTreeMap<String, Value>,
+    sys: &dyn Sys,
+    wanted: bool,
+    server_hashes: &BTreeMap<String, String>,
+) {
+    let name = mdm_core::games::SECTION;
+    let games = if wanted {
+        let apps = all.get("apps").and_then(Value::as_array);
+        crate::games::collect(sys, apps.map_or(&[], Vec::as_slice))
+    } else {
+        server_hashes
+            .contains_key(name)
+            .then(mdm_core::games::Games::turned_off)
+    };
+    if let Some(g) = games {
+        all.insert(name.into(), serde_json::to_value(g).unwrap_or_default());
+    }
 }
 
 /// Only the sections whose hash differs from what the server holds.

@@ -10,7 +10,7 @@ import { useLoad } from "./pages";
 import { InnerLink, Empty, Note, Section, Status } from "./ui";
 import { formatBytes } from "./readable";
 import { fmtDateTime, t, tn } from "./i18n";
-import { fromMydm, installedBy, matchesSearch, programName, signerText, type Chain, type Trace } from "./provenance";
+import { factLabel, factValue, fromMydm, installedBy, matchesSearch, programName, signerText, type Chain, type Trace, type UsualOrigin } from "./provenance";
 
 function Step({ icon: I, label, children }: { icon: LucideIcon; label: string; children: ReactNode }) {
   return (
@@ -168,6 +168,82 @@ export function AppProvenanceSection({ appId }: { appId: string }) {
         />
       )}
       {d?.more && limit < 200 && <button onClick={() => setLimit(200)}>{t("Show more")}</button>}
+    </Section>
+  );
+}
+
+/** On an app's page: what most installs share, and the ones that differ. */
+export function UsualOriginSection({ appId }: { appId: string }) {
+  const [d, err] = useLoad<UsualOrigin>(`/apps/${appId}/usual-origin`);
+  return (
+    <Section title={t("Usual origin")} icon={Route}>
+      <p className="hint">{t("Where this app comes from on most devices, and the installs that differ. Only for information: nothing is blocked.")}</p>
+      {err && <Note tone="bad">{err}</Note>}
+      {d && !d.enough && <p className="muted">{t("At least three devices must report where the app came from before anything counts as usual. Reported so far: {n}.", { n: d.installs })}</p>}
+      {d?.enough && (
+        <>
+          {d.usual.length === 0 ? (
+            <p className="muted">{t("The devices don't agree on anything, so nothing is usual for this app.")}</p>
+          ) : (
+            <table>
+              <thead>
+                <tr>
+                  <th>{t("What")}</th>
+                  <th>{t("Usual")}</th>
+                  <th>{t("Devices")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {d.usual.map((u) => (
+                  <tr key={`${u.kind} ${u.value}`}>
+                    <td>{factLabel(u.kind)}</td>
+                    <td>{factValue(u.kind, u.value)}</td>
+                    <td>{u.installs}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {d.differing_total === 0 ? (
+            <p className="muted">{t("No install differs.")}</p>
+          ) : (
+            <table>
+              <thead>
+                <tr>
+                  <th>{t("Device")}</th>
+                  <th>{t("Version")}</th>
+                  <th>{t("Differs in")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {d.differing.map((x, i) => (
+                  <tr key={`${x.device_id} ${i}`}>
+                    <td>
+                      <InnerLink href={`#/device/${x.device_id}/app-origins`}>{x.hostname || x.device_id}</InnerLink>
+                      {x.sensitive && (
+                        <div>
+                          <Status value="failed" label={t("Also changed a sensitive place")} />
+                        </div>
+                      )}
+                    </td>
+                    <td>{x.version ?? "—"}</td>
+                    <td>
+                      {x.differences.map((f) => (
+                        <div key={`${f.kind} ${f.found}`}>
+                          {factLabel(f.kind)}: <strong>{factValue(f.kind, f.found)}</strong>
+                          {f.usual.length > 0 && <span className="small-text muted"> {t("usually {value}", { value: f.usual.map((v) => factValue(f.kind, v)).join(", ") })}</span>}
+                        </div>
+                      ))}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {d.differing_total > d.differing.length && <p className="hint">{t("{shown} of {total} are shown.", { shown: d.differing.length, total: d.differing_total })}</p>}
+          {d.more && <p className="hint">{t("Only the newest {n} reports were compared.", { n: d.installs })}</p>}
+        </>
+      )}
     </Section>
   );
 }

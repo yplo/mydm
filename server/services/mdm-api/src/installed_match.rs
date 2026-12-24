@@ -13,7 +13,7 @@ use mdm_feeds::{matching, version, FeedKind, FeedPackage};
 use mdm_http::{check_len, ApiError, ApiResult};
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use uuid::Uuid;
 
 /// Apps asked about in one request, and packages read for one of them.
@@ -47,10 +47,37 @@ pub struct PackageMatch {
     pub publisher: Option<String>,
     /// 0 to 100: how well it fits; 100 for the same package name or a package MyDM knows.
     pub score: u32,
+    /// How sure it is the app: `sure` (its installer leaves the installed app's key, MyDM knows
+    /// the package, or name and maker are the same), `likely` (name and version are the same, the
+    /// maker isn't: an admin should look) or `name` (only the name fits).
+    pub certainty: Certainty,
     /// The tracked app, when this package is tracked already.
     pub source_id: Option<Uuid>,
     /// The blocklist pattern that keeps it from being tracked.
     pub blocked: Option<String>,
+}
+
+/// How sure a match is, least first.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum Certainty {
+    Name,
+    Likely,
+    Sure,
+}
+
+/// What the feeds' lists say about the packages one app is compared with.
+#[derive(Default)]
+struct Facts {
+    listed: HashMap<(Uuid, String), feed_packages::Listed>,
+    /// The packages whose installers leave the app's own key.
+    products: HashSet<(Uuid, String)>,
+}
+
+/// The key an installer left in Windows' list of installed programs, as the winget index has it.
+fn product_key(app_key: &str) -> Option<String> {
+    let k = app_key.strip_prefix("win:")?.trim().to_lowercase();
+    (!k.is_empty()).then_some(k)
 }
 
 /// A catalog app that is the same app.
@@ -101,18 +128,6 @@ fn arch_of(text: &str) -> Option<&'static str> {
     }
 }
 
-/// Both publishers are known and share no word: then two apps of the same plain name ("MyDM Agent"
-/// by MyDM contributors, "Docker Agent" by Docker) are different apps.
-fn other_publisher(app: Option<&str>, package: Option<&str>) -> bool {
-    match (app, package) {
-        (Some(a), Some(b)) => {
-            let (a, b) = (matching::words(a), matching::words(b));
-            !a.is_empty() && !b.is_empty() && a.is_disjoint(&b)
-        }
-        _ => false,
-    }
-}
-
 /// How many leading parts two versions share ("3.12.8" and "3.12" -> 2).
 fn shared_version(a: Option<&str>, b: Option<&str>) -> usize {
     let parts = |v: &str| -> Vec<String> {
@@ -140,56 +155,114 @@ fn search_word(name: &str, publisher: Option<&str>) -> String {
         .unwrap_or_default()
 }
 
-/// The best package among `found` for an installed app, with its score.
+/// The best package among `found` for an installed app, with its score and how sure it is.
 fn best<'a>(
     app: &inventory::InstalledIdentity,
     found: &'a [feed_packages::Candidate],
     tracked: &HashMap<(Uuid, String), Uuid>,
-) -> Option<(&'a feed_packages::Candidate, u32)> {
+    facts: &Facts,
+) -> Option<(&'a feed_packages::Candidate, u32, Certainty)> {
     let windows = app.platform == "windows";
     let linux = linux_package(&app.app_key);
     let key = app_family::installed_key(&app.name, app.publisher.as_deref());
+    let maker: Vec<&str> = app.publisher.as_deref().into_iter().collect();
+    let score_of = |c: &feed_packages::Candidate| {
+        matching::score(
+            &app.name,
+            app.publisher.as_deref(),
+            &FeedPackage {
+                id: c.package_id.clone(),
+                name: c.name.clone().unwrap_or_else(|| c.package_id.clone()),
+                latest_version: c.version.clone(),
+                publisher: c.publisher.clone(),
+                description: None,
+            },
+        )
+    };
+    let at = |c: &feed_packages::Candidate| (c.feed_id, c.package_id.clone());
+    let same_maker = |c: &feed_packages::Candidate| {
+        let listed = facts.listed.get(&at(c)).map(|l| l.makers.as_slice());
+        let makers: Vec<&str> = listed
+            .unwrap_or_default()
+            .iter()
+            .map(String::as_str)
+            .chain(c.publisher.as_deref())
+            .collect();
+        matching::same_maker(&maker, &makers)
+    };
+    let on_windows =
+        |c: &feed_packages::Candidate| FeedKind::parse(&c.feed_kind).platform() == "windows";
+    let same_name = |c: &feed_packages::Candidate| app_family::package_key(c) == key;
+    // By its id: a package that only has a known app's name can be someone else's.
+    let known_as = |c: &feed_packages::Candidate| {
+        app_family::known_key(FeedKind::parse(&c.feed_kind), &c.package_id)
+    };
+    // A product code is one installer's alone; other keys are names ("7-zip"), so the app's name
+    // or maker has to agree.
+    let by_product = |c: &feed_packages::Candidate| {
+        facts.products.contains(&at(c))
+            && (app.app_key.starts_with("win:{")
+                || same_name(c)
+                || same_maker(c) == Some(true)
+                || score_of(c) >= MIN_SCORE)
+    };
+    let sure = |c: &feed_packages::Candidate| {
+        by_product(c)
+            || known_as(c).is_some_and(|k| key.strip_prefix("known:") == Some(k.as_str()))
+            || (same_name(c) && same_maker(c) == Some(true))
+    };
+    // The versions the package that surely is the app has: another feed's package of the same name
+    // in the same version probably is too, whoever it names as the maker.
+    let versions: Vec<&str> = if windows {
+        let own = app.version.as_deref();
+        let twins = found.iter().filter(|c| on_windows(c) && sure(c));
+        twins
+            .filter_map(|c| c.version.as_deref())
+            .chain(own)
+            .collect()
+    } else {
+        vec![]
+    };
     let scored = found.iter().filter_map(|c| {
-        let kind = FeedKind::parse(&c.feed_kind);
-        let score = if windows {
-            if kind.platform() != "windows" {
+        let (score, certainty) = if windows {
+            if !on_windows(c) {
                 return None;
             }
-            if other_publisher(app.publisher.as_deref(), c.publisher.as_deref()) {
-                return None;
-            }
-            if app_family::package_key(c) == key {
-                100
+            if sure(c) {
+                (100, Certainty::Sure)
+            } else if same_maker(c) == Some(false) {
+                let same = |v: &&str| app_family::same_version(Some(v), c.version.as_deref());
+                if !same_name(c) || !versions.iter().any(same) {
+                    // Two apps of one plain name ("MyDM Agent" by MyDM contributors, "Docker
+                    // Agent" by Docker).
+                    return None;
+                }
+                (90, Certainty::Likely)
+            } else if same_name(c) {
+                (100, Certainty::Name)
             } else {
-                matching::score(
-                    &app.name,
-                    app.publisher.as_deref(),
-                    &FeedPackage {
-                        id: c.package_id.clone(),
-                        name: c.name.clone().unwrap_or_else(|| c.package_id.clone()),
-                        latest_version: c.version.clone(),
-                        publisher: c.publisher.clone(),
-                        description: None,
-                    },
-                )
+                (score_of(c), Certainty::Name)
             }
         } else {
             // A Linux package is its name: anything else is another package.
             let (want, name) = linux?;
-            if !app_family::same_place(want, kind) || c.package_id != name {
+            if !app_family::same_place(want, FeedKind::parse(&c.feed_kind)) || c.package_id != name
+            {
                 return None;
             }
-            100
+            (100, Certainty::Sure)
         };
-        (score >= MIN_SCORE).then_some((c, score))
+        (score >= MIN_SCORE).then_some((c, score, certainty))
     });
     let wanted_arch = arch_of(&app.name);
-    scored.max_by(|(a, sa), (b, sb)| {
-        let rank = |c: &feed_packages::Candidate, score: u32| {
+    scored.max_by(|(a, sa, ca), (b, sb, cb)| {
+        let rank = |c: &feed_packages::Candidate, score: u32, certainty: Certainty| {
             let id = c.package_id.to_ascii_lowercase();
             let arch = arch_of(&c.package_id).or_else(|| c.name.as_deref().and_then(arch_of));
             (
                 tracked.contains_key(&(c.feed_id, id.clone())),
+                certainty,
+                by_product(c),
                 // 64-bit Acrobat is not the 32-bit package; a package that names none fits any.
                 !matches!((wanted_arch, arch), (Some(w), Some(h)) if w != h),
                 // One family can hold several lines (Visual C++ 2013 and 2015+): the one whose
@@ -204,8 +277,8 @@ fn best<'a>(
                 Reverse(id.len()),
             )
         };
-        rank(a, *sa)
-            .cmp(&rank(b, *sb))
+        rank(a, *sa, *ca)
+            .cmp(&rank(b, *sb, *cb))
             .then_with(|| match (a.version.as_deref(), b.version.as_deref()) {
                 (Some(x), Some(y)) => version::compare(x, y),
                 _ => std::cmp::Ordering::Equal,
@@ -259,10 +332,9 @@ pub async fn matches(
         })
         .collect();
     let catalog = apps::list_apps(&st.pool, st.tenant_id).await?;
-    let families = app_family::of(
-        &catalog,
-        &app_updates::all_sources(&st.pool, st.tenant_id).await?,
-    );
+    let all = app_updates::all_sources(&st.pool, st.tenant_id).await?;
+    let app_facts = app_family::facts(&st.pool, st.tenant_id, &catalog, &all).await?;
+    let families = app_family::of(&catalog, &all, &app_facts);
     let blocks = app_discovery::blocklist(&st.pool, st.tenant_id).await?;
 
     // Linux packages are looked up by name, all at once.
@@ -313,19 +385,59 @@ pub async fn matches(
         searches.extend(found);
     }
 
+    // The packages whose installers leave the key an app has, whatever they are called.
+    let keys: BTreeSet<String> = installed
+        .iter()
+        .filter(|a| a.platform == "windows")
+        .filter_map(|a| product_key(&a.app_key))
+        .collect();
+    let mut products: HashMap<String, Vec<feed_packages::Candidate>> = HashMap::new();
+    if !keys.is_empty() {
+        let keys: Vec<String> = keys.into_iter().collect();
+        for (key, c) in feed_packages::by_product(&st.pool, st.tenant_id, &keys).await? {
+            products.entry(key).or_default().push(c);
+        }
+    }
+    let looked: BTreeSet<(Uuid, String)> = searches
+        .iter()
+        .flatten()
+        .flatten()
+        .chain(products.values().flatten())
+        .chain(&own)
+        .filter(|c| FeedKind::parse(&c.feed_kind).platform() == "windows")
+        .map(|c| (c.feed_id, c.package_id.clone()))
+        .collect();
+    let mut facts = Facts {
+        listed: if looked.is_empty() {
+            HashMap::new()
+        } else {
+            let looked: Vec<(Uuid, String)> = looked.into_iter().collect();
+            feed_packages::listed(&st.pool, st.tenant_id, &looked).await?
+        },
+        products: HashSet::new(),
+    };
+
     let mut out = Vec::with_capacity(installed.len());
     for (a, searched) in installed.into_iter().zip(searches) {
         let key = app_family::installed_key(&a.name, a.publisher.as_deref());
         let package = match a.platform.as_str() {
             "windows" => {
                 let mut found = searched.unwrap_or_default();
+                let key = product_key(&a.app_key);
+                let left = key.and_then(|k| products.get(&k)).cloned();
+                let left = left.unwrap_or_default();
+                facts.products = left
+                    .iter()
+                    .map(|c| (c.feed_id, c.package_id.clone()))
+                    .collect();
+                found.extend(left);
                 found.extend(own.iter().cloned());
-                best(&a, &found, &tracked).map(|(c, s)| (c.clone(), s))
+                best(&a, &found, &tracked, &facts).map(|(c, s, sure)| (c.clone(), s, sure))
             }
-            "linux" => best(&a, &linux, &tracked).map(|(c, s)| (c.clone(), s)),
+            "linux" => best(&a, &linux, &tracked, &facts).map(|(c, s, sure)| (c.clone(), s, sure)),
             _ => None,
         }
-        .map(|(c, score)| PackageMatch {
+        .map(|(c, score, certainty)| PackageMatch {
             source_id: tracked
                 .get(&(c.feed_id, c.package_id.to_ascii_lowercase()))
                 .copied(),
@@ -338,6 +450,7 @@ pub async fn matches(
             version: c.version,
             publisher: c.publisher,
             score,
+            certainty,
         });
         let pkg = linux_package(&a.app_key).map(|(_, n)| n);
         let catalog = catalog
@@ -348,7 +461,20 @@ pub async fn matches(
                     || Some(c.identifier.as_str()) == pkg
                     || c.name.eq_ignore_ascii_case(&a.name)
                     || (a.platform == "windows"
-                        && families.get(&c.id).is_some_and(|f| f.key == key))
+                        && families
+                            .get(&c.id)
+                            .is_some_and(|f| app_family::plain_key(&f.key) == key)
+                        && {
+                            let listed = app_facts.get(&c.id).map(|l| l.makers.as_slice());
+                            let makers: Vec<&str> = listed
+                                .unwrap_or_default()
+                                .iter()
+                                .chain(&c.publisher)
+                                .map(String::as_str)
+                                .collect();
+                            let maker: Vec<&str> = a.publisher.as_deref().into_iter().collect();
+                            matching::same_maker(&maker, &makers) != Some(false)
+                        })
             })
             .map(|c| CatalogMatch {
                 app_id: c.id,
@@ -399,7 +525,7 @@ mod tests {
             pkg("apt", "7zip", "7zip", "24.09"),
         ];
         let a = app("windows", "win:7-Zip", "7-Zip 24.09 (x64)", "24.09");
-        let (c, score) = best(&a, &found, &HashMap::new()).unwrap();
+        let (c, score, _) = best(&a, &found, &HashMap::new(), &Facts::default()).unwrap();
         assert_eq!((c.package_id.as_str(), score), ("7zip.7zip", 100));
         // The one already tracked goes first.
         let own = HashMap::from([(
@@ -407,11 +533,14 @@ mod tests {
             Uuid::now_v7(),
         )]);
         assert_eq!(
-            best(&a, &found, &own).unwrap().0.package_id,
+            best(&a, &found, &own, &Facts::default())
+                .unwrap()
+                .0
+                .package_id,
             "7zip.portable"
         );
         let a = app("windows", "win:x", "Contoso Payroll 4", "4.0");
-        assert!(best(&a, &found, &HashMap::new()).is_none());
+        assert!(best(&a, &found, &HashMap::new(), &Facts::default()).is_none());
     }
 
     #[test]
@@ -426,7 +555,7 @@ mod tests {
             ),
         ];
         let a = app("windows", "win:py", "Python 3.12.8 (64-bit)", "3.12.8150.0");
-        let (c, _) = best(&a, &found, &HashMap::new()).unwrap();
+        let (c, ..) = best(&a, &found, &HashMap::new(), &Facts::default()).unwrap();
         assert_eq!(c.package_id, "Python.Python.3.12");
     }
 
@@ -439,7 +568,7 @@ mod tests {
             pkg("apt", "vlc-data", "vlc-data", "3.0.20-3build6"),
         ];
         let a = app("linux", "deb:vlc", "vlc", "3.0.20-3build6");
-        let (c, _) = best(&a, &found, &HashMap::new()).unwrap();
+        let (c, ..) = best(&a, &found, &HashMap::new(), &Facts::default()).unwrap();
         assert_eq!(
             (c.feed_kind.as_str(), c.version.as_deref()),
             ("apt", Some("3.0.20-3build6"))
@@ -447,7 +576,8 @@ mod tests {
         assert!(best(
             &app("linux", "ipk:vlc", "vlc", "3"),
             &found,
-            &HashMap::new()
+            &HashMap::new(),
+            &Facts::default()
         )
         .is_none());
     }
@@ -470,13 +600,88 @@ mod tests {
         agent.publisher = Some("Docker Inc.".into());
         let mut a = app("windows", "win:MyDM Agent", "MyDM Agent", "26.12.19");
         a.publisher = Some("MyDM contributors".into());
-        assert!(best(&a, &[agent.clone()], &HashMap::new()).is_none());
+        assert!(best(&a, &[agent.clone()], &HashMap::new(), &Facts::default()).is_none());
         // The same publisher's package of that name is the app.
         let mut ours = pkg("winget_github", "MyDM.Agent", "MyDM Agent", "26.12.19");
         ours.publisher = Some("MyDM contributors".into());
         let found = [agent, ours];
-        let (c, score) = best(&a, &found, &HashMap::new()).unwrap();
+        let (c, score, _) = best(&a, &found, &HashMap::new(), &Facts::default()).unwrap();
         assert_eq!((c.package_id.as_str(), score), ("MyDM.Agent", 100));
+    }
+
+    #[test]
+    fn a_product_code_finds_the_app_under_another_makers_name() {
+        // As WordCraft in the feeds, for an app MyDM doesn't know: winget files it under the brand, its
+        // installer writes the company, and
+        // Chocolatey names whoever publishes it on GitHub.
+        let mut winget = pkg("winget_github", "Paperworks.Inkloom", "Inkloom", "0.21.0");
+        winget.publisher = Some("Paperworks".into());
+        let mut choco = pkg("nuget_v2", "inkloom", "Inkloom", "0.21.0");
+        choco.publisher = Some("storytold".into());
+        let at = |c: &feed_packages::Candidate| (c.feed_id, c.package_id.clone());
+        let mut a = app(
+            "windows",
+            "win:{CEC6DE46-720E-4BDF-88EB-531BC85B5279}",
+            "Inkloom",
+            "0.19.1",
+        );
+        a.publisher = Some("Learning Machines LLC".into());
+        let found = [choco.clone(), winget.clone()];
+        let none = HashMap::new();
+        // By name alone neither is the app: both name another maker, in another version.
+        assert!(best(&a, &found, &none, &Facts::default()).is_none());
+        // By the installer's key, or by the maker the index knows.
+        let by_key = Facts {
+            products: HashSet::from([at(&winget)]),
+            ..Default::default()
+        };
+        let by_maker = Facts {
+            listed: HashMap::from([(
+                at(&winget),
+                feed_packages::Listed {
+                    version: None,
+                    makers: vec!["learningmachines".into()],
+                },
+            )]),
+            ..Default::default()
+        };
+        for facts in [&by_key, &by_maker] {
+            let (c, score, sure) = best(&a, &found, &none, facts).unwrap();
+            assert_eq!(
+                (c.package_id.as_str(), score, sure),
+                ("Paperworks.Inkloom", 100, Certainty::Sure)
+            );
+            // Chocolatey's, where that one is tracked: probably, since the versions are the same.
+            let own = HashMap::from([(at(&choco), Uuid::now_v7())]);
+            let (c, _, sure) = best(&a, &found, &own, facts).unwrap();
+            assert_eq!(
+                (c.package_id.as_str(), sure),
+                ("inkloom", Certainty::Likely)
+            );
+        }
+        // A key that is only a name needs more than itself.
+        let mut b = app("windows", "win:setup", "Quite Different", "1.0");
+        b.publisher = Some("Someone Else".into());
+        assert!(best(&b, &found, &none, &by_key).is_none());
+    }
+
+    #[test]
+    fn a_known_package_is_the_app_whoever_its_maker_is() {
+        let mut winget = pkg("winget_github", "ArtCraft.WordCraft", "WordCraft", "0.21.0");
+        winget.publisher = Some("ArtCraft".into());
+        let mut choco = pkg("nuget_v2", "wordcraft", "WordCraft", "0.21.0");
+        choco.publisher = Some("storytold".into());
+        let mut a = app("windows", "win:WordCraft", "WordCraft", "0.19.1");
+        a.publisher = Some("Learning Machines LLC".into());
+        let (none, facts) = (HashMap::new(), Facts::default());
+        let found = [choco.clone(), winget];
+        let (c, _, sure) = best(&a, &found, &none, &facts).unwrap();
+        assert_eq!(
+            (c.package_id.as_str(), sure),
+            ("ArtCraft.WordCraft", Certainty::Sure)
+        );
+        // Only the known app's name, by another maker, in another version: not said to be it.
+        assert!(best(&a, &[choco], &none, &facts).is_none());
     }
 
     #[test]
@@ -501,7 +706,7 @@ mod tests {
             "Adobe Acrobat Reader (64-bit)",
             "25.1",
         );
-        let (c, _) = best(&a, &found, &HashMap::new()).unwrap();
+        let (c, ..) = best(&a, &found, &HashMap::new(), &Facts::default()).unwrap();
         assert_eq!(c.package_id, "Adobe.Acrobat.Reader.64-bit");
         assert_eq!(
             arch_of("Microsoft Visual C++ 2015-2022 Redistributable (x64) - 14.42"),
@@ -519,7 +724,7 @@ mod tests {
             pkg("winget_github", "Foo.Bar.2", "Foo Bar", "2.3.0"),
             pkg("winget_github", "Foo.Bar.3", "Foo Bar", "3.0.0"),
         ];
-        let (c, _) = best(&a, &found, &HashMap::new()).unwrap();
+        let (c, ..) = best(&a, &found, &HashMap::new(), &Facts::default()).unwrap();
         assert_eq!(c.package_id, "Foo.Bar.2");
     }
 }

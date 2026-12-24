@@ -113,7 +113,7 @@ async fn setup(pool: &PgPool) -> Lab {
             .with_kek(kek.clone()),
     );
     let device = mdm_device::router(
-        mdm_device::AppState::new(pool.clone())
+        mdm_device::AppState::new(mdm_db::roles::as_device(pool))
             .with_kek(kek)
             .with_signin_url("https://mdm.lan/"),
     );

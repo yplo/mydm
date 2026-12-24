@@ -13,7 +13,7 @@
 // to the devices they count (deviceFilters.ts; the server filters with the same SQL), and profile rows
 // to that profile on the Compliance page.
 import type { LucideIcon } from "lucide-react";
-import { AppWindow, BadgeCheck, CircleAlert, CircleCheck, CircleSlash, Clock, FileCog, KeyRound, LayoutDashboard, MonitorSmartphone, RotateCcw, ScrollText, ShieldAlert, ShieldBan, ShieldCheck, ShieldQuestion, SquareTerminal, UserCog } from "lucide-react";
+import { AppWindow, ArrowLeftRight, BadgeCheck, CircleAlert, CircleCheck, CircleSlash, Clock, FileCog, KeyRound, LayoutDashboard, MonitorSmartphone, RotateCcw, ScrollText, Send, ShieldAlert, ShieldBan, ShieldCheck, ShieldQuestion, SquareTerminal, UserCog } from "lucide-react";
 import { useLoad } from "./pages";
 import { Empty, InnerLink, PlatformIcon, platformLabel, LinkRow, LinkStat, Note, Section, Status } from "./ui";
 import { fmtDateTime, t, tn } from "./i18n";
@@ -74,6 +74,8 @@ export interface Dashboard {
   /** Only the kinds the caller may see; absent when none. */
   approvals?: Waiting[];
   failed_commands?: FailedCommands;
+  /** Since when the audit log doesn't reach the log server, once that has lasted an hour. */
+  log_forwarding_failing_since?: string;
 }
 
 /** Each approval kind: its words, icon and the page that lists the same requests. */
@@ -85,6 +87,7 @@ export const APPROVAL_PAGES: Record<string, { label: () => string; icon: LucideI
   settings: { label: () => t("Settings changes to approve"), icon: FileCog, href: "#/settings" },
   script: { label: () => t("Script versions to approve"), icon: ScrollText, href: "#/scripts" },
   reconnect: { label: () => t("Devices asking to come back"), icon: RotateCcw, href: "#/devices?reconnect=waiting" },
+  replacement: { label: () => t("Replacements to approve"), icon: ArrowLeftRight, href: "#/devices?replacement=waiting" },
 };
 
 /** CAs and keys that need replacing and issued certificates ending soon or ended. */
@@ -105,9 +108,10 @@ export function Attention({ d }: { d: Dashboard }) {
   const certs = d.certificates ? certCounts(d.certificates) : null;
   const approvals = (d.approvals ?? []).filter((a) => APPROVAL_PAGES[a.kind]);
   const failed = d.failed_commands;
-  if (!certs && approvals.length === 0 && !failed) return null;
+  const logs = d.log_forwarding_failing_since;
+  if (!certs && approvals.length === 0 && !failed && !logs) return null;
   const waiting = approvals.filter((a) => a.waiting > 0);
-  const nothing = !certs?.cas && !certs?.keys && !certs?.issued && waiting.length === 0 && !failed?.commands;
+  const nothing = !certs?.cas && !certs?.keys && !certs?.issued && waiting.length === 0 && !failed?.commands && !logs;
   return (
     <Section title={t("Needs attention")} icon={CircleAlert}>
       {nothing ? (
@@ -130,6 +134,7 @@ export function Attention({ d }: { d: Dashboard }) {
               tone="bad"
             />
           )}
+          {logs && <LinkStat href="#/settings/syslog" icon={Send} label={t("The audit log doesn't reach the log server since")} value={fmtDateTime(logs)} tone="bad" />}
         </div>
       )}
     </Section>

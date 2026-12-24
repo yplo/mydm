@@ -152,7 +152,9 @@ async fn signed_time_for_devices(pool: PgPool) {
         mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
             .with_kek(kek.clone()),
     );
-    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()).with_kek(kek));
+    let device = mdm_device::router(
+        mdm_device::AppState::new(mdm_db::roles::as_device(&pool)).with_kek(kek),
+    );
     let (dev, cred) = enroll(&admin, &device).await;
     let nonce = b64(&[5; 16]);
     let ask = |nonce: String| {

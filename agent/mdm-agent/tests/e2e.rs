@@ -42,6 +42,20 @@ async fn admin(app: &Router, m: Method, uri: &str, body: Option<Value>) -> (Stat
     (s, serde_json::from_slice(&b).unwrap_or(Value::Null))
 }
 
+/// A test's own connections. Not from the options sqlx hands out: those share 20 connections
+/// among all tests of the program, and a test keeps its share of up to 5 until it ends, so a few
+/// of these long tests left the others waiting past the 30 seconds of a pool.
+async fn pool_of(connect: PgConnectOptions) -> sqlx::PgPool {
+    let opts = PgPoolOptions::new()
+        .max_connections(4)
+        .idle_timeout(std::time::Duration::from_secs(1));
+    // Row-level security on, as in the services (mdm_db::tenant_scope).
+    mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap()
+}
+
 /// Signing set up as in the lab: offline root, policy and command keys, manifest v1.
 async fn signing(app: &Router) {
     let root = SigningKey::from_bytes(&[7; 32]);
@@ -89,19 +103,17 @@ async fn signing(app: &Router) {
 }
 
 #[sqlx::test(migrator = "mdm_db::MIGRATOR")]
-async fn linux_agent_end_to_end(opts: PgPoolOptions, connect: PgConnectOptions) {
-    // Row-level security on, as in the services (mdm_db::tenant_scope).
-    let pool = mdm_db::tenant_scope::guard(opts)
-        .connect_with(connect)
-        .await
-        .unwrap();
+async fn linux_agent_end_to_end(_: PgPoolOptions, connect: PgConnectOptions) {
+    let pool = pool_of(connect).await;
     mdm_agent::net::install_crypto();
     let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
     let api = mdm_api::router(
         mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
             .with_kek(kek.clone()),
     );
-    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()).with_kek(kek));
+    let device = mdm_device::router(
+        mdm_device::AppState::new(mdm_db::roles::as_device(&pool)).with_kek(kek),
+    );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let server = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, device).await.unwrap() });
@@ -415,7 +427,7 @@ async fn linux_agent_end_to_end(opts: PgPoolOptions, connect: PgConnectOptions) 
 /// in the lab on 16 Dec 2026).
 #[sqlx::test(migrator = "mdm_db::MIGRATOR")]
 async fn a_setting_that_cuts_the_connection_is_written_down(
-    opts: PgPoolOptions,
+    _: PgPoolOptions,
     connect: PgConnectOptions,
 ) {
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -446,10 +458,7 @@ async fn a_setting_that_cuts_the_connection_is_written_down(
         }
     }
 
-    let pool = mdm_db::tenant_scope::guard(opts)
-        .connect_with(connect)
-        .await
-        .unwrap();
+    let pool = pool_of(connect).await;
     mdm_agent::net::install_crypto();
     let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
     let api = mdm_api::router(
@@ -546,19 +555,17 @@ async fn a_setting_that_cuts_the_connection_is_written_down(
 /// doesn't list the capability and for bad values; the agent keeps the hardening, saves the undo
 /// records, stays installed with `keep_agent`, and `restore-settings` puts the originals back.
 #[sqlx::test(migrator = "mdm_db::MIGRATOR")]
-async fn unenroll_keeps_the_hardening(opts: PgPoolOptions, connect: PgConnectOptions) {
-    // Row-level security on, as in the services (mdm_db::tenant_scope).
-    let pool = mdm_db::tenant_scope::guard(opts)
-        .connect_with(connect)
-        .await
-        .unwrap();
+async fn unenroll_keeps_the_hardening(_: PgPoolOptions, connect: PgConnectOptions) {
+    let pool = pool_of(connect).await;
     mdm_agent::net::install_crypto();
     let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
     let api = mdm_api::router(
         mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
             .with_kek(kek.clone()),
     );
-    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()).with_kek(kek));
+    let device = mdm_device::router(
+        mdm_device::AppState::new(mdm_db::roles::as_device(&pool)).with_kek(kek),
+    );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let server = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, device).await.unwrap() });
@@ -698,11 +705,8 @@ async fn unenroll_keeps_the_hardening(opts: PgPoolOptions, connect: PgConnectOpt
 /// A device that leaves a group stops applying that group's policies (contract §7, `group_ids`):
 /// the agent drops the manifests of groups the server no longer names and undoes their settings.
 #[sqlx::test(migrator = "mdm_db::MIGRATOR")]
-async fn leaving_a_group_drops_its_policies(opts: PgPoolOptions, connect: PgConnectOptions) {
-    let pool = mdm_db::tenant_scope::guard(opts)
-        .connect_with(connect)
-        .await
-        .unwrap();
+async fn leaving_a_group_drops_its_policies(_: PgPoolOptions, connect: PgConnectOptions) {
+    let pool = pool_of(connect).await;
     mdm_agent::net::install_crypto();
     let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
     let api = mdm_api::router(
@@ -927,21 +931,17 @@ async fn intermediate(api: &Router, role: &str, root: &[u8], root_key: &[u8]) {
 
 #[sqlx::test(migrator = "mdm_db::MIGRATOR")]
 async fn https_enrollment_is_pinned_and_logs_in_with_a_certificate(
-    opts: PgPoolOptions,
+    _: PgPoolOptions,
     connect: PgConnectOptions,
 ) {
-    // Row-level security on, as in the services (mdm_db::tenant_scope).
-    let pool = mdm_db::tenant_scope::guard(opts)
-        .connect_with(connect)
-        .await
-        .unwrap();
+    let pool = pool_of(connect).await;
     mdm_agent::net::install_crypto();
     let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
     let api = mdm_api::router(
         mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
             .with_kek(kek.clone()),
     );
-    let dstate = mdm_device::AppState::new(pool.clone()).with_kek(kek);
+    let dstate = mdm_device::AppState::new(mdm_db::roles::as_device(&pool)).with_kek(kek);
     signing(&api).await;
     let (root, root_key) = mdm_pki::new_root("Test Root", 15).unwrap();
     let (s, _) = admin(
@@ -1117,12 +1117,8 @@ async fn https_enrollment_is_pinned_and_logs_in_with_a_certificate(
 /// local copy, reinstalled from the cache with the server gone, and the cache pruned when the
 /// policy drops it (desktop.applications@1).
 #[sqlx::test(migrator = "mdm_db::MIGRATOR")]
-async fn desktop_app_from_the_content_store(opts: PgPoolOptions, connect: PgConnectOptions) {
-    // Row-level security on, as in the services (mdm_db::tenant_scope).
-    let pool = mdm_db::tenant_scope::guard(opts)
-        .connect_with(connect)
-        .await
-        .unwrap();
+async fn desktop_app_from_the_content_store(_: PgPoolOptions, connect: PgConnectOptions) {
+    let pool = pool_of(connect).await;
     mdm_agent::net::install_crypto();
     let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
     let blobs = std::env::temp_dir().join(format!("mdm-blobs-{}", uuid::Uuid::new_v4()));
@@ -1132,7 +1128,7 @@ async fn desktop_app_from_the_content_store(opts: PgPoolOptions, connect: PgConn
             .with_content(mdm_content::ContentStore::new(&blobs)),
     );
     let device = mdm_device::router(
-        mdm_device::AppState::new(pool.clone())
+        mdm_device::AppState::new(mdm_db::roles::as_device(&pool))
             .with_kek(kek)
             .with_content(mdm_content::ContentStore::new(&blobs)),
     );
@@ -1264,12 +1260,9 @@ async fn desktop_app_from_the_content_store(opts: PgPoolOptions, connect: PgConn
 /// new app is held and reported pending, online and offline, and the installed one stays; under
 /// `prefer` it is installed anyway.
 #[sqlx::test(migrator = "mdm_db::MIGRATOR")]
-async fn install_plans_gate_new_versions(opts: PgPoolOptions, connect: PgConnectOptions) {
+async fn install_plans_gate_new_versions(_: PgPoolOptions, connect: PgConnectOptions) {
     use std::sync::atomic::{AtomicBool, Ordering};
-    let pool = mdm_db::tenant_scope::guard(opts)
-        .connect_with(connect)
-        .await
-        .unwrap();
+    let pool = pool_of(connect).await;
     mdm_agent::net::install_crypto();
     let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
     let blobs = std::env::temp_dir().join(format!("mdm-blobs-{}", uuid::Uuid::new_v4()));
@@ -1279,7 +1272,7 @@ async fn install_plans_gate_new_versions(opts: PgPoolOptions, connect: PgConnect
             .with_content(mdm_content::ContentStore::new(&blobs)),
     );
     let device = mdm_device::router(
-        mdm_device::AppState::new(pool.clone())
+        mdm_device::AppState::new(mdm_db::roles::as_device(&pool))
             .with_kek(kek)
             .with_content(mdm_content::ContentStore::new(&blobs)),
     );
@@ -1468,12 +1461,8 @@ async fn install_plans_gate_new_versions(opts: PgPoolOptions, connect: PgConnect
 /// nor installed until the user asks over the local socket; then the next round fetches and
 /// installs it, the request ends, and the store shows it installed.
 #[sqlx::test(migrator = "mdm_db::MIGRATOR")]
-async fn desktop_app_store_installs_on_request(opts: PgPoolOptions, connect: PgConnectOptions) {
-    // Row-level security on, as in the services (mdm_db::tenant_scope).
-    let pool = mdm_db::tenant_scope::guard(opts)
-        .connect_with(connect)
-        .await
-        .unwrap();
+async fn desktop_app_store_installs_on_request(_: PgPoolOptions, connect: PgConnectOptions) {
+    let pool = pool_of(connect).await;
     mdm_agent::net::install_crypto();
     let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
     let blobs = std::env::temp_dir().join(format!("mdm-blobs-{}", uuid::Uuid::new_v4()));
@@ -1483,7 +1472,7 @@ async fn desktop_app_store_installs_on_request(opts: PgPoolOptions, connect: PgC
             .with_content(mdm_content::ContentStore::new(&blobs)),
     );
     let device = mdm_device::router(
-        mdm_device::AppState::new(pool.clone())
+        mdm_device::AppState::new(mdm_db::roles::as_device(&pool))
             .with_kek(kek)
             .with_content(mdm_content::ContentStore::new(&blobs)),
     );
@@ -1678,12 +1667,8 @@ async fn desktop_app_store_installs_on_request(opts: PgPoolOptions, connect: PgC
 /// hash-checking its package and starting the update script; a rolled-back version is remembered
 /// and never tried again.
 #[sqlx::test(migrator = "mdm_db::MIGRATOR")]
-async fn self_update_with_a_signed_release(opts: PgPoolOptions, connect: PgConnectOptions) {
-    // Row-level security on, as in the services (mdm_db::tenant_scope).
-    let pool = mdm_db::tenant_scope::guard(opts)
-        .connect_with(connect)
-        .await
-        .unwrap();
+async fn self_update_with_a_signed_release(_: PgPoolOptions, connect: PgConnectOptions) {
+    let pool = pool_of(connect).await;
     use mdm_core::keys::{signing_kid, KeyRole};
     use sha2::Digest;
     mdm_agent::net::install_crypto();
@@ -1695,7 +1680,7 @@ async fn self_update_with_a_signed_release(opts: PgPoolOptions, connect: PgConne
             .with_content(mdm_content::ContentStore::new(&blobs)),
     );
     let device = mdm_device::router(
-        mdm_device::AppState::new(pool.clone())
+        mdm_device::AppState::new(mdm_db::roles::as_device(&pool))
             .with_kek(kek)
             .with_content(mdm_content::ContentStore::new(&blobs)),
     );
@@ -1911,6 +1896,37 @@ async fn self_update_with_a_signed_release(opts: PgPoolOptions, connect: PgConne
         n,
         "not retried"
     );
+
+    // Another version ran the last round (as right after an update): this round asks for the
+    // whole policy instead of taking a 304, and the server learns the version at once.
+    let device_id = st.device_id;
+    let r = agent::round(&store, &sys, &plugins).await.unwrap();
+    assert!(r.not_modified, "settled before");
+    sqlx::query("UPDATE devices SET agent_version = '0.0.1' WHERE id = $1")
+        .bind(device_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut old = store.load().unwrap().unwrap();
+    assert_eq!(
+        old.round_version.as_deref(),
+        Some(mdm_agent::net::AGENT_VERSION)
+    );
+    old.round_version = Some("0.0.1".into());
+    old.inventory_hashes.remove("mdm"); // what the older version reported was another section
+    store.save(&old).unwrap();
+    let r = agent::round(&store, &sys, &plugins).await.unwrap();
+    assert!(!r.not_modified, "the whole policy is asked for");
+    let (_, d) = admin(
+        &api,
+        Method::GET,
+        &format!("/api/v1/devices/{device_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(d["agent_version"], mdm_agent::net::AGENT_VERSION);
+    let r = agent::round(&store, &sys, &plugins).await.unwrap();
+    assert!(r.not_modified, "once only");
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&blobs);
 }
@@ -1920,14 +1936,10 @@ async fn self_update_with_a_signed_release(opts: PgPoolOptions, connect: PgConne
 /// the new one on standard input, a wrong password changes nothing.
 #[sqlx::test(migrator = "mdm_db::MIGRATOR")]
 async fn user_changes_their_mydm_password_from_the_tray(
-    opts: PgPoolOptions,
+    _: PgPoolOptions,
     connect: PgConnectOptions,
 ) {
-    // Row-level security on, as in the services (mdm_db::tenant_scope).
-    let pool = mdm_db::tenant_scope::guard(opts)
-        .connect_with(connect)
-        .await
-        .unwrap();
+    let pool = pool_of(connect).await;
     use mdm_core::local::{Op, Pin, Request as LocalReq};
     mdm_agent::net::install_crypto();
     let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
@@ -1935,7 +1947,9 @@ async fn user_changes_their_mydm_password_from_the_tray(
         mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
             .with_kek(kek.clone()),
     );
-    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()).with_kek(kek));
+    let device = mdm_device::router(
+        mdm_device::AppState::new(mdm_db::roles::as_device(&pool)).with_kek(kek),
+    );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let server = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, device).await.unwrap() });
@@ -2101,12 +2115,9 @@ async fn user_changes_their_mydm_password_from_the_tray(
 /// person approves on their phone, the agent hands in the ticket by itself and creates the
 /// account with the password picked on the screen. The password never reaches the server.
 #[sqlx::test(migrator = "mdm_db::MIGRATOR")]
-async fn work_account_signs_in_through_the_broker(opts: PgPoolOptions, connect: PgConnectOptions) {
+async fn work_account_signs_in_through_the_broker(_: PgPoolOptions, connect: PgConnectOptions) {
     use mdm_core::user_signin::LocalResult;
-    let pool = mdm_db::tenant_scope::guard(opts)
-        .connect_with(connect)
-        .await
-        .unwrap();
+    let pool = pool_of(connect).await;
     mdm_agent::net::install_crypto();
     let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
     let api = mdm_api::router(
@@ -2114,7 +2125,7 @@ async fn work_account_signs_in_through_the_broker(opts: PgPoolOptions, connect: 
             .with_kek(kek.clone()),
     );
     let device = mdm_device::router(
-        mdm_device::AppState::new(pool.clone())
+        mdm_device::AppState::new(mdm_db::roles::as_device(&pool))
             .with_kek(kek)
             .with_signin_url("https://mdm.lan/"),
     );

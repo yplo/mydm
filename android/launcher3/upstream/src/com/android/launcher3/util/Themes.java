@@ -56,6 +56,8 @@ public class Themes {
     }
 
     public static int getActivityThemeRes(Context context, int wallpaperColorHints) {
+        // Changed by MyDM contributors, 22 Dec 2026: the kiosk's own picture decides the label colour.
+        wallpaperColorHints = net.yplo.mydm.launcher.KioskLook.colorHints(context, wallpaperColorHints);
         boolean supportsDarkText = Utilities.ATLEAST_S
                 && (wallpaperColorHints & HINT_SUPPORTS_DARK_TEXT) != 0;
         boolean isMainColorDark = Utilities.ATLEAST_S

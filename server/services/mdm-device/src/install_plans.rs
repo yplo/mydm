@@ -71,9 +71,9 @@ fn take(device: Uuid, limit: i64) -> Result<(), u64> {
 }
 
 /// A group's merged policy for one platform: its hash and settings.
-struct Merged {
+pub struct Merged {
     sha256: String,
-    settings: Vec<Setting>,
+    pub settings: Vec<Setting>,
 }
 
 type CacheKey = (Uuid, Uuid, i64, Platform);
@@ -81,7 +81,7 @@ static MERGED: Mutex<Option<HashMap<CacheKey, Arc<Merged>>>> = Mutex::new(None);
 
 /// The merged policy a device of `platform` in `group` should hold (contract §5.3), cached by
 /// the manifest revision (a new revision is a new key; published manifests never change).
-async fn merged_for(
+pub async fn merged_for(
     st: &AppState,
     tenant_id: Uuid,
     group: Option<Uuid>,
@@ -195,6 +195,11 @@ impl Ctx<'_> {
                 };
                 let rows = db::approvals(&st.pool, tenant, kind, &item.id, self.group).await?;
                 if rows.is_empty() {
+                    // A Linux or FreeBSD driver package comes only from an approval: without one
+                    // it is held (docs/design/driver-updates-on-every-platform.md).
+                    if item.id.starts_with("pkg:") {
+                        return Ok(Err((HoldReason::NotApproved, None)));
+                    }
                     // Listed in the policy by hand, without a shared approval.
                     return Ok(Ok(()));
                 }

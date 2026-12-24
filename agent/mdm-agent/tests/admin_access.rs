@@ -178,7 +178,9 @@ async fn scenario(pool: PgPool, full: bool) {
         mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
             .with_kek(kek.clone()),
     );
-    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()).with_kek(kek));
+    let device = mdm_device::router(
+        mdm_device::AppState::new(mdm_db::roles::as_device(&pool)).with_kek(kek),
+    );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let server = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, device).await.unwrap() });
@@ -757,7 +759,9 @@ async fn two_admin_approval_and_request_limits(opts: PgPoolOptions, connect: PgC
         mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
             .with_kek(kek.clone()),
     );
-    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()).with_kek(kek));
+    let device = mdm_device::router(
+        mdm_device::AppState::new(mdm_db::roles::as_device(&pool)).with_kek(kek),
+    );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let server = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, device).await.unwrap() });

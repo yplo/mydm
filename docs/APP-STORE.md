@@ -12,6 +12,7 @@ and what users see on each platform while an app installs.
 - [How an app reaches the store](#how-an-app-reaches-the-store)
 - [Adding feeds](#adding-feeds)
 - [Finding apps](#finding-apps)
+  - [Progress of a search](#progress-of-a-search)
   - [Type ahead in the allow list](#type-ahead-in-the-allow-list)
   - [Filtering by category](#filtering-by-category)
   - [Searching a Chocolatey or NuGet feed](#searching-a-chocolatey-or-nuget-feed)
@@ -34,6 +35,12 @@ and what users see on each platform while an app installs.
   - [Urgent release](#urgent-release)
   - [Malware scan of new versions](#malware-scan-of-new-versions)
 - [What users see](#what-users-see)
+  - [Windows 10 and 11](#windows-10-and-11)
+  - [Windows 7, 8 and 8.1](#windows-7-8-and-81)
+  - [Linux desktops](#linux-desktops)
+  - [Android](#android)
+  - [App Store icons](#app-store-icons)
+  - [Unapproved apps and requests](#unapproved-apps-and-requests)
 - [More detail](#more-detail)
   - [winget and GitHub's request limits](#winget-and-githubs-request-limits)
 <!-- toc:end -->
@@ -128,6 +135,19 @@ catalog, and its new versions go through the quarantine and approval), and **Add
 tracks it and opens the policy dialog. An app with no approved version yet goes into the policy as
 soon as one is approved; the catalog lists the policy under the app as waiting until then. Below
 the feeds, the **Find apps** allow list collects apps from every source at once.
+
+### Progress of a search
+
+Packages from the lists MyDM keeps (apt, rpm, Alpine, FreeBSD, F-Droid, and Chocolatey and winget once
+copied) show at once. Feeds without a stored list, such as other NuGet feeds and private winget
+sources, are asked at the same time, up to eight side by side. A line for each says whether it is
+waiting, searching, done (and how many it found), failed (and why) or gave no answer in time, and its
+packages join the page as soon as it answers, so a slow feed never holds up the others. Typing on
+stops the search you no longer need. After one or two letters the type-ahead box waits a second, in case you are
+still typing.
+
+A feed has 20 seconds to answer. Change it on the Settings page with **Wait for a feed's search at most**
+(`updates.search_timeout_secs`, 5 to 120 seconds).
 
 ### Type ahead in the allow list
 
@@ -333,8 +353,10 @@ same app. **Track app** on a package looks for it in your other feeds. When they
 lists every package by platform:
 
 - **All platforms** ticks one package for Windows, one for Android and one from every Linux feed you have. It
-  takes the package MyDM knows to be the app, and otherwise one with the same name. Or tick only the packages
-  you need.
+  takes the package MyDM knows to be the app or that names the same maker, and otherwise one with the same name.
+  Or tick only the packages you need.
+- Packages marked **Probably the same app** have the same name and version, but the feed names another maker.
+  Chocolatey often names whoever wrote the package instead of the app's maker (WordCraft, for example).
 - Packages marked **Same name only** share the name but may be another app. Only **All platforms** ticks them
   for you, and the dialog then says how many to check. Untick the ones that are another app.
 
@@ -343,6 +365,11 @@ lists every package by platform:
 The catalog then shows the app once, with its platforms and feeds; open the row for each of them.
 Each platform keeps its own versions, approvals, policies and blocks. Apps you tracked before are
 grouped by themselves.
+
+Windows apps are grouped by themselves only when MyDM knows the app, or when the name and the maker
+are the same. When only the name is the same, they stay separate entries, and each app's page lists the
+others under **On other platforms**, marked **Probably the same app** when the feeds have both in the same
+version. **It is the same app** groups them. **Group automatically** undoes it.
 
 ![Firefox as one app in the catalog, opened to show each platform](images/console-apps-catalog-platforms.png)
 
@@ -546,19 +573,15 @@ agent reads its distribution from `/etc/os-release` (and reports it in the `os` 
 so an Ubuntu PC never lists an EL9 build of Firefox from a Rocky feed, and can't request one either.
 Until a device has reported its distribution, it sees both .deb and .rpm packages.
 
+### Windows 10 and 11
+
+The WinUI 3 App Store, installed with the agent. Windows 10 before 1809 gets the store as a page in an app window of the browser.
+
 | | Store | Install in progress |
 | --- | --- | --- |
 | Windows 11 | <img src="images/windows-11-store-install.gif" alt="Installing an app from the App Store on Windows 11, step by step" width="380"> | <img src="images/windows-11-install-progress.png" alt="Windows install progress notification with a progress bar" width="380"> |
-| Windows 8.1 | <img src="images/windows-8-1-store.png" alt="The App Store on Windows 8.1" width="380"> | <img src="images/windows-8-1-store-installing.png" alt="An app installing in the Windows 8.1 App Store" width="380"> |
-| Windows 7 | <img src="images/windows-7-store.png" alt="The App Store on Windows 7 with the Aero look" width="380"> | <img src="images/windows-7-store-requested.png" alt="An unapproved app requested from the Windows 7 App Store" width="380"> |
-| Ubuntu GNOME (web store) | <img src="images/linux-gnome-store-install.gif" alt="Installing an app from the App Store on Ubuntu GNOME, step by step" width="380"> | <img src="images/linux-gnome-install-progress-list.png" alt="GNOME install progress notification" width="380"> |
-| Rocky Linux GNOME (web store) | <img src="images/linux-rocky-store-install.gif" alt="Installing Firefox from the App Store on Rocky Linux, step by step" width="380"> | |
-| KDE Plasma | <img src="images/linux-kde-store-install.gif" alt="Installing an app from the App Store on KDE Plasma, step by step" width="380"> | <img src="images/linux-kde-install-progress-details.png" alt="KDE Plasma job progress with sizes" width="380"> |
-| Cinnamon | <img src="images/linux-cinnamon-store-install.gif" alt="Installing an app from the App Store on Cinnamon, step by step" width="380"> | |
-| Xfce | | <img src="images/linux-xfce-install-progress.png" alt="Xfce install progress notification" width="380"> |
-| Android | <img src="images/android-store.png" alt="Android app store" width="180"> <img src="images/android-store-installed.png" alt="Android app store after the install" width="180"> | <img src="images/android-install-progress.png" alt="Android install progress notification" width="180"> |
 
-Apps without an icon of their own show their category's icon: MyDM brings twenty (apps, office, development, graphics, media, internet, communication, security, utilities, education, games, science, AI and machine learning, business, health, travel, shopping, weather, sports, books) and picks one from the words of the app's category, so "Developer tools" gets the development icon and an unknown category the general apps icon. They come in six sets, chosen per group under **App Store icon set** in the policy's **Agent app on the device** setting (`mdm.agent_ui@1` `store_icons`), where each set shows sample icons: **iOS** (flat rounded tiles with soft gradients), **iOS classic** (glossy rounded tiles), **Windows 7** (glossy shapes in several colours and gradients), **Metro** (flat square tiles), **Windows 11** (soft Fluent shapes), **Material** (tonal circles, as Android's themed icons), and one set per Linux desktop: **GNOME**, **KDE Plasma**, **Xfce**, **Cinnamon** and **MATE**, each in that desktop's own icon style, **Windows 3.1** (pixel icons in 16 colours) and **Comic** (hand-drawn marker outlines, in the spirit of Comic Sans) **Wacky** (a cartoon person acting the icons out) and **Blocks** (blocks with the symbol built from little cubes). Under **Own icons** in the same setting you can replace any icon with a picture of your own (a square PNG up to 512 KB), for example your company logo as the App Store icon or a category's icon; it applies to the groups the policy is assigned to. **Own icon package** takes a whole set of your own (a `.mdmicons` file): download a built-in set with **Download as a package** under it in the picker, change the pictures you want, and upload the result; publish an updated package to change the icons again. Every icon and its name: [overview](design/icon-styles.md#overview-of-every-icon). **Automatic**, the default, suits each device: the Windows 7 set on Windows 7, Metro on Windows 8 and 8.1, Windows 11 on Windows 10 and 11, on Linux the set of the desktop the person uses (GNOME for desktops without their own), and Material on Android. How each style is drawn: [Icon styles](design/icon-styles.md).
+### Windows 7, 8 and 8.1
 
 Windows 7, 8 and 8.1 can't run the WinUI 3 store (it needs Windows 10 1809), so there the tray
 opens a native store window with the same lists, search, filters and requests: the Aero look on
@@ -566,6 +589,37 @@ Windows 7 with a list of apps (icon, name, version, status, publisher), the flat
 and 8.1 with mainly icons (a grid of large icons with their names, details beside it), as each
 version's own store showed apps. It works with the keyboard alone (arrow keys pick
 an app, Tab moves on to Install or Request).
+
+| | Store | Install in progress |
+| --- | --- | --- |
+| Windows 8.1 | <img src="images/windows-8-1-store.png" alt="The App Store on Windows 8.1" width="380"> | <img src="images/windows-8-1-store-installing.png" alt="An app installing in the Windows 8.1 App Store" width="380"> |
+| Windows 7 | <img src="images/windows-7-store.png" alt="The App Store on Windows 7 with the Aero look" width="380"> | <img src="images/windows-7-store-requested.png" alt="An unapproved app requested from the Windows 7 App Store" width="380"> |
+
+### Linux desktops
+
+The store is a page the tray serves on the PC itself, in an app window of the browser. The icons follow the desktop, and so does the progress display. Setting it up is the same on every distribution: only the package format differs.
+
+| | Store | Install in progress |
+| --- | --- | --- |
+| Ubuntu GNOME (web store) | <img src="images/linux-gnome-store-install.gif" alt="Installing an app from the App Store on Ubuntu GNOME, step by step" width="380"> | <img src="images/linux-gnome-install-progress-list.png" alt="GNOME install progress notification" width="380"> |
+| Rocky Linux GNOME (web store) | <img src="images/linux-rocky-store-install.gif" alt="Installing Firefox from the App Store on Rocky Linux, step by step" width="380"> |  |
+| KDE Plasma | <img src="images/linux-kde-store-install.gif" alt="Installing an app from the App Store on KDE Plasma, step by step" width="380"> | <img src="images/linux-kde-install-progress-details.png" alt="KDE Plasma job progress with sizes" width="380"> |
+| Cinnamon | <img src="images/linux-cinnamon-store-install.gif" alt="Installing an app from the App Store on Cinnamon, step by step" width="380"> |  |
+| Xfce |  | <img src="images/linux-xfce-install-progress.png" alt="Xfce install progress notification" width="380"> |
+
+### Android
+
+The app store screen of the MyDM app. It shows one page for phones and a grid on tablets.
+
+| | Store | Install in progress |
+| --- | --- | --- |
+| Android | <img src="images/android-store.png" alt="Android app store" width="180"> <img src="images/android-store-installed.png" alt="Android app store after the install" width="180"> | <img src="images/android-install-progress.png" alt="Android install progress notification" width="180"> |
+
+### App Store icons
+
+Apps without an icon of their own show their category's icon: MyDM brings twenty (apps, office, development, graphics, media, internet, communication, security, utilities, education, games, science, AI and machine learning, business, health, travel, shopping, weather, sports, books) and picks one from the words of the app's category, so "Developer tools" gets the development icon and an unknown category the general apps icon. They come in six sets, chosen per group under **App Store icon set** in the policy's **Agent app on the device** setting (`mdm.agent_ui@1` `store_icons`), where each set shows sample icons: **iOS** (flat rounded tiles with soft gradients), **iOS classic** (glossy rounded tiles), **Windows 7** (glossy shapes in several colours and gradients), **Metro** (flat square tiles), **Windows 11** (soft Fluent shapes), **Material** (tonal circles, as Android's themed icons), and one set per Linux desktop: **GNOME**, **KDE Plasma**, **Xfce**, **Cinnamon** and **MATE**, each in that desktop's own icon style, **Windows 3.1** (pixel icons in 16 colours) and **Comic** (hand-drawn marker outlines, in the spirit of Comic Sans) **Wacky** (a cartoon person acting the icons out) and **Blocks** (blocks with the symbol built from little cubes). Under **Own icons** in the same setting you can replace any icon with a picture of your own (a square PNG up to 512 KB), for example your company logo as the App Store icon or a category's icon; it applies to the groups the policy is assigned to. **Own icon package** takes a whole set of your own (a `.mdmicons` file): download a built-in set with **Download as a package** under it in the picker, change the pictures you want, and upload the result; publish an updated package to change the icons again. Every icon and its name: [overview](design/icon-styles.md#overview-of-every-icon). **Automatic**, the default, suits each device: the Windows 7 set on Windows 7, Metro on Windows 8 and 8.1, Windows 11 on Windows 10 and 11, on Linux the set of the desktop the person uses (GNOME for desktops without their own), and Material on Android. How each style is drawn: [Icon styles](design/icon-styles.md).
+
+### Unapproved apps and requests
 
 The store opens from **Open App Store** in the tray menu (the menu never lists apps) and shows every
 app you offer, installed or not, with search, **All / Installed / Available / Updates** and

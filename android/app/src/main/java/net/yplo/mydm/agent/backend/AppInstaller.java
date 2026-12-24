@@ -18,9 +18,11 @@ import com.github.openjson.JSONObject;
 
 import net.yplo.mydm.agent.net.HttpClient;
 import net.yplo.mydm.agent.ui.InstallNotifications;
+import net.yplo.mydm.agent.ui.KioskInstallBar;
 import net.yplo.mydm.core.Abis;
 import net.yplo.mydm.core.B64;
 import net.yplo.mydm.core.InstallPrompts;
+import net.yplo.mydm.core.KioskInstalls;
 import net.yplo.mydm.core.DownloadTurn;
 import net.yplo.mydm.core.SyncEngine;
 
@@ -179,6 +181,9 @@ public final class AppInstaller {
                 if (downloads != null) {
                     String d = downloads.check("app", pkg, mdm.optBoolean("critical", false), mdm.optLong("size", -1));
                     if (!net.yplo.mydm.core.DownloadRules.GO.equals(d)) {
+                        if (!net.yplo.mydm.core.DownloadRules.HELD_USER_PAUSE.equals(d)) {
+                            KioskInstallBar.report(ctx, pkg, name, KioskInstalls.Phase.WAITING, -1);
+                        }
                         if (ask) prompts.heldBack(InstallPrompts.APP, asked, name, false);
                         return new PolicyBackend.Result("pending", downloads.detail(d));
                     }
@@ -282,6 +287,7 @@ public final class AppInstaller {
         try {
             installWithProgress(pkg, title, mdm, asked);
         } catch (SyncEngine.Busy e) {
+            KioskInstallBar.drop(pkg);
             throw e; // its turn comes later: nobody needs to hear of it
         } catch (Exception e) {
             InstallNotifications.finished(ctx, pkg, title, false, e.getMessage(), asked);
@@ -321,6 +327,7 @@ public final class AppInstaller {
         params.setAppPackageName(pkg);
         if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
         int id = pi.createSession(params);
+        boolean lift = liftForSilentUpdate(pkg);
         try (PackageInstaller.Session s = pi.openSession(id)) {
             try (InputStream in = new FileInputStream(apk); OutputStream out = s.openWrite("base.apk", 0, apk.length())) {
                 byte[] b = new byte[64 * 1024];
@@ -329,10 +336,42 @@ public final class AppInstaller {
                 s.fsync(out);
             }
             Intent i = new Intent(ctx, InstallResultReceiver.class).setAction(ACTION_RESULT).putExtra("package", pkg).putExtra("sha256", sha)
-                    .putExtra("title", title).putExtra("asked", asked);
+                    .putExtra("title", title).putExtra("asked", asked).putExtra("lifted", lift);
             PendingIntent p = PendingIntent.getBroadcast(ctx, id, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
-            s.commit(p.getIntentSender());
+            if (lift) InstallSourceWindow.open(ctx); // put back by InstallResultReceiver, or after MAX_MS
+            try {
+                s.commit(p.getIntentSender());
+            } catch (RuntimeException e) {
+                if (lift) InstallSourceWindow.close(ctx);
+                throw e;
+            }
         }
+    }
+
+    /**
+     * In a work profile Android lets an update skip the person's confirmation only while installs from
+     * other sources aren't blocked: PackageInstallerSession.computeUserActionRequirement checks
+     * isInstallDisabledForPackage (no_install_unknown_sources, and the agent allowed as a source)
+     * before UPDATE_PACKAGES_WITHOUT_USER_ACTION. So the block is lifted for one commit, and only where
+     * that makes the update silent: an update of an app the agent installed, on Android 12+, with the
+     * agent already allowed as a source. A device owner installs silently without it.
+     */
+    private boolean liftForSilentUpdate(String pkg) {
+        if (Build.VERSION.SDK_INT < 31) return false;
+        android.app.admin.DevicePolicyManager dpm = ctx.getSystemService(android.app.admin.DevicePolicyManager.class);
+        String self = ctx.getPackageName();
+        if (dpm == null || dpm.isDeviceOwnerApp(self) || !dpm.isProfileOwnerApp(self)) return false;
+        PackageManager pm = ctx.getPackageManager();
+        try {
+            if (!self.equals(pm.getInstallSourceInfo(pkg).getInstallingPackageName())) return false;
+        } catch (PackageManager.NameNotFoundException e) {
+            return false; // a first install: the person confirms it
+        }
+        // The person's "Allow from this source" choice itself: canRequestPackageInstalls() answers false
+        // whenever the block is on, so it can't tell whether lifting the block would help.
+        android.app.AppOpsManager ops = ctx.getSystemService(android.app.AppOpsManager.class);
+        return ops != null && ops.unsafeCheckOpNoThrow("android:request_install_packages",
+                android.os.Process.myUid(), self) == android.app.AppOpsManager.MODE_ALLOWED;
     }
 
     /** The app's name from the downloaded APK, for the notification; the package name if it has none. */

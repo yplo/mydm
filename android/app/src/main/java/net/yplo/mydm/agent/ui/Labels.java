@@ -31,6 +31,7 @@ final class Labels {
             case "android.ca_certificate": id = R.string.setting_android_ca_certificate; break;
             case "android.applications": id = R.string.setting_android_applications; break;
             case "android.kiosk": id = R.string.setting_android_kiosk; break;
+            case "android.kiosk_home": id = R.string.setting_android_kiosk_home; break;
             case "android.branding": id = R.string.setting_android_branding; break;
             case "mdm.kiosk_unlock": id = R.string.setting_mdm_kiosk_unlock; break;
             case "mdm.agent_config": id = R.string.setting_mdm_agent_config; break;
@@ -50,7 +51,11 @@ final class Labels {
             case "mdm.signed_time": id = R.string.setting_mdm_signed_time; break;
             case "mdm.location": id = R.string.setting_mdm_location; break;
             case "mdm.update_schedule": id = R.string.setting_mdm_update_schedule; break;
+            case "mdm.device_naming": id = R.string.setting_mdm_device_naming; break;
+            case "mdm.removal_request": id = R.string.setting_mdm_removal_request; break;
             case "mdm.install_prompts": id = R.string.setting_mdm_install_prompts; break;
+            case "mdm.server_access": id = R.string.setting_mdm_server_access; break;
+            case "mdm.network_recovery": id = R.string.setting_mdm_network_recovery; break;
             case "mdm.download_rules": id = R.string.setting_mdm_download_rules; break;
             case "android.compliance_profile": id = R.string.setting_android_compliance_profile; break;
             case "mdm.agent_storage": id = R.string.setting_mdm_agent_storage; break;

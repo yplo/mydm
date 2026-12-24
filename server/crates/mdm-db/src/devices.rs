@@ -13,7 +13,15 @@ pub struct Device {
     pub id: Uuid,
     pub platform: String,
     pub status: String,
+    /// The name shown: the one an admin chose, else the host name the device reports
+    /// (docs/design/device-names.md). A machine name is `reported_hostname`.
     pub hostname: Option<String>,
+    /// The host name the device reports.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reported_hostname: Option<String>,
+    /// The name an admin chose; absent while the reported one is shown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custom_name: Option<String>,
     pub serial: Option<String>,
     /// Where `serial` comes from when the firmware has no system serial number: `baseboard` or
     /// `system_uuid` (contract §44.7); absent for the system serial number.
@@ -47,7 +55,7 @@ pub struct Device {
 }
 
 const COLS: &str =
-    "id, platform, status, hostname, serial, serial_source, os_version, agent_version, device_group_id, enrollment_token_id, enrollment_detected, enrolled_at, last_seen, management_mode, merged_policy_sha256, compliance, last_report_at, asset_tag, asset_tag_source, imeis, primary_user_id, work_off_since, work_profile_likely_removed_at,
+    "id, platform, status, hostname, reported_hostname, custom_name, serial, serial_source, os_version, agent_version, device_group_id, enrollment_token_id, enrollment_detected, enrolled_at, last_seen, management_mode, merged_policy_sha256, compliance, last_report_at, asset_tag, asset_tag_source, imeis, primary_user_id, work_off_since, work_profile_likely_removed_at,
      (SELECT COALESCE(NULLIF(u.display_name, ''), u.username) FROM end_users u WHERE u.id = devices.primary_user_id) AS primary_user_name";
 
 pub struct NewDevice<'a> {
@@ -69,8 +77,8 @@ pub async fn insert(conn: &mut PgConnection, d: &NewDevice<'_>) -> sqlx::Result<
         "INSERT INTO devices
            (id, tenant_id, platform, status, hostname, serial, os_version, agent_version,
             device_group_id, enrollment_token_id, credential_hash, enrollment_detected, serial_source,
-            last_seen)
-         VALUES ($1, $2, $3, 'active', $4, $5, $6, $7, $8, $9, $10, $11, $12, now())
+            last_seen, reported_hostname)
+         VALUES ($1, $2, $3, 'active', $4, $5, $6, $7, $8, $9, $10, $11, $12, now(), $4)
          RETURNING {COLS}"
     ))
     .bind(Uuid::now_v7())
@@ -135,9 +143,22 @@ pub struct DeviceFilter<'a> {
     /// Only live devices asking to come back after their certificate ended
     /// ([`crate::reconnect::WAITING_SQL`]).
     pub reconnect_waiting: bool,
+    /// Only live devices whose replacement waits for a second admin
+    /// ([`crate::replacements::WAITING_SQL`]).
+    pub replacement_waiting: bool,
+    /// Only live devices whose last reported merged policy compares like this with
+    /// `policy_sha256`: one of [`POLICY_HOLD`], as a group's Effective policy tab counts them.
+    pub policy: Option<&'a str>,
+    /// The merged policy the devices should hold (`None`: nothing is assigned), read only with
+    /// `policy`.
+    pub policy_sha256: Option<&'a str>,
 }
 
-/// The filter of [`list`] and [`counts`]: `$2`–`$21` bound by [`bind_filter`] (`$5` cursor,
+/// How a device's reported merged policy compares with the one it should hold. A device that
+/// never reported one is `not_reported`, never out of sync.
+pub const POLICY_HOLD: &[&str] = &["in_sync", "not_yet_applied", "not_reported"];
+
+/// The filter of [`list`] and [`counts`]: `$2`–`$24` bound by [`bind_filter`] (`$5` cursor,
 /// `$6` limit and `$12` offset are used by `list` only). The state and last-contact filters are
 /// the home page's own expressions, so a list opened from a tile counts what the tile counted.
 static FILTER: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
@@ -150,13 +171,21 @@ static FILTER: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
             AND {}
             AND {}
             AND (NOT $21 OR (status <> 'retired' AND EXISTS (
-                 SELECT 1 FROM device_reconnects r WHERE r.device_id = devices.id AND {})))",
+                 SELECT 1 FROM device_reconnects r WHERE r.device_id = devices.id AND {})))
+            AND (NOT $22 OR EXISTS (
+                 SELECT 1 FROM device_replacements r JOIN devices d ON d.id = r.old_device_id
+                  WHERE r.old_device_id = devices.id AND {}))
+            AND ($23::text IS NULL OR (status <> 'retired' AND $23 =
+                 CASE WHEN merged_policy_sha256 IS NULL THEN 'not_reported'
+                      WHEN merged_policy_sha256 = $24 THEN 'in_sync'
+                      ELSE 'not_yet_applied' END))",
         crate::dashboard::STATE_SQL,
         crate::dashboard::seen_sql("$15"),
         crate::compliance::NO_RESULTS_SQL,
         crate::services::device_filter_sql("$18", "$2"),
         crate::security_tools::device_filter_sql("$19", "$20"),
         crate::reconnect::WAITING_SQL,
+        crate::replacements::WAITING_SQL,
     )
 });
 
@@ -165,7 +194,7 @@ const FILTER_BASE: &str = "tenant_id = $1
             AND ($3::text IS NULL OR status = $3)
             AND ($4::uuid IS NULL OR device_group_id = $4)
             AND (NOT $7 OR status <> 'retired')
-            AND ($8::text IS NULL OR hostname ILIKE '%' || $8 || '%' OR serial ILIKE '%' || $8 || '%'
+            AND ($8::text IS NULL OR hostname ILIKE '%' || $8 || '%' OR reported_hostname ILIKE '%' || $8 || '%' OR serial ILIKE '%' || $8 || '%'
                  OR asset_tag ILIKE '%' || $8 || '%' OR EXISTS (SELECT 1 FROM unnest(imeis) i WHERE i LIKE '%' || $8 || '%')
                  OR EXISTS (SELECT 1 FROM end_users u WHERE u.id = devices.primary_user_id
                             AND (u.username ILIKE '%' || $8 || '%' OR u.display_name ILIKE '%' || $8 || '%'
@@ -203,6 +232,9 @@ fn bind_filter<'q, O>(
         .bind(f.security)
         .bind(f.stale_cutoff)
         .bind(f.reconnect_waiting)
+        .bind(f.replacement_waiting)
+        .bind(f.policy)
+        .bind(f.policy_sha256)
 }
 
 pub async fn list(
@@ -365,7 +397,8 @@ pub async fn lock(conn: &mut PgConnection, id: Uuid) -> sqlx::Result<()> {
     Ok(())
 }
 
-/// Update facts the agent reports in inventory; `None` leaves a field as is.
+/// Update facts the agent reports in inventory; `None` leaves a field as is. A name an admin chose
+/// stays the one shown.
 pub async fn update_facts(
     conn: &mut PgConnection,
     id: Uuid,
@@ -375,7 +408,8 @@ pub async fn update_facts(
 ) -> sqlx::Result<()> {
     sqlx::query(
         "UPDATE devices
-            SET hostname = COALESCE($2, hostname),
+            SET reported_hostname = COALESCE($2, reported_hostname),
+                hostname = COALESCE(custom_name, $2, hostname),
                 os_version = COALESCE($3, os_version),
                 agent_version = COALESCE($4, agent_version)
           WHERE id = $1",
@@ -453,13 +487,17 @@ pub fn meaningful_serial(serial: &str) -> bool {
 /// Retire a device (unenrolled, wiped or replaced): it can no longer sign in, and is hidden from
 /// device lists that ask for it. Returns whether it was active before.
 pub async fn retire(conn: &mut PgConnection, tenant_id: Uuid, id: Uuid) -> sqlx::Result<bool> {
-    Ok(sqlx::query("UPDATE devices SET status = 'retired' WHERE tenant_id = $1 AND id = $2 AND status <> 'retired'")
+    let was_active = sqlx::query("UPDATE devices SET status = 'retired' WHERE tenant_id = $1 AND id = $2 AND status <> 'retired'")
         .bind(tenant_id)
         .bind(id)
-        .execute(conn)
+        .execute(&mut *conn)
         .await?
         .rows_affected()
-        > 0)
+        > 0;
+    if was_active {
+        crate::removal_requests::device_left(conn, id).await?;
+    }
+    Ok(was_active)
 }
 
 /// Earlier, not yet retired records of the same hardware (same platform, serial and kind of
@@ -551,6 +589,69 @@ pub async fn set_asset_tag(
     .bind(id)
     .bind(tag)
     .fetch_optional(conn)
+    .await
+}
+
+/// An admin names the device (`Some`), or lets the reported host name show again (`None`).
+pub async fn set_name(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    id: Uuid,
+    name: Option<&str>,
+) -> sqlx::Result<Option<Device>> {
+    // A record without `reported_hostname` (made by an older release after a roll back) still has
+    // the reported name in `hostname` until it gets a name of its own.
+    sqlx::query_as(&format!(
+        "UPDATE devices SET custom_name = $3::text,
+                reported_hostname = COALESCE(reported_hostname, CASE WHEN custom_name IS NULL THEN hostname END),
+                hostname = COALESCE($3::text, reported_hostname, CASE WHEN custom_name IS NULL THEN hostname END)
+          WHERE tenant_id = $1 AND id = $2 RETURNING {COLS}"
+    ))
+    .bind(tenant_id)
+    .bind(id)
+    .bind(name)
+    .fetch_optional(conn)
+    .await
+}
+
+/// A record that takes an older one's place (re-enrollment, reinstall, replacement) keeps the name
+/// an admin chose for it. Returns that name when there was one.
+pub async fn inherit_name(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    new_id: Uuid,
+    old_id: Uuid,
+) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar(
+        "UPDATE devices d SET custom_name = o.custom_name, hostname = o.custom_name
+           FROM devices o
+          WHERE d.tenant_id = $1 AND d.id = $2 AND o.tenant_id = $1 AND o.id = $3
+            AND o.custom_name IS NOT NULL
+          RETURNING d.custom_name",
+    )
+    .bind(tenant_id)
+    .bind(new_id)
+    .bind(old_id)
+    .fetch_optional(conn)
+    .await
+}
+
+/// Whether another computer in use reports this host name (its first label, any case).
+pub async fn host_name_taken(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    id: Uuid,
+    name: &str,
+) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM devices
+          WHERE tenant_id = $1 AND id <> $2 AND status <> 'retired' AND platform <> 'android'
+            AND lower(split_part(COALESCE(reported_hostname, hostname), '.', 1)) = lower($3))",
+    )
+    .bind(tenant_id)
+    .bind(id)
+    .bind(name)
+    .fetch_one(conn)
     .await
 }
 

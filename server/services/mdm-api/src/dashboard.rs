@@ -13,7 +13,7 @@
 //! its list, devices in the caller's groups only) and recently failed commands (`commands_failed`,
 //! also `GET /api/v1/commands/failed`). A part left out is not the caller's to see, never zero,
 //! with one exception: an approval kind whose two-admin rule is off (`vault.approval_required`,
-//! `settings.two_admin`) is left out while nothing of that kind waits.
+//! `settings.two_admin`, `devices.replace_approval`) is left out while nothing of that kind waits.
 
 use crate::AppState;
 use axum::{
@@ -82,6 +82,10 @@ pub struct Dashboard {
     /// Commands that failed recently on devices in the caller's groups.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failed_commands: Option<FailedCommands>,
+    /// Since when the audit log doesn't reach the log server, once that has lasted an hour. Only
+    /// with `setting.view`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub log_forwarding_failing_since: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 /// Commands devices ran or refused within `days` that failed (`failed`, `rejected`).
@@ -103,6 +107,7 @@ pub const APPROVAL_PERMISSIONS: &[(&str, &str)] = &[
     ("settings", "setting.view"),
     ("script", "script.approve"),
     ("reconnect", "device.reconnect"),
+    ("replacement", "device.replace"),
 ];
 
 /// Approval kinds that only exist while a two-admin rule is on: with the rule off nothing new
@@ -111,6 +116,7 @@ pub fn switched_off(kind: &str, v: &mdm_db::settings::Values) -> bool {
     match kind {
         "credential_view" => !v.bool("vault.approval_required"),
         "settings" => !v.bool("settings.two_admin"),
+        "replacement" => v.str("devices.replace_approval") != "required",
         _ => false,
     }
 }
@@ -188,6 +194,11 @@ pub async fn get(State(st): State<AppState>) -> ApiResult<Json<Dashboard>> {
     } else {
         None
     };
+    let log_forwarding_failing_since = if crate::rbac::grants("setting.view") {
+        crate::syslog::stalled_since(&st, &v).await?
+    } else {
+        None
+    };
     let kinds = visible_kinds(crate::rbac::grants);
     let mut approvals = db::waiting(&st.pool, st.tenant_id, groups, &kinds).await?;
     approvals.retain(|w| w.waiting > 0 || !switched_off(&w.kind, &v));
@@ -209,6 +220,7 @@ pub async fn get(State(st): State<AppState>) -> ApiResult<Json<Dashboard>> {
             commands: by_type.iter().map(|t| t.commands).sum(),
             by_type,
         }),
+        log_forwarding_failing_since,
     }))
 }
 
@@ -292,7 +304,7 @@ mod tests {
                 "reconnect"
             ]
         );
-        assert_eq!(visible_kinds(|p| Role::Owner.grants(p)).len(), 7);
+        assert_eq!(visible_kinds(|p| Role::Owner.grants(p)).len(), 8);
     }
 
     fn row(platform: &str, compliance: Option<&str>, seen: &str, devices: i64) -> db::DeviceCount {

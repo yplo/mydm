@@ -50,7 +50,9 @@ fn setting_file(type_name: &str, value: &Value) -> Option<(String, String)> {
         return file_name(value).map(|(sha, _)| (sha.clone(), format!("{sha}.apk")));
     }
     // FreeBSD packages (`freebsd.pkg_package@1`) likewise get `.pkg` for `pkg add`.
-    if type_name == crate::plugins::applications::PKG_TYPE {
+    if type_name == crate::plugins::applications::PKG_TYPE
+        || (type_name == crate::plugins::driver_packages::NAME && value["format"] == "pkg")
+    {
         return file_name(value).map(|(sha, _)| (sha.clone(), format!("{sha}.pkg")));
     }
     file_name(value)
@@ -147,7 +149,10 @@ pub(crate) fn wanted_by_setting(merged: &MergedPolicy) -> Vec<(String, String, S
             || (m.setting.type_name() == mdm_core::runtimes::TYPE_NAME
                 && !crate::runtimes::fits_here(&m.setting.value))
             // Guest tools of another hypervisor neither.
-            || !crate::virtualization::fits_here(m.setting.type_name(), &m.setting.value);
+            || !crate::virtualization::fits_here(m.setting.type_name(), &m.setting.value)
+            // Driver packages: only to install, and only where this device has hardware they serve.
+            || (m.setting.type_name() == crate::plugins::driver_packages::NAME
+                && !crate::plugins::driver_packages::wanted_here(&m.setting.value));
         if !skip {
             // Drivers: only those that fit this PC's hardware (most approved drivers don't).
             if m.setting.type_name() == DRIVERS {

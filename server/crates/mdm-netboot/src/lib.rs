@@ -7,6 +7,7 @@
 //! returns. Server-only: no database access here (that lives in `mdm-device`'s `/boot/v1`).
 
 pub mod arch;
+pub mod debian;
 pub mod iso;
 pub mod media;
 pub mod render;

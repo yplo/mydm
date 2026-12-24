@@ -51,30 +51,39 @@ Open the console once the status page says the server runs: `https://<console na
 
    ![Step 3, the organization](images/first-run-3-organization.png)
 
-4. **Sign-in security.** Whether administrators need two-step sign-in (`auth.require_second_factor`, on by default). Turn it off only on a test server.
+4. **Device administrator and sign-in.** What every device gets from the default policies. All of it is optional and can be changed later in the policies:
+   - **Make a local administrator on every device**: an administrator named after your organization, for example `example-pte-lt-admin` (at most 20 characters, the most Windows allows). Each device makes its own password, keeps it in the [credential vault](WINDOWS-LINUX.md) and replaces it regularly.
+   - **Disable the built-in Windows Administrator**: only once the new administrator's password is in the vault and the account works.
+   - **Let people sign in with their MyDM username**: on Windows and Linux, for the people you add under **Device users**. Console accounts, such as the one you are making here, can't sign in on devices.
 
-   ![Step 4, two-step sign-in](images/first-run-4-sign-in.png)
+   The choices take effect when the default policies are published, right after **Key setup**.
 
-5. **App feeds.** The public app repositories the server added as feeds at its first start (see below). Untick the ones you don't need: they are switched off, not deleted, and **Settings → App feeds** switches them on again. Give the outbound **proxy** here if the server reaches the internet only through one (`network.proxy_url` and **Bypass the proxy for**, `network.no_proxy`; fixed when `MDM_PROXY` / `MDM_NO_PROXY` are set). Nothing is downloaded until staging is connected (`MDM_STAGING=connected`).
+   ![Step 4, the device administrator and sign-in](images/first-run-4-device-admin.png)
 
-   ![Step 5, app feeds and the proxy](images/first-run-5-feeds.png)
+5. **Sign-in security.** Whether administrators need two-step sign-in (`auth.require_second_factor`, on by default). Turn it off only on a test server.
 
-6. **Device groups.** An empty group for each platform you tick (**Windows devices**, **Linux devices**, **Android devices**), ready for enrollment. Rename them or add more on the **Groups** page.
+   ![Step 5, two-step sign-in](images/first-run-5-sign-in.png)
 
-   ![Step 6, the first device groups](images/first-run-6-groups.png)
+6. **App feeds.** The public app repositories the server added as feeds at its first start (see below). Untick the ones you don't need: they are switched off, not deleted, and **Settings → App feeds** switches them on again. Give the outbound **proxy** here if the server reaches the internet only through one (`network.proxy_url` and **Bypass the proxy for**, `network.no_proxy`; fixed when `MDM_PROXY` / `MDM_NO_PROXY` are set). Nothing is downloaded until staging is connected (`MDM_STAGING=connected`); once it is, this step also says whether the server reaches the internet. If no feed answered, enter the proxy: the check runs again after the wizard has finished, and the server's log then has a line `internet check` with the result.
 
-7. **Windows updates.** Where Windows PCs get updates: **Leave Windows Update as it is** (the default), **Use MyDM's WSUS function** (PCs get only updates you approve in MyDM; needs `MDM_PUBLIC_URL`) or **Use your own WSUS server**, with its address. Below that, whether MyDM downloads Microsoft's update catalog every week and whether it looks up driver updates; both are on, and both are greyed out with your own WSUS server, which handles them itself. The choice reaches devices once the signing keys below are active. Change it later under **Settings → Windows and driver updates** ([guide](WEB-ADMIN.md#where-pcs-get-windows-updates)).
+   ![Step 6, app feeds and the proxy](images/first-run-6-feeds.png)
 
-   ![Step 7, Windows updates](images/first-run-7-windows-updates.png)
+7. **Device groups.** An empty group for each platform you tick (**Windows devices**, **Linux devices**, **Android devices**), ready for enrollment. Rename them or add more on the **Groups** page.
 
-8. **Review.** What will be saved. Nothing is written before you press **Set up this server**; then everything is saved at once and recorded in the audit log as `system:setup-wizard`.
+   ![Step 7, the first device groups](images/first-run-7-groups.png)
 
-   ![Step 8, the review](images/first-run-8-review.png)
+8. **Windows updates.** Where Windows PCs get updates: **Leave Windows Update as it is** (the default), **Use MyDM's WSUS function** (PCs get only updates you approve in MyDM; needs `MDM_PUBLIC_URL`) or **Use your own WSUS server**, with its address. Below that, whether MyDM downloads Microsoft's update catalog every week and whether it looks up driver updates; both are on, and both are greyed out with your own WSUS server, which handles them itself. The choice reaches devices once the signing keys below are active. Change it later under **Settings → Windows and driver updates** ([guide](WEB-ADMIN.md#where-pcs-get-windows-updates)).
+
+   ![Step 8, Windows updates](images/first-run-8-windows-updates.png)
+
+9. **Review.** What will be saved. Nothing is written before you press **Set up this server**; then everything is saved at once and recorded in the audit log as `system:setup-wizard`.
+
+   ![Step 9, the review](images/first-run-9-review.png)
 
 
 The last page lists the groups it made: after signing in, the **Enrollment** page makes the install command and QR code for each. Then **Sign in** with the new account.
 
-![The wizard's last page](images/first-run-9-done.png)
+![The wizard's last page](images/first-run-10-done.png)
  With two-step sign-in on, the first sign-in asks you to set up an authenticator app or a security key and shows your recovery codes once: keep them somewhere safe. After that, set up the signing keys and certificates below, then enroll devices.
 
 If the page says the code is wrong after a restart, copy the newest code from the log. If someone set the server up another way meanwhile (for example with the bootstrap token), the wizard closes and the sign-in page appears. The wizard never appears again once it has finished, and never on a server that existed before it (see [UPGRADING.md](UPGRADING.md)).
@@ -138,7 +147,7 @@ MDM_DEMO=1 docker compose --env-file mdm.env up -d   # then sign in at http://<h
 
 ### Stage 2: the demo add-ons
 
-Device users, groups per platform, sample apps from the real feeds, kiosk groups, the Windows clean-up and service hardening templates, a theme, the **Workstation security** and **Phone security** policies with compliance baselines, a script library, web apps, the branch site **Branch office**, app control lists, Linux boot images for network installs (about 13 GB; `MDM_DEMO_BOOT_IMAGES` adds or, with `none`, skips them) network boot install profiles, and three sample devices that show where apps came from (names starting with **SAMPLE**, with Notepad++, WinMerge and 7-Zip on Windows, added once these are in the App Store; they never sync). To try anything else on a device, enroll a test VM or emulator with the enrollment commands.
+Device users, groups per platform, three [waiting devices](WEB-ADMIN.md#waiting-devices) for an emulator and two VMs, sample apps from the real feeds, kiosk groups, the Windows clean-up and service hardening templates, a theme, the **Workstation security** and **Phone security** policies with compliance baselines, a script library, web apps, the branch site **Branch office**, app control lists, Linux boot images for network installs (about 13 GB; `MDM_DEMO_BOOT_IMAGES` adds or, with `none`, skips them) network boot install profiles, and three sample devices that show where apps came from (names starting with **SAMPLE**, with Notepad++, WinMerge and 7-Zip on Windows, added once these are in the App Store; they never sync). To try anything else on a device, enroll a test VM or emulator with the enrollment commands.
 
 ### Following and resuming the setup
 

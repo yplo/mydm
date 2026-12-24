@@ -12,7 +12,7 @@
 import { t } from "./i18n";
 
 /** A configuration page shown as a Settings section. */
-export type SettingsPageId = "accounts" | "sign-in-as" | "roles" | "api-tokens" | "sso" | "sso-apps" | "signing-keys" | "key-setup" | "cert-authorities" | "upgrade" | "app-feeds" | "agent-server-updates" | "sites" | "export" | "server-config" | "history";
+export type SettingsPageId = "accounts" | "sign-in-as" | "roles" | "api-tokens" | "sso" | "sso-apps" | "signing-keys" | "key-setup" | "cert-authorities" | "upgrade" | "company-admin" | "app-feeds" | "agent-server-updates" | "sites" | "export" | "server-config" | "history";
 
 export interface TreePart {
   id: string;
@@ -72,6 +72,7 @@ export const TREE: TreeGroup[] = [
       all("devices", t("Enrollment and check-in"), cat("enrollment", t("Enrollment and devices")), cat("android_groups", t("Android groups by mode")), cat("agent_timing", t("Agent timing"))),
       all("people", t("Device users"), cat("user_signin", t("Device user sign-in")), cat("user_sync", t("Settings sync"))),
       all("elevated", t("Admin rights and scripts"), cat("admin_access", t("Temporary admin rights")), cat("scripts", t("Scripts"))),
+      one(page("company-admin", t("Company administrator and sign-in"), "policy.view")),
       one(page("sites", t("Sites"), "site.view")),
     ],
   },
@@ -93,6 +94,7 @@ export const TREE: TreeGroup[] = [
       one(cat("network", t("Internet access"))),
       all("storage-cleanup", t("Storage and cleanup"), cat("storage", t("Storage budget")), cat("content", t("Content storage")), cat("cleanup", t("Cleanup"))),
       one(cat("backup", t("Backups"))),
+      one(cat("syslog", t("Log forwarding"))),
       all("server", t("Server sizing and environment"), cat("sizing", t("Server sizing")), page("server-config", t("Server environment"))),
       all("changes", t("Changes, export and import"), cat("approvals", t("Changes and approvals")), page("history", t("Recent changes")), page("export", t("Export and import"))),
     ],

@@ -15,6 +15,8 @@ Devices need their own name because they accept only certificates from your MyDM
 
 Call the devices' name exactly `mydm-device.` followed by the console's name. When a device can't find that name in DNS, it connects to the console's name instead and still asks the proxy for `mydm-device.mdm.example.org`, so `mdm.example.org` is the only record you need. What devices trust doesn't change. Push on port 8883 works the same way.
 
+Windows Update isn't part of the agent and can't do this. When PCs get their updates from MyDM, MyDM points Windows at the console's name instead, where the proxy already passes everything on, so it needs no record or proxy setting of its own.
+
 Agents remember a missing record for an hour, so they don't look it up for every connection. Change that on the **Settings** page, Agent timing, **Remember a device address without a DNS record for**, where 0 looks it up every time. A record you add later is used within that time.
 
 Agents older than the one DNS name feature don't do this. For them, or if you prefer another name such as `mdm-device.example.org`, add a DNS record that leads to the proxy too.

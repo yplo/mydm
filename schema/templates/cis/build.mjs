@@ -21,12 +21,13 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { windowsTemplates } from "./windows.mjs";
 import { linuxTemplates } from "./linux.mjs";
+import { freebsdTemplates } from "./freebsd.mjs";
 import { androidTemplates } from "./android.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const out = join(here, "..");
 
-const templates = [...windowsTemplates(), ...linuxTemplates(), ...androidTemplates()];
+const templates = [...windowsTemplates(), ...linuxTemplates(), ...freebsdTemplates(), ...androidTemplates()];
 
 const check = process.argv.includes("--check");
 let stale = [];

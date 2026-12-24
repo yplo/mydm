@@ -56,6 +56,116 @@ pub fn words(s: &str) -> BTreeSet<String> {
         .collect()
 }
 
+/// Legal forms, which winget leaves out of a publisher's name too.
+const LEGAL: &[&str] = &[
+    "ab",
+    "ag",
+    "aps",
+    "as",
+    "bv",
+    "co",
+    "company",
+    "corp",
+    "corporation",
+    "gmbh",
+    "holding",
+    "holdings",
+    "inc",
+    "incorporated",
+    "kg",
+    "limited",
+    "llc",
+    "lp",
+    "ltd",
+    "ltda",
+    "mbh",
+    "nv",
+    "oy",
+    "plc",
+    "pty",
+    "sa",
+    "sarl",
+    "sl",
+    "spa",
+    "srl",
+    "sro",
+];
+
+/// Words of a maker's name that many makers share.
+const COMMON: &[&str] = &[
+    "by",
+    "community",
+    "contributors",
+    "developer",
+    "developers",
+    "development",
+    "digital",
+    "group",
+    "international",
+    "labs",
+    "media",
+    "of",
+    "open",
+    "organization",
+    "publisher",
+    "software",
+    "solutions",
+    "source",
+    "studio",
+    "studios",
+    "systems",
+    "tech",
+    "technologies",
+    "technology",
+];
+
+/// A maker's name as winget's index keeps it: lower-case letters and digits, without the legal
+/// form ("Learning Machines LLC" -> "learningmachines").
+pub fn maker_key(s: &str) -> String {
+    let lower = s.to_lowercase();
+    let words: Vec<&str> = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let bare: String = words
+        .iter()
+        .filter(|w| !LEGAL.contains(w))
+        .copied()
+        .collect();
+    if bare.is_empty() {
+        words.concat()
+    } else {
+        bare
+    }
+}
+
+/// Whether two apps come from the same maker, by any of the names each gives: the same name, or a
+/// word of it that isn't a common one ("Mozilla" and "Mozilla Corporation"). `None` when one of
+/// them names no maker.
+pub fn same_maker<A: AsRef<str>, B: AsRef<str>>(a: &[A], b: &[B]) -> Option<bool> {
+    let telling = |s: &str| -> BTreeSet<String> {
+        words(s)
+            .into_iter()
+            .filter(|w| !COMMON.contains(&w.as_str()) && !LEGAL.contains(&w.as_str()))
+            .collect()
+    };
+    let named = |l: Vec<&str>| -> Vec<(String, BTreeSet<String>)> {
+        l.into_iter()
+            .map(|s| (maker_key(s), telling(s)))
+            .filter(|(k, _)| !k.is_empty())
+            .collect()
+    };
+    let a = named(a.iter().map(AsRef::as_ref).collect());
+    let b = named(b.iter().map(AsRef::as_ref).collect());
+    if a.is_empty() || b.is_empty() {
+        return None;
+    }
+    Some(
+        a.iter()
+            .any(|(ka, wa)| b.iter().any(|(kb, wb)| ka == kb || !wa.is_disjoint(wb))),
+    )
+}
+
 fn jaccard(a: &BTreeSet<String>, b: &BTreeSet<String>) -> f64 {
     if a.is_empty() || b.is_empty() {
         return 0.0;
@@ -323,6 +433,31 @@ mod tests {
         webp.extend((47u32 | 23 << 14).to_le_bytes());
         assert_eq!(icon_px(&webp), Some(24));
         assert_eq!(icon_px(b"<svg>"), None);
+    }
+
+    #[test]
+    fn makers_are_compared_by_name_not_by_legal_form() {
+        assert_eq!(maker_key("Learning Machines LLC"), "learningmachines");
+        assert_eq!(maker_key("Igor Pavlov"), "igorpavlov");
+        assert_eq!(maker_key("SA"), "sa");
+        let none: [&str; 0] = [];
+        for (a, b, want) in [
+            // winget's own key for the publisher the installer writes.
+            ("Learning Machines LLC", "learningmachines", Some(true)),
+            ("Mozilla", "Mozilla Corporation", Some(true)),
+            ("storytold", "learningmachines", Some(false)),
+            // A word many makers share says nothing.
+            ("Acme Software", "Best Software", Some(false)),
+            ("MyDM contributors", "GIMP contributors", Some(false)),
+            ("", "Mozilla", None),
+        ] {
+            assert_eq!(same_maker(&[a], &[b]), want, "{a} / {b}");
+        }
+        assert_eq!(
+            same_maker(&["ArtCraft", "learningmachines"], &["Learning Machines"]),
+            Some(true)
+        );
+        assert_eq!(same_maker(&none, &["Mozilla"]), None);
     }
 
     fn pkg(id: &str, name: &str, publisher: Option<&str>) -> FeedPackage {

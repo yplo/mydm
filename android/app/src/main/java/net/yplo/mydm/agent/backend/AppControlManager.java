@@ -211,11 +211,13 @@ public final class AppControlManager {
             boolean restrict = "enforce".equals(mode) && e.allowList && !e.allowInstallSources;
             boolean restricted = s.optBoolean("restricted_sources", false);
             if (restrict != restricted) {
+                InstallSourceWindow.close(ctx); // puts back first what a question had lifted
                 if (restrict) {
                     dpm.addUserRestriction(admin, UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES);
                     if (Build.VERSION.SDK_INT >= 29) dpm.addUserRestriction(admin, UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY);
                 } else {
-                    dpm.clearUserRestriction(admin, UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES);
+                    // A work profile has this block from Android itself, so it stays there.
+                    if (deviceOwner) dpm.clearUserRestriction(admin, UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES);
                     if (Build.VERSION.SDK_INT >= 29) dpm.clearUserRestriction(admin, UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY);
                 }
                 s.put("restricted_sources", restrict);

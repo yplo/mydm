@@ -208,7 +208,7 @@ async fn setup(pool: &PgPool) -> Lab {
         mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
             .with_kek(kek.clone()),
     );
-    let state = mdm_device::AppState::new(pool.clone())
+    let state = mdm_device::AppState::new(mdm_db::roles::as_device(pool))
         .with_kek(kek)
         .with_content(store);
     let device = mdm_device::router(state.clone());
@@ -457,6 +457,22 @@ async fn windows_update_gets_the_approved_update_from_the_mdm(
     let url = between(&ext, "<Url>", "</Url>").to_string();
     assert!(url.starts_with("http://mdm.lab:8081/Content/"), "{url}");
     assert!(url.ends_with("/windows11.0-kb5127690-x64-ndp481.cab"));
+
+    // Through a reverse proxy on https, the files are on https too.
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/ClientWebService/client.asmx")
+        .header(header::HOST, "mdm.example")
+        .header("x-forwarded-proto", "https")
+        .body(Body::from(format!(
+            "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body><GetExtendedUpdateInfo xmlns=\"{CWS}\">{}<revisionIDs><int>432</int></revisionIDs><infoTypes><XmlUpdateFragmentType>Extended</XmlUpdateFragmentType></infoTypes></GetExtendedUpdateInfo></s:Body></s:Envelope>",
+            cookie_xml(&cookie2)
+        )))
+        .unwrap();
+    let resp = l.device.clone().oneshot(req).await.unwrap();
+    let ext = resp.into_body().collect().await.unwrap().to_bytes();
+    let ext = String::from_utf8_lossy(&ext);
+    assert!(ext.contains("<Url>https://mdm.example/Content/"), "{ext}");
 
     // The file, whole and in a range (Delivery Optimization).
     let path = url.trim_start_matches("http://mdm.lab:8081");

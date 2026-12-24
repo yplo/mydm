@@ -18,6 +18,8 @@
 //! - **Never pruned:** protected items (current state, policies in use, keys, unarchived audit
 //!   records); audit segments only when the caller allows it and the segment is archived.
 //!
+//! [`project`] says when pruning will start if usage goes on as measured over the last days.
+//!
 //! [`RotatingLog`] is the log controls' size limit: a log file that rolls over to `.1`, `.2`, …
 //! at a maximum size and keeps a fixed number of old files, so a log never grows without bound.
 
@@ -188,6 +190,106 @@ pub fn plan(
     }
     p.still_over = p.freed_bytes < need;
     p
+}
+
+/// What was measured on one day, for [`project`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DayUse {
+    /// A day number; only differences count (days since the epoch, say).
+    pub day: i64,
+    pub own_bytes: u64,
+    pub free_bytes: u64,
+}
+
+/// Days the measurements must span before anything is projected.
+pub const PROJECT_MIN_DAYS: i64 = 7;
+/// How far ahead [`project`] looks.
+pub const PROJECT_MAX_DAYS: u32 = 365;
+
+/// Which limit is reached first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Limit {
+    /// The start mark of the budget: pruning starts.
+    Budget,
+    /// The minimum free space.
+    FreeSpace,
+}
+
+/// When pruning starts if usage goes on as measured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Projection {
+    /// The measurements span too few days to say.
+    Measuring,
+    /// Pruning is due already.
+    Reached,
+    /// In this many days (at least 1).
+    Expected { days: u32, limit: Limit },
+    /// Not within [`PROJECT_MAX_DAYS`].
+    NotSoon,
+}
+
+/// Growth of the MDM's data in bytes a day (least squares, so one large upload doesn't stand for
+/// every day); negative when it shrinks. `None` while the days span less than
+/// [`PROJECT_MIN_DAYS`].
+pub fn growth_per_day(days: &[DayUse]) -> Option<f64> {
+    slope(days, |d| d.own_bytes)
+}
+
+fn slope(days: &[DayUse], value: impl Fn(&DayUse) -> u64) -> Option<f64> {
+    let first = days.iter().map(|d| d.day).min()?;
+    let last = days.iter().map(|d| d.day).max()?;
+    if last - first < PROJECT_MIN_DAYS {
+        return None;
+    }
+    let n = days.len() as f64;
+    let mean_x = days.iter().map(|d| (d.day - first) as f64).sum::<f64>() / n;
+    let mean_y = days.iter().map(|d| value(d) as f64).sum::<f64>() / n;
+    let (mut xy, mut xx) = (0.0, 0.0);
+    for d in days {
+        let x = (d.day - first) as f64 - mean_x;
+        xy += x * (value(d) as f64 - mean_y);
+        xx += x * x;
+    }
+    Some(xy / xx)
+}
+
+/// When pruning starts if the MDM's data and the volume's free space go on as on `days`, asking
+/// the same budget as [`plan`] for each day ahead: a budget that follows the free space shrinks
+/// as others fill the volume, so dividing what is left by the growth would be too late.
+pub fn project(cfg: &BudgetConfig, now: Usage, days: &[DayUse]) -> Projection {
+    let limit = |u: Usage| {
+        if u.free_bytes < cfg.min_free_bytes {
+            Some(Limit::FreeSpace)
+        } else if u.own_bytes >= cfg.budget(u).start_bytes {
+            Some(Limit::Budget)
+        } else {
+            None
+        }
+    };
+    if limit(now).is_some() {
+        return Projection::Reached;
+    }
+    let (Some(own), Some(free)) = (growth_per_day(days), slope(days, |d| d.free_bytes)) else {
+        return Projection::Measuring;
+    };
+    let grow = own.max(0.0);
+    // What the MDM adds is no longer free, also when something else made room meanwhile.
+    let shrink = (-free).max(grow);
+    for ahead in 1..=PROJECT_MAX_DAYS {
+        let u = Usage {
+            own_bytes: now
+                .own_bytes
+                .saturating_add((grow * ahead as f64).round() as u64),
+            free_bytes: now
+                .free_bytes
+                .saturating_sub((shrink * ahead as f64).round() as u64),
+        };
+        if let Some(limit) = limit(u) {
+            return Projection::Expected { days: ahead, limit };
+        }
+    }
+    Projection::NotSoon
 }
 
 /// Default size limit of an agent or service log file.
@@ -488,5 +590,86 @@ mod tests {
         assert!(p.pause_collection);
         // 1 GB short of the 2 GB minimum: both caches go.
         assert_eq!(p.delete, ["c", "d"]);
+    }
+
+    /// `n` days of a store growing by `own` MB a day on a volume losing `lost` MB a day, and
+    /// where that leaves it today.
+    fn history(n: i64, own: u64, lost: u64) -> (Usage, Vec<DayUse>) {
+        let days: Vec<DayUse> = (0..n)
+            .map(|day| DayUse {
+                day,
+                own_bytes: (1000 + own * day as u64) * MB,
+                free_bytes: 100 * GIB - lost * day as u64 * MB,
+            })
+            .collect();
+        let last = days[days.len() - 1];
+        let now = Usage {
+            own_bytes: last.own_bytes,
+            free_bytes: last.free_bytes,
+        };
+        (now, days)
+    }
+
+    #[test]
+    fn projection_needs_a_week_and_some_growth() {
+        let c = BudgetConfig::default();
+        let (now, days) = history(7, 100, 100);
+        assert_eq!(project(&c, now, &days), Projection::Measuring);
+        assert_eq!(project(&c, now, &[]), Projection::Measuring);
+        let (now, days) = history(8, 0, 0);
+        assert_eq!(project(&c, now, &days), Projection::NotSoon);
+        assert_eq!(growth_per_day(&days), Some(0.0));
+    }
+
+    #[test]
+    fn projection_of_a_fixed_budget() {
+        // 1000 MB + 100 MB a day for 10 days = 1900 MB now; the start mark is 90 % of 3000 MB.
+        let c = BudgetConfig {
+            fixed_bytes: 3000 * MB,
+            ..Default::default()
+        };
+        let (now, days) = history(10, 100, 100);
+        assert_eq!(
+            project(&c, now, &days),
+            Projection::Expected {
+                days: 8,
+                limit: Limit::Budget
+            }
+        );
+        // Over already: no history needed.
+        let full = Usage {
+            own_bytes: 2900 * MB,
+            ..now
+        };
+        assert_eq!(project(&c, full, &[]), Projection::Reached);
+    }
+
+    #[test]
+    fn projection_sees_others_fill_the_volume() {
+        // The MDM's own data stands still, something else takes 5 GB a day: 55 GB are left above
+        // the minimum after 10 days of measuring.
+        let c = BudgetConfig {
+            fixed_bytes: 50 * GIB,
+            ..Default::default()
+        };
+        let (now, days) = history(10, 0, 5 * 1024);
+        assert_eq!(
+            project(&c, now, &days),
+            Projection::Expected {
+                days: 11,
+                limit: Limit::FreeSpace
+            }
+        );
+        // With 50 GB of its own, a budget from the free space shrinks with it, so its mark comes
+        // before the minimum: 90 % of (50 GB + 80 % of what is left above 2 GB) is under 50 GB.
+        let own_bytes = 50 * GIB;
+        let days: Vec<DayUse> = days.iter().map(|d| DayUse { own_bytes, ..*d }).collect();
+        assert_eq!(
+            project(&BudgetConfig::default(), Usage { own_bytes, ..now }, &days),
+            Projection::Expected {
+                days: 10,
+                limit: Limit::Budget
+            }
+        );
     }
 }

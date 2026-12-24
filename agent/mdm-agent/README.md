@@ -46,6 +46,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `app_control/mod.rs` | App control on Windows and Linux (PLAN.md, "Application allow and block lists (app control)"; setting `desktop.app_control@1`, rules in `mdm_core::app_control`). |
 | `app_control/windows.rs` | App control on Windows (PLAN.md, "Application allow and block lists (app control)"): |
 | `app_files.rs` | The programs in an app's own folders on Windows (docs/design/app-provenance-tracing.md, "Changed and new files"; security path). |
+| `app_icons.rs` | Icons of installed apps (docs/contracts/v1.md §62): each app of the inventory's app list that has an icon gets its SHA-256, and the pictures the server asks for are sent. |
 | `app_origin.rs` | Which installed apps this agent installed itself, and for which catalog app (docs/design/app-provenance-tracing.md, "Step 1: install-origin trust in app control"). |
 | `appstore.rs` | The desktop app store (PLAN.md, "App lifecycle and internal app store"; "Optional settings view and app store (Windows and Linux)"). |
 | `bitlocker.rs` | BitLocker recovery keys in the credential vault (docs/contracts/v1.md §15; PLAN.md, "Remote unlock and password reset", disk recovery key). |
@@ -54,7 +55,9 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `compliance.rs` | Compliance checks on this device: the agent's [`Probe`] for the shared compliance engine (`mdm_core::compliance`), and a local audit of a profile file (PLAN.md, Compliance configuration: "Check types the agent understands"). |
 | `compliance_profile.rs` | The setting `desktop.compliance_profile@1` (docs/contracts/v1.md §20; PLAN.md, Compliance configuration): test the device against a profile from the signed policy, in audit or enforce mode, and keep the result for the server. |
 | `contact_loss.rs` | A long time without contact (`mdm.contact_loss@1`, contract §57; rules in `mdm_core::contact_loss`). |
-| `containers.rs` | Container engines inventory for Windows and Linux (PLAN.md, Device inventory and change history: container engines): Docker and Podman engines, how each runs, and their containers and images. |
+| `containers.rs` | Container engines inventory for Windows and Linux (PLAN.md, Device inventory and change history: container engines): the engines, how each runs, and their containers and images. |
+| `containers/kubernetes.rs` | Kubernetes clusters in the container inventory: the cluster this device is a node of (k3s, RKE2, kubeadm and other plain Kubernetes, MicroK8s, k0s, MicroShift), and clusters that run in containers or a virtual machine on it (kind, k3d, … |
+| `containers/runtimes.rs` | Container runtimes other than Docker and Podman in the container inventory: |
 | `content.rs` | Content cache (README phase 5, Core: content cache): packages that desktop, Windows and Linux settings reference by SHA-256 (`value.mdm.sha256`) are downloaded once from `/device/v1/content/{sha256}`, checked against their hash and kept in … |
 | `cpu.rs` | The device's own processor architecture, for packages built for another CPU (`mdm_core::arch`). |
 | `credentials.rs` | Rotating local admin passwords with the credential vault (PLAN.md, "Credential vault: rotating device admin accounts"; docs/contracts/v1.md §13). |
@@ -63,12 +66,15 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `discovery.rs` | The signed discovery document (docs/contracts/v1.md §8; docs/design/versioned-apis-and-backward-compatibility.md "Discovery"). |
 | `disk_encryption.rs` | Disk encryption and pre-boot authentication (docs/contracts/v1.md §22; setting `mdm.disk_encryption@1`, rules in `mdm_core::disk_encryption`). |
 | `drivers.rs` | Hardware for driver updates (PLAN.md, "Driver updates from Windows Update"): present Plug and Play devices on Windows with their hardware and compatible IDs and the driver each uses, reported as the inventory section `pnp_devices`. |
+| `drivers_unix.rs` | Hardware for driver updates on Linux and FreeBSD (docs/design/driver-updates-on-every-platform.md): PCI and USB devices with the ID the kernel matches drivers by, the kernel module bound to each, the package that installed that module and … |
 | `elevate.rs` | Windows: the program a pending administrator prompt is for, and starting a program elevated as a user without their password (`desktop.temporary_admin@1` `uac_tile`, the Ask IT tile; docs/contracts/v1.md §18, PLAN.md "Temporary admin … |
 | `fido_hid.rs` | The security keys plugged into this machine, opened as FIDO HID devices (usage page 0xF1D0) for `mdm_core::fido` (contract §35.9): `/dev/hidraw*` on Linux, HID device paths on Windows (the agent runs as SYSTEM, which Windows lets open FIDO … |
+| `games.rs` | Inventory section `games` (docs/design/games-inventory.md): what Steam, Epic Games, GOG and the Xbox app have installed. |
+| `host_name.rs` | Changing the computer's own host name (command `set_hostname`, docs/contracts/v1.md §65). |
 | `image.rs` | Agents built into a device image: Yocto Project and other embedded Linux builds (`yocto/meta-mydm`, PLAN.md "Embedded Linux (Yocto Project)"). |
 | `install_plan.rs` | Install plans on the desktop agent (`mdm.install_plan@1`, docs/contracts/v1.md §38; `mdm_core::install_plan`). |
 | `install_trace.rs` | Which programs an installer the agent runs writes (docs/design/app-provenance-tracing.md, "Install trace"; security path: app control allows traced programs of an approved app). |
-| `inventory.rs` | Inventory for Windows and Linux (PLAN.md, "Device inventory"): the same sections as Android (`hardware`, `os`, `apps`, `security`, `network`, `mdm`), plus `security_tools`, `containers` and (Windows) `pnp_devices`, sent only when their … |
+| `inventory.rs` | Inventory for Windows and Linux (PLAN.md, "Device inventory"): the same sections as Android (`hardware`, `os`, `apps`, `security`, `network`, `mdm`), plus `security_tools`, `containers` and `pnp_devices` (Windows, Linux, FreeBSD), sent … |
 | `kept.rs` | Unenroll that keeps the hardening (docs/contracts/v1.md §21; PLAN.md, Unenrollment, mode "Release"): the `unenroll` command with `params.settings: "keep"` leaves the security settings in place and removes only what works while the device … |
 | `kiosk_unlock.rs` | Offline codes on Windows and Linux (docs/contracts/v1.md §10 and §27): leaving a kiosk and unenrolling with no network, with the same `unlock@1` codes as Android, and break-glass codes. |
 | `lib.rs` | MyDM agent for Windows and Linux (README phase 5; PLAN.md, "Agent core"). |
@@ -76,6 +82,8 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `main.rs` | Binary entry point: reads the environment and starts the program. |
 | `names.rs` | The names the agent's packages, files and service carry on a device (AGENTS.md "Names on devices"): everything a person sees is `mydm-…`. |
 | `net.rs` | HTTPS to the device API (PLAN.md, "Agent core": pinning, mTLS). |
+| `netcheck.rs` | The network troubleshooter on Windows, Linux and FreeBSD (docs/design/network-troubleshooter.md; rules in `mdm_core::netcheck`): diagnostics, and a ladder that relaxes MyDM's own settings one step at a time until MyDM answers. |
+| `network.rs` | Network changes (docs/design/messaging-and-push-mqtt.md, "Retry early"): new Wi-Fi, a cable plugged in, a VPN coming up. |
 | `password_reset.rs` | Remote password reset on Windows and Linux (docs/design/remote-unlock-and-password-reset.md; docs/contracts/v1.md §40). |
 | `pe.rs` | `mdm-agent pe-install`: the Windows half of a network install, run inside Windows PE (PLAN.md, Network boot installs and recovery (PXE): Answer files per OS). |
 | `plugins/admin_templates.rs` | `windows.admin_templates@1`: Administrative Template policies by name (docs/contracts/v1.md §16; PLAN.md, "Windows group policy without a domain"). |
@@ -88,9 +96,10 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `plugins/conf.rs` | Editing configuration files the agent shares with the system: the agent's lines live in one marked block at the end, and lines it overrides are commented out with a marker, so removing the setting gives back the file exactly as it was. |
 | `plugins/device_sso.rs` | `desktop.device_sso@1` (contract §41): browsers pick the device-user certificate by themselves at the server's certificate sign-in address, and only there (`AutoSelectCertificateForUrls` of Chrome, Edge and Chromium). |
 | `plugins/directory_signin.rs` | `linux.directory_signin@1`: sign in to Linux with directory accounts (contract §39; docs/design/identity-sso-and-sign-in-security.md, "Linux sign-in"). |
+| `plugins/driver_packages.rs` | `desktop.driver_package@1`: one driver package from a feed on Linux or FreeBSD, installed where the device has hardware it serves, or held for a block (docs/design/driver-updates-on-every-platform.md). |
 | `plugins/driver_updates.rs` | `windows.driver_updates@1`: install the driver updates approved for the device's group from the MDM's content store, and roll them back (PLAN.md, "Driver updates from Windows Update"). |
 | `plugins/firewall.rs` | `desktop.firewall@1`: the host firewall on, a default for incoming connections, and allow and block rules (PLAN.md, Plugins: firewall). |
-| `plugins/freebsd.rs` | FreeBSD settings (docs/design/freebsd-agent.md): `freebsd.sysctl@1`, `freebsd.rc_conf@1`, `freebsd.pf@1` and `freebsd.updates@1`, and the FreeBSD side of the reused `desktop.` types (`desktop.password@1` through `login.conf`, … |
+| `plugins/freebsd.rs` | FreeBSD settings (docs/design/freebsd-agent.md): `freebsd.sysctl@1`, `freebsd.rc_conf@1`, `freebsd.pf@1` and `freebsd.updates@1`, and the FreeBSD side of the reused `desktop.` types (`desktop.password@1` through `login.conf` and … |
 | `plugins/group_policy.rs` | `windows.group_policy@1`: local group policy without a domain (PLAN.md, "Windows group policy without a domain"): the agent writes the local `Registry.pol` (machine, or the one for all users) natively, bumps `gpt.ini` so Windows sees a new … |
 | `plugins/k3s.rs` | `linux.k3s@1` and `linux.k3s_app@1`: a single-node Kubernetes (k3s) on a Linux device and Helm charts on it (docs/design/container-hosts-and-build-runners.md). |
 | `plugins/kiosk.rs` | `windows.kiosk@1` and `linux.kiosk@1` (PLAN.md, "User sign-in on enrolled devices and kiosk hardening": kiosk hardening and templates). |
@@ -105,6 +114,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `plugins/screen_lock.rs` | `desktop.screen_lock@1`: lock after the session is idle. |
 | `plugins/security_policy.rs` | `windows.security_policy@1`: the Security Settings part of local group policy (docs/contracts/v1.md §16; PLAN.md, "Windows group policy without a domain"): account policies and local account options (`secedit`, `[System Access]`), user … |
 | `plugins/serial_console.rs` | `desktop.serial_console@1`: the machine's console on a serial port (docs/contracts/v1.md §49.5, docs/design/virtual-machine-guests.md), so Proxmox VE's `qm terminal` or a console server shows the boot menu, the kernel's messages and a … |
+| `plugins/server_access.rs` | `mdm.server_access@1`: keeping the device able to reach MyDM (docs/design/server-access-policy.md). |
 | `plugins/services.rs` | `windows.service@1`: one Windows service per setting (contract §26.1; PLAN.md, Windows service hardening). |
 | `plugins/signin_factor.rs` | `desktop.signin_factor@1` on Linux and Windows. |
 | `plugins/sysctl.rs` | `linux.sysctl@1`: kernel parameters in `/etc/sysctl.d/90-mydm-<id>.conf`, loaded at once. |
@@ -126,6 +136,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `ransomware/linux.rs` | The Linux watcher of ransomware protection (docs/design/ransomware-protection.md). |
 | `ransomware/mod.rs` | Ransomware protection on Windows and Linux (docs/design/ransomware-protection.md; contract §47; security path: the agent ends and blocks programs by itself). |
 | `ransomware/windows.rs` | The Windows watcher of ransomware protection (docs/design/ransomware-protection.md). |
+| `removal.rs` | Removal requests on the device (docs/design/removal-requests.md): a person asks, through the tray or `mydm-agent request-removal`, to take the device out of management. |
 | `runtimes.rs` | Shared runtimes on this device (docs/design/runtime-templates.md): which version of the Visual C++ redistributable, .NET or .NET Framework is installed, from the registry keys Microsoft's installers keep for exactly this question, and what … |
 | `schedule.rs` | Business hours and activity holds on the desktop agent (`mdm.update_schedule@1`; docs/design/business-hours-and-activity-aware-updates.md). |
 | `script_exec.rs` | Starting one script run and collecting its result (docs/design/remote-commands-and-scripts.md, "Running a script on the device"): the interpreter from a fixed list, no shell in between, a clean environment, SYSTEM/root or a signed-in user, … |
@@ -144,6 +155,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `sys.rs` | The operating system as plugins see it: files, commands and (on Windows) the registry. |
 | `tray_start.rs` | The tray icon on every device with a desktop (owner, 15 Dec 2026; agent/README.md "Tray icon"). |
 | `update.rs` | Signed self-update with rollback (README phase 5; docs/contracts/v1.md §14). |
+| `user_messages.rs` | Messages from IT for the people at this device, shown as native notifications by the tray (contract §60, docs/design/progress-and-notifications-on-devices.md "Build spec: messages to device users in native notifications"). |
 | `usersync.rs` | Settings sync relay (docs/design/user-settings-sync.md, "Where the code runs"; contract docs/contracts/v1.md §36.5): the person's own `mydm-sync` encrypts, decrypts and merges; the agent only passes its calls on to `/device/v1/user-sync/*` … |
 | `virtualization.rs` | Finds out whether this device is a physical machine, a virtual machine or a container, which hypervisor runs it and which of its guest tools are there (`mdm_core::virtualization`, docs/contracts/v1.md §49.1). |
 | `winaccounts.rs` | Windows local accounts through the network management API (contract §40): listing them and setting a temporary password that must be changed at the next sign-in. |

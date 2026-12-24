@@ -17,6 +17,7 @@
 
 mod admin_access;
 mod app_control;
+mod app_icons;
 pub mod boot;
 pub mod busy;
 mod byod;
@@ -30,12 +31,14 @@ pub mod ingest;
 mod install_plans;
 mod locations;
 mod network_certs;
+mod network_reports;
 pub mod pacing;
 pub mod pass_through;
 pub mod password_resets;
 pub mod proxy_tls;
 mod ransomware;
 pub mod recover;
+pub mod removal;
 mod scripts;
 mod signin;
 mod sso;
@@ -448,6 +451,14 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/credential/rotate", post(rotate_credential))
         .route("/inventory", post(report_inventory))
         .route("/inventory/hashes", get(inventory_hashes))
+        // Icons of installed apps the server asked for (crate::app_icons).
+        .route("/app-icons", get(app_icons::list))
+        .route(
+            "/app-icons/{sha256}",
+            axum::routing::put(app_icons::put).layer(axum::extract::DefaultBodyLimit::max(
+                mdm_core::app_icon::MAX_BYTES,
+            )),
+        )
         .route("/sync", get(sync::sync))
         .route("/acks", post(sync::acks))
         .route("/reports", post(sync::reports))
@@ -530,10 +541,19 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/time", post(time::time))
         // Install plans and short-lived approvals (docs/contracts/v1.md §38).
         .route("/install-plans", post(install_plans::plan))
+        // A person asks to take the device out of management (docs/design/removal-requests.md).
+        .route(
+            "/removal-request",
+            get(removal::get)
+                .post(removal::request)
+                .delete(removal::withdraw),
+        )
         // Location reports (docs/contracts/v1.md §42.3).
         .route("/locations", post(locations::report))
         // Ransomware incidents (docs/contracts/v1.md §47.2).
         .route("/ransomware/incidents", post(ransomware::report))
+        // Network troubleshooter reports (docs/design/network-troubleshooter.md).
+        .route("/network-reports", post(network_reports::report))
         .route(
             "/recover/time",
             post(time::recover_time).layer(enroll_limit()),
@@ -578,6 +598,7 @@ async fn keep_user(
     new: Uuid,
     old: Uuid,
 ) -> ApiResult<()> {
+    keep_name(conn, tenant_id, new, old).await?;
     if let Some(user) = devices::inherit_primary_user(conn, tenant_id, new, old).await? {
         audit::append(
             conn,
@@ -586,6 +607,28 @@ async fn keep_user(
             "device.assign_user",
             &format!("device:{new}"),
             json!({"primary_user_id": user, "reason": "replaces", "replaces": old}),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// The new record keeps the name an admin chose for the one it takes the place of.
+async fn keep_name(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    new: Uuid,
+    old: Uuid,
+) -> ApiResult<()> {
+    if let Some(name) = devices::inherit_name(conn, tenant_id, new, old).await? {
+        mdm_db::naming::inherit(conn, tenant_id, new, old).await?;
+        audit::append(
+            conn,
+            tenant_id,
+            &format!("device:{new}"),
+            "device.rename",
+            &format!("device:{new}"),
+            json!({"name": name, "reason": "replaces", "replaces": old}),
         )
         .await?;
     }
@@ -605,6 +648,7 @@ async fn link_replacement(
     let actor = format!("device:{}", device.id);
     replacements::mark_enrolled(conn, tenant_id, r.id, device.id).await?;
     replacements::carry_over(conn, tenant_id, device.id, r.old_device_id).await?;
+    keep_name(conn, tenant_id, device.id, r.old_device_id).await?;
     // The replaced device's user wins, like its group: reused hardware may bring the user of its
     // own earlier record (taken over above as a re-enrollment).
     if let Some(user) =
@@ -649,6 +693,45 @@ async fn link_replacement(
         .await?;
         replacements::finish(conn, tenant_id, r.id, "done").await?;
     }
+    Ok(())
+}
+
+/// The device enrolled with a waiting device's pairing code
+/// (docs/design/waiting-devices-and-pairing-codes.md): it takes the prepared name as its asset tag
+/// and the prepared device user, who wins over the user of an earlier record of the hardware.
+async fn take_waiting(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    token_id: Uuid,
+    device_id: Uuid,
+) -> ApiResult<()> {
+    let Some(w) = mdm_db::waiting_devices::pair(&mut *conn, tenant_id, token_id, device_id).await?
+    else {
+        return Ok(());
+    };
+    let device = format!("device:{device_id}");
+    devices::set_asset_tag(&mut *conn, tenant_id, device_id, &w.name).await?;
+    if let Some(user) = w.primary_user_id {
+        devices::set_primary_user(&mut *conn, tenant_id, device_id, Some(user)).await?;
+        audit::append(
+            &mut *conn,
+            tenant_id,
+            &device,
+            "device.assign_user",
+            &device,
+            json!({"primary_user_id": user, "reason": "waiting_device", "waiting_device_id": w.id}),
+        )
+        .await?;
+    }
+    audit::append(
+        conn,
+        tenant_id,
+        &device,
+        "waiting_device.paired",
+        &format!("waiting_device:{}", w.id),
+        json!({"name": w.name, "device_id": device_id}),
+    )
+    .await?;
     Ok(())
 }
 
@@ -809,7 +892,7 @@ async fn enroll(
         None => {
             tokens::consume(
                 &mut tx,
-                &secrets::hash_secret_all(&req.token),
+                &secrets::hash_secret_all(&mdm_core::pairing::token_as_stored(&req.token)),
                 req.platform.as_str(),
             )
             .await?
@@ -943,6 +1026,8 @@ async fn enroll(
     {
         link_replacement(&mut tx, token.tenant_id, &r, &device).await?;
     }
+    // A pairing code: the device takes over what an admin prepared for it.
+    take_waiting(&mut tx, token.tenant_id, token.id, device.id).await?;
     if let Some(session_id) = token.boot_session_id {
         boot::enrolled(&mut tx, token.tenant_id, session_id, device.id).await?;
     }
@@ -1113,7 +1198,8 @@ async fn report_inventory(
     let kind = mdm_db::ingest::Kind::Inventory;
     match ingest::admit(&st, &dev, kind, None, &report, false).await? {
         ingest::Admit::Now(mut tx) => {
-            let resp = apply_inventory(&mut tx, dev.tenant_id, dev.id, &report).await?;
+            let mut resp = apply_inventory(&mut tx, dev.tenant_id, dev.id, &report).await?;
+            resp.icons_wanted = app_icons::wanted(&st, &mut tx, dev.tenant_id, dev.id).await?;
             devices::touch(&mut tx, dev.id).await?;
             tx.commit().await?;
             Ok(Json(resp))
@@ -1131,6 +1217,8 @@ async fn report_inventory(
                     .filter(|n| !mdm_core::inventory::is_known_section(n))
                     .map(|n| n.chars().take(64).collect())
                     .collect(),
+                // Asked for with the next inventory.
+                icons_wanted: vec![],
             }))
         }
     }

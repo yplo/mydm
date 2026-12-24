@@ -89,5 +89,5 @@ ENV MDM_ROLE=server \
 USER mdm
 VOLUME /var/lib/mdm
 EXPOSE 8080 8081 8443 8883
-HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD curl -fsS http://127.0.0.1:8090/healthz || exit 1
+HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD curl -fsS --max-time 4 http://127.0.0.1:8090/healthz || exit 1
 ENTRYPOINT ["/usr/local/bin/mdm-supervisor"]

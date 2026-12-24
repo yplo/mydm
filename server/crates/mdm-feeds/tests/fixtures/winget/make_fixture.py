@@ -29,6 +29,8 @@ CREATE TABLE [packages](rowid INTEGER PRIMARY KEY, [id] TEXT NOT NULL, [name] TE
   [moniker] TEXT, [latest_version] TEXT NOT NULL, [arp_min_version] TEXT, [arp_max_version] TEXT, [hash] BLOB);
 CREATE TABLE [tags2](rowid INTEGER PRIMARY KEY, [tag] TEXT NOT NULL);
 CREATE TABLE [tags2_map]([tag] INT64 NOT NULL, [package] INT64 NOT NULL, PRIMARY KEY([tag], [package])) WITHOUT ROWID;
+CREATE TABLE [productcodes2]([productcode] TEXT NOT NULL, [package] INT64 NOT NULL, PRIMARY KEY([productcode], [package])) WITHOUT ROWID;
+CREATE TABLE [norm_publishers2]([norm_publisher] TEXT NOT NULL, [package] INT64 NOT NULL, PRIMARY KEY([norm_publisher], [package])) WITHOUT ROWID;
 """
 )
 c.execute("INSERT INTO metadata VALUES ('majorVersion', '2'), ('minorVersion', '1')")
@@ -50,6 +52,12 @@ for n, t in enumerate(tags, start=1):
     c.execute("INSERT INTO tags2 VALUES (?, ?)", (n, t))
 for t, p in [(1, 1), (2, 1), (3, 1), (1, 2), (3, 2), (4, 3)] + [(4, p) for p in range(5, 601)]:
     c.execute("INSERT INTO tags2_map VALUES (?, ?)", (t, p))
+# As in the real index: some codes start with blanks, and publishers can be empty.
+c.executemany(
+    "INSERT INTO productcodes2 VALUES (?, ?)",
+    [("  {23170F69-40C1-2702-2409-000001000000}", 1), ("7-zip", 1)],
+)
+c.executemany("INSERT INTO norm_publishers2 VALUES (?, ?)", [("igorpavlov", 1), ("", 2)])
 c.commit()
 c.close()
 

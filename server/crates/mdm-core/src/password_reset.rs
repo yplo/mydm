@@ -90,6 +90,9 @@ pub struct LocalAccount {
     /// A kiosk's own account.
     #[serde(default)]
     pub kiosk: bool,
+    /// Windows' built-in Administrator, whatever its name (agents from before it leave it out).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub builtin: bool,
 }
 
 /// The inventory section [`SECTION`].

@@ -101,7 +101,7 @@ export function UpgradeNotes({ canAcknowledge }: { canAcknowledge: boolean }) {
               {c.state === "needs_attention" && (
                 <>
                   {": "}
-                  {c.what} <a href={c.link}>{t("Fix it")}</a>
+                  {c.what} <a href={c.link}>{c.id === "company_admin" ? t("Review and publish") : t("Fix it")}</a>
                 </>
               )}
             </li>

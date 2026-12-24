@@ -110,6 +110,35 @@ pub(crate) async fn group_settings(
     Ok(merged.settings.iter().map(|m| m.setting.clone()).collect())
 }
 
+/// The setting of this type (its name, without the major) that a group's policies give each platform,
+/// with when the group's manifest was signed. The highest priority counts where several have other ids.
+pub(crate) async fn group_setting(
+    st: &AppState,
+    group_id: Uuid,
+    type_name: &str,
+) -> ApiResult<Vec<(Platform, DateTime<Utc>, MergedSetting)>> {
+    let Some(a) = assigned(st, group_id).await? else {
+        return Ok(vec![]);
+    };
+    let versions: Vec<PolicyVersion> = a.sources.into_iter().map(|s| s.version).collect();
+    Ok([
+        Platform::Windows,
+        Platform::Linux,
+        Platform::Freebsd,
+        Platform::Android,
+    ]
+    .into_iter()
+    .filter_map(|p| {
+        merge(&a.manifest.policies, &versions, p)
+            .settings
+            .into_iter()
+            .filter(|m| m.setting.type_name() == type_name)
+            .max_by_key(|m| m.priority)
+            .map(|m| (p, a.issued_at, m))
+    })
+    .collect())
+}
+
 /// The settings of a stored policy version.
 pub(crate) fn version_settings(envelope: Value) -> ApiResult<Vec<Setting>> {
     Ok(payload::<PolicyVersion>(envelope)?.settings)
@@ -460,6 +489,20 @@ pub async fn group_effective(
         device_counts: counts.into_iter().collect(),
         devices: holding(&st, group_id, platform, expected.as_deref()).await?,
     }))
+}
+
+/// The hash of the merged policy that a group's devices of one platform should hold; `None`:
+/// nothing is assigned. The device list's `policy` filter compares with it, so it lists exactly
+/// what [`holding`] counts.
+pub async fn expected_sha(
+    st: &AppState,
+    group_id: Uuid,
+    platform: Platform,
+) -> ApiResult<Option<String>> {
+    match assigned(st, group_id).await? {
+        Some(a) => Ok(Some(explain(&a, platform, &BTreeMap::new(), None)?.1)),
+        None => Ok(None),
+    }
 }
 
 /// Devices listed per merged policy hash, at most this many each.

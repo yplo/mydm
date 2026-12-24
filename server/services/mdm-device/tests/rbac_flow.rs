@@ -69,7 +69,9 @@ async fn roles_scopes_and_revocation(opts: PgPoolOptions, connect: PgConnectOpti
         mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
             .with_kek(kek.clone()),
     );
-    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()).with_kek(kek));
+    let device = mdm_device::router(
+        mdm_device::AppState::new(mdm_db::roles::as_device(&pool)).with_kek(kek),
+    );
 
     // Two groups, one device in each.
     let mut gids = vec![];

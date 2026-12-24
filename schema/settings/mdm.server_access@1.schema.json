@@ -1,0 +1,148 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/mdm.server_access@1",
+  "title": "Reaching MyDM",
+  "description": "Keeps the device able to reach MyDM whatever other settings block: outbound firewall holes to MyDM's own addresses for the agent, optional hosts entries and routes. The server fills the endpoints and addresses at publish; it is carried by the built-in policy MyDM connection on every group. docs/design/server-access-policy.md.",
+  "x-category": "Agent",
+  "x-platforms": [
+    "windows",
+    "linux",
+    "freebsd",
+    "android"
+  ],
+  "x-impact": "Outbound connections from the agent to MyDM's servers are allowed through the device's firewall even when other policies block outbound traffic. Nothing inbound is opened. Hosts entries and routes are added only when an admin turns them on, inside a block marked as MyDM's.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "unsupported"
+  },
+  "type": "object",
+  "properties": {
+    "endpoints": {
+      "type": "array",
+      "maxItems": 64,
+      "title": "MyDM endpoints",
+      "description": "Filled by the server at publish from its configuration; never taken from the request.",
+      "readOnly": true,
+      "x-key": [
+        "host",
+        "port"
+      ],
+      "items": {
+        "type": "object",
+        "required": [
+          "host",
+          "port"
+        ],
+        "properties": {
+          "host": {
+            "type": "string",
+            "maxLength": 253,
+            "title": "Host name or address"
+          },
+          "port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535,
+            "title": "Port"
+          },
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "https",
+              "mqtts",
+              "http"
+            ],
+            "default": "https",
+            "title": "Protocol",
+            "x-enum-descriptions": {
+              "https": "HTTPS (device API)",
+              "mqtts": "MQTT over TLS (push)",
+              "http": "Plain HTTP (bootstrap, network boot)"
+            }
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "dynamic",
+              "pinned",
+              "both"
+            ],
+            "default": "dynamic",
+            "title": "Addresses",
+            "x-enum-descriptions": {
+              "dynamic": "Resolved by the server and again on the device (default)",
+              "pinned": "Only the addresses an admin entered",
+              "both": "Pinned addresses and what the name resolves to"
+            }
+          },
+          "addresses": {
+            "type": "array",
+            "maxItems": 32,
+            "title": "Addresses the server resolved",
+            "items": {
+              "type": "string",
+              "maxLength": 45
+            }
+          },
+          "pinned": {
+            "type": "array",
+            "maxItems": 32,
+            "title": "Pinned addresses",
+            "items": {
+              "type": "string",
+              "maxLength": 45
+            }
+          }
+        }
+      }
+    },
+    "hosts_entries": {
+      "type": "boolean",
+      "default": false,
+      "title": "Write hosts entries",
+      "description": "Pinned addresses of named endpoints go into a block marked as MyDM's in the hosts file."
+    },
+    "routes": {
+      "type": "array",
+      "maxItems": 16,
+      "title": "Routes",
+      "description": "Only routes an admin enters. A route is undone and reported failed when MyDM can't be reached after it is added.",
+      "x-key": [
+        "network"
+      ],
+      "items": {
+        "type": "object",
+        "required": [
+          "network",
+          "gateway"
+        ],
+        "properties": {
+          "network": {
+            "type": "string",
+            "maxLength": 49,
+            "title": "Network (CIDR)"
+          },
+          "gateway": {
+            "type": "string",
+            "maxLength": 45,
+            "title": "Gateway"
+          },
+          "interface": {
+            "type": "string",
+            "maxLength": 64,
+            "title": "Interface"
+          }
+        }
+      }
+    },
+    "keep_learnt_hours": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 720,
+      "default": 24,
+      "title": "Keep addresses the device resolved",
+      "x-unit": "hours",
+      "description": "How long an address the agent resolved stays open after it was last seen, so a short DNS outage doesn't close the rule."
+    }
+  }
+}

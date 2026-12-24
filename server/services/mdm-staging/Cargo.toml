@@ -38,6 +38,7 @@ url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+mdm-db = { workspace = true, features = ["test-support"] }
 mdm-device.workspace = true
 mdm-pki.workspace = true
 base64.workspace = true

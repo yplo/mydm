@@ -39,6 +39,12 @@
 //!    logging-controls.md, "Build spec: pruning of server history"). One audit entry
 //!    `history.pruned` per table and run.
 //!
+//! 9. **Replaced agent packages:** with `agent_source.remove_old`, packages downloaded from the
+//!    publisher's index that newer versions replaced more than `agent_source.keep_days` ago are
+//!    deleted, whatever `cleanup.delete_files` says, since they can be fetched again; old
+//!    versions that are only listed leave the list. What stays is in `mdm_db::agent_retention`.
+//!    Audited as `agent_package.removed`.
+//!
 //! Revocations and retirements are reversible (approve again) and audited with the actor
 //! `system` for the nightly run, or the admin who asked. Deletions are not reversible.
 
@@ -46,7 +52,7 @@ use crate::answers::Items;
 use crate::AppState;
 use axum::{extract::State, Json};
 use chrono::{DateTime, Duration, Utc};
-use mdm_db::{audit, cleanup as db, update_approvals};
+use mdm_db::{agent_retention as agents, audit, cleanup as db, update_approvals};
 use mdm_http::{ApiError, ApiResult};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -63,6 +69,9 @@ pub struct Plan {
     pub files: Vec<db::Blob>,
     pub file_bytes: i64,
     pub delete_files: bool,
+    /// Replaced agent packages a run would delete.
+    pub agent_packages: Vec<agents::Old>,
+    pub agent_bytes: i64,
     /// History rows a run would delete per table (the preview only; a run counts as it deletes).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub history: Vec<History>,
@@ -197,6 +206,69 @@ async fn prune_history(
         });
     }
     Ok(out)
+}
+
+/// Which of the publisher's agent packages to remove, hide and bring back.
+async fn agent_plan(st: &AppState, now: DateTime<Utc>) -> ApiResult<agents::Decision> {
+    let s = st.settings.get(&st.pool, st.tenant_id).await?;
+    if !s.bool("agent_source.remove_old") {
+        return Ok(agents::Decision::default());
+    }
+    let before = now - Duration::days(s.int("agent_source.keep_days").max(1));
+    let mut named =
+        db::referenced_blobs_except(&st.pool, st.tenant_id, db::NOT_USING_AGENTS).await?;
+    named.extend(policy_hashes(st, before).await?);
+    let facts = agents::facts(&st.pool, st.tenant_id, named).await?;
+    Ok(agents::decide(
+        &facts,
+        s.int("agent_source.keep_previous"),
+        before,
+    ))
+}
+
+/// Remove replaced agent packages and tidy the list of those only listed; what was removed.
+async fn remove_agent_packages(
+    st: &AppState,
+    actor: &str,
+    now: DateTime<Utc>,
+    run_id: uuid::Uuid,
+) -> ApiResult<Vec<agents::Old>> {
+    let Some(store) = st.content.as_ref() else {
+        return Ok(vec![]);
+    };
+    let d = agent_plan(st, now).await?;
+    let mut tx = st.pool.begin().await?;
+    agents::relist(&mut tx, st.tenant_id, &d.hide, &d.restore).await?;
+    tx.commit().await?;
+    let mut removed = vec![];
+    for p in d.remove {
+        let mut tx = st.pool.begin().await?;
+        if !agents::remove(&mut tx, st.tenant_id, &p.sha256).await? {
+            tx.rollback().await?;
+            continue;
+        }
+        // Something we didn't know about still points at the file: the package stays as it is.
+        if let Err(e) = db::forget_blob(&mut tx, st.tenant_id, &p.sha256).await {
+            tracing::warn!(sha256 = %p.sha256, error = %e, "agent package kept");
+            tx.rollback().await?;
+            continue;
+        }
+        audit::append(
+            &mut tx,
+            st.tenant_id,
+            actor,
+            "agent_package.removed",
+            &format!("content:{}", p.sha256),
+            json!({"flavour": p.flavour, "version": p.version, "size": p.size, "reason": "replaced", "cleanup_run": run_id}),
+        )
+        .await?;
+        tx.commit().await?;
+        if let Err(e) = store.remove(&p.sha256).await {
+            tracing::warn!(sha256 = %p.sha256, error = %e, "file not removed");
+        }
+        removed.push(p);
+    }
+    Ok(removed)
 }
 
 #[derive(Debug, Serialize)]
@@ -338,7 +410,10 @@ pub async fn plan(st: &AppState, now: DateTime<Utc>) -> ApiResult<Plan> {
         .into_iter()
         .filter(|b| !still_used.contains(&b.sha256))
         .collect();
+    let agent_packages = agent_plan(st, now).await?.remove;
     Ok(Plan {
+        agent_bytes: agent_packages.iter().map(|p| p.size).sum(),
+        agent_packages,
         file_bytes: files.iter().map(|b| b.size).sum(),
         revoke,
         retire,
@@ -421,6 +496,7 @@ pub async fn run(st: &AppState, actor: &str, now: DateTime<Utc>) -> ApiResult<Va
         }
         tx.commit().await?;
     }
+    let agent_packages = remove_agent_packages(st, actor, now, run_id).await?;
     // Files: listed always, deleted only when the Owner turned deletion on.
     let mut deleted = 0usize;
     let mut kept_in_use = 0usize;
@@ -484,10 +560,15 @@ pub async fn run(st: &AppState, actor: &str, now: DateTime<Utc>) -> ApiResult<Va
         .int("ransomware.retention_days");
     let incidents_pruned =
         mdm_db::ransomware::prune(&st.pool, st.tenant_id, now - Duration::days(days)).await?;
+    // Icons of installed apps that no device has named for a month (crate::app_icons).
+    let icons_pruned =
+        mdm_db::reported_icons::prune(&st.pool, st.tenant_id, now, now - Duration::days(30))
+            .await?;
     // Per-device history tables past their limits (`history.*`).
     let history = prune_history(st, actor, now, run_id).await?;
     let summary = json!({
         "history_pruned": history,
+        "app_icons_pruned": icons_pruned,
         "ransomware_incidents_pruned": incidents_pruned,
         "locations_pruned": locations_pruned,
         "script_output_pruned": script_output_pruned,
@@ -496,6 +577,9 @@ pub async fn run(st: &AppState, actor: &str, now: DateTime<Utc>) -> ApiResult<Va
         "user_sync_tombstones": tombstones,
         "retired": retired,
         "driver_files_released": released,
+        "agent_packages_removed": agent_packages.len(),
+        "agent_package_bytes": agent_packages.iter().map(|p| p.size).sum::<i64>(),
+        "agent_packages": agent_packages.iter().take(LIST_MAX).collect::<Vec<_>>(),
         "unused_files": p.files.len(),
         "unused_bytes": p.file_bytes,
         "deleted_files": deleted,

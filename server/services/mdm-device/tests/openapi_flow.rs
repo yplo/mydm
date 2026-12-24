@@ -52,7 +52,9 @@ async fn answers_fit_the_served_schemas(opts: PgPoolOptions, connect: PgConnectO
         mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
             .with_kek(kek.clone()),
     );
-    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()).with_kek(kek));
+    let device = mdm_device::router(
+        mdm_device::AppState::new(mdm_db::roles::as_device(&pool)).with_kek(kek),
+    );
     let (s, doc) = call(&admin, Method::GET, "/api/v1/openapi.json", None).await;
     assert_eq!(s, StatusCode::OK);
 

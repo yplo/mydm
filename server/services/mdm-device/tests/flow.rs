@@ -33,7 +33,7 @@ fn apps(pool: &PgPool) -> Apps {
             DEFAULT_TENANT_ID,
             &[ADMIN.to_string()],
         )),
-        device: mdm_device::router(mdm_device::AppState::new(pool.clone())),
+        device: mdm_device::router(mdm_device::AppState::new(mdm_db::roles::as_device(pool))),
     }
 }
 
@@ -1268,6 +1268,61 @@ async fn container_engines_inventory(opts: PgPoolOptions, connect: PgConnectOpti
     )
     .await;
     assert_eq!(rep["unchanged"], json!(["containers"]), "{rep}");
+
+    // A newer agent adds Kubernetes: its clusters, workloads and Helm apps are in the change log,
+    // pods and their containers are only listed.
+    let cluster = |pod: &str, chart: &str| {
+        report(json!({
+            "engines": [{"key": "containerd:k3s", "kind": "containerd", "mode": "kubernetes", "cluster": "k3s"}],
+            "containers": [{"engine": "containerd:k3s", "name": format!("ci/{pod}/build"), "namespace": "ci", "pod": pod}],
+            "images": [],
+            "clusters": [{"key": "k3s", "distribution": "k3s", "role": "server", "running": true, "answered": true}],
+            "nodes": [{"cluster": "k3s", "name": "n1", "state": "ready"}],
+            "workloads": [{"cluster": "k3s", "namespace": "ci", "kind": "Deployment", "name": "runner", "state": "running"}],
+            "pods": [{"cluster": "k3s", "namespace": "ci", "name": pod, "state": "running"}],
+            "apps": [{"cluster": "k3s", "namespace": "ci", "name": "runner", "version": chart, "status": "deployed"}]
+        }))
+    };
+    let changes = || async {
+        let (_, _, c) = call(
+            &a.admin,
+            Method::GET,
+            &format!("/api/v1/devices/{id}/inventory/changes?section=containers&limit=200"),
+            Some(ADMIN),
+            None,
+        )
+        .await;
+        c["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                format!(
+                    "{} {}",
+                    c["change"].as_str().unwrap(),
+                    c["item"].as_str().unwrap()
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let path = "/device/v1/inventory";
+    for (pod, chart) in [("job-1", "0.94.0"), ("job-2", "0.95.2")] {
+        let body = Some(cluster(pod, chart));
+        let (s, _, rep) = call(&a.device, Method::POST, path, Some(&cred), body).await;
+        assert_eq!(s, StatusCode::OK, "{rep}");
+        assert_eq!(rep["changed"], json!(["containers"]));
+    }
+    let log = changes().await;
+    for item in [
+        "added cluster:k3s",
+        "added node:k3s/n1",
+        "added workload:k3s/ci/Deployment/runner",
+        "added helm:k3s/ci/runner",
+        "changed helm:k3s/ci/runner",
+    ] {
+        assert!(log.iter().any(|l| l == item), "{item}: {log:?}");
+    }
+    assert!(!log.iter().any(|l| l.contains("job-")), "{log:?}");
 
     // A malformed section is refused.
     let (s, _, _) = call(

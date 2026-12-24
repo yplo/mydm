@@ -30,6 +30,10 @@ export interface DeviceFilter {
   staleDays?: number;
   /** Only devices asking to come back after their certificate ended. */
   reconnect?: boolean;
+  /** Only devices whose replacement waits for a second admin. */
+  replacement?: boolean;
+  /** With `group` and `platform`: how the device's merged policy compares with the group's (`POLICY`). */
+  policy?: string;
   /** Only devices in this device group (its id). */
   group?: string;
 }
@@ -40,8 +44,11 @@ export const SEEN = ["recent", "not_seen", "never"];
 /** The server's `mdm_db::services::DEVICE_STATES`. */
 export const SERVICES = ["reporting", "finding", "failed", "rolled_back", "pending_reboot"];
 
+/** The server's `mdm_db::devices::POLICY_HOLD`. */
+export const POLICY = ["in_sync", "not_yet_applied", "not_reported"];
+
 /** The keys in the order they are written, so one filter always has one address. */
-const KEYS = ["group", "platform", "compliance", "seen", "unassigned", "held", "noProfileResults", "services", "security", "staleDays", "reconnect"] as const;
+const KEYS = ["group", "platform", "compliance", "seen", "unassigned", "held", "noProfileResults", "services", "security", "staleDays", "reconnect", "replacement", "policy"] as const;
 
 /** Address names of keys whose own name differs. */
 const PARAM: Partial<Record<(typeof KEYS)[number], string>> = { noProfileResults: "profile_results" };
@@ -52,7 +59,7 @@ export function devicesHref(f: DeviceFilter = {}): string {
   for (const k of KEYS) {
     const v = f[k];
     if (k === "noProfileResults" && v) q.set(PARAM[k]!, "none");
-    else if (k === "reconnect" && v) q.set(k, "waiting");
+    else if ((k === "reconnect" || k === "replacement") && v) q.set(k, "waiting");
     else if (k === "staleDays" && typeof v === "number") q.set("stale_days", String(v));
     else if (v === true) q.set(k, "1");
     else if (typeof v === "string" && v) q.set(k, v);
@@ -79,6 +86,10 @@ export function parseDeviceFilter(route: string): DeviceFilter {
   if (group && /^[0-9a-f-]{36}$/i.test(group)) f.group = group;
   if (q.get("profile_results") === "none") f.noProfileResults = true;
   if (q.get("reconnect") === "waiting") f.reconnect = true;
+  if (q.get("replacement") === "waiting") f.replacement = true;
+  // Which policy a device should hold depends on its group and platform, so it needs both.
+  const policy = q.get("policy");
+  if (policy && POLICY.includes(policy) && f.group && f.platform) f.policy = policy;
   const services = q.get("services");
   if (services && SERVICES.includes(services)) f.services = services;
   const security = q.get("security");
@@ -101,6 +112,8 @@ export function deviceFilterQuery(f: DeviceFilter): string {
   if (f.held) s += "&downloads_held=true";
   if (f.noProfileResults) s += "&profile_results=none";
   if (f.reconnect) s += "&reconnect=waiting";
+  if (f.replacement) s += "&replacement=waiting";
+  if (f.policy && f.group && f.platform) s += `&policy=${encodeURIComponent(f.policy)}`;
   if (f.services) s += `&services=${encodeURIComponent(f.services)}`;
   if (f.security) s += `&security=${encodeURIComponent(f.security)}`;
   if (f.security === "stale" && f.staleDays) s += `&stale_days=${f.staleDays}`;
@@ -152,6 +165,14 @@ export function securityLabel(key: string, staleDays?: number): string {
   return kind === "with" ? t("Running: {category}", { category: label }) : t("Without: {category}", { category: label });
 }
 
+/** How a device's merged policy compares with its group's, in words. */
+export function policyLabel(key: string): string {
+  if (key === "in_sync") return t("In sync");
+  if (key === "not_yet_applied") return t("Not yet applied");
+  if (key === "not_reported") return t("Not reported");
+  return key;
+}
+
 /** What a number of Compliance > Services counts, in words (the tile's own label). */
 export function servicesLabel(key: string): string {
   if (key === "reporting") return t("Devices reporting services");
@@ -170,12 +191,13 @@ export function filterChips(f: DeviceFilter, days?: number, groupName?: (id: str
     delete rest[k];
     return rest;
   };
-  if (f.group) out.push({ key: "group", label: `${t("Group")}: ${groupName?.(f.group) ?? f.group.slice(0, 8)}`, without: drop("group") });
-  if (f.platform) out.push({ key: "platform", label: `${t("Platform")}: ${platformLabel(f.platform)}`, without: f.platform === "linux" ? { ...drop("platform"), services: undefined } : drop("platform") }); // the services filter means Windows without it
+  if (f.group) out.push({ key: "group", label: `${t("Group")}: ${groupName?.(f.group) ?? f.group.slice(0, 8)}`, without: { ...drop("group"), policy: undefined } });
+  if (f.platform) out.push({ key: "platform", label: `${t("Platform")}: ${platformLabel(f.platform)}`, without: f.platform === "linux" ? { ...drop("platform"), services: undefined, policy: undefined } : { ...drop("platform"), policy: undefined } }); // the services filter means Windows without it
   if (f.compliance) out.push({ key: "compliance", label: `${t("Last policy report")}: ${stateLabel(f.compliance)}`, without: drop("compliance") });
   if (f.seen) out.push({ key: "seen", label: `${t("Last seen")}: ${seenLabel(f.seen, days)}`, without: drop("seen") });
   if (f.unassigned) out.push({ key: "unassigned", label: t("Only devices without a user"), without: drop("unassigned") });
   if (f.held) out.push({ key: "held", label: t("Only devices with downloads held back or paused"), without: drop("held") });
+  if (f.policy) out.push({ key: "policy", label: `${t("Merged policy")}: ${policyLabel(f.policy)}`, without: drop("policy") });
   if (f.security) {
     const rest = drop("security");
     delete rest.staleDays;
@@ -183,6 +205,7 @@ export function filterChips(f: DeviceFilter, days?: number, groupName?: (id: str
   }
   if (f.services) out.push({ key: "services", label: `${f.platform === "linux" ? t("Linux services") : t("Windows services")}: ${servicesLabel(f.services)}`, without: drop("services") });
   if (f.reconnect) out.push({ key: "reconnect", label: t("Devices asking to come back"), without: drop("reconnect") });
+  if (f.replacement) out.push({ key: "replacement", label: t("Replacements to approve"), without: drop("replacement") });
   if (f.noProfileResults) out.push({ key: "noProfileResults", label: t("Without compliance profile results"), without: drop("noProfileResults") });
   return out;
 }

@@ -99,7 +99,8 @@ async fn others_of(
 ) -> anyhow::Result<HashMap<Uuid, Vec<Icon>>> {
     let catalog = apps::list_apps(&st.pool, st.tenant_id).await?;
     let sources = app_updates::all_sources(&st.pool, st.tenant_id).await?;
-    let families = app_family::of(&catalog, &sources);
+    let facts = app_family::facts(&st.pool, st.tenant_id, &catalog, &sources).await?;
+    let families = app_family::of(&catalog, &sources, &facts);
     let mut members: HashMap<&str, Vec<&db::AppIcon>> = HashMap::new();
     for a in all {
         if let Some(f) = families.get(&a.id) {

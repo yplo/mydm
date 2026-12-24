@@ -6,11 +6,12 @@
 // Updates (versions waiting, approval rules, blocklist), Installed, Web apps, App control and the agent packages.
 // Each app has its own page (#/app/<id>) with its uploaded versions, the feeds it is kept up to date from
 // (versions, approval, rollout) and the policies that use it.
+import { GamesPage } from "./games";
 import { ForceInstall } from "./forceInstall";
 import { Fragment, useEffect, useState } from "react";
 import { AppWindow, ChevronDown, ChevronRight, CircleSlash, CloudDownload, FileSliders, Info, Link2, ListChecks, Pencil, Plus, Save, Send, ShieldBan, ShieldCheck, X } from "lucide-react";
 import { api } from "./api";
-import { AppIcon } from "./appIcon";
+import { AppIcon, InstalledIcon } from "./appIcon";
 import { AgentPackagesPage } from "./agentPackages";
 import { ApkUpload, DesktopPackages, fail, InstalledApps, LinkPanel, Msg, useLoad, type Flash, type InstalledApp } from "./pages";
 import { Empty, Note, PlatformIcon, platformLabel, Section, Status } from "./ui";
@@ -27,7 +28,7 @@ import { AppControlPage } from "./appControl";
 import { AppApprovalSection, type AppApproval, type Install } from "./appApproval";
 import { ConflictsOf } from "./appDependencies";
 import { AppFileTree } from "./appFileTree";
-import { AppProvenanceSection } from "./appProvenance";
+import { AppProvenanceSection, UsualOriginSection } from "./appProvenance";
 import { PackageName, packageText } from "./feedPackage";
 import { groupApps, type Family } from "./appFamilies";
 import { OtherPlatforms, UntrackDialog } from "./trackedApps";
@@ -66,7 +67,7 @@ export interface CatalogApp {
 }
 
 /** The parts of Apps that are not the catalog (navTree.ts lists them in the sidebar). */
-const APP_PARTS = ["add", "updates", "installed", "web", "control", "agent"];
+const APP_PARTS = ["add", "updates", "installed", "games", "web", "control", "agent"];
 
 /** Old addresses of pages that moved under Apps, and where they go now (`null` = not an old one). */
 export function appsRedirect(route: string): string | null {
@@ -99,6 +100,8 @@ export function AppsPage({ args, go, can }: { args: string[]; go: Go; can: (perm
       );
     case "installed":
       return <InstalledApps go={go} />;
+    case "games":
+      return <GamesPage can={can} />;
     case "web":
       return <WebAppsPage />;
     case "control":
@@ -472,7 +475,10 @@ function SeenOnDevices({ q, platform, go, onAdded }: { q: string; platform: stri
                 <Fragment key={key(a)}>
                   <tr>
                     <td>
-                      <strong>{a.name}</strong>
+                      <span className="device-cell">
+                        <InstalledIcon platform={a.platform} name={a.name} icon={a.icon} />
+                        <strong>{a.name}</strong>
+                      </span>
                       {a.publisher && <div className="muted small-text">{a.publisher}</div>}
                       <div className="mono small-text">{a.app_key}</div>
                     </td>
@@ -678,6 +684,7 @@ export function AppPage({ id, go }: { id: string; go: Go }) {
       <AppApprovalSection app={a} feeds={[...new Set(d.sources.map((s) => s.feed_name))]} installs={d.installs ?? []} approved={d.approved ?? []} removed={d.approval_removed ?? []} onChange={reload} />
       {a.platform === "android" && <ForceInstall appId={a.id} name={a.name} />}
       <AppFileTree appId={a.id} />
+      <UsualOriginSection appId={a.id} />
       <AppProvenanceSection appId={a.id} />
       {d.versions.length > 0 && (
         <Section title={t("Uploaded versions")} icon={CloudDownload}>

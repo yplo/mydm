@@ -15,7 +15,7 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 /// Largest package that is read.
 const MAX_PACKAGE: i64 = 512 << 20;
@@ -28,6 +28,8 @@ const WAIT: Duration = Duration::from_secs(20);
 static READING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 /// The argument that makes `mdm-api` read one package instead of starting the service.
 pub const READ_ONE: &str = "read-package-icon";
+/// The argument that makes it read one picture a device sent ([`read_picture`]).
+pub const READ_PICTURE: &str = "read-reported-icon";
 /// The program that does.
 static READER: OnceLock<PathBuf> = OnceLock::new();
 
@@ -49,12 +51,31 @@ pub enum Reading {
 
 /// Read a package in a process of its own.
 pub async fn read_apart(program: &Path, package: &Path) -> Reading {
-    let started = tokio::process::Command::new(program)
-        .arg(READ_ONE)
-        .arg(package)
+    let mut c = tokio::process::Command::new(program);
+    c.arg(READ_ONE).arg(package);
+    apart(c, &[]).await
+}
+
+/// A picture a device sent for an installed app, drawn again (crate::app_icons), in a process of
+/// its own where there is one to start.
+pub(crate) async fn read_picture(picture: &[u8]) -> Reading {
+    use mdm_core::app_icon::MAX_PX;
+    match READER.get() {
+        Some(program) => {
+            let mut c = tokio::process::Command::new(program);
+            c.arg(READ_PICTURE);
+            apart(c, picture).await
+        }
+        None => Reading::Done(mdm_pkgicon::raster::reported(picture, MAX_PX)),
+    }
+}
+
+/// Start the reader, hand it `input` and take the icon it writes.
+async fn apart(mut c: tokio::process::Command, input: &[u8]) -> Reading {
+    let started = c
         // Neither the database's address nor a key.
         .env_clear()
-        .stdin(std::process::Stdio::null())
+        .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true)
@@ -63,10 +84,14 @@ pub async fn read_apart(program: &Path, package: &Path) -> Reading {
         Ok(c) => c,
         Err(e) => return Reading::Later(format!("its reader didn't start: {e}")),
     };
+    let mut stdin = child.stdin.take().expect("piped");
     let mut png = Vec::new();
     let out = child.stdout.take().expect("piped");
     // It ends itself before that; this is for when it can't.
     let end = tokio::time::timeout(limits::ALL + Duration::from_secs(30), async {
+        // A reader that ended early doesn't take it all: its exit code says why.
+        let _ = stdin.write_all(input).await;
+        drop(stdin);
         out.take(MAX_ICON + 1).read_to_end(&mut png).await?;
         child.wait().await
     });

@@ -29,16 +29,43 @@ public final class Notifications {
     private Notifications() {}
 
     public static void message(Context ctx, JSONObject params) {
+        message(ctx, null, params);
+    }
+
+    /**
+     * A message from IT (contract §60) on the channel {@link AgentApp#MESSAGES}, which shows it as
+     * a heads-up notification. {@code id} (the command id) keeps one notification per message, so
+     * the same command delivered again replaces it instead of stacking. Tapping it opens the status
+     * screen where the person may open it (not in a kiosk that hides it:
+     * {@link DownloadRules#reminderOpens}).
+     */
+    public static void message(Context ctx, String id, JSONObject params) {
         String fallback = Lang.wrap(ctx).getString(net.yplo.mydm.agent.R.string.message_from_it);
         String title = params == null ? fallback : params.optString("title", fallback);
+        if (title.isEmpty()) title = fallback;
         String body = params == null ? "" : params.optString("body", "");
-        Notification n = new Notification.Builder(ctx, AgentApp.CHANNEL)
+        if (body.length() > 2000) body = body.substring(0, 2000);
+        int nid = id == null || id.isEmpty()
+                ? (int) (System.currentTimeMillis() & 0x7fffffff)
+                : (("message:" + id).hashCode() & 0x7fffffff);
+        Notification.Builder b = new Notification.Builder(ctx, AgentApp.MESSAGES)
                 .setSmallIcon(net.yplo.mydm.agent.R.drawable.ic_stat_shield)
                 .setContentTitle(title.length() > 100 ? title.substring(0, 100) : title)
                 .setContentText(body)
-                .setStyle(new Notification.BigTextStyle().bigText(body.length() > 2000 ? body.substring(0, 2000) : body))
-                .build();
-        ctx.getSystemService(NotificationManager.class).notify((int) (System.currentTimeMillis() & 0x7fffffff), n);
+                .setStyle(new Notification.BigTextStyle().bigText(body))
+                .setCategory(Notification.CATEGORY_MESSAGE)
+                .setShowWhen(true)
+                .setAutoCancel(true);
+        AgentStore store = AgentStore.get(ctx);
+        String opens = DownloadRules.reminderOpens(null,
+                store.backendState().optJSONObject("kiosk"), StatusActivity.agentUi(store));
+        if (DownloadRules.OPEN_STATUS.equals(opens)) {
+            Intent open = new Intent(ctx, StatusActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                    | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            b.setContentIntent(PendingIntent.getActivity(ctx, nid, open,
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+        }
+        ctx.getSystemService(NotificationManager.class).notify(nid, b.build());
     }
 
     /**

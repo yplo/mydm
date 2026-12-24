@@ -1,0 +1,26 @@
+{
+  "template_format": 1,
+  "id": "freebsd-automatic-updates",
+  "name": "Automatic updates (FreeBSD)",
+  "description": "Checks once a day for updates of the FreeBSD base system and of installed packages, and installs them between 02:00 and 06:00 in the device's local time. The device doesn't restart by itself: when a new kernel waits, it reports that a restart is needed. Services may restart while their packages are upgraded. Updates come from the repositories the device already uses. To restart in the window too, set Restart to \"when needed\".",
+  "category": "Updates",
+  "platforms": [
+    "freebsd"
+  ],
+  "settings": [
+    {
+      "type": "freebsd.updates@1",
+      "id": "updates",
+      "value": {
+        "base": "install",
+        "packages": "install",
+        "check_hours": 24,
+        "window": {
+          "start_hour": 2,
+          "hours": 4
+        },
+        "reboot": "never"
+      }
+    }
+  ]
+}

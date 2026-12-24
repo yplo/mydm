@@ -15,6 +15,16 @@ public class StoreListTest {
     }
 
     @Test
+    public void aLetterOrTwoWaitsLongerWhenTheServerSearches() {
+        assertEquals(1000, StoreList.typingPause("z", true));
+        assertEquals(1000, StoreList.typingPause(" zi ", true));
+        assertEquals(250, StoreList.typingPause("zi", false));
+        assertEquals(250, StoreList.typingPause("zip", true));
+        assertEquals(250, StoreList.typingPause("", true));
+        assertEquals(250, StoreList.typingPause("\u5fae\u4fe1", true));
+    }
+
+    @Test
     public void pagesFiltersAndCategories() {
         List<StoreList.Item> apps = new ArrayList<>();
         apps.add(app("VLC", "Media", true, false));

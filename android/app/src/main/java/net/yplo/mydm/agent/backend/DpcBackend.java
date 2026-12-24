@@ -24,6 +24,7 @@ import net.yplo.mydm.agent.sync.SyncJobService;
 import net.yplo.mydm.agent.sync.ResetTokenVault;
 import net.yplo.mydm.agent.sync.SyncJobService;
 import net.yplo.mydm.agent.ui.Notifications;
+import net.yplo.mydm.agent.ui.KioskInstallBar;
 import net.yplo.mydm.core.ManagedBookmarks;
 import net.yplo.mydm.core.UsbAccess;
 import net.yplo.mydm.core.DiskEncryption;
@@ -66,6 +67,7 @@ public final class DpcBackend implements PolicyBackend {
     private final AppControlManager appControl;
     private final WorkAppsPause workApps;
     private final BrandingManager branding;
+    private final KioskLookManager kioskLook;
     private final WorkProfileManager workProfile;
     private final ComplianceManager compliance;
     /**
@@ -94,6 +96,7 @@ public final class DpcBackend implements PolicyBackend {
         this.appControl = new AppControlManager(this.ctx, dpm, admin);
         this.workApps = new WorkAppsPause(this.ctx, dpm, admin);
         this.branding = new BrandingManager(this.ctx, http);
+        this.kioskLook = new KioskLookManager(this.ctx, http);
         this.workProfile = new WorkProfileManager(this.ctx, dpm, admin);
         this.http = http;
     }
@@ -236,8 +239,8 @@ public final class DpcBackend implements PolicyBackend {
         int scheduleIndex = -1, downloadsIndex = -1, promptsIndex = -1;
         // Restrictions and DPM switches the agent turned on; undone when no policy asks for them any more.
         JSONObject wantRestrictions = new JSONObject();
-        boolean sawLocation = false;
-        boolean sawPassword = false, sawScreenLock = false, sawUpdate = false, sawKioskUnlock = false, sawKiosk = false, sawBranding = false, sawOfflineCodes = false, sawSources = false;
+        boolean sawLocation = false, sawServerAccess = false;
+        boolean sawPassword = false, sawScreenLock = false, sawUpdate = false, sawKioskUnlock = false, sawKiosk = false, sawBranding = false, sawOfflineCodes = false, sawSources = false, games = false;
         // The parent profile (scope personal on work-profile phones), undone separately.
         boolean sawParentPassword = false, sawParentScreenLock = false, sawWorkProfile = false;
         JSONObject wantParentRestrictions = new JSONObject();
@@ -266,6 +269,21 @@ public final class DpcBackend implements PolicyBackend {
             if ("android.kiosk".equals(m.setting.typeName())) hasKiosk = true;
             if ("android.user_signin".equals(m.setting.typeName()) && m.setting.major() == 1) signinValue = (JSONObject) m.setting.value;
         }
+        // The kiosk home screen's look goes to it together with its apps, so it is read first.
+        kioskLook.look = null;
+        Result lookResult = null;
+        for (PolicyMerge.Merged m : settings) {
+            PolicyMerge.Setting s = m.setting;
+            if (!"android.kiosk_home".equals(s.typeName()) || s.major() != 1 || lookResult != null
+                    || ManagementMode.place(mode, s.scope, s.typeName(), s.value).target == ManagementMode.Target.NOT_ALLOWED) continue;
+            try {
+                lookResult = kioskLook.prepare((JSONObject) s.value, bs);
+            } catch (RuntimeException e) {
+                lookResult = new Result("failed", String.valueOf(e.getMessage()));
+            }
+        }
+        if (lookResult == null) kioskLook.release(bs);
+        KioskInstallBar.STATE.roundStarts();
         if (signinValue != null && signinValue.optBoolean("enabled", true) && !bs.has(SigninManager.SIGNED_IN)) {
             signinPending = true;
         }
@@ -442,8 +460,11 @@ public final class DpcBackend implements PolicyBackend {
                                 r = new Result("pending", "waits until lost mode ends");
                             } else {
                                 sawKiosk = true;
-                                r = kiosk.apply((JSONObject) s.value, bs);
+                                r = kiosk.apply((JSONObject) s.value, kioskLook.look, bs);
                             }
+                            break;
+                        case "android.kiosk_home":
+                            r = s.major() != 1 ? unsupportedMajor(s) : lookResult != null ? lookResult : Result.of("compliant");
                             break;
                         case "android.branding":
                             if (s.major() != 1) {
@@ -487,6 +508,20 @@ public final class DpcBackend implements PolicyBackend {
                                 sawKioskUnlock = true;
                                 r = Result.of("compliant");
                             }
+                            break;
+                        case "mdm.server_access":
+                            // MyDM connection (docs/design/server-access-policy.md): the agent on a
+                            // lockdown VPN's allow list; nothing else to open on Android.
+                            if (s.major() != 1) {
+                                r = unsupportedMajor(s);
+                            } else {
+                                sawServerAccess = true;
+                                r = LockdownVpnAccess.apply(ctx, dpm, admin, bs);
+                            }
+                            break;
+                        case "mdm.network_recovery":
+                            // Read by the network troubleshooter; nothing to apply.
+                            r = s.major() == 1 ? Result.of("compliant") : unsupportedMajor(s);
                             break;
                         case "mdm.signed_time":
                             // Wrong clocks (contract §33): read before each round by ClockGuard.
@@ -547,6 +582,9 @@ public final class DpcBackend implements PolicyBackend {
                                         DeviceRoute.DEFAULT_MEMORY_MINUTES);
                                 bs.put("dns_memory_minutes", dnsMemory);
                                 DeviceRoute.setMemoryMinutes(dnsMemory);
+                                // Installed games in the inventory (sync/Inventory); a policy without the
+                                // setting ends it below.
+                                games = ((JSONObject) s.value).optBoolean("report_games", false);
                             }
                             r = s.major() == 1 ? Result.of("compliant") : unsupportedMajor(s);
                             break;
@@ -578,6 +616,14 @@ public final class DpcBackend implements PolicyBackend {
                             break;
                         case "mdm.helpdesk":
                             // Read by the agent itself (status screen) from the merged policy.
+                            r = s.major() == 1 ? Result.of("compliant") : unsupportedMajor(s);
+                            break;
+                        case "mdm.device_naming":
+                            // Carried out by the server.
+                            r = s.major() == 1 ? Result.of("compliant") : unsupportedMajor(s);
+                            break;
+                        case "mdm.removal_request":
+                            // Read by RemovalManager (remembered by the sync round).
                             r = s.major() == 1 ? Result.of("compliant") : unsupportedMajor(s);
                             break;
                         case "mdm.update_schedule":
@@ -691,6 +737,7 @@ public final class DpcBackend implements PolicyBackend {
             if (!sawUpdate && bs.optBoolean("system_update", false) && (isDeviceOwner() || isProfileOwner())) dpm.setSystemUpdatePolicy(admin, null);
             if (!sawBranding) branding.release(bs);
             webApps.finish(bs);
+            bs.put("report_games", games);
             if (!sawSources) HttpClient.setEdges(new ArrayList<>());
             // What went wrong with the site's edges this round (devices report misbehaving edges).
             http.sendEdgeReports();
@@ -720,6 +767,7 @@ public final class DpcBackend implements PolicyBackend {
         bs.put("system_update", sawUpdate);
         if (!sawKioskUnlock && !sawKiosk) bs.remove("kiosk_unlock");
         if (!sawOfflineCodes) bs.remove(OfflineCodes.CONFIG);
+        if (!sawServerAccess) LockdownVpnAccess.release(ctx, dpm, admin, bs);
         if (signinValue == null) signin.release(bs, sawKiosk);
         // Synced bookmarks in Chrome (written by My settings): gone once the policy no longer allows them.
         if (userSyncValue == null || !ManagedBookmarks.allowedBy(userSyncValue)) {
@@ -729,6 +777,8 @@ public final class DpcBackend implements PolicyBackend {
                 // Retried at the next round.
             }
         }
+        KioskInstallBar.STATE.roundEnds();
+        KioskInstallBar.refresh();
         if (!sawKiosk && bs.has(KioskManager.STATE)) {
             bs.remove(KioskManager.STATE);
             kiosk.release(true);
@@ -1124,7 +1174,7 @@ public final class DpcBackend implements PolicyBackend {
                     return Result.of("done");
                 }
                 case "message":
-                    Notifications.message(ctx, c.optJSONObject("params"));
+                    Notifications.message(ctx, c.optString("command_id", null), c.optJSONObject("params"));
                     return Result.of("done");
                 case "reset_password":
                     return resetPasscode();

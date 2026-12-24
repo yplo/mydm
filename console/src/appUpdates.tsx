@@ -9,7 +9,7 @@ import { Ban, ClipboardList, CircleAlert, FileCode2, Gavel, Trash2, Hourglass, L
 import { api } from "./api";
 import { AppIcon } from "./appIcon";
 import { fail, Msg, useLoad, type Flash } from "./pages";
-import { Empty, Note, ObjLink, Section, Stat, Status } from "./ui";
+import { Empty, InnerLink, Note, ObjLink, Section, Stat, Status } from "./ui";
 import { t, tj, tn } from "./i18n";
 import { formChanges } from "./changes";
 import { SaveBar } from "./saveBar";
@@ -698,14 +698,36 @@ export function AppUpdatesTab() {
     }
   };
   const waiting = sources?.reduce((n, s) => n + s.pending, 0) ?? 0;
-  const halted = sources?.filter((s) => s.halted_reason).length ?? 0;
+  const halted = sources?.filter((s) => s.halted_reason) ?? [];
   return (
     <>
       <div className="stats">
         <Stat icon={RefreshCw} label={t("Tracked apps")} value={sources?.length ?? "…"} />
         <Stat icon={Hourglass} label={t("Versions waiting")} value={waiting} tone={waiting ? "warn" : undefined} />
-        <Stat icon={CircleAlert} label={t("Rollouts halted")} value={halted} tone={halted ? "bad" : "ok"} />
+        <Stat icon={CircleAlert} label={t("Rollouts halted")} value={halted.length} tone={halted.length ? "bad" : "ok"} />
       </div>
+      {halted.length > 0 && (
+        <Section title={t("Rollouts halted")} icon={CircleAlert}>
+          <table>
+            <thead>
+              <tr>
+                <th>{t("App")}</th>
+                <th>{t("Reason")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {halted.map((s) => (
+                <tr key={s.id}>
+                  <td>
+                    <InnerLink href={`#/app/${s.app_id}`}>{s.name}</InnerLink>
+                  </td>
+                  <td>{s.halted_reason}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Section>
+      )}
       {serr && <Note tone="bad">{serr}</Note>}
       <p className="hint">
         {t("New versions wait out a quarantine after their upstream release, while staging keeps checking that the feed still offers them. Then they are approved automatically or by you, and each device group moves to them automatically or when you roll them out. Open an app in the catalog for its own versions, rules and rollout.")}

@@ -320,13 +320,15 @@ async function start() {
   $("about-license").textContent = t("License: {license}", { license: S["about.license"] || "LGPL-3.0-only" });
   $("about-link").href = S["about.url"] || "https://github.com/yplo/mydm";
   let typing = null;
+  // Unapproved apps are searched on the server: a letter or two may be a slip, so it waits longer.
+  const pause = () => (view.unapproved && /^[\x20-\x7e]{1,2}$/.test($("search").value.trim()) ? 1000 : 250);
   $("search").addEventListener("input", () => {
     clearTimeout(typing);
     typing = setTimeout(() => {
       view.query = $("search").value.trim();
       view.offset = 0;
       load();
-    }, 250);
+    }, pause());
   });
   $("unapproved").addEventListener("change", () => {
     view.unapproved = $("unapproved").checked;

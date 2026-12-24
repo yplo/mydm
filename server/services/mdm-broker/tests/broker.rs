@@ -77,14 +77,19 @@ async fn device(pool: &PgPool) -> (Uuid, Uuid, String) {
 #[sqlx::test(migrator = "mdm_db::MIGRATOR")]
 async fn acl_and_push(pool: PgPool) {
     let reg: Registry = Arc::new(RwLock::new(HashMap::new()));
-    tokio::spawn(forward(pool.clone(), reg.clone()));
+    tokio::spawn(forward(mdm_db::roles::as_broker(&pool), reg.clone()));
     let t = mdm_core::DEFAULT_TENANT_ID;
     let (dev, group, cred) = device(&pool).await;
     let (other, _, _) = device(&pool).await;
 
     // Wrong credential: refused.
     let (mut c, s) = tokio::io::duplex(1 << 16);
-    tokio::spawn(handle(s, None, pool.clone(), reg.clone()));
+    tokio::spawn(handle(
+        s,
+        None,
+        mdm_db::roles::as_broker(&pool),
+        reg.clone(),
+    ));
     let mut conn = Connect::new("x");
     conn.login = Some(Login::new(dev.to_string(), "nope"));
     send(&mut c, |b| conn.write(b)).await;
@@ -96,7 +101,12 @@ async fn acl_and_push(pool: PgPool) {
 
     // Right credential.
     let (mut c, s) = tokio::io::duplex(1 << 16);
-    tokio::spawn(handle(s, None, pool.clone(), reg.clone()));
+    tokio::spawn(handle(
+        s,
+        None,
+        mdm_db::roles::as_broker(&pool),
+        reg.clone(),
+    ));
     let mut conn = Connect::new(dev.to_string());
     conn.login = Some(Login::new(dev.to_string(), cred.clone()));
     send(&mut c, |b| conn.write(b)).await;

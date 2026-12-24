@@ -26,6 +26,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | File | What it holds |
 | --- | --- |
 | `arch.rs` | Processor architectures in network boot (PLAN.md, "Network boot installs and recovery": architectures). |
+| `debian.rs` | Debian over the network from its installation ISO: the boot script, the preseed answer file and the two scripts the installer runs (docs/design/network-boot-installs-and-recovery-pxe.md, "Debian"). |
 | `iso.rs` | Read single files out of an ISO 9660 image (with Rock Ridge and Joliet names), so a vendor ISO uploaded once to the content store serves its kernel, initrd and package tree by path (PLAN.md, Network boot installs and recovery: Boot images). |
 | `lib.rs` | Network boot installs and recovery (PLAN.md, Network boot installs and recovery (PXE)): the TFTP server that hands netboot.xyz loaders and the generated iPXE files to PXE clients, a reader for files inside vendor ISOs, and the iPXE scripts … |
 | `media.rs` | One reader for installation media: ISO 9660 (Linux media) or UDF (Windows media), picked by what the image holds. |

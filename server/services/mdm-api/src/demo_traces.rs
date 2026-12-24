@@ -279,8 +279,9 @@ pub async fn add(st: &AppState, last_call: bool, actor: &str) -> anyhow::Result<
         let id = Uuid::now_v7();
         sqlx::query(
             "INSERT INTO devices (id, tenant_id, platform, status, hostname, os_version,
-                                  device_group_id, asset_tag, asset_tag_source, last_seen)
-             VALUES ($1, $2, $3, 'active', $4, $5, $6, $7, 'admin', now())",
+                                  device_group_id, asset_tag, asset_tag_source, last_seen,
+                                  reported_hostname)
+             VALUES ($1, $2, $3, 'active', $4, $5, $6, $7, 'admin', now(), $4)",
         )
         .bind(id)
         .bind(st.tenant_id)

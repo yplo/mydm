@@ -19,7 +19,9 @@ async fn main() -> anyhow::Result<()> {
     let pool = mdm_db::connect(&db_url, mdm_db::pool_size(10))
         .await
         .context("connecting to PostgreSQL")?;
-    mdm_db::migrate(&pool).await.context("running migrations")?;
+    mdm_db::migrate_or_wait(&pool)
+        .await
+        .context("preparing the database")?;
     let mut st = mdm_device::AppState::new(pool.clone());
     if let Some(spec) = env("MDM_KEK") {
         st = st.with_kek(mdm_signer::Kek::parse(&spec)?);

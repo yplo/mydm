@@ -1,0 +1,2469 @@
+{
+  "template_format": 1,
+  "id": "cis-freebsd14-l1",
+  "name": "FreeBSD 14 hardening (CIS Level 1 aligned)",
+  "description": "Hardening for FreeBSD 14 following CIS Level 1: kernel network parameters, services, crash dumps and password age are enforced, and ntpd and syslogd are kept on; partitions, SSH, sudo, PAM, file permissions and logging are tested. Services the template turns off (NFS, NIS, rpcbind, FTP, IMAP, SNMP, squid, autofs) stop as soon as the policy arrives, and IP forwarding is turned off, which breaks routers, VPN gateways and jail or bhyve hosts that route: first remove those values from the policy and turn their rules off by tailoring. CIS asks for the ipfw firewall: where you use pf, turn that rule off. The rules for the zfs and msdosfs modules fail on systems that start from ZFS or mount their EFI partition. There is no CIS benchmark for FreeBSD 15; this template runs there too. 99 recommendations are tested and reported on the Compliance page: 27 enforced by the settings of this policy, 72 report-only (no MyDM setting changes them; fix them by hand or with your own tools). Based on the CIS FreeBSD 14 Benchmark v1.0.1, Level 1; rule titles and checks are MyDM's own, each names its CIS recommendation number so you can look it up in your copy of the benchmark. Not produced, certified or endorsed by CIS. Hardening can lock people or services out: assign it to a test group first, and turn rules off with tailoring where your site needs them.",
+  "category": "Security",
+  "platforms": [
+    "freebsd"
+  ],
+  "settings": [
+    {
+      "type": "freebsd.sysctl@1",
+      "id": "cis-sysctl",
+      "value": {
+        "values": {
+          "kern.elf64.aslr.enable": 1,
+          "net.inet.ip.forwarding": 0,
+          "net.inet6.ip6.forwarding": 0,
+          "net.inet.ip.redirect": 0,
+          "net.inet6.ip6.redirect": 0,
+          "net.inet.icmp.bmcastecho": 0,
+          "net.inet.icmp.tstamprepl": 0,
+          "net.inet.icmp.drop_redirect": 1,
+          "net.inet6.icmp6.rediraccept": 0,
+          "net.inet.ip.accept_sourceroute": 0,
+          "net.inet.tcp.syncookies": 1,
+          "net.inet6.ip6.accept_rtadv": 0
+        }
+      }
+    },
+    {
+      "type": "freebsd.rc_conf@1",
+      "id": "cis-rc-conf",
+      "value": {
+        "services": {
+          "savecore": {
+            "enable": false
+          },
+          "ntpd": {
+            "enable": true
+          },
+          "automountd": {
+            "enable": false
+          },
+          "ftpd": {
+            "enable": false
+          },
+          "dovecot": {
+            "enable": false
+          },
+          "cyrus_imapd": {
+            "enable": false
+          },
+          "nfsd": {
+            "enable": false
+          },
+          "ypserv": {
+            "enable": false
+          },
+          "rpcbind": {
+            "enable": false
+          },
+          "snmpd": {
+            "enable": false
+          },
+          "bsnmpd": {
+            "enable": false
+          },
+          "squid": {
+            "enable": false
+          },
+          "syslogd": {
+            "enable": true
+          }
+        },
+        "variables": {
+          "dumpdev": "NO",
+          "ntpd_sync_on_start": true,
+          "autofs_enable": false,
+          "nfs_server_enable": false,
+          "nis_server_enable": false
+        }
+      }
+    },
+    {
+      "type": "desktop.password@1",
+      "id": "cis-password",
+      "platforms": [
+        "freebsd"
+      ],
+      "value": {
+        "max_age_days": 365
+      }
+    },
+    {
+      "type": "desktop.compliance_profile@1",
+      "id": "cis",
+      "platforms": [
+        "freebsd"
+      ],
+      "value": {
+        "mode": "audit",
+        "check_interval_hours": 24,
+        "profile": {
+          "id": "cis-freebsd14-l1",
+          "version": 1,
+          "name": "FreeBSD 14 hardening (CIS Level 1 aligned)",
+          "benchmark": {
+            "title": "CIS FreeBSD 14 Benchmark",
+            "version": "v1.0.1",
+            "profile": "Level 1"
+          },
+          "rules": [
+            {
+              "id": "kmod-ext2fs",
+              "title": "The ext2fs kernel module isn't loaded",
+              "reference": "1.1.1.1",
+              "level": 1,
+              "severity": "low",
+              "check": {
+                "type": "kernel_module",
+                "name": "ext2fs",
+                "expect": {
+                  "loaded": false
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "1.1.1.1"
+                }
+              ]
+            },
+            {
+              "id": "kmod-msdosfs",
+              "title": "The msdosfs kernel module isn't loaded",
+              "reference": "1.1.1.2",
+              "level": 1,
+              "severity": "low",
+              "check": {
+                "type": "kernel_module",
+                "name": "msdosfs",
+                "expect": {
+                  "loaded": false
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "1.1.1.2"
+                }
+              ]
+            },
+            {
+              "id": "kmod-zfs",
+              "title": "The zfs kernel module isn't loaded",
+              "reference": "1.1.1.3",
+              "level": 1,
+              "severity": "low",
+              "check": {
+                "type": "kernel_module",
+                "name": "zfs",
+                "expect": {
+                  "loaded": false
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "1.1.1.3"
+                }
+              ]
+            },
+            {
+              "id": "mount-tmp",
+              "title": "/tmp is a separate file system",
+              "reference": "1.1.2.1.1",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "mount",
+                "path": "/tmp",
+                "expect": {
+                  "mounted": true
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "1.1.2.1.1"
+                }
+              ]
+            },
+            {
+              "id": "mount-tmp-nosuid",
+              "title": "/tmp is mounted with nosuid",
+              "reference": "1.1.2.1.2",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "mount",
+                "path": "/tmp",
+                "expect": {
+                  "options": [
+                    "nosuid"
+                  ]
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "1.1.2.1.2"
+                }
+              ]
+            },
+            {
+              "id": "mount-tmp-noexec",
+              "title": "/tmp is mounted with noexec",
+              "reference": "1.1.2.1.3",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "mount",
+                "path": "/tmp",
+                "expect": {
+                  "options": [
+                    "noexec"
+                  ]
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "1.1.2.1.3"
+                }
+              ]
+            },
+            {
+              "id": "update-key",
+              "title": "freebsd-update checks the update server's key",
+              "reference": "1.2.1",
+              "level": 1,
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/freebsd-update.conf",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^\\s*KeyPrint\\s+[0-9a-f]{64}\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "1.2.1"
+                }
+              ]
+            },
+            {
+              "id": "pkg-signatures",
+              "title": "pkg checks the signature of FreeBSD's repository",
+              "reference": "1.2.2",
+              "level": 1,
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/pkg/FreeBSD.conf",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^\\s*signature_type\\s*:\\s*\"fingerprints\""
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "1.2.2"
+                }
+              ]
+            },
+            {
+              "id": "loader-password",
+              "title": "The boot loader asks for a password",
+              "reference": "1.3.1",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/boot/loader.conf",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^\\s*(password|bootlock_password)\\s*=\\s*\"[^\"]+\""
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "1.3.1"
+                }
+              ]
+            },
+            {
+              "id": "loader-permissions",
+              "title": "Only root can read the boot loader configuration",
+              "reference": "1.3.2",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/boot/loader.conf",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0600",
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "1.3.2"
+                }
+              ]
+            },
+            {
+              "id": "sysctl-kern.elf64.aslr.enable",
+              "title": "Address space layout randomization is on",
+              "reference": "1.4.1",
+              "level": 1,
+              "severity": "high",
+              "check": {
+                "type": "sysctl",
+                "key": "kern.elf64.aslr.enable",
+                "expect": {
+                  "op": "equals",
+                  "value": 1
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.sysctl@1",
+                "value": {
+                  "values": {
+                    "kern.elf64.aslr.enable": 1
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "1.4.1"
+                }
+              ]
+            },
+            {
+              "id": "savecore-off",
+              "title": "Kernel crash dumps aren't saved at boot",
+              "reference": "1.4.2",
+              "level": 1,
+              "severity": "low",
+              "check": {
+                "type": "service",
+                "name": "savecore",
+                "expect": {
+                  "start": "disabled",
+                  "absent_ok": true
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.rc_conf@1",
+                "value": {
+                  "services": {
+                    "savecore": {
+                      "enable": false
+                    }
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "1.4.2"
+                }
+              ]
+            },
+            {
+              "id": "dumpdev-off",
+              "title": "The system has no crash dump device",
+              "reference": "1.4.3",
+              "level": 1,
+              "severity": "low",
+              "check": {
+                "type": "file",
+                "path": "/etc/rc.conf",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^\\s*dumpdev=\"?NO\"?\\s*$"
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.rc_conf@1",
+                "value": {
+                  "variables": {
+                    "dumpdev": "NO"
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "1.4.3"
+                }
+              ]
+            },
+            {
+              "id": "motd-permissions",
+              "title": "/etc/motd is owned by root and not writable by others",
+              "reference": "1.6.4",
+              "level": 1,
+              "severity": "low",
+              "check": {
+                "type": "file",
+                "path": "/etc/motd",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0644",
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "1.6.4"
+                }
+              ]
+            },
+            {
+              "id": "svc-ntpd",
+              "title": "The clock is kept right by ntpd",
+              "reference": "2.1.1",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "service",
+                "name": "ntpd",
+                "expect": {
+                  "state": "running",
+                  "start": "automatic"
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.rc_conf@1",
+                "value": {
+                  "variables": {
+                    "ntpd_sync_on_start": true
+                  },
+                  "services": {
+                    "ntpd": {
+                      "enable": true
+                    }
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "2.1.1"
+                }
+              ]
+            },
+            {
+              "id": "svc-autofs",
+              "title": "autofs is not in use",
+              "reference": "2.2.1",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "service",
+                "name": "automountd",
+                "expect": {
+                  "state": "stopped",
+                  "start": "disabled",
+                  "absent_ok": true
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.rc_conf@1",
+                "value": {
+                  "variables": {
+                    "autofs_enable": false
+                  },
+                  "services": {
+                    "automountd": {
+                      "enable": false
+                    }
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "2.2.1"
+                }
+              ]
+            },
+            {
+              "id": "svc-ftp-server",
+              "title": "No FTP server is running",
+              "reference": "2.2.2",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "service",
+                "name": "ftpd",
+                "expect": {
+                  "state": "stopped",
+                  "start": "disabled",
+                  "absent_ok": true
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.rc_conf@1",
+                "value": {
+                  "services": {
+                    "ftpd": {
+                      "enable": false
+                    }
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "2.2.2"
+                }
+              ]
+            },
+            {
+              "id": "svc-dovecot",
+              "title": "No IMAP or POP3 server (Dovecot) is running",
+              "reference": "2.2.3",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "service",
+                "name": "dovecot",
+                "expect": {
+                  "state": "stopped",
+                  "start": "disabled",
+                  "absent_ok": true
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.rc_conf@1",
+                "value": {
+                  "services": {
+                    "dovecot": {
+                      "enable": false
+                    }
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "2.2.3"
+                }
+              ]
+            },
+            {
+              "id": "svc-cyrus-imapd",
+              "title": "No IMAP or POP3 server (Cyrus) is running",
+              "reference": "2.2.3",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "service",
+                "name": "cyrus_imapd",
+                "expect": {
+                  "state": "stopped",
+                  "start": "disabled",
+                  "absent_ok": true
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.rc_conf@1",
+                "value": {
+                  "services": {
+                    "cyrus_imapd": {
+                      "enable": false
+                    }
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "2.2.3"
+                }
+              ]
+            },
+            {
+              "id": "svc-nfs-server",
+              "title": "No NFS server is running",
+              "reference": "2.2.4",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "service",
+                "name": "nfsd",
+                "expect": {
+                  "state": "stopped",
+                  "start": "disabled",
+                  "absent_ok": true
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.rc_conf@1",
+                "value": {
+                  "variables": {
+                    "nfs_server_enable": false
+                  },
+                  "services": {
+                    "nfsd": {
+                      "enable": false
+                    }
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "2.2.4"
+                }
+              ]
+            },
+            {
+              "id": "svc-nis-server",
+              "title": "No NIS server is running",
+              "reference": "2.2.5",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "service",
+                "name": "ypserv",
+                "expect": {
+                  "state": "stopped",
+                  "start": "disabled",
+                  "absent_ok": true
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.rc_conf@1",
+                "value": {
+                  "variables": {
+                    "nis_server_enable": false
+                  },
+                  "services": {
+                    "ypserv": {
+                      "enable": false
+                    }
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "2.2.5"
+                }
+              ]
+            },
+            {
+              "id": "svc-rpcbind",
+              "title": "rpcbind is not in use",
+              "reference": "2.2.6",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "service",
+                "name": "rpcbind",
+                "expect": {
+                  "state": "stopped",
+                  "start": "disabled",
+                  "absent_ok": true
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.rc_conf@1",
+                "value": {
+                  "services": {
+                    "rpcbind": {
+                      "enable": false
+                    }
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "2.2.6"
+                }
+              ]
+            },
+            {
+              "id": "svc-snmp",
+              "title": "No SNMP agent (net-snmp) is running",
+              "reference": "2.2.7",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "service",
+                "name": "snmpd",
+                "expect": {
+                  "state": "stopped",
+                  "start": "disabled",
+                  "absent_ok": true
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.rc_conf@1",
+                "value": {
+                  "services": {
+                    "snmpd": {
+                      "enable": false
+                    }
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "2.2.7"
+                }
+              ]
+            },
+            {
+              "id": "svc-bsnmpd",
+              "title": "No SNMP agent (bsnmpd) is running",
+              "reference": "2.2.7",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "service",
+                "name": "bsnmpd",
+                "expect": {
+                  "state": "stopped",
+                  "start": "disabled",
+                  "absent_ok": true
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.rc_conf@1",
+                "value": {
+                  "services": {
+                    "bsnmpd": {
+                      "enable": false
+                    }
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "2.2.7"
+                }
+              ]
+            },
+            {
+              "id": "svc-telnet-server",
+              "title": "inetd starts no telnet server",
+              "reference": "2.2.8",
+              "level": 1,
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/inetd.conf",
+                "expect": {
+                  "exists": true,
+                  "no_pattern": "^\\s*telnet\\s"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "2.2.8"
+                }
+              ]
+            },
+            {
+              "id": "svc-tftp-server",
+              "title": "inetd starts no TFTP server",
+              "reference": "2.2.9",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/inetd.conf",
+                "expect": {
+                  "exists": true,
+                  "no_pattern": "^\\s*tftp\\s"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "2.2.9"
+                }
+              ]
+            },
+            {
+              "id": "svc-web-proxy",
+              "title": "No web proxy (squid) is running",
+              "reference": "2.2.10",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "service",
+                "name": "squid",
+                "expect": {
+                  "state": "stopped",
+                  "start": "disabled",
+                  "absent_ok": true
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.rc_conf@1",
+                "value": {
+                  "services": {
+                    "squid": {
+                      "enable": false
+                    }
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "2.2.10"
+                }
+              ]
+            },
+            {
+              "id": "mta-local-only",
+              "title": "sendmail doesn't listen on the network",
+              "reference": "2.2.11",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "service",
+                "name": "sendmail",
+                "expect": {
+                  "state": "stopped",
+                  "start": "disabled",
+                  "absent_ok": true
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "2.2.11"
+                }
+              ]
+            },
+            {
+              "id": "sysctl-net.inet.ip.forwarding",
+              "title": "IPv4 packets are not forwarded",
+              "reference": "3.3.1",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "sysctl",
+                "key": "net.inet.ip.forwarding",
+                "expect": {
+                  "op": "equals",
+                  "value": 0
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.sysctl@1",
+                "value": {
+                  "values": {
+                    "net.inet.ip.forwarding": 0
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "3.3.1"
+                }
+              ]
+            },
+            {
+              "id": "sysctl-net.inet6.ip6.forwarding",
+              "title": "IPv6 packets are not forwarded",
+              "reference": "3.3.1",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "sysctl",
+                "key": "net.inet6.ip6.forwarding",
+                "expect": {
+                  "op": "equals",
+                  "value": 0
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.sysctl@1",
+                "value": {
+                  "values": {
+                    "net.inet6.ip6.forwarding": 0
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "3.3.1"
+                }
+              ]
+            },
+            {
+              "id": "sysctl-net.inet.ip.redirect",
+              "title": "ICMP redirects are not sent",
+              "reference": "3.3.2",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "sysctl",
+                "key": "net.inet.ip.redirect",
+                "expect": {
+                  "op": "equals",
+                  "value": 0
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.sysctl@1",
+                "value": {
+                  "values": {
+                    "net.inet.ip.redirect": 0
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "3.3.2"
+                }
+              ]
+            },
+            {
+              "id": "sysctl-net.inet6.ip6.redirect",
+              "title": "IPv6 redirects are not sent",
+              "reference": "3.3.2",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "sysctl",
+                "key": "net.inet6.ip6.redirect",
+                "expect": {
+                  "op": "equals",
+                  "value": 0
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.sysctl@1",
+                "value": {
+                  "values": {
+                    "net.inet6.ip6.redirect": 0
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "3.3.2"
+                }
+              ]
+            },
+            {
+              "id": "sysctl-net.inet.icmp.bmcastecho",
+              "title": "Broadcast pings are ignored",
+              "reference": "3.3.3",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "sysctl",
+                "key": "net.inet.icmp.bmcastecho",
+                "expect": {
+                  "op": "equals",
+                  "value": 0
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.sysctl@1",
+                "value": {
+                  "values": {
+                    "net.inet.icmp.bmcastecho": 0
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "3.3.3"
+                }
+              ]
+            },
+            {
+              "id": "sysctl-net.inet.icmp.tstamprepl",
+              "title": "ICMP timestamp requests are ignored",
+              "reference": "3.3.3",
+              "level": 1,
+              "severity": "low",
+              "check": {
+                "type": "sysctl",
+                "key": "net.inet.icmp.tstamprepl",
+                "expect": {
+                  "op": "equals",
+                  "value": 0
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.sysctl@1",
+                "value": {
+                  "values": {
+                    "net.inet.icmp.tstamprepl": 0
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "3.3.3"
+                }
+              ]
+            },
+            {
+              "id": "sysctl-net.inet.icmp.drop_redirect",
+              "title": "ICMP redirects are not accepted",
+              "reference": "3.3.4",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "sysctl",
+                "key": "net.inet.icmp.drop_redirect",
+                "expect": {
+                  "op": "equals",
+                  "value": 1
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.sysctl@1",
+                "value": {
+                  "values": {
+                    "net.inet.icmp.drop_redirect": 1
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "3.3.4"
+                }
+              ]
+            },
+            {
+              "id": "sysctl-net.inet6.icmp6.rediraccept",
+              "title": "IPv6 redirects are not accepted",
+              "reference": "3.3.4",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "sysctl",
+                "key": "net.inet6.icmp6.rediraccept",
+                "expect": {
+                  "op": "equals",
+                  "value": 0
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.sysctl@1",
+                "value": {
+                  "values": {
+                    "net.inet6.icmp6.rediraccept": 0
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "3.3.4"
+                }
+              ]
+            },
+            {
+              "id": "sysctl-net.inet.ip.accept_sourceroute",
+              "title": "Source-routed packets are not accepted",
+              "reference": "3.3.5",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "sysctl",
+                "key": "net.inet.ip.accept_sourceroute",
+                "expect": {
+                  "op": "equals",
+                  "value": 0
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.sysctl@1",
+                "value": {
+                  "values": {
+                    "net.inet.ip.accept_sourceroute": 0
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "3.3.5"
+                }
+              ]
+            },
+            {
+              "id": "sysctl-net.inet.tcp.syncookies",
+              "title": "TCP SYN cookies are on",
+              "reference": "3.3.6",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "sysctl",
+                "key": "net.inet.tcp.syncookies",
+                "expect": {
+                  "op": "equals",
+                  "value": 1
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.sysctl@1",
+                "value": {
+                  "values": {
+                    "net.inet.tcp.syncookies": 1
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "3.3.6"
+                }
+              ]
+            },
+            {
+              "id": "sysctl-net.inet6.ip6.accept_rtadv",
+              "title": "IPv6 router advertisements are not accepted by default",
+              "reference": "3.3.7",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "sysctl",
+                "key": "net.inet6.ip6.accept_rtadv",
+                "expect": {
+                  "op": "equals",
+                  "value": 0
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.sysctl@1",
+                "value": {
+                  "values": {
+                    "net.inet6.ip6.accept_rtadv": 0
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "3.3.7"
+                }
+              ]
+            },
+            {
+              "id": "svc-ipfw",
+              "title": "The ipfw firewall is on",
+              "reference": "3.4.1.1",
+              "level": 1,
+              "severity": "high",
+              "check": {
+                "type": "service",
+                "name": "ipfw",
+                "expect": {
+                  "start": "automatic"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "3.4.1.1"
+                }
+              ]
+            },
+            {
+              "id": "crontab-permissions",
+              "title": "/etc/crontab is only accessible to root",
+              "reference": "4.1.1.1",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/crontab",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0600",
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.1.1.1"
+                }
+              ]
+            },
+            {
+              "id": "cron-d-permissions",
+              "title": "/etc/cron.d is only accessible to root",
+              "reference": "4.1.1.2",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/cron.d",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0700",
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.1.1.2"
+                }
+              ]
+            },
+            {
+              "id": "cron-allow",
+              "title": "Only listed users may use crontab (/var/cron/allow)",
+              "reference": "4.1.1.3",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/var/cron/allow",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0640",
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.1.1.3"
+                }
+              ]
+            },
+            {
+              "id": "at-allow",
+              "title": "Only listed users may use at (/var/at/at.allow)",
+              "reference": "4.1.2.1",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/var/at/at.allow",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0640",
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.1.2.1"
+                }
+              ]
+            },
+            {
+              "id": "pkg-sudo",
+              "title": "sudo is installed",
+              "reference": "4.3.1",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "package",
+                "name": "sudo",
+                "installed": true
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.3.1"
+                }
+              ]
+            },
+            {
+              "id": "sudo-use-pty",
+              "title": "sudo runs commands in a pseudo terminal",
+              "reference": "4.3.2",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/usr/local/etc/sudoers",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^\\s*Defaults\\s+([^#\\n]*,)?\\s*use_pty"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.3.2"
+                }
+              ]
+            },
+            {
+              "id": "sudo-log-file",
+              "title": "sudo writes its own log file",
+              "reference": "4.3.3",
+              "level": 1,
+              "severity": "low",
+              "check": {
+                "type": "file",
+                "path": "/usr/local/etc/sudoers",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^\\s*Defaults\\s+([^#\\n]*,)?\\s*logfile\\s*="
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.3.3"
+                }
+              ]
+            },
+            {
+              "id": "sudo-reauth",
+              "title": "sudo re-authentication is not turned off",
+              "reference": "4.3.5",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/usr/local/etc/sudoers",
+                "expect": {
+                  "exists": true,
+                  "no_pattern": "^[^#]*!authenticate"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.3.5"
+                }
+              ]
+            },
+            {
+              "id": "sudo-timeout",
+              "title": "sudo credentials expire within 15 minutes",
+              "reference": "4.3.6",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/usr/local/etc/sudoers",
+                "expect": {
+                  "exists": true,
+                  "no_pattern": "^[^#]*timestamp_timeout\\s*=\\s*(-[0-9]+|1[6-9]|[2-9][0-9]|[0-9]{3,})"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.3.6"
+                }
+              ]
+            },
+            {
+              "id": "su-restricted",
+              "title": "su is limited to a group (pam_group)",
+              "reference": "4.3.7",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/pam.d/su",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^\\s*auth\\s+(required|requisite)\\s+pam_group\\.so\\b.*\\bgroup="
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.3.7"
+                }
+              ]
+            },
+            {
+              "id": "pam-passwdqc-minlen",
+              "title": "passwd asks for 14 characters or more (pam_passwdqc)",
+              "reference": "4.4.1.1.1",
+              "level": 1,
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/pam.d/passwd",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^\\s*password\\s+(required|requisite)\\s+pam_passwdqc\\.so\\b.*\\bmin(len)?=disabled,(1[4-9]|[2-9][0-9]|disabled),"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.4.1.1.1"
+                }
+              ]
+            },
+            {
+              "id": "pam-passwdqc-root",
+              "title": "The password rules count for root too (pam_passwdqc)",
+              "reference": "4.4.1.1.2",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/pam.d/passwd",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^\\s*password\\s+(required|requisite)\\s+pam_passwdqc\\.so\\b.*\\benforce=everyone\\b"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.4.1.1.2"
+                }
+              ]
+            },
+            {
+              "id": "pam-nullok-system",
+              "title": "Empty passwords are refused (/etc/pam.d/system)",
+              "reference": "4.4.1.2.1",
+              "level": 1,
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/pam.d/system",
+                "expect": {
+                  "exists": true,
+                  "no_pattern": "^[^#]*pam_unix\\.so\\b.*\\bnullok\\b"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.4.1.2.1"
+                }
+              ]
+            },
+            {
+              "id": "pam-nullok-sshd",
+              "title": "Empty passwords are refused (/etc/pam.d/sshd)",
+              "reference": "4.4.1.2.1",
+              "level": 1,
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/pam.d/sshd",
+                "expect": {
+                  "exists": true,
+                  "no_pattern": "^[^#]*pam_unix\\.so\\b.*\\bnullok\\b"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.4.1.2.1"
+                }
+              ]
+            },
+            {
+              "id": "login-conf-hash",
+              "title": "New passwords are hashed with SHA-512",
+              "reference": "4.5.1.1",
+              "level": 1,
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/login.conf",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^[^#]*:passwd_format=(sha512):"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.5.1.1"
+                }
+              ]
+            },
+            {
+              "id": "login-conf-max-age",
+              "title": "Passwords expire after at most 365 days",
+              "reference": "4.5.1.2",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/login.conf",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^[^#]*:passwordtime=(([1-9]|[1-9][0-9]|[12][0-9]{2}|3[0-5][0-9]|36[0-5])d):"
+                }
+              },
+              "remediation": {
+                "setting_type": "desktop.password@1",
+                "value": {
+                  "max_age_days": 365
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.5.1.2"
+                }
+              ]
+            },
+            {
+              "id": "login-conf-warn",
+              "title": "People are warned 7 days before their password expires",
+              "reference": "4.5.1.3",
+              "level": 1,
+              "severity": "low",
+              "check": {
+                "type": "file",
+                "path": "/etc/login.conf",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^[^#]*:warnpassword=(([7-9]|[1-9][0-9]+)d):"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.5.1.3"
+                }
+              ]
+            },
+            {
+              "id": "root-group",
+              "title": "root's group is GID 0",
+              "reference": "4.5.2.1",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/passwd",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^root:[^:]*:0:0:"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.5.2.1"
+                }
+              ]
+            },
+            {
+              "id": "login-conf-umask",
+              "title": "New files are not readable by others (umask 027 or stricter)",
+              "reference": "4.5.3.2",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/login.conf",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^[^#]*:umask=(0?[0-7]?[2367]7):"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.5.3.2"
+                }
+              ]
+            },
+            {
+              "id": "ssh-config-permissions",
+              "title": "sshd_config is only accessible to root",
+              "reference": "4.2.1",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/sshd_config",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0600",
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.2.1"
+                }
+              ]
+            },
+            {
+              "id": "ssh-ecdsa-key-permissions",
+              "title": "The SSH host key (ecdsa) is only accessible to root",
+              "reference": "4.2.2",
+              "level": 1,
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/ssh_host_ecdsa_key",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0600",
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.2.2"
+                }
+              ]
+            },
+            {
+              "id": "ssh-ecdsa-public-key-permissions",
+              "title": "Only root can change the SSH public host key (ecdsa)",
+              "reference": "4.2.3",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/ssh_host_ecdsa_key.pub",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0644",
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.2.3"
+                }
+              ]
+            },
+            {
+              "id": "ssh-ed25519-key-permissions",
+              "title": "The SSH host key (ed25519) is only accessible to root",
+              "reference": "4.2.2",
+              "level": 1,
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/ssh_host_ed25519_key",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0600",
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.2.2"
+                }
+              ]
+            },
+            {
+              "id": "ssh-ed25519-public-key-permissions",
+              "title": "Only root can change the SSH public host key (ed25519)",
+              "reference": "4.2.3",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/ssh_host_ed25519_key.pub",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0644",
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.2.3"
+                }
+              ]
+            },
+            {
+              "id": "ssh-rsa-key-permissions",
+              "title": "The SSH host key (rsa) is only accessible to root",
+              "reference": "4.2.2",
+              "level": 1,
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/ssh_host_rsa_key",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0600",
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.2.2"
+                }
+              ]
+            },
+            {
+              "id": "ssh-rsa-public-key-permissions",
+              "title": "Only root can change the SSH public host key (rsa)",
+              "reference": "4.2.3",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/ssh_host_rsa_key.pub",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0644",
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.2.3"
+                }
+              ]
+            },
+            {
+              "id": "ssh-access",
+              "title": "SSH access is limited to listed users or groups",
+              "reference": "4.2.4",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/sshd_config",
+                "expect": {
+                  "exists": true,
+                  "pattern": "(?i)^\\s*(AllowUsers|AllowGroups|DenyUsers|DenyGroups)\\s+\\S+"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.2.4"
+                }
+              ]
+            },
+            {
+              "id": "ssh-banner",
+              "title": "SSH shows a warning banner",
+              "reference": "4.2.5",
+              "level": 1,
+              "severity": "low",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/sshd_config",
+                "expect": {
+                  "exists": true,
+                  "pattern": "(?i)^\\s*Banner\\s+/\\S+"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.2.5"
+                }
+              ]
+            },
+            {
+              "id": "ssh-weak-ciphers",
+              "title": "SSH offers no weak ciphers",
+              "reference": "4.2.6",
+              "level": 1,
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/sshd_config",
+                "expect": {
+                  "exists": true,
+                  "no_pattern": "(?i)^\\s*Ciphers\\s+.*(3des-cbc|aes128-cbc|aes192-cbc|aes256-cbc|rijndael-cbc@lysator\\.liu\\.se)"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.2.6"
+                }
+              ]
+            },
+            {
+              "id": "ssh-client-alive-interval",
+              "title": "Idle SSH sessions are checked (ClientAliveInterval)",
+              "reference": "4.2.7",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/sshd_config",
+                "expect": {
+                  "exists": true,
+                  "pattern": "(?i)^\\s*ClientAliveInterval\\s+([1-9][0-9]*)\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.2.7"
+                }
+              ]
+            },
+            {
+              "id": "ssh-client-alive-count",
+              "title": "Unresponsive SSH clients are dropped (ClientAliveCountMax)",
+              "reference": "4.2.7",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/sshd_config",
+                "expect": {
+                  "exists": true,
+                  "pattern": "(?i)^\\s*ClientAliveCountMax\\s+([1-9][0-9]*)\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.2.7"
+                }
+              ]
+            },
+            {
+              "id": "ssh-disable-forwarding",
+              "title": "SSH forwarding is off",
+              "reference": "4.2.8",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/sshd_config",
+                "expect": {
+                  "exists": true,
+                  "pattern": "(?i)^\\s*DisableForwarding\\s+(yes)\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.2.8"
+                }
+              ]
+            },
+            {
+              "id": "ssh-hostbased",
+              "title": "SSH host-based authentication is off",
+              "reference": "4.2.9",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/sshd_config",
+                "expect": {
+                  "exists": true,
+                  "pattern": "(?i)^\\s*HostbasedAuthentication\\s+(no)\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.2.9"
+                }
+              ]
+            },
+            {
+              "id": "ssh-ignore-rhosts",
+              "title": "SSH ignores .rhosts files",
+              "reference": "4.2.10",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/sshd_config",
+                "expect": {
+                  "exists": true,
+                  "pattern": "(?i)^\\s*IgnoreRhosts\\s+(yes)\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.2.10"
+                }
+              ]
+            },
+            {
+              "id": "ssh-weak-kex",
+              "title": "SSH offers no weak key exchange algorithms",
+              "reference": "4.2.11",
+              "level": 1,
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/sshd_config",
+                "expect": {
+                  "exists": true,
+                  "no_pattern": "(?i)^\\s*KexAlgorithms\\s+.*(diffie-hellman-group1-sha1|diffie-hellman-group14-sha1|diffie-hellman-group-exchange-sha1)"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.2.11"
+                }
+              ]
+            },
+            {
+              "id": "ssh-login-grace",
+              "title": "SSH sign-in must finish within a minute",
+              "reference": "4.2.12",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/sshd_config",
+                "expect": {
+                  "exists": true,
+                  "pattern": "(?i)^\\s*LoginGraceTime\\s+(([1-9]|[1-5][0-9]|60)s?|1m)\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.2.12"
+                }
+              ]
+            },
+            {
+              "id": "ssh-log-level",
+              "title": "SSH logs at INFO or VERBOSE",
+              "reference": "4.2.13",
+              "level": 1,
+              "severity": "low",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/sshd_config",
+                "expect": {
+                  "exists": true,
+                  "pattern": "(?i)^\\s*LogLevel\\s+(INFO|VERBOSE)\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.2.13"
+                }
+              ]
+            },
+            {
+              "id": "ssh-weak-macs",
+              "title": "SSH offers no weak MACs",
+              "reference": "4.2.14",
+              "level": 1,
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/sshd_config",
+                "expect": {
+                  "exists": true,
+                  "no_pattern": "(?i)^\\s*MACs\\s+.*(hmac-md5|hmac-ripemd160|hmac-sha1-96|umac-64)"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.2.14"
+                }
+              ]
+            },
+            {
+              "id": "ssh-max-auth-tries",
+              "title": "SSH allows at most 4 password attempts per connection",
+              "reference": "4.2.15",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/sshd_config",
+                "expect": {
+                  "exists": true,
+                  "pattern": "(?i)^\\s*MaxAuthTries\\s+([1-4])\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.2.15"
+                }
+              ]
+            },
+            {
+              "id": "ssh-max-sessions",
+              "title": "SSH allows at most 10 sessions per connection",
+              "reference": "4.2.16",
+              "level": 1,
+              "severity": "low",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/sshd_config",
+                "expect": {
+                  "exists": true,
+                  "pattern": "(?i)^\\s*MaxSessions\\s+([1-9]|10)\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.2.16"
+                }
+              ]
+            },
+            {
+              "id": "ssh-max-startups",
+              "title": "SSH limits unauthenticated connections (MaxStartups 10:30:60 or stricter)",
+              "reference": "4.2.17",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/sshd_config",
+                "expect": {
+                  "exists": true,
+                  "pattern": "(?i)^\\s*MaxStartups\\s+(([1-9]|10):([1-9]|[12][0-9]|30):([1-9]|[1-5][0-9]|60))\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.2.17"
+                }
+              ]
+            },
+            {
+              "id": "ssh-empty-passwords",
+              "title": "SSH refuses empty passwords",
+              "reference": "4.2.18",
+              "level": 1,
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/sshd_config",
+                "expect": {
+                  "exists": true,
+                  "pattern": "(?i)^\\s*PermitEmptyPasswords\\s+(no)\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.2.18"
+                }
+              ]
+            },
+            {
+              "id": "ssh-root-login",
+              "title": "SSH refuses root sign-in",
+              "reference": "4.2.19",
+              "level": 1,
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/sshd_config",
+                "expect": {
+                  "exists": true,
+                  "pattern": "(?i)^\\s*PermitRootLogin\\s+(no)\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.2.19"
+                }
+              ]
+            },
+            {
+              "id": "ssh-user-environment",
+              "title": "SSH ignores user environment files",
+              "reference": "4.2.20",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/sshd_config",
+                "expect": {
+                  "exists": true,
+                  "pattern": "(?i)^\\s*PermitUserEnvironment\\s+(no)\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.2.20"
+                }
+              ]
+            },
+            {
+              "id": "ssh-use-pam",
+              "title": "SSH uses PAM",
+              "reference": "4.2.21",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/sshd_config",
+                "expect": {
+                  "exists": true,
+                  "pattern": "(?i)^\\s*UsePAM\\s+(yes)\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "4.2.21"
+                }
+              ]
+            },
+            {
+              "id": "svc-syslogd",
+              "title": "syslogd is on",
+              "reference": "5.1.1.2",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "service",
+                "name": "syslogd",
+                "expect": {
+                  "state": "running",
+                  "start": "automatic"
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.rc_conf@1",
+                "value": {
+                  "services": {
+                    "syslogd": {
+                      "enable": true
+                    }
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "5.1.1.2"
+                }
+              ]
+            },
+            {
+              "id": "newsyslog-modes",
+              "title": "Rotated logs are made with mode 0644 or stricter",
+              "reference": "5.1.1.3",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/newsyslog.conf",
+                "expect": {
+                  "exists": true,
+                  "no_pattern": "^/\\S+\\s+(\\S*:\\S*\\s+)?0?([1357][0-7][0-7]|[0-7][1-35-7][0-7]|[0-7][0-7][1-35-7])\\s"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "5.1.1.3"
+                }
+              ]
+            },
+            {
+              "id": "syslog-configured",
+              "title": "syslogd writes logs under /var/log",
+              "reference": "5.1.1.4",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/syslog.conf",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^[^#\\s]\\S*\\s+/var/log/"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "5.1.1.4"
+                }
+              ]
+            },
+            {
+              "id": "syslog-remote",
+              "title": "syslogd sends logs to a log server",
+              "reference": "5.1.1.5",
+              "level": 1,
+              "severity": "low",
+              "check": {
+                "type": "file",
+                "path": "/etc/syslog.conf",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^[^#\\s]\\S*\\s+@\\S+"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "5.1.1.5"
+                }
+              ]
+            },
+            {
+              "id": "syslog-no-remote-input",
+              "title": "syslogd takes no logs from the network",
+              "reference": "5.1.1.6",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/rc.conf",
+                "expect": {
+                  "exists": true,
+                  "no_pattern": "^\\s*syslogd_flags=\"?([^-\"]|-[^s\"])*\"?\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "5.1.1.6"
+                }
+              ]
+            },
+            {
+              "id": "newsyslog-configured",
+              "title": "newsyslog rotates the system log",
+              "reference": "5.1.2",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/newsyslog.conf",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^/var/log/messages\\s"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "5.1.2"
+                }
+              ]
+            },
+            {
+              "id": "pkg-aide",
+              "title": "AIDE is installed to watch for changed files",
+              "reference": "5.3.1",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "package",
+                "name": "aide",
+                "installed": true
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "5.3.1"
+                }
+              ]
+            },
+            {
+              "id": "passwd-permissions",
+              "title": "Only root can change /etc/passwd",
+              "reference": "6.1.1",
+              "level": 1,
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/passwd",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0644",
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "6.1.1"
+                }
+              ]
+            },
+            {
+              "id": "group-permissions",
+              "title": "Only root can change /etc/group",
+              "reference": "6.1.2",
+              "level": 1,
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/group",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0644",
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "6.1.2"
+                }
+              ]
+            },
+            {
+              "id": "master-passwd-permissions",
+              "title": "Only root can read /etc/master.passwd",
+              "reference": "6.1.3",
+              "level": 1,
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/master.passwd",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0600",
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "6.1.3"
+                }
+              ]
+            },
+            {
+              "id": "shells-permissions",
+              "title": "Only root can change /etc/shells",
+              "reference": "6.1.4",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/shells",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0644",
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "6.1.4"
+                }
+              ]
+            },
+            {
+              "id": "shadowed-passwords",
+              "title": "No password hashes are in /etc/passwd",
+              "reference": "6.2.1",
+              "level": 1,
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/passwd",
+                "expect": {
+                  "exists": true,
+                  "no_pattern": "^[^:#]+:[^*:]"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "6.2.1"
+                }
+              ]
+            },
+            {
+              "id": "no-empty-passwords",
+              "title": "No account has an empty password",
+              "reference": "6.2.2",
+              "level": 1,
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/master.passwd",
+                "expect": {
+                  "exists": true,
+                  "no_pattern": "^[^:#]+::"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "6.2.2"
+                }
+              ]
+            },
+            {
+              "id": "uid0-root-only",
+              "title": "root is the only account with UID 0 (FreeBSD's toor counts)",
+              "reference": "6.2.9",
+              "level": 1,
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/passwd",
+                "expect": {
+                  "exists": true,
+                  "no_pattern": "^(r|ro|roo|root[^:]+|[^r:#][^:]*|r[^o:][^:]*|ro[^o:][^:]*|roo[^t:][^:]*):[^:]*:0+:"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "6.2.9"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

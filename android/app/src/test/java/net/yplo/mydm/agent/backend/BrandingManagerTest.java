@@ -10,8 +10,8 @@ import org.junit.Test;
 public class BrandingManagerTest {
     @Test
     public void largeImagesAreDecodedSmaller() {
-        assertEquals(1, BrandingManager.sampleSize(1440, 3120, 4096));
-        assertEquals(2, BrandingManager.sampleSize(7680, 4320, 4096));
-        assertEquals(4, BrandingManager.sampleSize(16384, 9000, 4096));
+        assertEquals(1, PolicyImages.sampleSize(1440, 3120, 4096));
+        assertEquals(2, PolicyImages.sampleSize(7680, 4320, 4096));
+        assertEquals(4, PolicyImages.sampleSize(16384, 9000, 4096));
     }
 }

@@ -235,7 +235,7 @@ async fn work_apps_follow_the_os_session(pool: PgPool) {
     let down = Arc::new(AtomicBool::new(false));
     let cut = down.clone();
     let device = mdm_device::router(
-        mdm_device::AppState::new(pool.clone())
+        mdm_device::AppState::new(mdm_db::roles::as_device(&pool))
             .with_kek(kek)
             .with_signin_url("http://localhost:8080"),
     )

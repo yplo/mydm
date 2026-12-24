@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 import { describe, expect, it } from "vitest";
-import { commandRows, replaceBody, replaceProblem, type ReplaceForm } from "./replace";
+import { devicesHref, deviceFilterQuery, filterChips, parseDeviceFilter } from "./deviceFilters";
+import { commandRows, openActions, replaceBody, replaceProblem, type ReplaceForm } from "./replace";
 
 const base: ReplaceForm = { method: "token", serial: "", retireOld: "wipe_on_contact", overlapDays: 7, hours: 72 };
 
@@ -23,6 +24,19 @@ describe("replace device form", () => {
       overlap_days: 3,
       expires_in_hours: 24,
     });
+  });
+  it("offers what the status allows, and nothing for one it doesn't know", () => {
+    expect(openActions("waiting_approval")).toEqual(["approve", "deny", "cancel"]);
+    expect(openActions("approved")).toEqual(["start", "cancel"]);
+    expect(openActions("pending")).toEqual(["cancel"]);
+    expect(openActions("enrolled")).toEqual([]);
+    expect(openActions("something new")).toEqual([]);
+  });
+  it("filters the device list by replacements that wait for approval", () => {
+    expect(devicesHref({ replacement: true })).toBe("#/devices?replacement=waiting");
+    expect(parseDeviceFilter("devices?replacement=waiting")).toEqual({ replacement: true });
+    expect(deviceFilterQuery({ replacement: true })).toBe("&replacement=waiting");
+    expect(filterChips({ replacement: true })[0]!.without).toEqual({});
   });
   it("needs a serial for the serial method and sane numbers", () => {
     expect(replaceProblem(base)).toBeNull();

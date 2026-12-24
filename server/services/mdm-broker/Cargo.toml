@@ -27,5 +27,6 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+mdm-db = { workspace = true, features = ["test-support"] }
 chrono.workspace = true
 rcgen.workspace = true

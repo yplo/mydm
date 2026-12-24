@@ -93,6 +93,7 @@ public final class ManagementMode {
         }
         switch (type) {
             case "android.kiosk":
+            case "android.kiosk_home":
             case "android.user_signin":
             case "android.branding":
                 return Placement.no("only on fully managed devices");
@@ -170,6 +171,7 @@ public final class ManagementMode {
         }
         sections.remove("network");
         sections.remove(UsbAccess.SECTION); // what is plugged into a personal phone is its owner's
+        sections.remove("games"); // what a person plays on their own phone is theirs
         // Roaming says the person is abroad (contract §45.4): only what waits is sent.
         JSONObject dl = sections.optJSONObject("downloads");
         if (dl != null) dl.remove("network");

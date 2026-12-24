@@ -46,6 +46,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | --- | --- |
 | `admin_access.rs` | Device side of temporary admin rights: `POST /device/v1/admin-access/report` (PLAN.md, "Temporary admin rights"; docs/contracts/v1.md §18). |
 | `app_control.rs` | Device side of app control (PLAN.md, "Application allow and block lists (app control)"): |
+| `app_icons.rs` | Icons of installed apps (docs/contracts/v1.md, "Icons of installed apps"): which ones the server wants from a device, and the route that takes them. |
 | `boot.rs` | `/boot/v1`: the network boot API that PXE clients reach through netboot.xyz (PLAN.md, Network boot installs and recovery (PXE)). |
 | `busy.rs` | Back-pressure for the device API (docs/design/scalability-device-side-decisions-queues-and-server-pools.md, "Everything is queued"; docs/contracts/v1.md §37). |
 | `byod.rs` | Personal phone enrollment page (docs/design/android-management-modes.md, "Build spec: work profiles"; contract §31): `GET /mdm/byod` explains what the organisation can and can't see and hands the enrollment details from the link's fragment … |
@@ -61,12 +62,14 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `locations.rs` | `POST /device/v1/locations` (docs/contracts/v1.md §42.3): a device's location reports, idempotent per (device, at, trigger). |
 | `main.rs` | Binary entry point: reads the environment and starts the program. |
 | `network_certs.rs` | Network certificates (docs/contracts/v1.md §54): a phone whose policy has a company Wi-Fi with EAP-TLS gets a certificate from the `network` CA for a key it made itself. |
+| `network_reports.rs` | `POST /device/v1/network-reports` (docs/design/network-troubleshooter.md): what the network troubleshooter found and relaxed while the device couldn't reach MyDM. |
 | `pacing.rs` | Download pacing (docs/design/scalability-device-side-decisions-queues-and-server-pools.md, "Build spec: download pacing per group"; docs/contracts/v1.md §37.1): how many package downloads this process serves at once, in all and per device … |
 | `pass_through.rs` | Pass-through downloads on the device API (PLAN.md, "Pass-through downloads (proxy instead of storing)"): a blob that lives upstream (`content_blobs.location = 'upstream'`) is fetched through staging's fetch endpoint … |
 | `password_resets.rs` | Device side of the remote password reset (docs/contracts/v1.md §40): the answer to `reset_password` moves the reset to `set` or `failed`, and `POST /device/v1/password-resets/report` says what became of the temporary password. |
 | `proxy_tls.rs` | The server certificate a reverse proxy presents to devices when it ends TLS for them (docs/design/device-api-behind-a-reverse-proxy.md): devices trust only the tenant's root CA, so a public certificate doesn't do. |
 | `ransomware.rs` | `POST /device/v1/ransomware/incidents` (docs/contracts/v1.md §47.2): programs a device stopped or reported, stored once per ID. |
 | `recover.rs` | The recovery path for expired device certificates and the CRLs (PLAN.md, "Expired certificates and reconnecting" and "Built-in certificate authority"). |
+| `removal.rs` | Removal requests from devices (docs/design/removal-requests.md; `mdm_core::removal`): |
 | `scripts.rs` | Script run results from devices (docs/design/remote-commands-and-scripts.md, "Results and history"): `POST /device/v1/script-runs`, and what a `run_script` ack means for its run. |
 | `signin.rs` | Device side of the sign-in broker (contract §34; docs/design/identity-sso-and-sign-in-security.md, "One web sign-in for every device flow (the sign-in broker)" and "Device enrollment"). |
 | `sso.rs` | Device side of silent single sign-on (contract §41; docs/design/identity-sso-and-sign-in-security.md, "Silent SSO on managed devices (device-bound)" and "The OS sign-in starts the SSO session"). |
@@ -99,6 +102,9 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/boot/v1/s/{key}/vendor-data` | GET | `boot` |
 | `/boot/v1/s/{key}/events` | POST | `boot` |
 | `/boot/v1/s/{key}/ks.cfg` | GET | `boot` |
+| `/boot/v1/s/{key}/preseed.cfg` | GET | `boot` |
+| `/boot/v1/s/{key}/debian-early.sh` | GET | `boot` |
+| `/boot/v1/s/{key}/debian-late.sh` | GET | `boot` |
 | `/boot/v1/s/{key}/winpeshl.ini` | GET | `boot` |
 | `/boot/v1/s/{key}/mdmpe.cmd` | GET | `boot` |
 | `/boot/v1/s/{key}/pe.json` | GET | `boot` |
@@ -147,6 +153,8 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/device/v1/credential/rotate` | POST | `lib` |
 | `/device/v1/inventory` | POST | `lib` |
 | `/device/v1/inventory/hashes` | GET | `lib` |
+| `/device/v1/app-icons` | GET | `app_icons` |
+| `/device/v1/app-icons/{sha256}` | PUT | `app_icons` |
 | `/device/v1/sync` | GET | `sync` |
 | `/device/v1/acks` | POST | `sync` |
 | `/device/v1/reports` | POST | `sync` |
@@ -184,8 +192,10 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/device/v1/recover/acks` | POST | `recover` |
 | `/device/v1/time` | POST | `time` |
 | `/device/v1/install-plans` | POST | `install_plans` |
+| `/device/v1/removal-request` | GET/POST/DELETE | `removal` |
 | `/device/v1/locations` | POST | `locations` |
 | `/device/v1/ransomware/incidents` | POST | `ransomware` |
+| `/device/v1/network-reports` | POST | `network_reports` |
 | `/device/v1/recover/time` | POST | `time` |
 | `/join` | POST | `staging` |
 | `/keys` | POST | `staging` |

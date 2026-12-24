@@ -14,6 +14,10 @@ use windows_sys::Win32::NetworkManagement::NetManagement::{
     MAX_PREFERRED_LENGTH, UF_ACCOUNTDISABLE, UF_DONT_EXPIRE_PASSWD, UF_LOCKOUT,
     UF_PASSWD_CANT_CHANGE, USER_INFO_24, USER_INFO_3, USER_PRIV_ADMIN,
 };
+use windows_sys::Win32::System::RemoteDesktop::{
+    WTSEnumerateSessionsW, WTSFreeMemory, WTSQuerySessionInformationW, WTSUserName,
+    WTS_SESSION_INFOW,
+};
 
 const MORE_DATA: u32 = 234;
 const USER_NOT_FOUND: u32 = 2221;
@@ -136,6 +140,13 @@ pub fn change(name: &str, c: &PasswordChange<'_>) -> io::Result<()> {
                 u.usri3_flags &= !UF_DONT_EXPIRE_PASSWD;
             }
         }
+        if let Some(enabled) = c.enabled {
+            if enabled {
+                u.usri3_flags &= !UF_ACCOUNTDISABLE;
+            } else {
+                u.usri3_flags |= UF_ACCOUNTDISABLE;
+            }
+        }
         if c.unlock {
             u.usri3_flags &= !UF_LOCKOUT;
         }
@@ -155,8 +166,44 @@ pub fn change(name: &str, c: &PasswordChange<'_>) -> io::Result<()> {
     }
 }
 
+/// Whether an account of that name has a session, connected or not. Only the name is compared, so
+/// a domain account of the same name counts too.
+pub fn signed_in(name: &str) -> io::Result<bool> {
+    let mut info: *mut WTS_SESSION_INFOW = null_mut();
+    let mut count = 0u32;
+    // SAFETY: out-parameters of the right types; every buffer is copied before it is freed.
+    unsafe {
+        if WTSEnumerateSessionsW(null_mut(), 0, 1, &mut info, &mut count) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let ids: Vec<u32> = std::slice::from_raw_parts(info, count as usize)
+            .iter()
+            .map(|s| s.SessionId)
+            .collect();
+        WTSFreeMemory(info as *mut _);
+        for id in ids {
+            let mut p: *mut u16 = null_mut();
+            let mut bytes = 0u32;
+            if WTSQuerySessionInformationW(null_mut(), id, WTSUserName, &mut p, &mut bytes) == 0 {
+                // The session ended since it was listed.
+                continue;
+            }
+            let user = text(p);
+            WTSFreeMemory(p as *mut _);
+            if user.to_lowercase() == name.to_lowercase() {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn nobody_is_signed_in_with_a_name_that_does_not_exist() {
+        assert!(!super::signed_in("mydm-no-such-user").unwrap());
+    }
     /// Reads this PC's real accounts and changes nothing: the built-in Administrator and Guest
     /// always exist.
     #[test]

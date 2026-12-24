@@ -32,6 +32,7 @@ pub mod freebsd;
 pub mod hold;
 pub mod jar;
 pub mod matching;
+pub mod modalias;
 pub mod msucatalog;
 pub mod net;
 pub mod nuget_v2;

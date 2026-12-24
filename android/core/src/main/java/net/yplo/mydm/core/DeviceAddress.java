@@ -24,4 +24,10 @@ public final class DeviceAddress {
         String parent = h.substring(dot + 1);
         return parent.indexOf('.') > 0 ? parent : null;
     }
+
+    /** The host as people see it: the console's name, since the device address may have no DNS record. */
+    public static String shown(String host) {
+        String parent = dnsFallback(host);
+        return parent == null ? host : parent;
+    }
 }

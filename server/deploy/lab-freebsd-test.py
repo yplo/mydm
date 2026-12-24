@@ -17,6 +17,7 @@ MDM_AGENT_LAB_FAIL_SYNC=1, and a version newer still) it goes back after the 10-
 """
 import json
 import os
+import secrets
 import shutil
 import subprocess
 import sys
@@ -27,7 +28,8 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
-KEY = os.path.join(ROOT, ".lab", "vm_ed25519")
+# LAB_KEY: the lab VMs' SSH key, for a checkout that isn't beside the main one.
+KEY = os.environ.get("LAB_KEY") or os.path.join(ROOT, ".lab", "vm_ed25519")
 if not os.path.exists(KEY):  # a worktree: the key is in the main checkout
     KEY = os.path.join(ROOT, "..", "mydm", ".lab", "vm_ed25519")
 LAB = os.path.join(ROOT, ".lab-freebsd")
@@ -123,6 +125,16 @@ def wait_version(want, seconds):
     return got
 
 
+def someone_sets_password(new):
+    """A person without rights changes their own password with `passwd`: (whether it changed, what it said)."""
+    old = "old" + secrets.token_hex(12)
+    vm("sudo pw usermod mydmpwtest -h 0", stdin=old + "\n")
+    field = "sudo grep '^mydmpwtest:' /etc/master.passwd | cut -d: -f2"
+    was = vm(field)
+    said = vm("sudo -u mydmpwtest passwd 2>&1", stdin=f"{old}\n{new}\n{new}\n", timeout=60)
+    return was != vm(field), said
+
+
 def state_of(out, ty):
     line = next((ln for ln in out.splitlines() if ty in ln), "")
     return line
@@ -134,6 +146,8 @@ vm("sudo service mydm_agent onestop >/dev/null 2>&1; sudo pkg delete -y mydm-age
 before = {
     "see_other_uids": vm("sysctl -n security.bsd.see_other_uids"),
     "login_conf": vm("sha256 -q /etc/login.conf"),
+    "pam_passwd": vm("sha256 -q /etc/pam.d/passwd"),
+    "nfs": vm("sysrc -n nfs_server_enable 2>/dev/null || echo unset"),
     "ntp_conf": vm("sha256 -q /etc/ntp.conf"),
     "pf_conf": vm("test -e /etc/pf.conf && sha256 -q /etc/pf.conf || echo none"),
     "clear_tmp": vm("sysrc -n clear_tmp_enable 2>/dev/null || echo unset"),
@@ -229,7 +243,7 @@ try:
     settings = [
         {"type": "freebsd.sysctl@1", "id": "lab", "value": {"values": {"security.bsd.see_other_uids": 0}}},
         {"type": "freebsd.rc_conf@1", "id": "lab", "value": {"variables": {"clear_tmp_enable": True},
-                                                            "services": {"ftpd": {"enable": True}}}},
+                                                            "services": {"ftpd": {"enable": True}, "nfsd": {"enable": False}}}},
         {"type": "freebsd.pf@1", "id": "lab", "value": {"enable": True, "rules": rules}},
         {"type": "desktop.password@1", "value": {"min_length": 12, "complexity": True, "max_age_days": 90}},
         {"type": "desktop.time@1", "value": {"ntp_servers": ["0.freebsd.pool.ntp.org"], "timezone": "Asia/Singapore"}},
@@ -263,6 +277,16 @@ try:
     ok(vm("true") == "", "SSH still reaches the VM with pf on")
     lc = vm("sed -n '/^default:/,/^[a-z]*:/p' /etc/login.conf")
     ok("minpasswordlen=12" in lc and "passwordtime=90d" in lc, "desktop.password: login.conf default class")
+    # What `passwd` accepts from a person: 12 characters of at least three kinds.
+    vm("sudo pw useradd mydmpwtest -m -s /bin/sh")
+    body = secrets.token_hex(8)
+    for new, want, what in [("m#R7k" + body[:3], False, "8 characters are refused"),
+                            ("".join(chr(97 + int(c, 16)) for c in body), False, "16 lower case letters are refused"),
+                            ("m#R7k" + body + "q", True, "22 mixed characters are accepted")]:
+        done, said = someone_sets_password(new)
+        ok(done == want, f"desktop.password: {what} by passwd" + ("" if done == want else f" ({said[-300:]!r})"))
+    ok(vm("sysrc -n nfs_server_enable") == "NO" and "unknown" in vm("sysrc nfsd_enable 2>&1"),
+       "freebsd.rc_conf: nfsd switched by nfs_server_enable, the variable its script reads")
     ok("0.freebsd.pool.ntp.org" in vm("grep '^server' /etc/ntp.conf"), "desktop.time: ntp.conf servers")
     ok("Singapore" in vm("cat /var/db/zoneinfo 2>/dev/null; date +%Z"), "desktop.time: time zone")
     ok(vm("ls /usr/local/share/certs/ | grep -i mydm") != "", "desktop.ca_certificates: certificate in the local trust folder")
@@ -355,6 +379,9 @@ try:
     ok(vm("ls /etc/sysctl.conf.d/mydm-*.conf 2>/dev/null") == "", "undo: sysctl file removed")
     ok((vm("sysrc -n clear_tmp_enable 2>/dev/null || echo unset") or "unset") == before["clear_tmp"], "undo: rc.conf variable back")
     ok(vm("sha256 -q /etc/login.conf") == before["login_conf"], "undo: login.conf as before")
+    ok(vm("sha256 -q /etc/pam.d/passwd") == before["pam_passwd"], "undo: /etc/pam.d/passwd as before")
+    ok(someone_sets_password("m#R7k" + secrets.token_hex(2))[0], "undo: passwd accepts 9 characters again")
+    ok((vm("sysrc -n nfs_server_enable 2>/dev/null || echo unset") or "unset") == before["nfs"], "undo: nfs_server_enable as before")
     ok(vm("sha256 -q /etc/ntp.conf") == before["ntp_conf"], "undo: ntp.conf as before")
     ok(vm("test -e /etc/pf.conf && sha256 -q /etc/pf.conf || echo none") == before["pf_conf"], "undo: pf.conf as before")
     ok(vm("sudo pfctl -a mydm -s rules 2>/dev/null") == "", "undo: pf anchor empty")
@@ -405,6 +432,7 @@ try:
     ok(vm("test -e /usr/local/etc/rc.d/mydm_agent && echo yes || echo no") == "no", "unenroll: rc.d script gone")
     ok(vm("sysrc -n mydm_agent_enable 2>/dev/null || echo unset") == "unset", "unenroll: rc.conf entry gone")
 finally:
+    vm("sudo pw userdel mydmpwtest -r")
     vm("sudo umount /mnt/mydm-geli; sudo geli detach md77; sudo mdconfig -d -u 77; sudo rm -f /tmp/mydm-geli.key; true")
     tunnel.terminate()
     print(f"{passed} passed, {failed} failed", flush=True)

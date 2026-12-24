@@ -152,7 +152,8 @@ async fn setup(pool: &PgPool) -> Lab {
             "root.cer",
         )]));
     let admin_app = mdm_api::router(state.clone());
-    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()).with_kek(kek));
+    let device =
+        mdm_device::router(mdm_device::AppState::new(mdm_db::roles::as_device(pool)).with_kek(kek));
     let root = SigningKey::from_bytes(&[9; 32]);
     let mut l = Lab {
         state,

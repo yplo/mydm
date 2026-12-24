@@ -39,6 +39,8 @@ use tokio::sync::{Notify, Semaphore};
 
 /// Minimum time between two `sync_now` requests that start a round.
 const SYNC_NOW_EVERY: Duration = Duration::from_secs(10);
+/// Minimum time between two `network_check` runs a person starts.
+const NETCHECK_EVERY: Duration = Duration::from_secs(60);
 /// Connections served at once; more wait.
 const MAX_CLIENTS: usize = 32;
 /// Connections one caller (a uid, or a Windows session) may hold at once, so one user can't take
@@ -61,6 +63,10 @@ pub struct Local {
     pin_lock: Mutex<()>,
     /// One password change at a time.
     password_lock: tokio::sync::Mutex<()>,
+    /// `network_check` asked for and not started yet (`Some(recover)`), taken by the run loop.
+    netcheck_wanted: Mutex<Option<bool>>,
+    netcheck_running: AtomicBool,
+    last_netcheck: Mutex<Option<Instant>>,
 }
 
 /// Open connections per caller (`MAX_PER_CALLER`).
@@ -114,7 +120,59 @@ impl Local {
             sys,
             pin_lock: Mutex::new(()),
             password_lock: tokio::sync::Mutex::new(()),
+            netcheck_wanted: Mutex::new(None),
+            netcheck_running: AtomicBool::new(false),
+            last_netcheck: Mutex::new(None),
         })
+    }
+
+    /// The run loop takes a waiting `network_check` (its `recover`) and marks it running.
+    pub fn take_network_check(&self) -> Option<bool> {
+        let r = self
+            .netcheck_wanted
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if r.is_some() {
+            self.netcheck_running.store(true, Ordering::SeqCst);
+        }
+        r
+    }
+
+    pub fn network_check_done(&self) {
+        self.netcheck_running.store(false, Ordering::SeqCst);
+    }
+
+    fn network_check(&self, recover: bool) -> SyncAccepted {
+        if !matches!(Store::new(self.dir.clone()).load(), Ok(Some(_))) {
+            return SyncAccepted {
+                started: false,
+                detail: Some("this device is not enrolled".into()),
+            };
+        }
+        if self.netcheck_running.load(Ordering::SeqCst) {
+            return SyncAccepted {
+                started: false,
+                detail: Some("the troubleshooter is already running".into()),
+            };
+        }
+        let mut last = self.last_netcheck.lock().unwrap_or_else(|e| e.into_inner());
+        if last.is_some_and(|t| t.elapsed() < NETCHECK_EVERY) {
+            return SyncAccepted {
+                started: false,
+                detail: Some("the troubleshooter ran moments ago".into()),
+            };
+        }
+        *last = Some(Instant::now());
+        *self
+            .netcheck_wanted
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(recover);
+        self.nudge.notify_one();
+        SyncAccepted {
+            started: true,
+            detail: None,
+        }
     }
 
     pub fn set_syncing(&self, on: bool) {
@@ -165,6 +223,22 @@ impl Local {
                     if req.brief {
                         s.apps.clear();
                     }
+                    // Messages from IT for this caller (contract §60), only to a client that
+                    // shows them. A message for an account goes only to that account, named
+                    // from the connection.
+                    if req.notifies {
+                        crate::user_messages::tray_seen(caller);
+                        let account = if crate::user_messages::any_for_an_account(&self.dir) {
+                            who().map(|c| c.account.name)
+                        } else {
+                            None
+                        };
+                        s.messages = crate::user_messages::pending_for(
+                            &self.dir,
+                            caller,
+                            account.as_deref(),
+                        );
+                    }
                     // Only where MyDM sign-in made an account is the caller named at all.
                     if s.enrolled && !crate::signin::load_accounts(&self.dir).is_empty() {
                         s.password_change = who()
@@ -205,7 +279,7 @@ impl Local {
                 None => Response::error(v, "not_found", "no icon for this app"),
             },
             // Answered by `answer_remote` (they need the server); reached only from tests.
-            Op::StoreCatalog | Op::StoreRequest => {
+            Op::StoreCatalog | Op::StoreRequest | Op::RemovalRequest | Op::RemovalWithdraw => {
                 Response::error(v, "unsupported", "needs the server connection")
             }
             // Relayed by `handle` (crate::usersync); reached only from tests.
@@ -221,6 +295,11 @@ impl Local {
             | Op::UsersyncSetAccountPicture => {
                 Response::error(v, "unsupported", "needs the server connection")
             }
+            Op::NetworkCheck => Response {
+                v,
+                network_check: Some(self.network_check(req.recover)),
+                ..Default::default()
+            },
             Op::RequestApproval => {
                 let (sees_all, name) = caller_view(caller, who);
                 match crate::app_control::request_approval(
@@ -397,6 +476,15 @@ impl Local {
             // Answered by `answer_sso` (they need the server); reached only from tests.
             Op::SsoStatus | Op::SsoCertificate | Op::SsoSignin | Op::SsoSignout => {
                 Response::error(v, "unsupported", "needs the server connection")
+            }
+            Op::MessageShown => {
+                if let Some(id) = req.id.as_deref() {
+                    crate::user_messages::shown(&self.dir, caller, id);
+                }
+                Response {
+                    v,
+                    ..Default::default()
+                }
             }
             Op::Activity => {
                 if let Some(a) = &req.activity {
@@ -945,7 +1033,43 @@ impl Local {
                     Err(e) => Response::error(v, "refused", e),
                 }
             }
+            Op::NetworkCheck => Response {
+                v,
+                network_check: Some(self.network_check(req.recover)),
+                ..Default::default()
+            },
             _ => Response::error(v, "unsupported", "unknown operation"),
+        }
+    }
+
+    /// `removal_request` and `removal_withdraw` (crate::removal): the server decides, the account
+    /// is the connection's.
+    pub async fn removal(&self, req: &Request, account: Option<String>, root: bool) -> Response {
+        let v = req.v;
+        let (st, merged) = match self.held() {
+            Ok(x) => x,
+            Err(m) => return Response::error(v, "unavailable", m),
+        };
+        let client = match Store::new(self.dir.clone())
+            .key_of(&st)
+            .and_then(|k| crate::net::client_for(&st, k.as_deref()))
+        {
+            Ok(c) => c,
+            Err(_) => return Response::error(v, "unavailable", "the server can't be reached"),
+        };
+        let r = if req.op == Op::RemovalRequest {
+            let reason = req.reason.as_deref().unwrap_or_default();
+            crate::removal::request(&client, &self.dir, &merged, reason, account).await
+        } else {
+            crate::removal::withdraw(&client, &self.dir, account.as_deref(), root).await
+        };
+        match r {
+            Ok(a) => Response {
+                v,
+                removal: Some(a),
+                ..Default::default()
+            },
+            Err(e) => Response::error(v, "refused", e),
         }
     }
 
@@ -991,6 +1115,9 @@ impl Local {
             if !list.styles.is_empty() || !list.items.is_empty() {
                 s.blocked = Some(list);
             }
+            if let Ok((_, merged)) = self.held() {
+                s.removal = crate::removal::status(&self.dir, &merged);
+            }
         }
         s
     }
@@ -998,10 +1125,22 @@ impl Local {
     fn status_plain(&self) -> Status {
         let syncing = self.syncing.load(Ordering::SeqCst);
         match Store::new(self.dir.clone()).load() {
-            Ok(Some(st)) => Status {
-                no_contact_since: crate::contact_loss::since(&self.dir),
-                ..status_with(&st, syncing, &crate::appstore::load(&self.dir))
-            },
+            Ok(Some(st)) => {
+                let mut s = Status {
+                    no_contact_since: crate::contact_loss::since(&self.dir),
+                    ..status_with(&st, syncing, &crate::appstore::load(&self.dir))
+                };
+                s.network_check = Some(mdm_core::local::NetworkCheckStatus {
+                    running: self.netcheck_running.load(Ordering::SeqCst)
+                        || self
+                            .netcheck_wanted
+                            .lock()
+                            .map(|w| w.is_some())
+                            .unwrap_or(false),
+                    last: crate::netcheck::last_report(&self.dir),
+                });
+                s
+            }
             Ok(None) => Status {
                 agent_version: crate::net::AGENT_VERSION.to_string(),
                 syncing,
@@ -1068,7 +1207,7 @@ pub fn status_with(st: &State, syncing: bool, requests: &crate::appstore::Reques
     Status {
         agent_version: crate::net::AGENT_VERSION.to_string(),
         enrolled: true,
-        server: Some(st.server.clone()),
+        server: Some(mdm_core::device_address::shown(&st.server)),
         device_id: Some(st.device_id.to_string()),
         groups: st.group_manifests.len() as u32,
         policy_revision: st
@@ -1079,6 +1218,7 @@ pub fn status_with(st: &State, syncing: bool, requests: &crate::appstore::Reques
         last_error: st.last_error.clone(),
         reenrollment_needed: st.reenroll_since,
         no_contact_since: None, // filled by `Local::status_plain`
+        games_reported: st.report_games,
         syncing,
         compliance,
         checked_at: st.last_checked_at,
@@ -1118,6 +1258,12 @@ pub fn status_with(st: &State, syncing: bool, requests: &crate::appstore::Reques
         activity_wanted: crate::schedule::schedule(&merged)
             .is_some_and(|s| s.user_active_minutes > 0 || s.fullscreen || s.call),
         password_change: None,
+        // Filled per caller by `answer_as` for clients that show them.
+        messages: vec![],
+        // Filled by `Local::status_plain`, which knows whether a run is going.
+        network_check: None,
+        // Filled by `Local::status_for`.
+        removal: None,
     }
 }
 
@@ -1269,7 +1415,11 @@ async fn conversation<S: AsyncRead + AsyncWrite + Unpin>(
             if VERSIONS.contains(&req.v)
                 && matches!(
                     req.op,
-                    Op::StoreCatalog | Op::StoreRequest | Op::ChangePassword
+                    Op::StoreCatalog
+                        | Op::StoreRequest
+                        | Op::ChangePassword
+                        | Op::RemovalRequest
+                        | Op::RemovalWithdraw
                 )
             {
                 let name = if req.op != Op::StoreCatalog {
@@ -1282,6 +1432,8 @@ async fn conversation<S: AsyncRead + AsyncWrite + Unpin>(
                 };
                 let resp = if req.op == Op::ChangePassword {
                     local.change_password(&req, name).await
+                } else if matches!(req.op, Op::RemovalRequest | Op::RemovalWithdraw) {
+                    local.removal(&req, name, caller == "uid:0").await
                 } else {
                     local.answer_remote(&req, name).await
                 };

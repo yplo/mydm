@@ -781,6 +781,48 @@ async fn approve(
     Ok(row)
 }
 
+/// Whether an open request can no longer be what the host updater should do, because this server
+/// already runs that version or a newer one (updated by hand, say). One the updater reported
+/// `started` stays open while its version is the running one: its final report is still to come.
+fn outdated(u: &db::ServerUpdate) -> bool {
+    match (parse_version(&u.version), parse_version(SERVER_VERSION)) {
+        (Some(u_version), Some(running)) if u.status == "approved" => u_version <= running,
+        (Some(u_version), Some(running)) => u_version < running,
+        _ => false,
+    }
+}
+
+/// Close open requests for a version this server is already past (`superseded`), so the host
+/// updater never takes the server back and the console doesn't wait for it. Run at start: the
+/// running version changes only then.
+pub async fn supersede_outdated(st: &AppState) -> sqlx::Result<usize> {
+    let mut closed = 0;
+    for u in db::server_updates(&st.pool, st.tenant_id).await? {
+        if !matches!(u.status.as_str(), "approved" | "started") || !outdated(&u) {
+            continue;
+        }
+        let mut tx = st.pool.begin().await?;
+        let message = format!("the server already runs {SERVER_VERSION}");
+        if db::set_server_update_status(&mut tx, st.tenant_id, u.id, "superseded", Some(&message))
+            .await?
+            .is_some()
+        {
+            audit::append(
+                &mut tx,
+                st.tenant_id,
+                "system:server-update",
+                "server_update.supersede",
+                &format!("server_update:{}", u.id),
+                json!({"version": u.version, "running": SERVER_VERSION}),
+            )
+            .await?;
+            closed += 1;
+        }
+        tx.commit().await?;
+    }
+    Ok(closed)
+}
+
 pub async fn cancel_server_update(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
@@ -844,7 +886,10 @@ pub async fn plan(State(st): State<AppState>) -> ApiResult<Json<HostPlan>> {
             }
         }
     }
-    let open = db::open_server_update(&st.pool, st.tenant_id).await?;
+    // Never an older or the same version: the updater would take the server back.
+    let open = db::open_server_update(&st.pool, st.tenant_id)
+        .await?
+        .filter(|u| !outdated(u));
     Ok(Json(HostPlan {
         running: SERVER_VERSION,
         update: open.map(|u| PlannedUpdate {
@@ -944,10 +989,10 @@ pub async fn register_bundle(st: &AppState) -> anyhow::Result<usize> {
         db::upsert_packages(&mut tx, st.tenant_id, &idx, true).await?;
     }
     if v.bool("agent_source.prefetch") {
-        for r in &idx.agents {
-            for p in &r.packages {
-                db::want(&mut tx, st.tenant_id, &p.sha256, "prefetch").await?;
-            }
+        // Only the newest version, as staging does: older ones the cleanup removed stay removed.
+        let newest = idx.agents.iter().max_by_key(|r| parse_version(&r.version));
+        for p in newest.iter().flat_map(|r| &r.packages) {
+            db::want(&mut tx, st.tenant_id, &p.sha256, "prefetch").await?;
         }
     }
     tx.commit().await?;

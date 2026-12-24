@@ -121,6 +121,45 @@ async fn storage_budget_reports_then_prunes_unused_files(
         "{c}"
     );
 
+    // Nothing measured yet, and a read writes no measurement. A check keeps one row a day; two
+    // weeks of a quarter GB a day say when the start mark of a 21 GB budget (18.9 GB) is reached.
+    assert_eq!(c["projection"]["state"], "measuring", "{c}");
+    assert_eq!(c["projection"]["days_measured"], 0, "{c}");
+    let (s, v) = call(
+        &admin,
+        Method::PATCH,
+        "/api/v1/settings",
+        Some(json!({"values": {"storage.fixed_gb": 21, "storage.min_free_gb": 0}})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    for days_ago in 1..=14 {
+        sqlx::query(
+            "INSERT INTO storage_daily (tenant_id, day, content_bytes, free_bytes)
+             VALUES ($1, (now() AT TIME ZONE 'UTC')::date - $2::int, $3, $4)",
+        )
+        .bind(DEFAULT_TENANT_ID)
+        .bind(days_ago)
+        .bind((5 * GIB - i64::from(days_ago) * GIB / 4).max(0))
+        .bind(1000 * GIB)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    for _ in 0..2 {
+        let (s, c) = call(&admin, Method::POST, "/api/v1/storage/check", None).await;
+        assert_eq!(s, StatusCode::OK, "{c}");
+        let p = &c["projection"];
+        assert_eq!(p["days_measured"], 15, "{c}");
+        assert_eq!(p["growth_bytes_per_day"], GIB / 4, "{c}");
+        assert_eq!(p["state"], "expected", "{c}");
+        assert_eq!(p["limit"], "budget", "{c}");
+        // From 5 GB to 18.9 GB at a quarter of a GB a day.
+        let on: chrono::NaiveDate = p["on"].as_str().unwrap().parse().unwrap();
+        let left = (on - chrono::Utc::now().date_naive()).num_days();
+        assert!((55..=56).contains(&left), "{left}: {c}");
+    }
+
     // A fixed 1 GB budget: over, the plan names the oldest unused files only, and still over
     // because the file in use alone passes the budget. Report mode deletes nothing.
     let (s, v) = call(
@@ -135,6 +174,7 @@ async fn storage_budget_reports_then_prunes_unused_files(
     assert_eq!(s, StatusCode::OK, "{c}");
     assert_eq!(c["over"], true, "{c}");
     assert_eq!(c["still_over"], true, "{c}");
+    assert_eq!(c["projection"]["state"], "reached", "{c}");
     assert_eq!(c["planned_files"], 2, "{c}");
     assert_eq!(c["deleted_files"], 0);
     assert_eq!(c["budget"]["limit_bytes"], GIB);

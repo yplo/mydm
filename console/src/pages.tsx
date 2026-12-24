@@ -44,6 +44,7 @@ import {
   MessageSquare,
   MonitorSmartphone,
   Package,
+  Pencil,
   Plus,
   Power,
   TimerReset,
@@ -56,7 +57,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   SquareTerminal,
-  Smartphone,
+  Smartphone, Tag,
   Terminal,
   Trash2,
   Undo2,
@@ -68,7 +69,7 @@ import {
   type LucideIcon,
   FileWarning,
 } from "lucide-react";
-import { api, ApiError, type Command, type Device, type DeviceCounts, type Group, type Policy, type PolicyDraft, type PolicyTemplate, type PolicyTemplateSummary, type Report, type Setting, type SettingType, type SigningKey } from "./api";
+import { api, ApiError, type Command, type Device, type DeviceCounts, type Group, type Policy, type PolicyDraft, type PolicyStack, type PolicyTemplate, type PolicyTemplateSummary, type Report, type Setting, type SettingType, type SigningKey } from "./api";
 import { appIdOf, FromApp, initialValue, prune, SchemaField, type Json } from "./schemaForm";
 import { INSTALLER, MSI_SCOPE, type PkgInfo, withImportOptions } from "./desktopApps";
 import { InnerLink, PlatformIcon, platformLabel, Platforms, LinkStat, Empty, nice, Note, ObjLink, QrCode, Section, Stat, Status } from "./ui";
@@ -84,9 +85,11 @@ import { DeviceAppProvenance } from "./appProvenance";
 import { DeviceOwner, DeviceSignin, DeviceSigninFactors } from "./endUsers";
 import { DevicePasswordReset } from "./passwordReset";
 import { DeviceSyncLinks } from "./userSync";
+import { RenamePanel } from "./renameDevice";
 import { keptFromDetail, UnenrollPanel } from "./unenroll";
 import { NarrowFold } from "./narrow";
 import { ReplacePanel } from "./replace";
+import { DeviceRemovalRequest } from "./removalRequests";
 import { DeviceLocation } from "./location";
 import { ReconnectNotice } from "./reconnect";
 import { RansomwareIncidents } from "./ransomware";
@@ -98,17 +101,20 @@ import { asOfParam, DeviceTimeline } from "./timeline";
 import { fmtDateTime, t, tn, tj } from "./i18n";
 import { formChanges, policyChanges } from "./changes";
 import { SaveBar } from "./saveBar";
+import { PolicyDependencies, StackEditor } from "./policyStack";
+import { NetworkReports } from "./networkReports";
 import { ExportButtons } from "./exportButtons";
 import { settingsSheet } from "./settingsExport";
-import { ALL_PLATFORMS, defaultPlatforms, narrowerPlatforms, platformsOf, settingPlatforms } from "./settingPlatforms";
+import { defaultPlatforms, editable, narrowerPlatforms, platformsOf, possiblePlatforms, settingPlatforms } from "./settingPlatforms";
 import { saveSheets } from "./sheet";
 import { filterGroups, TreeLayout, type SideGroup, type SideNode } from "./sideTree";
-import { PackageIcon } from "./appIcon";
+import { InstalledIcon, PackageIcon } from "./appIcon";
 import { EffectivePolicyView } from "./effectivePolicyView";
 import { PolicyApps, PolicyGroups } from "./policyApps";
 import { GroupPacing } from "./groupPacing";
 import { OTHER, SettingPicker } from "./settingPicker";
 import { PolicyReadiness } from "./readinessView";
+import { SearchProgress, typingPause, useSearch } from "./feedSearch";
 import { appCategoryKey, appCategoryLabel, categoryCounts, ofCategory } from "./packageCategories";
 
 /** The note on MyDM's roots policy (`root_policy`). */
@@ -519,7 +525,7 @@ export function sectionData(inv: { sections?: Record<string, unknown> } | null, 
 /** Inventory sections the device page shows as sections of their own. */
 const INVENTORY_ELSEWHERE = ["security_tools", "services", "systemd_units"]; // i18n-ignore
 
-export function DeviceDetail({ id, canAssign = false, canSeeUsers = false, canResetFactors = false, canResetPasswords = false, canSeeSync = false, canManageSync = false, canManageBoot = false, canLocate = false, canLostMode = false, canSetup = false, canReconnect = false, canSeeRansomware = false, canManageRansomware = false, tab = "overview", scriptPerms, go }: { id: string; canAssign?: boolean; canSeeUsers?: boolean; canResetFactors?: boolean; canResetPasswords?: boolean; canSeeSync?: boolean; canManageSync?: boolean; canManageBoot?: boolean; canLocate?: boolean; canLostMode?: boolean; canSetup?: boolean; canReconnect?: boolean; canSeeRansomware?: boolean; canManageRansomware?: boolean; tab?: string; scriptPerms?: ScriptPerms; go?: Go }) {
+export function DeviceDetail({ id, canWipe = false, canAssign = false, canSeeUsers = false, canResetFactors = false, canResetPasswords = false, canSeeSync = false, canManageSync = false, canManageBoot = false, canLocate = false, canLostMode = false, canSetup = false, canReconnect = false, canRename = false, canSeeRansomware = false, canManageRansomware = false, tab = "overview", scriptPerms, go }: { id: string; canWipe?: boolean; canAssign?: boolean; canSeeUsers?: boolean; canResetFactors?: boolean; canResetPasswords?: boolean; canSeeSync?: boolean; canManageSync?: boolean; canManageBoot?: boolean; canLocate?: boolean; canLostMode?: boolean; canSetup?: boolean; canReconnect?: boolean; canRename?: boolean; canSeeRansomware?: boolean; canManageRansomware?: boolean; tab?: string; scriptPerms?: ScriptPerms; go?: Go }) {
   const [d, err, reload] = useLoad<Device>(`/devices/${id}`);
   const [q, setQ] = useState("");
   const [cmds, , reloadCmds] = useLoad<Command[]>(`/devices/${id}/commands?limit=20`);
@@ -547,6 +553,7 @@ export function DeviceDetail({ id, canAssign = false, canSeeUsers = false, canRe
   const shownInv = asOfIso ? pastInv : inv;
   const [unenrolling, setUnenrolling] = useState(false);
   const [replacing, setReplacing] = useState(false);
+  const [renaming, setRenaming] = useState(false);
 
   const send = async (command: string) => {
     let type = command;
@@ -617,6 +624,12 @@ export function DeviceDetail({ id, canAssign = false, canSeeUsers = false, canRe
           <dl>
             <dt>{t("ID")}</dt>
             <dd className="mono">{d.id}</dd>
+            {d.custom_name && (
+              <>
+                <dt>{t("Name on the device")}</dt>
+                <dd>{d.reported_hostname ?? "—"}</dd>
+              </>
+            )}
             <dt>{t("Platform")}</dt>
             <dd>
               {osName(d)}
@@ -877,6 +890,7 @@ export function DeviceDetail({ id, canAssign = false, canSeeUsers = false, canRe
       </Section>
     ),
     timeline: () => <DeviceTimeline id={id} />,
+    connection: () => <NetworkReports deviceId={id} />,
   };
   const desktop = d.platform !== "android";
   const live = d.status !== "retired";
@@ -892,6 +906,7 @@ export function DeviceDetail({ id, canAssign = false, canSeeUsers = false, canRe
         ...node("compliance", t("Compliance"), ClipboardCheck, desktop),
         ...node("inventory", t("Inventory"), Cpu),
         ...node("timeline", t("Timeline"), History),
+        ...node("connection", t("Connection"), Wifi, d.platform !== "android"),
       ],
     },
     {
@@ -959,6 +974,12 @@ export function DeviceDetail({ id, canAssign = false, canSeeUsers = false, canRe
               {label}
             </button>
           ))}
+          {canRename && (
+            <button onClick={() => setRenaming(true)}>
+              <Pencil aria-hidden="true" />
+              {t("Rename")}
+            </button>
+          )}
           {d.status !== "retired" && (
             <button onClick={() => setReplacing(true)}>
               <ArrowLeftRight aria-hidden="true" />
@@ -968,7 +989,21 @@ export function DeviceDetail({ id, canAssign = false, canSeeUsers = false, canRe
         </div>
         <Msg msg={msg} />
       </section>
+      <DeviceRemovalRequest deviceId={d.id} canDecide={canWipe} onChange={reloadCmds} />
       {d.status !== "retired" && <ReconnectNotice deviceId={id} canReconnect={canReconnect} />}
+      {renaming && (
+        <RenamePanel
+          device={d}
+          mdmSection={sectionData(inv, "mdm")}
+          onCancel={() => setRenaming(false)}
+          onDone={(m) => {
+            setRenaming(false);
+            setMsg(m);
+            reload();
+            reloadCmds();
+          }}
+        />
+      )}
       {replacing && (
         <ReplacePanel
           deviceId={d.id}
@@ -1349,7 +1384,7 @@ function PolicyTemplates({ go, onCreated }: { go: Go; onCreated: () => void }) {
         {t("NIST SP 800-53 and PCI DSS templates cover the controls a device can meet by its settings; the rest of either standard is work for people. To follow two of them, use Compare and choose Everything, stricter wins.")}
       </p>
       <div className="tabs">
-        {["", "windows", "linux", "android"].map((p) => (
+        {["", "windows", "linux", "freebsd", "android"].map((p) => (
           <button key={p} className={platform === p ? "tab active" : "tab"} onClick={() => setPlatform(p)}>
             {p ? (
               <>
@@ -1420,6 +1455,7 @@ const CATEGORY_ICONS: Record<string, LucideIcon> = {
   Apps: Package,
   "Virtual machines": Boxes,
   Device: Smartphone,
+  "Device naming": Tag,
   Network: Wifi,
   Security: ShieldCheck,
   Updates: Download,
@@ -1523,7 +1559,7 @@ const scrollToId = (id: string) => document.getElementById(id)?.scrollIntoView({
 
 /** Which platforms a setting is sent to, with a choice when its type works on more than one. */
 function SettingPlatforms({ s, sch, onChange }: { s: Setting; sch?: SettingType["schema"]; onChange: (p: string[] | undefined) => void }) {
-  const possible = sch?.["x-platforms"]?.length ? sch["x-platforms"] : ALL_PLATFORMS;
+  const possible = possiblePlatforms(sch);
   const on = settingPlatforms(s, sch);
   if (possible.length < 2) {
     return (
@@ -1543,7 +1579,8 @@ function SettingPlatforms({ s, sch, onChange }: { s: Setting; sch?: SettingType[
             disabled={on.includes(p) && on.length === 1}
             onChange={(e) => {
               const next = e.target.checked ? possible.filter((x) => x === p || on.includes(x)) : on.filter((x) => x !== p);
-              onChange(next.length === possible.length ? defaultPlatforms(sch) : next);
+              // The default leaves out platforms that are only reached when ticked.
+              onChange(next.length === possible.length && !sch?.["x-optional-platforms"] ? defaultPlatforms(sch) : next);
             }}
           />
           <PlatformIcon platform={p} size={14} /> {platformLabel(p)}
@@ -1589,6 +1626,8 @@ export function PolicyEditor({ id, canPublish = true }: { id: string; canPublish
   // The unpublished draft (docs/design/policy-drafts-and-install-plans.md) and whether the
   // editor holds changes not saved in it yet.
   const [draft, setDraft] = useState<PolicyDraft | null>(null);
+  // A stacked policy's layers and exceptions: the editor then holds only its own settings.
+  const [stack, setStack] = useState<PolicyStack | null>(null);
   const [dirty, setDirty] = useState(false);
   // The settings as last saved (the draft, else the latest version) and as published: what
   // Discard goes back to, and what the list of changes compares with.
@@ -1639,11 +1678,14 @@ export function PolicyEditor({ id, canPublish = true }: { id: string; canPublish
   useEffect(() => {
     if (!detail || loadedFrom === (detail.latest_version ?? 0)) return;
     const latest = detail.latest_version ?? 0;
-    const version = () => api.get<{ policy: { settings: Setting[] } }>(`/policies/${id}/versions/${latest}`).then((v) => v.policy.settings);
+    // A stacked version's payload holds the resolved settings; its own settings come with the stack.
+    const loadVersion = () => api.get<{ policy: { settings: Setting[] }; stack?: PolicyStack | null }>(`/policies/${id}/versions/${latest}`);
+    const version = () => loadVersion().then((v) => (v.stack ? (v.stack.own ?? []) : editable(v.policy.settings)));
     api
       .get<PolicyDraft>(`/policies/${id}/draft`)
       .then((d) => {
         setDraft(d);
+        setStack(d.stack ?? null);
         setSettings(d.settings);
         setSaved(d.settings);
         setDirty(false);
@@ -1659,7 +1701,9 @@ export function PolicyEditor({ id, canPublish = true }: { id: string; canPublish
           setLoadedFrom(0);
           return;
         }
-        version().then((v) => {
+        loadVersion().then((full) => {
+          const v = full.stack ? (full.stack.own ?? []) : editable(full.policy.settings);
+          setStack(full.stack ? { layers: full.stack.layers, exceptions: full.stack.exceptions } : null);
           setSettings(v);
           setSaved(v);
           setPublished(v);
@@ -1689,7 +1733,11 @@ export function PolicyEditor({ id, canPublish = true }: { id: string; canPublish
       const d = await api.putWith<PolicyDraft>(
         `/policies/${id}/draft`,
         // `rebase`: the author brought an outdated draft up to date with the latest version.
-        { settings: cleaned(), base_version: (rebase ? null : draft?.base_version) ?? detail?.latest_version ?? null },
+        {
+          settings: cleaned(),
+          base_version: (rebase ? null : draft?.base_version) ?? detail?.latest_version ?? null,
+          ...(stack ? { stack: { layers: stack.layers, exceptions: stack.exceptions } } : {}),
+        },
         draft ? { "If-Match": `"${draft.etag}"` } : {},
       );
       setDraft(d);
@@ -1737,7 +1785,7 @@ export function PolicyEditor({ id, canPublish = true }: { id: string; canPublish
         if (!d) return;
         r = await publishDraftWithConfirm(id);
       } else {
-        r = await publishWithConfirm(id, cleaned());
+        r = await publishWithConfirm(id, cleaned(), stack);
       }
       if (!r) return;
       setDraft(null);
@@ -2024,6 +2072,19 @@ export function PolicyEditor({ id, canPublish = true }: { id: string; canPublish
           >
             {saveButtons}
           </SaveBar>
+          {!detail.deleted_at && !detail.managed_group_id && !detail.root_policy && (
+            <StackEditor
+              policyId={id}
+              stack={stack}
+              own={cleaned()}
+              onChange={(s) => {
+                setStack(s);
+                setDirty(true);
+              }}
+              onSave={() => saveDraft()}
+            />
+          )}
+          <PolicyDependencies policyId={id} canPublish={canPublish} />
           {!detail.deleted_at && (
             <div id="policy-readiness" className="anchor">
               <PolicyReadiness policyId={id} settings={cleaned()} />
@@ -2039,7 +2100,7 @@ export function PolicyEditor({ id, canPublish = true }: { id: string; canPublish
                       <td>{when(v.published_at)}</td>
                       <td>{v.published_by}</td>
                       <td>
-                        <button onClick={() => api.get<{ policy: { settings: Setting[] } }>(`/policies/${id}/versions/${v.version}`).then((x) => edit(x.policy.settings))}>
+                        <button onClick={() => api.get<{ policy: { settings: Setting[] } }>(`/policies/${id}/versions/${v.version}`).then((x) => edit(editable(x.policy.settings)))}>
                           <Undo2 aria-hidden="true" />
                           {t("Edit from this version")}
                         </button>
@@ -2515,13 +2576,15 @@ export interface InstalledApp {
   source?: string;
   devices: number;
   versions: { version: string; devices: number }[];
+  /** The icon most devices report for it, once the server has it. */
+  icon?: string | null;
 }
 
 /** What `POST /installed-apps/matches` says an installed app is: a feed package, a catalog app, or neither. */
 export interface InstalledMatch {
   platform: string;
   app_key: string;
-  package: { feed_id: string; feed_name: string; package_id: string; name: string; version?: string | null; score: number; source_id?: string | null; blocked?: string | null } | null;
+  package: { feed_id: string; feed_name: string; package_id: string; name: string; version?: string | null; score: number; certainty?: "sure" | "likely" | "name"; source_id?: string | null; blocked?: string | null } | null;
   catalog: { app_id: string; name: string } | null;
 }
 
@@ -2558,7 +2621,7 @@ export function InstalledApps(_: { go?: Go }) {
   const [os, setOs] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   useEffect(() => {
-    const t = setTimeout(() => setSearch(q.trim()), 300);
+    const t = setTimeout(() => setSearch(q.trim()), typingPause(q, 300));
     return () => clearTimeout(t);
   }, [q]);
   const params = new URLSearchParams();
@@ -2660,7 +2723,10 @@ export function InstalledApps(_: { go?: Go }) {
             <Fragment key={a.platform + a.app_key}>
               <tr className="click" onClick={() => setOpen(open === a.app_key ? null : a.app_key)}>
                 <td>
-                  <strong>{a.name}</strong>
+                  <span className="device-cell">
+                    <InstalledIcon platform={a.platform} name={a.name} icon={a.icon} />
+                    <strong>{a.name}</strong>
+                  </span>
                   <div className="muted small-text">
                     {a.publisher ? `${a.publisher} · ` : ""}
                     <span className="mono">{a.app_key}</span>
@@ -2713,6 +2779,7 @@ export function InstalledApps(_: { go?: Go }) {
                                 {pkg.package_id} · {pkg.feed_name}
                                 {pkg.version ? ` · ${pkg.version}` : ""}
                               </div>
+                              {pkg.certainty === "likely" && <div className="muted">{t("Probably the same app: the name and version are the same, but the feed names another maker.")}</div>}
                             </div>
                           ) : (
                             inCatalog
@@ -2819,46 +2886,22 @@ interface FoundPackage {
   blocked?: string;
 }
 
-interface Lookup {
-  id: string;
-  query: string;
-  status: "pending" | "done" | "failed";
-  results?: { packages: FoundPackage[]; feed_errors: string[] };
-  error?: string;
-}
-
 /** Find the feed package for an installed app (staging searches the feeds) and link it. */
 export function LinkPanel({ app, onDone }: { app: InstalledApp; onDone: () => void }) {
-  const [lookup, setLookup] = useState<Lookup | null>(null);
   const [query, setQuery] = useState("");
+  // What was asked for last; empty: the app's own name.
+  const [asked, setAsked] = useState("");
+  const { search: lookup, err: searchErr, busy, again } = useSearch<FoundPackage>({ platform: app.platform, app_key: app.app_key, query: asked || undefined });
   const [msg, setMsg] = useState<Flash>(null);
   const [feeds] = useLoad<{ id: string; name: string }[]>("/app-feeds");
   const [sources] = useLoad<{ id: string; name: string; package_id: string; feed_name: string }[]>("/app-updates/sources");
   const [manual, setManual] = useState({ feed_id: "", package_id: "" });
   const [existing, setExisting] = useState("");
-  const start = async (q?: string) => {
-    try {
-      setMsg(null);
-      setLookup(await api.post<Lookup>("/installed-apps/lookups", { platform: app.platform, app_key: app.app_key, query: q || undefined }));
-    } catch (e) {
-      setMsg(fail(e));
-    }
+  const start = (q: string) => {
+    setMsg(null);
+    if (q.trim() === asked) again();
+    else setAsked(q.trim());
   };
-  useEffect(() => {
-    start();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [app.platform, app.app_key]);
-  useEffect(() => {
-    if (!lookup || lookup.status !== "pending") return;
-    const t = setTimeout(async () => {
-      try {
-        setLookup(await api.get<Lookup>(`/installed-apps/lookups/${lookup.id}`));
-      } catch (e) {
-        setMsg(fail(e));
-      }
-    }, 1500);
-    return () => clearTimeout(t);
-  }, [lookup]);
   useEffect(() => {
     if (lookup && !query) setQuery(lookup.query);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2882,7 +2925,9 @@ export function LinkPanel({ app, onDone }: { app: InstalledApp; onDone: () => vo
         </div>
         <button onClick={() => start(query)}>{t("Search feeds")}</button>
       </div>
-      {lookup?.status === "pending" && <Note>{t("Staging is searching the feeds…")}</Note>}
+      {searchErr && <Note tone="bad">{searchErr}</Note>}
+      {busy && !lookup?.results?.feeds?.length && <Note>{t("Staging is searching the feeds…")}</Note>}
+      <SearchProgress search={lookup} busy={busy} />
       {lookup?.results?.feed_errors.map((e) => (
         <Note key={e} tone="bad">
           {e}
@@ -3155,15 +3200,17 @@ export function Keys() {
  * turns off a service Windows or MyDM relies on, contract §26), show its warning and publish again
  * with `confirm_warnings` if the admin agrees. `null` when they don't.
  */
-export async function publishWithConfirm(id: string, settings: unknown[]): Promise<{ version: number } | null> {
+export async function publishWithConfirm(id: string, settings: unknown[], stack?: PolicyStack | null): Promise<{ version: number } | null> {
+  // A stacked policy sends its layers and exceptions with its own settings; the server resolves them.
+  const body = stack ? { settings, stack: { layers: stack.layers, exceptions: stack.exceptions } } : { settings };
   try {
-    return await api.post<{ version: number }>(`/policies/${id}/versions`, { settings });
+    return await api.post<{ version: number }>(`/policies/${id}/versions`, body);
   } catch (e) {
     if (e instanceof ApiError && e.status === 400 && e.message.includes("confirm_warnings")) {
       if (!window.confirm(`${e.message}
 
 ${t("Publish anyway?")}`)) return null;
-      return await api.post<{ version: number }>(`/policies/${id}/versions`, { settings, confirm_warnings: true });
+      return await api.post<{ version: number }>(`/policies/${id}/versions`, { ...body, confirm_warnings: true });
     }
     throw e;
   }

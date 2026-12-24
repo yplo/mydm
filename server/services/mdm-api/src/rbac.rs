@@ -399,6 +399,11 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
             }
         }
         "/api/v1/enrollment-tokens/{id}" => "enrollment.create",
+        // The handlers also check the caller's group scope, and user.manage for a device user.
+        "/api/v1/waiting-devices" if get => "enrollment.view",
+        "/api/v1/waiting-devices"
+        | "/api/v1/waiting-devices/{id}"
+        | "/api/v1/waiting-devices/{id}/code" => "enrollment.create",
         "/api/v1/enrollment/one-liners"
         | "/api/v1/enrollment/android-qr"
         | "/api/v1/enrollment/android-byod" => "enrollment.create",
@@ -413,6 +418,7 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         | "/api/v1/devices/{id}/apps"
         | "/api/v1/devices/{id}/app-provenance"
         | "/api/v1/apps/{id}/provenance"
+        | "/api/v1/apps/{id}/usual-origin"
         | "/api/v1/apps/{id}/files"
         | "/api/v1/devices/{id}/reports"
         | "/api/v1/devices/{id}/effective-policy"
@@ -420,18 +426,30 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         | "/api/v1/devices/{id}/readiness" => "device.view",
                 "/api/v1/devices/{id}/replace/preview" => "device.view",
         "/api/v1/replacements" if get => "device.view",
-        "/api/v1/devices/{id}/replace" | "/api/v1/replacements" | "/api/v1/replacements/{id}" => {
-            "device.replace"
-        }
+        "/api/v1/devices/{id}/replace"
+        | "/api/v1/replacements"
+        | "/api/v1/replacements/{id}"
+        | "/api/v1/replacements/{id}/approve"
+        | "/api/v1/replacements/{id}/deny"
+        | "/api/v1/replacements/{id}/start" => "device.replace",
         "/api/v1/devices/{id}/locations" | "/api/v1/devices/{id}/locate" | "/api/v1/locations/latest" => {
             "device.locate"
         }
         "/api/v1/devices/{id}/lost-mode" => "device.lost_mode",
         "/api/v1/ransomware/incidents" => "ransomware.view",
+        // Network troubleshooter reports (docs/design/network-troubleshooter.md).
+        "/api/v1/devices/{id}/network-reports" => "device.view",
         "/api/v1/devices/{id}/ransomware/incidents/{incident_id}/resolve"
         | "/api/v1/devices/{id}/ransomware/incidents/{incident_id}/reopen"
         | "/api/v1/devices/{id}/ransomware/actions" => "ransomware.manage",
         "/api/v1/devices/{id}/setup" => "device.setup",
+        "/api/v1/devices/{id}/rename" => "device.command",
+        // The handlers also check device.command and the caller's group scope.
+        "/api/v1/naming-rules" if get => "group.view",
+        "/api/v1/naming-rules/example" => "group.view",
+        "/api/v1/naming-rules"
+        | "/api/v1/naming-rules/{id}/apply"
+        | "/api/v1/naming-rules/preview" => "group.edit",
         "/api/v1/devices/{id}/reconnect" if get => "device.view",
         "/api/v1/devices/{id}/reconnect" => "device.reconnect",
         "/api/v1/location-sites" | "/api/v1/location-sites/{id}" => {
@@ -517,6 +535,10 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         "/api/v1/devices/{id}/run-command" | "/api/v1/device-groups/{id}/run-command" => {
             "script.run_adhoc"
         }
+        "/api/v1/removal-requests" => "device.view",
+        "/api/v1/removal-requests/{id}/approve"
+        | "/api/v1/removal-requests/{id}/decline"
+        | "/api/v1/removal-requests/{id}/cancel" => "device.wipe",
         "/api/v1/admin-access" => "device.view",
         "/api/v1/admin-access/{rid}/approve"
         | "/api/v1/admin-access/{rid}/deny"
@@ -538,6 +560,15 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         }
         "/api/v1/policies/{id}/versions" | "/api/v1/policies/{id}/draft/publish" => "policy.publish",
         "/api/v1/policies/{id}/setting-history" => "policy.view",
+        // Stacked policies (docs/design/policy-stacking.md). Refreshing publishes only when asked,
+        // and the handler then also checks policy.publish.
+        "/api/v1/policies/{id}/dependencies" | "/api/v1/policy-templates/{id}/dependencies" => {
+            "policy.view"
+        }
+        // Read-only, though a POST (the body is the stack to preview).
+        "/api/v1/policy-stacks/resolve" => "policy.view",
+        "/api/v1/policies/{id}/refresh-dependents"
+        | "/api/v1/policy-templates/{id}/refresh-dependents" => "policy.edit",
         // Publishes the policy's next version with a tracked app in it.
         "/api/v1/app-updates/sources/{id}/add-to-policy" | "/api/v1/apps/{id}/add-to-policy" => {
             "policy.publish"
@@ -561,7 +592,8 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         // Which setting types devices report they can't run (counts and a few device names).
         "/api/v1/setting-types/support" => "device.view",
         // Read-only, though a POST (the body names the settings): docs/design/dependency-checks-and-automatic-setup.md.
-        "/api/v1/readiness" => "policy.view",
+        // The same for what a certificate says about itself (the policy editor).
+        "/api/v1/readiness" | "/api/v1/certificates/inspect" => "policy.view",
         "/api/v1/setting-types" | "/api/v1/policy-templates" | "/api/v1/policy-templates/{id}" => {
             "setting.view"
         }
@@ -733,7 +765,18 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         }
         "/api/v1/update-approvals/{id}" => "app.update.approve",
         // Driver updates: read like apps, approve like other update approvals.
-        "/api/v1/drivers" | "/api/v1/drivers/lookups" => "app.view",
+        "/api/v1/drivers" | "/api/v1/drivers/lookups" | "/api/v1/drivers/packages" => "app.view",
+        // Linux and FreeBSD driver packages (docs/design/driver-updates-on-every-platform.md).
+        "/api/v1/drivers/packages/links" => {
+            if get {
+                "app.view"
+            } else {
+                "app.update.approve"
+            }
+        }
+        "/api/v1/drivers/packages/approve" | "/api/v1/drivers/packages/links/{id}" => {
+            "app.update.approve"
+        }
         "/api/v1/drivers/blocks/{id}" => "app.update.approve",
         // Removing a driver added by hand is as adding one; blocking decides on updates too.
         "/api/v1/drivers/{update_id}" | "/api/v1/drivers/blocks" => {
@@ -773,6 +816,9 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         // Storage budget: reading like settings; a check may delete unused files in prune mode.
         "/api/v1/storage" => "setting.view",
         "/api/v1/storage/check" => "setting.edit",
+        // Log forwarding: its settings are Owner-only, and so is sending anything with them.
+        "/api/v1/syslog" => "setting.view",
+        "/api/v1/syslog/test" | "/api/v1/syslog/resend" => "setting.edit_security",
         // What each agent holds on its device: like the device list (group scope applies).
         "/api/v1/storage/devices" => "device.view",
         // Standing approvals: Owner and Admin (as feeds and tracked apps).
@@ -791,7 +837,10 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         // Urgent release: approve now and roll out now (the handler also checks
         // app.update.approve and group.assign).
         | "/api/v1/app-updates/sources/{id}/versions/{version}/urgent" => "policy.publish",
-        "/api/v1/installed-apps" | "/api/v1/installed-apps/devices" => "device.view",
+        "/api/v1/installed-apps"
+        | "/api/v1/installed-apps/devices"
+        | "/api/v1/installed-apps/icon" => "device.view",
+        "/api/v1/games" | "/api/v1/games/devices" => "device.view",
         // An app devices report, put into the catalog without a feed.
         "/api/v1/installed-apps/catalog" => "app.upload",
         "/api/v1/compliance/import" | "/api/v1/compliance/baselines/import" => "policy.edit",
@@ -807,7 +856,9 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         | "/api/v1/compliance/evidence" => "device.view",
         // Linking installed apps to feed packages (PLAN.md, "Installed apps linked to feed
         // packages"): searching makes staging reach the feeds, linking tracks a package.
-        "/api/v1/installed-apps/links" | "/api/v1/installed-apps/lookups" => {
+        "/api/v1/installed-apps/links"
+        | "/api/v1/installed-apps/lookups"
+        | "/api/v1/installed-apps/lookups/{id}" => {
             if get {
                 "app.view"
             } else {
@@ -815,7 +866,7 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
             }
         }
         // Matches are read-only, though a POST (the body names the apps).
-        "/api/v1/installed-apps/lookups/{id}" | "/api/v1/installed-apps/matches" => "app.view",
+        "/api/v1/installed-apps/matches" => "app.view",
         "/api/v1/app-updates/blocklist" => {
             if get {
                 "app.view"
@@ -893,6 +944,16 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         "/api/v1/content/{sha256}/sign" => "app.upload",
         "/api/v1/upgrade" => "setting.view",
         "/api/v1/upgrade/acknowledge" => "setting.edit",
+        // Publishes default policies; the handler also asks for what moving groups and changing
+        // boot profiles needs.
+        "/api/v1/upgrade/company-admin" => {
+            if get {
+                "policy.view"
+            } else {
+                "policy.publish"
+            }
+        }
+        "/api/v1/upgrade/company-admin/not-now" => "setting.edit",
         "/api/v1/oidc" => "token.manage",
         "/api/v1/saml"
         | "/api/v1/saml/refresh"
@@ -983,6 +1044,7 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         | "/api/v1/boot/profiles/{id}"
         | "/api/v1/boot/hosts"
         | "/api/v1/boot/hosts/assign"
+        | "/api/v1/boot/hosts/import"
         | "/api/v1/boot/hosts/{id}"
         | "/api/v1/boot/codes"
         | "/api/v1/boot/codes/{id}" => {
@@ -992,6 +1054,7 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
                 "boot.manage"
             }
         }
+        "/api/v1/boot/managed-admin" => "boot.view",
         "/api/v1/boot/pairings" | "/api/v1/boot/sessions" | "/api/v1/boot/sessions/{id}" => {
             "boot.view"
         }

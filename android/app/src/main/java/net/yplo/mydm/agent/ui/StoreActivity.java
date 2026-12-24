@@ -116,7 +116,7 @@ public final class StoreActivity extends AgentActivity {
             @Override public void onTextChanged(CharSequence s, int a, int b2, int c) {}
             @Override public void afterTextChanged(Editable e) {
                 ui.removeCallbacks(refreshSoon);
-                ui.postDelayed(refreshSoon, 250);
+                ui.postDelayed(refreshSoon, StoreList.typingPause(e.toString(), showUnapproved));
             }
         });
         filters = findViewById(R.id.filters);

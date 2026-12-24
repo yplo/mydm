@@ -6,6 +6,7 @@ package net.yplo.mydm.agent.provisioning;
 import android.app.Notification;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.app.admin.DevicePolicyManager;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
@@ -14,6 +15,7 @@ import android.util.Log;
 
 import com.github.openjson.JSONObject;
 
+import net.yplo.mydm.agent.AdminReceiver;
 import net.yplo.mydm.agent.AgentApp;
 import net.yplo.mydm.agent.AgentStore;
 import net.yplo.mydm.agent.R;
@@ -114,20 +116,42 @@ final class EnrollSignin {
 
     private static void notifyPerson(Context ctx, JSONObject s) {
         Context l = Lang.wrap(ctx);
-        Intent view = new Intent(Intent.ACTION_VIEW, Uri.parse(s.getString("url")))
+        String url = s.getString("url");
+        Intent view = new Intent(Intent.ACTION_VIEW, Uri.parse(url))
                 .addCategory(Intent.CATEGORY_BROWSABLE)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        PendingIntent open = PendingIntent.getActivity(ctx, NOTIFICATION, view,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        String body = l.getString(R.string.wp_signin_body, s.getString("code"));
-        Notification n = new Notification.Builder(ctx, AgentApp.CHANNEL)
+        Notification.Builder b = new Notification.Builder(ctx, AgentApp.CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
                 .setContentTitle(l.getString(R.string.wp_signin_title))
-                .setContentText(body)
-                .setStyle(new Notification.BigTextStyle().bigText(body))
-                .setContentIntent(open)
-                .setOngoing(true)
-                .build();
+                .setOngoing(true);
+        String body;
+        if (browser(ctx, view)) {
+            body = l.getString(R.string.wp_signin_body, s.getString("code"));
+            b.setContentIntent(PendingIntent.getActivity(ctx, NOTIFICATION, view,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
+        } else {
+            // No browser here: the page works in any browser, on this phone's personal side or elsewhere.
+            body = l.getString(R.string.wp_signin_body_address, url, s.getString("code"));
+        }
+        Notification n = b.setContentText(body).setStyle(new Notification.BigTextStyle().bigText(body)).build();
         ctx.getSystemService(NotificationManager.class).notify(NOTIFICATION, n);
+    }
+
+    /**
+     * Whether a browser here can open {@code view}. A work profile Android just made has none, so the
+     * work copy, as the profile's owner, turns on the phone's built-in browser in it first
+     * ({@link DevicePolicyManager#enableSystemApp}: system apps only, never one from elsewhere).
+     */
+    static boolean browser(Context ctx, Intent view) {
+        if (view.resolveActivity(ctx.getPackageManager()) != null) return true;
+        DevicePolicyManager dpm = ctx.getSystemService(DevicePolicyManager.class);
+        if (dpm == null || !dpm.isProfileOwnerApp(ctx.getPackageName())) return false;
+        try {
+            int n = dpm.enableSystemApp(AdminReceiver.component(ctx), view);
+            Log.i(TAG, "built-in browsers turned on in the work profile: " + n);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "no built-in browser turned on: " + e);
+        }
+        return view.resolveActivity(ctx.getPackageManager()) != null;
     }
 }

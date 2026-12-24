@@ -52,6 +52,45 @@ public class KioskHomeTest {
     }
 
     @Test
+    public void theGridIsLoweredToCellsAFingerCanHit() {
+        float[][] phone = {{412, 820}, {840, 340}};
+        JSONObject home = new JSONObject().put("columns", 6).put("rows", 8);
+        assertEquals("6x6", grid(home, phone));
+        assertEquals("4x5", grid(new JSONObject(), phone));
+        assertEquals("4x5", grid(null, phone));
+        assertEquals("a narrow phone", "5x6", grid(home, new float[][] {{300, 700}, {720, 340}}));
+        assertEquals("a tablet", "6x8", grid(home, new float[][] {{800, 1230}, {1280, 750}}));
+        assertEquals("a tiny screen still shows an app", "1x2", grid(home, new float[][] {{60, 100}}));
+    }
+
+    private static String grid(JSONObject home, float[][] screens) {
+        int[] g = KioskHome.grid(home, 4, 5, screens);
+        return g[0] + "x" + g[1];
+    }
+
+    @Test
+    public void iconsFollowTheChosenSizeButNeverOutgrowTheirCell() {
+        assertEquals(60f, KioskHome.icon(null, 60, 95), 0);
+        assertEquals(48f, KioskHome.icon(new JSONObject().put("icon_size", "small"), 60, 95), 0.01);
+        assertEquals(75f, KioskHome.icon(new JSONObject().put("icon_size", "large"), 60, 95), 0.01);
+        assertEquals(46f, KioskHome.icon(new JSONObject().put("icon_size", "large"), 60, 50), 0.01);
+    }
+
+    @Test
+    public void labelsAreDarkOnlyOnALightPicture() {
+        assertTrue(KioskHome.darkText(new int[] {0xffffffff, 0xffeeeeee}));
+        assertFalse(KioskHome.darkText(new int[] {0xff101010, 0xffeeeeee}));
+        assertFalse(KioskHome.darkText(new int[0]));
+    }
+
+    @Test
+    public void installsShowOnlyWithTheSetting() {
+        assertFalse(KioskHome.showsInstalls(config("com.a")));
+        assertTrue(KioskHome.showsInstalls(config("com.a").put("home", new JSONObject())));
+        assertFalse(KioskHome.showsInstalls(config("com.a").put("home", new JSONObject().put("show_installs", false))));
+    }
+
+    @Test
     public void threeCrashesInTenMinutesFallBack() {
         JSONObject r = KioskHome.crashed(null, "7", 1_000);
         r = KioskHome.crashed(r, "7", 2_000);

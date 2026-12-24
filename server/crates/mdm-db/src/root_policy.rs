@@ -101,3 +101,49 @@ pub async fn live_groups(conn: &mut PgConnection, tenant_id: Uuid) -> sqlx::Resu
     .fetch_all(conn)
     .await
 }
+
+/// Priority of the policy "MyDM connection" in every group: above anything an admin assigns, so
+/// no policy can take the device's way to MyDM away (docs/design/server-access-policy.md).
+pub const CONNECTION_PRIORITY: i32 = 1_000_000;
+
+/// The policy "MyDM connection", once made.
+pub async fn connection_policy(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+) -> sqlx::Result<Option<Uuid>> {
+    Ok(sqlx::query_scalar::<_, Option<Uuid>>(
+        "SELECT connection_policy_id FROM root_policies WHERE tenant_id = $1",
+    )
+    .bind(tenant_id)
+    .fetch_optional(conn)
+    .await?
+    .flatten())
+}
+
+pub async fn set_connection_policy(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    policy_id: Uuid,
+) -> sqlx::Result<()> {
+    sqlx::query("UPDATE root_policies SET connection_policy_id = $2 WHERE tenant_id = $1 AND connection_policy_id IS NULL")
+        .bind(tenant_id)
+        .bind(policy_id)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+/// Whether this is the policy "MyDM connection" (kept by the server).
+pub async fn is_connection_policy(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    policy_id: Uuid,
+) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM root_policies WHERE tenant_id = $1 AND connection_policy_id = $2)",
+    )
+    .bind(tenant_id)
+    .bind(policy_id)
+    .fetch_one(conn)
+    .await
+}

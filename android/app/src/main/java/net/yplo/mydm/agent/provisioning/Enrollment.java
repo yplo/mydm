@@ -134,6 +134,7 @@ public final class Enrollment {
         req.put("management_mode", mode);
         // The hardware serial lets the server replace this device's old record when it enrolls
         // again after a factory reset (device owners may read it; otherwise it's left out).
+        if (!personal) net.yplo.mydm.agent.AgentApp.allowDeviceIds(ctx);
         if (!personal) try {
             String serial = Build.getSerial();
             if (serial != null && !serial.isEmpty() && !Build.UNKNOWN.equals(serial)) req.put("serial", serial);

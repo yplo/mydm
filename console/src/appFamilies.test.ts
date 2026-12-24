@@ -70,6 +70,11 @@ describe("allPlatforms", () => {
     const l = [m("debian", "apt", "linux", "asked"), m("winget", "winget_github", "windows", "name", { package_id: "Fork.Firefox" }), m("choco", "nuget_v2", "windows", "known")];
     expect(allPlatforms(l).map((x) => x.feed_id)).toEqual(["debian", "choco"]);
   });
+  it("prefers the same maker, then the same version, to the name alone", () => {
+    const rest = [m("a", "nuget_v2", "windows", "likely"), m("winget", "winget_github", "windows", "name")];
+    expect(allPlatforms([m("debian", "apt", "linux", "asked"), ...rest]).map((x) => x.feed_id)).toEqual(["debian", "a"]);
+    expect(allPlatforms([m("debian", "apt", "linux", "asked"), ...rest, m("b", "nuget_v2", "windows", "maker")]).map((x) => x.feed_id)).toEqual(["debian", "b"]);
+  });
   it("is empty when everything is tracked", () => {
     expect(allPlatforms([m("debian", "apt", "linux", "asked", { source_id: "a" }), m("winget", "winget_github", "windows", "name", { source_id: "b" })])).toEqual([]);
   });

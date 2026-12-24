@@ -23,6 +23,10 @@
 //! The database is shown (total and largest tables) but not budgeted: PostgreSQL normally has its
 //! own volume, and its history tables have their own retention settings.
 //!
+//! **Projection:** the hourly check and Check now also keep one row a day of what the store holds
+//! and what is free (`mdm_db::storage_trend`, table `storage_daily`), from which
+//! `mdm_core::storage::project` says when pruning will start if usage goes on like that.
+//!
 //! The last check is kept in memory per process (`GET /api/v1/storage` runs one when there is
 //! none); deletions are in the audit log.
 //!
@@ -36,8 +40,10 @@ use axum::{
     extract::{Query, State},
     Json,
 };
-use chrono::{DateTime, Duration, Utc};
-use mdm_core::storage::{plan, BudgetConfig, Category, Item, Usage, GIB};
+use chrono::{DateTime, Duration, NaiveDate, Utc};
+use mdm_core::storage::{
+    growth_per_day, plan, project, BudgetConfig, Category, Item, Limit, Projection, Usage, GIB,
+};
 use mdm_http::{ApiError, ApiResult};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -77,6 +83,25 @@ pub struct Check {
     /// The content store by category, largest first (`mdm_db::cleanup::content_by_category`);
     /// together they add up to `content_files` and `content_bytes`.
     pub categories: Vec<mdm_db::cleanup::CategoryUse>,
+    /// When pruning is expected to start; absent when the volume can't be measured.
+    pub projection: Option<ProjectionOut>,
+}
+
+/// When usage reaches the start mark (or the minimum free space) if it goes on as measured.
+#[derive(Debug, Clone, Serialize)]
+pub struct ProjectionOut {
+    /// `measuring` (too few days measured), `reached`, `expected` or `not_soon` (not within a
+    /// year).
+    pub state: String,
+    /// The day it is expected (`expected` only).
+    pub on: Option<NaiveDate>,
+    /// What is reached first (`expected` only): `budget` or `free_space`.
+    pub limit: Option<Limit>,
+    /// What the store grew by a day over the days measured (negative when it shrank); absent
+    /// while measuring.
+    pub growth_bytes_per_day: Option<i64>,
+    /// Days measured, of the last 30.
+    pub days_measured: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -171,6 +196,7 @@ pub async fn check(
         deleted_bytes: 0,
         database,
         categories,
+        projection: None,
     };
     let Some(store) = st.content.as_ref() else {
         remember(&out);
@@ -233,6 +259,22 @@ pub async fn check(
             }
         }
     }
+    // Measured again after a deletion: what it freed counts from now on.
+    let left = Usage {
+        own_bytes: usage
+            .own_bytes
+            .saturating_sub(out.deleted_bytes.max(0) as u64),
+        free_bytes: match out.deleted_files {
+            0 => free,
+            _ => store.volume().map_or(free, |(_, free)| free),
+        },
+    };
+    let today = now.date_naive();
+    if may_delete {
+        mdm_db::storage_trend::record(&st.pool, st.tenant_id, today, left).await?;
+    }
+    let days = mdm_db::storage_trend::days(&st.pool, st.tenant_id, today).await?;
+    out.projection = Some(projection(&cfg, left, &days, today));
     if out.over {
         tracing::warn!(
             mode = %out.mode,
@@ -245,6 +287,31 @@ pub async fn check(
     }
     remember(&out);
     Ok(out)
+}
+
+fn projection(
+    cfg: &BudgetConfig,
+    now: Usage,
+    days: &[mdm_core::storage::DayUse],
+    today: NaiveDate,
+) -> ProjectionOut {
+    let (state, on, limit) = match project(cfg, now, days) {
+        Projection::Measuring => ("measuring", None, None),
+        Projection::Reached => ("reached", None, None),
+        Projection::Expected { days, limit } => (
+            "expected",
+            Some(today + Duration::days(days.into())),
+            Some(limit),
+        ),
+        Projection::NotSoon => ("not_soon", None, None),
+    };
+    ProjectionOut {
+        state: state.into(),
+        on,
+        limit,
+        growth_bytes_per_day: growth_per_day(days).map(|g| g.round() as i64),
+        days_measured: days.len(),
+    }
 }
 
 fn remember(c: &Check) {

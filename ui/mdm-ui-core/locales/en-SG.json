@@ -1,4 +1,5 @@
 {
+  "Your organization can see which games are installed on this device.": "Your organisation can see which games are installed on this device.",
   "Re-enrollment needed": "Re-enrolment needed",
   "This device was out of contact for too long to reconnect by itself. Your settings stay in force. Ask your IT department to enroll it again.": "This device was out of contact for too long to reconnect by itself. Your settings stay in force. Ask your IT department to enrol it again.",
   "Your organization asks for a second factor when you sign in to this device. Add an authenticator app before {date}.": "Your organisation asks for a second factor when you sign in to this device. Add an authenticator app before {date}.",

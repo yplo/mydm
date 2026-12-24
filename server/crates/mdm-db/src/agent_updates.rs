@@ -666,8 +666,9 @@ pub async fn add_server_update(
     .await
 }
 
-/// The host updater's report, or an admin's cancel. Moves only forward:
-/// approved -> started | cancelled; started -> done | failed | rolled_back.
+/// The host updater's report, an admin's cancel, or the server finding it already runs that version
+/// or a newer one. Moves only forward: approved -> started | cancelled | superseded;
+/// started -> done | failed | rolled_back | superseded.
 pub async fn set_server_update_status(
     conn: &mut PgConnection,
     tenant_id: Uuid,
@@ -677,7 +678,7 @@ pub async fn set_server_update_status(
 ) -> sqlx::Result<Option<ServerUpdate>> {
     let from: &[&str] = match status {
         "started" | "cancelled" => &["approved"],
-        "done" | "failed" | "rolled_back" => &["approved", "started"],
+        "done" | "failed" | "rolled_back" | "superseded" => &["approved", "started"],
         _ => &[],
     };
     sqlx::query_as(&format!(

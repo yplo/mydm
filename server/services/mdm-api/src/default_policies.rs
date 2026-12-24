@@ -48,12 +48,22 @@ const DESCRIPTION: &str = "Built-in default policy: only what the MyDM agent nee
 /// administrators; admins can turn it on).
 pub fn settings(platform: &str) -> Vec<Value> {
     let p = json!([platform]);
-    let mut v = vec![json!({
-        "type": "mdm.agent_ui@1",
-        "id": "default-agent-ui",
-        "platforms": p,
-        "value": {}
-    })];
+    let mut v = vec![
+        json!({
+            "type": "mdm.agent_ui@1",
+            "id": "default-agent-ui",
+            "platforms": p,
+            "value": {}
+        }),
+        // The network troubleshooter with its defaults (docs/design/network-troubleshooter.md);
+        // agents use the same defaults without it, so existing installs need nothing.
+        json!({
+            "type": "mdm.network_recovery@1",
+            "id": "default-network-recovery",
+            "platforms": p,
+            "value": {}
+        }),
+    ];
     if platform == "windows" {
         v.push(json!({
             "type": "mdm.agent_protection@1",
@@ -62,7 +72,36 @@ pub fn settings(platform: &str) -> Vec<Value> {
             "value": {"watchdog": true}
         }));
     }
+    // Carried out by the server (docs/design/device-naming-rules.md). The id is the policy
+    // templates' own, so a policy made from one overrides this.
+    v.push(json!({
+        "type": "mdm.device_naming@1",
+        "id": "default",
+        "platforms": p,
+        "value": {
+            "enabled": true,
+            "template": "{initials}-{model}",
+            "change_hostname": false,
+            "restart": false
+        }
+    }));
     v
+}
+
+/// The settings of a platform's first version: what the agent needs, and the company administrator
+/// and MyDM sign-in as chosen in the first-run wizard (crate::company_admin).
+async fn first_settings(st: &AppState, platform: &str) -> anyhow::Result<Vec<Value>> {
+    let mut v = settings(platform);
+    let mut conn = st.pool.acquire().await?;
+    // Nobody was asked on an installation from before this existed: the upgrade wizard does.
+    if let Some(c) = crate::company_admin::recorded(&mut conn, st.tenant_id).await? {
+        let name = match c.name.as_str() {
+            "" => crate::company_admin::suggested_name(st).await?,
+            n => n.to_string(),
+        };
+        v.extend(c.settings(platform, &name));
+    }
+    Ok(v)
 }
 
 /// Whether an active policy signing key exists (the policies can be published).
@@ -336,11 +375,14 @@ pub async fn with_roots(
     tenant_id: Uuid,
     items: &[(Uuid, i64, i32)],
 ) -> sqlx::Result<Vec<(Uuid, i64, i32)>> {
+    // MyDM connection too (docs/design/server-access-policy.md), at the highest priority.
+    let items =
+        crate::server_access::with_connection(&mut *conn, tenant_id, items.to_vec()).await?;
     let Some(r) = mdm_db::root_policy::get(&mut *conn, tenant_id).await? else {
-        return Ok(items.to_vec());
+        return Ok(items);
     };
     let Some(latest) = latest_version(&mut *conn, tenant_id, r.policy_id).await? else {
-        return Ok(items.to_vec());
+        return Ok(items);
     };
     let mut out: Vec<_> = items
         .iter()
@@ -546,7 +588,8 @@ pub fn sync_roots_soon(st: &AppState) {
 /// Signs the first version and the group's assignments (keeping any it has) in one transaction,
 /// so a missing signing key publishes nothing.
 async fn publish(st: &AppState, row: &db::DefaultPolicy) -> anyhow::Result<()> {
-    let settings: Vec<Setting> = serde_json::from_value(Value::Array(settings(&row.platform)))?;
+    let settings: Vec<Setting> =
+        serde_json::from_value(Value::Array(first_settings(st, &row.platform).await?))?;
     let mut tx = st.pool.begin().await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('default_policies', 0))")
         .execute(&mut *tx)

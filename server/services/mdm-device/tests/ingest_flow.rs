@@ -63,7 +63,7 @@ impl Lab {
             DEFAULT_TENANT_ID,
             &[ADMIN.to_string()],
         ));
-        let device = mdm_device::router(mdm_device::AppState::new(pool.clone()));
+        let device = mdm_device::router(mdm_device::AppState::new(mdm_db::roles::as_device(&pool)));
         let (s, v) = call(
             &admin,
             Method::PATCH,
@@ -628,7 +628,7 @@ async fn load(pool: PgPool) {
         )
         .await;
         assert!(s.is_success(), "{v}");
-        let st = mdm_device::AppState::new(pool.clone());
+        let st = mdm_device::AppState::new(mdm_db::roles::as_device(&pool));
         // Workers never end, so start them once: five, as `main.rs` does. With the queue off
         // nothing waits for them.
         if max_waiting > 0 {

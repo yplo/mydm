@@ -8,6 +8,7 @@
 use chrono::{DateTime, Utc};
 use mdm_core::app_control::{BlockedItem, BlockedList, UserStyle};
 use mdm_core::local::{AdminAccess, Compliance, Status, StoreState};
+use mdm_core::removal::{RemovalStatus, RequestState};
 use mdm_ui_core::i18n::{tr, trf};
 use mdm_ui_core::{text, Client};
 use std::collections::BTreeSet;
@@ -16,6 +17,8 @@ use std::time::{Duration, Instant};
 
 pub enum Cmd {
     SyncNow,
+    /// **Troubleshoot connection…**: run the network troubleshooter with its recovery steps.
+    NetworkCheck,
     /// Ask for temporary admin rights for the signed-in user.
     AdminRequest {
         minutes: u32,
@@ -47,6 +50,9 @@ pub enum Cmd {
         minutes: Option<u32>,
         reason: Option<String>,
     },
+    /// Ask for the device's removal from management (the reason), or take the request back.
+    RequestRemoval(String),
+    WithdrawRemoval,
     Quit,
 }
 
@@ -63,6 +69,14 @@ pub enum Event {
         title: String,
         body: String,
         warning: bool,
+    },
+    /// A message from IT (contract §60): shown as a notification that stays until it is read.
+    Message {
+        /// Windows: the toast's tag, so the same message replaces its own toast.
+        #[cfg_attr(not(windows), allow(dead_code))]
+        id: String,
+        title: String,
+        body: String,
     },
     /// App control: a program was just blocked and the policy wants a dialog box.
     #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
@@ -92,10 +106,30 @@ pub fn run(cmds: Receiver<Cmd>, emit: impl Fn(Event)) {
     let mut installing_asked = false;
     let mut activity_at: Option<Instant> = None;
     let mut sso_shown = 0;
+    // A troubleshooter run the person started: when, and the report shown before it.
+    let mut netcheck_asked: Option<(Instant, Option<i64>)> = None;
     // App control blocks already shown (ids), so each is announced once.
     let mut seen_blocks: BTreeSet<String> = BTreeSet::new();
+    // Messages from IT already shown (ids), in case the service can't record it.
+    let mut seen_messages: BTreeSet<String> = BTreeSet::new();
     loop {
-        let now = fetch(&mut client);
+        let mut now = fetch(&mut client);
+        // Messages from IT: each shown once, then the service is told (contract §60). They are
+        // taken out of the status so a new message alone doesn't count as a status change.
+        if let Some(s) = now.as_mut() {
+            for m in std::mem::take(&mut s.messages) {
+                if seen_messages.insert(m.id.clone()) {
+                    emit(Event::Message {
+                        id: m.id.clone(),
+                        title: m.title,
+                        body: m.body,
+                    });
+                }
+                if let Some(c) = client.as_mut() {
+                    let _ = c.message_shown(&m.id);
+                }
+            }
+        }
         blocked_changes(last.as_ref(), now.as_ref(), &mut seen_blocks, first, &emit);
         let admin_due = admin_at.is_none_or(|t| t.elapsed() >= ADMIN_EVERY)
             || admin
@@ -175,6 +209,25 @@ pub fn run(cmds: Receiver<Cmd>, emit: impl Fn(Event)) {
             emit(Event::Status(now.clone().map(Box::new)));
             first = false;
         }
+        // The troubleshooter the person started has a new report: say what it found.
+        if let Some((at, before)) = netcheck_asked {
+            let n = now.as_ref().and_then(|s| s.network_check.as_ref());
+            let fresh = n
+                .filter(|n| !n.running)
+                .and_then(|n| n.last.as_ref())
+                .filter(|r| Some(r.started_at) != before);
+            if let Some(r) = fresh {
+                let (body, warning) = text::network_check_result(r);
+                emit(Event::Notify {
+                    title: tr("Troubleshoot connection"),
+                    body,
+                    warning,
+                });
+                netcheck_asked = None;
+            } else if at.elapsed() > Duration::from_secs(30 * 60) {
+                netcheck_asked = None;
+            }
+        }
         // Every second while a round or an install runs, so progress bars move smoothly.
         let busy = now
             .as_ref()
@@ -183,6 +236,33 @@ pub fn run(cmds: Receiver<Cmd>, emit: impl Fn(Event)) {
             || std::mem::take(&mut installing_asked);
         last = now;
         match cmds.recv_timeout(if busy { EVERY_BUSY } else { EVERY }) {
+            Ok(Cmd::NetworkCheck) => {
+                let before = last
+                    .as_ref()
+                    .and_then(|s| s.network_check.as_ref())
+                    .and_then(|n| n.last.as_ref())
+                    .map(|r| r.started_at);
+                let r = client
+                    .as_mut()
+                    .ok_or_else(|| anyhow::anyhow!("{}", tr("the MyDM agent isn't running")))
+                    .and_then(|c| c.network_check(true));
+                match r {
+                    Ok(a) if a.started => netcheck_asked = Some((Instant::now(), before)),
+                    Ok(a) => emit(Event::Notify {
+                        title: tr("Troubleshoot connection"),
+                        body: a.detail.unwrap_or_default(),
+                        warning: false,
+                    }),
+                    Err(e) => {
+                        client = None;
+                        emit(Event::Notify {
+                            title: tr("Troubleshoot connection"),
+                            body: format!("{e:#}"),
+                            warning: true,
+                        })
+                    }
+                }
+            }
             Ok(Cmd::SyncNow) => {
                 let r = client
                     .as_mut()
@@ -253,6 +333,28 @@ pub fn run(cmds: Receiver<Cmd>, emit: impl Fn(Event)) {
                         warning: false,
                     }),
                     Err(e) => emit(Event::Notify {
+                        title: tr("Request not sent"),
+                        body: format!("{e:#}").replace("the agent refused: ", ""),
+                        warning: true,
+                    }),
+                }
+            }
+            Ok(c @ (Cmd::RequestRemoval(_) | Cmd::WithdrawRemoval)) => {
+                let r = client
+                    .as_mut()
+                    .ok_or_else(|| anyhow::anyhow!("{}", tr("the MyDM agent isn't running")))
+                    .and_then(|a| match &c {
+                        Cmd::RequestRemoval(reason) => a.removal_request(reason),
+                        _ => a.removal_withdraw(),
+                    });
+                match (r, &c) {
+                    (Ok(_), Cmd::RequestRemoval(_)) => emit(Event::Notify {
+                        title: tr("Request sent"),
+                        body: tr("Your IT department has been asked. You'll get a notification when they answer."),
+                        warning: false,
+                    }),
+                    (Ok(_), _) => {}
+                    (Err(e), _) => emit(Event::Notify {
                         title: tr("Request not sent"),
                         body: format!("{e:#}").replace("the agent refused: ", ""),
                         warning: true,
@@ -371,7 +473,7 @@ fn fetch(client: &mut Option<Client>) -> Option<Status> {
         if client.is_none() {
             *client = Client::connect().ok();
         }
-        match client.as_mut().map(|c| c.status()) {
+        match client.as_mut().map(|c| c.status_notifying()) {
             Some(Ok(s)) => return Some(s),
             Some(Err(_)) => *client = None, // the service restarted: reconnect once
             None => return None,
@@ -383,6 +485,42 @@ fn fetch(client: &mut Option<Client>) -> Option<Status> {
 /// Status has no PartialEq (wire type); its debug form is a full comparison.
 fn differs(a: &Option<Status>, b: &Option<Status>) -> bool {
     format!("{a:?}") != format!("{b:?}")
+}
+
+/// What became of a removal request since the last look: declined, taken back by IT, or the
+/// device leaves soon.
+fn removal_news(
+    before: Option<&RemovalStatus>,
+    now: Option<&RemovalStatus>,
+) -> Option<(String, String)> {
+    let now = now?;
+    if let Some(secs) = now.leaving_secs {
+        return before.is_none_or(|b| b.leaving_secs.is_none()).then(|| {
+            (
+                tr("This device is leaving management"),
+                trf(
+                    "It leaves management in {duration}. Save your work now.",
+                    &[("duration", &text::leaving_label(secs))],
+                ),
+            )
+        });
+    }
+    let (was, is) = (before?.request.as_ref()?, now.request.as_ref()?);
+    if was.id != is.id || was.state == is.state {
+        return None;
+    }
+    let or_note = |other: String| is.note.clone().unwrap_or(other);
+    match is.state {
+        RequestState::Declined => Some((
+            tr("Removal request declined"),
+            or_note(tr("Contact your IT support to find out why.")),
+        )),
+        RequestState::Cancelled => Some((
+            tr("Removal cancelled"),
+            tr("Your IT department took the approval back. This device stays managed."),
+        )),
+        _ => None,
+    }
 }
 
 fn notify_changes(
@@ -428,6 +566,16 @@ fn notify_changes(
                 tr("Your IT department asks you to confirm the drive's passphrase once. Choose \"Set up disk unlock\" in the MyDM menu."),
             )
         };
+        emit(Event::Notify {
+            title,
+            body,
+            warning: true,
+        });
+    }
+    if let Some((title, body)) = removal_news(
+        before.and_then(|b| b.removal.as_ref()),
+        now.removal.as_ref(),
+    ) {
         emit(Event::Notify {
             title,
             body,

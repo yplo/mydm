@@ -27,7 +27,7 @@ Design of one part of MyDM. The order in which work is done is in [`PLAN.md`](..
 
 ## Today
 
-- `MDM_ROLE=edge` runs `mdm-device` alone, connected **to the central database**. That is an interim stopgap: a branch site needs database access over the WAN, and it caches nothing.
+- `MDM_ROLE=edge` ran `mdm-device` alone, connected **to the central database** (removed after 26.12.22). That was an interim stopgap: a branch site needs database access over the WAN, and it caches nothing.
 - `MDM_ROLE=staging` runs `mdm-staging` alone, also **connected to the central database** (as the restricted role `mdm_staging`), and writes converted files into a content directory the server must share. Pass-through downloads need staging's fetch endpoint reachable from `mdm-device`.
 - Devices fetch everything (policies, commands, content, install scripts, WSUS files) from the central server.
 
@@ -88,7 +88,7 @@ like the `edge` one.
 | Bundle | From → to | Carries |
 | --- | --- | --- |
 | **Work** | server → staging | What staging needs as input: tenants and the settings staging reads, feeds (`app_feeds`) with credentials still sealed to the feed key, tracked apps and sources (`apps`, `app_sources`), the block list and update rules, pending lookups (`feed_lookups`, `driver_lookups` as hardware IDs only), scan requests, approvals that ask staging to fetch files, and the server's last imported result number |
-| **Results** | staging → server | What staging produced: new upstream versions (`app_upstream_versions`), catalog and index rows (`feed_packages`, `feed_indexes`), feed status columns, driver updates and catalog status, scans (`package_scans`), staging's audit entries, and the files themselves by SHA-256 |
+| **Results** | staging → server | What staging produced: new upstream versions (`app_upstream_versions`), catalog and index rows (`feed_packages`, `feed_indexes`, and the hardware driver packages declare, `driver_package_hardware`), feed status columns, driver updates and catalog status, scans (`package_scans`), staging's audit entries, and the files themselves by SHA-256 |
 
 **Format:** a tar file with `manifest.json` (format, kind, tenant, staging ID, bundle number, the
 other side's last number it has imported, created, per table the rows, and the list of files with
@@ -345,7 +345,7 @@ The X.509 and Ed25519 hierarchies stay apart; edges and staging never hold polic
 - Agents without `mdm.content_sources@1` keep downloading from the server; nothing they hold changes.
 - A newer agent talking to an older server never sees the setting and uses the server.
 - Edges and staging speak versioned APIs (`/edge/v1`, `/staging/v1`, `bundle_format`); a server serves the previous majors as rule 1 says.
-- Today's `MDM_ROLE=edge` with a database URL keeps working for one release with a deprecation warning, then is removed (the new edge needs no database). The warning (16 Dec 2026): the supervisor and `mdm-device` log it at start, and `mdm-device` writes the audit entry `edge.legacy_running` (`mdm_db::edges::note_legacy_edge`, at its start and daily while it runs, at most once per host and 12 hours) to the central database it is connected to; the upgrade check `legacy_edge` (`mdm-api/src/upgrade.rs`) names the hosts seen within 7 days, so Owners and Admins see it in the upgrade wizard and its banner.
+- `MDM_ROLE=edge` with a database URL (the interim edge) was removed after 26.12.22 (branch `feature/remove-database-edge`), after releases that warned about it: the supervisor now stops with the reason when an edge has no `MDM_SERVER_URL`. The upgrade check `legacy_edge` (`mdm-api/src/upgrade.rs`) stays for now, since a branch host on an older image still writes the audit entry `edge.legacy_running` to the central database, and those are the hosts an admin has to move before updating them.
 
 ## Console and command line
 

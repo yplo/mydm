@@ -12,6 +12,8 @@ import { DurationInput, formatDuration, isTimeUnit } from "./duration";
 import { AdmxEditor } from "./admx";
 import { IconSetPicker } from "./iconSets";
 import { ImageField } from "./imageField";
+import { CertificateField } from "./certificateField";
+import { NamingTemplateField } from "./namingTemplate";
 import { FileField } from "./fileField";
 import { WebAppPicker } from "./webApps";
 import { ScriptPicker } from "./scripts";
@@ -168,6 +170,9 @@ export function SchemaField({ name, schema, value, onChange, required }: FieldPr
   // Scripts: which approved library script the setting runs (the server fills in its hash and size).
   if (schema["x-editor"] === "script") return <ScriptPicker value={value} onChange={(v) => onChange(v as unknown as Json)} />;
   if (schema["x-editor"] === "web_app") return <WebAppPicker value={value} onChange={(v) => onChange(v)} />;
+  // CA certificates: a file or pasted text; the name comes from the certificate.
+  if (schema["x-editor"] === "naming_template") return <NamingTemplateField value={typeof value === "string" ? value : ""} onChange={(v) => onChange(v)} host="maybe" />;
+  if (schema["x-editor"] === "certificate") return <CertificateField schema={schema} value={value} onChange={onChange} required={required} />;
   if (schema["x-editor"] === "file") return <FileField name={name} schema={schema} value={value} onChange={onChange} required={required} />;
   if (schema["x-editor"] === "image") return <ImageField name={name} schema={schema} value={value} onChange={onChange} required={required} />;
   // The App Store's icon set: cards with sample icons.

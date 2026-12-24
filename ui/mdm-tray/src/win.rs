@@ -166,6 +166,14 @@ pub fn run(opts: Options) -> Result<()> {
                 app().balloons.lock().unwrap().push((title, body, warning));
                 unsafe { PostMessageW(h as HWND, WM_BALLOON, 0, 0) };
             }
+            Event::Message { id, title, body } => {
+                // A toast that stays until read; the Windows 7 to 8.1 build, or a Windows that
+                // refuses toasts, gets the notification area's balloon (contract §60).
+                if !crate::toast::message(&id, &title, &body, &from_line()) {
+                    app().balloons.lock().unwrap().push((title, body, false));
+                    unsafe { PostMessageW(h as HWND, WM_BALLOON, 0, 0) };
+                }
+            }
             Event::BlockDialog(item, list) => {
                 app().block_dialogs.lock().unwrap().push((*item, *list));
                 unsafe { PostMessageW(h as HWND, WM_BLOCK_DIALOG, 0, 0) };
@@ -315,6 +323,16 @@ unsafe fn balloon(hwnd: HWND, title: &str, body: &str, warning: bool) {
     d.szInfo = filled(body);
     d.dwInfoFlags = if warning { NIIF_WARNING } else { NIIF_INFO } | NIIF_RESPECT_QUIET_TIME;
     Shell_NotifyIconW(NIM_MODIFY, &d);
+}
+
+/// The attribution line of a message from IT: the helpdesk the policy names, if any.
+fn from_line() -> String {
+    let st = app().status.lock().unwrap();
+    let name = st
+        .as_ref()
+        .and_then(|s| s.helpdesk.as_ref())
+        .and_then(|h| h.name.clone());
+    mdm_ui_core::text::message_from(name.as_deref())
 }
 
 fn tooltip() -> String {
@@ -484,13 +502,9 @@ unsafe fn command(hwnd: HWND, a: &Action) {
         }
         Action::OpenStore => {
             let cmds = app().cmds.lock().unwrap().clone();
+            // Told in the notification area, like the tray's other news (contract §60).
             if let Err(e) = crate::store::open(cmds) {
-                MessageBoxW(
-                    hwnd,
-                    wide(&format!("{e:#}")).as_ptr(),
-                    wide(&tr("App Store")).as_ptr(),
-                    MB_OK | MB_ICONWARNING,
-                );
+                balloon(hwnd, &tr("App Store"), &format!("{e:#}"), true);
             }
         }
         Action::Open(link) if mdm_ui_core::menu::safe_link(link) => {
@@ -516,6 +530,32 @@ unsafe fn command(hwnd: HWND, a: &Action) {
                 }
             }
         }
+        Action::RequestRemoval => {
+            let instructions = app()
+                .status
+                .lock()
+                .unwrap()
+                .as_ref()
+                .and_then(|s| s.removal.as_ref()?.instructions.clone());
+            let d = RequestDialog {
+                title: tr("MyDM: removal from management"),
+                intro: text::removal_prompt(instructions.as_deref()),
+                reason_label: tr("Reason"),
+                ok_label: tr("Send request"),
+                cancel_label: tr("Cancel"),
+                labels: vec![],
+                durations: vec![],
+                default_index: 0,
+                require_reason: true,
+                missing_reason: tr("Type a reason first."),
+            };
+            if let Some((_, Some(reason))) = request_dialog(hwnd, d) {
+                let _ = app().cmds.lock().unwrap().send(Cmd::RequestRemoval(reason));
+            }
+        }
+        Action::WithdrawRemoval => {
+            let _ = app().cmds.lock().unwrap().send(Cmd::WithdrawRemoval);
+        }
         Action::EndAdmin => {
             let _ = app().cmds.lock().unwrap().send(Cmd::AdminEnd);
         }
@@ -536,6 +576,9 @@ unsafe fn command(hwnd: HWND, a: &Action) {
             }
         }
         Action::SigninSecurity => crate::factors::open(),
+        Action::TroubleshootConnection => {
+            let _ = app().cmds.lock().unwrap().send(Cmd::NetworkCheck);
+        }
         Action::OpenApps(link) => command(hwnd, &Action::Open(link.clone())),
         Action::SsoSignin => crate::sso::sign_in(),
         Action::SsoSignout => crate::sso::sign_out(),
@@ -661,7 +704,7 @@ struct RequestDialog {
     reason_label: String,
     ok_label: String,
     cancel_label: String,
-    /// Durations as shown, and the minutes behind them.
+    /// Durations as shown, and the minutes behind them; empty: only the reason is asked for.
     labels: Vec<String>,
     durations: Vec<u32>,
     default_index: usize,
@@ -714,7 +757,9 @@ fn dialog_template(d: &RequestDialog) -> Vec<u32> {
         .sum::<usize>()
         .clamp(2, 12) as i16;
     let intro_h = lines * 8 + 4;
-    let y0 = 8 + intro_h + 6;
+    let timed = !d.durations.is_empty();
+    // Without the duration everything below it moves up by its 30 units.
+    let y0 = 8 + intro_h + if timed { 6 } else { -24 };
     let mut v: Vec<u16> = vec![];
     let style = DS_MODALFRAME as u32
         | DS_SETFONT as u32
@@ -723,35 +768,38 @@ fn dialog_template(d: &RequestDialog) -> Vec<u32> {
         | WS_CAPTION
         | WS_SYSMENU;
     v.extend([style as u16, (style >> 16) as u16, 0, 0]);
-    v.extend([7u16, 0, 0, 260, (y0 + 94) as u16]); // 7 items, x, y, cx, cy
+    let items = if timed { 7u16 } else { 5 };
+    v.extend([items, 0, 0, 260, (y0 + 94) as u16]); // items, x, y, cx, cy
     v.extend([0, 0]); // no menu, default class
     push_str(&mut v, &d.title);
     v.push(9);
     push_str(&mut v, "Segoe UI");
     let (button, edit, stat, combo) = (0x0080u16, 0x0081u16, 0x0082u16, 0x0085u16);
     item(&mut v, SS_LEFT, 10, 8, 240, intro_h, 0xFFFF, stat, &d.intro);
-    item(
-        &mut v,
-        SS_LEFT,
-        10,
-        y0,
-        240,
-        9,
-        0xFFFF,
-        stat,
-        &tr("For how long"),
-    );
-    item(
-        &mut v,
-        (CBS_DROPDOWNLIST as u32) | WS_TABSTOP | WS_VSCROLL,
-        10,
-        y0 + 11,
-        240,
-        120,
-        IDC_DURATION as u16,
-        combo,
-        "",
-    );
+    if timed {
+        item(
+            &mut v,
+            SS_LEFT,
+            10,
+            y0,
+            240,
+            9,
+            0xFFFF,
+            stat,
+            &tr("For how long"),
+        );
+        item(
+            &mut v,
+            (CBS_DROPDOWNLIST as u32) | WS_TABSTOP | WS_VSCROLL,
+            10,
+            y0 + 11,
+            240,
+            120,
+            IDC_DURATION as u16,
+            combo,
+            "",
+        );
+    }
     item(
         &mut v,
         SS_LEFT,
@@ -937,7 +985,12 @@ fn program_name(argv: &[String]) -> String {
         .unwrap_or_default()
 }
 
+/// `--run-as-admin` runs without the tray's icon: a toast where Windows shows one, otherwise a
+/// message box (contract §60).
 unsafe fn message(head: &str, body: &str, warning: bool) {
+    if crate::toast::note(head, body, warning) {
+        return;
+    }
     MessageBoxW(
         std::ptr::null_mut(),
         wide(&format!("{head}\n\n{body}")).as_ptr(),

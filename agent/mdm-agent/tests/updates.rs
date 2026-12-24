@@ -163,7 +163,7 @@ async fn bundled_packages_rollout_and_server_update(
         .with_content(mdm_content::ContentStore::new(&blobs));
     let api = mdm_api::router(state.clone());
     let device = mdm_device::router(
-        mdm_device::AppState::new(pool.clone())
+        mdm_device::AppState::new(mdm_db::roles::as_device(&pool))
             .with_kek(kek)
             .with_content(mdm_content::ContentStore::new(&blobs)),
     );
@@ -424,6 +424,53 @@ async fn bundled_packages_rollout_and_server_update(
     .await;
     assert_eq!(s, StatusCode::CONFLICT);
 
+    // An approval of a version this server is already past (it was updated by hand) is never handed
+    // to the host updater, and closed at the next start; a newer one stays open.
+    let running_version = mdm_api::agent_updates::SERVER_VERSION;
+    let approve = |version: &'static str| {
+        let pool = pool.clone();
+        async move {
+            let mut c = pool.acquire().await.unwrap();
+            mdm_db::agent_updates::add_server_update(
+                &mut c,
+                DEFAULT_TENANT_ID,
+                version,
+                "example.org/mydm",
+                "sha256:0",
+                "0.0.0",
+                false,
+                "user:test",
+            )
+            .await
+            .unwrap()
+            .id
+            .to_string()
+        }
+    };
+    for old in ["0.0.1", running_version] {
+        let id = approve(old).await;
+        let (_, plan) = admin(&api, Method::GET, "/api/v1/server-update/plan", None).await;
+        assert!(plan["update"].is_null(), "{old}: {plan}");
+        assert_eq!(
+            mdm_api::agent_updates::supersede_outdated(&state)
+                .await
+                .unwrap(),
+            1
+        );
+        let (_, su) = admin(&api, Method::GET, "/api/v1/server-update", None).await;
+        assert_eq!(su["requests"][0]["id"], id.as_str());
+        assert_eq!(su["requests"][0]["status"], "superseded", "{su}");
+    }
+    let id = approve("99.0.0").await;
+    assert_eq!(
+        mdm_api::agent_updates::supersede_outdated(&state)
+            .await
+            .unwrap(),
+        0
+    );
+    let (_, plan) = admin(&api, Method::GET, "/api/v1/server-update/plan", None).await;
+    assert_eq!(plan["update"]["id"], id.as_str(), "{plan}");
+
     // An offline bundle uploaded in the console: a tar of the same signed index and packages is
     // accepted; one whose index another key signed is refused.
     let tar_of = |sig: &mdm_core::updates::IndexSignature| {
@@ -492,7 +539,7 @@ async fn trial_group_first_then_promotion(opts: PgPoolOptions, connect: PgConnec
         .with_content(mdm_content::ContentStore::new(&blobs));
     let api = mdm_api::router(state.clone());
     let device = mdm_device::router(
-        mdm_device::AppState::new(pool.clone())
+        mdm_device::AppState::new(mdm_db::roles::as_device(&pool))
             .with_kek(kek)
             .with_content(mdm_content::ContentStore::new(&blobs)),
     );

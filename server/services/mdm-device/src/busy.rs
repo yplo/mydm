@@ -36,7 +36,9 @@ pub fn deferrable(path: &str) -> bool {
             | "/acks"
             | "/compliance/results"
             | "/network-certificate"
-    )
+            | "/app-icons"
+            | "/network-reports"
+    ) || path.starts_with("/app-icons/")
 }
 
 /// A taken slot, given back when dropped (also when the request is cancelled).
@@ -115,6 +117,7 @@ mod tests {
         assert_eq!(r.status(), 503);
         assert_eq!(r.headers()[header::RETRY_AFTER], "110");
         assert_eq!(next_check_in(120, 0), None);
+        assert!(deferrable("/app-icons/00"));
         assert!(deferrable("/sync") && !deferrable("/enroll") && !deferrable("/time"));
     }
 }

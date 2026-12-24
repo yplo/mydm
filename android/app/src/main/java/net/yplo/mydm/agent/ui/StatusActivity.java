@@ -22,12 +22,14 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.progressindicator.LinearProgressIndicator;
 
 import net.yplo.mydm.agent.AgentStore;
+import net.yplo.mydm.agent.backend.RemovalManager;
 import net.yplo.mydm.agent.backend.SigninManager;
 import net.yplo.mydm.agent.BuildConfig;
 import net.yplo.mydm.agent.R;
 import net.yplo.mydm.agent.sync.SyncJobService;
 import net.yplo.mydm.core.Helpdesk;
 import net.yplo.mydm.core.PolicyMerge;
+import net.yplo.mydm.core.RemovalRequests;
 import net.yplo.mydm.core.SyncEngine;
 
 import java.time.Instant;
@@ -204,6 +206,12 @@ public final class StatusActivity extends AgentActivity {
             loc.setPadding(0, Ui.dp(this, 12), 0, 0);
             hero.addView(loc);
         }
+        // Games are what people do for fun, so the phone says when they are reported.
+        if (enrolled && net.yplo.mydm.agent.sync.Inventory.reportsGames(this)) {
+            TextView games = Ui.text(this, getString(R.string.games_indicator), false);
+            games.setPadding(0, Ui.dp(this, 12), 0, 0);
+            hero.addView(games);
+        }
         if (syncing) {
             LinearProgressIndicator bar = new LinearProgressIndicator(this);
             bar.setIndeterminate(true);
@@ -310,6 +318,9 @@ public final class StatusActivity extends AgentActivity {
         dev.addView(tappable(lic, getString(R.string.licence_title), v -> showNotices()));
         LinearLayout lang = Ui.keyValue(this, R.drawable.ic_language, getString(R.string.key_language), languageName(Lang.choice(this)));
         dev.addView(tappable(lang, getString(R.string.language_title), v -> pickLanguage()));
+
+        // Removal requests (mdm.removal_request@1): ask, the answer, or the time left.
+        if (enrolled) addRemoval(dev);
 
         // Downloads (mdm.download_rules@1, contract §45): what waits, and the person's pause.
         if (enrolled && net.yplo.mydm.agent.backend.DownloadGate.currentRules(this) != null) {
@@ -468,6 +479,85 @@ public final class StatusActivity extends AgentActivity {
         return getString(nw.roaming ? R.string.downloads_waiting_roaming : R.string.downloads_waiting_metered, n);
     }
 
+    private void addRemoval(LinearLayout card) {
+        JSONObject s = RemovalManager.state(this);
+        String title = getString(R.string.key_removal);
+        long leaving = RemovalManager.leavingSecs(this);
+        if (leaving > 0) {
+            card.addView(Ui.keyValue(this, R.drawable.ic_schedule, title, getString(R.string.removal_leaving, (leaving + 59) / 60)));
+            return;
+        }
+        String state = RemovalRequests.requestState(s);
+        if ("pending".equals(state)) {
+            card.addView(tappable(Ui.keyValue(this, R.drawable.ic_schedule, title, getString(R.string.removal_waiting)),
+                    getString(R.string.removal_withdraw), v -> new MaterialAlertDialogBuilder(this)
+                            .setTitle(R.string.removal_withdraw)
+                            .setMessage(R.string.removal_waiting)
+                            .setNegativeButton(R.string.signin_switch_cancel, null)
+                            .setPositiveButton(R.string.removal_withdraw, (d, w) -> sendRemoval(null))
+                            .show()));
+            return;
+        }
+        if ("approved".equals(state)) {
+            card.addView(Ui.keyValue(this, R.drawable.ic_schedule, title, getString(R.string.removal_approved)));
+            return;
+        }
+        long now = System.currentTimeMillis();
+        long wait = RemovalRequests.askAgainAt(s, now);
+        if (RemovalRequests.canRequest(s, now)) {
+            card.addView(tappable(Ui.keyValue(this, R.drawable.ic_mail, title, getString(R.string.removal_ask)),
+                    getString(R.string.removal_ask), v -> askRemoval(s.optJSONObject("rules"))));
+        } else if (wait > 0 && RemovalRequests.allowed(s.optJSONObject("rules"))) {
+            card.addView(Ui.keyValue(this, R.drawable.ic_schedule, title, getString(R.string.removal_wait,
+                    android.text.format.DateUtils.formatDateTime(this, wait,
+                            android.text.format.DateUtils.FORMAT_SHOW_DATE | android.text.format.DateUtils.FORMAT_SHOW_TIME))));
+        }
+    }
+
+    /** The admin's instructions and the reason, which is required. */
+    private void askRemoval(JSONObject rules) {
+        LinearLayout box = Ui.column(this);
+        int pad = Ui.dp(this, 24);
+        box.setPadding(pad, Ui.dp(this, 8), pad, 0);
+        String instructions = rules == null ? "" : rules.optString("instructions", "");
+        if (!instructions.isEmpty()) box.addView(Ui.text(this, instructions, true));
+        android.widget.EditText reason = new android.widget.EditText(this);
+        reason.setHint(R.string.removal_reason);
+        reason.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        reason.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(RemovalRequests.MAX_REASON)});
+        box.addView(reason);
+        androidx.appcompat.app.AlertDialog d = new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.key_removal)
+                .setView(box)
+                .setNegativeButton(R.string.signin_switch_cancel, null)
+                .setPositiveButton(R.string.removal_send, null)
+                .show();
+        d.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String text = reason.getText().toString().trim();
+            if (text.isEmpty()) {
+                reason.setError(getString(R.string.removal_needs_reason));
+                return;
+            }
+            d.dismiss();
+            sendRemoval(text);
+        });
+    }
+
+    /** Sends the request, or takes it back when {@code reason} is null. */
+    private void sendRemoval(String reason) {
+        new Thread(() -> {
+            boolean ok = RemovalManager.send(getApplicationContext(), reason);
+            runOnUiThread(() -> {
+                if (!ok || reason != null) {
+                    android.widget.Toast.makeText(this, ok ? R.string.removal_sent : R.string.removal_failed,
+                            android.widget.Toast.LENGTH_LONG).show();
+                }
+                if (!isDestroyed()) render();
+            });
+        }, "mdm-removal").start();
+    }
+
     private void pickLanguage() {
         String[] tags = new String[Lang.SUPPORTED.length + 1];
         String[] names = new String[tags.length];
@@ -521,7 +611,7 @@ public final class StatusActivity extends AgentActivity {
     private static String host(String url) {
         try {
             String h = java.net.URI.create(url).getHost();
-            return h == null ? url : h;
+            return h == null ? url : net.yplo.mydm.core.DeviceAddress.shown(h);
         } catch (RuntimeException e) {
             return url;
         }

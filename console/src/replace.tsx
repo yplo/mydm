@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
-/** Replace device (docs/contracts/v1.md §43): preview, start (token, QR or serial), cancel. */
+/** Replace device (docs/contracts/v1.md §43): preview, ask for or give a second admin's
+ * approval, start (token, QR or serial), cancel. */
 import { oneLinerRows, type OneLinerCommands, type WindowsAgent } from "./oneLiners";
 import { UnsignedAgentNote } from "./unsignedAgent";
 import { useEffect, useState } from "react";
@@ -20,15 +21,25 @@ export interface ReplaceForm {
   hours: number;
 }
 
+export interface OpenReplacement {
+  id: string;
+  status: string;
+  method: string;
+  retire_old?: RetireOld;
+  requested_by?: string;
+  decided_by?: string | null;
+}
+
 export interface Preview {
   carries: { device_group_id?: string | null; primary_user_name?: string | null; management_mode?: string | null };
   retire_old: RetireOld[];
-  open_replacement?: { id: string; status: string; method: string } | null;
+  open_replacement?: OpenReplacement | null;
   warnings: { code: string; message: string }[];
 }
 
 interface Started {
   replacement_id: string;
+  replacement?: OpenReplacement;
   token?: string;
   qr_svg?: string;
   commands?: OneLinerCommands;
@@ -42,6 +53,20 @@ export function replaceBody(f: ReplaceForm): Record<string, unknown> {
   if (f.retireOld === "overlap") b.overlap_days = f.overlapDays;
   if (f.hours !== 72) b.expires_in_hours = f.hours;
   return b;
+}
+
+/** What can be done with a replacement under way: the server's rules for each status. */
+export function openActions(status: string): ("approve" | "deny" | "start" | "cancel")[] {
+  switch (status) {
+    case "waiting_approval":
+      return ["approve", "deny", "cancel"];
+    case "approved":
+      return ["start", "cancel"];
+    case "pending":
+      return ["cancel"];
+    default:
+      return [];
+  }
 }
 
 /** Why the form can't be sent yet, or null. */
@@ -91,7 +116,8 @@ export function ReplacePanel({ deviceId, platform, onDone, onCancel }: { deviceI
     setErr(null);
     try {
       const r = await api.post<Started>(`/devices/${deviceId}/replace`, replaceBody(form));
-      if (form.method === "serial") onDone(t("Waiting for the new hardware to enroll with any valid token."));
+      if (r.replacement?.status === "waiting_approval") onDone(t("Asked for approval. Once another admin has approved it, start the replacement here."));
+      else if (form.method === "serial") onDone(t("Waiting for the new hardware to enroll with any valid token."));
       else setStarted(r);
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -107,6 +133,30 @@ export function ReplacePanel({ deviceId, platform, onDone, onCancel }: { deviceI
       setErr(e instanceof Error ? e.message : String(e));
     }
   };
+  const decide = async (o: OpenReplacement, approve: boolean) => {
+    if (approve && o.retire_old !== "retire" && !confirm(t("The old device will be erased. Go ahead?"))) return;
+    try {
+      await api.post(`/replacements/${o.id}/${approve ? "approve" : "deny"}`, {});
+      onDone(approve ? t("Replacement approved. It can be started here now.") : t("Replacement denied."));
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    }
+  };
+  const startOpen = async (o: OpenReplacement) => {
+    setErr(null);
+    setBusy(true);
+    try {
+      const r = await api.post<Started>(`/replacements/${o.id}/start`, {});
+      if (o.method === "serial") onDone(t("Waiting for the new hardware to enroll with any valid token."));
+      else setStarted(r);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const open = started ? null : (preview?.open_replacement ?? null);
+  const actions = open ? openActions(open.status) : [];
   const mask = (s: string) => (show || !started?.token ? s : s.split(started.token).join("••••••••"));
 
   return (
@@ -117,9 +167,27 @@ export function ReplacePanel({ deviceId, platform, onDone, onCancel }: { deviceI
           {w.message}
         </Note>
       ))}
-      {preview?.open_replacement && (
+      {open?.status === "waiting_approval" && (
+        <Note tone="info">
+          {t("{who} asked to replace this device. A different admin has to approve it.", { who: open.requested_by ?? "?" })}
+          {open.retire_old && ` ${RETIRE_LABELS[open.retire_old] ?? nice(open.retire_old)}.`}
+        </Note>
+      )}
+      {open?.status === "approved" && <Note tone="ok">{t("Approved by {who}. Start it when the new hardware is at hand.", { who: open.decided_by ?? "?" })}</Note>}
+      {open && actions.length > 0 && (
         <div className="buttons">
-          <button className="danger" onClick={() => cancelOpen(preview.open_replacement!.id)}>
+          {actions.includes("approve") && (
+            <button className="primary" onClick={() => decide(open, true)}>
+              {t("Approve")}
+            </button>
+          )}
+          {actions.includes("deny") && <button onClick={() => decide(open, false)}>{t("Deny")}</button>}
+          {actions.includes("start") && (
+            <button className="primary" disabled={busy} onClick={() => startOpen(open)}>
+              {t("Start replacement")}
+            </button>
+          )}
+          <button className="danger" onClick={() => cancelOpen(open.id)}>
             {t("Cancel the waiting replacement")}
           </button>
         </div>

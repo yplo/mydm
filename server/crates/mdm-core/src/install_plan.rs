@@ -301,6 +301,26 @@ fn size(v: &Value) -> Option<u64> {
     v.get("size").and_then(Value::as_u64)
 }
 
+/// The plan item ID of a `desktop.driver_package@1` value: the approval it was written from
+/// (`mdm.approval`, `pkg:<feed>:<package>:<version>`, the `update_approvals` item the server
+/// checks), else `pkg:<package>:<version>`, which no approval carries, so the server holds it as
+/// not approved (docs/design/driver-updates-on-every-platform.md). Agent and server both use this.
+pub fn driver_package_item(v: &Value) -> Option<String> {
+    if let Some(a) = v
+        .get("mdm")
+        .and_then(|m| m.get("approval"))
+        .and_then(Value::as_str)
+        .filter(|a| a.starts_with("pkg:"))
+    {
+        return Some(a.to_string());
+    }
+    Some(format!(
+        "pkg:{}:{}",
+        text(v, "package_name")?,
+        text(v, "version")?
+    ))
+}
+
 /// The installable items a list of (merged) settings names, in a stable order. Removals
 /// (`action` `remove`/`absent`), Play-only Android apps and settings without a package are left
 /// out: plans are only about installing a version.
@@ -359,6 +379,21 @@ pub fn named_items<'a>(settings: impl IntoIterator<Item = &'a Setting>) -> Vec<P
                             version: None,
                             sha256: None,
                             size: None,
+                        });
+                    }
+                }
+            }
+            // Linux and FreeBSD driver packages (docs/design/driver-updates-on-every-platform.md):
+            // the agent asks for `pkg:<package>:<version>`.
+            "desktop.driver_package@1" if !removing => {
+                if let (Some(id), Some(ver)) = (driver_package_item(v), text(v, "version")) {
+                    if v.get("action").and_then(Value::as_str) != Some("hold") {
+                        out.insert(PlanItem {
+                            kind: Kind::Driver,
+                            id,
+                            version: Some(ver),
+                            sha256: hash(&mdm),
+                            size: size(&mdm),
                         });
                     }
                 }
@@ -577,6 +612,48 @@ mod tests {
         serde_json::from_value(json!({"type": t, "id": id, "value": value})).unwrap()
     }
     const H: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+    #[test]
+    fn driver_packages_are_named_by_their_approval() {
+        let feed = "0b3c1f9e-6d1e-4a52-9a1e-2f7c3d4e5a6b";
+        let approval = format!("pkg:{feed}:sl:5.02_1");
+        let list = vec![
+            s(
+                "desktop.driver_package@1",
+                "driver-pkg-sl",
+                json!({"name": "sl", "action": "install", "format": "pkg", "version": "5.02_1",
+                    "package_name": "sl", "hardware": ["pci:v000015ADd00000405*"],
+                    "mdm": {"sha256": H, "size": 9, "approval": approval}}),
+            ),
+            // Written by hand: no approval, so the server can't find one and holds it.
+            s(
+                "desktop.driver_package@1",
+                "own",
+                json!({"name": "kmod", "action": "install", "format": "rpm", "version": "1-1",
+                    "package_name": "kmod", "hardware": ["pci:v*"], "mdm": {"sha256": H}}),
+            ),
+            s(
+                "desktop.driver_package@1",
+                "driver-hold-x",
+                json!({"name": "x", "action": "hold", "format": "deb", "package_name": "x"}),
+            ),
+            s(
+                "desktop.driver_package@1",
+                "gone",
+                json!({"name": "y", "action": "remove", "format": "deb", "version": "2",
+                    "package_name": "y", "mdm": {"sha256": H, "approval": "pkg:f:y:2"}}),
+            ),
+        ];
+        let named = named_items(&list);
+        let ids: Vec<&str> = named.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, vec![approval.as_str(), "pkg:kmod:1-1"], "{named:?}");
+        assert!(named.iter().all(|i| i.kind == Kind::Driver));
+        assert_eq!(named[0].sha256.as_deref(), Some(H));
+        assert_eq!(named[0].size, Some(9));
+        // A value naming something else as its approval is not trusted as one.
+        let odd = json!({"package_name": "z", "version": "3", "mdm": {"approval": "app:1"}});
+        assert_eq!(driver_package_item(&odd).as_deref(), Some("pkg:z:3"));
+    }
 
     #[test]
     fn names_installs_not_removals() {

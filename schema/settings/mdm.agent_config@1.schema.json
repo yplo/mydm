@@ -93,6 +93,12 @@
       "title": "Remember a device address without a DNS record for",
       "x-unit": "minutes",
       "description": "When the device address (mydm-device.<console name>) has no DNS record, agents connect to the console's name instead. They remember the missing record for this long, so they don't look it up again for every connection. 0 looks it up every time. Agents that don't know this field look it up every time."
+    },
+    "report_games": {
+      "type": "boolean",
+      "default": false,
+      "title": "Report installed games",
+      "description": "List the games that Steam, Epic Games, GOG, the Xbox app and Android have installed in the inventory, and tell the device's people so. Personal phones never report them. Agents that don't know this field report none."
     }
   }
 }

@@ -128,7 +128,7 @@ async fn an_edge_joins_caches_what_its_site_needs_and_is_revoked(pool: PgPool) {
             .with_content(store.clone()),
     );
     let device = mdm_device::router(
-        mdm_device::AppState::new(pool.clone())
+        mdm_device::AppState::new(mdm_db::roles::as_device(&pool))
             .with_kek(kek)
             .with_content(store.clone()),
     );
@@ -645,7 +645,9 @@ async fn edges_sign_in_with_their_certificate(pool: PgPool) {
         mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
             .with_kek(kek.clone()),
     );
-    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()).with_kek(kek));
+    let device = mdm_device::router(
+        mdm_device::AppState::new(mdm_db::roles::as_device(&pool)).with_kek(kek),
+    );
     let site = |name: &str| json!({ "name": name });
     let (_, b) = send(
         &admin,
@@ -767,7 +769,7 @@ async fn devices_report_bad_edges_and_enough_of_them_revoke_it(pool: PgPool) {
         DEFAULT_TENANT_ID,
         &[ADMIN.to_string()],
     ));
-    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()));
+    let device = mdm_device::router(mdm_device::AppState::new(mdm_db::roles::as_device(&pool)));
     let (_, b) = send(
         &admin,
         req(
@@ -923,7 +925,7 @@ async fn devices_report_bad_edges_and_enough_of_them_revoke_it(pool: PgPool) {
     .await;
     assert!(s.is_success(), "{}", String::from_utf8_lossy(&b));
     // A fresh device service reads the new value (settings are cached for 10 s).
-    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()));
+    let device = mdm_device::router(mdm_device::AppState::new(mdm_db::roles::as_device(&pool)));
     for c in &creds {
         send(
             &device,

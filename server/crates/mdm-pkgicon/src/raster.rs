@@ -4,7 +4,7 @@
 //! Pictures from packages and sites: PNG, WebP, `.ico`, bitmaps and SVG read into pixels, with every
 //! size checked before anything is decoded, and the finished icon written as a new PNG.
 
-use resvg::tiny_skia::{ColorU8, FilterQuality, Pixmap, PixmapPaint, Transform};
+use tiny_skia::{ColorU8, FilterQuality, Pixmap, PixmapPaint, Transform};
 
 /// Largest side of a picture that is decoded.
 pub const MAX_PX: u32 = 2048;
@@ -30,6 +30,7 @@ fn png(b: &[u8]) -> Option<Pixmap> {
     Pixmap::decode_png(b).ok()
 }
 
+#[cfg(feature = "packages")]
 fn webp(b: &[u8]) -> Option<Pixmap> {
     let mut d = image_webp::WebPDecoder::new(std::io::Cursor::new(b)).ok()?;
     d.set_memory_limit(64 << 20);
@@ -78,18 +79,27 @@ pub fn ico(b: &[u8]) -> Option<Pixmap> {
 
 /// A picture file, by its first bytes. Not SVG: see [`svg`].
 pub fn picture(b: &[u8]) -> Option<Pixmap> {
-    if is_png(b) {
-        png(b)
-    } else if b.starts_with(b"RIFF") {
-        webp(b)
-    } else if b.starts_with(&[0, 0, 1, 0]) {
-        ico(b)
-    } else {
-        None
+    match b {
+        _ if is_png(b) => png(b),
+        #[cfg(feature = "packages")]
+        _ if b.starts_with(b"RIFF") => webp(b),
+        _ if b.starts_with(&[0, 0, 1, 0]) => ico(b),
+        _ => None,
     }
 }
 
+/// A picture a device sent for an installed app, drawn again: a PNG of at most `max` pixels, nothing
+/// else. The result is a new PNG that holds only its pixels.
+pub fn reported(b: &[u8], max: u32) -> Option<Vec<u8>> {
+    let p = png(b)?;
+    if p.width().max(p.height()) > max {
+        return None;
+    }
+    finish(&p)
+}
+
 /// An SVG from a package drawn at [`OUT_PX`]; see [`crate::svg`] for what is refused.
+#[cfg(feature = "packages")]
 pub fn svg(b: &[u8]) -> Option<Pixmap> {
     if b.len() > MAX_SVG {
         return None;
@@ -98,6 +108,7 @@ pub fn svg(b: &[u8]) -> Option<Pixmap> {
 }
 
 /// Draw an SVG scaled into `w` x `h`, centred.
+#[cfg(feature = "packages")]
 pub(crate) fn draw_svg(text: &str, w: u32, h: u32) -> Option<Pixmap> {
     let tree = crate::svg::read(text, crate::svg::From::Outside).ok()?;
     let (sw, sh) = (tree.size().width(), tree.size().height());
@@ -150,11 +161,16 @@ fn scaled(p: &Pixmap, w: u32, h: u32) -> Pixmap {
 /// The icon as it is stored: a square PNG of at most [`OUT_PX`] pixels. `None` for a picture too
 /// small to be one or with nothing on it.
 pub fn finish(p: &Pixmap) -> Option<Vec<u8>> {
+    finish_at(p, OUT_PX)
+}
+
+/// [`finish`] with another largest side.
+pub fn finish_at(p: &Pixmap, max_px: u32) -> Option<Vec<u8>> {
     let side = p.width().max(p.height());
     if side < MIN_PX || p.pixels().iter().all(|x| x.alpha() < 8) {
         return None;
     }
-    let n = side.min(OUT_PX);
+    let n = side.min(max_px);
     let k = n as f32 / side as f32;
     let (w, h) = (p.width() as f32 * k, p.height() as f32 * k);
     let mut out = Pixmap::new(n, n)?;
@@ -263,6 +279,37 @@ pub fn bitmap(d: &[u8]) -> Option<Pixmap> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_ico_file_becomes_a_small_png() {
+        let picture = image(32, &[], &[10u8, 20, 200, 255].repeat(16));
+        let mut ico = vec![0, 0, 1, 0, 1, 0, 16, 16, 0, 0, 1, 0, 32, 0];
+        ico.extend((picture.len() as u32).to_le_bytes());
+        ico.extend(22u32.to_le_bytes());
+        ico.extend(picture);
+        let png = crate::of_file(std::io::Cursor::new(&ico), 128)
+            .unwrap()
+            .unwrap();
+        assert!(super::is_png(&png));
+        for not in [&b"GIF89a"[..], b"MZ", b""] {
+            assert!(crate::of_file(std::io::Cursor::new(not), 128).is_ok_and(|i| i.is_none()));
+        }
+    }
+
+    #[test]
+    fn a_reported_picture_is_a_small_png() {
+        let mut p = super::Pixmap::new(48, 48).unwrap();
+        p.fill(tiny_skia::Color::from_rgba8(200, 30, 30, 255));
+        let good = p.encode_png().unwrap();
+        let again = super::reported(&good, 128).unwrap();
+        assert!(super::is_png(&again));
+        // What isn't pixels is gone.
+        let mut tail = good.clone();
+        tail.extend(b"<script>");
+        assert!(super::reported(&tail, 128).is_none_or(|b| !b.ends_with(b"<script>")));
+        assert!(super::reported(&good, 32).is_none());
+        assert!(super::reported(&good[..good.len() / 2], 128).is_none());
+        assert!(super::reported(b"MZ\x90", 128).is_none());
+    }
     /// An image of 16 x 16 pixels in one colour, as `.ico` files hold them.
     fn image(bits: u16, palette: &[[u8; 4]], row: &[u8]) -> Vec<u8> {
         let mut b = vec![];

@@ -113,7 +113,9 @@ async fn lab(opts: PgPoolOptions, connect: PgConnectOptions) -> Lab {
     let st = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
         .with_kek(kek.clone());
     let api = mdm_api::router(st.clone());
-    let dev = mdm_device::router(mdm_device::AppState::new(pool.clone()).with_kek(kek));
+    let dev = mdm_device::router(
+        mdm_device::AppState::new(mdm_db::roles::as_device(&pool)).with_kek(kek),
+    );
     signing(&api).await;
     let (_, g) = admin(
         &api,
@@ -575,6 +577,152 @@ async fn refusals_cancel_expiry_and_rbac(opts: PgPoolOptions, connect: PgConnect
     assert_eq!(s, StatusCode::NOT_FOUND);
     let (_, v) = call(&l.api, Method::GET, "/api/v1/replacements", Some(wh), None).await;
     assert!(v["items"].as_array().unwrap().is_empty());
+}
+
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn a_second_admin_approves_first(opts: PgPoolOptions, connect: PgConnectOptions) {
+    let l = lab(opts, connect).await;
+    let (old, _) = old_device(&l, "SN-OLD-3001").await;
+    let url = format!("/api/v1/devices/{old}/replace");
+    let (s, v) = admin(
+        &l.api,
+        Method::PATCH,
+        "/api/v1/settings",
+        Some(json!({"values": {"devices.replace_approval": "required"}})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let mut tokens = vec![];
+    for (name, role) in [("second", "admin"), ("hd", "helpdesk")] {
+        let (_, t) = admin(
+            &l.api,
+            Method::POST,
+            "/api/v1/api-tokens",
+            Some(json!({"name": name, "role": role})),
+        )
+        .await;
+        tokens.push(t["token"].as_str().unwrap().to_string());
+    }
+    let (second, helpdesk) = (tokens[0].as_str(), tokens[1].as_str());
+
+    // Asking makes no token and sends no wipe, even with `wipe_now`.
+    let (s, r) = admin(
+        &l.api,
+        Method::POST,
+        &url,
+        Some(json!({"retire_old": "wipe_now"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{r}");
+    assert!(r.get("token").is_none(), "{r}");
+    assert_eq!(r["replacement"]["status"], "waiting_approval");
+    assert!(commands(&l.pool, &old).await.is_empty());
+    let rid = r["replacement_id"].as_str().unwrap().to_string();
+    let step = |what: &str| format!("/api/v1/replacements/{rid}/{what}");
+    let (s, _) = admin(&l.api, Method::POST, &url, Some(json!({}))).await;
+    assert_eq!(s, StatusCode::CONFLICT, "one at a time");
+
+    // It shows on the home page and in the device list.
+    let (_, d) = admin(&l.api, Method::GET, "/api/v1/dashboard", None).await;
+    assert!(
+        d["approvals"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["kind"] == "replacement" && a["waiting"] == 1),
+        "{d}"
+    );
+    let (_, v) = admin(
+        &l.api,
+        Method::GET,
+        "/api/v1/devices?replacement=waiting",
+        None,
+    )
+    .await;
+    assert_eq!(v["items"].as_array().unwrap().len(), 1, "{v}");
+
+    // Not before the approval, not by whoever asked, not without the permission.
+    let (s, _) = admin(&l.api, Method::POST, &step("start"), None).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    let (s, _) = admin(&l.api, Method::POST, &step("approve"), None).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    let (s, _) = call(&l.api, Method::POST, &step("approve"), Some(helpdesk), None).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    assert_eq!(replacement(&l, &rid).await["status"], "waiting_approval");
+
+    let (s, v) = call(&l.api, Method::POST, &step("approve"), Some(second), None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["replacement"]["status"], "approved");
+    assert!(
+        commands(&l.pool, &old).await.is_empty(),
+        "nothing wiped yet"
+    );
+
+    // Starting makes the token and sends the wipe, once.
+    let (s, r) = admin(&l.api, Method::POST, &step("start"), None).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["replacement"]["status"], "pending");
+    assert_eq!(commands(&l.pool, &old).await, ["wipe"]);
+    let (s, _) = admin(&l.api, Method::POST, &step("start"), None).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    let (s, _) = enroll_with(&l, r["token"].as_str(), "linux", "SN-NEW-3002").await;
+    assert_eq!(s, StatusCode::CREATED);
+    assert_eq!(replacement(&l, &rid).await["status"], "enrolled");
+
+    // A denied request is over, and the device can be asked for again; an old request expires.
+    let (old, _) = old_device(&l, "SN-OLD-3003").await;
+    let url = format!("/api/v1/devices/{old}/replace");
+    let ask = || {
+        admin(
+            &l.api,
+            Method::POST,
+            &url,
+            Some(json!({"retire_old": "retire"})),
+        )
+    };
+    let (_, r) = ask().await;
+    let rid = r["replacement_id"].as_str().unwrap().to_string();
+    let (s, _) = call(
+        &l.api,
+        Method::POST,
+        &format!("/api/v1/replacements/{rid}/deny"),
+        Some(second),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(replacement(&l, &rid).await["status"], "denied");
+    let (s, r) = ask().await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{r}");
+    let rid = r["replacement_id"].as_str().unwrap().to_string();
+    sqlx::query(
+        "UPDATE device_replacements SET expires_at = now() - interval '1 minute' WHERE id = $1",
+    )
+    .bind(Uuid::parse_str(&rid).unwrap())
+    .execute(&l.pool)
+    .await
+    .unwrap();
+    let (s, _) = call(
+        &l.api,
+        Method::POST,
+        &format!("/api/v1/replacements/{rid}/approve"),
+        Some(second),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert_eq!(mdm_api::replace::run_once(&l.st).await.unwrap().expired, 1);
+    assert_eq!(replacement(&l, &rid).await["status"], "expired");
+
+    let actions = audit_actions(&l.pool).await;
+    for a in [
+        "device.replace_request",
+        "device.replace_approve",
+        "device.replace_deny",
+        "device.replace",
+    ] {
+        assert!(actions.contains(&a.to_string()), "{a} audited");
+    }
 }
 
 /// Enroll a Windows PC whose agent says where its serial comes from (contract §44.7).

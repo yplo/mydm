@@ -12,6 +12,7 @@ import android.content.Intent;
 import android.text.format.Formatter;
 
 import net.yplo.mydm.agent.R;
+import net.yplo.mydm.core.KioskInstalls;
 
 /**
  * App installs as a notification with a progress bar (PLAN.md, "Progress and notifications on
@@ -56,6 +57,7 @@ public final class InstallNotifications {
                 ? l.getString(R.string.install_downloading_of, Formatter.formatShortFileSize(l, done), Formatter.formatShortFileSize(l, total))
                 : l.getString(R.string.install_downloading, Formatter.formatShortFileSize(l, done));
         int pct = total > 0 ? (int) Math.min(100, done * 100 / total) : 0;
+        KioskInstallBar.report(ctx, pkg, title, KioskInstalls.Phase.DOWNLOADING, total > 0 ? pct : -1);
         Notification.Builder b = base(ctx, title)
                 .setContentText(sizes)
                 .setOngoing(true)
@@ -67,6 +69,7 @@ public final class InstallNotifications {
     /** Checking the download, or the installer is running: indeterminate bar. */
     public static void working(Context ctx, String pkg, String title, boolean installing) {
         Context l = Lang.wrap(ctx);
+        KioskInstallBar.report(ctx, pkg, title, installing ? KioskInstalls.Phase.INSTALLING : KioskInstalls.Phase.DOWNLOADING, -1);
         show(ctx, pkg, base(ctx, title)
                 .setSmallIcon(android.R.drawable.stat_sys_download_done)
                 .setContentText(l.getString(installing ? R.string.install_running : R.string.install_checking))
@@ -79,6 +82,7 @@ public final class InstallNotifications {
     public static void finished(Context ctx, String pkg, String title, boolean ok, String why, boolean tell) {
         NotificationManager nm = ctx.getSystemService(NotificationManager.class);
         nm.cancel(id(pkg));
+        KioskInstallBar.report(ctx, pkg, title, ok ? KioskInstalls.Phase.DONE : KioskInstalls.Phase.FAILED, -1);
         if (!tell) return;
         Context l = Lang.wrap(ctx);
         Notification.Builder b = base(ctx, title)
@@ -92,12 +96,11 @@ public final class InstallNotifications {
 
     /**
      * A work profile install waits for the person: tapping opens Android's own confirmation
-     * ({@code confirm} from PackageInstaller's STATUS_PENDING_USER_ACTION).
+     * ({@code confirm} from PackageInstaller's STATUS_PENDING_USER_ACTION) through {@link InstallConfirmActivity}.
      */
     public static void needsConfirmation(Context ctx, String pkg, String title, Intent confirm) {
         Context l = Lang.wrap(ctx);
-        confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        PendingIntent pi = PendingIntent.getActivity(ctx, id(pkg), confirm, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        PendingIntent pi = PendingIntent.getActivity(ctx, id(pkg), InstallConfirmActivity.intent(ctx, confirm), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         show(ctx, pkg, base(ctx, title)
                 .setSmallIcon(android.R.drawable.stat_sys_download_done)
                 .setContentTitle(l.getString(R.string.install_confirm_title, title))

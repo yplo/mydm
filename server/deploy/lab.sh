@@ -193,11 +193,13 @@ start() {
 
 ready() {
   for _ in $(seq 90); do
-    curl -fsS -o /dev/null "http://$ADDR:$API_PORT/api/versions" 2>/dev/null && return 0
+    # Not `-o /dev/null`: with MSYS_NO_PATHCONV=1 set by a caller, Windows' curl can't write there
+    # and fails although the server answered.
+    curl -fsS "http://$ADDR:$API_PORT/api/versions" >/dev/null 2>&1 && return 0
     sleep 1
   done
   if pod exec "$NAME" curl -fsS -o /dev/null "http://127.0.0.1:$API_PORT/api/versions" 2>/dev/null; then
-    die "$NAME runs, but port $API_PORT does not reach it from this PC (seen once, 9 Dec 2026): run up again"
+    die "$NAME runs, but port $API_PORT does not reach it from this PC: $(curl -sS --max-time 5 "http://$ADDR:$API_PORT/api/versions" 2>&1 >/dev/null || true)"
   fi
   pod logs --tail 40 "$NAME" >&2 || true
   die "$NAME did not answer on port $API_PORT (its last log lines are above)"

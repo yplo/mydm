@@ -97,7 +97,7 @@ State lives in `%ProgramData%\MyDM` or `/var/lib/mydm` (`--dir` or `MDM_AGENT_DI
    trust roots, then group manifests (revision never goes back), then policies (kept only when a held
    group manifest names their exact hash). The merge is `mdm_core::policy::merge`.
 2. Commands: verified with the command key, for this device, unexpired, run once (the seen list is
-   saved before the ack). `sync`, `message` (`wall` / `msg.exe`), `lock` (`loginctl lock-sessions` /
+   saved before the ack). `sync`, `message` (the tray's notification, else `wall` / `msg.exe`: `user_messages.rs`, contract §60), `lock` (`loginctl lock-sessions` /
    console disconnect), `reboot` (one minute later), `unlock_account` (`params.account`: `faillock --reset` on Linux, the
    local account's lockout flag on Windows), `unenroll` (undo every setting, delete the state, then remove
    the agent's own package from a transient systemd unit (dpkg/rpm) or a one-shot SYSTEM scheduled task
@@ -198,8 +198,11 @@ ClamAV's `daily.cld`/`daily.cvd` header. Left out of enrollment and dropped when
 answers 400. See what this machine reports with
 `cargo test -p mdm-agent --lib live_machine -- --ignored --nocapture`.
 
-**Container engines** (`src/containers.rs`, section `containers`): Docker and Podman engines,
-containers and images, read-only. Windows: the Engine API on the engine pipes that exist
+**Container engines and Kubernetes** (`src/containers.rs`, section `containers`, read-only): Docker and
+Podman here, containerd, CRI-O, LXC, LXD, Incus, systemd-nspawn and Apptainer in `containers/runtimes.rs`,
+clusters in `containers/kubernetes.rs` (what is read how:
+[design](../docs/design/device-inventory-and-change-history.md)). An engine that runs but doesn't answer
+keeps the lists of the last report (`containers-last.json` in the state folder). Windows: the Engine API on the engine pipes that exist
 (`docker_engine`, `dockerDesktopLinuxEngine`, `dockerDesktopWindowsEngine`, `podman-<machine>`, through
 `Sys::named_pipes` and `Sys::local_get`, a small HTTP/1.0 client) plus Podman machine configs in every
 profile and Docker Desktop's uninstall entry. Linux: the Engine API on Docker's sockets only while a

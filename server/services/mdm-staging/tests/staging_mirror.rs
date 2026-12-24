@@ -557,7 +557,7 @@ async fn apps_and_driver_updates_are_mirrored(pool: PgPool, online: bool) {
     let mut setup = added["setup"].clone();
     let staging_id = setup["staging_id"].as_str().unwrap().to_string();
     if online {
-        let device = mdm_device::AppState::new(pool.clone())
+        let device = mdm_device::AppState::new(mdm_db::roles::as_device(&pool))
             .with_kek(kek)
             .with_content(server_store.clone());
         let (url, pin) = serve_https(&app, device).await;

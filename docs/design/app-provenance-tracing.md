@@ -162,6 +162,17 @@ A version in training or held that no device reports for 90 days is forgotten.
 
 Older agents send no traces, so they never teach anything, and they read the entries as ordinary hash rules. Android stays with its signing certificates, which survive updates.
 
+### Usual origin
+
+*Built 23 Dec 2026, a first part of "Typical traces" below: compared on the server when somebody looks, nothing sent to devices and nobody alerted.* The app's page shows what most installs of a catalog app share (channel, source, signers, what started the installer, sensitive changes) and the installs that differ. `GET /api/v1/apps/{id}/usual-origin` (`device.view`, only the caller's device groups) reads the `app_provenance` reports of the devices that have the app, also installs MyDM didn't make where the installed app is linked to the catalog app, at most the newest 2,000. It counts them with `mdm_core::provenance::Sample`, takes as usual what at least `provenance.agreement_percent` (default 80) of the devices reporting that kind of value share, and compares each install with `compare`, the rule the agents will use.
+
+- Fewer than three installs: nothing is usual and nothing differs.
+- An install that differs in its origin **and** in a sensitive change (`Verdict::Alert`) is marked and comes first. It is a mark in the list, not an alert.
+- An app MyDM installed that updated itself since counts as coming from MyDM (`Trace::as_installed`), with today's signer. Otherwise every self-updating browser would differ.
+- A device without traces is in no number. A field a device doesn't report is no difference.
+- Nothing is stored: no migration, no history.
+- What the catalog expects (the approved package's signer and source) isn't compared yet, so a fleet that mostly has a copy from elsewhere shows that copy as usual.
+
 ### Approved files
 
 Branch `feature/allowed-files` (owner, 7 Dec 2026: "Provenance should show the merged tree of file paths, versions, etc. App control should show a list of file paths tied to the app." and "These two data should be in sync. There should also be warnings for deviations"). One set of data, two views, so they can't differ (`mdm-api/src/allowed_files.rs`, `merged` and `Covers`):

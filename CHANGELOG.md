@@ -8,6 +8,7 @@ is in [`docs/UPGRADING.md`](docs/UPGRADING.md); the full list of features is in
 <!-- toc:begin -->
 **Contents**
 
+- [26.12.24](#261224)
 - [26.12.22](#261222)
 - [26.12.21](#261221)
 - [26.12.19](#261219)
@@ -15,6 +16,98 @@ is in [`docs/UPGRADING.md`](docs/UPGRADING.md); the full list of features is in
 - [26.12.16](#261216)
 - [26.12.15](#261215)
 <!-- toc:end -->
+
+## 26.12.24
+
+Policies can be built on templates and other policies, devices keep their way to MyDM open and
+repair a broken connection themselves, people can ask to have a device removed, driver updates
+reach Linux and FreeBSD, the audit log can go to a log server, and messages from IT show as normal
+notifications.
+
+Upgrading from 26.12.22 runs by itself, with thirteen database migrations. Look at three things before
+you start: machines registered for a network install with a **Debian** profile now erase their disk
+and install at their next network boot; a branch server that still runs `MDM_ROLE=edge` with a
+database address no longer starts; and an approval for an older server version under **Updates**
+should be cancelled if you use the host updater. A PostgreSQL server of your own that lists its
+users by name must allow the new database logins. After the upgrade, every device group gets the new
+built-in policy **MyDM connection**, and the nightly cleanup removes agent packages that newer
+versions replaced. The details are in
+[`docs/UPGRADING.md`](https://github.com/yplo/mydm/blob/main/docs/UPGRADING.md#261224).
+
+**Server and console**
+
+- **Stacked policies:** build a policy from templates and other policies, with exceptions on top,
+  a preview and a list of what depends on what. New **untrusted device** template for Windows,
+  Linux, FreeBSD and Android.
+- **MyDM connection**, a built-in policy on every group, keeps MyDM's own addresses open through
+  any firewall your other policies set.
+- **Removal requests:** where a policy allows it, a person asks to take a device out of
+  management, and an admin approves or refuses.
+- **Rename devices:** give a device a name of your own in MyDM, and on Windows, Linux and FreeBSD
+  change the computer's host name with it.
+- **Names by themselves:** new devices are named by the initials of their user and their model, such
+  as *ML-Pixel-9*. This is on by default; change the template, turn it off, or name a group's devices
+  differently with a policy.
+- **Waiting devices:** prepare a device before you hand it out and enroll it with a short one-time
+  code.
+- **Company administrator and sign-in:** the default policies can carry a local administrator named
+  after your organization and sign-in with a MyDM username. New servers are asked in the first-run
+  wizard, existing ones in the upgrade wizard.
+- **Log forwarding** sends the audit log to a syslog server or SIEM on your network.
+- Replacing a device can need a second admin's approval (off by default).
+- **CA certificates** are named after their common name: the policy editor shows name, expiry date and
+  fingerprint instead of asking for a name. One setting, **Trusted CA certificates**, now covers
+  Windows, Linux, FreeBSD and, when you tick it, Android.
+- Network boot installs Debian, and machines can be registered from a CSV file.
+- The app lists show the icons the installed apps really have, an app's page shows where most
+  devices got it from and which differ, and **Apps → Games** lists installed games (off by default).
+- Locations are drawn on a map without internet maps, the Storage panel says when the storage
+  budget will be reached, a group's sync numbers open the devices they count, and halted rollouts
+  are listed under **Apps → Updates**.
+- **Searching app feeds** is much faster and shows how far each feed is; a slow feed no longer holds up
+  the others. With 700,000 stored packages a search for "firefox" took 5.5 seconds and now takes less
+  than a tenth of a second. The same app is recognised across winget, Chocolatey and your devices, by the key its
+  installer leaves and its maker; where only name and version agree, MyDM asks you.
+- The first-run wizard says whether the server reaches the internet.
+- Each service signs in to the database with a login of its own that has only the rights it needs.
+- Replaced agent packages are removed by the nightly cleanup, and approvals for a server version you
+  have already passed are closed.
+- The old branch server that needed the central database is gone.
+- **Windows Update reaches MyDM behind a reverse proxy:** PCs that get their updates from MyDM were
+  given a name only MyDM's agent can use. They now get the console's address, by themselves after the
+  upgrade.
+- The tray, the app stores and the Android app show the server name that is in DNS, not the devices'
+  own name (`mydm-device.…`), which may have no record.
+- Health checks that time out no longer leave zombie processes in the server container.
+
+**Windows, Linux and FreeBSD**
+
+- **Network troubleshooter:** an agent that can't reach MyDM for an hour finds out why, and relaxes
+  MyDM's own settings step by step for at most two hours. People can start a check from the tray.
+- **Driver updates for Linux and FreeBSD** from your package feeds, approved like Windows drivers.
+- Messages from IT appear as normal notifications on Windows and Linux.
+- The inventory lists every major container runtime and Kubernetes clusters, not only Docker and
+  Podman.
+- Agents report in full right after an update, so the console shows the new version at once, and
+  reconnect as soon as the network changes.
+- Eight policy templates for FreeBSD. FreeBSD 14 and later now enforce the password length and
+  switch services that use another variable name.
+- The organization's wallpaper also appears on KDE Plasma.
+
+**Android**
+
+- Required apps install in work profiles again, where Android answered "Blocked by work policy", and
+  updates of apps MyDM installed no longer ask each time.
+- Company-owned phones report their serial number.
+- Kiosk home screen: wallpaper, grid, icon size and a bar about installs.
+- Signing in to enroll a new work profile works on phones whose profile has no browser yet.
+- Messages from IT have their own notification channel and pop up on screen.
+
+**Known issue**
+
+- Blocking a driver on Rocky Linux, and other systems with dnf, fails where dnf's versionlock plugin
+  isn't installed. Install it there first: `dnf install python3-dnf-plugin-versionlock`. Installing,
+  updating and rolling back drivers work without it.
 
 ## 26.12.22
 

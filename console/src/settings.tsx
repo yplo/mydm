@@ -9,7 +9,7 @@
 import { placement, unusedBecause } from "./updateSource";
 import { BreakGlassSection } from "./breakGlass";
 import { useEffect, useMemo, useState } from "react";
-import { Archive, ArrowLeftRight, Download, Gauge, Globe, History, KeyRound, Languages, LifeBuoy, Lock, LogIn, Palette, RefreshCw, RotateCcw, Save, Server, Settings as SettingsIcon, Timer, Trash2, Boxes, Search, ShieldCheck, ShieldBan, Check, X, Clock, Smartphone, Undo2, Upload, Vault, Cpu, HardDrive, MapPin, type LucideIcon } from "lucide-react";
+import { Archive, ArrowLeftRight, Download, Gauge, Globe, History, KeyRound, Languages, LifeBuoy, Lock, LogIn, Palette, RefreshCw, RotateCcw, Save, Server, Settings as SettingsIcon, Timer, Trash2, Boxes, Search, ShieldCheck, ShieldBan, Check, X, Clock, Smartphone, Undo2, Upload, Vault, Cpu, HardDrive, MapPin, Send, type LucideIcon } from "lucide-react";
 import { api, ApiError } from "./api";
 import { loadBranding } from "./branding";
 import { Note, ObjLink, Section } from "./ui";
@@ -35,11 +35,13 @@ import { Sites } from "./sites";
 import { Roles } from "./roles";
 import { KeySetup } from "./keySetup";
 import { CertAuthorities, CertHealth } from "./certAuthorities";
+import { CompanyAdminReview } from "./companyAdminReview";
 import { UpgradeNotes } from "./upgradeWizard";
 import { pickNode, pickPart, searchTree, visibleTree, type TreePart } from "./settingsTree";
 import { TreeLayout } from "./sideTree";
 import { formChanges, type Change } from "./changes";
 import { SaveBar } from "./saveBar";
+import { SyslogPanel } from "./syslogPanel";
 
 const noop = () => {};
 
@@ -125,6 +127,7 @@ const ICONS: Record<string, LucideIcon> = {
   cpu: Cpu,
   gauge: Gauge,
   "hard-drive": HardDrive,
+  send: Send,
 };
 
 /** A draft value: what the admin typed. For secrets, `null` clears the stored secret. */
@@ -687,6 +690,13 @@ function LevelTable({ view, drafts, setDrafts, editable }: { view: LevelView; dr
             {view.group && (
               <td>
                 {editable && drafts && setDrafts ? (
+                  s.kind.type === "boolean" ? (
+                    <select aria-label={s.title} value={drafts[s.key] ?? ""} onChange={(e) => setDrafts({ ...drafts, [s.key]: e.target.value })}>
+                      <option value="">{t("as everyone")}</option>
+                      <option value="true">{t("on")}</option>
+                      <option value="false">{t("off")}</option>
+                    </select>
+                  ) : (
                   <span className="setting-number">
                     <input
                       type="number"
@@ -697,6 +707,7 @@ function LevelTable({ view, drafts, setDrafts, editable }: { view: LevelView; dr
                       onChange={(e) => setDrafts({ ...drafts, [s.key]: e.target.value })}
                     />
                   </span>
+                  )
                 ) : s.override ? (
                   show(s.override.value)
                 ) : (
@@ -752,9 +763,9 @@ function DeviceLevels({ stamp, refresh }: { stamp: number; refresh: () => void }
           .map((s) => {
             const was = s.override ? String(s.override.value) : "";
             const now = (drafts[s.key] ?? "").trim();
-            return now === was ? null : [s.key, now === "" ? null : Number(now)];
+            return now === was ? null : [s.key, now === "" ? null : s.kind.type === "boolean" ? now === "true" : Number(now)];
           })
-          .filter((x): x is [string, number | null] => x !== null),
+          .filter((x): x is [string, number | boolean | null] => x !== null),
       )
     : {};
   const save = async () => {
@@ -933,6 +944,8 @@ export function SettingsPage({ section, go, can = () => true }: { section?: stri
         return <KeySetup canManage={can("key.manage")} />;
       case "upgrade":
         return <UpgradeNotes canAcknowledge={can("setting.edit")} />;
+      case "company-admin":
+        return <CompanyAdminReview canPublish={can("policy.publish")} canDecide={can("setting.edit")} />;
       case "signing-keys":
         return <Keys />;
       case "cert-authorities":
@@ -1009,6 +1022,15 @@ export function SettingsPage({ section, go, can = () => true }: { section?: stri
             {card}
           </>
         );
+      case "syslog": {
+        const now = (key: string) => list.find((s) => s.key === key);
+        return (
+          <>
+            {card}
+            <SyslogPanel canSend={!!now("syslog.address")?.can_edit} address={now("syslog.address")?.value} transport={now("syslog.transport")?.value} />
+          </>
+        );
+      }
       case "storage":
         return (
           <>

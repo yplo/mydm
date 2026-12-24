@@ -365,7 +365,7 @@ pub mod testing {
         build_iso_dirs(&[(dir, files)])
     }
 
-    /// Several directories under the root, each with its files.
+    /// Several directories, each with its files; a directory inside another is `a/b`, after `a`.
     pub type Files<'a> = &'a [(&'a str, &'a [u8])];
 
     pub fn build_iso_dirs(dirs: &[(&str, Files)]) -> Vec<u8> {
@@ -397,22 +397,29 @@ pub mod testing {
             rec(&[0], None, 18, S as u32, true),
             rec(&[1], None, 18, S as u32, true),
         ];
-        for (di, (dir, _)) in dirs.iter().enumerate() {
-            root_recs.push(rec(
-                dir.to_ascii_uppercase().as_bytes(),
-                Some(dir),
-                (first_dir + di) as u32,
-                S as u32,
-                true,
-            ));
-        }
+        // `a/b` is a directory inside `a`, which is listed too.
+        let subdirs = |parent: &str| -> Vec<Vec<u8>> {
+            dirs.iter()
+                .enumerate()
+                .filter_map(|(di, (dir, _))| {
+                    let (up, name) = dir.rsplit_once('/').unwrap_or(("", dir));
+                    (up == parent).then(|| {
+                        let plain = name.to_ascii_uppercase();
+                        let lba = (first_dir + di) as u32;
+                        rec(plain.as_bytes(), Some(name), lba, S as u32, true)
+                    })
+                })
+                .collect()
+        };
+        root_recs.extend(subdirs(""));
         put(18, root_recs);
-        for di in 0..dirs.len() {
+        for (di, (dir, _)) in dirs.iter().enumerate() {
             let lba = first_dir + di;
             let mut recs = vec![
                 rec(&[0], None, lba as u32, S as u32, true),
                 rec(&[1], None, 18, S as u32, true),
             ];
+            recs.extend(subdirs(dir));
             for (_, n, d, flba) in placed.iter().filter(|p| p.0 == di) {
                 let plain = format!("{}.;1", n.to_ascii_uppercase().replace('-', "_"));
                 recs.push(rec(

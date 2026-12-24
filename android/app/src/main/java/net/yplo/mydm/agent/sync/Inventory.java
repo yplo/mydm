@@ -65,6 +65,8 @@ public final class Inventory {
         if (downloads != null) s.put("downloads", downloads); // contract §45.4; only with the setting
         JSONObject usb = net.yplo.mydm.agent.backend.UsbControl.inventory(ctx);
         if (usb != null) s.put(UsbAccess.SECTION, usb); // only while android.usb@1 asks to monitor
+        JSONObject games = games(ctx);
+        if (games != null) s.put(GAMES, games); // only while mdm.agent_config@1 asks for it
         JSONObject mdm = new JSONObject();
         mdm.put("agent_version", BuildConfig.VERSION_NAME);
         mdm.put("agent_flavor", BuildConfig.FLAVOR);
@@ -97,8 +99,9 @@ public final class Inventory {
         StatFs fs = new StatFs(Environment.getDataDirectory().getPath());
         h.put("storage_bytes", fs.getTotalBytes());
         if (personal) return h;
+        net.yplo.mydm.agent.AgentApp.allowDeviceIds(ctx);
         try {
-            // Device owners may read the serial number.
+            // Device owners may read the serial number (with READ_PHONE_STATE).
             h.put("serial", Build.getSerial());
         } catch (SecurityException ignored) {
             // not device owner (work profile): no serial
@@ -140,6 +143,7 @@ public final class Inventory {
         Collections.sort(list, (a, b) -> a.packageName.compareTo(b.packageName));
         JSONArray out = new JSONArray();
         net.yplo.mydm.agent.backend.InstallSource source = new net.yplo.mydm.agent.backend.InstallSource(ctx);
+        AppIconFiles icons = new AppIconFiles(ctx);
         for (PackageInfo p : list) {
             ApplicationInfo ai = p.applicationInfo;
             boolean system = ai != null && (ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
@@ -149,14 +153,71 @@ public final class Inventory {
             a.put("app_key", p.packageName);
             a.put("name", ai == null ? p.packageName : String.valueOf(pm.getApplicationLabel(ai)));
             if (p.versionName != null) a.put("version", p.versionName);
-            a.put("version_code", Build.VERSION.SDK_INT >= 28 ? p.getLongVersionCode() : p.versionCode);
+            long code = Build.VERSION.SDK_INT >= 28 ? p.getLongVersionCode() : p.versionCode;
+            a.put("version_code", code);
+            // Contract §62; the picture follows when the server asks for it. Older servers ignore it.
+            String icon = ai == null ? null : icons.of(ai, code);
+            if (icon != null) a.put("icon", icon);
             a.put("source", system ? "os" : "user");
             // How it got here (docs/design/app-provenance-tracing.md, "Step 1"); older servers ignore it.
             net.yplo.mydm.core.AppControl.Origin origin = system ? null : source.of(p.packageName);
             if (origin != null) a.put("origin", origin.json());
             out.put(a);
         }
+        icons.save();
         return out;
+    }
+
+    /** The inventory section of installed games (docs/design/games-inventory.md). */
+    static final String GAMES = "games";
+    private static final int MAX_GAMES = 2000;
+
+    /** Whether this phone reports its games; its status screen says so. */
+    public static boolean reportsGames(Context ctx) {
+        return AgentStore.get(ctx).backendState().optBoolean("report_games", false)
+                && !ManagementMode.BYOD.equals(ManagementMode.normalize(net.yplo.mydm.agent.backend.DpcBackend.currentMode(ctx)));
+    }
+
+    /**
+     * Apps whose own manifest calls them games. {@code null}: not asked for. Turned off again, a
+     * phone that had reported games says so once, which takes its list off the server.
+     */
+    static JSONObject games(Context ctx) {
+        if (!reportsGames(ctx)) {
+            JSONObject sent = AgentStore.get(ctx).backendState().optJSONObject("inventory_hashes");
+            return sent != null && sent.has(GAMES) ? new JSONObject().put("off", true) : null;
+        }
+        PackageManager pm = ctx.getPackageManager();
+        List<PackageInfo> list = pm.getInstalledPackages(0);
+        Collections.sort(list, (a, b) -> a.packageName.compareTo(b.packageName));
+        JSONArray out = new JSONArray();
+        boolean truncated = false;
+        for (PackageInfo p : list) {
+            if (p.applicationInfo == null || !isGame(p.applicationInfo)) continue;
+            if (out.length() == MAX_GAMES) {
+                truncated = true;
+                break;
+            }
+            String name = String.valueOf(pm.getApplicationLabel(p.applicationInfo)).trim();
+            if (name.codePointCount(0, name.length()) > 200) name = name.substring(0, name.offsetByCodePoints(0, 200));
+            JSONObject g = new JSONObject();
+            g.put("launcher", "android");
+            g.put("id", p.packageName);
+            g.put("name", name.isEmpty() ? p.packageName : name);
+            g.put("app_key", p.packageName);
+            out.put(g);
+        }
+        JSONObject s = new JSONObject();
+        s.put("launchers", new JSONArray().put(new JSONObject().put("id", "android").put("state", "read")));
+        s.put("games", out);
+        if (truncated) s.put("truncated", true);
+        return s;
+    }
+
+    @SuppressWarnings("deprecation") // FLAG_IS_GAME is what older apps still set
+    private static boolean isGame(ApplicationInfo ai) {
+        return (Build.VERSION.SDK_INT >= 26 && ai.category == ApplicationInfo.CATEGORY_GAME)
+                || (ai.flags & ApplicationInfo.FLAG_IS_GAME) != 0;
     }
 
     /** Security apps from the shared catalog, matched against the installed packages. */
@@ -232,7 +293,7 @@ public final class Inventory {
         body.put("observed_at", now.toString());
         body.put("sections", changed);
         SyncEngine.Response r = http.post("/device/v1/inventory", body);
-        for (String newer : new String[]{UsbAccess.SECTION, "downloads", Provenance.SECTION, SecurityTools.SECTION}) {
+        for (String newer : new String[]{GAMES, UsbAccess.SECTION, "downloads", Provenance.SECTION, SecurityTools.SECTION}) {
             // A server older than these sections refuses them: send the rest without, the newest
             // left out first (newer servers ignore unknown sections).
             if (r.status != 400 || !changed.has(newer) || changed.length() < 2) continue;
@@ -245,5 +306,8 @@ public final class Inventory {
         bs.put("inventory_hashes", hashes);
         if (full) bs.put("inventory_full_at", now.getEpochSecond());
         store.saveBackendState(bs);
+        if (http instanceof net.yplo.mydm.agent.net.HttpClient) {
+            AppIconFiles.send(ctx, (net.yplo.mydm.agent.net.HttpClient) http, r.body);
+        }
     }
 }

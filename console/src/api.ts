@@ -209,7 +209,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(method: string, path: string, body?: unknown, raw?: Blob, headers: Record<string, string> = {}): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, raw?: Blob, headers: Record<string, string> = {}, signal?: AbortSignal): Promise<T> {
   const h: Record<string, string> = { Accept: "application/json", ...authHeaders(), ...headers };
   const token = getToken();
   let payload: BodyInit | undefined;
@@ -221,8 +221,10 @@ async function request<T>(method: string, path: string, body?: unknown, raw?: Bl
   }
   let resp: Response;
   try {
-    resp = await fetch(`/api/v1${path}`, { method, headers: h, body: payload });
+    resp = await fetch(`/api/v1${path}`, { method, headers: h, body: payload, signal });
   } catch (e) {
+    // Dropped by the page itself: nothing is wrong with the server.
+    if (signal?.aborted) throw e;
     // The server or the network is gone: show the status overlay, then fail this call as usual.
     notifyServerDown();
     throw new ApiError(0, "unreachable", t("Can't reach the server."));
@@ -243,7 +245,8 @@ async function request<T>(method: string, path: string, body?: unknown, raw?: Bl
 }
 
 export const api = {
-  get: <T>(p: string) => request<T>("GET", p),
+  /** `signal` drops a request whose answer nobody waits for any more (a search typed over). */
+  get: <T>(p: string, signal?: AbortSignal) => request<T>("GET", p, undefined, undefined, {}, signal),
   post: <T>(p: string, b?: unknown) => request<T>("POST", p, b ?? {}),
   put: <T>(p: string, b: unknown) => request<T>("PUT", p, b),
   /** PUT with extra headers (`If-Match`). */
@@ -286,7 +289,11 @@ export interface Device {
   id: string;
   platform: string;
   status: string;
+  /** The name shown: an admin's, else the one the device reports. */
   hostname?: string;
+  reported_hostname?: string;
+  /** Set while an admin's name is shown. */
+  custom_name?: string;
   serial?: string;
   /** Where the serial comes from when the firmware has none of its own (contract §44.7). */
   serial_source?: "baseboard" | "system_uuid" | string;
@@ -361,6 +368,32 @@ export interface Policy {
   draft?: { updated_by: string; updated_at: string; base_version: number | null } | null;
 }
 
+/** Where a stacked policy's layer comes from (docs/design/policy-stacking.md). */
+export type StackLayer =
+  | { kind: "template"; template_id: string; sha256?: string }
+  | { kind: "policy"; policy_id: string; version?: number | null; follow_latest?: boolean }
+  | { kind: "own" };
+
+/** One exception: what changes in a setting of the layers below, and why. */
+export type StackException = {
+  type: string;
+  id?: string;
+  scope?: string;
+  reason: string;
+} & (
+  | { op: "remove" }
+  | { op: "fields"; patch: Record<string, unknown> }
+  | { op: "remove_entries"; list: string; keys: unknown[] }
+  | { op: "add_entries"; list: string; entries: unknown[] }
+);
+
+/** A stacked policy's layers and exceptions; `own` is filled by the server on stored versions. */
+export interface PolicyStack {
+  layers: StackLayer[];
+  exceptions: StackException[];
+  own?: Setting[];
+}
+
 /** A policy's unpublished draft (`GET/PUT /policies/{id}/draft`). */
 export interface PolicyDraft {
   policy_id: string;
@@ -374,6 +407,8 @@ export interface PolicyDraft {
   updated_at: string;
   problems: string[];
   warnings: string[];
+  /** A stacked policy's layers and exceptions (added 21 Dec 2026). */
+  stack?: PolicyStack | null;
 }
 
 export interface Setting {
@@ -429,6 +464,11 @@ export interface JsonSchema {
   /** Console annotations (AGENTS.md: setting schemas). */
   "x-category"?: string;
   "x-platforms"?: string[];
+  /** Platforms a setting can also reach, but only when ticked: the server makes that platform's own
+   * settings from it at publish. */
+  "x-optional-platforms"?: string[];
+  /** The type to use instead: this one isn't offered for new settings any more, and keeps working. */
+  "x-replaced-by"?: string;
   "x-impact"?: string;
   /** A dedicated editor instead of the generated form (`admx`, `image`, `app_lists`). */
   "x-editor"?: string;

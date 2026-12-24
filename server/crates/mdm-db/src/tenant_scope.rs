@@ -86,6 +86,16 @@ pub async fn apply(conn: &mut PgConnection) -> sqlx::Result<()> {
     Ok(())
 }
 
+/// Set (or clear) only the tenant, for a login that is held to the policy itself.
+#[cfg(feature = "test-support")]
+pub(crate) async fn apply_tenant(conn: &mut PgConnection) -> sqlx::Result<()> {
+    sqlx::query("SELECT set_config('mdm.tenant_id', $1, false), set_config('role', 'none', false)")
+        .bind(current().map(|t| t.to_string()).unwrap_or_default())
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
 /// Pool options with the tenant set on every connection handed out ([`apply`]).
 ///
 /// Two hooks, because sqlx runs `before_acquire` only for connections that were waiting in the

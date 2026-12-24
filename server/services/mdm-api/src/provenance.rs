@@ -15,7 +15,9 @@ use crate::AppState;
 use axum::extract::{Path, Query, State};
 use axum::Json;
 use chrono::{DateTime, Utc};
-use mdm_core::provenance::{Channel, PolicySource, Trace, SECTION};
+use mdm_core::provenance::{
+    compare, Channel, Difference, FactKind, PolicySource, Sample, Trace, Verdict, SECTION,
+};
 use mdm_http::{page_limit, ApiError, ApiResult};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -332,4 +334,230 @@ pub async fn app(
         items: build(&st, rows).await?,
         more,
     }))
+}
+
+/// Fewer installs than this say nothing about what is usual.
+const USUAL_MIN: u32 = 3;
+/// The most installs looked at, the newest reports first.
+const USUAL_MAX: i64 = 2000;
+/// The most differing installs listed.
+const DIFFERING_MAX: usize = 100;
+
+/// One value most installs of the app share.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UsualValue {
+    pub kind: FactKind,
+    pub value: String,
+    pub installs: u32,
+}
+
+/// An install that isn't like the others.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DifferingInstall {
+    pub device_id: Uuid,
+    pub hostname: Option<String>,
+    pub version: Option<String>,
+    pub installed_at: Option<DateTime<Utc>>,
+    pub differences: Vec<Difference>,
+    /// It came from somewhere unusual and changed a sensitive place in an unusual way.
+    pub sensitive: bool,
+}
+
+/// Answer of `GET /api/v1/apps/{id}/usual-origin`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UsualOrigin {
+    /// Installs with a trace; devices whose agent reports none are not in any number here.
+    pub installs: u32,
+    /// Of these, those the agent saw happen, so it knows what they changed.
+    pub watched: u32,
+    /// False: too few installs to say what is usual, so none differs.
+    pub enough: bool,
+    pub agreement_percent: u32,
+    pub usual: Vec<UsualValue>,
+    pub differing_total: usize,
+    pub differing: Vec<DifferingInstall>,
+    /// More installs report the app than were looked at.
+    pub more: bool,
+}
+
+/// What most of these installs share, and the installs that differ from it, those that touched a
+/// sensitive place first.
+fn usual(rows: Vec<(Uuid, Option<String>, Trace)>, percent: u32) -> UsualOrigin {
+    let rows: Vec<_> = rows
+        .into_iter()
+        .map(|(id, host, t)| (id, host, t.as_installed()))
+        .collect();
+    let mut sample = Sample::default();
+    for (_, _, t) in &rows {
+        sample.add(t);
+    }
+    let typical = sample.typical(percent);
+    let enough = typical.clients >= USUAL_MIN;
+    let mut differing: Vec<DifferingInstall> = rows
+        .into_iter()
+        .filter(|_| enough)
+        .filter_map(|(device_id, hostname, t)| {
+            let (differences, sensitive) = match compare(&t, Some(&typical), None) {
+                Verdict::Matches | Verdict::NotKnown => return None,
+                Verdict::Differs { differences } => (differences, false),
+                Verdict::Alert { differences, .. } => (differences, true),
+            };
+            Some(DifferingInstall {
+                device_id,
+                hostname,
+                version: t.version,
+                installed_at: t.installed_at,
+                differences,
+                sensitive,
+            })
+        })
+        .collect();
+    differing.sort_by_key(|d| !d.sensitive);
+    let differing_total = differing.len();
+    differing.truncate(DIFFERING_MAX);
+    UsualOrigin {
+        installs: typical.clients,
+        watched: typical.watched,
+        enough,
+        agreement_percent: percent,
+        usual: typical
+            .values
+            .into_iter()
+            .filter(|_| enough)
+            .map(|(f, installs)| UsualValue {
+                kind: f.kind,
+                value: f.value,
+                installs,
+            })
+            .collect(),
+        differing_total,
+        differing,
+        more: false,
+    }
+}
+
+/// `GET /api/v1/apps/{id}/usual-origin`: where a catalog app usually comes from and the installs
+/// that differ, among the devices the caller may see; also installs MyDM didn't make, where the
+/// installed app is linked to the catalog app. Worked out from the devices' reports, never stored.
+pub async fn usual_origin(
+    State(st): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<UsualOrigin>> {
+    let known: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM apps WHERE tenant_id = $1 AND id = $2)")
+            .bind(st.tenant_id)
+            .bind(id)
+            .fetch_one(&st.pool)
+            .await?;
+    if !known {
+        return Err(ApiError::NotFound);
+    }
+    let percent = st
+        .settings
+        .get(&st.pool, st.tenant_id)
+        .await?
+        .int("provenance.agreement_percent");
+    let mut rows: Vec<(Uuid, Option<String>, Value)> = sqlx::query_as(&format!(
+        "SELECT d.id, d.hostname, x - 'programs' - 'updates' - 'by'
+           FROM devices d
+           JOIN device_inventory i ON i.device_id = d.id AND i.section = '{SECTION}'
+          CROSS JOIN LATERAL jsonb_array_elements(i.data->'apps') x
+          WHERE d.tenant_id = $1 AND d.status <> 'retired'
+            AND ($3::uuid[] IS NULL OR d.device_group_id = ANY($3))
+            AND (x->>'app_id' = $2::text OR x #>> '{{first,app_id}}' = $2::text
+                 OR EXISTS (SELECT 1 FROM device_apps a
+                             WHERE a.device_id = d.id AND a.app_key = x->>'app_key'
+                               AND a.catalog_app_id = $2))
+          ORDER BY i.updated_at DESC, d.id, x->>'app_key'
+          LIMIT $4"
+    ))
+    .bind(st.tenant_id)
+    .bind(id)
+    .bind(scope())
+    .bind(USUAL_MAX + 1)
+    .fetch_all(&st.pool)
+    .await?;
+    let more = rows.len() as i64 > USUAL_MAX;
+    rows.truncate(USUAL_MAX as usize);
+    let rows = rows
+        .into_iter()
+        .filter_map(|(id, host, t)| Some((id, host, serde_json::from_value(t).ok()?)))
+        .collect();
+    let mut v = usual(rows, u32::try_from(percent).unwrap_or(100));
+    v.more = more;
+    Ok(Json(v))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mdm_core::provenance::{FirstInstall, Signer, Touched};
+
+    fn mydm(signer: &str) -> Trace {
+        Trace {
+            app_key: "zip".into(),
+            channel: Channel::Mdm,
+            app_signer: Some(Signer::By(signer.into())),
+            touched: Some(vec![]),
+            ..Default::default()
+        }
+    }
+
+    fn rows(traces: Vec<Trace>) -> Vec<(Uuid, Option<String>, Trace)> {
+        traces
+            .into_iter()
+            .enumerate()
+            .map(|(i, t)| (Uuid::from_u128(i as u128), Some(format!("pc-{i}")), t))
+            .collect()
+    }
+
+    #[test]
+    fn names_the_installs_that_are_not_like_the_others() {
+        let mut odd = mydm("Somebody Else");
+        odd.channel = Channel::UserInstaller;
+        odd.origin = Some("files.example".into());
+        odd.touched = Some(vec![Touched {
+            area: "service".into(),
+            item: "Helper".into(),
+            change: "added".into(),
+        }]);
+        // Updated by the app itself: it still came from MyDM.
+        let mut own = mydm("Maker");
+        own.channel = Channel::UserInstaller;
+        own.first = Some(FirstInstall {
+            app_id: Uuid::from_u128(9),
+            version: None,
+            at: None,
+            sha256: None,
+            policy: None,
+        });
+        let mut all: Vec<Trace> = (0..8).map(|_| mydm("Maker")).collect();
+        all.extend([own, odd]);
+        let u = usual(rows(all), 80);
+        assert_eq!((u.installs, u.enough), (10, true));
+        assert!(u
+            .usual
+            .iter()
+            .any(|x| x.kind == FactKind::Channel && x.value == "mdm" && x.installs == 9));
+        assert_eq!(u.differing_total, 1, "{:?}", u.differing);
+        let d = &u.differing[0];
+        assert_eq!(d.hostname.as_deref(), Some("pc-9"));
+        assert!(d.sensitive);
+        let kinds: Vec<FactKind> = d.differences.iter().map(|x| x.kind).collect();
+        assert!(kinds.contains(&FactKind::AppSigner) && kinds.contains(&FactKind::Channel));
+    }
+
+    #[test]
+    fn says_nothing_about_too_few_installs_or_a_field_nobody_agrees_on() {
+        let u = usual(rows(vec![mydm("A"), mydm("B")]), 80);
+        assert!(!u.enough && u.usual.is_empty() && u.differing.is_empty());
+        let u = usual(rows(vec![mydm("A"), mydm("B"), mydm("C")]), 80);
+        assert!(u.enough && u.differing.is_empty(), "{:?}", u.differing);
+        // An agent that reports no signer doesn't differ in it.
+        let mut quiet = mydm("A");
+        quiet.app_signer = None;
+        quiet.touched = None;
+        let u = usual(rows(vec![mydm("A"), mydm("A"), mydm("A"), quiet]), 80);
+        assert!(u.differing.is_empty(), "{:?}", u.differing);
+    }
 }

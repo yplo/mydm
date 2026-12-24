@@ -95,6 +95,9 @@ enum Cmd {
     /// Apps, the content store, agent releases and upstream app updates.
     #[command(subcommand, alias = "app")]
     Apps(AppsCmd),
+    /// Games devices report, where that is turned on (setting `inventory.games`).
+    #[command(subcommand)]
+    Games(GamesCmd),
     /// Windows updates from the update catalog and their approvals.
     #[command(subcommand)]
     Updates(UpdatesCmd),
@@ -170,6 +173,10 @@ enum Cmd {
     /// and a check now (deletes unused files when `storage.mode` is `prune`).
     #[command(subcommand)]
     Storage(StorageCmd),
+    /// Log forwarding: whether the audit log reaches the log server, a test message, older
+    /// entries. Its settings are `settings list --category syslog`.
+    #[command(subcommand)]
+    Syslog(SyslogCmd),
     /// Device reports that arrived while the server was busy: how many wait, which failed, retry.
     #[command(subcommand)]
     Ingest(IngestCmd),
@@ -187,12 +194,19 @@ enum Cmd {
     /// Requests from devices for apps the store doesn't offer (unapproved apps).
     #[command(subcommand, name = "store-requests", alias = "store-request")]
     StoreRequests(StoreRequestsCmd),
+    /// People's requests to take their device out of management.
+    #[command(subcommand, name = "removal-requests", alias = "removal-request")]
+    RemovalRequests(RemovalRequestsCmd),
     /// Web sites installed on devices as apps (docs/contracts/v1.md §28).
     #[command(subcommand, name = "web-apps", alias = "web-app")]
     WebApps(WebAppsCmd),
     /// Ready-made sets of free apps applied to a device group (PLAN.md, "Application templates").
     #[command(subcommand, name = "app-templates", alias = "app-template")]
     AppTemplates(AppTemplatesCmd),
+    /// The local administrator named after the organization, and the sign-in with a MyDM username,
+    /// in the default policies: what publishing would change, publish it, or say "not now".
+    #[command(subcommand, name = "company-admin")]
+    CompanyAdmin(CompanyAdminCmd),
     /// Recent audit log entries and whether the hash chain is intact.
     Audit {
         #[arg(long)]
@@ -275,7 +289,94 @@ struct Paging {
 }
 
 #[derive(Subcommand)]
+enum NamingCmd {
+    /// The default rule and those of the policies.
+    List,
+    /// Ready-made templates and the placeholders of your own.
+    Templates,
+    /// Change the default rule, e.g. "{initials}-{model}", and turn it on. A policy with the setting
+    /// Device naming overrides it for its groups. Devices already enrolled keep their names.
+    Set {
+        template: String,
+        /// Change the computer's own host name too, once.
+        #[arg(long)]
+        hostname: bool,
+        /// Restart Windows PCs for it when their update schedule allows it.
+        #[arg(long, requires = "hostname")]
+        restart: bool,
+    },
+    /// Turn the default rule off; devices keep the names it gave.
+    Off,
+    /// What a template would call the devices. Changes nothing.
+    Preview {
+        template: String,
+        /// The rule whose devices to list (ID); without it the default rule's.
+        #[arg(long)]
+        rule: Option<String>,
+        #[arg(long)]
+        hostname: bool,
+    },
+    /// Rename the devices a rule covers now, except those an admin named.
+    Apply {
+        /// The rule's ID.
+        rule: String,
+        /// Change their host names too.
+        #[arg(long)]
+        hostname: bool,
+        #[arg(long, requires = "hostname")]
+        restart: bool,
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+/// Devices prepared before they are handed out.
+#[derive(Subcommand)]
+enum WaitingCmd {
+    /// Those still waiting (with --paired, also those a device has taken over).
+    List {
+        #[arg(long)]
+        paired: bool,
+    },
+    /// Prepare a device and show its pairing code (once).
+    Add {
+        /// Becomes the device's asset tag.
+        name: String,
+        /// windows, linux, android or freebsd.
+        #[arg(long)]
+        platform: String,
+        /// Device group (name or ID).
+        #[arg(long)]
+        group: Option<String>,
+        /// Device user it will belong to (username or ID).
+        #[arg(long)]
+        user: Option<String>,
+        /// Android: fully_managed (default) or cope_work_profile.
+        #[arg(long)]
+        mode: Option<String>,
+        /// Android: save the QR code as SVG here (it is a secret: it holds the code).
+        #[arg(long)]
+        svg: Option<PathBuf>,
+    },
+    /// Make a new pairing code; the one before stops working.
+    Code {
+        id: String,
+        /// Android: save the QR code as SVG here (it is a secret: it holds the code).
+        #[arg(long)]
+        svg: Option<PathBuf>,
+    },
+    /// Delete a waiting device; its code stops working.
+    Delete { id: String },
+}
+
+#[derive(Subcommand)]
 enum DevicesCmd {
+    /// Waiting devices and their pairing codes.
+    #[command(subcommand)]
+    Waiting(WaitingCmd),
+    /// Naming rules: templates that name devices by themselves.
+    #[command(subcommand)]
+    Naming(NamingCmd),
     /// List devices.
     List {
         /// Search hostname, serial, asset tag and IMEI.
@@ -465,12 +566,23 @@ enum DevicesCmd {
     ReplacePreview { id: String },
     /// Replacements and their state.
     Replacements {
-        /// pending, enrolled, done, cancelled or expired.
+        /// waiting_approval, approved, denied, pending, enrolled, done, cancelled or expired.
         #[arg(long)]
         status: Option<String>,
     },
-    /// Cancel a replacement that still waits for its hardware (revokes its token).
+    /// Cancel a replacement that still waits for approval or its hardware (revokes its token).
     ReplaceCancel { replacement_id: String },
+    /// Approve a replacement another admin asked for (setting `devices.replace_approval`).
+    ReplaceApprove {
+        replacement_id: String,
+        /// Asks for confirmation unless --yes: the old device may be erased.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Deny a replacement that waits for approval.
+    ReplaceDeny { replacement_id: String },
+    /// Start an approved replacement: prints the one-use token (or QR data) for the new hardware.
+    ReplaceStart { replacement_id: String },
     /// Where the device has been (newest first; every read is audited).
     Locations {
         id: String,
@@ -484,6 +596,9 @@ enum DevicesCmd {
     },
     /// Ask the device for its location now.
     Locate { id: String },
+    /// What the network troubleshooter found and relaxed on the device, newest first
+    /// (docs/design/network-troubleshooter.md).
+    Netcheck { id: String },
     /// Approve installing the packages this Linux device's settings need (contract §48). Only what
     /// its policy allows under "Automatic setup of what settings need".
     Setup {
@@ -504,6 +619,22 @@ enum DevicesCmd {
     /// Lost mode: a full-screen message, location every 2 minutes (contract §42).
     #[command(subcommand)]
     LostMode(LostModeCmd),
+    /// Rename a device in MyDM, and with --hostname the computer itself (Windows, Linux, FreeBSD).
+    Rename {
+        id: String,
+        /// The new name.
+        #[arg(required_unless_present = "reset")]
+        name: Option<String>,
+        /// Show the host name the device reports again.
+        #[arg(long, conflicts_with_all = ["name", "hostname"])]
+        reset: bool,
+        /// Change the computer's own host name too. Windows uses it after a restart.
+        #[arg(long)]
+        hostname: bool,
+        /// Restart a Windows PC when its update schedule allows it.
+        #[arg(long, requires = "hostname")]
+        restart: bool,
+    },
     /// Change the asset tag or the device user.
     Set {
         id: String,
@@ -798,6 +929,39 @@ enum PoliciesCmd {
     },
     /// Setting types the server knows (type@major), with their platforms.
     SettingTypes,
+    /// Preview a stacked policy from a JSON file (`{"stack":{…},"settings":[…]}`, `-` reads
+    /// stdin): the resolved settings, where each comes from, relaxed compliance rules and problems
+    /// (docs/design/policy-stacking.md). Changes nothing. `publish -f` takes the same file.
+    Resolve {
+        #[arg(long, short = 'f')]
+        file: PathBuf,
+        /// The policy the stack is for (checks loops and what a publish would refuse).
+        #[arg(long)]
+        policy: Option<String>,
+    },
+    /// What a policy (or with --template, a template) is built from and what is built from it.
+    Deps {
+        policy: String,
+        #[arg(long)]
+        template: bool,
+    },
+    /// Bring the stacked policies built on this policy (or template) up to date with it: drafts,
+    /// or with --publish new versions (docs/design/policy-stacking.md).
+    RefreshDependents {
+        policy: String,
+        #[arg(long)]
+        template: bool,
+        #[arg(long)]
+        publish: bool,
+        /// Pinned layers move to the latest version too.
+        #[arg(long)]
+        move_pins: bool,
+        /// Only show what would change.
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long)]
+        confirm_warnings: bool,
+    },
     /// Which devices can carry out a version's (default: the latest) or the draft's settings,
     /// from what they last reported; server gaps are printed first
     /// (docs/design/dependency-checks-and-automatic-setup.md). Changes nothing.
@@ -893,6 +1057,36 @@ struct TokenOpts {
 }
 
 #[derive(Subcommand)]
+enum GamesCmd {
+    /// Games with how many devices have them.
+    List {
+        /// Part of the name.
+        #[arg(long, short = 'q')]
+        search: Option<String>,
+        /// windows, linux or android.
+        #[arg(long)]
+        platform: Option<String>,
+        /// steam, epic, gog, xbox or android.
+        #[arg(long)]
+        launcher: Option<String>,
+        /// Device group (name or ID).
+        #[arg(long)]
+        group: Option<String>,
+        #[arg(long)]
+        limit: Option<i64>,
+    },
+    /// The devices that have one game.
+    Devices {
+        /// steam, epic, gog, xbox or android.
+        launcher: String,
+        /// The launcher's ID of the game (`games list` shows it).
+        id: String,
+        #[arg(long, default_value = "windows")]
+        platform: String,
+    },
+}
+
+#[derive(Subcommand)]
 enum AppsCmd {
     /// The app catalog.
     List,
@@ -904,6 +1098,8 @@ enum AppsCmd {
         #[arg(long)]
         limit: Option<u32>,
     },
+    /// Where the app usually comes from, and the installs that differ (`-o json` also has the usual values).
+    UsualOrigin { id: String },
     /// Upload an Android APK (returns the app and a ready setting).
     UploadAndroid {
         file: PathBuf,
@@ -1274,9 +1470,15 @@ enum DriversCmd {
     /// every driver with --all-drivers. Windows Update installs no drivers there either.
     Block {
         /// Only this driver.
-        #[arg(conflicts_with_all = ["class", "provider", "all_drivers"],
-              required_unless_present_any = ["class", "provider", "all_drivers"])]
+        #[arg(conflicts_with_all = ["class", "provider", "all_drivers", "package"],
+              required_unless_present_any = ["class", "provider", "all_drivers", "package"])]
         update_id: Option<String>,
+        /// The platform whose drivers are blocked: windows (default), linux or freebsd.
+        #[arg(long, value_parser = ["windows", "linux", "freebsd"])]
+        platform: Option<String>,
+        /// Linux and FreeBSD: one driver package, held where it is installed.
+        #[arg(long, conflicts_with_all = ["class", "provider", "all_drivers"])]
+        package: Option<String>,
         /// Drivers of this class, e.g. Display.
         #[arg(long)]
         class: Option<String>,
@@ -1297,6 +1499,49 @@ enum DriversCmd {
     },
     /// Lift a block (its ID from `drivers blocks`).
     Unblock { block_id: String },
+    /// Linux or FreeBSD driver packages from your feeds for hardware that platform's devices
+    /// report, with how many devices each is an update for.
+    Packages {
+        #[arg(long, value_parser = ["linux", "freebsd"])]
+        platform: String,
+        /// Count devices of this group only (name or ID).
+        #[arg(long)]
+        group: Option<String>,
+    },
+    /// Approve a Linux or FreeBSD driver package version: install, or uninstall (roll back where
+    /// MyDM installed it). The package is tracked so staging fetches and checks it.
+    PackageApprove {
+        /// The feed (ID, from `drivers packages`).
+        #[arg(long)]
+        feed: String,
+        package: String,
+        version: String,
+        #[arg(long, required_unless_present = "all_groups")]
+        group: Option<String>,
+        #[arg(long, conflicts_with = "group")]
+        all_groups: bool,
+        #[arg(long, default_value = "install", value_parser = ["install", "uninstall"])]
+        action: String,
+        /// Its kernel modules are signed with a key the devices' firmware trusts (Secure Boot).
+        #[arg(long)]
+        signed_for_secure_boot: Option<bool>,
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Packages linked to hardware by hand.
+    Links,
+    /// Link a feed package to a hardware ID a device of the platform reports (packages that
+    /// don't declare their hardware, FreeBSD's above all).
+    Link {
+        #[arg(long, value_parser = ["linux", "freebsd"])]
+        platform: String,
+        #[arg(long)]
+        feed: String,
+        package: String,
+        hardware_id: String,
+    },
+    /// Remove a link (its ID from `drivers links`).
+    Unlink { link_id: String },
     /// Remove a driver that was added by hand and isn't approved anywhere.
     Remove {
         update_id: String,
@@ -1375,6 +1620,18 @@ enum BootCmd {
         profile: Option<String>,
         #[arg(long)]
         hostname: Option<String>,
+    },
+    /// Register many machines from a CSV file with a header row: serial, uuid or mac (several
+    /// MAC addresses separated by `;`), profile (name or ID) and hostname. Each is erased and
+    /// installed at its next network boot; check the file first with --dry-run.
+    ImportHosts {
+        file: PathBuf,
+        /// Install profile (ID or name) for rows that name none.
+        #[arg(long)]
+        profile: Option<String>,
+        /// Check every row and register nothing.
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Assign an install profile to machines that already booted, or to enrolled devices. Machines
     /// without an enrolled device are erased and installed at their next network boot.
@@ -1908,6 +2165,20 @@ enum ServicesCmd {
 }
 
 #[derive(Subcommand)]
+enum SyslogCmd {
+    /// On or off, how many entries wait, the last error.
+    Show,
+    /// Send one marked message with the saved settings and say what came of it.
+    Test,
+    /// Send every entry from a moment on (again), for a log server that is new or lost them.
+    Resend {
+        /// Start, e.g. 2026-12-01T00:00:00Z.
+        #[arg(long)]
+        since: String,
+    },
+}
+
+#[derive(Subcommand)]
 enum StorageCmd {
     /// The last check (made now, reporting only, when there is none or it is over an hour old).
     Show,
@@ -1939,6 +2210,43 @@ enum BackupsCmd {
     List,
     /// Start a backup now (it runs in the background; see `list`).
     Run,
+}
+
+#[derive(Subcommand)]
+enum CompanyAdminCmd {
+    /// What would be added to each default policy, and which devices, users and boot profiles it
+    /// concerns. Changes nothing.
+    Review {
+        /// The account name to look at (default: made from the organization's name).
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Add it to the default policies and publish them. Every part is optional.
+    Publish {
+        /// The account name (default: made from the organization's name).
+        #[arg(long)]
+        name: Option<String>,
+        /// Platforms that get the administrator: windows, linux, freebsd (comma separated).
+        #[arg(long, value_delimiter = ',')]
+        admin: Vec<String>,
+        /// Platforms that get the sign-in with a MyDM username: windows, linux.
+        #[arg(long, value_delimiter = ',')]
+        signin: Vec<String>,
+        /// Also disable the built-in Windows Administrator once the new one works.
+        #[arg(long)]
+        disable_builtin: bool,
+        /// Publish for these platforms although some agents are too old to leave an account of
+        /// this name alone.
+        #[arg(long, value_delimiter = ',')]
+        accept_old_agents: Vec<String>,
+        /// Boot profiles (ID; repeat) whose typed-in administrators are replaced by this one.
+        #[arg(long = "boot-profile")]
+        profiles: Vec<String>,
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Leave the policies as they are; the upgrade check stops asking.
+    NotNow,
 }
 
 #[derive(Subcommand)]
@@ -2455,6 +2763,42 @@ enum StoreRequestsCmd {
         #[arg(long)]
         note: Option<String>,
     },
+}
+
+#[derive(Subcommand)]
+enum RemovalRequestsCmd {
+    /// Requests, newest first (pending only unless --state says otherwise).
+    List {
+        /// pending, approved, declined, withdrawn, cancelled, completed, failed or closed; `all`
+        /// for every state.
+        #[arg(long, default_value = "pending")]
+        state: String,
+        /// Only this device.
+        #[arg(long)]
+        device: Option<String>,
+        #[arg(long)]
+        limit: Option<u32>,
+    },
+    /// Approve: the device is unenrolled at its next sync, after a notice to the person.
+    Approve {
+        id: String,
+        /// Windows and Linux: keep the security settings on the device.
+        #[arg(long)]
+        keep_settings: bool,
+        /// Windows and Linux: leave the agent installed.
+        #[arg(long)]
+        keep_agent: bool,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    /// Decline, with a note the device shows.
+    Decline {
+        id: String,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    /// Take an approval back, as long as the device hasn't left.
+    Cancel { id: String },
 }
 
 #[derive(Subcommand)]
@@ -2994,6 +3338,7 @@ pub async fn run(cli: Cli) -> Result<()> {
         Cmd::Policies(c) => policies(&ctx, c).await,
         Cmd::Enroll(c) => enroll(&ctx, c).await,
         Cmd::Apps(c) => apps(&ctx, c).await,
+        Cmd::Games(c) => games(&ctx, c).await,
         Cmd::Updates(c) => updates(&ctx, c).await,
         Cmd::Drivers(c) => drivers(&ctx, c).await,
         Cmd::Boot(c) => boot(&ctx, c).await,
@@ -3148,6 +3493,59 @@ pub async fn run(cli: Cli) -> Result<()> {
             }
             Ok(())
         }
+        Cmd::CompanyAdmin(cmd) => {
+            let c = ctx.client()?;
+            let path = "upgrade/company-admin";
+            let query = |n: Option<String>| match n {
+                Some(n) => vec![("name".to_string(), n)],
+                None => vec![],
+            };
+            match cmd {
+                CompanyAdminCmd::Review { name } => {
+                    let v = c.get(path, &query(name)).await?;
+                    ctx.out.object(&v);
+                }
+                CompanyAdminCmd::Publish {
+                    name,
+                    admin,
+                    signin,
+                    disable_builtin,
+                    accept_old_agents,
+                    profiles,
+                    yes,
+                } => {
+                    let r = c.get(path, &query(name)).await?;
+                    let name = r["name"].as_str().unwrap_or_default().to_string();
+                    let mut platforms: Vec<&String> = admin.iter().chain(&signin).collect();
+                    platforms.sort();
+                    platforms.dedup();
+                    if platforms.is_empty() && profiles.is_empty() {
+                        bail!("nothing chosen: name platforms with --admin or --signin");
+                    }
+                    let platforms: Vec<Value> = platforms
+                        .into_iter()
+                        .map(|p| {
+                            json!({"platform": p, "admin": admin.contains(p), "signin": signin.contains(p),
+                                   "accept_old_agents": accept_old_agents.contains(p)})
+                        })
+                        .collect();
+                    confirm(
+                        yes,
+                        &format!("publish the default policies (administrator `{name}`)"),
+                        "publish",
+                    )?;
+                    let body = json!({"name": name, "platforms": platforms,
+                                      "disable_builtin": disable_builtin, "profiles": profiles});
+                    let v = c.post(path, &body).await?;
+                    ctx.out.object(&v);
+                }
+                CompanyAdminCmd::NotNow => {
+                    c.post(&format!("{path}/not-now"), &json!({})).await?;
+                    eprintln!("the policies stay as they are");
+                }
+            }
+            Ok(())
+        }
         Cmd::Ingest(cmd) => {
             let c = ctx.client()?;
             match cmd {
@@ -3169,6 +3567,24 @@ pub async fn run(cli: Cli) -> Result<()> {
                     c.post(&format!("ingest/{id}/retry"), &json!({})).await?;
                     eprintln!("report {id} is in the queue again");
                 }
+            }
+            Ok(())
+        }
+        Cmd::Syslog(cmd) => {
+            let c = ctx.client()?;
+            let v = match cmd {
+                SyslogCmd::Show => c.get("syslog", &[]).await?,
+                SyslogCmd::Test => c.post("syslog/test", &json!({})).await?,
+                SyslogCmd::Resend { since } => {
+                    c.post("syslog/resend", &json!({"since": since})).await?
+                }
+            };
+            if let Some(e) = v["last_error"].as_str() {
+                eprintln!("the audit log doesn't reach the log server: {e}");
+            }
+            ctx.out.object(&v);
+            if v["ok"] == json!(false) {
+                anyhow::bail!("{}", v["error"].as_str().unwrap_or("the test failed"));
             }
             Ok(())
         }
@@ -3216,6 +3632,8 @@ pub async fn run(cli: Cli) -> Result<()> {
                     "storage budget reached: {} unused files planned, {} deleted",
                     v["planned_files"], v["deleted_files"]
                 );
+            } else if let Some(on) = v["projection"]["on"].as_str() {
+                eprintln!("at the present growth the storage budget is reached around {on}");
             }
             ctx.out.object(&v);
             Ok(())
@@ -3555,6 +3973,65 @@ pub async fn run(cli: Cli) -> Result<()> {
                     ctx.out.object(&v);
                 }
             }
+            Ok(())
+        }
+        Cmd::RemovalRequests(r) => {
+            let c = ctx.client()?;
+            let (id, what, body) = match r {
+                RemovalRequestsCmd::List {
+                    state,
+                    device,
+                    limit,
+                } => {
+                    let v = c
+                        .get(
+                            "removal-requests",
+                            &params(&[
+                                ("state", (state != "all").then_some(state)),
+                                ("device_id", device),
+                                ("limit", limit.map(|l| l.to_string())),
+                            ]),
+                        )
+                        .await?;
+                    ctx.out.list(
+                        &v,
+                        Some("items"),
+                        &[
+                            "id",
+                            "hostname",
+                            "platform",
+                            "user_name",
+                            "reason",
+                            "state",
+                            "requested_at",
+                        ],
+                    );
+                    return Ok(());
+                }
+                RemovalRequestsCmd::Approve {
+                    id,
+                    keep_settings,
+                    keep_agent,
+                    note,
+                } => {
+                    let mut body = json!({ "note": note });
+                    if keep_settings {
+                        body["settings"] = json!("keep");
+                    }
+                    if keep_agent {
+                        body["keep_agent"] = json!(true);
+                    }
+                    (id, "approve", body)
+                }
+                RemovalRequestsCmd::Decline { id, note } => {
+                    (id, "decline", json!({ "note": note }))
+                }
+                RemovalRequestsCmd::Cancel { id } => (id, "cancel", json!({})),
+            };
+            let v = c
+                .post(&format!("removal-requests/{}/{what}", seg(&id)), &body)
+                .await?;
+            ctx.out.object(&v);
             Ok(())
         }
         Cmd::Audit { limit } => {
@@ -4096,6 +4573,8 @@ async fn command(
 async fn devices(ctx: &Ctx, cmd: DevicesCmd) -> Result<()> {
     let c = ctx.client()?;
     match cmd {
+        DevicesCmd::Waiting(cmd) => waiting_devices(ctx, &c, cmd).await?,
+        DevicesCmd::Naming(cmd) => naming_rules(ctx, &c, cmd).await?,
         DevicesCmd::List {
             search,
             platform,
@@ -4386,11 +4865,62 @@ async fn devices(ctx: &Ctx, cmd: DevicesCmd) -> Result<()> {
                 ],
             );
         }
+        DevicesCmd::ReplaceApprove {
+            replacement_id,
+            yes,
+        } => {
+            confirm(
+                yes,
+                &format!("Approve replacement {replacement_id}; the old device may be erased"),
+                "approve",
+            )?;
+            let v = c
+                .post(
+                    &format!("replacements/{}/approve", seg(&replacement_id)),
+                    &json!({}),
+                )
+                .await?;
+            ctx.out.object(&v);
+        }
+        DevicesCmd::ReplaceDeny { replacement_id } => {
+            let v = c
+                .post(
+                    &format!("replacements/{}/deny", seg(&replacement_id)),
+                    &json!({}),
+                )
+                .await?;
+            ctx.out.object(&v);
+        }
+        DevicesCmd::ReplaceStart { replacement_id } => {
+            let v = c
+                .post(
+                    &format!("replacements/{}/start", seg(&replacement_id)),
+                    &json!({}),
+                )
+                .await?;
+            ctx.out.object(&v);
+        }
         DevicesCmd::ReplaceCancel { replacement_id } => {
             let v = c
                 .delete(&format!("replacements/{}", seg(&replacement_id)))
                 .await?;
             ctx.out.object(&v);
+        }
+        DevicesCmd::Netcheck { id } => {
+            let v = c
+                .get(&format!("devices/{}/network-reports", seg(&id)), &[])
+                .await?;
+            ctx.out.list(
+                &v,
+                Some("items"),
+                &[
+                    "started_at",
+                    "trigger",
+                    "recovered_by",
+                    "relaxed",
+                    "received_at",
+                ],
+            );
         }
         DevicesCmd::Locations {
             id,
@@ -4481,6 +5011,21 @@ async fn devices(ctx: &Ctx, cmd: DevicesCmd) -> Result<()> {
         }
         DevicesCmd::LostMode(LostModeCmd::Stop { id }) => {
             let v = c.delete(&format!("devices/{}/lost-mode", seg(&id))).await?;
+            ctx.out.object(&v);
+        }
+        DevicesCmd::Rename {
+            id,
+            name,
+            reset: _,
+            hostname,
+            restart,
+        } => {
+            let v = c
+                .post(
+                    &format!("devices/{}/rename", seg(&id)),
+                    &json!({"name": name, "change_hostname": hostname, "restart": restart}),
+                )
+                .await?;
             ctx.out.object(&v);
         }
         DevicesCmd::Set {
@@ -5029,13 +5574,110 @@ async fn policies(ctx: &Ctx, cmd: PoliciesCmd) -> Result<()> {
                     .cloned()
                     .ok_or_else(|| anyhow!("{}: no `settings` array", file.display()))?,
             };
+            // A stacked policy's file also carries its layers and exceptions.
+            let mut body = json!({ "settings": settings });
+            if let Some(stack) = doc.get("stack") {
+                body["stack"] = stack.clone();
+            }
             let v = c
-                .post(
-                    &format!("policies/{}/versions", seg(&id)),
-                    &json!({ "settings": settings }),
-                )
+                .post(&format!("policies/{}/versions", seg(&id)), &body)
                 .await?;
             ctx.out.object(&v);
+        }
+        PoliciesCmd::Resolve { file, policy } => {
+            let doc = json_file(&file)?;
+            let mut body = json!({
+                "stack": doc.get("stack").cloned().ok_or_else(|| anyhow!("{}: no `stack` object", file.display()))?,
+                "settings": doc.get("settings").cloned().unwrap_or(json!([])),
+            });
+            if let Some(p) = policy {
+                body["policy_id"] = json!(policy_id(&c, &p).await?);
+            }
+            let v = c.post("policy-stacks/resolve", &body).await?;
+            if ctx.out.format == Format::Json {
+                ctx.out.json(&v);
+            } else {
+                for p in v["problems"].as_array().into_iter().flatten() {
+                    println!("problem: {}", p.as_str().unwrap_or_default());
+                }
+                ctx.out
+                    .list(&v, Some("trace"), &["type", "id", "layer", "exceptions"]);
+                let relaxed = v["relaxed_rules"].as_array().map(Vec::len).unwrap_or(0);
+                println!(
+                    "{} settings, {relaxed} compliance rules relaxed",
+                    v["settings"].as_array().map(Vec::len).unwrap_or(0)
+                );
+            }
+        }
+        PoliciesCmd::Deps { policy, template } => {
+            let path = if template {
+                format!("policy-templates/{}/dependencies", seg(&policy))
+            } else {
+                format!(
+                    "policies/{}/dependencies",
+                    seg(&policy_id(&c, &policy).await?)
+                )
+            };
+            let v = c.get(&path, &[]).await?;
+            if ctx.out.format == Format::Json {
+                ctx.out.json(&v);
+            } else {
+                for l in v["built_from"].as_array().into_iter().flatten() {
+                    println!(
+                        "built from: {} {}",
+                        l["kind"].as_str().unwrap_or_default(),
+                        l["name"]
+                            .as_str()
+                            .or(l["template_id"].as_str())
+                            .unwrap_or_default()
+                    );
+                }
+                ctx.out.list(
+                    &v,
+                    Some("used_by"),
+                    &[
+                        "policy_id",
+                        "name",
+                        "version",
+                        "base_version",
+                        "follow_latest",
+                        "base_changed",
+                        "has_draft",
+                    ],
+                );
+            }
+        }
+        PoliciesCmd::RefreshDependents {
+            policy,
+            template,
+            publish,
+            move_pins,
+            dry_run,
+            confirm_warnings,
+        } => {
+            let path = if template {
+                format!("policy-templates/{}/refresh-dependents", seg(&policy))
+            } else {
+                format!(
+                    "policies/{}/refresh-dependents",
+                    seg(&policy_id(&c, &policy).await?)
+                )
+            };
+            let v = c
+                .post(&path, &json!({"publish": publish, "move_pins": move_pins, "dry_run": dry_run, "confirm_warnings": confirm_warnings}))
+                .await?;
+            ctx.out.list(
+                &v,
+                Some("items"),
+                &[
+                    "policy_id",
+                    "name",
+                    "outcome",
+                    "version",
+                    "changed",
+                    "problems",
+                ],
+            );
         }
         PoliciesCmd::Draft { policy, file } => {
             let id = policy_id(&c, &policy).await?;
@@ -5201,6 +5843,176 @@ fn print_readiness(ctx: &Ctx, v: &Value) {
             "not_reported",
         ],
     );
+}
+
+async fn naming_rules(ctx: &Ctx, c: &Client, cmd: NamingCmd) -> Result<()> {
+    match cmd {
+        NamingCmd::List => {
+            let v = c.get("naming-rules", &[]).await?;
+            ctx.out.list(
+                &v,
+                Some("items"),
+                &[
+                    "id",
+                    "device_group_name",
+                    "policy_name",
+                    "enabled",
+                    "template",
+                    "change_hostname",
+                    "named_devices",
+                ],
+            );
+        }
+        NamingCmd::Templates => {
+            let v = c.get("naming-rules", &[]).await?;
+            ctx.out.list(&v, Some("presets"), &["name", "template"]);
+        }
+        NamingCmd::Set {
+            template,
+            hostname,
+            restart,
+        } => {
+            let b = json!({"enabled": true, "template": template,
+                           "change_hostname": hostname, "restart": restart});
+            let v = c.call(Method::PUT, "naming-rules", &[], Some(&b)).await?;
+            ctx.out.object(&v);
+        }
+        NamingCmd::Off => {
+            let v = c.get("naming-rules", &[]).await?;
+            let mut b = v["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|r| r["policy_id"].is_null())
+                .cloned()
+                .context("the server has no default naming rule")?;
+            b["enabled"] = json!(false);
+            let v = c.call(Method::PUT, "naming-rules", &[], Some(&b)).await?;
+            ctx.out.object(&v);
+        }
+        NamingCmd::Preview {
+            template,
+            rule,
+            hostname,
+        } => {
+            let b = json!({"rule_id": rule, "template": template, "change_hostname": hostname});
+            let v = c.post("naming-rules/preview", &b).await?;
+            ctx.out.list(
+                &v,
+                Some("items"),
+                &["device_id", "current", "name", "hostname", "missing"],
+            );
+        }
+        NamingCmd::Apply {
+            rule,
+            hostname,
+            restart,
+            yes,
+        } => {
+            confirm(yes, "Rename the devices this rule covers", "rename")?;
+            let v = c
+                .post(
+                    &format!("naming-rules/{}/apply", seg(&rule)),
+                    &json!({"change_hostname": hostname, "restart": restart}),
+                )
+                .await?;
+            ctx.out.object(&v);
+        }
+    }
+    Ok(())
+}
+
+async fn waiting_devices(ctx: &Ctx, c: &Client, cmd: WaitingCmd) -> Result<()> {
+    match cmd {
+        WaitingCmd::List { paired } => {
+            let q = [("paired".to_string(), paired.to_string())];
+            let v = c.get("waiting-devices", &q).await?;
+            ctx.out.list(
+                &v,
+                None,
+                &[
+                    "id",
+                    "name",
+                    "platform",
+                    "status",
+                    "code_expires_at",
+                    "primary_user_name",
+                ],
+            );
+        }
+        WaitingCmd::Add {
+            name,
+            platform,
+            group,
+            user,
+            mode,
+            svg,
+        } => {
+            let mut body = json!({"name": name, "platform": platform});
+            if let Some(g) = group {
+                body["device_group_id"] = json!(group_id(c, &g).await?);
+            }
+            if let Some(u) = user {
+                body["primary_user_id"] = json!(end_user_id(c, &u).await?);
+            }
+            if let Some(m) = mode {
+                body["management_mode"] = json!(m);
+            }
+            let v = c.post("waiting-devices", &body).await?;
+            show_pairing_code(ctx, &v, svg.as_deref())?;
+        }
+        WaitingCmd::Code { id, svg } => {
+            let v = c
+                .post(&format!("waiting-devices/{}/code", seg(&id)), &json!({}))
+                .await?;
+            show_pairing_code(ctx, &v, svg.as_deref())?;
+        }
+        WaitingCmd::Delete { id } => {
+            c.delete(&format!("waiting-devices/{}", seg(&id))).await?;
+            eprintln!("Deleted; its pairing code no longer works.");
+        }
+    }
+    Ok(())
+}
+
+fn show_pairing_code(ctx: &Ctx, v: &Value, svg: Option<&std::path::Path>) -> Result<()> {
+    if let Some(p) = svg {
+        match v["qr_svg"].as_str() {
+            Some(s) => {
+                std::fs::write(p, s).with_context(|| format!("writing {}", p.display()))?;
+                eprintln!(
+                    "QR code saved to {} (it holds the code: keep it private)",
+                    p.display()
+                );
+            }
+            // The code itself must still be shown: it is in this answer only.
+            None => eprintln!("The server sent no QR code (only Android has one, once an agent release is uploaded)."),
+        }
+    }
+    if ctx.out.format == Format::Json {
+        ctx.out.json(v);
+        return Ok(());
+    }
+    let w = &v["waiting_device"];
+    ctx.out.object(w);
+    println!();
+    println!("Pairing code (shown once, for one device):");
+    println!("{}", v["code"].as_str().unwrap_or("-"));
+    let command = match w["platform"].as_str() {
+        Some("windows") => "windows_powershell",
+        Some("linux") => "linux_bash",
+        Some("freebsd") => "freebsd_sh",
+        _ => "",
+    };
+    if let Some(line) = v["commands"][command].as_str() {
+        println!();
+        println!("Command to run on the device (holds the code):");
+        println!("{line}");
+    }
+    if let Some(note) = unsigned_windows_note(&v["windows_agent"]) {
+        eprintln!("\n{note}");
+    }
+    Ok(())
 }
 
 // ---- enrollment ------------------------------------------------------------------------------
@@ -5379,6 +6191,54 @@ async fn enroll(ctx: &Ctx, cmd: EnrollCmd) -> Result<()> {
 
 // ---- apps and updates ------------------------------------------------------------------------
 
+async fn games(ctx: &Ctx, cmd: GamesCmd) -> Result<()> {
+    let c = ctx.client()?;
+    match cmd {
+        GamesCmd::List {
+            search,
+            platform,
+            launcher,
+            group,
+            limit,
+        } => {
+            let group = match group {
+                Some(g) => Some(group_id(&c, &g).await?),
+                None => None,
+            };
+            let q = params(&[
+                ("q", search),
+                ("platform", platform),
+                ("launcher", launcher),
+                ("device_group_id", group),
+                ("limit", limit.map(|l| l.to_string())),
+            ]);
+            let v = c.get("games", &q).await?;
+            ctx.out
+                .list(&v, None, &["platform", "launcher", "id", "name", "devices"]);
+            if ctx.out.format != Format::Json {
+                eprintln!(
+                    "{} of {} devices report games.",
+                    v["reporting"], v["devices"]
+                );
+            }
+        }
+        GamesCmd::Devices {
+            launcher,
+            id,
+            platform,
+        } => {
+            let q = params(&[
+                ("platform", Some(platform)),
+                ("launcher", Some(launcher)),
+                ("id", Some(id)),
+            ]);
+            let v = c.get("games/devices", &q).await?;
+            ctx.out.list(&v, None, &["device_id", "hostname", "path"]);
+        }
+    }
+    Ok(())
+}
+
 async fn apps(ctx: &Ctx, cmd: AppsCmd) -> Result<()> {
     let c = ctx.client()?;
     match cmd {
@@ -5415,6 +6275,29 @@ async fn apps(ctx: &Ctx, cmd: AppsCmd) -> Result<()> {
                     "trace.programs.0.path",
                 ],
             );
+        }
+        AppsCmd::UsualOrigin { id } => {
+            let v = c
+                .get(&format!("apps/{}/usual-origin", seg(&id)), &[])
+                .await?;
+            if ctx.out.format == Format::Json {
+                ctx.out.json(&v);
+            } else {
+                ctx.out.list(
+                    &json!({ "items": v["differing"] }),
+                    None,
+                    &[
+                        "hostname",
+                        "version",
+                        "sensitive",
+                        "differences.0.kind",
+                        "differences.0.found",
+                    ],
+                );
+                if v["enough"] == json!(false) {
+                    eprintln!("Too few devices report the app's origin to say what is usual.");
+                }
+            }
         }
         AppsCmd::UploadAndroid { file, name } => {
             let extra: Vec<(&str, String)> = name.map(|n| ("x-app-name", n)).into_iter().collect();
@@ -6146,16 +7029,20 @@ async fn drivers(ctx: &Ctx, cmd: DriversCmd) -> Result<()> {
                 Some("blocks"),
                 &[
                     "id",
+                    "platform",
                     "device_group_id",
                     "driver_class",
                     "provider",
                     "update_id",
+                    "package",
                     "reason",
                 ],
             );
         }
         DriversCmd::Block {
             update_id,
+            platform,
+            package,
             class,
             provider,
             all_drivers,
@@ -6171,7 +7058,8 @@ async fn drivers(ctx: &Ctx, cmd: DriversCmd) -> Result<()> {
                 .post(
                     "drivers/blocks",
                     &json!({"group_id": group, "update_id": update_id, "driver_class": class,
-                            "provider": provider, "all_drivers": all_drivers, "reason": reason}),
+                            "provider": provider, "all_drivers": all_drivers, "reason": reason,
+                            "platform": platform, "package": package}),
                 )
                 .await?;
             ctx.out.object(&v);
@@ -6179,6 +7067,79 @@ async fn drivers(ctx: &Ctx, cmd: DriversCmd) -> Result<()> {
         DriversCmd::Unblock { block_id } => {
             let v = c
                 .delete(&format!("drivers/blocks/{}", seg(&block_id)))
+                .await?;
+            ctx.out.object(&v);
+        }
+        DriversCmd::Packages { platform, group } => {
+            let mut q = vec![("platform".to_string(), platform)];
+            if let Some(g) = group {
+                q.push(("group_id".to_string(), group_id(&c, &g).await?));
+            }
+            let v = c.get("drivers/packages", &q).await?;
+            ctx.out.list(
+                &v,
+                Some("packages"),
+                &[
+                    "package_id",
+                    "version",
+                    "feed_name",
+                    "release",
+                    "devices_needing",
+                    "devices_keeping_own",
+                    "feed_id",
+                ],
+            );
+        }
+        DriversCmd::PackageApprove {
+            feed,
+            package,
+            version,
+            group,
+            all_groups: _,
+            action,
+            signed_for_secure_boot,
+            reason,
+        } => {
+            let group = match group {
+                Some(g) => Some(group_id(&c, &g).await?),
+                None => None,
+            };
+            let v = c
+                .post(
+                    "drivers/packages/approve",
+                    &json!({"feed_id": feed, "package_id": package, "version": version,
+                            "group_id": group, "action": action,
+                            "signed_for_secure_boot": signed_for_secure_boot, "reason": reason}),
+                )
+                .await?;
+            ctx.out.object(&v);
+        }
+        DriversCmd::Links => {
+            let v = c.get("drivers/packages/links", &[]).await?;
+            ctx.out.list(
+                &v,
+                Some("links"),
+                &["id", "platform", "package_id", "hardware_id", "feed_id"],
+            );
+        }
+        DriversCmd::Link {
+            platform,
+            feed,
+            package,
+            hardware_id,
+        } => {
+            let v = c
+                .post(
+                    "drivers/packages/links",
+                    &json!({"platform": platform, "feed_id": feed, "package_id": package,
+                            "hardware_id": hardware_id}),
+                )
+                .await?;
+            ctx.out.object(&v);
+        }
+        DriversCmd::Unlink { link_id } => {
+            let v = c
+                .delete(&format!("drivers/packages/links/{}", seg(&link_id)))
                 .await?;
             ctx.out.object(&v);
         }
@@ -6386,6 +7347,49 @@ async fn boot(ctx: &Ctx, cmd: BootCmd) -> Result<()> {
             )
             .await?
         }
+        BootCmd::ImportHosts {
+            file,
+            profile,
+            dry_run,
+        } => {
+            let text = std::fs::read_to_string(&file)
+                .with_context(|| format!("reading {}", file.display()))?;
+            let mut machines = machines_from_csv(&text)?;
+            // Names are looked up once each; an unknown one stops the import before it starts.
+            let mut ids: std::collections::HashMap<String, String> = Default::default();
+            for m in &mut machines {
+                let named = m
+                    .remove("profile")
+                    .and_then(|v| v.as_str().map(String::from));
+                if let Some(p) = named.or_else(|| profile.clone()) {
+                    if !ids.contains_key(&p) {
+                        let id = profile_id(&c, &p).await?;
+                        ids.insert(p.clone(), id);
+                    }
+                    m.insert("profile_id".into(), json!(ids[&p]));
+                }
+            }
+            let v = c
+                .post(
+                    "boot/hosts/import",
+                    &json!({"machines": machines, "dry_run": dry_run}),
+                )
+                .await?;
+            eprintln!(
+                "{} {}, {} already registered, {} enrolled, {} not valid",
+                v["registered"],
+                if dry_run { "to register" } else { "registered" },
+                v["existing"],
+                v["enrolled"],
+                v["invalid"]
+            );
+            ctx.out.list(&v, Some("rows"), &["row", "result", "error"]);
+            // A script must notice machines that were left out.
+            if v["invalid"].as_u64().unwrap_or(0) > 0 {
+                bail!("{} row(s) not valid; see `error`", v["invalid"]);
+            }
+            return Ok(());
+        }
         BootCmd::AssignProfile {
             profile,
             clear: _,
@@ -6573,6 +7577,66 @@ fn users_from_csv(text: &str) -> Result<Value> {
         })
         .collect();
     Ok(json!({ "users": users }))
+}
+
+/// CSV with a header row into the machines of `boot/hosts/import`; `profile` is still the name or
+/// ID the file gives. MAC addresses may be written with `:`, `-`, `.` or nothing between.
+fn machines_from_csv(text: &str) -> Result<Vec<Map<String, Value>>> {
+    let rows = crate::csv::parse(text).map_err(|e| anyhow!(e))?;
+    let Some((head, body)) = rows.split_first() else {
+        bail!("the file is empty");
+    };
+    let cols: Vec<Option<&str>> = head
+        .iter()
+        .map(|h| {
+            let k = h.trim().to_ascii_lowercase().replace([' ', '-'], "_");
+            Some(match k.as_str() {
+                "serial" | "serial_number" | "service_tag" => "serial",
+                "uuid" | "smbios_uuid" | "system_uuid" => "smbios_uuid",
+                "mac" | "macs" | "mac_address" | "mac_addresses" => "macs",
+                "profile" | "boot_profile" | "install_profile" => "profile",
+                "hostname" | "host_name" | "computer_name" | "name" => "hostname",
+                _ => return None,
+            })
+        })
+        .collect();
+    if !["serial", "smbios_uuid", "macs"]
+        .iter()
+        .any(|k| cols.contains(&Some(k)))
+    {
+        bail!("the header row needs a serial, uuid or mac column");
+    }
+    let mac = |s: &str| {
+        let hex: String = s.chars().filter(|c| !":-.".contains(*c)).collect();
+        if hex.len() == 12 && hex.chars().all(|c| c.is_ascii_hexdigit()) {
+            let pairs: Vec<&str> = (0..6).map(|i| &hex[i * 2..i * 2 + 2]).collect();
+            pairs.join(":").to_ascii_lowercase()
+        } else {
+            s.to_string()
+        }
+    };
+    Ok(body
+        .iter()
+        .map(|r| {
+            let mut m = Map::new();
+            for (k, v) in cols.iter().zip(r) {
+                let (Some(k), v) = (k, v.trim()) else {
+                    continue;
+                };
+                if *k == "macs" {
+                    let macs: Vec<String> = v
+                        .split([';', '|', ' '])
+                        .filter(|s| !s.is_empty())
+                        .map(mac)
+                        .collect();
+                    m.insert("macs".into(), json!(macs));
+                } else if !v.is_empty() {
+                    m.insert(k.to_string(), json!(v));
+                }
+            }
+            m
+        })
+        .collect())
 }
 
 async fn users(ctx: &Ctx, cmd: UsersCmd) -> Result<()> {
@@ -8161,6 +9225,23 @@ mod tests {
             ]})
         );
         assert!(users_from_csv("name\nx\n").is_err());
+    }
+
+    #[test]
+    fn csv_machines() {
+        let v = machines_from_csv(
+            "Serial number,MAC address,Profile,Hostname,Room\nA1,00-11-22-AA-BB-CC;001122aabbcd,Office PCs,pc-1,12\nA2,,,,\n",
+        )
+        .unwrap();
+        assert_eq!(
+            json!(v),
+            json!([
+                {"serial": "A1", "macs": ["00:11:22:aa:bb:cc", "00:11:22:aa:bb:cd"],
+                 "profile": "Office PCs", "hostname": "pc-1"},
+                {"serial": "A2", "macs": []}
+            ])
+        );
+        assert!(machines_from_csv("hostname\npc-1\n").is_err());
     }
 
     #[test]

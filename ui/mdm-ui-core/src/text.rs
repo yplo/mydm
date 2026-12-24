@@ -73,6 +73,15 @@ pub fn needs_attention(s: SettingState) -> bool {
     matches!(s, SettingState::Failed | SettingState::NotAllowed)
 }
 
+/// Who a message from IT comes from (contract §60): the helpdesk's name when the policy names
+/// one, else the IT department.
+pub fn message_from(helpdesk: Option<&str>) -> String {
+    match helpdesk.map(str::trim).filter(|n| !n.is_empty()) {
+        Some(name) => trf("From {name}", &[("name", &name)]),
+        None => tr("From your IT department"),
+    }
+}
+
 /// What "Re-enrollment needed" means for the person using the device.
 pub fn reenroll_body() -> String {
     tr("This device was out of contact for too long to reconnect by itself. Your settings stay in force. Ask your IT department to enroll it again.")
@@ -272,6 +281,31 @@ pub fn details(s: Option<&Status>, now: DateTime<Utc>) -> String {
 // ---- Temporary admin rights (docs/contracts/v1.md §18) ----
 
 /// "30 minutes", "1 hour", "1 h 30 min", "24 hours".
+/// What the network troubleshooter found, for the notification after **Troubleshoot
+/// connection…** (docs/design/network-troubleshooter.md).
+pub fn network_check_result(r: &mdm_core::netcheck::Report) -> (String, bool) {
+    if r.recovered_by.is_some() {
+        let left_out = r.steps.iter().any(|s| s.ran && !s.settings.is_empty());
+        let body = if left_out {
+            tr("MyDM answers again. Some of MyDM's network settings are left out for a while and come back by themselves.")
+        } else {
+            tr("MyDM answers again.")
+        };
+        return (body, false);
+    }
+    let failed = r
+        .checks
+        .iter()
+        .any(|c| c.outcome == mdm_core::netcheck::Outcome::Failed);
+    if !failed && r.steps.is_empty() {
+        return (tr("MyDM answers. Nothing needed fixing."), false);
+    }
+    (
+        tr("MyDM still doesn't answer. Your helpdesk can see what was checked once the device is back in touch."),
+        true,
+    )
+}
+
 pub fn minutes_label(m: u32) -> String {
     match (m / 60, m % 60) {
         (0, m) => trn(m.into(), "{n} minute", "{n} minutes", &[]),
@@ -413,6 +447,23 @@ pub fn long_duration_label(m: u32) -> String {
     } else {
         minutes_label(m)
     }
+}
+
+/// What the removal request dialog says above the reason, with the admin's instructions.
+pub fn removal_prompt(instructions: Option<&str>) -> String {
+    let mut p = tr("Ask your IT department to take this device out of management. You get a notification when they answer.");
+    if let Some(i) = instructions.map(str::trim).filter(|i| !i.is_empty()) {
+        p.push_str("\n\n");
+        p.push_str(i);
+    }
+    p.push_str("\n\n");
+    p.push_str(&tr("Why should this device be removed?"));
+    p
+}
+
+/// When the device leaves management, e.g. `5 minutes`; never less than one minute.
+pub fn leaving_label(secs: u64) -> String {
+    minutes_label(secs.div_ceil(60).clamp(1, 60) as u32)
 }
 
 /// Why the program was stopped, as one sentence.

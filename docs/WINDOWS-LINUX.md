@@ -12,6 +12,12 @@ Linux), hand changes are put back, and enforcement continues offline.
 - [Enrolling (one-line install)](#enrolling-one-line-install)
   - [When the Windows agent is not signed](#when-the-windows-agent-is-not-signed)
   - [Enrolling for the person who signs in](#enrolling-for-the-person-who-signs-in)
+- [By system release](#by-system-release)
+  - [Windows 10 and 11](#windows-10-and-11)
+  - [Windows 7, 8 and 8.1](#windows-7-8-and-81)
+  - [Ubuntu and Debian](#ubuntu-and-debian)
+  - [Rocky, AlmaLinux, Red Hat, Fedora and openSUSE](#rocky-almalinux-red-hat-fedora-and-opensuse)
+  - [Linux servers without a desktop](#linux-servers-without-a-desktop)
 - [Older Windows versions](#older-windows-versions)
 - [What users see: the MyDM tray icon](#what-users-see-the-mydm-tray-icon)
   - [Helpdesk details](#helpdesk-details)
@@ -33,6 +39,7 @@ Linux), hand changes are put back, and enforcement continues offline.
   - [Serial console](#serial-console)
 - [Business hours and update timing](#business-hours-and-update-timing)
 - [Managing](#managing)
+  - [Messages from IT](#messages-from-it)
 <!-- toc:end -->
 
 ## Enrolling (one-line install)
@@ -153,6 +160,49 @@ Android devices will get the same page in a browser tab later; until then they e
 as before.
 
 
+## By system release
+
+What differs between releases, with the place that explains it. The settings each release can run are in
+[Operating systems](../OPERATING-SYSTEMS.md) and [Setting types](../SETTING-TYPES.md).
+
+### Windows 10 and 11
+
+- **Agent:** `mydm-agent-<version>-windows-<arch>.msi`, for x64, x86 and Arm64.
+- **App Store:** the WinUI 3 app from Windows 10 1809 on, the web store before that ([App store](#app-store)).
+- **Installs** show as notifications with Windows' progress bar ([Install progress](#install-progress)).
+- **Only here:** Store app removal, pinned apps, driver updates, kiosk mode, the Ask IT tile in the
+  administrator prompt, app allow and block lists, disk encryption with a startup PIN, and the firewall
+  setting.
+- **Lock screen picture:** set for each person when they sign in; Enterprise and Education also show it
+  before anyone signs in ([Branding images](#branding-images)).
+
+### Windows 7, 8 and 8.1
+
+They need an agent build of their own, and some updates before the one-line install:
+[Older Windows versions](#older-windows-versions). The App Store is a native window there, and
+notifications are balloon tips.
+
+### Ubuntu and Debian
+
+- **Agent:** `.deb`; the tray comes as `mydm-agent-desktop`, which the install script adds on a desktop.
+- **Tray:** Ubuntu's GNOME shows it at once. On Debian's GNOME, turn on the AppIndicator extension
+  ([Desktops](#desktops)).
+- **Apps:** only `.deb` packages are offered.
+- **TPM unlock of the disk:** from Ubuntu 26.04 on, which starts with dracut. Ubuntu 24.04's start-up
+  image can't do it.
+
+### Rocky, AlmaLinux, Red Hat, Fedora and openSUSE
+
+- **Agent:** `.rpm`; the tray package brings the AppIndicator extension where GNOME is installed.
+- **Apps:** only `.rpm` packages are offered.
+- **TPM unlock of the disk:** works with the system's own dracut.
+- **Image-based systems** such as Bazzite get the static agent instead of a package: see
+  [Network boot](NETBOOT.md).
+
+### Linux servers without a desktop
+
+The headless package alone: no tray, no App Store. Messages go to the text consoles.
+
 ## Older Windows versions
 
 These older Windows get their own agent build (`mydm-agent-<version>-windows7-<arch>.msi`, 64-bit and
@@ -258,8 +308,8 @@ started it is a dialog with **Sync now** (kdialog on KDE, zenity on GNOME and ot
 the menu opens with a right-click on the icon.
 
 The wallpaper in these pictures comes from the demo policy (`desktop.branding@1`), which sets it on
-GNOME, Cinnamon and MATE. On KDE Plasma the setting covers the lock screen only, so Plasma keeps its
-own wallpaper.
+GNOME, Cinnamon and MATE, and on KDE Plasma at the next sign-in. The Plasma pictures were taken
+before MyDM set its wallpaper.
 
 Ubuntu with GNOME (AppIndicator extension):
 
@@ -798,7 +848,7 @@ guide, "Branding images") or upload your own.
 
 | Part | Windows | Linux |
 | --- | --- | --- |
-| Desktop wallpaper | Desktop Wallpaper policy for every user (all editions), at the next sign-in or policy refresh; on Windows 7 a JPEG copy, since its policy shows PNG pictures as a black desktop | GNOME, Cinnamon and MATE (dconf) |
+| Desktop wallpaper | Desktop Wallpaper policy for every user (all editions), at the next sign-in or policy refresh; on Windows 7 a JPEG copy, since its policy shows PNG pictures as a black desktop | GNOME, Cinnamon and MATE (dconf); KDE Plasma at the next sign-in, set again at each sign-in when users can't change it (Plasma 5 always fills the screen; Plasma has no tile or span). When the setting goes, each person picks a wallpaper in Plasma again |
 | Lock screen | Windows 10 and 11: each user's lock screen, set by the MyDM tray at sign-in on every edition; Enterprise and Education also show it before anyone signs in after a restart (device policy). Windows 8 and 8.1: Enterprise only (Pro keeps its own lock screen, the setting says so). Windows 7 has no lock screen: the picture becomes the sign-in screen's background (made a JPEG under 256 KB; a PC vendor's own background is left alone) | GNOME, Cinnamon and MATE lock screen, LightDM greeter, KDE lock screen. Recent GNOME blurs the wallpaper instead |
 | Screensaver | The MyDM screensaver shows the image full screen after the idle time, optionally asking for the password | Not available: use the lock screen and `desktop.screen_lock@1` |
 | Boot logo | Not possible: Windows shows the PC firmware's logo (reported as a note) | Plymouth splash with the logo, a background colour and the disk password prompt; the initramfs is rebuilt |
@@ -894,12 +944,12 @@ Add these settings to a policy (Policies page) and assign it to the device's gro
 | `windows.pinned_apps@1` | Sets the apps pinned to the taskbar for every user at their next sign-in, so removed apps don't stay pinned (Windows unpins removed apps from Start by itself), and with **Unpin everything from Start** empties Start once for every existing user and for new users, including the LinkedIn, WhatsApp and Get Started placeholders; users can still pin and unpin afterwards | - |
 | `windows.registry@1` | Any HKLM value; restored when dropped | - |
 | `mdm.agent_config@1` | How often the agent syncs | Same |
-| `desktop.credential_rotation@1` | Rotating password for the built-in Administrator or a named local admin | Same for root or a named sudo account |
+| `desktop.credential_rotation@1` | Rotating password for the built-in Administrator or a named local admin; can disable the built-in Administrator once the named one works | Same for root or a named sudo account |
 | `windows.bitlocker@1` | BitLocker recovery keys stored in the vault and replaced after use | - |
 | `mdm.disk_encryption@1` | BitLocker turned on, TPM or TPM + startup PIN | LUKS2 root: recovery key escrowed, TPM or TPM + PIN enrolled |
 | `desktop.temporary_admin@1` | Users ask for local admin rights for a while; approved in the console or automatically for listed accounts and groups; removed when the time is up | Same, as a sudo rule |
 | `desktop.firewall@1` | Windows Defender Firewall on, incoming connections blocked by default, allow and block rules | Same, in an nftables table of its own |
-| `desktop.ca_certificates@1` | Company CA certificates in the machine's trusted root or intermediate store | Same, in the system trust store |
+| `desktop.ca_certificates@1` | Company CA certificates in the machine's trusted root or intermediate store. Choose the certificate file or paste it; its name is its common name (CN). Tick **Android** to put the trusted roots on phones too | Same, in the system trust store |
 | `desktop.network@1` | Wi-Fi profile for all users (open, WPA2, WPA3 personal); enterprise and wired 802.1X planned | Wi-Fi (open, WPA2/WPA3 personal and enterprise) and wired 802.1X (PEAP, EAP-TTLS) as NetworkManager connections |
 | `desktop.time@1` | Time servers (Windows Time service) and time zone | Time servers (chrony or systemd-timesyncd) and time zone |
 | `desktop.applications@1` | Install, update or remove an application from an MSI or a silent EXE | Same from a .deb or .rpm |
@@ -921,6 +971,28 @@ bootstrap token can't view passwords. If the server runs with `MDM_VAULT_APPROVA
 asks a second admin: click **Ask a second admin to approve**; the request appears on the same device
 page for other admins, who approve it with their own authenticator code; then **Show password**
 works once within an hour.
+
+**An administrator named after your organization.** The default policies can make the same local
+administrator on every Windows, Linux and FreeBSD device, for example `example-pte-lt-admin`, with a
+password of its own on each. You choose it in the [first-run wizard](FIRST-RUN.md#the-first-run-wizard);
+a server that was already running offers it in the upgrade wizard and under **Settings → Company
+administrator and sign-in**, where nothing changes on devices until you publish. Two options of the
+setting matter here:
+
+- **Account already there** (`existing`): what happens when the device has an account of this name
+  that MyDM didn't make. `take_over` gives it a new password and is what a policy without the option
+  does. `refuse` leaves it alone and reports the setting as failed; the default policies use it. To
+  let MyDM have such an account, set `take_over`, or rename or delete the account.
+- **Disable the built-in Administrator** (`disable_builtin`, Windows): the agent disables it only
+  when the named administrator's password is in the vault, the account is enabled and an
+  administrator, nobody is signed in as the built-in one, no other setting wants it, and the PC is
+  not a domain controller. Until then the setting is **pending** and says why. It is enabled again
+  when the setting is dropped, when the device is unenrolled, or when the named administrator stops
+  working; an account that was disabled before MyDM came stays disabled.
+
+Renaming the organization later doesn't rename the account. If you change the name in the policy,
+devices make a new account and keep the old one, whose password MyDM no longer changes. The
+administrator's name can't be used by a device user, who would otherwise be unable to sign in.
 
 ```mermaid
 sequenceDiagram
@@ -1051,13 +1123,32 @@ installs a .deb with `apt-get` and an .rpm with `dnf`, `yum` (RHEL and CentOS 7,
 or `zypper` (openSUSE, SLES), and falls back to `dpkg` or `rpm` only where there is no package
 manager.
 
-Remote actions on the device page: sync, message (`wall` on Linux, a pop-up on Windows), lock,
+Remote actions on the device page: sync, message ([how it shows](#messages-from-it)), lock,
 restart (after one minute), unlock account (clears a lockout after too many failed sign-ins) and
 unenroll. Wipe isn't available on desktops: [how to reset a PC](REPLACE-AND-RESET.md#before-you-reset-a-computer),
 or [give someone a new one](REPLACE-AND-RESET.md#replace-a-device). A forgotten password of a local account is reset under
 **Local accounts** on the same page: a temporary password, changed by the person at the next sign-in
 ([how it works](WEB-ADMIN.md#devices)).
 `mydm-agent status` and `mydm-agent sync` on the device show what the agent holds and did.
+
+### Messages from IT
+
+A **Message** from the device page shows as the system's own notification, sent by the MyDM tray of
+each person signed in:
+
+- **Windows 10 and 11:** a toast from "MyDM" with your title and text, and a line naming your
+  helpdesk (from `mdm.helpdesk@1`) or "From your IT department". It stays on screen until the
+  person clicks **Dismiss**, and stays in the notification centre after that.
+- **Windows 7 to 8.1:** a balloon from the MyDM icon in the notification area.
+- **Linux desktops:** a desktop notification that stays until it is closed (GNOME, Plasma, Xfce and
+  others). Text in a message never becomes a link or formatting.
+- **No tray running, or no tray showed it within a minute:** the agent delivers it itself, once: on
+  Linux as a desktop notification on each signed-in desktop, then `wall` for terminals and the
+  system console; on Windows through `msg.exe` as before.
+
+A tray that starts later the same day still shows a message its person hasn't seen; messages are
+kept for 24 hours. The device page's command result says how the message went out. The notice a
+person gets after a [password reset](WEB-ADMIN.md#devices) arrives the same way, only for that account.
 
 **Unenroll** opens a panel with two choices. By default it undoes every setting, putting back the
 values the PC had before, and then uninstalls the agent. **Keep the security hardening** is for a
@@ -1070,6 +1161,12 @@ restore-settings` (as administrator or root, no network needed) puts them back. 
 it would undo. Nothing corrects changes after unenrollment. The vault-managed admin password and the
 BitLocker recovery keys stay as they are, so view them in the console first. Agents older than this
 feature don't offer the option.
+
+People can also ask for it themselves where a policy has the setting **Removal requests**: the tray menu
+then offers **Request removal from management…**, and `mydm-agent request-removal --reason "…"` does the
+same without a tray (`--withdraw` takes the request back). An admin decides under
+[Removal requests](WEB-ADMIN.md#removal-requests). After an approval the device says when it leaves, so
+there is time to save your work.
 
 ```mermaid
 sequenceDiagram

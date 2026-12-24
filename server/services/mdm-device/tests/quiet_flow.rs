@@ -33,7 +33,7 @@ fn admin_app(pool: &PgPool) -> Router {
 }
 
 fn device_app(pool: &PgPool) -> Router {
-    mdm_device::router(mdm_device::AppState::new(pool.clone()))
+    mdm_device::router(mdm_device::AppState::new(mdm_db::roles::as_device(pool)))
 }
 
 struct Resp {

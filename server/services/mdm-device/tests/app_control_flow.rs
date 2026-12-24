@@ -149,7 +149,9 @@ async fn app_control_lists_training_policy_and_requests(
         mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
             .with_kek(kek.clone()),
     );
-    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()).with_kek(kek));
+    let device = mdm_device::router(
+        mdm_device::AppState::new(mdm_db::roles::as_device(&pool)).with_kek(kek),
+    );
     keys(&admin).await;
     let (_, group) = adm(
         &admin,
@@ -678,7 +680,9 @@ async fn quiet_reporting_groups_summaries_and_budget(
         mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
             .with_kek(kek.clone()),
     );
-    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()).with_kek(kek));
+    let device = mdm_device::router(
+        mdm_device::AppState::new(mdm_db::roles::as_device(&pool)).with_kek(kek),
+    );
     keys(&admin).await;
     let (_, group) = adm(
         &admin,
@@ -1081,7 +1085,9 @@ async fn added_apps_are_approved_by_where_they_come_from(
     let state = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
         .with_kek(kek.clone());
     let admin = mdm_api::router(state.clone());
-    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()).with_kek(kek));
+    let device = mdm_device::router(
+        mdm_device::AppState::new(mdm_db::roles::as_device(&pool)).with_kek(kek),
+    );
     keys(&admin).await;
     let get = |uri: String| {
         let admin = admin.clone();
@@ -1246,6 +1252,13 @@ async fn added_apps_are_approved_by_where_they_come_from(
     assert_eq!(items[1]["policy"], Value::Null);
     let chain = get(format!("/api/v1/apps/{htop}/provenance")).await;
     assert_eq!(chain["items"][0]["traced"], true, "{chain}");
+    // One install says nothing about what is usual; the device without traces isn't counted.
+    let usual = get(format!("/api/v1/apps/{htop}/usual-origin")).await;
+    assert_eq!(
+        (&usual["installs"], &usual["enough"], &usual["differing"]),
+        (&json!(1), &json!(false), &json!([])),
+        "{usual}"
+    );
     let chain = get(format!("/api/v1/devices/{d2}/app-provenance")).await;
     assert_eq!(chain["items"], json!([]), "an older agent reports nothing");
     // Updated by something else since: the way before it stays, and the update is named.
@@ -1308,6 +1321,56 @@ async fn added_apps_are_approved_by_where_they_come_from(
         (&e["deviations"], &tree["deviations"]),
         (&json!(0), &json!(0))
     );
+    // Two more, one of them installed from somewhere else and linked to the catalog app.
+    for (serial, key, channel) in [("S3", "deb:htop", "mdm"), ("S4", "snap:htop", "snap")] {
+        let (d, c) = enroll(&admin, &device, serial, &gid).await;
+        let mut t = json!({"app_key": key, "name": "htop", "channel": channel});
+        if channel == "mdm" {
+            t["app_id"] = json!(htop);
+        }
+        let (s, v) = call(
+            &device,
+            Method::POST,
+            "/device/v1/inventory",
+            Some(&c),
+            Some(
+                json!({"sections": {"apps": [{"app_key": key, "name": "htop"}],
+                "app_provenance": {"apps": [t]}}}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        if channel != "mdm" {
+            sqlx::query(
+                "UPDATE device_apps SET catalog_app_id = $1::uuid WHERE device_id = $2::uuid",
+            )
+            .bind(&htop)
+            .bind(&d)
+            .execute(&raw)
+            .await
+            .unwrap();
+        }
+    }
+    let (s, v) = adm(
+        &admin,
+        Method::PATCH,
+        "/api/v1/settings",
+        Some(json!({"values": {"provenance.agreement_percent": 60}})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let usual = get(format!("/api/v1/apps/{htop}/usual-origin")).await;
+    assert_eq!(usual["installs"], 3, "{usual}");
+    assert_eq!(
+        usual["usual"],
+        json!([{"kind": "channel", "value": "mdm", "installs": 2}])
+    );
+    assert_eq!(usual["differing_total"], 1, "{usual}");
+    assert_eq!(
+        usual["differing"][0]["differences"],
+        json!([{"kind": "channel", "found": "snap", "usual": ["mdm"]}])
+    );
+    assert_eq!(usual["differing"][0]["sensitive"], false);
     // Account names stay out of the general inventory and its history.
     let inv = get(format!("/api/v1/devices/{d1}/inventory")).await;
     assert_eq!(inv["sections"]["app_provenance"], Value::Null);
@@ -1480,7 +1543,9 @@ async fn new_versions_are_learnt_from_traces(opts: PgPoolOptions, connect: PgCon
     let state = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
         .with_kek(kek.clone());
     let admin = mdm_api::router(state.clone());
-    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()).with_kek(kek));
+    let device = mdm_device::router(
+        mdm_device::AppState::new(mdm_db::roles::as_device(&pool)).with_kek(kek),
+    );
     keys(&admin).await;
     let get = |uri: String| {
         let admin = admin.clone();

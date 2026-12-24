@@ -36,7 +36,7 @@ fn cis_templates() -> Vec<(&'static str, Value)> {
         .filter(|(id, _)| id.starts_with("cis-"))
         .map(|(id, text)| (*id, serde_json::from_str::<Value>(text).expect(id)))
         .collect();
-    assert!(out.len() >= 26, "CIS templates missing: {}", out.len());
+    assert!(out.len() >= 28, "CIS templates missing: {}", out.len());
     out
 }
 
@@ -59,7 +59,7 @@ fn framework_templates() -> Vec<(&'static str, &'static str, Value)> {
         })
         .collect();
     assert!(
-        out.len() >= 17,
+        out.len() >= 19,
         "NIST, PCI DSS and STIG templates missing: {}",
         out.len()
     );
@@ -201,7 +201,7 @@ fn level_2_contains_level_1() {
             );
         }
     }
-    assert_eq!(pairs, 13);
+    assert_eq!(pairs, 14);
 }
 
 /// `small` is contained in `big`: objects key by key, arrays element by element.
@@ -312,6 +312,9 @@ impl Simulated {
                 }
             }
         }
+        let freebsd = settings
+            .iter()
+            .any(|x| x["type"].as_str().unwrap().starts_with("freebsd."));
         for set in settings {
             let v = &set["value"];
             match set["type"].as_str().unwrap() {
@@ -405,7 +408,7 @@ impl Simulated {
                         other => panic!("{name}: {other:?}"),
                     };
                 }
-                "linux.sysctl@1" => {
+                "linux.sysctl@1" | "freebsd.sysctl@1" => {
                     for (k, val) in v["values"].as_object().unwrap() {
                         let text = val
                             .as_str()
@@ -413,6 +416,44 @@ impl Simulated {
                             .unwrap_or_else(|| val.to_string());
                         s.sysctl.insert(k.clone(), text);
                     }
+                }
+                // `sysrc` writes `name="VALUE"`; a service's script also needs its own variable.
+                "freebsd.rc_conf@1" => {
+                    let mut rc = String::new();
+                    for (k, val) in v["variables"].as_object().into_iter().flatten() {
+                        let text = match val {
+                            Value::Bool(true) => "YES".to_string(),
+                            Value::Bool(false) => "NO".to_string(),
+                            Value::String(t) => t.clone(),
+                            other => other.to_string(),
+                        };
+                        rc += &format!("{k}=\"{text}\"\n");
+                    }
+                    for (name, svc) in v["services"].as_object().into_iter().flatten() {
+                        let on = svc["enable"] == true;
+                        rc += &format!("{name}_enable=\"{}\"\n", if on { "YES" } else { "NO" });
+                        if on {
+                            s.running_services.insert(name.clone());
+                        } else {
+                            s.disabled_services.insert(name.clone());
+                        }
+                    }
+                    s.files.insert("/etc/rc.conf".into(), rc);
+                }
+                "desktop.password@1" if freebsd => {
+                    let mut caps = String::new();
+                    if let Some(n) = v["min_length"].as_i64() {
+                        caps += &format!("minpasswordlen={n}:");
+                    }
+                    if let Some(n) = v["max_age_days"].as_i64() {
+                        caps += &format!("passwordtime={n}d:");
+                    }
+                    s.files.insert(
+                        "/etc/login.conf".into(),
+                        format!(
+                            "default:\\\n\t:{caps}\\\n\t:passwd_format=sha512:\\\n\t:umask=022:\n"
+                        ),
+                    );
                 }
                 "desktop.password@1" => {
                     let mut pwq =

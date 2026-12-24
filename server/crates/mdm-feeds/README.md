@@ -45,6 +45,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `jar.rs` | Signed JAR files (JAR signing as `jarsigner` and `apksigner` write it, the "v1 scheme"), for F-Droid's `entry.jar` ([`crate::fdroid`]). |
 | `lib.rs` | App feed clients for the staging role, and the rules that hold new upstream versions in quarantine before they may reach devices (PLAN.md, "Upstream updates: quarantine, then automatic or manual approval"). |
 | `matching.rs` | Ranking feed packages against an app found on devices (PLAN.md, "Installed apps linked to feed packages"). |
+| `modalias.rs` | The hardware a Linux package's kernel modules declare (docs/design/driver-updates-on-every-platform.md): Debian and Ubuntu write `Modaliases: module(pattern, pattern), module2(pattern)` in the `Packages` index, rpm repositories `Provides: … |
 | `msucatalog.rs` | Microsoft Update Catalog (`catalog.update.microsoft.com`) reader for driver discovery on staging (PLAN.md, "Driver updates from Windows Update"). |
 | `net.rs` | Network rules for staging's feed traffic (PLAN.md, "Upstream updates", Security). |
 | `nuget_v2.rs` | NuGet v2 OData feeds: the Chocolatey community repository and company Chocolatey feeds (Nexus, ProGet, Artifactory). |

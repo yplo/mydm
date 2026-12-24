@@ -13,21 +13,27 @@
 //! the version number) set it on the account, then report the outcome. A password is never set
 //! without a stored copy; without a vault key or a server the account keeps its current password.
 //! The password reaches the OS tools on standard input, never as an argument.
+//!
+//! With `existing: refuse` an account the agent didn't make is never touched, and with
+//! `disable_builtin` the built-in Windows Administrator is disabled once the managed account
+//! works (docs/design/company-admin-and-default-sign-in.md).
 
 use crate::net::Client;
 use crate::plugins::{Applied, Plugin};
 use crate::state::{State, VaultAccount, VaultPending};
-use crate::sys::Sys;
+use crate::sys::{LocalUser, PasswordChange, RegValue, Sys};
 use anyhow::{bail, Context, Result};
 use chrono::{DateTime, Duration, Utc};
-use mdm_core::policy::MergedPolicy;
+use mdm_core::policy::{MergedPolicy, SettingState};
 use mdm_core::vault::{
     self, AccountReport, AppliedRequest, EscrowRequest, EscrowResponse, RotateReason,
     StatusRequest, StatusResponse,
 };
 use mdm_core::Platform;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::cell::RefCell;
+use std::collections::BTreeSet;
 
 pub const SETTING: &str = "desktop.credential_rotation";
 
@@ -46,6 +52,24 @@ pub struct Config {
     pub after_view_grace_hours: u32,
     #[serde(default)]
     pub create_if_missing: bool,
+    #[serde(default)]
+    pub existing: Existing,
+    /// Windows: disable the built-in Administrator once this account works.
+    #[serde(default)]
+    pub disable_builtin: bool,
+}
+
+/// What to do with an account of that name which MyDM didn't make.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Existing {
+    /// Give it a new password (policies published before the field existed).
+    #[default]
+    TakeOver,
+    /// Leave it alone and report the setting `failed`. A value this agent doesn't know is
+    /// treated the same: the direction that changes nothing.
+    #[serde(other)]
+    Refuse,
 }
 
 fn builtin() -> String {
@@ -69,6 +93,9 @@ impl Config {
         let c: Config = serde_json::from_value(v.clone()).map_err(|e| e.to_string())?;
         if !vault::valid_local_account(&c.account) {
             return Err(format!("`{}` is not a valid account name", c.account));
+        }
+        if c.disable_builtin && c.account == "builtin" {
+            return Err("`disable_builtin` needs another account than the built-in one".into());
         }
         Ok(c)
     }
@@ -145,8 +172,116 @@ fn exists(sys: &dyn Sys, name: &str) -> bool {
     }
 }
 
+/// Accounts a network install made for MyDM, written by its first-boot script where only SYSTEM
+/// or root can write: the registry value `InstalledAccounts`, or one name per line in a file.
+const INSTALLED_KEY: &str = r"HKLM\SOFTWARE\MyDM";
+const INSTALLED_VALUE: &str = "InstalledAccounts";
+const INSTALLED_FILE: &str = "/etc/mydm/installed-accounts";
+
+/// Whether MyDM's network install made the account.
+fn installer_made(sys: &dyn Sys, name: &str) -> bool {
+    let names: Vec<String> = if sys.platform() == Platform::Windows {
+        match sys.reg_get(INSTALLED_KEY, INSTALLED_VALUE) {
+            Ok(Some(RegValue::MultiString(v))) => v,
+            Ok(Some(RegValue::String(v))) => vec![v],
+            _ => vec![],
+        }
+    } else {
+        sys.read_string(std::path::Path::new(INSTALLED_FILE))
+            .ok()
+            .flatten()
+            .map(|t| t.lines().map(|l| l.trim().to_string()).collect())
+            .unwrap_or_default()
+    };
+    names.iter().any(|n| n == name)
+}
+
+/// Whether the vault record says the account's password is (or is being) set by this agent, or
+/// that the agent made the account.
+fn held_owned(h: &VaultAccount) -> bool {
+    h.counter.is_some() || h.pending.is_some() || h.made
+}
+
+/// Why the account must not be touched: it is there, MyDM didn't make it, and the setting says
+/// `refuse`.
+fn refused(sys: &dyn Sys, c: &Config, name: &str, owned: bool) -> Option<String> {
+    (c.existing == Existing::Refuse && !owned && exists(sys, name) && !installer_made(sys, name))
+        .then(|| {
+            format!(
+                "an account `{name}` that MyDM didn't make is already on this device; it was left \
+                 alone. Rename or remove it, choose another name in the policy, or let the policy \
+                 take over existing accounts"
+            )
+        })
+}
+
+/// What the plugin has to know about the round: which accounts the vault holds, and whether
+/// another setting needs the built-in Administrator.
+struct RoundContext {
+    owned: BTreeSet<String>,
+    /// Accounts whose password is stored in the vault and set.
+    set: BTreeSet<String>,
+    builtin_wanted: Option<&'static str>,
+}
+
+thread_local! {
+    static CURRENT: RefCell<Option<RoundContext>> = const { RefCell::new(None) };
+}
+
+/// Keeps the round's context current until dropped.
+pub struct Entered;
+
+impl Drop for Entered {
+    fn drop(&mut self) {
+        CURRENT.with(|c| *c.borrow_mut() = None);
+    }
+}
+
+/// Enter before applying `merged`: the plugin then knows the vault's accounts.
+pub fn enter(
+    merged: &MergedPolicy,
+    vault: &std::collections::BTreeMap<String, VaultAccount>,
+) -> Entered {
+    let names = |f: &dyn Fn(&VaultAccount) -> bool| {
+        vault
+            .iter()
+            .filter(|(_, h)| f(h))
+            .map(|(n, _)| n.clone())
+            .collect()
+    };
+    let ctx = RoundContext {
+        owned: names(&held_owned),
+        set: names(&|h| h.counter.is_some() && h.pending.is_none()),
+        builtin_wanted: builtin_wanted(merged),
+    };
+    CURRENT.with(|c| *c.borrow_mut() = Some(ctx));
+    Entered
+}
+
+/// Another setting that decides about the built-in Administrator.
+fn builtin_wanted(merged: &MergedPolicy) -> Option<&'static str> {
+    if configs(merged).iter().any(|c| c.account == "builtin") {
+        return Some("another setting keeps the password of the built-in administrator");
+    }
+    merged
+        .settings
+        .iter()
+        .any(|m| {
+            m.setting.type_name() == "windows.security_policy"
+                && !m.setting.value["account"]["EnableAdminAccount"].is_null()
+        })
+        .then_some("the security policy setting decides whether it is enabled")
+}
+
 /// Set (or, when allowed and missing, create as an administrator) `name` with `password`.
-fn set_password(sys: &dyn Sys, name: &str, password: &str, create: bool) -> Result<()> {
+/// `admin`: an existing account is (put back) in the administrators group too.
+fn set_password(
+    sys: &dyn Sys,
+    name: &str,
+    password: &str,
+    create: bool,
+    admin: bool,
+) -> Result<()> {
     let missing = !exists(sys, name);
     if missing && !create {
         bail!("account `{name}` does not exist");
@@ -172,7 +307,12 @@ fn set_password(sys: &dyn Sys, name: &str, password: &str, create: bool) -> Resu
             } else {
                 format!(
                     "$p = ConvertTo-SecureString ([Console]::In.ReadLine()) -AsPlainText -Force; \
-                     Set-LocalUser -Name '{name}' -Password $p"
+                     Set-LocalUser -Name '{name}' -Password $p -ErrorAction Stop{}",
+                    if admin {
+                        format!("; if (-not (Get-LocalGroupMember -SID 'S-1-5-32-544' -Member '{name}' -ErrorAction SilentlyContinue)) {{ Add-LocalGroupMember -SID 'S-1-5-32-544' -Member '{name}' -ErrorAction Stop }}; exit 0")
+                    } else {
+                        String::new()
+                    }
                 )
             };
             let o = sys.run_input(
@@ -206,6 +346,8 @@ fn set_password(sys: &dyn Sys, name: &str, password: &str, create: bool) -> Resu
                     sys.run("useradd", &["-m", "-s", "/bin/bash", name])?,
                     "useradd",
                 )?;
+            }
+            if missing || admin {
                 let group = if sys.run("getent", &["group", "sudo"]).is_ok_and(|o| o.ok()) {
                     "sudo"
                 } else {
@@ -293,27 +435,184 @@ impl Plugin for CredentialRotation {
     fn platforms(&self) -> &'static [Platform] {
         &[Platform::Windows, Platform::Linux, Platform::Freebsd]
     }
-    fn apply(&self, sys: &dyn Sys, _id: &str, value: &Value, _prev: Option<&Value>) -> Applied {
+    fn apply(&self, sys: &dyn Sys, _id: &str, value: &Value, prev: Option<&Value>) -> Applied {
+        let mut record = json!({});
+        // What was done to the built-in Administrator is kept until it is undone.
+        if let Some(b) = prev.and_then(|p| p.get("builtin")) {
+            record["builtin"] = b.clone();
+        }
         let c = match Config::parse(value) {
             Ok(c) => c,
-            Err(e) => return Applied::failed(e, None),
+            Err(e) => return Applied::failed(e, Some(record)),
         };
-        let record = Some(json!({"account": c.account}));
-        match os_account(sys, &c.account) {
-            Ok(name) if exists(sys, &name) || c.create_if_missing => Applied::ok(false, record),
-            Ok(name) => Applied::failed(format!("account `{name}` does not exist"), record),
-            Err(e) => Applied::failed(format!("{e:#}"), record),
+        record["account"] = json!(c.account);
+        let owned = CURRENT.with(|x| {
+            x.borrow()
+                .as_ref()
+                // Outside a round nothing is known: `run` looks again before it changes anything.
+                .is_none_or(|x| x.owned.contains(&c.account))
+        });
+        let a = match os_account(sys, &c.account) {
+            Ok(name) => match refused(sys, &c, &name, owned) {
+                Some(why) => Applied::failed(why, None),
+                None if exists(sys, &name) || c.create_if_missing => Applied::ok(false, None),
+                None => Applied::failed(format!("account `{name}` does not exist"), None),
+            },
+            Err(e) => Applied::failed(format!("{e:#}"), None),
+        };
+        if sys.platform() != Platform::Windows {
+            return Applied {
+                record: Some(record),
+                ..a
+            };
+        }
+        let mut b: Builtin = record
+            .get("builtin")
+            .and_then(|b| serde_json::from_value(b.clone()).ok())
+            .unwrap_or_default();
+        let before = b.clone();
+        let usable = a.state != SettingState::Failed;
+        let r = if c.disable_builtin {
+            keep_builtin_disabled(sys, &c, usable, &mut b)
+        } else {
+            enable_builtin(sys, &mut b).map(|()| None)
+        };
+        if b != Builtin::default() {
+            record["builtin"] = json!(b);
+        } else if let Some(o) = record.as_object_mut() {
+            o.remove("builtin");
+        }
+        let record = Some(record);
+        match r {
+            // The account itself comes first: its failure is what the admin has to look at.
+            _ if !usable => Applied { record, ..a },
+            Err(e) => Applied::failed(format!("the built-in administrator: {e}"), record),
+            Ok(Some((state, why))) => Applied {
+                state,
+                detail: Some(format!("the built-in administrator stays as it is: {why}")),
+                record,
+            },
+            Ok(None) => Applied::ok(b.disabled && !before.disabled, record),
         }
     }
-    fn remove(&self, _sys: &dyn Sys, _record: &Value) -> Result<(), String> {
-        Ok(())
+    fn remove(&self, sys: &dyn Sys, record: &Value) -> Result<(), String> {
+        match record.get("builtin") {
+            Some(b) if sys.platform() == Platform::Windows => {
+                let mut b: Builtin =
+                    serde_json::from_value(b.clone()).map_err(|e| e.to_string())?;
+                enable_builtin(sys, &mut b)
+            }
+            _ => Ok(()),
+        }
     }
 }
 
-/// The managed accounts in a merged policy (first setting wins for an account).
+/// What the agent did to the built-in Windows Administrator, for undo.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Builtin {
+    /// It was disabled before MyDM looked at it the first time: never enabled by MyDM.
+    #[serde(default)]
+    was_disabled: bool,
+    /// The agent disabled it.
+    #[serde(default)]
+    disabled: bool,
+}
+
+/// The built-in Administrator (RID 500, whatever its name).
+fn builtin_user(users: &[LocalUser]) -> Option<&LocalUser> {
+    users.iter().find(|u| u.rid == 500)
+}
+
+fn set_enabled(sys: &dyn Sys, name: &str, enabled: bool) -> Result<(), String> {
+    let c = PasswordChange {
+        enabled: Some(enabled),
+        ..Default::default()
+    };
+    sys.change_local_password(name, &c)
+        .map_err(|e| e.to_string())
+}
+
+/// Enable the built-in Administrator again if the agent disabled it.
+fn enable_builtin(sys: &dyn Sys, b: &mut Builtin) -> Result<(), String> {
+    if b.disabled && !b.was_disabled {
+        let users = sys.local_users().map_err(|e| e.to_string())?;
+        if let Some(u) = builtin_user(&users).filter(|u| u.disabled) {
+            set_enabled(sys, &u.name, true)?;
+            tracing::info!("the built-in administrator is enabled again");
+        }
+    }
+    *b = Builtin::default();
+    Ok(())
+}
+
+/// Disable the built-in Administrator, but only while the managed account can administer this PC
+/// (docs/design/company-admin-and-default-sign-in.md, "The built-in Administrator"). Answers why
+/// it isn't disabled, if it isn't; enables it again when the managed account stopped working.
+fn keep_builtin_disabled(
+    sys: &dyn Sys,
+    c: &Config,
+    usable: bool,
+    b: &mut Builtin,
+) -> Result<Option<(SettingState, String)>, String> {
+    let as_is = |why: &str| Ok(Some((SettingState::Compliant, why.to_string())));
+    let wait = |why: String| Ok(Some((SettingState::Pending, why)));
+    if matches!(sys.reg_get(r"HKLM\SYSTEM\CurrentControlSet\Control\ProductOptions", "ProductType"),
+        Ok(Some(RegValue::String(s))) if s.eq_ignore_ascii_case("LanmanNT"))
+    {
+        return as_is("on a domain controller it is the domain's account");
+    }
+    let (set, wanted) = CURRENT.with(|x| {
+        x.borrow()
+            .as_ref()
+            .map(|x| (x.set.contains(&c.account), x.builtin_wanted))
+            .unwrap_or_default()
+    });
+    if let Some(why) = wanted {
+        // The other setting decides from now on; it is left as it is now (the undo record stays).
+        return as_is(why);
+    }
+    let users = sys.local_users().map_err(|e| e.to_string())?;
+    let Some(admin) = builtin_user(&users) else {
+        return as_is("this PC has none");
+    };
+    let mine = users
+        .iter()
+        .find(|u| u.name.eq_ignore_ascii_case(&c.account) && u.rid != 500);
+    let works = match mine {
+        _ if !usable || !set => Err("the password of the managed account is not set yet"),
+        None => Err("the managed account is missing"),
+        Some(u) if u.disabled => Err("the managed account is disabled"),
+        Some(u) if !u.admin => Err("the managed account is not an administrator"),
+        Some(_) => Ok(()),
+    };
+    if let Err(why) = works {
+        enable_builtin(sys, b)?;
+        return wait(why.into());
+    }
+    if admin.disabled {
+        if !b.disabled {
+            b.was_disabled = true;
+        }
+        return Ok(None);
+    }
+    match sys.local_signed_in(&admin.name) {
+        Ok(false) => {}
+        Ok(true) => return wait("somebody is signed in with it".into()),
+        Err(e) => return wait(format!("could not see who is signed in: {e}")),
+    }
+    set_enabled(sys, &admin.name, false)?;
+    b.disabled = true;
+    tracing::info!("the built-in administrator is disabled");
+    Ok(None)
+}
+
+/// The managed accounts in a merged policy; for an account several settings name, the one from
+/// the policy with the highest priority wins.
 pub fn configs(merged: &MergedPolicy) -> Vec<Config> {
     let mut out: Vec<Config> = vec![];
-    for m in &merged.settings {
+    let mut settings: Vec<_> = merged.settings.iter().collect();
+    settings.sort_by_key(|m| std::cmp::Reverse(m.priority));
+    for m in settings {
         let s = &m.setting;
         if s.type_name() != SETTING || s.major() != Some(1) {
             continue;
@@ -442,7 +741,22 @@ pub async fn run(
     save: &dyn Fn(&State) -> Result<()>,
 ) -> Outcome {
     let mut out = Outcome::default();
-    if targets.is_empty() {
+    // Accounts that are somebody else's: nothing is reported, stored or changed for them.
+    let mut managed: Vec<&Target> = vec![];
+    for t in targets {
+        let why = match &t.kind {
+            Kind::Password(c) => os_account(sys, &c.account).ok().and_then(|name| {
+                let owned = st.vault.get(&c.account).is_some_and(held_owned);
+                refused(sys, c, &name, owned)
+            }),
+            _ => None,
+        };
+        match why {
+            Some(why) => out.problems.push(why),
+            None => managed.push(t),
+        }
+    }
+    if managed.is_empty() {
         return out;
     }
     let boot = boot_id(sys);
@@ -463,7 +777,7 @@ pub async fn run(
             })
             .collect(),
     };
-    let mut list: Vec<&Target> = targets.iter().collect();
+    let mut list = managed;
     let mut told: Option<StatusResponse> = None;
     for attempt in 0..2 {
         match client
@@ -956,17 +1270,43 @@ async fn rotate(
         .context("the server did not store the new password")?
         .json()?;
     // 2. Remember the attempt, so a crash while setting it is noticed and rotated again.
-    st.vault.entry(c.account.clone()).or_default().pending = Some(VaultPending {
+    let missing = !exists(sys, &name);
+    let installed = !missing && installer_made(sys, &name);
+    let entry = st.vault.entry(c.account.clone()).or_default();
+    entry.pending = Some(VaultPending {
         counter: e.counter,
         epoch: epoch.clone(),
     });
+    entry.made |= (missing && c.create_if_missing) || installed;
+    let (made, first) = (entry.made, entry.counter.is_none());
     save(st)?;
     // 3. Change the account.
-    let set = set_password(sys, &name, &password, c.create_if_missing);
+    let set = set_password(
+        sys,
+        &name,
+        &password,
+        c.create_if_missing,
+        made && c.create_if_missing,
+    );
     drop(password);
+    if set.is_ok() && installed && first && sys.platform() == Platform::Windows {
+        // The installer left "must change the password at the next sign-in" on the account.
+        let c = PasswordChange {
+            never_expires: Some(true),
+            must_change: Some(false),
+            ..Default::default()
+        };
+        if let Err(e) = sys.change_local_password(&name, &c) {
+            tracing::warn!(error = %e, "taking away the password change at the next sign-in");
+        }
+    }
+    let gone = set.is_err() && missing && !exists(sys, &name);
     let marker = set.is_ok().then(|| os_marker(sys, &name)).flatten();
     let entry = st.vault.entry(c.account.clone()).or_default();
     entry.pending = None;
+    if gone {
+        entry.made = false;
+    }
     if set.is_ok() {
         entry.counter = Some(e.counter);
         entry.epoch = Some(epoch);
@@ -1021,6 +1361,7 @@ mod tests {
             set_at: Some(now - Duration::days(2)),
             pending: None,
             os_marker: None,
+            made: false,
         };
         assert_eq!(local_reason(Some(&h), c, now), None);
         assert_eq!(
@@ -1044,7 +1385,7 @@ mod tests {
     #[test]
     fn passwords_go_through_stdin() {
         let sys = FakeSys::new(Platform::Linux);
-        set_password(&sys, "root", "S3cret-pass-word", false).unwrap();
+        set_password(&sys, "root", "S3cret-pass-word", false, false).unwrap();
         let ran = sys.ran().join("\n");
         assert!(!ran.contains("S3cret"), "password on a command line: {ran}");
         let inputs = sys.inputs.lock().unwrap().clone();
@@ -1052,7 +1393,7 @@ mod tests {
         assert_eq!(inputs[0].1, b"root:S3cret-pass-word\n");
 
         let bsd = FakeSys::new(Platform::Freebsd);
-        set_password(&bsd, "root", "S3cret-pass-word", false).unwrap();
+        set_password(&bsd, "root", "S3cret-pass-word", false, false).unwrap();
         assert!(!bsd.ran().join("\n").contains("S3cret"));
         let inputs = bsd.inputs.lock().unwrap().clone();
         assert_eq!(inputs[0].0, "pw usermod -n root -h 0");
@@ -1064,7 +1405,7 @@ mod tests {
         assert!(os_marker(&bsd, "root").is_some());
 
         let win = FakeSys::new(Platform::Windows);
-        set_password(&win, "Administrator", "S3cret-pass-word", false).unwrap();
+        set_password(&win, "Administrator", "S3cret-pass-word", false, false).unwrap();
         assert!(!win.ran().join("\n").contains("S3cret"));
         assert!(win.inputs.lock().unwrap()[0]
             .0
@@ -1075,7 +1416,7 @@ mod tests {
     fn windows_7_uses_adsi_and_net_user() {
         let win = FakeSys::new(Platform::Windows);
         crate::winver::fake_build(&win, 7601);
-        set_password(&win, "Administrator", "S3cret-pass-word", false).unwrap();
+        set_password(&win, "Administrator", "S3cret-pass-word", false, false).unwrap();
         let (script, input) = win.inputs.lock().unwrap()[0].clone();
         assert!(script.contains("[ADSI]") && script.contains("SetPassword($p)"));
         assert!(!script.contains("LocalUser") && !script.contains("S3cret"));
@@ -1125,13 +1466,251 @@ mod tests {
         );
     }
 
+    fn pc() -> FakeSys {
+        let sys = FakeSys::new(Platform::Windows);
+        *sys.users.lock().unwrap() = vec![
+            LocalUser {
+                name: "Administrator".into(),
+                rid: 500,
+                admin: true,
+                ..Default::default()
+            },
+            LocalUser {
+                name: "acme-admin".into(),
+                rid: 1001,
+                admin: true,
+                ..Default::default()
+            },
+        ];
+        sys
+    }
+
+    fn builtin_disabled(sys: &FakeSys) -> bool {
+        sys.users.lock().unwrap()[0].disabled
+    }
+
+    fn policy(settings: &[(&str, Value, i32)]) -> MergedPolicy {
+        let settings = settings
+            .iter()
+            .enumerate()
+            .map(
+                |(i, (ty, value, priority))| mdm_core::policy::MergedSetting {
+                    setting: mdm_core::policy::Setting {
+                        setting_type: (*ty).into(),
+                        id: format!("s{i}"),
+                        scope: mdm_core::policy::Scope::Device,
+                        platforms: vec![],
+                        value: value.clone(),
+                    },
+                    policy_id: uuid::Uuid::nil(),
+                    policy_version: 1,
+                    priority: *priority,
+                },
+            )
+            .collect();
+        MergedPolicy {
+            settings,
+            overridden: vec![],
+        }
+    }
+
+    /// The vault as it is once the password of `acme-admin` is stored and set.
+    fn vault_set() -> std::collections::BTreeMap<String, VaultAccount> {
+        let held = VaultAccount {
+            counter: Some(1),
+            ..Default::default()
+        };
+        [("acme-admin".to_string(), held)].into()
+    }
+
+    fn company() -> Value {
+        json!({"account": "acme-admin", "create_if_missing": true, "existing": "refuse",
+               "disable_builtin": true})
+    }
+
+    #[test]
+    fn built_in_administrator_is_disabled_only_when_the_other_one_works() {
+        let p = CredentialRotation;
+        let v = company();
+        let merged = policy(&[("desktop.credential_rotation@1", v.clone(), 0)]);
+        let sys = pc();
+        // The vault doesn't hold the password yet.
+        {
+            let held = VaultAccount {
+                made: true,
+                ..Default::default()
+            };
+            let _c = enter(&merged, &[("acme-admin".to_string(), held)].into());
+            let a = p.apply(&sys, "a", &v, None);
+            assert_eq!(a.state, SettingState::Pending, "{:?}", a.detail);
+            assert!(!builtin_disabled(&sys));
+        }
+        // Without a round's context nothing is disabled either.
+        assert_eq!(p.apply(&sys, "a", &v, None).state, SettingState::Pending);
+        let vault = vault_set();
+        let _c = enter(&merged, &vault);
+        // Somebody is signed in with it.
+        sys.signed_in.lock().unwrap().push("ADMINISTRATOR".into());
+        let a = p.apply(&sys, "a", &v, None);
+        assert_eq!(a.state, SettingState::Pending);
+        assert!(!builtin_disabled(&sys));
+        sys.signed_in.lock().unwrap().clear();
+        // The managed account can't administer the PC.
+        sys.users.lock().unwrap()[1].admin = false;
+        assert_eq!(p.apply(&sys, "a", &v, None).state, SettingState::Pending);
+        assert!(!builtin_disabled(&sys));
+        sys.users.lock().unwrap()[1].admin = true;
+
+        let a = p.apply(&sys, "a", &v, None);
+        assert_eq!(a.state, SettingState::Applied, "{:?}", a.detail);
+        assert!(builtin_disabled(&sys));
+        let r = a.record.unwrap();
+        // Enabled by hand: disabled again.
+        sys.users.lock().unwrap()[0].disabled = false;
+        let a = p.apply(&sys, "a", &v, Some(&r));
+        assert!(builtin_disabled(&sys));
+        let r = a.record.unwrap();
+        // The managed account was disabled: the built-in one comes back.
+        sys.users.lock().unwrap()[1].disabled = true;
+        let a = p.apply(&sys, "a", &v, Some(&r));
+        assert_eq!(a.state, SettingState::Pending);
+        assert!(!builtin_disabled(&sys));
+        sys.users.lock().unwrap()[1].disabled = false;
+        let r = p.apply(&sys, "a", &v, a.record.as_ref()).record.unwrap();
+        assert!(builtin_disabled(&sys));
+        // The setting is dropped.
+        p.remove(&sys, &r).unwrap();
+        assert!(!builtin_disabled(&sys));
+        // The choice is taken out of the setting.
+        let r = p.apply(&sys, "a", &v, None).record.unwrap();
+        assert!(builtin_disabled(&sys));
+        let mut off = v.clone();
+        off["disable_builtin"] = json!(false);
+        let a = p.apply(&sys, "a", &off, Some(&r));
+        assert!(!builtin_disabled(&sys));
+        assert!(a.record.unwrap().get("builtin").is_none());
+    }
+
+    #[test]
+    fn built_in_administrator_disabled_before_mydm_is_never_enabled() {
+        let p = CredentialRotation;
+        let v = company();
+        let merged = policy(&[("desktop.credential_rotation@1", v.clone(), 0)]);
+        let vault = vault_set();
+        let _c = enter(&merged, &vault);
+        let sys = pc();
+        sys.users.lock().unwrap()[0].disabled = true;
+        let a = p.apply(&sys, "a", &v, None);
+        assert_eq!(a.state, SettingState::Compliant);
+        // Enabled by hand and disabled again by the agent: still not MyDM's to enable.
+        sys.users.lock().unwrap()[0].disabled = false;
+        let a = p.apply(&sys, "a", &v, a.record.as_ref());
+        assert!(builtin_disabled(&sys));
+        p.remove(&sys, &a.record.unwrap()).unwrap();
+        assert!(builtin_disabled(&sys));
+    }
+
+    #[test]
+    fn built_in_administrator_another_setting_wants_stays() {
+        let p = CredentialRotation;
+        let v = company();
+        let vault = vault_set();
+        for other in [
+            ("desktop.credential_rotation@1", json!({})),
+            (
+                "windows.security_policy@1",
+                json!({"account": {"EnableAdminAccount": true}}),
+            ),
+        ] {
+            let sys = pc();
+            let merged = policy(&[
+                ("desktop.credential_rotation@1", v.clone(), 0),
+                (other.0, other.1, 0),
+            ]);
+            let _c = enter(&merged, &vault);
+            let a = p.apply(&sys, "a", &v, None);
+            assert_eq!(a.state, SettingState::Compliant);
+            assert!(a.detail.unwrap().contains("stays as it is"));
+            assert!(!builtin_disabled(&sys));
+        }
+        let sys = pc();
+        sys.reg_set(
+            r"HKLM\SYSTEM\CurrentControlSet\Control\ProductOptions",
+            "ProductType",
+            &RegValue::String("LanmanNT".into()),
+        )
+        .unwrap();
+        let merged = policy(&[("desktop.credential_rotation@1", v.clone(), 0)]);
+        let _c = enter(&merged, &vault);
+        p.apply(&sys, "a", &v, None);
+        assert!(!builtin_disabled(&sys), "a domain controller");
+        assert!(Config::parse(&json!({"disable_builtin": true})).is_err());
+    }
+
+    #[test]
+    fn somebody_elses_account_is_refused() {
+        let p = CredentialRotation;
+        let mut v = company();
+        v["disable_builtin"] = json!(false);
+        for platform in [Platform::Windows, Platform::Linux, Platform::Freebsd] {
+            let sys = FakeSys::new(platform); // every account exists
+            let merged = policy(&[("desktop.credential_rotation@1", v.clone(), 0)]);
+            {
+                let _c = enter(&merged, &Default::default());
+                let a = p.apply(&sys, "a", &v, None);
+                assert_eq!(a.state, SettingState::Failed);
+                assert!(a.detail.unwrap().contains("didn't make"));
+                // Policies published before the field existed take it over as before.
+                let old = json!({"account": "acme-admin", "create_if_missing": true});
+                assert_eq!(
+                    p.apply(&sys, "a", &old, None).state,
+                    SettingState::Compliant
+                );
+                // Made by MyDM's network install.
+                if platform == Platform::Windows {
+                    let names = RegValue::MultiString(vec!["acme-admin".into()]);
+                    sys.reg_set(INSTALLED_KEY, INSTALLED_VALUE, &names).unwrap();
+                } else {
+                    sys.put(INSTALLED_FILE, "acme-admin\n");
+                }
+                assert_eq!(p.apply(&sys, "a", &v, None).state, SettingState::Compliant);
+            }
+            // Its password is in the vault.
+            let sys = FakeSys::new(platform);
+            let vault = vault_set();
+            let _c = enter(&merged, &vault);
+            assert_eq!(p.apply(&sys, "a", &v, None).state, SettingState::Compliant);
+        }
+        let c = Config::parse(&json!({"account": "x", "existing": "something_new"})).unwrap();
+        assert_eq!(c.existing, Existing::Refuse);
+    }
+
+    #[test]
+    fn the_highest_priority_decides_about_an_account() {
+        let merged = policy(&[
+            (
+                "desktop.credential_rotation@1",
+                json!({"account": "acme-admin", "rotate_every_days": 30}),
+                0,
+            ),
+            (
+                "desktop.credential_rotation@1",
+                json!({"account": "acme-admin", "rotate_every_days": 7}),
+                10,
+            ),
+        ]);
+        let c = configs(&merged);
+        assert_eq!(c.len(), 1);
+        assert_eq!(c[0].rotate_every_days, 7);
+    }
+
     #[test]
     fn missing_accounts() {
         let sys = FakeSys::new(Platform::Linux);
         sys.answer("id -u mdm-admin", 1, "");
-        assert!(set_password(&sys, "mdm-admin", "x".repeat(20).as_str(), false).is_err());
+        assert!(set_password(&sys, "mdm-admin", "x".repeat(20).as_str(), false, false).is_err());
         sys.answer("getent group sudo", 2, "");
-        set_password(&sys, "mdm-admin", "Pw-12345678901", true).unwrap();
+        set_password(&sys, "mdm-admin", "Pw-12345678901", true, false).unwrap();
         let ran = sys.ran();
         assert!(ran.iter().any(|r| r == "useradd -m -s /bin/bash mdm-admin"));
         assert!(ran.iter().any(|r| r == "usermod -aG wheel mdm-admin"));

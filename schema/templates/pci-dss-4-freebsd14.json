@@ -1,0 +1,3087 @@
+{
+  "template_format": 1,
+  "id": "pci-dss-4-freebsd14",
+  "name": "FreeBSD 14 (PCI DSS 4.0 aligned)",
+  "description": "For FreeBSD 14 systems (it runs on FreeBSD 15 too). Covers the PCI DSS 4.0 requirements (same numbers in 4.0.1) that a setting or a check on the device can help meet, with the values the standard names: passwords of at least 12 characters, the last 4 not reused, changed every 90 days, lockout after 10 failed sign-ins for 30 minutes and a lock after 15 minutes idle. 133 checks for 25 requirements are reported on the Compliance page: 28 enforced by the settings of this policy, 105 report-only (no MyDM setting changes them). Services the template turns off (NFS, NIS, rpcbind, FTP, IMAP, SNMP, squid, autofs) stop as soon as the policy arrives, and IP forwarding is turned off, which breaks routers, VPN gateways and jail or bhyve hosts that route: first remove those values from the policy and turn their rules off by tailoring. FreeBSD has no lockout after failed sign-ins and no password history, so those requirements need another control. Passing every check doesn't make you compliant: most of the standard is about processes, people and networks, and disk encryption, updates and malware protection products have their own policies in MyDM. Not produced, certified or endorsed by the PCI Security Standards Council. Try it on a test group first.",
+  "category": "Security",
+  "platforms": [
+    "freebsd"
+  ],
+  "settings": [
+    {
+      "type": "freebsd.sysctl@1",
+      "id": "pci-sysctl",
+      "value": {
+        "values": {
+          "kern.elf64.aslr.enable": 1,
+          "net.inet.ip.forwarding": 0,
+          "net.inet6.ip6.forwarding": 0,
+          "net.inet.ip.redirect": 0,
+          "net.inet6.ip6.redirect": 0,
+          "net.inet.icmp.bmcastecho": 0,
+          "net.inet.icmp.tstamprepl": 0,
+          "net.inet.icmp.drop_redirect": 1,
+          "net.inet6.icmp6.rediraccept": 0,
+          "net.inet.ip.accept_sourceroute": 0,
+          "net.inet.tcp.syncookies": 1,
+          "net.inet6.ip6.accept_rtadv": 0
+        }
+      }
+    },
+    {
+      "type": "freebsd.rc_conf@1",
+      "id": "pci-rc-conf",
+      "value": {
+        "services": {
+          "savecore": {
+            "enable": false
+          },
+          "ntpd": {
+            "enable": true
+          },
+          "automountd": {
+            "enable": false
+          },
+          "ftpd": {
+            "enable": false
+          },
+          "dovecot": {
+            "enable": false
+          },
+          "cyrus_imapd": {
+            "enable": false
+          },
+          "nfsd": {
+            "enable": false
+          },
+          "ypserv": {
+            "enable": false
+          },
+          "rpcbind": {
+            "enable": false
+          },
+          "snmpd": {
+            "enable": false
+          },
+          "bsnmpd": {
+            "enable": false
+          },
+          "squid": {
+            "enable": false
+          },
+          "syslogd": {
+            "enable": true
+          },
+          "auditd": {
+            "enable": true
+          }
+        },
+        "variables": {
+          "dumpdev": "NO",
+          "ntpd_sync_on_start": true,
+          "autofs_enable": false,
+          "nfs_server_enable": false,
+          "nis_server_enable": false
+        }
+      }
+    },
+    {
+      "type": "desktop.password@1",
+      "id": "pci-password",
+      "platforms": [
+        "freebsd"
+      ],
+      "value": {
+        "max_age_days": 90
+      }
+    },
+    {
+      "type": "desktop.compliance_profile@1",
+      "id": "pci",
+      "platforms": [
+        "freebsd"
+      ],
+      "value": {
+        "mode": "audit",
+        "check_interval_hours": 24,
+        "profile": {
+          "id": "pci-dss-4-freebsd14",
+          "version": 1,
+          "name": "FreeBSD 14 (PCI DSS 4.0 aligned)",
+          "benchmark": {
+            "title": "PCI DSS",
+            "version": "4.0 and 4.0.1",
+            "profile": "Device requirements"
+          },
+          "rules": [
+            {
+              "id": "kmod-ext2fs",
+              "title": "The ext2fs kernel module isn't loaded",
+              "reference": "2.2.4",
+              "severity": "low",
+              "check": {
+                "type": "kernel_module",
+                "name": "ext2fs",
+                "expect": {
+                  "loaded": false
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.4"
+                }
+              ]
+            },
+            {
+              "id": "mount-tmp",
+              "title": "/tmp is a separate file system",
+              "reference": "2.2.6",
+              "severity": "medium",
+              "check": {
+                "type": "mount",
+                "path": "/tmp",
+                "expect": {
+                  "mounted": true
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                }
+              ]
+            },
+            {
+              "id": "mount-tmp-nosuid",
+              "title": "/tmp is mounted with nosuid",
+              "reference": "2.2.6",
+              "severity": "medium",
+              "check": {
+                "type": "mount",
+                "path": "/tmp",
+                "expect": {
+                  "options": [
+                    "nosuid"
+                  ]
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                }
+              ]
+            },
+            {
+              "id": "mount-tmp-noexec",
+              "title": "/tmp is mounted with noexec",
+              "reference": "2.2.6",
+              "severity": "medium",
+              "check": {
+                "type": "mount",
+                "path": "/tmp",
+                "expect": {
+                  "options": [
+                    "noexec"
+                  ]
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                }
+              ]
+            },
+            {
+              "id": "update-key",
+              "title": "freebsd-update checks the update server's key",
+              "reference": "6.3.3",
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/freebsd-update.conf",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^\\s*KeyPrint\\s+[0-9a-f]{64}\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "6.3.3"
+                }
+              ]
+            },
+            {
+              "id": "pkg-signatures",
+              "title": "pkg checks the signature of FreeBSD's repository",
+              "reference": "6.3.3",
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/pkg/FreeBSD.conf",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^\\s*signature_type\\s*:\\s*\"fingerprints\""
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "6.3.3"
+                }
+              ]
+            },
+            {
+              "id": "loader-permissions",
+              "title": "Only root can read the boot loader configuration",
+              "reference": "2.2.6",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/boot/loader.conf",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0600",
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                }
+              ]
+            },
+            {
+              "id": "sysctl-kern.elf64.aslr.enable",
+              "title": "Address space layout randomization is on",
+              "reference": "2.2.6",
+              "severity": "high",
+              "check": {
+                "type": "sysctl",
+                "key": "kern.elf64.aslr.enable",
+                "expect": {
+                  "op": "equals",
+                  "value": 1
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.sysctl@1",
+                "value": {
+                  "values": {
+                    "kern.elf64.aslr.enable": 1
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                }
+              ]
+            },
+            {
+              "id": "savecore-off",
+              "title": "Kernel crash dumps aren't saved at boot",
+              "reference": "2.2.6",
+              "severity": "low",
+              "check": {
+                "type": "service",
+                "name": "savecore",
+                "expect": {
+                  "start": "disabled",
+                  "absent_ok": true
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.rc_conf@1",
+                "value": {
+                  "services": {
+                    "savecore": {
+                      "enable": false
+                    }
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                }
+              ]
+            },
+            {
+              "id": "dumpdev-off",
+              "title": "The system has no crash dump device",
+              "reference": "2.2.6",
+              "severity": "low",
+              "check": {
+                "type": "file",
+                "path": "/etc/rc.conf",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^\\s*dumpdev=\"?NO\"?\\s*$"
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.rc_conf@1",
+                "value": {
+                  "variables": {
+                    "dumpdev": "NO"
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                }
+              ]
+            },
+            {
+              "id": "svc-ntpd",
+              "title": "The clock is kept right by ntpd",
+              "reference": "10.6.1",
+              "severity": "medium",
+              "check": {
+                "type": "service",
+                "name": "ntpd",
+                "expect": {
+                  "state": "running",
+                  "start": "automatic"
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.rc_conf@1",
+                "value": {
+                  "variables": {
+                    "ntpd_sync_on_start": true
+                  },
+                  "services": {
+                    "ntpd": {
+                      "enable": true
+                    }
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.6.1"
+                }
+              ]
+            },
+            {
+              "id": "svc-autofs",
+              "title": "autofs is not in use",
+              "reference": "2.2.4",
+              "severity": "medium",
+              "check": {
+                "type": "service",
+                "name": "automountd",
+                "expect": {
+                  "state": "stopped",
+                  "start": "disabled",
+                  "absent_ok": true
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.rc_conf@1",
+                "value": {
+                  "variables": {
+                    "autofs_enable": false
+                  },
+                  "services": {
+                    "automountd": {
+                      "enable": false
+                    }
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.4"
+                }
+              ]
+            },
+            {
+              "id": "svc-ftp-server",
+              "title": "No FTP server is running",
+              "reference": "2.2.4",
+              "severity": "medium",
+              "check": {
+                "type": "service",
+                "name": "ftpd",
+                "expect": {
+                  "state": "stopped",
+                  "start": "disabled",
+                  "absent_ok": true
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.rc_conf@1",
+                "value": {
+                  "services": {
+                    "ftpd": {
+                      "enable": false
+                    }
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.4"
+                },
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.5"
+                }
+              ]
+            },
+            {
+              "id": "svc-dovecot",
+              "title": "No IMAP or POP3 server (Dovecot) is running",
+              "reference": "2.2.4",
+              "severity": "medium",
+              "check": {
+                "type": "service",
+                "name": "dovecot",
+                "expect": {
+                  "state": "stopped",
+                  "start": "disabled",
+                  "absent_ok": true
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.rc_conf@1",
+                "value": {
+                  "services": {
+                    "dovecot": {
+                      "enable": false
+                    }
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.4"
+                }
+              ]
+            },
+            {
+              "id": "svc-cyrus-imapd",
+              "title": "No IMAP or POP3 server (Cyrus) is running",
+              "reference": "2.2.4",
+              "severity": "medium",
+              "check": {
+                "type": "service",
+                "name": "cyrus_imapd",
+                "expect": {
+                  "state": "stopped",
+                  "start": "disabled",
+                  "absent_ok": true
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.rc_conf@1",
+                "value": {
+                  "services": {
+                    "cyrus_imapd": {
+                      "enable": false
+                    }
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.4"
+                }
+              ]
+            },
+            {
+              "id": "svc-nfs-server",
+              "title": "No NFS server is running",
+              "reference": "2.2.4",
+              "severity": "medium",
+              "check": {
+                "type": "service",
+                "name": "nfsd",
+                "expect": {
+                  "state": "stopped",
+                  "start": "disabled",
+                  "absent_ok": true
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.rc_conf@1",
+                "value": {
+                  "variables": {
+                    "nfs_server_enable": false
+                  },
+                  "services": {
+                    "nfsd": {
+                      "enable": false
+                    }
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.4"
+                }
+              ]
+            },
+            {
+              "id": "svc-nis-server",
+              "title": "No NIS server is running",
+              "reference": "2.2.4",
+              "severity": "medium",
+              "check": {
+                "type": "service",
+                "name": "ypserv",
+                "expect": {
+                  "state": "stopped",
+                  "start": "disabled",
+                  "absent_ok": true
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.rc_conf@1",
+                "value": {
+                  "variables": {
+                    "nis_server_enable": false
+                  },
+                  "services": {
+                    "ypserv": {
+                      "enable": false
+                    }
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.4"
+                }
+              ]
+            },
+            {
+              "id": "svc-rpcbind",
+              "title": "rpcbind is not in use",
+              "reference": "2.2.4",
+              "severity": "medium",
+              "check": {
+                "type": "service",
+                "name": "rpcbind",
+                "expect": {
+                  "state": "stopped",
+                  "start": "disabled",
+                  "absent_ok": true
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.rc_conf@1",
+                "value": {
+                  "services": {
+                    "rpcbind": {
+                      "enable": false
+                    }
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.4"
+                }
+              ]
+            },
+            {
+              "id": "svc-snmp",
+              "title": "No SNMP agent (net-snmp) is running",
+              "reference": "2.2.4",
+              "severity": "medium",
+              "check": {
+                "type": "service",
+                "name": "snmpd",
+                "expect": {
+                  "state": "stopped",
+                  "start": "disabled",
+                  "absent_ok": true
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.rc_conf@1",
+                "value": {
+                  "services": {
+                    "snmpd": {
+                      "enable": false
+                    }
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.4"
+                }
+              ]
+            },
+            {
+              "id": "svc-bsnmpd",
+              "title": "No SNMP agent (bsnmpd) is running",
+              "reference": "2.2.4",
+              "severity": "medium",
+              "check": {
+                "type": "service",
+                "name": "bsnmpd",
+                "expect": {
+                  "state": "stopped",
+                  "start": "disabled",
+                  "absent_ok": true
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.rc_conf@1",
+                "value": {
+                  "services": {
+                    "bsnmpd": {
+                      "enable": false
+                    }
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.4"
+                }
+              ]
+            },
+            {
+              "id": "svc-telnet-server",
+              "title": "inetd starts no telnet server",
+              "reference": "2.2.4",
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/inetd.conf",
+                "expect": {
+                  "exists": true,
+                  "no_pattern": "^\\s*telnet\\s"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.4"
+                },
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.5"
+                }
+              ]
+            },
+            {
+              "id": "svc-tftp-server",
+              "title": "inetd starts no TFTP server",
+              "reference": "2.2.4",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/inetd.conf",
+                "expect": {
+                  "exists": true,
+                  "no_pattern": "^\\s*tftp\\s"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.4"
+                },
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.5"
+                }
+              ]
+            },
+            {
+              "id": "svc-web-proxy",
+              "title": "No web proxy (squid) is running",
+              "reference": "2.2.4",
+              "severity": "medium",
+              "check": {
+                "type": "service",
+                "name": "squid",
+                "expect": {
+                  "state": "stopped",
+                  "start": "disabled",
+                  "absent_ok": true
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.rc_conf@1",
+                "value": {
+                  "services": {
+                    "squid": {
+                      "enable": false
+                    }
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.4"
+                }
+              ]
+            },
+            {
+              "id": "mta-local-only",
+              "title": "sendmail doesn't listen on the network",
+              "reference": "2.2.4",
+              "severity": "medium",
+              "check": {
+                "type": "service",
+                "name": "sendmail",
+                "expect": {
+                  "state": "stopped",
+                  "start": "disabled",
+                  "absent_ok": true
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.4"
+                }
+              ]
+            },
+            {
+              "id": "kmod-sctp",
+              "title": "The sctp kernel module isn't loaded",
+              "reference": "2.2.4",
+              "severity": "medium",
+              "check": {
+                "type": "kernel_module",
+                "name": "sctp",
+                "expect": {
+                  "loaded": false
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.4"
+                }
+              ]
+            },
+            {
+              "id": "sysctl-net.inet.ip.forwarding",
+              "title": "IPv4 packets are not forwarded",
+              "reference": "2.2.6",
+              "severity": "medium",
+              "check": {
+                "type": "sysctl",
+                "key": "net.inet.ip.forwarding",
+                "expect": {
+                  "op": "equals",
+                  "value": 0
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.sysctl@1",
+                "value": {
+                  "values": {
+                    "net.inet.ip.forwarding": 0
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                }
+              ]
+            },
+            {
+              "id": "sysctl-net.inet6.ip6.forwarding",
+              "title": "IPv6 packets are not forwarded",
+              "reference": "2.2.6",
+              "severity": "medium",
+              "check": {
+                "type": "sysctl",
+                "key": "net.inet6.ip6.forwarding",
+                "expect": {
+                  "op": "equals",
+                  "value": 0
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.sysctl@1",
+                "value": {
+                  "values": {
+                    "net.inet6.ip6.forwarding": 0
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                }
+              ]
+            },
+            {
+              "id": "sysctl-net.inet.ip.redirect",
+              "title": "ICMP redirects are not sent",
+              "reference": "2.2.6",
+              "severity": "medium",
+              "check": {
+                "type": "sysctl",
+                "key": "net.inet.ip.redirect",
+                "expect": {
+                  "op": "equals",
+                  "value": 0
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.sysctl@1",
+                "value": {
+                  "values": {
+                    "net.inet.ip.redirect": 0
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                }
+              ]
+            },
+            {
+              "id": "sysctl-net.inet6.ip6.redirect",
+              "title": "IPv6 redirects are not sent",
+              "reference": "2.2.6",
+              "severity": "medium",
+              "check": {
+                "type": "sysctl",
+                "key": "net.inet6.ip6.redirect",
+                "expect": {
+                  "op": "equals",
+                  "value": 0
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.sysctl@1",
+                "value": {
+                  "values": {
+                    "net.inet6.ip6.redirect": 0
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                }
+              ]
+            },
+            {
+              "id": "sysctl-net.inet.icmp.bmcastecho",
+              "title": "Broadcast pings are ignored",
+              "reference": "2.2.6",
+              "severity": "medium",
+              "check": {
+                "type": "sysctl",
+                "key": "net.inet.icmp.bmcastecho",
+                "expect": {
+                  "op": "equals",
+                  "value": 0
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.sysctl@1",
+                "value": {
+                  "values": {
+                    "net.inet.icmp.bmcastecho": 0
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                }
+              ]
+            },
+            {
+              "id": "sysctl-net.inet.icmp.tstamprepl",
+              "title": "ICMP timestamp requests are ignored",
+              "reference": "2.2.6",
+              "severity": "low",
+              "check": {
+                "type": "sysctl",
+                "key": "net.inet.icmp.tstamprepl",
+                "expect": {
+                  "op": "equals",
+                  "value": 0
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.sysctl@1",
+                "value": {
+                  "values": {
+                    "net.inet.icmp.tstamprepl": 0
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                }
+              ]
+            },
+            {
+              "id": "sysctl-net.inet.icmp.drop_redirect",
+              "title": "ICMP redirects are not accepted",
+              "reference": "2.2.6",
+              "severity": "medium",
+              "check": {
+                "type": "sysctl",
+                "key": "net.inet.icmp.drop_redirect",
+                "expect": {
+                  "op": "equals",
+                  "value": 1
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.sysctl@1",
+                "value": {
+                  "values": {
+                    "net.inet.icmp.drop_redirect": 1
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                }
+              ]
+            },
+            {
+              "id": "sysctl-net.inet6.icmp6.rediraccept",
+              "title": "IPv6 redirects are not accepted",
+              "reference": "2.2.6",
+              "severity": "medium",
+              "check": {
+                "type": "sysctl",
+                "key": "net.inet6.icmp6.rediraccept",
+                "expect": {
+                  "op": "equals",
+                  "value": 0
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.sysctl@1",
+                "value": {
+                  "values": {
+                    "net.inet6.icmp6.rediraccept": 0
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                }
+              ]
+            },
+            {
+              "id": "sysctl-net.inet.ip.accept_sourceroute",
+              "title": "Source-routed packets are not accepted",
+              "reference": "2.2.6",
+              "severity": "medium",
+              "check": {
+                "type": "sysctl",
+                "key": "net.inet.ip.accept_sourceroute",
+                "expect": {
+                  "op": "equals",
+                  "value": 0
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.sysctl@1",
+                "value": {
+                  "values": {
+                    "net.inet.ip.accept_sourceroute": 0
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                }
+              ]
+            },
+            {
+              "id": "sysctl-net.inet.tcp.syncookies",
+              "title": "TCP SYN cookies are on",
+              "reference": "2.2.6",
+              "severity": "medium",
+              "check": {
+                "type": "sysctl",
+                "key": "net.inet.tcp.syncookies",
+                "expect": {
+                  "op": "equals",
+                  "value": 1
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.sysctl@1",
+                "value": {
+                  "values": {
+                    "net.inet.tcp.syncookies": 1
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                }
+              ]
+            },
+            {
+              "id": "sysctl-net.inet6.ip6.accept_rtadv",
+              "title": "IPv6 router advertisements are not accepted by default",
+              "reference": "2.2.6",
+              "severity": "medium",
+              "check": {
+                "type": "sysctl",
+                "key": "net.inet6.ip6.accept_rtadv",
+                "expect": {
+                  "op": "equals",
+                  "value": 0
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.sysctl@1",
+                "value": {
+                  "values": {
+                    "net.inet6.ip6.accept_rtadv": 0
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                }
+              ]
+            },
+            {
+              "id": "svc-ipfw",
+              "title": "The ipfw firewall is on",
+              "reference": "1.2.1",
+              "severity": "high",
+              "check": {
+                "type": "service",
+                "name": "ipfw",
+                "expect": {
+                  "start": "automatic"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "1.2.1"
+                },
+                {
+                  "framework": "pci_dss_4",
+                  "id": "1.5.1"
+                }
+              ]
+            },
+            {
+              "id": "crontab-permissions",
+              "title": "/etc/crontab is only accessible to root",
+              "reference": "2.2.6",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/crontab",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0600",
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                }
+              ]
+            },
+            {
+              "id": "cron-d-permissions",
+              "title": "/etc/cron.d is only accessible to root",
+              "reference": "2.2.6",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/cron.d",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0700",
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                }
+              ]
+            },
+            {
+              "id": "cron-allow",
+              "title": "Only listed users may use crontab (/var/cron/allow)",
+              "reference": "7.2.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/var/cron/allow",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0640",
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "7.2.2"
+                }
+              ]
+            },
+            {
+              "id": "at-allow",
+              "title": "Only listed users may use at (/var/at/at.allow)",
+              "reference": "7.2.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/var/at/at.allow",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0640",
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "7.2.2"
+                }
+              ]
+            },
+            {
+              "id": "pkg-sudo",
+              "title": "sudo is installed",
+              "reference": "7.2.2",
+              "severity": "medium",
+              "check": {
+                "type": "package",
+                "name": "sudo",
+                "installed": true
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "7.2.2"
+                }
+              ]
+            },
+            {
+              "id": "sudo-use-pty",
+              "title": "sudo runs commands in a pseudo terminal",
+              "reference": "2.2.6",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/usr/local/etc/sudoers",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^\\s*Defaults\\s+([^#\\n]*,)?\\s*use_pty"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                }
+              ]
+            },
+            {
+              "id": "sudo-log-file",
+              "title": "sudo writes its own log file",
+              "reference": "10.2.1.2",
+              "severity": "low",
+              "check": {
+                "type": "file",
+                "path": "/usr/local/etc/sudoers",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^\\s*Defaults\\s+([^#\\n]*,)?\\s*logfile\\s*="
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.2.1.2"
+                }
+              ]
+            },
+            {
+              "id": "sudo-password",
+              "title": "sudo always asks for the password (no NOPASSWD in sudoers)",
+              "reference": "7.2.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/usr/local/etc/sudoers",
+                "expect": {
+                  "exists": true,
+                  "no_pattern": "^[^#]*NOPASSWD"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "7.2.2"
+                }
+              ]
+            },
+            {
+              "id": "sudo-reauth",
+              "title": "sudo re-authentication is not turned off",
+              "reference": "7.2.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/usr/local/etc/sudoers",
+                "expect": {
+                  "exists": true,
+                  "no_pattern": "^[^#]*!authenticate"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "7.2.2"
+                }
+              ]
+            },
+            {
+              "id": "sudo-timeout",
+              "title": "sudo credentials expire within 15 minutes",
+              "reference": "7.2.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/usr/local/etc/sudoers",
+                "expect": {
+                  "exists": true,
+                  "no_pattern": "^[^#]*timestamp_timeout\\s*=\\s*(-[0-9]+|1[6-9]|[2-9][0-9]|[0-9]{3,})"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "7.2.2"
+                }
+              ]
+            },
+            {
+              "id": "su-restricted",
+              "title": "su is limited to a group (pam_group)",
+              "reference": "7.2.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/pam.d/su",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^\\s*auth\\s+(required|requisite)\\s+pam_group\\.so\\b.*\\bgroup="
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "7.2.2"
+                }
+              ]
+            },
+            {
+              "id": "pam-passwdqc-minlen",
+              "title": "passwd asks for 12 characters or more (pam_passwdqc)",
+              "reference": "8.3.6",
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/pam.d/passwd",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^\\s*password\\s+(required|requisite)\\s+pam_passwdqc\\.so\\b.*\\bmin(len)?=disabled,(1[2-9]|[2-9][0-9]|disabled),"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "8.3.6"
+                }
+              ]
+            },
+            {
+              "id": "pam-passwdqc-root",
+              "title": "The password rules count for root too (pam_passwdqc)",
+              "reference": "8.3.6",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/pam.d/passwd",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^\\s*password\\s+(required|requisite)\\s+pam_passwdqc\\.so\\b.*\\benforce=everyone\\b"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "8.3.6"
+                }
+              ]
+            },
+            {
+              "id": "pam-nullok-system",
+              "title": "Empty passwords are refused (/etc/pam.d/system)",
+              "reference": "8.3.1",
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/pam.d/system",
+                "expect": {
+                  "exists": true,
+                  "no_pattern": "^[^#]*pam_unix\\.so\\b.*\\bnullok\\b"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "8.3.1"
+                }
+              ]
+            },
+            {
+              "id": "pam-nullok-sshd",
+              "title": "Empty passwords are refused (/etc/pam.d/sshd)",
+              "reference": "8.3.1",
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/pam.d/sshd",
+                "expect": {
+                  "exists": true,
+                  "no_pattern": "^[^#]*pam_unix\\.so\\b.*\\bnullok\\b"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "8.3.1"
+                }
+              ]
+            },
+            {
+              "id": "login-conf-hash",
+              "title": "New passwords are hashed with SHA-512",
+              "reference": "8.3.2",
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/login.conf",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^[^#]*:passwd_format=(sha512):"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "8.3.2"
+                }
+              ]
+            },
+            {
+              "id": "login-conf-max-age",
+              "title": "Passwords expire after at most 90 days",
+              "reference": "8.3.9",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/login.conf",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^[^#]*:passwordtime=([1-9]|[1-8][0-9]|90)d:"
+                }
+              },
+              "remediation": {
+                "setting_type": "desktop.password@1",
+                "value": {
+                  "max_age_days": 90
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "8.3.9"
+                }
+              ]
+            },
+            {
+              "id": "root-group",
+              "title": "root's group is GID 0",
+              "reference": "2.2.6",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/passwd",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^root:[^:]*:0:0:"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                }
+              ]
+            },
+            {
+              "id": "login-conf-umask",
+              "title": "New files are not readable by others (umask 027 or stricter)",
+              "reference": "2.2.6",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/login.conf",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^[^#]*:umask=(0?[0-7]?[2367]7):"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                }
+              ]
+            },
+            {
+              "id": "ssh-config-permissions",
+              "title": "sshd_config is only accessible to root",
+              "reference": "2.2.6",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/sshd_config",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0600",
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                }
+              ]
+            },
+            {
+              "id": "ssh-ecdsa-key-permissions",
+              "title": "The SSH host key (ecdsa) is only accessible to root",
+              "reference": "2.2.6",
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/ssh_host_ecdsa_key",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0600",
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                }
+              ]
+            },
+            {
+              "id": "ssh-ecdsa-public-key-permissions",
+              "title": "Only root can change the SSH public host key (ecdsa)",
+              "reference": "2.2.6",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/ssh_host_ecdsa_key.pub",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0644",
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                }
+              ]
+            },
+            {
+              "id": "ssh-ed25519-key-permissions",
+              "title": "The SSH host key (ed25519) is only accessible to root",
+              "reference": "2.2.6",
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/ssh_host_ed25519_key",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0600",
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                }
+              ]
+            },
+            {
+              "id": "ssh-ed25519-public-key-permissions",
+              "title": "Only root can change the SSH public host key (ed25519)",
+              "reference": "2.2.6",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/ssh_host_ed25519_key.pub",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0644",
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                }
+              ]
+            },
+            {
+              "id": "ssh-rsa-key-permissions",
+              "title": "The SSH host key (rsa) is only accessible to root",
+              "reference": "2.2.6",
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/ssh_host_rsa_key",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0600",
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                }
+              ]
+            },
+            {
+              "id": "ssh-rsa-public-key-permissions",
+              "title": "Only root can change the SSH public host key (rsa)",
+              "reference": "2.2.6",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/ssh_host_rsa_key.pub",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0644",
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                }
+              ]
+            },
+            {
+              "id": "ssh-access",
+              "title": "SSH access is limited to listed users or groups",
+              "reference": "7.2.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/sshd_config",
+                "expect": {
+                  "exists": true,
+                  "pattern": "(?i)^\\s*(AllowUsers|AllowGroups|DenyUsers|DenyGroups)\\s+\\S+"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "7.2.2"
+                }
+              ]
+            },
+            {
+              "id": "ssh-weak-ciphers",
+              "title": "SSH offers no weak ciphers",
+              "reference": "2.2.7",
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/sshd_config",
+                "expect": {
+                  "exists": true,
+                  "no_pattern": "(?i)^\\s*Ciphers\\s+.*(3des-cbc|aes128-cbc|aes192-cbc|aes256-cbc|rijndael-cbc@lysator\\.liu\\.se)"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.7"
+                }
+              ]
+            },
+            {
+              "id": "ssh-client-alive-interval",
+              "title": "Idle SSH sessions are checked (ClientAliveInterval)",
+              "reference": "8.2.8",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/sshd_config",
+                "expect": {
+                  "exists": true,
+                  "pattern": "(?i)^\\s*ClientAliveInterval\\s+([1-9][0-9]*)\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "8.2.8"
+                }
+              ]
+            },
+            {
+              "id": "ssh-client-alive-count",
+              "title": "Unresponsive SSH clients are dropped (ClientAliveCountMax)",
+              "reference": "8.2.8",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/sshd_config",
+                "expect": {
+                  "exists": true,
+                  "pattern": "(?i)^\\s*ClientAliveCountMax\\s+([1-9][0-9]*)\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "8.2.8"
+                }
+              ]
+            },
+            {
+              "id": "ssh-hostbased",
+              "title": "SSH host-based authentication is off",
+              "reference": "8.3.1",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/sshd_config",
+                "expect": {
+                  "exists": true,
+                  "pattern": "(?i)^\\s*HostbasedAuthentication\\s+(no)\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "8.3.1"
+                }
+              ]
+            },
+            {
+              "id": "ssh-ignore-rhosts",
+              "title": "SSH ignores .rhosts files",
+              "reference": "8.3.1",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/sshd_config",
+                "expect": {
+                  "exists": true,
+                  "pattern": "(?i)^\\s*IgnoreRhosts\\s+(yes)\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "8.3.1"
+                }
+              ]
+            },
+            {
+              "id": "ssh-weak-kex",
+              "title": "SSH offers no weak key exchange algorithms",
+              "reference": "2.2.7",
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/sshd_config",
+                "expect": {
+                  "exists": true,
+                  "no_pattern": "(?i)^\\s*KexAlgorithms\\s+.*(diffie-hellman-group1-sha1|diffie-hellman-group14-sha1|diffie-hellman-group-exchange-sha1)"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.7"
+                }
+              ]
+            },
+            {
+              "id": "ssh-login-grace",
+              "title": "SSH sign-in must finish within a minute",
+              "reference": "2.2.6",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/sshd_config",
+                "expect": {
+                  "exists": true,
+                  "pattern": "(?i)^\\s*LoginGraceTime\\s+(([1-9]|[1-5][0-9]|60)s?|1m)\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                }
+              ]
+            },
+            {
+              "id": "ssh-log-level",
+              "title": "SSH logs at INFO or VERBOSE",
+              "reference": "10.2.1",
+              "severity": "low",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/sshd_config",
+                "expect": {
+                  "exists": true,
+                  "pattern": "(?i)^\\s*LogLevel\\s+(INFO|VERBOSE)\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.2.1"
+                }
+              ]
+            },
+            {
+              "id": "ssh-weak-macs",
+              "title": "SSH offers no weak MACs",
+              "reference": "2.2.7",
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/sshd_config",
+                "expect": {
+                  "exists": true,
+                  "no_pattern": "(?i)^\\s*MACs\\s+.*(hmac-md5|hmac-ripemd160|hmac-sha1-96|umac-64)"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.7"
+                }
+              ]
+            },
+            {
+              "id": "ssh-max-auth-tries",
+              "title": "SSH allows at most 4 password attempts per connection",
+              "reference": "2.2.6",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/sshd_config",
+                "expect": {
+                  "exists": true,
+                  "pattern": "(?i)^\\s*MaxAuthTries\\s+([1-4])\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                }
+              ]
+            },
+            {
+              "id": "ssh-max-startups",
+              "title": "SSH limits unauthenticated connections (MaxStartups 10:30:60 or stricter)",
+              "reference": "2.2.6",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/sshd_config",
+                "expect": {
+                  "exists": true,
+                  "pattern": "(?i)^\\s*MaxStartups\\s+(([1-9]|10):([1-9]|[12][0-9]|30):([1-9]|[1-5][0-9]|60))\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                }
+              ]
+            },
+            {
+              "id": "ssh-empty-passwords",
+              "title": "SSH refuses empty passwords",
+              "reference": "8.3.1",
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/sshd_config",
+                "expect": {
+                  "exists": true,
+                  "pattern": "(?i)^\\s*PermitEmptyPasswords\\s+(no)\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "8.3.1"
+                }
+              ]
+            },
+            {
+              "id": "ssh-root-login",
+              "title": "SSH refuses root sign-in",
+              "reference": "2.2.6",
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/sshd_config",
+                "expect": {
+                  "exists": true,
+                  "pattern": "(?i)^\\s*PermitRootLogin\\s+(no)\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                },
+                {
+                  "framework": "pci_dss_4",
+                  "id": "8.2.2"
+                }
+              ]
+            },
+            {
+              "id": "ssh-user-environment",
+              "title": "SSH ignores user environment files",
+              "reference": "2.2.6",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/sshd_config",
+                "expect": {
+                  "exists": true,
+                  "pattern": "(?i)^\\s*PermitUserEnvironment\\s+(no)\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                }
+              ]
+            },
+            {
+              "id": "ssh-use-pam",
+              "title": "SSH uses PAM",
+              "reference": "8.3.1",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/sshd_config",
+                "expect": {
+                  "exists": true,
+                  "pattern": "(?i)^\\s*UsePAM\\s+(yes)\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "8.3.1"
+                }
+              ]
+            },
+            {
+              "id": "svc-syslogd",
+              "title": "syslogd is on",
+              "reference": "10.2.1",
+              "severity": "medium",
+              "check": {
+                "type": "service",
+                "name": "syslogd",
+                "expect": {
+                  "state": "running",
+                  "start": "automatic"
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.rc_conf@1",
+                "value": {
+                  "services": {
+                    "syslogd": {
+                      "enable": true
+                    }
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.2.1"
+                }
+              ]
+            },
+            {
+              "id": "newsyslog-modes",
+              "title": "Rotated logs are made with mode 0644 or stricter",
+              "reference": "10.3.1",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/newsyslog.conf",
+                "expect": {
+                  "exists": true,
+                  "no_pattern": "^/\\S+\\s+(\\S*:\\S*\\s+)?0?([1357][0-7][0-7]|[0-7][1-35-7][0-7]|[0-7][0-7][1-35-7])\\s"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.3.1"
+                }
+              ]
+            },
+            {
+              "id": "syslog-configured",
+              "title": "syslogd writes logs under /var/log",
+              "reference": "10.2.1",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/syslog.conf",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^[^#\\s]\\S*\\s+/var/log/"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.2.1"
+                }
+              ]
+            },
+            {
+              "id": "syslog-remote",
+              "title": "syslogd sends logs to a log server",
+              "reference": "10.3.3",
+              "severity": "low",
+              "check": {
+                "type": "file",
+                "path": "/etc/syslog.conf",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^[^#\\s]\\S*\\s+@\\S+"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.3.3"
+                }
+              ]
+            },
+            {
+              "id": "syslog-no-remote-input",
+              "title": "syslogd takes no logs from the network",
+              "reference": "2.2.4",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/rc.conf",
+                "expect": {
+                  "exists": true,
+                  "no_pattern": "^\\s*syslogd_flags=\"?([^-\"]|-[^s\"])*\"?\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.4"
+                }
+              ]
+            },
+            {
+              "id": "pkg-aide",
+              "title": "AIDE is installed to watch for changed files",
+              "reference": "11.5.2",
+              "severity": "medium",
+              "check": {
+                "type": "package",
+                "name": "aide",
+                "installed": true
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "11.5.2"
+                }
+              ]
+            },
+            {
+              "id": "svc-auditd",
+              "title": "The audit daemon is on",
+              "reference": "10.2.1",
+              "severity": "medium",
+              "check": {
+                "type": "service",
+                "name": "auditd",
+                "expect": {
+                  "state": "running",
+                  "start": "automatic"
+                }
+              },
+              "remediation": {
+                "setting_type": "freebsd.rc_conf@1",
+                "value": {
+                  "services": {
+                    "auditd": {
+                      "enable": true
+                    }
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.2.1"
+                }
+              ]
+            },
+            {
+              "id": "audit-keep-logs",
+              "title": "Audit logs are never deleted automatically",
+              "reference": "10.5.1",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/security/audit_control",
+                "expect": {
+                  "exists": true,
+                  "no_pattern": "^expire-after:"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.5.1"
+                }
+              ]
+            },
+            {
+              "id": "audit-class-aa",
+              "title": "Authentication and authorization are audited (class aa)",
+              "reference": "10.2.1.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/security/audit_control",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^flags:([^#]*,)?(aa|all)(,.*)?\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.2.1.2"
+                }
+              ]
+            },
+            {
+              "id": "audit-class-fa",
+              "title": "Reading file attributes is audited (class fa)",
+              "reference": "10.3.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/security/audit_control",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^flags:([^#]*,)?(fa|all)(,.*)?\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.3.2"
+                }
+              ]
+            },
+            {
+              "id": "audit-class-fc",
+              "title": "Creating files is audited (class fc)",
+              "reference": "10.3.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/security/audit_control",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^flags:([^#]*,)?(fc|all)(,.*)?\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.3.2"
+                }
+              ]
+            },
+            {
+              "id": "audit-class-fr",
+              "title": "Reading files is audited (class fr)",
+              "reference": "10.3.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/security/audit_control",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^flags:([^#]*,)?(fr|all)(,.*)?\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.3.2"
+                }
+              ]
+            },
+            {
+              "id": "audit-class-fw",
+              "title": "Writing files is audited (class fw)",
+              "reference": "10.3.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/security/audit_control",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^flags:([^#]*,)?(fw|all)(,.*)?\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.3.2"
+                }
+              ]
+            },
+            {
+              "id": "audit-class-pc",
+              "title": "Process actions are audited (class pc)",
+              "reference": "10.3.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/security/audit_control",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^flags:([^#]*,)?(pc|all)(,.*)?\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.3.2"
+                }
+              ]
+            },
+            {
+              "id": "audit-class-fm",
+              "title": "Changes of file permissions are audited (class fm)",
+              "reference": "10.3.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/security/audit_control",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^flags:([^#]*,)?(fm|all)(,.*)?\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.3.2"
+                }
+              ]
+            },
+            {
+              "id": "audit-class-ad",
+              "title": "Administrative actions such as mounts and account changes are audited (class ad)",
+              "reference": "10.2.1.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/security/audit_control",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^flags:([^#]*,)?(ad|all)(,.*)?\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.2.1.2"
+                },
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.2.1.5"
+                }
+              ]
+            },
+            {
+              "id": "audit-class-lo",
+              "title": "Sign-ins and sign-outs are audited (class lo)",
+              "reference": "10.2.1.4",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/security/audit_control",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^flags:([^#]*,)?(lo|all)(,.*)?\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.2.1.4"
+                }
+              ]
+            },
+            {
+              "id": "audit-class-fd",
+              "title": "Deleting files is audited (class fd)",
+              "reference": "10.3.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/security/audit_control",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^flags:([^#]*,)?(fd|all)(,.*)?\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.3.2"
+                }
+              ]
+            },
+            {
+              "id": "audit-dir-permissions",
+              "title": "Only root and the audit group can read the audit logs",
+              "reference": "10.3.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/var/audit",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0750"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.3.2"
+                }
+              ]
+            },
+            {
+              "id": "audit-dir-group",
+              "title": "The audit logs belong to the audit group",
+              "reference": "10.3.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/var/audit",
+                "expect": {
+                  "exists": true,
+                  "group": "audit"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.3.2"
+                }
+              ]
+            },
+            {
+              "id": "audit-control-permissions",
+              "title": "audit_control has mode 0600 or stricter",
+              "reference": "10.3.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/security/audit_control",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0600"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.3.2"
+                }
+              ]
+            },
+            {
+              "id": "audit-control-owner",
+              "title": "audit_control belongs to root",
+              "reference": "10.3.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/security/audit_control",
+                "expect": {
+                  "exists": true,
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.3.2"
+                }
+              ]
+            },
+            {
+              "id": "audit-control-group",
+              "title": "audit_control belongs to the group wheel",
+              "reference": "10.3.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/security/audit_control",
+                "expect": {
+                  "exists": true,
+                  "group": "wheel"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.3.2"
+                }
+              ]
+            },
+            {
+              "id": "audit-user-permissions",
+              "title": "audit_user has mode 0600 or stricter",
+              "reference": "10.3.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/security/audit_user",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0600"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.3.2"
+                }
+              ]
+            },
+            {
+              "id": "audit-user-owner",
+              "title": "audit_user belongs to root",
+              "reference": "10.3.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/security/audit_user",
+                "expect": {
+                  "exists": true,
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.3.2"
+                }
+              ]
+            },
+            {
+              "id": "audit-user-group",
+              "title": "audit_user belongs to the group wheel",
+              "reference": "10.3.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/security/audit_user",
+                "expect": {
+                  "exists": true,
+                  "group": "wheel"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.3.2"
+                }
+              ]
+            },
+            {
+              "id": "audit-event-permissions",
+              "title": "audit_event has mode 0444 or stricter",
+              "reference": "10.3.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/security/audit_event",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0444"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.3.2"
+                }
+              ]
+            },
+            {
+              "id": "audit-event-owner",
+              "title": "audit_event belongs to root",
+              "reference": "10.3.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/security/audit_event",
+                "expect": {
+                  "exists": true,
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.3.2"
+                }
+              ]
+            },
+            {
+              "id": "audit-event-group",
+              "title": "audit_event belongs to the group wheel",
+              "reference": "10.3.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/security/audit_event",
+                "expect": {
+                  "exists": true,
+                  "group": "wheel"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.3.2"
+                }
+              ]
+            },
+            {
+              "id": "audit-class-permissions",
+              "title": "audit_class has mode 0444 or stricter",
+              "reference": "10.3.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/security/audit_class",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0444"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.3.2"
+                }
+              ]
+            },
+            {
+              "id": "audit-class-owner",
+              "title": "audit_class belongs to root",
+              "reference": "10.3.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/security/audit_class",
+                "expect": {
+                  "exists": true,
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.3.2"
+                }
+              ]
+            },
+            {
+              "id": "audit-class-group",
+              "title": "audit_class belongs to the group wheel",
+              "reference": "10.3.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/security/audit_class",
+                "expect": {
+                  "exists": true,
+                  "group": "wheel"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.3.2"
+                }
+              ]
+            },
+            {
+              "id": "audit-warn-permissions",
+              "title": "audit_warn has mode 0500 or stricter",
+              "reference": "10.3.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/security/audit_warn",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0500"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.3.2"
+                }
+              ]
+            },
+            {
+              "id": "audit-warn-owner",
+              "title": "audit_warn belongs to root",
+              "reference": "10.3.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/security/audit_warn",
+                "expect": {
+                  "exists": true,
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.3.2"
+                }
+              ]
+            },
+            {
+              "id": "audit-warn-group",
+              "title": "audit_warn belongs to the group wheel",
+              "reference": "10.3.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/security/audit_warn",
+                "expect": {
+                  "exists": true,
+                  "group": "wheel"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.3.2"
+                }
+              ]
+            },
+            {
+              "id": "tool-audit-permissions",
+              "title": "Nobody can change the program audit",
+              "reference": "10.3.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/usr/sbin/audit",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0555"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.3.2"
+                }
+              ]
+            },
+            {
+              "id": "tool-audit-owner",
+              "title": "The program audit belongs to root",
+              "reference": "10.3.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/usr/sbin/audit",
+                "expect": {
+                  "exists": true,
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.3.2"
+                }
+              ]
+            },
+            {
+              "id": "tool-audit-group",
+              "title": "The program audit belongs to the group wheel",
+              "reference": "10.3.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/usr/sbin/audit",
+                "expect": {
+                  "exists": true,
+                  "group": "wheel"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.3.2"
+                }
+              ]
+            },
+            {
+              "id": "tool-auditd-permissions",
+              "title": "Nobody can change the program auditd",
+              "reference": "10.3.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/usr/sbin/auditd",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0555"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.3.2"
+                }
+              ]
+            },
+            {
+              "id": "tool-auditd-owner",
+              "title": "The program auditd belongs to root",
+              "reference": "10.3.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/usr/sbin/auditd",
+                "expect": {
+                  "exists": true,
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.3.2"
+                }
+              ]
+            },
+            {
+              "id": "tool-auditd-group",
+              "title": "The program auditd belongs to the group wheel",
+              "reference": "10.3.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/usr/sbin/auditd",
+                "expect": {
+                  "exists": true,
+                  "group": "wheel"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.3.2"
+                }
+              ]
+            },
+            {
+              "id": "tool-auditreduce-permissions",
+              "title": "Nobody can change the program auditreduce",
+              "reference": "10.3.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/usr/sbin/auditreduce",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0555"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.3.2"
+                }
+              ]
+            },
+            {
+              "id": "tool-auditreduce-owner",
+              "title": "The program auditreduce belongs to root",
+              "reference": "10.3.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/usr/sbin/auditreduce",
+                "expect": {
+                  "exists": true,
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.3.2"
+                }
+              ]
+            },
+            {
+              "id": "tool-auditreduce-group",
+              "title": "The program auditreduce belongs to the group wheel",
+              "reference": "10.3.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/usr/sbin/auditreduce",
+                "expect": {
+                  "exists": true,
+                  "group": "wheel"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.3.2"
+                }
+              ]
+            },
+            {
+              "id": "tool-praudit-permissions",
+              "title": "Nobody can change the program praudit",
+              "reference": "10.3.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/usr/sbin/praudit",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0555"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.3.2"
+                }
+              ]
+            },
+            {
+              "id": "tool-praudit-owner",
+              "title": "The program praudit belongs to root",
+              "reference": "10.3.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/usr/sbin/praudit",
+                "expect": {
+                  "exists": true,
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.3.2"
+                }
+              ]
+            },
+            {
+              "id": "tool-praudit-group",
+              "title": "The program praudit belongs to the group wheel",
+              "reference": "10.3.2",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/usr/sbin/praudit",
+                "expect": {
+                  "exists": true,
+                  "group": "wheel"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.3.2"
+                }
+              ]
+            },
+            {
+              "id": "passwd-permissions",
+              "title": "Only root can change /etc/passwd",
+              "reference": "2.2.6",
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/passwd",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0644",
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                }
+              ]
+            },
+            {
+              "id": "group-permissions",
+              "title": "Only root can change /etc/group",
+              "reference": "2.2.6",
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/group",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0644",
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                }
+              ]
+            },
+            {
+              "id": "master-passwd-permissions",
+              "title": "Only root can read /etc/master.passwd",
+              "reference": "8.3.2",
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/master.passwd",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0600",
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "8.3.2"
+                }
+              ]
+            },
+            {
+              "id": "shells-permissions",
+              "title": "Only root can change /etc/shells",
+              "reference": "2.2.6",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/shells",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0644",
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                }
+              ]
+            },
+            {
+              "id": "shadowed-passwords",
+              "title": "No password hashes are in /etc/passwd",
+              "reference": "8.3.2",
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/passwd",
+                "expect": {
+                  "exists": true,
+                  "no_pattern": "^[^:#]+:[^*:]"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "8.3.2"
+                }
+              ]
+            },
+            {
+              "id": "no-empty-passwords",
+              "title": "No account has an empty password",
+              "reference": "8.3.1",
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/master.passwd",
+                "expect": {
+                  "exists": true,
+                  "no_pattern": "^[^:#]+::"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "8.3.1"
+                }
+              ]
+            },
+            {
+              "id": "uid0-root-only",
+              "title": "root is the only account with UID 0 (FreeBSD's toor counts)",
+              "reference": "8.2.1",
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/passwd",
+                "expect": {
+                  "exists": true,
+                  "no_pattern": "^(r|ro|roo|root[^:]+|[^r:#][^:]*|r[^o:][^:]*|ro[^o:][^:]*|roo[^t:][^:]*):[^:]*:0+:"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "8.2.1"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

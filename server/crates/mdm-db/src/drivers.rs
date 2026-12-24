@@ -7,7 +7,10 @@
 //! per device group that carries a group's approved drivers (`driver_managed_policies`), and the
 //! drivers devices never get (`driver_blocks`).
 //!
-//! Devices that don't report `pnp_devices` (older agents, Linux, Android) are simply not counted:
+//! Linux and FreeBSD driver packages are in [`crate::driver_packages`]; everything here is
+//! Windows' (docs/design/driver-updates-on-every-platform.md).
+//!
+//! Devices that don't report `pnp_devices` (older agents, Android) are simply not counted:
 //! "not reported", never "missing drivers" (AGENTS.md rule 5).
 
 use chrono::{DateTime, NaiveDate, Utc};
@@ -640,6 +643,11 @@ pub struct Block {
     pub driver_class: Option<String>,
     pub provider: Option<String>,
     pub update_id: Option<String>,
+    /// `windows`, `linux` or `freebsd`: a block holds on its own platform only
+    /// (docs/design/driver-updates-on-every-platform.md).
+    pub platform: String,
+    /// Linux and FreeBSD: the driver package devices never get (and hold where it is installed).
+    pub package: Option<String>,
     /// That catalog entry's name.
     pub title: Option<String>,
     pub reason: Option<String>,
@@ -656,6 +664,10 @@ impl Block {
     /// Whether it names this driver. A driver whose class or provider the catalog doesn't say is
     /// only covered by a block of every driver or of itself.
     pub fn covers(&self, d: &DriverUpdate) -> bool {
+        // Catalog drivers are Windows drivers.
+        if self.platform != "windows" {
+            return false;
+        }
         if let Some(id) = &self.update_id {
             return id == &d.update_id;
         }
@@ -679,7 +691,7 @@ pub fn blocked(blocks: &[Block], d: &DriverUpdate, group: Option<Uuid>) -> bool 
 }
 
 const BLOCK_COLS: &str =
-    "id, device_group_id, driver_class, provider, update_id, reason, created_by, created_at,
+    "id, device_group_id, driver_class, provider, update_id, platform, package, reason, created_by, created_at,
     (SELECT u.title FROM driver_updates u WHERE u.tenant_id = driver_blocks.tenant_id
         AND u.update_id = driver_blocks.update_id) AS title";
 
@@ -700,6 +712,9 @@ pub struct NewBlock<'a> {
     pub provider: Option<&'a str>,
     pub update_id: Option<&'a str>,
     pub reason: Option<&'a str>,
+    /// Absent: `windows`.
+    pub platform: Option<&'a str>,
+    pub package: Option<&'a str>,
 }
 
 /// `None` when the same block exists already.
@@ -710,8 +725,8 @@ pub async fn add_block(
     actor: &str,
 ) -> sqlx::Result<Option<Block>> {
     sqlx::query_as(&format!(
-        "INSERT INTO driver_blocks (tenant_id, device_group_id, driver_class, provider, update_id, reason, created_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING RETURNING {BLOCK_COLS}"
+        "INSERT INTO driver_blocks (tenant_id, device_group_id, driver_class, provider, update_id, reason, created_by, platform, package)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT DO NOTHING RETURNING {BLOCK_COLS}"
     ))
     .bind(tenant_id)
     .bind(b.device_group_id)
@@ -720,6 +735,8 @@ pub async fn add_block(
     .bind(b.update_id)
     .bind(b.reason)
     .bind(actor)
+    .bind(b.platform.unwrap_or("windows"))
+    .bind(b.package)
     .fetch_optional(conn)
     .await
 }

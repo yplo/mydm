@@ -9,6 +9,7 @@ import { Fragment, useState } from "react";
 import { FileSliders, GitMerge, History, Layers, ListChecks, MonitorSmartphone, Search, SlidersHorizontal } from "lucide-react";
 import type { SettingType } from "./api";
 import { changedFields, type EffectivePolicy, heldLabel, type Holding, type EffRow, type EffSource, effectiveSheet, fieldHistory, filterRows, foldedVersions, reasonText, sameValue, type SettingHistory, sourceLabel, visibleRows } from "./effectivePolicy";
+import { devicesHref } from "./deviceFilters";
 import { ExportButtons } from "./exportButtons";
 import { InstallPlanSection } from "./installPlanView";
 import { DeviceReadinessSection } from "./readinessView";
@@ -16,9 +17,9 @@ import { fmtDateTime, t, tn } from "./i18n";
 import { Err, useLoad } from "./pages";
 import { flatten } from "./policyMerge";
 import { saveSheets } from "./sheet";
-import { InnerLink, PlatformIcon, platformLabel, Empty, Note, Section, Stat, Status } from "./ui";
+import { InnerLink, LinkStat, PlatformIcon, platformLabel, Empty, Note, Section, Stat, Status } from "./ui";
 
-const PLATFORMS = ["windows", "linux", "android"];
+const PLATFORMS = ["windows", "linux", "android", "freebsd"];
 
 /** "Baseline v3" linking to the policy, with its priority and a note when it is not the latest. */
 function SourceLink({ s }: { s: EffSource }) {
@@ -101,7 +102,8 @@ function Overridden({ row }: { row: EffRow }) {
   );
 }
 /** Group view: how many of the group's devices hold the current merged policy, and which hold what. */
-function DevicesHolding({ h }: { h: Holding }) {
+function DevicesHolding({ h, group, platform }: { h: Holding; group: string; platform: string }) {
+  const href = (policy: string) => devicesHref({ group, platform, policy });
   const total = h.in_sync + h.not_yet_applied + h.not_reported;
   return (
     <Section title={t("Devices")} icon={MonitorSmartphone}>
@@ -110,9 +112,9 @@ function DevicesHolding({ h }: { h: Holding }) {
       ) : (
         <>
           <div className="stats">
-            <Stat icon={MonitorSmartphone} label={t("In sync")} value={h.in_sync} />
-            <Stat icon={MonitorSmartphone} label={t("Not yet applied")} value={h.not_yet_applied} tone={h.not_yet_applied > 0 ? "warn" : undefined} />
-            <Stat icon={MonitorSmartphone} label={t("Not reported")} value={h.not_reported} />
+            <LinkStat href={href("in_sync")} icon={MonitorSmartphone} label={t("In sync")} value={h.in_sync} />
+            <LinkStat href={href("not_yet_applied")} icon={MonitorSmartphone} label={t("Not yet applied")} value={h.not_yet_applied} tone={h.not_yet_applied > 0 ? "warn" : undefined} />
+            <LinkStat href={href("not_reported")} icon={MonitorSmartphone} label={t("Not reported")} value={h.not_reported} />
           </div>
           <p className="hint">{t("Devices not yet in sync pick up the current merged policy at their next sync. A device that never reported a hash is not reported, not out of sync.")}</p>
           <table className="data-table">
@@ -204,7 +206,7 @@ export function EffectivePolicyView({ deviceId, groupId, canSetup = false }: { d
             <Stat icon={GitMerge} label={t("Set by more than one policy")} value={conflicts} tone={conflicts > 0 ? "warn" : undefined} />
             {deviceId && <Stat icon={MonitorSmartphone} label={t("Device")} value={sync === true ? <Status value="compliant" label={t("In sync")} /> : sync === false ? <Status value="pending" label={t("Not yet applied")} /> : <Status value="unknown" label={t("Not reported")} />} />}
           </div>
-          {!deviceId && eff.devices && <DevicesHolding h={eff.devices} />}
+          {!deviceId && eff.devices && <DevicesHolding h={eff.devices} group={groupId!} platform={eff.platform} />}
           {deviceId && sync === false && <Note>{t("The device last reported a different merged policy. It picks up the current one at its next sync.")}</Note>}
           <Section title={t("Assigned policies")} icon={Layers}>
             <table>

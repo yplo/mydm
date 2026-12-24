@@ -682,7 +682,8 @@ async fn sync_updates(st: &AppState, req: &Request) -> Response {
     ok(wusp::sync_updates(&infos, &new_cookie))
 }
 
-/// Base URL for file locations: `MDM_WSUS_URL`, else the address the client used.
+/// Base URL for file locations: `MDM_WSUS_URL`, else the address the client used, over https when
+/// the reverse proxy says the client came that way (a caller that isn't one can't set the header).
 fn base_url(st: &AppState, headers: &HeaderMap) -> String {
     if let Some(u) = &st.wsus_url {
         return u.trim_end_matches('/').to_string();
@@ -691,7 +692,12 @@ fn base_url(st: &AppState, headers: &HeaderMap) -> String {
         .get(header::HOST)
         .and_then(|h| h.to_str().ok())
         .unwrap_or("localhost");
-    format!("http://{host}")
+    let https = headers
+        .get("x-forwarded-proto")
+        .and_then(|h| h.to_str().ok())
+        .and_then(|h| h.split(',').next())
+        .is_some_and(|p| p.trim().eq_ignore_ascii_case("https"));
+    format!("{}://{host}", if https { "https" } else { "http" })
 }
 
 async fn extended_info(st: &AppState, headers: &HeaderMap, req: &Request) -> Response {

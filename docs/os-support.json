@@ -149,6 +149,9 @@
   "not_yet": {
     "desktop.signin_factor@1": {
       "freebsd": "the factor line of pam_mydm is written for Linux-PAM; OpenPAM is planned (TODO.md phase 18)"
+    },
+    "mdm.network_recovery@1": {
+      "android": "being built on feature/untrusted-template (docs/design/network-troubleshooter.md)"
     }
   },
   "not_in_agent": {
@@ -609,7 +612,7 @@
             "freebsd": "✓",
             "android": "—"
           },
-          "notes": "Linux: `update-ca-certificates` or `update-ca-trust`; FreeBSD: `certctl rehash`"
+          "notes": "Linux: `update-ca-certificates` or `update-ca-trust`; FreeBSD: `certctl rehash`; Android: tick it, and the server makes `android.ca_certificate@1` settings"
         },
         {
           "type": "windows.code_signing_trust@1",
@@ -758,7 +761,7 @@
             "freebsd": "—",
             "android": "—"
           },
-          "notes": "Windows: wallpaper, lock screen, screensaver, About logo; the firmware boot logo is not touched. Linux: GNOME, Cinnamon and MATE (dconf), LightDM GTK greeter, KDE lock screen, Plymouth boot logo"
+          "notes": "Windows: wallpaper, lock screen, screensaver, About logo; the firmware boot logo is not touched. Linux: GNOME, Cinnamon and MATE (dconf), LightDM GTK greeter, KDE lock screen and wallpaper (at sign-in), Plymouth boot logo"
         },
         {
           "type": "linux.systemd_unit@1",
@@ -903,6 +906,22 @@
             "android": "✓"
           },
           "notes": ""
+        },
+        {
+          "type": "android.kiosk_home@1",
+          "title": "kiosk home screen",
+          "support": {
+            "windows": "—",
+            "windows_legacy": "—",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "✓"
+          },
+          "notes": "Multi-app kiosks: wallpaper, grid, icon size, install bar; fully managed devices only"
         },
         {
           "type": "android.work_profile@1",
@@ -1315,6 +1334,22 @@
           "notes": "Managed by the server (`Drivers: <group>` policy)"
         },
         {
+          "type": "desktop.driver_package@1",
+          "title": "driver package (Linux and FreeBSD)",
+          "support": {
+            "windows": "—",
+            "windows_legacy": "—",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "✓",
+            "android": "—"
+          },
+          "notes": "Driver packages from your feeds for the hardware the device reports (modalias); a working driver from elsewhere is kept, Secure Boot needs a package marked signed; blocks are package holds"
+        },
+        {
           "type": "mdm.update_schedule@1",
           "title": "business hours and update timing",
           "support": {
@@ -1528,6 +1563,38 @@
           "notes": "Desktop: tray menu and Device status; Android: the status screen's Help card (tap to call, email or open the site); FreeBSD has no tray yet"
         },
         {
+          "type": "mdm.device_naming@1",
+          "title": "device naming",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "✓",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "✓",
+            "yocto": "✓",
+            "freebsd": "✓",
+            "android": "✓"
+          },
+          "notes": "The server names the devices; an agent older than the setting reports it unsupported and is named all the same. Host names: Windows, Linux and FreeBSD"
+        },
+        {
+          "type": "mdm.removal_request@1",
+          "title": "removal requests",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "✓",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "✓",
+            "yocto": "✓",
+            "freebsd": "◐",
+            "android": "✓"
+          },
+          "notes": "People ask to take the device out of management: tray menu or `mydm-agent request-removal`, Android status screen; FreeBSD has no tray yet, so the command only"
+        },
+        {
           "type": "mdm.content_sources@1",
           "title": "branch edges",
           "support": {
@@ -1542,6 +1609,38 @@
             "android": "✓"
           },
           "notes": "Kept by the server from Sites (`Edges: <site>`); devices download content from their site's edges first, then the server; the hash still decides"
+        },
+        {
+          "type": "mdm.server_access@1",
+          "title": "reaching MyDM through any firewall",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "—",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "✓",
+            "yocto": "✓",
+            "freebsd": "✓",
+            "android": "✓"
+          },
+          "notes": "Outbound holes to MyDM's own addresses for the agent (Windows group policy store, every MyDM nftables table, firewalld and ufw, a pf anchor; an always-on VPN's allow list on Android), optional hosts entries and routes. Filled by the server; in the built-in policy MyDM connection. Windows 7 to 8.1: not carried out (no NetSecurity cmdlets); Android 10+: the agent joins an always-on VPN's lockdown allow list"
+        },
+        {
+          "type": "mdm.network_recovery@1",
+          "title": "network troubleshooter",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "✓",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "✓",
+            "yocto": "✓",
+            "freebsd": "✓",
+            "android": "—"
+          },
+          "notes": "Diagnostics and recovery steps that relax MyDM's own proxy, name resolution, route, VPN, firewall and network hardening settings for a while when MyDM can't be reached; every step optional, on by default. Checks so far: name resolution, connection, proxy and MyDM connection rules; `mydm-agent netcheck [--recover]`. Android not built yet"
         }
       ]
     }
@@ -1677,6 +1776,26 @@
       }
     },
     {
+      "section": "Removal requests",
+      "support": {
+        "windows": "✓",
+        "windows_legacy": "✓",
+        "debian": "✓",
+        "rhel": "✓",
+        "suse": "✓",
+        "alpine": "✓",
+        "yocto": "✓",
+        "freebsd": "◐",
+        "android": "✓"
+      },
+      "guides": [
+        "docs/WEB-ADMIN.md"
+      ],
+      "types": [
+        "mdm.removal_request@1"
+      ]
+    },
+    {
       "section": "Sign in with a MyDM account",
       "types": [
         "desktop.user_signin@1",
@@ -1700,7 +1819,8 @@
       "types": [
         "windows.kiosk@1",
         "linux.kiosk@1",
-        "android.kiosk@1"
+        "android.kiosk@1",
+        "android.kiosk_home@1"
       ],
       "guides": [
         "docs/KIOSK.md"
@@ -1747,6 +1867,43 @@
       ],
       "images": [
         "docs/images/console-netboot-reinstall-armed.png"
+      ]
+    },
+    {
+      "section": "Waiting devices",
+      "support": {
+        "windows": "✓",
+        "windows_legacy": "✓",
+        "debian": "✓",
+        "rhel": "✓",
+        "suse": "✓",
+        "alpine": "✓",
+        "yocto": "—",
+        "freebsd": "✓",
+        "android": "✓"
+      },
+      "guides": [
+        "docs/WEB-ADMIN.md"
+      ]
+    },
+    {
+      "section": "Device names",
+      "support": {
+        "windows": "✓",
+        "windows_legacy": "✓",
+        "debian": "✓",
+        "rhel": "✓",
+        "suse": "✓",
+        "alpine": "✓",
+        "yocto": "✓",
+        "freebsd": "✓",
+        "android": "✓"
+      },
+      "guides": [
+        "docs/WEB-ADMIN.md"
+      ],
+      "types": [
+        "mdm.device_naming@1"
       ]
     },
     {
@@ -1845,7 +2002,7 @@
         "suse": "◐",
         "alpine": "◐",
         "yocto": "◐",
-        "freebsd": "—",
+        "freebsd": "✓",
         "android": "✓"
       }
     },
@@ -1859,7 +2016,7 @@
         "suse": "—",
         "alpine": "—",
         "yocto": "—",
-        "freebsd": "—",
+        "freebsd": "✓",
         "android": "✓"
       },
       "guides": [
@@ -1901,6 +2058,47 @@
         "docs/WEB-ADMIN.md"
       ],
       "support": "✓"
+    },
+    {
+      "section": "Stacked policies",
+      "guides": [
+        "docs/STACKED-POLICIES.md"
+      ],
+      "support": "✓"
+    },
+    {
+      "section": "Untrusted device template",
+      "support": {
+        "windows": "✓",
+        "windows_legacy": "—",
+        "debian": "✓",
+        "rhel": "✓",
+        "suse": "—",
+        "alpine": "—",
+        "yocto": "—",
+        "freebsd": "✓",
+        "android": "✓"
+      },
+      "guides": [
+        "docs/STACKED-POLICIES.md"
+      ]
+    },
+    {
+      "section": "Network troubleshooter",
+      "support": {
+        "windows": "✓",
+        "windows_legacy": "—",
+        "debian": "✓",
+        "rhel": "✓",
+        "suse": "✓",
+        "alpine": "—",
+        "yocto": "—",
+        "freebsd": "✓",
+        "android": "—"
+      },
+      "guides": [
+        "docs/NETWORK-TROUBLESHOOTER.md"
+      ]
     },
     {
       "section": "Install plans",
@@ -2056,7 +2254,8 @@
     {
       "section": "Driver updates",
       "types": [
-        "windows.driver_updates@1"
+        "windows.driver_updates@1",
+        "desktop.driver_package@1"
       ],
       "guides": [
         "docs/DRIVER-UPDATES.md"
@@ -2288,6 +2487,9 @@
       ]
     },
     {
+      "section": "Log forwarding"
+    },
+    {
       "section": "Device inventory",
       "support": "✓",
       "images": [
@@ -2327,6 +2529,26 @@
         "freebsd": "◐",
         "android": "—"
       }
+    },
+    {
+      "section": "Games inventory",
+      "support": {
+        "windows": "✓",
+        "windows_legacy": "◐",
+        "debian": "✓",
+        "rhel": "✓",
+        "suse": "✓",
+        "alpine": "—",
+        "yocto": "—",
+        "freebsd": "—",
+        "android": "✓"
+      },
+      "guides": [
+        "docs/WEB-ADMIN.md"
+      ],
+      "images": [
+        "docs/images/console-games.png"
+      ]
     },
     {
       "section": "Compliance profiles",

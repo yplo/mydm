@@ -6,6 +6,9 @@
 //! that wipes the old hardware when its time comes and closes replacements. Enrollment links the
 //! new record (mdm-device `link_replacement`). Security path: enrollment and the retirement of
 //! the old hardware.
+//!
+//! With the setting `devices.replace_approval` = `required`, starting one only asks: a different
+//! admin approves it ([`approve`]), and [`start`] then makes the token or sends the wipe.
 
 use crate::apps::{self as apps_api, AndroidQr, Wifi};
 use crate::handlers::{issue_token, CreateToken};
@@ -82,6 +85,29 @@ fn in_scope(group: Option<Uuid>) -> bool {
     }
 }
 
+/// Whether the caller may replace this device and do `retire_old` to it; asked when a replacement
+/// is requested, approved and started, since each may be another person at another time.
+fn may_retire(st: &AppState, old: &devices::Device, retire_old: &str) -> ApiResult<()> {
+    if old.status == "retired" {
+        return Err(ApiError::Conflict("device is retired".into()));
+    }
+    if retire_old != "retire" {
+        if is_personal(old) {
+            return Err(ApiError::Conflict(
+                "a personal phone is never wiped: use `retire_old: retire`".into(),
+            ));
+        }
+        if !rbac::grants("device.wipe") {
+            return Err(ApiError::Forbidden {
+                code: "forbidden",
+                message: "your role does not allow wiping devices; use `retire_old: retire`",
+            });
+        }
+        signer(st)?;
+    }
+    Ok(())
+}
+
 fn is_personal(d: &devices::Device) -> bool {
     mdm_core::android_privacy::is_personal(d.management_mode.as_deref())
 }
@@ -137,9 +163,6 @@ pub async fn create(
     Json(body): Json<ReplaceRequest>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let old = device_in_scope(&st, id).await?;
-    if old.status == "retired" {
-        return Err(ApiError::Conflict("device is retired".into()));
-    }
     let method = body.method.as_deref().unwrap_or("token");
     if !matches!(method, "token" | "serial") {
         return Err(ApiError::BadRequest(
@@ -169,21 +192,7 @@ pub async fn create(
             "`expires_in_hours` must be between 1 and 720".into(),
         ));
     }
-    let wipes = retire_old != "retire";
-    if wipes {
-        if is_personal(&old) {
-            return Err(ApiError::Conflict(
-                "a personal phone is never wiped: use `retire_old: retire`".into(),
-            ));
-        }
-        if !rbac::grants("device.wipe") {
-            return Err(ApiError::Forbidden {
-                code: "forbidden",
-                message: "your role does not allow wiping devices; use `retire_old: retire`",
-            });
-        }
-        signer(&st)?;
-    }
+    may_retire(&st, &old, retire_old)?;
     let platform = match body.platform {
         None => old.platform.clone(),
         Some(Platform::Unknown) => {
@@ -232,6 +241,120 @@ pub async fn create(
         }
     }
 
+    let plan = Plan {
+        method,
+        serial: serial.filter(|_| method == "serial"),
+        platform: &platform,
+        retire_old,
+        overlap_days,
+        hours,
+    };
+    if crate::settings::values(&st)
+        .await?
+        .str("devices.replace_approval")
+        == "required"
+    {
+        let rid = ask(&st, id, &plan).await?;
+        let mut conn = st.pool.acquire().await?;
+        let row = replacements::get(&mut conn, st.tenant_id, rid).await?;
+        return Ok((
+            StatusCode::ACCEPTED,
+            Json(json!({"replacement": row, "replacement_id": rid})),
+        ));
+    }
+    let answer = launch(&st, &old, &plan, None, body.wifi).await?;
+    Ok((StatusCode::CREATED, Json(answer)))
+}
+
+/// What the admin chose, checked.
+struct Plan<'a> {
+    method: &'a str,
+    /// Only with the `serial` method.
+    serial: Option<&'a str>,
+    platform: &'a str,
+    retire_old: &'a str,
+    overlap_days: i32,
+    hours: i64,
+}
+
+impl Plan<'_> {
+    fn row<'a>(
+        &'a self,
+        old: Uuid,
+        token_id: Option<Uuid>,
+        by: &'a str,
+        status: &'a str,
+    ) -> replacements::NewReplacement<'a> {
+        replacements::NewReplacement {
+            old_device_id: old,
+            method: self.method,
+            serial: self.serial,
+            platform: self.platform,
+            retire_old: self.retire_old,
+            overlap_days: self.overlap_days,
+            token_id,
+            requested_by: by,
+            expires_at: Utc::now() + Duration::hours(self.hours),
+            wait_hours: self.hours as i32,
+            status,
+        }
+    }
+}
+
+/// A second replacement of the same device, refused by the database, in words.
+fn one_at_a_time(e: ApiError) -> ApiError {
+    match e {
+        ApiError::Db(sqlx::Error::Database(d)) if d.is_unique_violation() => ApiError::Conflict(
+            "a replacement for this device is already waiting; cancel it first".into(),
+        ),
+        e => e,
+    }
+}
+
+/// Ask for a second admin's approval: nothing is made or wiped yet.
+async fn ask(st: &AppState, old: Uuid, plan: &Plan<'_>) -> ApiResult<Uuid> {
+    let me = rbac::actor();
+    let mut tx = st.pool.begin().await?;
+    let rid = replacements::create(
+        &mut tx,
+        st.tenant_id,
+        &plan.row(old, None, &me, "waiting_approval"),
+    )
+    .await
+    .map_err(|e| one_at_a_time(e.into()))?;
+    audit::append(
+        &mut tx,
+        st.tenant_id,
+        &me,
+        "device.replace_request",
+        &format!("device:{old}"),
+        json!({"replacement_id": rid, "method": plan.method, "serial": plan.serial,
+               "platform": plan.platform, "retire_old": plan.retire_old,
+               "overlap_days": plan.overlap_days}),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(rid)
+}
+
+/// Make the token or QR and set the replacement waiting for its hardware: a new one, or the
+/// approved request `asked`.
+async fn launch(
+    st: &AppState,
+    old: &devices::Device,
+    plan: &Plan<'_>,
+    asked: Option<Uuid>,
+    wifi: Option<Wifi>,
+) -> ApiResult<Value> {
+    let Plan {
+        method,
+        serial,
+        platform,
+        retire_old,
+        overlap_days,
+        hours,
+    } = *plan;
+    let id = old.id;
     // The token or QR (method `token`), made the usual way and audited as such.
     let name = old
         .hostname
@@ -247,13 +370,13 @@ pub async fn create(
         } else {
             None
         };
-        if platform == "android" && st.install.is_some() && !is_personal(&old) {
+        if platform == "android" && st.install.is_some() && !is_personal(old) {
             let qr = AndroidQr::for_replacement(
                 old.device_group_id,
                 description,
                 hours,
                 mode.or(Some("fully_managed".into())),
-                body.wifi,
+                wifi,
             );
             let (_, Json(out)) = apps_api::android_qr(State(st.clone()), Json(qr)).await?;
             // The QR answer is typed now; this answer passes its JSON on unchanged.
@@ -274,7 +397,7 @@ pub async fn create(
             };
             let short = platform == "android";
             let (token, row) = issue_token(
-                &st,
+                st,
                 &req,
                 None,
                 24 * 30,
@@ -294,7 +417,7 @@ pub async fn create(
                         &mdm_db::apps::install_scripts(&st.pool, st.tenant_id).await?,
                     ) {
                         answer["commands"] = json!(c);
-                        answer["windows_agent"] = json!(crate::windows_agent::check(&st).await?);
+                        answer["windows_agent"] = json!(crate::windows_agent::check(st).await?);
                     }
                 }
             }
@@ -308,22 +431,25 @@ pub async fn create(
 
     let made = async {
         let mut tx = st.pool.begin().await?;
-        let rid = replacements::create(
-            &mut tx,
-            st.tenant_id,
-            &replacements::NewReplacement {
-                old_device_id: id,
-                method,
-                serial: if method == "serial" { serial } else { None },
-                platform: &platform,
-                retire_old,
-                overlap_days,
-                token_id,
-                requested_by: &rbac::actor(),
-                expires_at: Utc::now() + Duration::hours(hours),
-            },
-        )
-        .await?;
+        let rid = match asked {
+            Some(rid) => {
+                if !replacements::start(&mut tx, st.tenant_id, rid, token_id).await? {
+                    return Err(ApiError::Conflict(
+                        "the replacement was started or cancelled meanwhile".into(),
+                    ));
+                }
+                rid
+            }
+            None => {
+                let me = rbac::actor();
+                replacements::create(
+                    &mut tx,
+                    st.tenant_id,
+                    &plan.row(id, token_id, &me, "pending"),
+                )
+                .await?
+            }
+        };
         audit::append(
             &mut tx,
             st.tenant_id,
@@ -336,7 +462,7 @@ pub async fn create(
         .await?;
         if retire_old == "wipe_now" {
             let cmd = issue_command(
-                &st,
+                st,
                 &mut tx,
                 id,
                 CommandType::Wipe,
@@ -358,21 +484,113 @@ pub async fn create(
                 let mut conn = st.pool.acquire().await?;
                 tokens::revoke(&mut conn, st.tenant_id, t).await?;
             }
-            return Err(match e {
-                ApiError::Db(sqlx::Error::Database(d)) if d.is_unique_violation() => {
-                    ApiError::Conflict(
-                        "a replacement for this device is already waiting; cancel it first".into(),
-                    )
-                }
-                e => e,
-            });
+            return Err(one_at_a_time(e));
         }
     };
     let mut conn = st.pool.acquire().await?;
     let row = replacements::get(&mut conn, st.tenant_id, rid).await?;
     answer["replacement"] = json!(row);
     answer["replacement_id"] = json!(rid);
-    Ok((StatusCode::CREATED, Json(answer)))
+    Ok(answer)
+}
+
+/// The request `id` and its old device, if the caller's device-group scope covers it.
+async fn asked_in_scope(
+    st: &AppState,
+    id: Uuid,
+    status: &str,
+) -> ApiResult<(replacements::Replacement, devices::Device)> {
+    let r = {
+        let mut conn = st.pool.acquire().await?;
+        replacements::get(&mut conn, st.tenant_id, id)
+            .await?
+            .ok_or(ApiError::NotFound)?
+    };
+    let old = device_in_scope(st, r.old_device_id).await?;
+    if r.status != status {
+        return Err(ApiError::Conflict(format!(
+            "the replacement is {}, not {status}",
+            r.status
+        )));
+    }
+    if r.expires_at <= Utc::now() {
+        return Err(ApiError::Conflict("the replacement has expired".into()));
+    }
+    Ok((r, old))
+}
+
+/// Allow a replacement a different admin asked for (setting `devices.replace_approval`). It gets
+/// its token or QR when somebody starts it.
+pub async fn approve(State(st): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
+    decide(st, id, true).await
+}
+
+/// Refuse a replacement that waits for approval.
+pub async fn deny(State(st): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
+    decide(st, id, false).await
+}
+
+async fn decide(st: AppState, id: Uuid, approve: bool) -> ApiResult<Json<Value>> {
+    let me = rbac::actor();
+    let (r, old) = asked_in_scope(&st, id, "waiting_approval").await?;
+    if approve {
+        crate::break_glass::refuse_as_second_admin(&st).await?;
+        if r.requested_by == me {
+            return Err(ApiError::Conflict(
+                "you asked for this replacement: a different admin must approve it".into(),
+            ));
+        }
+        may_retire(&st, &old, &r.retire_old)?;
+    }
+    let mut tx = st.pool.begin().await?;
+    if !replacements::decide(&mut tx, st.tenant_id, id, approve, &me).await? {
+        return Err(ApiError::Conflict(
+            "the replacement no longer waits for approval".into(),
+        ));
+    }
+    audit::append(
+        &mut tx,
+        st.tenant_id,
+        &me,
+        if approve {
+            "device.replace_approve"
+        } else {
+            "device.replace_deny"
+        },
+        &format!("device:{}", old.id),
+        json!({"replacement_id": id, "requested_by": r.requested_by, "retire_old": r.retire_old}),
+    )
+    .await?;
+    let row = replacements::get(&mut tx, st.tenant_id, id).await?;
+    tx.commit().await?;
+    Ok(Json(json!({"replacement": row})))
+}
+
+#[derive(Deserialize, Default)]
+pub struct StartRequest {
+    /// Android QR only: Wi-Fi for provisioning, as when a replacement starts without approval.
+    #[serde(default)]
+    wifi: Option<Wifi>,
+}
+
+/// Start an approved replacement: answers with the token or QR like `POST /devices/{id}/replace`.
+pub async fn start(
+    State(st): State<AppState>,
+    Path(id): Path<Uuid>,
+    body: Option<Json<StartRequest>>,
+) -> ApiResult<Json<Value>> {
+    let (r, old) = asked_in_scope(&st, id, "approved").await?;
+    may_retire(&st, &old, &r.retire_old)?;
+    let plan = Plan {
+        method: &r.method,
+        serial: r.serial.as_deref(),
+        platform: &r.platform,
+        retire_old: &r.retire_old,
+        overlap_days: r.overlap_days,
+        hours: r.wait_hours.into(),
+    };
+    let wifi = body.and_then(|b| b.0.wifi);
+    Ok(Json(launch(&st, &old, &plan, Some(id), wifi).await?))
 }
 
 #[derive(Deserialize)]
@@ -389,9 +607,21 @@ pub async fn list(
     Query(q): Query<ListQuery>,
 ) -> ApiResult<Json<Value>> {
     if let Some(s) = q.status.as_deref() {
-        if !matches!(s, "pending" | "enrolled" | "done" | "cancelled" | "expired") {
+        if !matches!(
+            s,
+            "waiting_approval"
+                | "approved"
+                | "denied"
+                | "pending"
+                | "enrolled"
+                | "done"
+                | "cancelled"
+                | "expired"
+        ) {
             return Err(ApiError::BadRequest(
-                "`status` must be pending, enrolled, done, cancelled or expired".into(),
+                "`status` must be waiting_approval, approved, denied, pending, enrolled, done, \
+                 cancelled or expired"
+                    .into(),
             ));
         }
     }
@@ -408,7 +638,7 @@ pub async fn list(
     Ok(Json(json!({"items": items})))
 }
 
-/// `DELETE /api/v1/replacements/{id}`: cancel a replacement still waiting for its hardware; its
+/// `DELETE /api/v1/replacements/{id}`: cancel a replacement still waiting for approval or hardware; its
 /// token is revoked. A wipe already sent (`wipe_now`) is not taken back.
 pub async fn cancel(State(st): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
     let mut tx = st.pool.begin().await?;
@@ -416,7 +646,10 @@ pub async fn cancel(State(st): State<AppState>, Path(id): Path<Uuid>) -> ApiResu
         .await?
         .filter(|r| in_scope(r.old_group_id))
         .ok_or(ApiError::NotFound)?;
-    if r.status != "pending" {
+    if !matches!(
+        r.status.as_str(),
+        "waiting_approval" | "approved" | "pending"
+    ) {
         return Err(ApiError::Conflict(format!(
             "the replacement is {}; only a waiting one can be cancelled",
             r.status
@@ -457,7 +690,7 @@ pub async fn run_once(st: &AppState) -> ApiResult<Round> {
     let mut round = Round::default();
     for r in replacements::open(&st.pool, st.tenant_id).await? {
         let mut tx = st.pool.begin().await?;
-        if r.status == "pending" {
+        if r.status != "enrolled" {
             if r.expires_at <= now
                 && replacements::finish(&mut tx, st.tenant_id, r.id, "expired").await?
             {

@@ -31,18 +31,9 @@ pub struct CatalogRow {
     pub note: Option<String>,
 }
 
-fn like_escape(s: &str) -> String {
-    s.replace('\\', "\\\\")
-        .replace('%', "\\%")
-        .replace('_', "\\_")
-}
-
-const MATCH_TEXT: &str =
-    "lower(p.package_id || ' ' || coalesce(p.name, '') || ' ' || coalesce(p.keywords, ''))";
-
 /// Packages of the enabled feeds of `kinds` matching `query` (every word in the id, name,
 /// keywords or description; a near miss of the whole query when it has 3 or more characters),
-/// best matches first, then by name. With the total, for paging.
+/// best matches first; without a query, by name. With the total, for paging.
 pub async fn catalog(
     pool: &PgPool,
     tenant_id: Uuid,
@@ -52,40 +43,62 @@ pub async fn catalog(
     skip: i64,
     limit: i64,
 ) -> sqlx::Result<(i64, Vec<CatalogRow>)> {
-    let words: Vec<String> = query
-        .split_whitespace()
-        .take(8)
-        .map(|w| format!("%{}%", like_escape(&w.to_lowercase())))
-        .collect();
-    let q = query.trim().to_lowercase();
-    let fuzzy = q.chars().count() >= 3;
     let kinds: Vec<String> = kinds.iter().map(|k| k.to_string()).collect();
-    let words_match = format!(
-        "NOT EXISTS (SELECT 1 FROM unnest($3::text[]) w
-                      WHERE {MATCH_TEXT} NOT LIKE w AND lower(coalesce(p.description, '')) NOT LIKE w)"
-    );
-    let filter = format!(
-        "p.tenant_id = $1 AND f.enabled AND f.kind = ANY($6)
-         AND ({words_match} OR ($5 AND $4 <% {MATCH_TEXT}))"
-    );
-    let total: i64 = sqlx::query_scalar(&format!(
-        "SELECT count(*) FROM feed_packages p
-           JOIN app_feeds f ON f.tenant_id = p.tenant_id AND f.id = p.feed_id
-          WHERE {filter}"
-    ))
+    let feeds: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM app_feeds WHERE tenant_id = $1 AND enabled AND kind = ANY($2)",
+    )
     .bind(tenant_id)
-    .bind(device_id)
-    .bind(&words)
-    .bind(&q)
-    .bind(fuzzy)
     .bind(&kinds)
-    .fetch_one(pool)
+    .fetch_all(pool)
     .await?;
-    let rows = sqlx::query_as(&format!(
+    if feeds.is_empty() {
+        return Ok((0, vec![]));
+    }
+    // With a query the lists' own search picks the page (it can use the trigram index); without
+    // one the catalogue is listed by name.
+    let (total, keys): (i64, Vec<(Uuid, String)>) = if query.trim().is_empty() {
+        let total = sqlx::query_scalar(
+            "SELECT count(*) FROM feed_packages WHERE tenant_id = $1 AND feed_id = ANY($2)",
+        )
+        .bind(tenant_id)
+        .bind(&feeds)
+        .fetch_one(pool)
+        .await?;
+        let keys = sqlx::query_as(
+            "SELECT feed_id, package_id FROM feed_packages WHERE tenant_id = $1 AND feed_id = ANY($2)
+              ORDER BY lower(coalesce(name, package_id)), package_id OFFSET $3 LIMIT $4",
+        )
+        .bind(tenant_id)
+        .bind(&feeds)
+        .bind(skip)
+        .bind(limit)
+        .fetch_all(pool)
+        .await?;
+        (total, keys)
+    } else {
+        let (total, rows) = crate::feed_packages::search_feeds(
+            pool,
+            tenant_id,
+            Some(&feeds),
+            query,
+            None,
+            skip,
+            limit,
+        )
+        .await?;
+        let keys = rows
+            .into_iter()
+            .map(|p| (p.feed_id, p.package_id))
+            .collect();
+        (total, keys)
+    };
+    let (feed_ids, package_ids): (Vec<Uuid>, Vec<String>) = keys.into_iter().unzip();
+    let rows = sqlx::query_as(
         "SELECT p.feed_id, f.name AS feed_name, p.package_id, p.name, p.version, p.publisher,
                 p.description, s.app_id, r.id AS request_id, r.state AS request_state,
                 r.requested_at, r.decided_at, r.note
-           FROM feed_packages p
+           FROM UNNEST($3::uuid[], $4::text[]) WITH ORDINALITY k(f, id, n)
+           JOIN feed_packages p ON p.tenant_id = $1 AND p.feed_id = k.f AND p.package_id = k.id
            JOIN app_feeds f ON f.tenant_id = p.tenant_id AND f.id = p.feed_id
            LEFT JOIN app_sources s ON s.tenant_id = p.tenant_id AND s.feed_id = p.feed_id
                                   AND lower(s.package_id) = lower(p.package_id) AND s.untracked_at IS NULL AND s.variant = ''
@@ -94,27 +107,12 @@ pub async fn catalog(
               WHERE r.tenant_id = p.tenant_id AND r.device_id = $2 AND r.feed_id = p.feed_id
                 AND lower(r.package_id) = lower(p.package_id)
               ORDER BY requested_at DESC LIMIT 1) r ON true
-          WHERE {filter}
-          ORDER BY CASE WHEN $4 = '' THEN 4
-                        WHEN lower(p.package_id) = $4 OR lower(p.name) = $4 THEN 0
-                        WHEN lower(p.package_id) LIKE $7 OR lower(p.name) LIKE $7 THEN 1
-                        WHEN {MATCH_TEXT} LIKE $8 THEN 2
-                        WHEN {words_match} THEN 3
-                        ELSE 4 END,
-                   CASE WHEN $4 = '' THEN 0 ELSE word_similarity($4, {MATCH_TEXT}) END DESC,
-                   lower(coalesce(p.name, p.package_id)), p.package_id
-          OFFSET $9 LIMIT $10"
-    ))
+          ORDER BY k.n",
+    )
     .bind(tenant_id)
     .bind(device_id)
-    .bind(&words)
-    .bind(&q)
-    .bind(fuzzy)
-    .bind(&kinds)
-    .bind(format!("{}%", like_escape(&q)))
-    .bind(format!("%{}%", like_escape(&q)))
-    .bind(skip)
-    .bind(limit)
+    .bind(&feed_ids)
+    .bind(&package_ids)
     .fetch_all(pool)
     .await?;
     Ok((total, rows))
@@ -131,7 +129,7 @@ pub async fn package(
     sqlx::query_as(
         "SELECT p.package_id, coalesce(p.name, p.package_id), f.kind FROM feed_packages p
            JOIN app_feeds f ON f.tenant_id = p.tenant_id AND f.id = p.feed_id
-          WHERE p.tenant_id = $1 AND p.feed_id = $2 AND lower(p.package_id) = lower($3) AND f.enabled",
+          WHERE p.tenant_id = $1 AND p.feed_id = $2 AND p.package_id = mdm_feed_package_named($1, $2, $3) AND f.enabled",
     )
     .bind(tenant_id)
     .bind(feed_id)
@@ -166,7 +164,7 @@ const REQUEST_COLS: &str = "r.id, r.device_id, d.hostname, r.feed_id, f.name AS 
     r.package_id, r.name, r.reason, r.user_name, r.state, r.requested_at, r.decided_at,
     r.decided_by, r.note, r.app_id,
     (SELECT NULLIF(p.category, '') FROM feed_packages p WHERE p.tenant_id = r.tenant_id
-       AND p.feed_id = r.feed_id AND lower(p.package_id) = lower(r.package_id) LIMIT 1) AS category";
+       AND p.feed_id = r.feed_id AND p.package_id = mdm_feed_package_named(r.tenant_id, r.feed_id, r.package_id)) AS category";
 
 pub struct NewRequest<'a> {
     pub device_id: Uuid,

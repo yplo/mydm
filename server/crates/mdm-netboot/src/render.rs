@@ -60,6 +60,13 @@ pub struct ProfileSettings {
     /// beside the screen (docs/NETBOOT.md, "Serial console"), e.g. for Proxmox VE. Windows gets
     /// it from a policy (`desktop.serial_console@1`). Older servers ignore the field.
     pub serial_console: bool,
+    /// Make the administrator of the group's policies (`mdm_core::company_admin`) as well: the
+    /// agent then keeps its password in the vault. Older servers ignore the field.
+    pub managed_admin: bool,
+    /// Its name, filled in while the answer files are written ([`ProfileSettings::add_managed`]),
+    /// never stored.
+    #[serde(skip)]
+    pub managed_account: Option<String>,
 }
 
 /// One prerequisite file for a Windows 7, 8 or 8.1 install.
@@ -96,6 +103,8 @@ impl Default for ProfileSettings {
             windows_product_key: String::new(),
             bootc_image: String::new(),
             serial_console: false,
+            managed_admin: false,
+            managed_account: None,
         }
     }
 }
@@ -183,6 +192,30 @@ pub fn valid_hostname(s: &str) -> bool {
 }
 
 impl ProfileSettings {
+    /// Adds the policies' administrator to the accounts the installer makes, and has the first
+    /// boot note that MyDM made it, so the agent may set its password.
+    pub fn add_managed(&mut self, name: &str) {
+        match self.accounts.iter_mut().find(|a| a.name == name) {
+            Some(a) => a.admin = true,
+            None => self.accounts.push(Account {
+                name: name.into(),
+                full_name: String::new(),
+                admin: true,
+            }),
+        }
+        self.managed_account = Some(name.into());
+    }
+
+    /// The first boot's note on Windows: the registry value the agent reads.
+    fn windows_note(&self) -> String {
+        match &self.managed_account {
+            Some(n) => format!(
+                "if (-not (Test-Path 'HKLM:\\SOFTWARE\\MyDM')) {{ New-Item -Path 'HKLM:\\SOFTWARE\\MyDM' | Out-Null }}; New-ItemProperty -Path 'HKLM:\\SOFTWARE\\MyDM' -Name InstalledAccounts -PropertyType MultiString -Value @('{n}') -Force | Out-Null\r\n"
+            ),
+            None => String::new(),
+        }
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if !safe(&self.locale, "_.-@", 40) || self.locale.is_empty() {
             return Err("`locale` must look like en_US.UTF-8".into());
@@ -587,6 +620,8 @@ pub struct BootTarget<'a> {
     pub countdown_secs: u32,
     /// The profile's [`ProfileSettings::serial_console`] (Linux).
     pub serial_console: bool,
+    /// Debian: where the ISO has its loop driver ([`crate::debian::loop_udeb`]).
+    pub loop_udeb: Option<&'a str>,
 }
 
 /// The kernel's `console=` arguments for the first serial port beside the screen, the serial port
@@ -693,6 +728,26 @@ pub fn install_boot(t: &BootTarget) -> Result<String, String> {
              echo Windows PE could not be loaded. Booting from the local disk.\n\
              sleep 10\n\
              exit\n"
+        ));
+        return Ok(out);
+    }
+    if t.os_family == "debian" {
+        let udeb = t
+            .loop_udeb
+            .ok_or("the boot image is not a Debian installation ISO (it has no loop-modules)")?;
+        let args = if t.serial_console {
+            console_args(t.arch)
+        } else {
+            String::new()
+        };
+        out.push_str(&crate::debian::boot_lines(
+            base,
+            t.image_id,
+            &s,
+            t.kernel_path,
+            t.initrd_path,
+            udeb,
+            &args,
         ));
         return Ok(out);
     }
@@ -913,6 +968,7 @@ pub fn windows_firstboot(base: &str, key: &str, enroll: &str, st: &ProfileSettin
          ev 'first_boot' 'first boot: enrolling'\r\n\
          {certs}\
          foreach ($a in @({accts})) {{ net user $a /logonpasswordchg:yes | Out-Null }}\r\n\
+         {note}\
          $ok = $false\r\n\
          for ($n = 0; $n -lt 30 -and -not $ok; $n++) {{\r\n\
          \x20 $global:LASTEXITCODE = 1\r\n\
@@ -922,6 +978,7 @@ pub fn windows_firstboot(base: &str, key: &str, enroll: &str, st: &ProfileSettin
          if ($ok) {{ ev 'enrolled' 'agent installed and enrolled' }} else {{ ev 'failed' 'enrollment failed 30 times; see %ProgramData%\\MDM\\enroll.log' }}\r\n\
          Remove-Item -Force \"$env:WINDIR\\Setup\\Scripts\\SetupComplete.cmd\", $PSCommandPath -ErrorAction SilentlyContinue\r\n",
         accts = accounts.join(", "),
+        note = st.windows_note(),
         certs = st
             .windows_trusted_certs
             .iter()
@@ -964,6 +1021,7 @@ pub fn windows_firstboot_legacy(
         .replace("@PREREQS@", &prereqs.join(", "))
         .replace("@CERTS@", &certs)
         .replace("@ACCOUNTS@", &accounts.join(", "))
+        .replace("@NOTE@", st.windows_note().trim_end())
         .replace("@ENROLL@", enroll)
         .replace("\r\n", "\n")
         .replace('\n', "\r\n")
@@ -994,13 +1052,21 @@ fn yaml_str(s: &str) -> String {
 
 /// The first-boot script: enroll with retries, report progress, then remove itself and every copy
 /// of the token (cloud-init and installer logs).
-fn firstboot_script(base: &str, key: &str, enroll: &str) -> String {
+pub(crate) fn firstboot_script(u: &UbuntuInstall) -> String {
+    let (base, key, enroll) = (u.base, u.session_key, u.enroll_command);
+    // Only root can write it: the agent then knows that MyDM made the account.
+    let note = match &u.settings.managed_account {
+        Some(n) => format!(
+            "mkdir -p /etc/mydm && echo '{n}' > /etc/mydm/installed-accounts && chmod 0600 /etc/mydm/installed-accounts\n"
+        ),
+        None => String::new(),
+    };
     format!(
         r#"#!/bin/sh
 # MyDM first boot: enroll this machine, then delete this script (it holds a single-use token).
 ev() {{ curl -fsS -m 10 -H 'Content-Type: application/json' -d "{{\"kind\":\"$1\",\"message\":\"$2\"}}" {base}/boot/v1/s/{key}/events >/dev/null 2>&1 || true; }}
 ev first_boot "first boot: enrolling"
-n=0
+{note}n=0
 until {enroll}; do
   n=$((n+1))
   if [ $n -ge 30 ]; then ev failed "enrollment failed 30 times; see /var/log/mdm/enroll.log"; exit 1; fi
@@ -1038,7 +1104,7 @@ pub fn ubuntu_user_data(u: &UbuntuInstall) -> String {
             late.push(format!("passwd -d {0} && chage -d 0 {0}", a.name));
         }
     }
-    let script = firstboot_script(u.base, u.session_key, u.enroll_command);
+    let script = firstboot_script(u);
     let unit = "[Unit]\nDescription=MyDM first-boot enrollment\nWants=network-online.target\nAfter=network-online.target cloud-final.service\n\n[Service]\nType=oneshot\nExecStart=/usr/local/sbin/mdm-firstboot\nRemainAfterExit=yes\n\n[Install]\nWantedBy=multi-user.target\n";
     let mut runcmd = late
         .iter()
@@ -1175,7 +1241,7 @@ pub fn kickstart_for(u: &UbuntuInstall, os_family: &str) -> String {
     } else {
         "bootloader".to_string()
     };
-    let script = firstboot_script(u.base, u.session_key, u.enroll_command);
+    let script = firstboot_script(u);
     if let Some(image) = bootc {
         // The installer has neither the image's signature policy nor its keys, so it pulls without
         // checking; the %post below points the origin at the image's own policy (Universal Blue
@@ -1258,7 +1324,7 @@ pub fn kickstart_for(u: &UbuntuInstall, os_family: &str) -> String {
     )
 }
 
-const FIRSTBOOT_UNIT: &str = "[Unit]\nDescription=MyDM first-boot enrollment\nWants=network-online.target\nAfter=network-online.target\n\n[Service]\nType=oneshot\nExecStart=/usr/local/sbin/mdm-firstboot\nRemainAfterExit=yes\n\n[Install]\nWantedBy=multi-user.target\n";
+pub(crate) const FIRSTBOOT_UNIT: &str = "[Unit]\nDescription=MyDM first-boot enrollment\nWants=network-online.target\nAfter=network-online.target\n\n[Service]\nType=oneshot\nExecStart=/usr/local/sbin/mdm-firstboot\nRemainAfterExit=yes\n\n[Install]\nWantedBy=multi-user.target\n";
 
 pub fn ubuntu_meta_data(session_id: &str, hostname: Option<&str>) -> String {
     format!(
@@ -1289,6 +1355,7 @@ mod tests {
             ipv6: false,
             countdown_secs: 0,
             serial_console,
+            loop_udeb: None,
         };
         let args = "console=tty0 console=ttyS0,115200n8";
         let ubuntu = install_boot(&t("ubuntu", true)).unwrap();
@@ -1350,6 +1417,70 @@ mod tests {
         assert!(s.validate().is_err());
         let s: ProfileSettings = serde_json::from_str(r#"{"future_field": 1}"#).unwrap();
         assert_eq!(s, ProfileSettings::default());
+    }
+
+    #[test]
+    fn managed_administrator_reaches_every_installer() {
+        let mut st = settings();
+        st.managed_admin = true;
+        let linux = |st: &ProfileSettings| {
+            let u = UbuntuInstall {
+                base: "http://mdm.lan",
+                session_key: "KEY",
+                hostname: None,
+                settings: st,
+                enroll_command: "true",
+            };
+            let mut image = st.clone();
+            image.bootc_image = "ghcr.io/ublue-os/bazzite:stable".into();
+            let bootc = kickstart_for(
+                &UbuntuInstall {
+                    settings: &image,
+                    ..u
+                },
+                "fedora",
+            );
+            [ubuntu_user_data(&u), kickstart(&u), bootc]
+        };
+        let windows = |st: &ProfileSettings| {
+            [
+                windows_firstboot("http://mdm.lan", "KEY", "enroll", st),
+                windows_firstboot_legacy("http://mdm.lan", "KEY", "enroll", st),
+            ]
+        };
+        // Not resolved: no account and no note.
+        for f in linux(&st).iter().chain(&windows(&st)) {
+            assert!(!f.contains("nstalled-accounts") && !f.contains("InstalledAccounts"));
+            assert!(!f.contains("@NOTE@"));
+        }
+        st.add_managed("acme-admin");
+        assert_eq!(st.accounts.len(), 3);
+        let [ubuntu, rocky, bootc] = linux(&st);
+        assert!(ubuntu.contains("- name: acme-admin\n"));
+        for f in [&rocky, &bootc] {
+            assert!(f.contains("user --name=acme-admin --gecos=\"\" --groups=wheel --lock\n"));
+            assert!(f.contains("sshkey --username=acme-admin \"ssh-ed25519 AAAAC3Nz lab\""));
+        }
+        for f in [&ubuntu, &rocky, &bootc] {
+            assert!(f.contains("echo 'acme-admin' > /etc/mydm/installed-accounts"));
+        }
+        for f in windows(&st) {
+            assert!(f.contains("'labadmin', 'alice', 'acme-admin'"));
+            assert!(f.contains(
+                "-Name InstalledAccounts -PropertyType MultiString -Value @('acme-admin')"
+            ));
+        }
+        assert!(unattend_xml(&st, None, None).contains(
+            "<Name>acme-admin</Name><DisplayName>acme-admin</DisplayName><Group>Administrators"
+        ));
+        // An account typed into the profile under the same name becomes the managed one.
+        st.add_managed("alice");
+        assert_eq!(st.accounts.len(), 3);
+        assert!(st.accounts[1].admin);
+        // The resolved name never ends up in a stored profile.
+        let v = serde_json::to_value(&st).unwrap();
+        assert!(v.get("managed_account").is_none());
+        assert_eq!(v["managed_admin"], true);
     }
 
     #[test]
@@ -1499,6 +1630,7 @@ mod tests {
             ipv6: false,
             countdown_secs: 10,
             serial_console: false,
+            loop_udeb: None,
         })
         .unwrap();
         assert!(b.contains("kernel http://mdm.lan/boot/v1/images/img1/casper/vmlinuz initrd=initrd ip=dhcp url=http://mdm.lan/boot/v1/iso/img1/image.iso autoinstall ds=nocloud-net;s=http://mdm.lan/boot/v1/s/KEY/"));
@@ -1522,6 +1654,7 @@ mod tests {
         assert!(y.contains("hostname: pc-1"));
         // The token lives only in the first-boot script, which deletes itself.
         assert_eq!(y.matches("mdmenr_x").count(), 1);
+        // Without the loop driver the ISO can't be mounted: not a Debian installation ISO.
         assert!(install_boot(&BootTarget {
             base: "x",
             os_family: "debian",
@@ -1538,6 +1671,7 @@ mod tests {
             ipv6: false,
             countdown_secs: 0,
             serial_console: false,
+            loop_udeb: None,
         })
         .is_err());
     }
@@ -1560,6 +1694,7 @@ mod tests {
             ipv6: false,
             countdown_secs: 10,
             serial_console: false,
+            loop_udeb: None,
         })
         .unwrap();
         assert!(b.contains("kernel http://mdm.lan/boot/v1/loader/wimboot || goto failed"));
@@ -1581,6 +1716,7 @@ mod tests {
             ipv6: false,
             countdown_secs: 10,
             serial_console: false,
+            loop_udeb: None,
         })
         .unwrap();
         assert!(legacy.contains("initrd -n BCD http://mdm.lan/boot/v1/loader/bcd-onecpu BCD"));
@@ -1606,6 +1742,7 @@ mod tests {
             ipv6: false,
             countdown_secs: 0,
             serial_console: false,
+            loop_udeb: None,
         };
         assert!(install_boot(&t("i686"))
             .unwrap()
@@ -1767,6 +1904,7 @@ mod tests {
             ipv6: false,
             countdown_secs: 0,
             serial_console: false,
+            loop_udeb: None,
         })
         .unwrap();
         assert!(b.contains(
@@ -1812,6 +1950,7 @@ mod tests {
             ipv6: false,
             countdown_secs: 0,
             serial_console: false,
+            loop_udeb: None,
         })
         .unwrap();
         assert!(b.contains(

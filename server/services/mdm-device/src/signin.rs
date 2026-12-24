@@ -141,7 +141,7 @@ pub async fn create_for_enrollment(
     }
     let (token_id, tenant_id) = tokens::check(
         &st.pool,
-        &secrets::hash_secret_all(token),
+        &secrets::hash_secret_all(&mdm_core::pairing::token_as_stored(token)),
         platform.as_str(),
     )
     .await?

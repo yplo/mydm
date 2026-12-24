@@ -4,7 +4,7 @@
 // When the Settings page warns about storage (storagePanel.tsx).
 
 import { describe, expect, it } from "vitest";
-import { budgetPercent, categoryLabel, categoryShare, deviceStorageState, storageWarnings, type DeviceStorage, type StorageCheck } from "./storagePanel";
+import { budgetPercent, categoryLabel, categoryShare, deviceStorageState, growthText, projectionText, storageWarnings, type DeviceStorage, type StorageCheck } from "./storagePanel";
 
 const GB = 1 << 30;
 const base: StorageCheck = {
@@ -68,5 +68,24 @@ describe("storage by category", () => {
   it("gives each category's share of the store", () => {
     expect(categoryShare(3, 4)).toBe(75);
     expect(categoryShare(0, 0)).toBe(0);
+  });
+});
+
+describe("when the budget is reached", () => {
+  const p = { state: "expected", on: "2027-02-16", limit: "budget", growth_bytes_per_day: GB / 4, days_measured: 15 };
+  it("says what is reached and when", () => {
+    expect(projectionText(p)).toMatch(/2027.*start mark/);
+    expect(projectionText({ ...p, limit: "free_space" })).toMatch(/2027.*free space/);
+    expect(growthText(p)).toMatch(/256.*MB a day.*15 days/i);
+  });
+  it("says nothing for an older server, and keeps an unknown state quiet", () => {
+    expect(projectionText(undefined)).toBeNull();
+    expect(growthText(null)).toBeNull();
+    expect(projectionText({ state: "something_new", days_measured: 3 })).toBeNull();
+  });
+  it("has words for a store that doesn't grow, and for one not measured long enough", () => {
+    expect(growthText({ ...p, growth_bytes_per_day: -5 })).toMatch(/Not growing/);
+    expect(projectionText({ state: "measuring", days_measured: 2 })).toMatch(/week/);
+    expect(growthText({ state: "measuring", days_measured: 2 })).toBeNull();
   });
 });

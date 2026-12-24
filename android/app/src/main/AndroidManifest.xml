@@ -28,6 +28,9 @@
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <!-- Updates of apps the agent installed go through without asking in a work profile (Android 12+). -->
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+    <!-- A first install in a work profile asks the person (backend/AppInstaller): Android drops that
+         question without showing it when the asking app doesn't declare this. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
         android:name=".AgentApp"
@@ -128,6 +131,15 @@
         <activity
             android:name=".ui.StoreActivity"
             android:exported="false" />
+
+        <!-- Android's question before an install in a work profile, opened by the agent's notification. -->
+        <activity
+            android:name=".ui.InstallConfirmActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode" />
 
         <!-- A web app (android.web_app@1), each in its own task. Takes only the web app's id; the
              address comes from the held policy. -->

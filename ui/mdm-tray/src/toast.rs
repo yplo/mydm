@@ -167,3 +167,80 @@ fn try_update(id: &str, shown: Option<&Shown>, seq: u32) -> windows::core::Resul
     t.SetExpiresOnReboot(true)?;
     notifier.Show(&t)
 }
+
+/// Group of the messages from IT (contract §60).
+#[cfg(not(target_vendor = "win7"))]
+const MESSAGES: &str = "messages";
+
+/// Windows 7 to 8.1 build: no toasts; the caller shows a balloon instead.
+#[cfg(target_vendor = "win7")]
+pub fn message(_id: &str, _title: &str, _body: &str, _from: &str) -> bool {
+    false
+}
+
+#[cfg(not(target_vendor = "win7"))]
+/// A message from IT as a toast that stays on screen until the person dismisses it (scenario
+/// `reminder` with the system's own Dismiss button, which needs no activation handler), `from` as
+/// its attribution line. The same id again replaces it. False when no toast could be shown.
+pub fn message(id: &str, title: &str, body: &str, from: &str) -> bool {
+    if !ready() {
+        return false;
+    }
+    match try_message(id, title, body, from) {
+        Ok(()) => true,
+        Err(e) => {
+            eprintln!("toast: {e}");
+            false
+        }
+    }
+}
+
+#[cfg(not(target_vendor = "win7"))]
+fn try_message(id: &str, title: &str, body: &str, from: &str) -> windows::core::Result<()> {
+    let tag: String = id.chars().take(64).collect();
+    let xml = format!(
+        r#"<toast scenario="reminder"><visual><binding template="ToastGeneric"><text hint-maxLines="2">{}</text><text>{}</text><text placement="attribution">{}</text></binding></visual><actions><action activationType="system" arguments="dismiss" content=""/></actions></toast>"#,
+        esc(title),
+        esc(body),
+        esc(from)
+    );
+    let doc = XmlDocument::new()?;
+    doc.LoadXml(&h(&xml))?;
+    let t = ToastNotification::CreateToastNotification(&doc)?;
+    t.SetTag(&h(&tag))?;
+    t.SetGroup(&h(MESSAGES))?;
+    ToastNotificationManager::CreateToastNotifierWithId(&h(APP_ID))?.Show(&t)
+}
+
+/// Windows 7 to 8.1 build: no toasts; the caller shows its box.
+#[cfg(target_vendor = "win7")]
+pub fn note(_title: &str, _body: &str, _warning: bool) -> bool {
+    false
+}
+
+#[cfg(not(target_vendor = "win7"))]
+/// News from a MyDM program that has no notification icon (`--run-as-admin`): an ordinary toast
+/// under the tray's app ID. False when no toast could be shown.
+pub fn note(title: &str, body: &str, _warning: bool) -> bool {
+    if !ready() {
+        return false;
+    }
+    let xml = format!(
+        r#"<toast><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text></binding></visual></toast>"#,
+        esc(title),
+        esc(body)
+    );
+    let shown = (|| -> windows::core::Result<()> {
+        let doc = XmlDocument::new()?;
+        doc.LoadXml(&h(&xml))?;
+        let t = ToastNotification::CreateToastNotification(&doc)?;
+        ToastNotificationManager::CreateToastNotifierWithId(&h(APP_ID))?.Show(&t)
+    })();
+    match shown {
+        Ok(()) => true,
+        Err(e) => {
+            eprintln!("toast: {e}");
+            false
+        }
+    }
+}

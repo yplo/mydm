@@ -43,6 +43,9 @@ pub struct DeviceApp {
     pub catalog_app_id: Option<Uuid>,
     pub catalog_app_name: Option<String>,
     pub feed_name: Option<String>,
+    /// The icon this device reported for it, once the server has it
+    /// (`GET /api/v1/installed-apps/icon`).
+    pub icon: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -209,6 +212,13 @@ pub async fn apply_report(
                 None => None,
             };
             diff_containers(old_c.as_ref(), &new_c)
+        } else if name == mdm_core::games::SECTION {
+            let new_g = mdm_core::games::parse(&value).map_err(anyhow::Error::msg)?;
+            let old_g = match prev {
+                Some(p) => Some(mdm_core::games::parse(&p.data).map_err(anyhow::Error::msg)?),
+                None => None,
+            };
+            mdm_core::inventory::diff_games(old_g.as_ref(), &new_g)
         } else if name == mdm_core::provenance::SECTION {
             // The app list's own changes say what was installed; accounts and download hosts
             // don't belong in a history without their retention.
@@ -301,6 +311,8 @@ pub async fn apply_report(
         unchanged,
         hashes,
         ignored,
+        // Filled in by mdm-device (crate::reported_icons::wanted).
+        icons_wanted: vec![],
     })
 }
 
@@ -846,6 +858,7 @@ async fn sync_apps(
         .iter()
         .map(|a| a.origin.as_ref().and_then(|o| o.app_id))
         .collect();
+    let icons: Vec<Option<&str>> = apps.iter().map(|a| a.icon.as_deref()).collect();
 
     sqlx::query("DELETE FROM device_apps WHERE device_id = $1 AND NOT (app_key = ANY($2))")
         .bind(device_id)
@@ -854,14 +867,16 @@ async fn sync_apps(
         .await?;
     sqlx::query(
         "INSERT INTO device_apps (device_id, app_key, name, version, publisher, source, first_seen, last_seen,
-                                  origin, catalog_app_id)
-         SELECT $1, k, n, v, p, s, $7, $7, o, c
-           FROM UNNEST($2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $8::text[], $9::uuid[])
-                AS t(k, n, v, p, s, o, c)
+                                  origin, catalog_app_id, icon)
+         SELECT $1, k, n, v, p, s, $7, $7, o, c, i
+           FROM UNNEST($2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $8::text[], $9::uuid[],
+                       $10::text[])
+                AS t(k, n, v, p, s, o, c, i)
          ON CONFLICT (device_id, app_key) DO UPDATE
            SET name = EXCLUDED.name, version = EXCLUDED.version, publisher = EXCLUDED.publisher,
                source = EXCLUDED.source, last_seen = EXCLUDED.last_seen,
-               origin = EXCLUDED.origin, catalog_app_id = EXCLUDED.catalog_app_id",
+               origin = EXCLUDED.origin, catalog_app_id = EXCLUDED.catalog_app_id,
+               icon = EXCLUDED.icon",
     )
     .bind(device_id)
     .bind(&keys)
@@ -872,6 +887,7 @@ async fn sync_apps(
     .bind(seen)
     .bind(&origins)
     .bind(&catalog)
+    .bind(&icons)
     .execute(&mut *conn)
     .await?;
     Ok(())
@@ -884,17 +900,21 @@ pub async fn current(pool: &PgPool, device_id: Uuid) -> sqlx::Result<Vec<Section
         .await
 }
 
-pub async fn apps(pool: &PgPool, device_id: Uuid) -> sqlx::Result<Vec<DeviceApp>> {
+/// The apps of a device; `icons`: with the icons it reported (setting `inventory.app_icons`).
+pub async fn apps(pool: &PgPool, device_id: Uuid, icons: bool) -> sqlx::Result<Vec<DeviceApp>> {
     sqlx::query_as(
         "SELECT a.app_key, a.name, a.version, a.publisher, a.source, a.first_seen, a.last_seen,
                 a.origin, c.id AS catalog_app_id, c.name AS catalog_app_name,
                 (SELECT f.name FROM app_sources s JOIN app_feeds f ON f.id = s.feed_id
-                  WHERE s.app_id = c.id ORDER BY s.created_at LIMIT 1) AS feed_name
+                  WHERE s.app_id = c.id ORDER BY s.created_at LIMIT 1) AS feed_name,
+                (SELECT r.icon FROM reported_icons r
+                  WHERE $2 AND r.tenant_id = d.tenant_id AND r.icon = a.icon AND r.state = 'ready') AS icon
            FROM device_apps a JOIN devices d ON d.id = a.device_id
            LEFT JOIN apps c ON c.id = a.catalog_app_id AND c.tenant_id = d.tenant_id
           WHERE a.device_id = $1 ORDER BY lower(a.name), a.app_key",
     )
     .bind(device_id)
+    .bind(icons)
     .fetch_all(pool)
     .await
 }
@@ -963,6 +983,9 @@ pub struct InstalledApp {
     pub devices: i64,
     /// `[{"version": "1.2", "devices": 3}, …]`, most devices first.
     pub versions: serde_json::Value,
+    /// The icon most of these devices report for it, of those the server has
+    /// (`GET /api/v1/installed-apps/icon`).
+    pub icon: Option<String>,
 }
 
 /// Installed apps collated across the tenant's live devices (retired ones left out), optionally
@@ -982,12 +1005,15 @@ pub async fn installed_apps(
     include_os: bool,
     not_in_catalog: bool,
     known_packages: &[String],
+    icons: bool,
     limit: i64,
 ) -> sqlx::Result<Vec<InstalledApp>> {
     sqlx::query_as(
         "WITH a AS (
-            SELECT d.platform, a.app_key, a.name, a.publisher, a.source, a.version, a.device_id
+            SELECT d.platform, a.app_key, a.name, a.publisher, a.source, a.version, a.device_id, r.icon
               FROM device_apps a JOIN devices d ON d.id = a.device_id
+              LEFT JOIN reported_icons r
+                ON $9 AND r.tenant_id = d.tenant_id AND r.icon = a.icon AND r.state = 'ready'
              WHERE d.tenant_id = $1 AND d.status <> 'retired'
                AND ($2::uuid[] IS NULL OR d.device_group_id = ANY($2))
                AND ($3::text IS NULL OR d.platform = $3)
@@ -1015,7 +1041,8 @@ pub async fn installed_apps(
          SELECT a.platform, a.app_key, max(a.name) AS name, max(a.publisher) AS publisher, max(a.source) AS source,
                 count(DISTINCT a.device_id) AS devices,
                 (SELECT jsonb_agg(jsonb_build_object('version', v.version, 'devices', v.n) ORDER BY v.n DESC, v.version DESC)
-                   FROM v WHERE v.platform = a.platform AND v.app_key = a.app_key) AS versions
+                   FROM v WHERE v.platform = a.platform AND v.app_key = a.app_key) AS versions,
+                mode() WITHIN GROUP (ORDER BY a.icon) AS icon
            FROM a GROUP BY a.platform, a.app_key
           ORDER BY a.platform, devices DESC, name
           LIMIT $6",
@@ -1028,6 +1055,7 @@ pub async fn installed_apps(
     .bind(limit)
     .bind(not_in_catalog)
     .bind(known_packages)
+    .bind(icons)
     .fetch_all(pool)
     .await
 }

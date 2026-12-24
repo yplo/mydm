@@ -148,7 +148,7 @@ async fn install_plans_narrow_what_the_policy_allows(
             .with_content(store.clone()),
     );
     let device = mdm_device::router(
-        mdm_device::AppState::new(pool.clone())
+        mdm_device::AppState::new(mdm_db::roles::as_device(&pool))
             .with_kek(kek)
             .with_content(store),
     );
@@ -462,5 +462,231 @@ async fn install_plans_narrow_what_the_policy_allows(
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(v["held"][0]["reason"], "approval_revoked");
     assert_eq!(v["merged_policy_sha256"], merged);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A Linux driver package is installed only while its driver approval stands: the plan check
+/// itself holds one without an approval (also one written into a policy by hand) and one whose
+/// approval was revoked (docs/design/driver-updates-on-every-platform.md).
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn driver_packages_need_their_approval(opts: PgPoolOptions, connect: PgConnectOptions) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let dir = std::env::temp_dir().join(format!("mdm-plans-drv-{}", Uuid::new_v4()));
+    let store = mdm_content::ContentStore::new(&dir);
+    let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
+    let api = mdm_api::router(
+        mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+            .with_kek(kek.clone())
+            .with_content(store.clone()),
+    );
+    let device = mdm_device::router(
+        mdm_device::AppState::new(mdm_db::roles::as_device(&pool))
+            .with_kek(kek)
+            .with_content(store),
+    );
+    let trust = signing(&api, &SigningKey::from_bytes(&[9; 32])).await;
+
+    let (s, b) = call(
+        &api,
+        Method::POST,
+        "/api/v1/content",
+        Some(ADMIN),
+        Some(b"!<arch>\ndebian-binary".to_vec()),
+        "application/octet-stream",
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{b}");
+    let sha = b["sha256"].as_str().unwrap().to_string();
+    let (_, g) = admin(
+        &api,
+        Method::POST,
+        "/api/v1/device-groups",
+        Some(json!({"name": "Workstations"})),
+    )
+    .await;
+    let gid = g["id"].as_str().unwrap().to_string();
+    let (_, p) = admin(
+        &api,
+        Method::POST,
+        "/api/v1/policies",
+        Some(json!({"name": "Drivers by hand"})),
+    )
+    .await;
+    let pid = p["id"].as_str().unwrap().to_string();
+    let feed = Uuid::new_v4();
+    let approval = format!("pkg:{feed}:nvidia-driver-550:550.120-1");
+    let driver = |extra: Value| {
+        let mut mdm = json!({"sha256": sha, "size": 21});
+        if let Some(o) = extra.as_object() {
+            for (k, v) in o {
+                mdm[k] = v.clone();
+            }
+        }
+        json!({"type": "desktop.driver_package@1", "id": "driver-pkg-nvidia-driver-550",
+            "platforms": ["linux"], "value": {
+            "name": "nvidia-driver-550", "action": "install", "format": "deb",
+            "version": "550.120-1", "package_name": "nvidia-driver-550",
+            "hardware": ["pci:v000010DEd00002684sv*"], "mdm": mdm}})
+    };
+    let (s, v) = admin(
+        &api,
+        Method::POST,
+        &format!("/api/v1/policies/{pid}/versions"),
+        Some(json!({"settings": [
+            driver(json!({"approval": approval})),
+            {"type": "mdm.install_plan@1", "value": {"mode": "require"}}
+        ]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let (s, v) = admin(
+        &api,
+        Method::PUT,
+        &format!("/api/v1/device-groups/{gid}/policies"),
+        Some(json!({"assignments": [{"policy_id": pid, "version": 1, "priority": 10}]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let effective = |gid: String| {
+        let api = api.clone();
+        async move {
+            let (_, eff) = admin(
+                &api,
+                Method::GET,
+                &format!("/api/v1/device-groups/{gid}/effective-policy?platform=linux"),
+                None,
+            )
+            .await;
+            let settings: Vec<mdm_core::policy::Setting> = serde_json::from_value(Value::Array(
+                eff["settings"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|s| json!({"type": s["type"], "id": s["id"], "value": s["value"], "scope": s["scope"]}))
+                    .collect(),
+            ))
+            .unwrap();
+            (eff["sha256"].as_str().unwrap().to_string(), settings)
+        }
+    };
+    let (merged, settings) = effective(gid.clone()).await;
+    let named = install_plan::named_items(&settings);
+    assert_eq!(named.len(), 1, "{named:?}");
+    let item = named[0].clone();
+    assert_eq!(
+        (item.kind, item.id.as_str()),
+        (Kind::Driver, approval.as_str())
+    );
+
+    let (_, tok) = admin(
+        &api,
+        Method::POST,
+        "/api/v1/enrollment-tokens",
+        Some(json!({"platform": "linux", "device_group_id": gid})),
+    )
+    .await;
+    let (s, e) = call(
+        &device,
+        Method::POST,
+        "/device/v1/enroll",
+        None,
+        Some(
+            json!({"token": tok["token"], "platform": "linux", "hostname": "ws-01"})
+                .to_string()
+                .into_bytes(),
+        ),
+        "application/json",
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{e}");
+    let dev: Uuid = e["device_id"].as_str().unwrap().parse().unwrap();
+    let cred = e["device_credential"].as_str().unwrap().to_string();
+    let ask = |items: Vec<PlanItem>, merged: String, nonce: u8| {
+        let device = device.clone();
+        let cred = cred.clone();
+        let trust = &trust;
+        async move {
+            let req = PlanRequest {
+                v: 1,
+                nonce: b64(&[nonce; 16]),
+                merged_policy_sha256: merged,
+                items,
+            };
+            let (s, v) = call(
+                &device,
+                Method::POST,
+                install_plan::PATH,
+                Some(&cred),
+                Some(serde_json::to_vec(&req).unwrap()),
+                "application/json",
+            )
+            .await;
+            assert_eq!(s, StatusCode::OK, "{v}");
+            let r: PlanResponse = serde_json::from_value(v).unwrap();
+            install_plan::verify(trust, &r.approval, dev, &req, chrono::Utc::now()).unwrap()
+        }
+    };
+
+    // Named by the policy, but nobody approved it: held by the plan check.
+    let a = ask(vec![item.clone()], merged.clone(), 1).await;
+    assert!(a.approved.is_empty(), "{a:?}");
+    assert_eq!(a.held[0].reason, HoldReason::NotApproved);
+
+    // Approved for the group: it goes.
+    let group: Uuid = gid.parse().unwrap();
+    sqlx::query(
+        "INSERT INTO update_approvals (id, tenant_id, item_kind, item_id, group_id, action, approved_by)
+         VALUES ($1, $2, 'driver', $3, $4, 'install', 'test')",
+    )
+    .bind(Uuid::new_v4())
+    .bind(DEFAULT_TENANT_ID)
+    .bind(&approval)
+    .bind(group)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let a = ask(vec![item.clone()], merged.clone(), 2).await;
+    assert_eq!(a.approved, vec![item.clone()], "{:?}", a.held);
+
+    // Revoked: held again, though the policy still names it.
+    sqlx::query(
+        "UPDATE update_approvals SET revoked_at = now(), revoked_by = 'test' WHERE item_id = $1",
+    )
+    .bind(&approval)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let a = ask(vec![item.clone()], merged.clone(), 3).await;
+    assert!(a.approved.is_empty(), "{a:?}");
+    assert_eq!(a.held[0].reason, HoldReason::ApprovalRevoked);
+
+    // Written into a policy by hand without an approval: never approved by the plan check.
+    let (s, v) = admin(
+        &api,
+        Method::POST,
+        &format!("/api/v1/policies/{pid}/versions"),
+        Some(json!({"settings": [
+            driver(json!({})),
+            {"type": "mdm.install_plan@1", "value": {"mode": "require"}}
+        ]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    admin(
+        &api,
+        Method::PUT,
+        &format!("/api/v1/device-groups/{gid}/policies"),
+        Some(json!({"assignments": [{"policy_id": pid, "version": 2, "priority": 10}]})),
+    )
+    .await;
+    let (merged, settings) = effective(gid.clone()).await;
+    let named = install_plan::named_items(&settings);
+    assert_eq!(named[0].id, "pkg:nvidia-driver-550:550.120-1", "{named:?}");
+    let a = ask(named.clone(), merged, 4).await;
+    assert!(a.approved.is_empty(), "{a:?}");
+    assert_eq!(a.held[0].reason, HoldReason::NotApproved);
     let _ = std::fs::remove_dir_all(&dir);
 }

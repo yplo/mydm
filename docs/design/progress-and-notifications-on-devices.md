@@ -61,6 +61,13 @@ When updates or apps are ready and need the user's timing (a restart, or closing
 - The interaction level per group is one of: silent and automatic, notify only, prompt with deadline (default), or prompt without deadline.
 - The console shows each prompt, the user's choice and snooze history per device; all values above are settings in the registry.
 
+<!-- toc:begin -->
+**Contents**
+
+- [Build spec: install prompts on Android](#build-spec-install-prompts-on-android)
+- [Build spec: messages to device users in native notifications](#build-spec-messages-to-device-users-in-native-notifications)
+<!-- toc:end -->
+
 ## Build spec: install prompts on Android
 
 Status: approved by the owner and built 20 Dec 2026, with the defaults below. Phase 3 ("UI"); branch `feature/install-prompts`. Contract section: §56. No migration, no new route.
@@ -125,3 +132,32 @@ The states are the decisions of `core/InstallPrompts.decide` (`ask`, `snoozed`, 
 **Tests.** The decision table in both languages. Emulator: an update of an app in use asks and doesn't install; **Later** holds it, also while locked; **Install now** installs; not in use installs quietly; no snooze left shows no **Later**; the countdown at the deadline; a restart waits for an answer; a critical update installs at once; business hours show no prompt; everything gone with the policy. An older agent reports the setting `unsupported` and stays compliant.
 
 **Chosen by the owner.** The defaults (3 times, 72 hours, 15 minutes), and that a restart waits for an answer or the deadline instead of happening while the phone lies locked, as **Restart when allowed** does today.
+
+## Build spec: messages to device users in native notifications
+
+Asked for by the owner on 21 Dec 2026: "show messages using native notification or tray message style where possible, instead of unstyled dialog". Contract §60 (additive in `agent_local@1`, no device API or migration). Spec approved by the owner on 22 Dec 2026; the local socket change still needs their code review.
+
+**Before:** the `message` command reached Windows through `msg.exe *` (a grey Win32 box titled "Message from <computer>"), Linux and FreeBSD through `wall` and `/dev/console`, so people at a desktop never saw it at all. The remote password reset (§40) told its person the same way. The tray's own outcome messages (admin rights, queued programs, sign-in security results, App Store errors) were `MessageBoxW` boxes on Windows and `zenity --info` / `kdialog --msgbox` windows on Linux.
+
+**After, per platform:**
+
+| Platform | First choice | Fallback |
+| --- | --- | --- |
+| Windows 10 and 11 | The tray's toast, sender "MyDM", scenario `reminder` with a **Dismiss** button so an IT message stays on screen until read, the helpdesk name as attribution | Windows 7 to 8.1 tray: a notification-area balloon. No tray for a minute: `msg.exe` as before |
+| Linux desktops | The tray's freedesktop notification: urgency critical (stays until closed on GNOME and Plasma), `resident`, an **OK** action, category `x-mydm.message`, body escaped where the server takes markup | No tray: the agent sends the notification itself on each signed-in person's session bus (`/run/user/<uid>/bus`, as that person, through `runuser` or `su`); then `wall` and the console as before |
+| FreeBSD | The tray isn't built for FreeBSD yet: once it is, as Linux | `wall` and the console |
+| Android | A notification on a new channel **Messages from IT** (high importance, so it shows as a heads-up), category message, tapping opens the status screen; the same command sent again replaces its notification instead of stacking | none needed |
+
+**How a message reaches the tray (desktop):**
+
+- The agent writes each message to `messages.json` in its state folder: id (the command id, or `pwreset:<account>:<time>`), title, body, received time, the account it is for (password reset) or none (everyone), and per caller whether it was shown. It keeps a message for 24 hours, at most 20.
+- `Status.messages` lists the caller's messages not shown yet (for everyone, or for the caller's own account as the connection names it: never another account's). Older trays ignore the field.
+- The tray shows each new one once and answers `message_shown` with its id; the agent records it for that caller (`uid:<n>`, `session:<n>`). A tray started later the same day shows messages its person hasn't seen.
+- The agent knows a tray is running from its `status` calls (every 5 seconds). When none has asked for a minute, or no tray marks a message shown within a minute, the agent uses the fallback once for that message and marks it so trays don't show it again.
+- The command's acknowledgement says how it went out: `shown in the notification area of N session(s)`, `sent to the desktop of N session(s)`, or `sent through msg.exe` / `wall`. It is acknowledged when the command runs, with what was decided then; a later fallback is logged, not acknowledged again.
+
+**Tray outcome messages:** information-only boxes become notifications: on Windows the App Store failing to open (a balloon, as Linux already did), and "Run as administrator (ask IT)" saying rights aren't available or the program is queued (a toast, since that runs without the icon; a box where Windows shows no toast). Boxes that ask something, that point at a field of an open dialog (a missing reason, PINs that differ), or that end a dialog flow the person is going through (sign-in security, which also shows recovery codes to copy) stay windows: they belong to the form.
+
+**Never:** a message body in a log, a toast tag, a file name or the audit log beyond what the command already holds; one person's message (password reset) in another person's status; markup or links from the message turned into anything clickable.
+
+**Older agents and trays:** an older tray against a new agent never sends `message_shown`, so after a minute the agent uses the fallback, as before. A new tray against an older agent finds no `messages` field and shows nothing new. Android keeps answering the command `done`.

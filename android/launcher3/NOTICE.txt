@@ -20,6 +20,9 @@ which says so in a comment beside the change:
   launcher3/upstream/src/com/android/launcher3/Launcher.java  (14 Dec 2026: the kiosk home screen
       shows only the policy's apps in its order, its layout can't be changed, and the agent can
       reload or close it; MyDM's code for this is in launcher3/src/)
+  launcher3/upstream/src/com/android/launcher3/InvariantDeviceProfile.java and
+  launcher3/upstream/src/com/android/launcher3/util/Themes.java  (22 Dec 2026: the grid, icon size
+      and label colour of the kiosk policy)
 
 Used under the Apache License, Version 2.0:
 

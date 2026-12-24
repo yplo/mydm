@@ -266,3 +266,191 @@ async fn cleanup_revokes_retires_and_lists_then_deletes(
     assert_eq!(reason, mdm_db::app_updates::UNTRACKED);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Replaced agent packages go by themselves, also while `cleanup.delete_files` is off; what a
+/// group is pinned to, what a device runs and what was uploaded by hand stays, and a removed
+/// package can be fetched again (`mdm_db::agent_retention`).
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn cleanup_removes_replaced_agent_packages(opts: PgPoolOptions, connect: PgConnectOptions) {
+    use mdm_db::agent_updates as au;
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let dir = std::env::temp_dir().join(format!("mdm-cleanup-agents-{}", Uuid::new_v4()));
+    let store = mdm_content::ContentStore::new(dir.clone());
+    let st = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+        .with_content(store.clone());
+    let admin = mdm_api::router(st.clone());
+    let (_, group) = call(
+        &admin,
+        Method::POST,
+        "/api/v1/device-groups",
+        Some(json!({"name": "Pinned"})),
+    )
+    .await;
+    let gid: Uuid = group["id"].as_str().unwrap().parse().unwrap();
+
+    // Versions 1 to 6 stored from the index, 7 only listed; 0 uploaded by hand before that.
+    let mut conn = pool.acquire().await.unwrap();
+    let mut hashes = vec![];
+    for day in 0..8 {
+        let version = format!("26.12.{day}");
+        let file = store
+            .put_bytes(format!("agent {version}").as_bytes(), 1 << 20)
+            .await
+            .unwrap();
+        hashes.push(file.sha256.clone());
+        if day == 0 {
+            mdm_db::apps::register_blob(
+                &mut conn,
+                DEFAULT_TENANT_ID,
+                &file.sha256,
+                file.size as i64,
+                "application/octet-stream",
+                None,
+                "admin",
+            )
+            .await
+            .unwrap();
+            mdm_db::apps::add_release(
+                &mut conn,
+                DEFAULT_TENANT_ID,
+                "linux",
+                "deb-x86_64",
+                &version,
+                &file.sha256,
+                None,
+                "admin",
+            )
+            .await
+            .unwrap();
+            continue;
+        }
+        sqlx::query(
+            "INSERT INTO agent_source_packages (tenant_id, sha256, version, flavour, size, url)
+             VALUES ($1, $2, $3, 'deb-x86_64', $4, $5)",
+        )
+        .bind(DEFAULT_TENANT_ID)
+        .bind(&file.sha256)
+        .bind(&version)
+        .bind(file.size as i64)
+        .bind(format!("https://x.example/{version}.deb"))
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+        if day < 7 {
+            let p = au::package(&pool, DEFAULT_TENANT_ID, &file.sha256)
+                .await
+                .unwrap()
+                .unwrap();
+            au::mark_cached(&mut conn, DEFAULT_TENANT_ID, &p, "system:staging")
+                .await
+                .unwrap();
+        }
+    }
+    au::set_group_rule(
+        &mut conn,
+        DEFAULT_TENANT_ID,
+        gid,
+        None,
+        0,
+        Some("26.12.2"),
+        "admin",
+    )
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO devices (id, tenant_id, platform, status, agent_version) VALUES ($1, $2, 'linux', 'active', '26.12.3')",
+    )
+    .bind(Uuid::now_v7())
+    .bind(DEFAULT_TENANT_ID)
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    drop(conn);
+    let names = |v: &Value| -> Vec<String> {
+        v["agent_packages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["version"].as_str().unwrap().to_string())
+            .collect()
+    };
+
+    // Just replaced: nothing goes before `agent_source.keep_days`.
+    let (s, p) = call(&admin, Method::GET, "/api/v1/cleanup/preview", None).await;
+    assert_eq!(s, StatusCode::OK, "{p}");
+    assert!(names(&p).is_empty(), "{p}");
+    // Turned off: nothing goes at all.
+    let off = |on: bool| Some(json!({"values": {"agent_source.remove_old": on}}));
+    let (s, v) = call(&admin, Method::PATCH, "/api/v1/settings", off(false)).await;
+    assert!(s.is_success(), "{v}");
+    let later = Utc::now() + Duration::days(8);
+    let r = mdm_api::cleanup::run(&st, "system", later).await.unwrap();
+    assert_eq!(r["summary"]["agent_packages_removed"], 0, "{r}");
+    let (s, v) = call(&admin, Method::PATCH, "/api/v1/settings", off(true)).await;
+    assert!(s.is_success(), "{v}");
+
+    // 6 is current, 5 the previous one, 2 pinned, 3 runs on a device, 0 uploaded by hand.
+    let r = mdm_api::cleanup::run(&st, "system", later).await.unwrap();
+    assert_eq!(names(&r["summary"]), ["26.12.1", "26.12.4"], "{r}");
+    assert_eq!(r["summary"]["deleted_files"], 0);
+    for (day, sha) in hashes.iter().enumerate() {
+        let gone = [1, 4].contains(&day);
+        assert_eq!(store.exists(sha).await, !gone, "file of 26.12.{day}");
+    }
+    let states: Vec<(String, String)> = sqlx::query_as(
+        "SELECT version, state FROM agent_source_packages WHERE state <> 'cached' ORDER BY version",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let state = |v: &str, s: &str| (v.to_string(), s.to_string());
+    assert_eq!(
+        states,
+        [
+            state("26.12.1", "superseded"),
+            state("26.12.4", "superseded"),
+            state("26.12.7", "available")
+        ]
+    );
+    let audited: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_log WHERE action = 'agent_package.removed' AND actor = 'system'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(audited, 2);
+    let offered = mdm_db::apps::current_desktop_packages(&pool, DEFAULT_TENANT_ID)
+        .await
+        .unwrap();
+    assert_eq!(offered["deb-x86_64"], hashes[7]);
+    // Nothing more to do the next night.
+    let r = mdm_api::cleanup::run(&st, "system", later).await.unwrap();
+    assert_eq!(r["summary"]["agent_packages_removed"], 0, "{r}");
+
+    // Fetch brings a removed package back.
+    let (s, v) = call(
+        &admin,
+        Method::POST,
+        &format!("/api/v1/agent-source/packages/{}/fetch", hashes[4]),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{v}");
+    let wanted = au::wanted(&pool, DEFAULT_TENANT_ID, false).await.unwrap();
+    assert_eq!(wanted.len(), 1);
+    let mut conn = pool.acquire().await.unwrap();
+    store.put_bytes(b"agent 26.12.4", 1 << 20).await.unwrap();
+    au::mark_cached(&mut conn, DEFAULT_TENANT_ID, &wanted[0], "system:staging")
+        .await
+        .unwrap();
+    drop(conn);
+    // It starts its wait over.
+    let soon = Utc::now() + Duration::days(6);
+    let r = mdm_api::cleanup::run(&st, "system", soon).await.unwrap();
+    assert_eq!(r["summary"]["agent_packages_removed"], 0, "{r}");
+    assert!(store.exists(&hashes[4]).await);
+    let _ = std::fs::remove_dir_all(dir);
+}

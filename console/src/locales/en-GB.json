@@ -98,5 +98,9 @@
   "Organization name for the root CA": "Organisation name for the root CA",
   "Devices can enroll now: see {link}.": "Devices can enrol now: see {link}.",
   "Next, after you sign in: Key setup makes the signing keys and certificates in your browser (the private keys never reach the server), then you can enroll your first devices.": "Next, after you sign in: Key setup makes the signing keys and certificates in your browser (the private keys never reach the server), then you can enrol your first devices.",
-  "Windows update catalogs": "Windows update catalogues"
+  "Windows update catalogs": "Windows update catalogues",
+  "Give every device a local administrator named after your organization, and let people sign in with their MyDM username. Nothing changes on devices until you publish.": "Give every device a local administrator named after your organisation, and let people sign in with their MyDM username. Nothing changes on devices until you publish.",
+  "These go into the default policies, which devices get when they enroll without a group. All of it is optional, and you can change it later in the policies.": "These go into the default policies, which devices get when they enrol without a group. All of it is optional, and you can change it later in the policies.",
+  "Use the organization's name again": "Use the organisation's name again",
+  "People ask on their device to take it out of management, where a policy has the setting Removal requests. Approving sends the same signed command as Unenroll on the device page; the person sees a notice first.": "People ask on their device to take it out of management, where a policy has the setting Removal requests. Approving sends the same signed command as Unenrol on the device page; the person sees a notice first."
 }

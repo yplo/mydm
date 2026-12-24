@@ -173,8 +173,20 @@ The agent installs from the content store into the work profile with the same ch
 package, signer). Android installs silently only for device owners: in a work profile the first
 install of an app needs the person's confirmation, so the agent posts a notification ("Tap to
 install <app>") that opens Android's confirmation, and reports `pending` with detail
-`waiting_for_user` until it is installed. Updates of apps the agent installed are silent on
-Android 12+ (`setRequireUserAction(USER_ACTION_NOT_REQUIRED)`). An app already installed on the
+`waiting_for_user` until it is installed. Android also blocks installs from other sources
+(`no_install_unknown_sources`) in every new work profile, and with that block on it answers the
+confirmation with "Blocked by work policy" (found on the API 35 emulator, 20 Dec 2026). So the
+notification opens `ui/InstallConfirmActivity`, which lifts the block while Android's question is on
+the screen, for five minutes at most, and puts it back (`backend/InstallSourceWindow`: what was lifted
+is written down first and put back at the app's next start after a crash). Clearing the block for
+good would let people install anything into the work profile. Android may first ask to allow the agent
+as a source, once per phone; that permission works only while the block is lifted. Updates of apps the agent installed are silent on
+Android 12+ (`setRequireUserAction(USER_ACTION_NOT_REQUIRED)`), but in a work profile only while that block is
+off: Android checks for blocked sources before it looks at the agent's right to update without asking
+(`PackageInstallerSession.computeUserActionRequirement`, Android 15). So for an update of an app it installed,
+once the person has allowed the agent as a source, the agent lifts the block for that one install and puts it
+back when Android answers (`AppInstaller.liftForSilentUpdate`; a crash or no answer puts it back within the
+same five minutes). Without that permission the update asks like a first install. An app already installed on the
 personal side is copied into the work profile silently (`installExistingPackage`). Blocked apps,
 hiding and the uninstall block work as on fully managed, inside the profile.
 

@@ -63,7 +63,8 @@ final class KioskManager {
         return f;
     }
 
-    PolicyBackend.Result apply(JSONObject v, JSONObject bs) {
+    /** {@code look}: what {@code android.kiosk_home@1} asks for ({@link KioskLookManager}), or null. */
+    PolicyBackend.Result apply(JSONObject v, JSONObject look, JSONObject bs) {
         if (!dpm.isDeviceOwnerApp(ctx.getPackageName())) {
             return new PolicyBackend.Result("not_allowed", "kiosk mode needs a fully managed device");
         }
@@ -112,12 +113,12 @@ final class KioskManager {
         // Multi app: the Launcher3 fork, unless it kept crashing with this setting and agent.
         boolean fellBack = false;
         boolean fork = "multi_app".equals(mode);
-        if (fork && KioskHomeGuard.fellBack(ctx, KioskHomeGuard.signature(ctx, v))) {
+        if (fork && KioskHomeGuard.fellBack(ctx, KioskHomeGuard.signature(ctx, v, look))) {
             fork = false;
             fellBack = true;
         }
         k.put("home", fork ? "fork" : "basic");
-        boolean listChanged = fork && KioskHomeGuard.writeConfig(ctx, k.optString("title", ""), apps);
+        boolean listChanged = fork && KioskHomeGuard.writeConfig(ctx, k.optString("title", ""), apps, look);
         ComponentName screen = fork ? HomeScreens.kiosk(ctx) : HomeScreens.basicKiosk(ctx);
         boolean switched = HomeScreens.show(ctx, screen);
         if (!fork) KioskHomeGuard.clearConfig(ctx);

@@ -27,7 +27,7 @@ export interface PackageRow {
   version: string;
   sha256: string;
   current: boolean;
-  /** `cached` (on this server), or the state of a listed package: `available`, `wanted`, `failed`. */
+  /** `cached` (on this server), or the state of a listed package: `available`, `wanted`, `failed`, `superseded`. */
   state: string;
   error?: string | null;
   supports?: SupportedOs[];
@@ -67,6 +67,21 @@ export function packageRows(stored: StoredRelease[], listed: SourcePackage[]): P
   for (const p of listed)
     if (!have.has(p.sha256)) rows.push({ platform: flavourPlatform(p.flavour), flavour: p.flavour, version: p.version, sha256: p.sha256, current: false, state: p.state, error: p.error, supports: p.supports });
   return rows.sort((a, b) => compareVersions(b.version, a.version) || a.platform.localeCompare(b.platform) || a.flavour.localeCompare(b.flavour));
+}
+
+/** A package the cleanup took away, or never downloaded, because newer versions replaced it. */
+export function isReplaced(p: { state: string }): boolean {
+  return p.state === "superseded";
+}
+
+/** Shows or hides the replaced versions of a package list; nothing when there are none. */
+export function ReplacedToggle({ count, shown, onChange }: { count: number; shown: boolean; onChange: (shown: boolean) => void }) {
+  if (count === 0) return null;
+  return (
+    <label className="check">
+      <input type="checkbox" checked={shown} onChange={(e) => onChange(e.target.checked)} /> {tn(count, "Show {n} replaced package", "Show {n} replaced packages")}
+    </label>
+  );
 }
 
 /** Signed releases that can be sent to devices, newest first. */
@@ -251,7 +266,9 @@ function SignRelease({ version, canKeys }: { version: string; canKeys: boolean }
 }
 
 function Packages({ ov, stored, busy, run, canManage }: { ov: Overview; stored: StoredRelease[]; busy: boolean; run: Run; canManage: boolean }) {
-  const rows = packageRows(stored, ov.packages);
+  const [showReplaced, setShowReplaced] = useState(false);
+  const all = packageRows(stored, ov.packages);
+  const rows = showReplaced ? all : all.filter((r) => !isReplaced(r));
   const { page, pager } = usePaged(rows, "agentReleases");
   const configured = !!ov.settings.source_url || ov.source?.url === "bundle";
   return (
@@ -269,6 +286,7 @@ function Packages({ ov, stored, busy, run, canManage }: { ov: Overview; stored: 
     >
       <p className="muted">{t("Packages on this server and those the publisher's signed index lists. A listed package is downloaded when a device, an install script or a signed release first needs it, or with Fetch.")}</p>
       {ov.source?.error && <Note tone="bad">{ov.source.error}</Note>}
+      <ReplacedToggle count={all.filter(isReplaced).length} shown={showReplaced} onChange={setShowReplaced} />
       {rows.length === 0 ? (
         <Empty icon={PackageCheck}>
           {configured ? t("No agent packages yet. The agent index hasn't been read, or lists none.") : t("No agent index is configured. Set Settings, Agent packages, Agent index, or run the -agents image, which brings every package with it.")}
@@ -303,13 +321,13 @@ function Packages({ ov, stored, busy, run, canManage }: { ov: Overview; stored: 
                   ) : (
                     <Status
                       value={r.state === "cached" ? "ready" : r.state === "failed" ? "failed" : r.state === "wanted" ? "pending" : "available"}
-                      label={r.state === "cached" ? t("Stored") : r.state === "failed" ? t("Download failed") : r.state === "wanted" ? t("Downloading") : t("Listed")}
+                      label={r.state === "cached" ? t("Stored") : r.state === "failed" ? t("Download failed") : r.state === "wanted" ? t("Downloading") : isReplaced(r) ? t("Replaced") : t("Listed")}
                     />
                   )}
                   {r.error && <div className="muted small-text">{r.error}</div>}
                 </td>
                 <td>
-                  {canManage && (r.state === "available" || r.state === "failed") && (
+                  {canManage && (r.state === "available" || r.state === "failed" || isReplaced(r)) && (
                     <button className="small" disabled={busy} onClick={() => run(() => api.post(`/agent-source/packages/${r.sha256}/fetch`), t("Download started."))}>
                       <Download size={14} /> {t("Fetch")}
                     </button>

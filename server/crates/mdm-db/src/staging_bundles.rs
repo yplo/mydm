@@ -119,6 +119,11 @@ pub const RESULTS: &[&str] = &[
     "app_upstream_versions",
     "feed_indexes",
     "feed_packages",
+    // The hardware driver packages declare (docs/design/driver-updates-on-every-platform.md),
+    // after feed_packages: read with the same feed's index.
+    "driver_package_hardware",
+    // Product codes and makers of the winget index, read with feed_packages too.
+    "feed_package_ids",
     "feed_lookups",
     "driver_lookups",
     "driver_updates",
@@ -730,7 +735,7 @@ pub async fn results_rows(
     for t in RESULTS {
         let filter = match *t {
             "audit_log" => "x.at > $2 AND $3::uuid[] IS NOT NULL",
-            "feed_indexes" | "feed_packages" => {
+            "feed_indexes" | "feed_packages" | "driver_package_hardware" | "feed_package_ids" => {
                 "$2::timestamptz IS NOT NULL AND NOT (x.feed_id = ANY($3))"
             }
             _ => "$2::timestamptz IS NOT NULL AND $3::uuid[] IS NOT NULL",
@@ -1286,6 +1291,81 @@ pub async fn import_results(
                 t,
                 chunk,
                 &["tenant_id", "feed_id", "package_id"],
+                "EXISTS (SELECT 1 FROM app_feeds f WHERE f.tenant_id = $2 AND f.id = r.feed_id)",
+                &[],
+                &real,
+            )
+            .await?;
+        }
+    }
+    sum.add(t, rows(t).len(), n);
+
+    // Driver package hardware: replaced as a whole with each feed's index, as staging does when
+    // it reads one (`driver_packages::replace_hardware`).
+    let t = "driver_package_hardware";
+    let real = columns(conn, t).await?;
+    let hw: Vec<Value> = prepare(rows(t), tenant_id, &[])
+        .into_iter()
+        .filter(|r| {
+            r["feed_id"]
+                .as_str()
+                .and_then(|s| s.parse::<Uuid>().ok())
+                .is_some_and(|f| feeds.contains(&f))
+        })
+        .collect();
+    let mut n = 0;
+    if !feeds.is_empty() {
+        sqlx::query(
+            "DELETE FROM driver_package_hardware h WHERE h.tenant_id = $1 AND h.feed_id = ANY($2)
+               AND EXISTS (SELECT 1 FROM app_feeds f WHERE f.tenant_id = $1 AND f.id = h.feed_id)",
+        )
+        .bind(tenant_id)
+        .bind(&feeds)
+        .execute(&mut *conn)
+        .await?;
+        for chunk in hw.chunks(5000) {
+            n += upsert(
+                conn,
+                tenant_id,
+                t,
+                chunk,
+                &["tenant_id", "feed_id", "package_id"],
+                "EXISTS (SELECT 1 FROM app_feeds f WHERE f.tenant_id = $2 AND f.id = r.feed_id)",
+                &[],
+                &real,
+            )
+            .await?;
+        }
+    }
+    sum.add(t, rows(t).len(), n);
+
+    // What an index says about its packages: replaced as a whole with the feed's packages, as
+    // staging does (`feed_packages::replace_ids`).
+    let t = "feed_package_ids";
+    let real = columns(conn, t).await?;
+    let ids: Vec<Value> = prepare(rows(t), tenant_id, &[])
+        .into_iter()
+        .filter(|r| {
+            r["feed_id"]
+                .as_str()
+                .and_then(|s| s.parse::<Uuid>().ok())
+                .is_some_and(|f| feeds.contains(&f))
+        })
+        .collect();
+    let mut n = 0;
+    if !feeds.is_empty() {
+        sqlx::query("DELETE FROM feed_package_ids WHERE tenant_id = $1 AND feed_id = ANY($2)")
+            .bind(tenant_id)
+            .bind(&feeds)
+            .execute(&mut *conn)
+            .await?;
+        for chunk in ids.chunks(5000) {
+            n += upsert(
+                conn,
+                tenant_id,
+                t,
+                chunk,
+                &["tenant_id", "feed_id", "package_id", "kind", "value"],
                 "EXISTS (SELECT 1 FROM app_feeds f WHERE f.tenant_id = $2 AND f.id = r.feed_id)",
                 &[],
                 &real,

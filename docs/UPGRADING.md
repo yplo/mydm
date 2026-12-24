@@ -9,6 +9,7 @@ image to the one that carries the agent packages, see
 **Contents**
 
 - [Next release (not released yet)](#next-release-not-released-yet)
+- [26.12.24](#261224)
 - [26.12.22](#261222)
 - [26.12.21](#261221)
 - [26.12.19](#261219)
@@ -21,6 +22,194 @@ image to the one that carries the agent packages, see
 ## Next release (not released yet)
 
 Nothing yet.
+
+## 26.12.24
+
+- **Devices are named by themselves** ([guide](WEB-ADMIN.md#name-devices-by-themselves)). **Changed default:** a device that enrolls after the upgrade shows the initials of its user and its model, such as *ML-Pixel-9*, once both are known. The new setting `mdm.device_naming@1` and its policy templates name a group's devices differently. Migration `20261225000300_naming_rules` adds the tables `naming_rules` and `device_naming`. The new server setting `branding.short_names` holds short forms of your organization, departments and groups (empty: MyDM makes them). No variable, secret or port.
+  - **Runs by itself:** the migration and the default rule. Devices enrolled before the upgrade keep their names, and no computer's host name changes. The built-in default policies you already have stay as they are; the default rule covers their devices. On a new installation those policies carry the setting.
+  - **By hand:** nothing. To keep the reported names, turn the default rule off under **Devices → Device naming**.
+  - **Older agents:** are named in MyDM and report the setting `unsupported`, which counts as compliant. Their host names change only once they are updated.
+  - **Rolling back:** devices keep their names. The older release treats them as names an admin gave.
+- **Debian over the network** ([guide](NETBOOT.md#debian)). Boot profiles for Debian images install now; before, the machine showed that Debian isn't supported.
+  - **Runs by itself:** a machine that is registered with a Debian profile, and got that message until now, erases its disk and installs at its next network boot.
+  - **By hand:** before the upgrade, look under **Network boot → Hardware** for machines with a Debian profile and remove those that shouldn't be installed.
+
+- **The old edge on the central database is gone** ([guide](BRANCH-SITES.md#moving-off-the-old-edge)). An edge started with `MDM_ROLE=edge` and `MDM_DATABASE_URL` but no `MDM_SERVER_URL` no longer starts; releases since 26.12.18 warned about it. Edges added under **Settings → Sites** are not affected. No migration, variable, secret or port.
+  - **Runs by itself:** nothing.
+  - **By hand:** only if you have such an edge, and before you update its host: add an edge under **Settings → Sites**, then start the host with `MDM_SERVER_URL` and the join token instead of the database URL. The new edge serves files only: if devices were enrolled with the old edge's address as their server, point that name at the central server first. **Settings → MyDM updates → After the upgrade** names hosts that ran one in the last week.
+  - **Rolling back:** the older release starts the old edge again.
+
+- **Old approvals of server updates are closed.** An approval for a version that isn't newer than the running server stayed open after an update by hand, and the host updater (`deploy/mdm-host-update.sh`) would have installed it, taking the server back.
+  - **Runs by itself:** at the first start, such approvals are closed as **superseded**.
+  - **By hand:** nothing after this upgrade. Before it: if **Updates** shows "Waiting for the updater" for an older version, choose **Cancel** before you install or start the host updater.
+  - **Rolling back:** the closed approvals stay closed.
+
+- **A database login per service** ([design](design/database-roles-per-service.md)). In the single container `mdm-device`, `mdm-broker` and `mdm-staging` no longer log in as the owner of the database but with roles of their own (`mdm_device`, `mdm_broker` and `mdm_staging` for a database named `mdm`; another database's name comes first instead), each with rights only on the tables it needs. No migration, no variable to set, no secret or port.
+  - **Runs by itself:** at each start `mdm-api` makes the roles after the migrations and gives them passwords derived from the one in `MDM_DATABASE_URL`; the other services start once it has. `MDM_STAGING_DB_PASSWORD` is no longer needed but still wins when set.
+  - **By hand:** nothing with the shipped compose file. If your own PostgreSQL's `pg_hba.conf` lists users by name, allow the new ones.
+  - **Managed PostgreSQL** whose login may not create roles: every service keeps using the one login, and the log says `this database login may not create roles` at each start.
+  - **Check:** a feature that answers `500` while the log says `permission denied for table` is a missing right: please report it.
+  - **Rolling back:** the older release uses the owner's login again. The roles can stay, or be removed with `DROP OWNED BY mdm_device; DROP ROLE mdm_device;` (the same for the other two).
+
+- **MyDM connection on every device group** ([design](design/server-access-policy.md)). A new built-in policy, **MyDM connection**, with the new setting type `mdm.server_access@1`, is assigned to every group at the highest priority and lets the agent reach MyDM through any firewall other policies set (outbound, only to MyDM's own addresses). New settings `server_access.*` on the Settings page. Migration `20261223000200` adds `root_policies.connection_policy_id`. No variable, secret or port.
+  - **Runs by itself:** the server makes and publishes the policy within a minute of starting, once the roots policy exists, and re-signs every group with it. A policy of yours that already carries `mdm.server_access@1` can't be published again until the setting is taken out (none can, since the type is new).
+  - **By hand:** nothing. Where devices reach the server by an address that no name resolves to, or by different addresses inside and outside the network, enter them under **Settings, Devices: reaching MyDM**.
+  - **Older agents:** report the setting as not supported, which counts as compliant, and connect as before.
+  - **Rolling back:** the older release keeps the policy on the groups until an admin unassigns it; its older agents ignore it.
+
+- **No more zombie processes in the server container.** Health checks that ran into their timeout on a slow host left a `curl` zombie each. The container now collects them; its first process shows as `mdm-supervisor` twice.
+  - **Runs by itself:** everything; restarting the container clears the old ones.
+  - **By hand:** nothing.
+  - **Rolling back:** nothing to undo.
+
+- **CA certificates are named after their common name** ([guide](WINDOWS-LINUX.md#windows-and-linux-settings)). The policy editor no longer asks for a name (Windows, Linux and FreeBSD) or a certificate id (Android). No migration, variable, secret or port.
+  - **Runs by itself:** published versions stay as they are. The next version you publish of a policy with `desktop.ca_certificates@1` carries the names read from the certificates; the certificates on devices don't change. Android ids already in use stay.
+  - **By hand:** nothing. Scripts may still send `name` and `GUID`, or leave them out; a `name` is replaced by the certificate's own.
+  - **Android can share the setting.** Tick **Android** on **Trusted CA certificates**, and the server makes the phones' settings from its trusted roots when you publish. It is never ticked by itself, so existing settings reach no phone they didn't reach before, and existing Android settings keep working and can be edited; for new ones, use the shared setting, also for phones alone. If you replace one with the shared setting, a phone may lack that certificate until its next sync.
+  - **Older agents:** not affected; the names use only the characters they accept, and phones get the setting type they already know.
+  - **Rolling back:** policies stay valid; the older release asks for the name again and shows the phones' settings as ordinary ones.
+
+- **Windows Update reaches MyDM behind a reverse proxy** ([guide](REVERSE-PROXY.md#with-one-dns-name)). With **MyDM's built-in WSUS function**, PCs were given the devices' own name, such as `mydm-device.mdm.example.org`, which only MyDM's agent can use, so Windows Update failed with `0x80240438`. They now get the console's address, and the console port answers Windows Update. The agent sets the new address at its next check-in after the server upgrade, but a Windows Update that is already running can keep the old one: restart the PC to make sure it is used.
+  - **Runs by itself:** within a minute of starting, the server publishes the new address to every device group, and PCs take it at their next sync. No proxy or DNS change.
+  - **By hand:** nothing, unless you worked around this: then empty **MyDM's address for Windows Update** under **Settings → Windows and driver updates → Advanced**. If a policy of yours carries **Windows Update from the MDM (WSUS channel)** with a `mydm-device.` address, put the console's address there.
+  - **Devices whose server name has no DNS record of its own:** the network troubleshooter, the firewall rules that keep MyDM reachable and the ransomware cut-off now find the server by the console's name, as the agent does.
+  - **Now reachable on the console's address without signing in:** the update service at `/ClientWebService/`, `/SimpleAuthWebService/`, `/ReportingWebService/` and `/Content/`, as on port 8081 before. It offers updates only to enrolled Windows devices. Block these paths in the proxy if you don't use the function.
+  - **Rolling back:** the older release publishes the old address again.
+
+- **Rename devices** ([guide](WEB-ADMIN.md#rename-a-device)). Give a device a name of your own in MyDM, and on Windows, Linux and FreeBSD change the computer's host name with it. Migration `20261225000100_device_names` adds two columns to `devices`.
+  - **Runs by itself:** the migration. Names stay as they are until you rename a device.
+  - **By hand:** nothing. Scripts that read `hostname` from `/api/v1/devices` get the name you chose for a renamed device; the one the device reports is in the new field `reported_hostname`.
+  - **Older agents:** can be renamed in MyDM, but not have their host name changed until they are updated.
+  - **Rolling back:** the older release shows the reported names again as devices report in. Host names already changed on computers stay.
+
+- **Faster app feed search, and matching the same app across feeds** ([guide](APP-STORE.md#progress-of-a-search)). Migration `20261225000200_feed_search` adds four indexes and four functions for searching the stored lists, the columns `feed_lookups.started_at` and `live_only`, and the table `feed_package_ids` (product codes and makers from the winget index). New setting `updates.search_timeout_secs` (20 seconds). New route `DELETE /api/v1/installed-apps/lookups/{id}`. No variable, secret or port.
+  - **Runs by itself:** the migration builds the indexes, which takes some seconds with a few hundred thousand packages. Staging reads the winget index again at its next catalog refresh (about 4 MB, within a day; **Refresh** on the feed does it at once), and installed apps are matched by product code from then on.
+  - **Changes in the catalog:** Windows apps that only shared a name, such as one from winget and one from Chocolatey by different makers, were one entry and are now separate ones. Versions, approvals, policies and blocks stay as they were. Groups an admin made stay.
+  - **By hand:** nothing. To group such apps again, open one and choose **It is the same app** under **On other platforms**.
+  - **Remote staging machines:** update them with the server; an older one keeps working but sends no product codes, and asks feeds one after another.
+  - **Rolling back:** the older release searches as before. An app grouped with **It is the same app** stands alone there until you upgrade again.
+
+- **Waiting devices and pairing codes** ([guide](WEB-ADMIN.md#waiting-devices)). Prepare a device before it is handed out and enroll it with a short one-time code. Migration `20261223000800` adds the table `waiting_devices`; new setting `enrollment.pairing_code_hours` (24 hours). No variable, secret or port.
+  - **Runs by itself:** the migration.
+  - **By hand:** nothing.
+  - **Older agents:** a code goes where an enrollment token goes, so every agent can use one.
+  - **Rolling back:** the older release doesn't show waiting devices. It refuses codes typed with hyphens or in lower case as well as the ones in commands and QR codes, so enroll with an ordinary token there.
+
+- **Log forwarding** ([guide](WEB-ADMIN.md#log-forwarding)). The audit log can go to a syslog server or SIEM on your network. New settings `syslog.*` (Owner), off by default.
+  - **Runs by itself:** migration `20261222001000` adds the table `syslog_forwarding`.
+  - **By hand:** nothing. No new variable, secret or listening port; when you turn it on, MyDM's container must reach the log server.
+  - **Devices and agents:** not affected.
+  - **Rolling back:** the older release doesn't forward; entries written meanwhile are sent when you upgrade again.
+
+- **Stacked policies and the untrusted device template** ([design](design/policy-stacking.md)). A policy can be built from templates and other policies with exceptions on top; the server resolves it and signs an ordinary policy, so devices need nothing new. Migration `20261223000100` adds the column `policy_versions.stack` and the table `policy_stack_bases`. No variable, secret or port.
+  - **Runs by itself:** nothing changes for existing policies; they stay plain.
+  - **By hand:** nothing.
+  - **Rolling back:** stacked policies keep their signed versions, which the older release publishes and assigns as before; it can't edit their layers and exceptions.
+
+- **Network troubleshooter** ([design](design/network-troubleshooter.md)). New setting type `mdm.network_recovery@1`; agents that can't reach MyDM for an hour find out why and relax MyDM's own settings step by step for at most two hours, then everything comes back. New device route `POST /device/v1/network-reports` and admin route `GET /api/v1/devices/{id}/network-reports`. Migration `20261223000300` adds the table `device_network_reports` (pruned with `history.report_days`). No variable, secret or port.
+  - **Runs by itself:** new agents use the defaults (every step on) even before a policy carries the setting; add it to a policy with steps turned off where that is not wanted. New installations get it in the built-in default policies; existing ones don't need it there.
+  - **By hand:** nothing.
+  - **Older agents:** never relax anything and never send reports.
+  - **Rolling back:** the older server answers 404 to the reports; agents keep them for `mydm-agent netcheck`.
+
+- **Serial numbers of company-owned Android phones.** Since Android 10 a device owner may read the serial number and IMEIs only while it holds the phone-state permission, which the agent never had, so fully managed phones enrolled and reported without them. The updated agent grants itself that permission on company-owned phones (never on personal ones) and sends the serial at its next inventory, so replacing a phone and finding a reset one by its serial work for these phones too. It comes with the agent update; nothing to do by hand, no migration, setting or port.
+
+- **Replaced agent packages are removed by themselves** ([guide](UPDATES.md#replaced-packages-are-removed)). The nightly cleanup now deletes agent packages from the publisher that newer versions replaced, and takes old versions off the list. New settings `agent_source.remove_old` (on), `agent_source.keep_previous` (1) and `agent_source.keep_days` (7). No migration, variable, secret or port.
+  - **Runs by itself:** the first nightly cleanup after the upgrade removes every package that has been replaced for more than 7 days. The current version, one earlier version, versions devices still run, pinned versions, releases still rolling out and the last package for an older system stay, and so do packages you uploaded.
+  - **By hand:** nothing. To keep more, change the settings under **Settings → Agent packages** before the first night; **Preview** in the cleanup report shows what would go. Sites without internet access that may need an older version again should keep its offline bundle.
+  - **Devices and agents:** not affected.
+  - **Rolling back:** the older release ignores the settings and lists removed packages as not downloaded; **Fetch** isn't offered for them there, but they are downloaded when a device asks.
+
+- **Required apps install in Android work profiles** (fix, [guide](ANDROID-MANAGEMENT.md)). On phones with a work profile, Android answered **Blocked by work policy** when the person confirmed the install of an app, so apps from the content store never reached the work profile.
+  - **Runs by itself:** on phones with the updated agent. The agent app now declares that it may ask to install apps (`REQUEST_INSTALL_PACKAGES`). A notification already on a phone from before the update stays blocked; the next one, within 6 hours, works.
+  - **By hand:** nothing.
+  - **Rolling back:** the older agent can't install these apps again; installed ones stay.
+
+- **When the storage budget will be reached** ([design](design/storage-limits-and-logging-controls.md)). The Storage panel under Settings says around which day the content store reaches its budget at the present growth. Migration `20261222000900_storage_daily` (one new table).
+  - **Runs by itself:** everything. The server measures once an hour and needs about a week before it can say.
+  - **By hand:** nothing.
+  - **Rolling back:** the older release ignores the table.
+
+- **Hardware for network installs from a CSV file** ([guide](NETBOOT.md#registering-machines-from-a-list)). New route `POST /api/v1/boot/hosts/import` and `mydmctl boot import-hosts`. No migration, variable, secret or port.
+  - **Runs by itself:** nothing changes until you import a list.
+  - **By hand:** nothing.
+
+- **Usual origin of an app** ([guide](APP-CONTROL.md)). A catalog app's page says where the app comes from on most devices and lists the installs that differ. Nothing is blocked and no one is notified.
+  - **Runs by itself:** everything, from what devices already report. New setting `provenance.agreement_percent` (**Settings → App control**, default 80 %).
+  - **By hand:** nothing.
+  - **Rolling back:** the older release ignores the setting.
+
+- **Policy templates for FreeBSD** ([guide](FREEBSD.md#ready-made-policies)). Eight new templates: CIS FreeBSD 14 Level 1 and Level 2, NIST SP 800-53, PCI DSS, a compliance baseline, basic hardening, a pf firewall and automatic updates. No migration, variable, secret, port or setting type.
+  - **Runs by itself:** the templates appear under **Start from a template**. Existing policies and devices don't change.
+  - **By hand:** nothing. Before you assign a hardening template, read [what to change first](CIS-HARDENING.md#freebsd-templates): it turns services and IP forwarding off.
+  - **Older agents:** the templates use only setting types that released FreeBSD agents know.
+  - **Rolling back:** policies already made from the templates keep working; the older release doesn't offer the templates.
+
+- **Agents report and sync in full right after an update** ([guide](UPDATES.md#what-a-device-does)). The first sync of another agent version now sends the inventory (agent version, capabilities, supported setting types), asks for the whole policy again, reads the server's discovery document and tests compliance profiles. Until now the console could show the old agent version for up to 6 hours. No migration, variable, secret, port or setting.
+  - **Runs by itself:** everything, from the first sync after the update to this agent on, also after a rollback to it or a package installed by hand.
+  - **By hand:** nothing.
+  - **Rolling back:** the older agent reports its version with its next inventory, as before.
+
+- **Icons of installed apps** ([guide](WEB-ADMIN.md#apps)). A device's app list and **Installed apps on devices** show the icons the apps really have. Migration `20261223000600_reported_icons` (one new table, one new column).
+  - **Runs by itself:** updated agents name their apps' icons with the next inventory and send the ones the server asks for, at most 64 KB each. To turn it off, set **Settings → Icons of installed apps** to off.
+  - **By hand:** nothing.
+  - **Older agents:** they send no icons; their apps show MyDM's drawings.
+  - **Rolling back:** the older release ignores the table and the column.
+
+- **Kiosk home screen on Android** ([guide](ANDROID-MANAGEMENT.md#kiosk)): the new setting `android.kiosk_home@1` gives a multi-app kiosk its own wallpaper, grid, icon size and a bar about installs.
+  - **Runs by itself:** nothing changes until you add the setting to a policy.
+  - **Older agents:** they report it as not supported, which counts as compliant, and keep their home screen.
+  - **Rolling back:** take the setting out of the policies first; the older release can't publish a policy that has it.
+
+- **FreeBSD password length and services** ([guide](FREEBSD.md)). Two settings now do what they say on FreeBSD 14 and later.
+  - **Runs by itself:** with the updated agent, a policy's minimum password length and character mix (`desktop.password@1`) are checked by `passwd` through `pam_passwdqc`; FreeBSD 14 had ignored them. Passwords people have already are not checked again. A service under `freebsd.rc_conf@1` is switched with the variable its script reads (`nfsd`: `nfs_server_enable`); the variable an older agent set in vain is taken out.
+  - **By hand:** if you maintain a `pam_passwdqc` line of your own in `/etc/pam.d/passwd`, check that the policy asks for at least as much: the policy's rules replace it while the setting is there.
+  - **Rolling back:** the older agent leaves the `pam_passwdqc` line in place. Remove the two lines that start at `# MyDM password rules` if you don't want them.
+
+- **Approval before a device is replaced** ([guide](REPLACE-AND-RESET.md#approval-by-a-second-admin)). Migration `20261223000700_replace_approval` adds three columns and three states to `device_replacements`.
+  - **Runs by itself:** the migration. The new setting `devices.replace_approval` is off, so replacing works as before.
+  - **By hand:** turn it on under **Settings → Approvals** if you want it (Owner). Scripts that call `POST /api/v1/devices/{id}/replace` then get `202` without a token, and call `POST /api/v1/replacements/{id}/start` after the approval.
+  - **Rolling back:** the previous release leaves requests that wait for approval alone. Start those replacements again there.
+
+- **Games in the inventory** ([guide](WEB-ADMIN.md)). Devices can report the games that Steam, Epic Games, GOG, the Xbox app and Android have installed (**Apps → Games**). New setting `inventory.games`, off. No migration, variable, secret or port.
+  - **Runs by itself:** each group's **Settings** policy gets the new field `report_games` the next time it is published; it stays off.
+  - **By hand:** nothing. Before you turn it on, check whether your organisation's rules ask you to tell people first; devices show it on their status screen.
+  - **Older agents:** ignore the field and report no games; the console counts them as not reporting.
+  - **Rolling back:** the older release leaves the field out of the next policy version, and agents then take their list back.
+
+- **A local administrator named after your organization, and sign-in with a MyDM username, in the default policies** ([guide](WINDOWS-LINUX.md), [design](design/company-admin-and-default-sign-in.md)). New optional fields `existing` and `disable_builtin` in `desktop.credential_rotation@1` and `managed_admin` in boot profiles; new routes `GET`/`POST /api/v1/upgrade/company-admin`, `POST /api/v1/upgrade/company-admin/not-now` and `GET /api/v1/boot/managed-admin`; new command `mydmctl company-admin`. No migration, variable, secret or port.
+  - **Runs by itself:** nothing changes on devices. Policies and boot profiles you have keep working as before.
+  - **By hand, if you want it:** the upgrade wizard shows **Company administrator and sign-in**. **Review and publish** lists what each default policy would get, which devices and device users it concerns and which boot profiles have a typed-in administrator. Every part has its own tick. **Not now** stops the question; the page stays under **Settings → Company administrator and sign-in**.
+  - **Update the agents first.** An agent from before this release would take over an account that already has the administrator's name, and leaves the built-in Windows Administrator enabled. The review names such devices and publishes for their platform only after you accept it.
+  - **New servers:** the first-run wizard has a new step, **Device administrator and sign-in**, with everything ticked. A setup script that posts to `/api/v1/setup/wizard` without the new field `device_admin` gets those defaults too; send `{"admin": false, "disable_builtin": false, "signin": false}` to leave them out.
+  - **Device users:** a username whose account on devices would equal the administrator's name is refused.
+  - **Rolling back:** publish the earlier version of the default policies before you go back, so that devices enable the built-in Administrator again. Accounts already made stay on the devices with their passwords in the vault. An older server ignores `managed_admin`: profiles that rely on it install without an administrator.
+
+- **Location map** ([guide](ANDROID-MANAGEMENT.md#location-and-lost-mode)). The Locations page and a phone's Location section draw reported positions to scale, without internet maps. Runs by itself; the same permission and the same audit entries as before.
+
+- **Removal requests** (contract §51; [guide](WEB-ADMIN.md#removal-requests), [design](design/removal-requests.md)). Migration `20261223000400_removal_requests` adds the table `unenroll_requests` (row-level security). New setting type `mdm.removal_request@1`, device route `/device/v1/removal-request` and admin routes `/api/v1/removal-requests`. No variable, secret or port.
+  - **Runs by itself:** the migration. Nobody can send a request until a policy carries the setting.
+  - **By hand:** nothing. To use it, add **Removal requests** to a policy.
+  - **Older agents:** report the setting unsupported (counted as compliant), show no menu entry, and unenroll at once when an admin sends **Unenroll**, as before.
+  - **Rolling back:** take the setting out of the policies first, since the older release refuses to publish policies with it. Open requests are ignored; an approval already sent still unenrolls the device.
+
+- **All container runtimes and Kubernetes in the inventory** ([guide](WEB-ADMIN.md#devices), [design](design/device-inventory-and-change-history.md)). Updated agents also list containerd, CRI-O, LXC, LXD, Incus, systemd-nspawn and Apptainer, and Kubernetes clusters with their nodes, Helm apps, workloads and pods, whoever installed them. No migration, no new setting, port or secret.
+  - **Runs by itself:** everything, with the first inventory after the agent update. Update the server first: it shows the new lists and records their changes from then on.
+  - **By hand:** nothing. Good to know: on a control plane node the agent runs `kubectl get` as root with the cluster's own administrator file. It reads names, states, images and ports, never environment variables, Helm values or the content of secrets.
+  - **Older agents:** report Docker and Podman as before, and count as not reporting Kubernetes.
+  - **Rolling back:** nothing to undo. An older server keeps the new lists without showing them; an older agent leaves them out of its next report.
+
+- **Driver updates for Linux and FreeBSD** ([guide](DRIVER-UPDATES.md#linux-and-freebsd)). Migration `20261223000500_driver_platforms` adds the tables `driver_package_hardware`, `driver_package_links` and `driver_package_options`, and the columns `platform` (default `windows`) and `package` on `driver_blocks`. New setting type `desktop.driver_package@1`. No variable, secret or port.
+  - **Runs by itself:** the migration; existing blocks become Windows blocks, as they were. Staging records which hardware the packages of your apt and rpm feeds serve at their next refresh. Nothing reaches a Linux or FreeBSD device until you approve a driver package.
+  - **By hand:** nothing. Before you block a driver on a system with dnf, install dnf's versionlock plugin there (`python3-dnf-plugin-versionlock`); without it the block fails.
+  - **Older agents:** don't report Linux or FreeBSD hardware and report the setting as unsupported, so they are not counted and stay compliant.
+  - **Rolling back:** the older release ignores the new tables and columns; a Linux or FreeBSD block then has no effect, and packages already installed stay.
+
+- **Messages from IT as notifications** (Windows, Linux, Android; [guide](WINDOWS-LINUX.md#messages-from-it), contract §60). No migration, variable, secret or port.
+  - **Runs by itself:** once agent and tray are updated, a **Message** shows as a toast (Windows 10 and 11), a balloon (Windows 7 to 8.1) or a desktop notification (Linux) instead of `msg.exe` or `wall`. The agent keeps messages in `messages.json` in its state folder for 24 hours. Android phones show messages on a new notification channel, **Messages from IT**, which pops up on screen.
+  - **By hand:** nothing. Phones keep any choice a person made for the old **Device management** channel; the new channel starts with its own default.
+  - **Older agents and trays:** an older tray never confirms a message, so the new agent falls back to `msg.exe` or `wall` after a minute, as before. A new tray with an older agent shows messages as before.
+  - **Rolling back:** install the previous agent; `messages.json` is ignored and can be deleted.
 
 ## 26.12.22
 

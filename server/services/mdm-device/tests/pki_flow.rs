@@ -144,7 +144,7 @@ async fn device_certificates_and_mtls(opts: PgPoolOptions, connect: PgConnectOpt
     // Upgrade checks need this start recorded.
     mdm_api::upgrade::record_start(&ast).await.unwrap();
     let admin = mdm_api::router(ast);
-    let dstate = mdm_device::AppState::new(pool.clone()).with_kek(kek);
+    let dstate = mdm_device::AppState::new(mdm_db::roles::as_device(&pool)).with_kek(kek);
     let device = mdm_device::router(dstate.clone());
 
     // Offline root (mdm-keytool ca-root-new); the server only learns the certificate.

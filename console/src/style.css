@@ -2118,6 +2118,44 @@ ul.events {
   margin: 0;
   line-height: 0;
 }
+.feed-search progress {
+  width: 100%;
+  max-width: 480px;
+}
+.feed-states {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 4px 0 12px;
+  padding: 0;
+  list-style: none;
+}
+.feed-states li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.feed-state-failed svg,
+.feed-state-timed_out svg {
+  color: var(--bad);
+}
+.spin {
+  animation: spin 1s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
+}
+.stale {
+  opacity: 0.6;
+}
 .suggest {
   position: relative;
   max-width: 560px;
@@ -4119,3 +4157,27 @@ td.feed-address {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* A pairing code: read out or typed from the screen, so large and evenly spaced. */
+.pairing-code {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 1.8rem;
+  letter-spacing: 0.08em;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+/* Location map (locationMap.tsx) */
+.location-map { max-width: 640px; margin-bottom: 16px; }
+.location-map svg:not(button svg) { display: block; width: 100%; height: auto; margin: 8px 0; background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; }
+.location-map text { font-size: 12px; fill: var(--text-2); }
+.map-grid { stroke: var(--line); fill: none; }
+.map-site rect { fill: var(--warn-soft); stroke: var(--warn); }
+.map-accuracy { fill: var(--accent); fill-opacity: 0.08; stroke: var(--accent); stroke-opacity: 0.35; pointer-events: none; }
+.map-path { fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.map-spot { cursor: pointer; outline: none; }
+.map-spot circle { fill: var(--accent); stroke: var(--surface); stroke-width: 2; }
+.map-spot text { font-size: 10px; font-weight: 600; fill: var(--accent-text); }
+.map-spot.latest circle { fill: var(--ok); }
+.map-spot.chosen circle, .map-spot:focus-visible circle { stroke: var(--text); }
+.map-scale path { fill: none; stroke: var(--text-2); }
+.map-chosen { white-space: pre-line; }

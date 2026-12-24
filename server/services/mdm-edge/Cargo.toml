@@ -31,7 +31,7 @@ ed25519-dalek.workspace = true
 http-body-util.workspace = true
 mdm-api.workspace = true
 mdm-core.workspace = true
-mdm-db.workspace = true
+mdm-db = { workspace = true, features = ["test-support"] }
 mdm-device.workspace = true
 mdm-signer.workspace = true
 sqlx.workspace = true

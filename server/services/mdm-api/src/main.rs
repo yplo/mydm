@@ -11,14 +11,73 @@ static ALLOCATOR: mdm_pkgicon::limits::Capped = mdm_pkgicon::limits::Capped;
 fn main() -> anyhow::Result<()> {
     // Before anything is set up: this process reads one package and ends.
     let mut args = std::env::args_os().skip(1);
-    if args.next().is_some_and(|a| a == package_icons::READ_ONE) {
+    let what = args.next();
+    if what.as_ref().is_some_and(|a| a == package_icons::READ_ONE) {
         mdm_pkgicon::limits::read_one(args.next().context("which package?")?);
+    }
+    if what.is_some_and(|a| a == package_icons::READ_PICTURE) {
+        use mdm_core::app_icon::{MAX_BYTES, MAX_PX};
+        mdm_pkgicon::limits::read_picture(MAX_PX, MAX_BYTES as u64);
     }
     match std::env::current_exe() {
         Ok(program) => package_icons::read_with(program),
         Err(e) => tracing::warn!(error = %e, "packages are read inside the service"),
     }
     serve()
+}
+
+/// Create or update the other services' login roles (`MDM_SERVICE_LOGINS` from the supervisor:
+/// `<service>=<role>:<password>`, comma-separated; `MDM_STAGING_DB_PASSWORD` from the admin), and
+/// tell the supervisor (`MDM-DB-ROLES`). A database login that may not create roles leaves every
+/// service on this one.
+async fn service_logins(pool: &sqlx::PgPool) -> anyhow::Result<()> {
+    use mdm_db::roles;
+    let var = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
+    let mut wanted: Vec<(String, String, Vec<String>)> = vec![];
+    for login in var("MDM_SERVICE_LOGINS").unwrap_or_default().split(',') {
+        if login.trim().is_empty() {
+            continue;
+        }
+        let (service, rest) = login.split_once('=').context("MDM_SERVICE_LOGINS")?;
+        let (role, password) = rest.split_once(':').context("MDM_SERVICE_LOGINS")?;
+        let grants = match service.trim() {
+            "mdm-device" => roles::device_grants(role),
+            "mdm-broker" => roles::broker_grants(role),
+            "mdm-staging" => roles::staging_grants(role),
+            other => bail!("MDM_SERVICE_LOGINS: no service `{other}`"),
+        };
+        wanted.push((
+            role.to_string(),
+            password.to_string(),
+            grants.map_err(anyhow::Error::msg)?,
+        ));
+    }
+    if let Some(pw) = var("MDM_STAGING_DB_PASSWORD") {
+        if pw.len() < 16 {
+            bail!("MDM_STAGING_DB_PASSWORD must be at least 16 characters");
+        }
+        let grants = roles::staging_grants(roles::STAGING_ROLE).map_err(anyhow::Error::msg)?;
+        wanted.push((roles::STAGING_ROLE.to_string(), pw, grants));
+    }
+    if wanted.is_empty() {
+        return Ok(());
+    }
+    for (role, pw, grants) in wanted {
+        match roles::provision(pool, &role, &pw, grants).await {
+            Ok(()) => {}
+            // insufficient_privilege: a managed database whose login may not create roles.
+            Err(sqlx::Error::Database(e)) if e.code().as_deref() == Some("42501") => {
+                tracing::warn!(%role, error = %e, "this database login may not create roles: every service uses it");
+                println!("MDM-DB-ROLES unavailable");
+                return Ok(());
+            }
+            Err(e) => {
+                return Err(e).with_context(|| format!("setting up the database role {role}"))
+            }
+        }
+    }
+    println!("MDM-DB-ROLES ready");
+    Ok(())
 }
 
 #[tokio::main]
@@ -47,19 +106,9 @@ async fn serve() -> anyhow::Result<()> {
         .await
         .context("connecting to PostgreSQL")?;
     mdm_db::migrate(&pool).await.context("running migrations")?;
-    // MDM_STAGING_DB_PASSWORD: create or update the restricted login role mdm-staging connects
-    // as (single-container deployment; mdm_db::roles).
-    if let Some(pw) = std::env::var("MDM_STAGING_DB_PASSWORD")
-        .ok()
-        .filter(|p| !p.trim().is_empty())
-    {
-        if pw.len() < 16 {
-            bail!("MDM_STAGING_DB_PASSWORD must be at least 16 characters");
-        }
-        mdm_db::roles::provision_staging(&pool, mdm_db::roles::STAGING_ROLE, &pw)
-            .await
-            .context("setting up the staging database role")?;
-    }
+    // The other services' logins (docs/design/database-roles-per-service.md): roles with only the
+    // rights each needs, with the passwords the supervisor derived (or MDM_STAGING_DB_PASSWORD).
+    service_logins(&pool).await?;
 
     let mut state = AppState::new(pool, mdm_core::DEFAULT_TENANT_ID, &admin_tokens);
     // One-line enrollment: MDM_PUBLIC_URL is the HTTPS address devices enroll with
@@ -131,6 +180,16 @@ async fn serve() -> anyhow::Result<()> {
     // MDM_CONSOLE_URL: the console's address as browsers see it; enables security-key sign-in.
     if let Some(url) = env("MDM_CONSOLE_URL") {
         state = state.with_console_url(&url).map_err(anyhow::Error::msg)?;
+    }
+    // Windows Update has neither the agent's fallback for `mydm-device.<console name>` nor a route
+    // through the devices' proxy host: it uses the console's address there. MDM_INTERNAL_KEY means
+    // the supervisor owns the console port and passes Windows Update on to mdm-device.
+    if let (Some(url), Some(_)) = (env("MDM_PUBLIC_URL"), env("MDM_INTERNAL_KEY")) {
+        state.windows_update_url = mdm_api::windows_update::own_address(
+            &url,
+            env("MDM_CONSOLE_URL").as_deref(),
+            env("MDM_DEVICE_PROXY_KEYS").is_some(),
+        );
     }
     // MDM_SSO_DEVICE_URL: where browsers of managed devices show their certificate (contract §41),
     // after MDM_CONSOLE_URL. MDM_SSO_DEVICE_LISTEN below serves it.
@@ -224,6 +283,7 @@ async fn serve() -> anyhow::Result<()> {
     mdm_db::boot_downloads::fail_interrupted_copies(&state.pool, state.tenant_id).await?;
     // Icons inside app packages.
     mdm_api::package_icons::spawn(state.clone());
+    mdm_api::app_icons::spawn(state.clone());
     // Icons staging found on web apps' sites.
     mdm_api::web_app_detect::spawn(state.clone());
     // Imports the Windows update catalog staging downloaded.
@@ -237,6 +297,8 @@ async fn serve() -> anyhow::Result<()> {
     mdm_api::compliance_trend::spawn(state.clone());
     mdm_api::sso::spawn(state.clone());
     mdm_api::storage::spawn(state.clone());
+    // The audit log goes on to the organization's log server.
+    mdm_api::syslog::spawn(state.clone());
     // SAML identity provider metadata, fetched again daily.
     mdm_api::saml::spawn(state.clone());
     mdm_api::backups::spawn(state.clone());
@@ -251,6 +313,12 @@ async fn serve() -> anyhow::Result<()> {
             }
         });
     }
+    // An approved update this server is already past (updated by hand) would only take it back.
+    match mdm_api::agent_updates::supersede_outdated(&state).await {
+        Ok(0) => {}
+        Ok(n) => tracing::info!(closed = n, "outdated server update approvals closed"),
+        Err(e) => tracing::warn!(error = %e, "closing outdated server update approvals"),
+    }
     // Agent packages bundled in the image (the -agents variant), copied when first needed.
     mdm_api::agent_updates::spawn_bundle(state.clone());
     // Trial, A/B and gradual rollout of agent releases.
@@ -262,9 +330,13 @@ async fn serve() -> anyhow::Result<()> {
     // Compliance actions: notify, quarantine and lock after each group's grace periods.
     mdm_api::compliance_actions::spawn(state.clone());
     mdm_api::work_profile_sweep::spawn(state.clone());
+    // Removal requests: automatic approvals for personal phones, failed and expired commands.
+    mdm_api::removal_requests::spawn(state.clone());
     mdm_api::network_certs::spawn(state.clone());
     // Replace device: wipes when due, expiry, closing (docs/contracts/v1.md §43).
     mdm_api::replace::spawn(state.clone());
+    // Device naming rules: once a minute.
+    mdm_api::naming::spawn(state.clone());
     // Branch sites: each site's `Edges:` policy follows its edges (also after mdm-device revoked one).
     if state.signer.is_some() {
         mdm_api::sites::spawn(state.clone());

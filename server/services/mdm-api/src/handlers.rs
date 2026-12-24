@@ -152,7 +152,18 @@ pub async fn list_tokens(
     Ok(Json(tokens::list(&st.pool, st.tenant_id).await?))
 }
 
-/// Validate, create and audit a token. `max_ttl_hours` differs per caller.
+/// How a new enrollment token is written.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TokenForm {
+    /// 256 bits, for commands and files.
+    Long,
+    /// 128 bits, to keep QR codes small.
+    Short,
+    /// A code people can type (`mdm_core::pairing`), for one device and a short time.
+    PairingCode,
+}
+
+/// [`issue_token_as`] in the long or the short form.
 pub(crate) async fn issue_token(
     st: &AppState,
     body: &CreateToken,
@@ -160,6 +171,32 @@ pub(crate) async fn issue_token(
     max_ttl_hours: i64,
     audit_detail: Value,
     short: bool,
+) -> ApiResult<(String, tokens::EnrollmentToken)> {
+    let form = if short {
+        TokenForm::Short
+    } else {
+        TokenForm::Long
+    };
+    issue_token_as(
+        st,
+        body,
+        default_ttl_hours,
+        max_ttl_hours,
+        audit_detail,
+        form,
+    )
+    .await
+}
+
+/// Validate, create and audit a token. `max_ttl_hours` differs per caller. Returns it as people
+/// see it (a pairing code with its hyphens).
+pub(crate) async fn issue_token_as(
+    st: &AppState,
+    body: &CreateToken,
+    default_ttl_hours: Option<i64>,
+    max_ttl_hours: i64,
+    audit_detail: Value,
+    form: TokenForm,
 ) -> ApiResult<(String, tokens::EnrollmentToken)> {
     check_len("description", body.description.as_deref(), 500)?;
     // Defaults from the global settings (`enrollment.token_max_uses`, `enrollment.token_hours`).
@@ -209,12 +246,12 @@ pub(crate) async fn issue_token(
             ));
         }
     }
-    let secret = if short {
-        secrets::generate_short_secret("mdmenr")
-    } else {
-        secrets::generate_secret("mdmenr")
+    let secret = match form {
+        TokenForm::Long => secrets::generate_secret("mdmenr"),
+        TokenForm::Short => secrets::generate_short_secret("mdmenr"),
+        TokenForm::PairingCode => mdm_core::pairing::display_code(&mdm_core::pairing::new_code()),
     };
-    let hash = secrets::hash_secret(&secret);
+    let hash = secrets::hash_secret(&mdm_core::pairing::token_as_stored(&secret));
     let row = tokens::create(
         &mut tx,
         st.tenant_id,
@@ -431,6 +468,14 @@ pub struct DeviceQuery {
     /// back (added 20 Dec 2026).
     #[serde(default)]
     reconnect: Option<String>,
+    /// `waiting`: only live devices whose replacement waits for a second admin's approval.
+    #[serde(default)]
+    replacement: Option<String>,
+    /// Only live devices of one group and platform (both needed) whose merged policy is
+    /// `in_sync`, `not_yet_applied` or `not_reported`, as the group's effective policy counts
+    /// them (added 23 Dec 2026).
+    #[serde(default)]
+    policy: Option<String>,
 }
 
 /// One of `allowed`, or a 400 naming them.
@@ -474,6 +519,8 @@ pub async fn list_devices(
     let seen = one_of("seen", q.seen.as_deref(), mdm_db::dashboard::SEEN)?;
     let no_profile_results =
         one_of("profile_results", q.profile_results.as_deref(), &["none"])?.is_some();
+    let replacement_waiting =
+        one_of("replacement", q.replacement.as_deref(), &["waiting"])?.is_some();
     let reconnect_waiting = one_of("reconnect", q.reconnect.as_deref(), &["waiting"])?.is_some();
     let services = one_of(
         "services",
@@ -506,6 +553,18 @@ pub async fn list_devices(
     let not_seen_days = setting.map_or(0, crate::dashboard::days_i32);
     // A caller limited to device groups sees only theirs (auth middleware checks a named group).
     let groups = crate::rbac::scope();
+    let policy = one_of("policy", q.policy.as_deref(), devices::POLICY_HOLD)?;
+    let policy_sha256 = match (policy, q.device_group_id, q.platform) {
+        (None, ..) => None,
+        (Some(_), Some(group), Some(platform)) => {
+            crate::effective::expected_sha(&st, group, platform).await?
+        }
+        _ => {
+            return Err(ApiError::BadRequest(
+                "policy needs device_group_id and platform".into(),
+            ))
+        }
+    };
     let filter = devices::DeviceFilter {
         platform: q.platform.map(Platform::as_str),
         status: q.status.map(DeviceStatus::as_str),
@@ -530,6 +589,9 @@ pub async fn list_devices(
         security,
         stale_cutoff,
         reconnect_waiting,
+        replacement_waiting,
+        policy,
+        policy_sha256: policy_sha256.as_deref(),
     };
     let items = devices::list(&st.pool, st.tenant_id, &filter).await?;
     let counts = if q.counts {
@@ -777,7 +839,9 @@ pub async fn list_apps(
     Path(id): Path<Uuid>,
 ) -> ApiResult<Json<Vec<inventory::DeviceApp>>> {
     load_device(&st, id).await?;
-    Ok(Json(inventory::apps(&st.pool, id).await?))
+    Ok(Json(
+        inventory::apps(&st.pool, id, crate::app_icons::on(&st).await?).await?,
+    ))
 }
 
 #[derive(Deserialize)]

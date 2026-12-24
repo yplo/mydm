@@ -82,7 +82,7 @@ async fn content_apps_and_qr(opts: PgPoolOptions, connect: PgConnectOptions) {
             .unwrap(),
     );
     let device = mdm_device::router(
-        mdm_device::AppState::new(pool.clone())
+        mdm_device::AppState::new(mdm_db::roles::as_device(&pool))
             .with_kek(kek)
             .with_content(store.clone()),
     );
@@ -528,7 +528,9 @@ async fn desktop_agent_releases(opts: PgPoolOptions, connect: PgConnectOptions) 
         .unwrap();
     mdm_api::upgrade::record_start(&state).await.unwrap();
     let admin = mdm_api::router(state);
-    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()).with_content(store));
+    let device = mdm_device::router(
+        mdm_device::AppState::new(mdm_db::roles::as_device(&pool)).with_content(store),
+    );
     let get = |uri: &str| Request::builder().uri(uri).body(Body::empty()).unwrap();
     let one_liner = || {
         json_req(

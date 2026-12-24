@@ -12,10 +12,13 @@ import { authHeaders, fetchBlob } from "./api";
 const cache = new Map<string, Promise<string | null>>();
 
 function load(appId: string, sha?: string | null): Promise<string | null> {
-  const key = `${appId}:${sha ?? ""}`;
+  return picture(`${appId}:${sha ?? ""}`, `/api/v1/apps/${appId}/icon`); // i18n-ignore
+}
+
+function picture(key: string, address: string): Promise<string | null> {
   let p = cache.get(key);
   if (!p) {
-    p = fetch(`/api/v1/apps/${appId}/icon`, { headers: authHeaders() }) // i18n-ignore
+    p = fetch(address, { headers: authHeaders() })
       .then((r) => (r.ok ? r.blob() : null))
       .then((b) => (b && b.type.startsWith("image/") ? URL.createObjectURL(b) : null))
       .catch(() => null);
@@ -40,6 +43,35 @@ export function AppIcon({ appId, sha, size = 20 }: { appId: string; sha?: string
   ) : (
     <AppWindow size={size} aria-hidden="true" />
   );
+}
+
+/** The platform an installed app's key belongs to (`win:…`, `deb:…`, an Android package name). */
+export function keyPlatform(appKey: string): string {
+  const kind = /^(win|deb|rpm|ipk|pkg):/.exec(appKey)?.[1];
+  return !kind ? "android" : kind === "win" ? "windows" : kind === "pkg" ? "freebsd" : "linux";
+}
+
+/** Where the icon of an installed app is: what devices reported (`icon`), else MyDM's drawing for its name. */
+export function installedIconAddress(a: { platform: string; name: string; icon?: string | null }): string {
+  const q = new URLSearchParams({ platform: a.platform, name: a.name.slice(0, 200) });
+  if (a.icon) q.set("icon", a.icon);
+  return `/api/v1/installed-apps/icon?${q}`;
+}
+
+/** The icon of an app in a list of installed apps. Only for such lists: devices send these pictures,
+ * so they never stand for an app of the catalog. */
+export function InstalledIcon({ platform, name, icon, size = 24 }: { platform: string; name: string; icon?: string | null; size?: number }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const address = installedIconAddress({ platform, name, icon });
+  useEffect(() => {
+    let live = true;
+    setUrl(null);
+    picture(address, address).then((u) => live && setUrl(u));
+    return () => {
+      live = false;
+    };
+  }, [address]);
+  return url ? <img className="app-icon" src={url} width={size} height={size} alt="" /> : <AppWindow size={size} aria-hidden="true" />;
 }
 
 /** The icon found in a package that was just uploaded, which has no catalog entry to ask for it. */

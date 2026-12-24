@@ -58,9 +58,11 @@ phone. Everything below works offline: the phone only needs your server, never t
 | `android.system_update@1` | Automatic, windowed or postponed OS updates |
 | `android.wifi@1` | Saved Wi-Fi networks: open, WPA2 and WPA3 personal, and [company Wi-Fi](#company-wi-fi) (enterprise, 802.1X) |
 | `android.time@1` | Automatic date and time, and a fixed time zone |
-| `android.ca_certificate@1` | Trusted CA certificates |
+| `android.ca_certificate@1` | Trusted CA certificates. Choose the certificate file or paste it; its name is its common name (CN). In new policies, add **Trusted CA certificates** and tick **Android**, alone or with the computers' platforms |
 | `android.applications@1` | Required, available, blocked apps from the content store |
 | `android.kiosk@1` | Single-app or multi-app kiosk |
+| `mdm.removal_request@1` | People may ask to remove the phone from management; instructions, who decides, notice |
+| `android.kiosk_home@1` | Wallpaper, grid, icon size and install bar of the multi-app kiosk's home screen |
 | `mdm.kiosk_unlock@1` | Which offline unlock actions are allowed; unenroll by wipe or release |
 | `mdm.agent_config@1`, `mdm.agent_ui@1` | Agent intervals and on-device UI options |
 
@@ -217,6 +219,15 @@ locked after a reboot. Seven quick taps on the left of the top bar open the admi
 The app grid has more columns in landscape and on tablets. The full guide for every platform is
 [Kiosks](KIOSK.md).
 
+**How the home screen looks.** Add **Kiosk home screen (Android)** (`android.kiosk_home@1`) to the kiosk's policy to change it:
+
+- **Wallpaper**: a picture shown behind the kiosk's apps. The phone's own wallpaper stays as it is, so nothing has to be put back when the kiosk ends. On a light picture the labels are dark.
+- **Apps in a row** (3 to 6) and **Rows on a page** (3 to 8): lowered on a screen where the icons would get too small to tap, also when the phone is held sideways. The first page's top row holds the title. Apps keep the policy's order and go on to further pages.
+- **Icon size**: small, medium or large.
+- **Say when an app is being installed** (on unless you turn it off): a bar at the bottom while one of the kiosk's apps is downloaded, installed or updated, waits for Wi-Fi or couldn't be installed. It can't be tapped and goes away 10 seconds after the last install. An app being updated stays in its place, greyed.
+
+The setting does nothing without a multi-app kiosk. While the basic screen is in use because the home screen stopped three times, it shows without these options. Agents that don't know the setting report it as not supported, which counts as compliant, and keep their home screen.
+
 ![Kiosk home screen (earlier design)](images/android-kiosk.png)
 
 ## Wallpaper
@@ -255,7 +266,9 @@ only when the setting's **Also on personal phones with a work profile** is on: A
 network for work apps only, so such a network is the whole phone's and personal apps can use it too
 (the person can't see or change its password). Without that option a personal phone reports the
 setting not allowed. Apps are installed into the work profile; where Android asks the person to confirm an
-install, the phone shows a notification. The setting type **Work profile (Android)**
+install, the phone shows a notification. The first time, Android may ask to allow MyDM as a source of
+apps: the person turns **Allow from this source** on and goes back. Installs from other sources stay
+blocked in the work profile. The setting type **Work profile (Android)**
 (`android.work_profile@1`) controls copy and paste and sharing between work and personal apps, work
 contacts on the personal side, the profile's name and organisation, and how long the work profile of
 a company-owned phone may stay off before personal apps are suspended.
@@ -320,6 +333,12 @@ the phone enrolls with the one-time ticket. A forwarded link alone enrolls nothi
 refuses it with `signin_required`, which an older MyDM app shows as a failed enrollment. It needs
 single sign-on (Settings, Single sign-on).
 
+A new work profile has no browser of its own, so the MyDM app turns on the phone's built-in browser
+inside the work profile before it shows the notification (a preinstalled app only; it stays on
+afterwards and is the work profile's browser). On a phone without one, the notification shows the
+page's address instead: the person opens it in any browser, on the phone's personal side or on
+another device, and checks that the page shows the same code.
+
 ## Remote actions
 
 On a device's page in **Devices**: sync, lock, reboot, message, wipe, unenroll, and on phones with a
@@ -334,6 +353,13 @@ acknowledges each one once. Wipe and unenroll need the Admin role or higher.
 and leaves apps and the person's data where they are. The MyDM app stays installed; the person can
 remove it in Android's settings. To erase the phone as well, send **Wipe** instead. Agents before
 this release answered `unsupported` and stayed managed.
+
+**Removal requests.** Where a policy has the setting **Removal requests** (`mdm.removal_request@1`), the
+MyDM app's status screen offers **Remove from management**. The person gives a reason, and an admin
+approves or declines it in the [console](WEB-ADMIN.md#removal-requests). After an approval the phone
+shows a notification and leaves a few minutes later: a fully managed phone is released as described
+above, and on a work-profile phone the work profile with its apps and data goes. Requests from personal
+phones can be approved automatically.
 
 **Reset passcode** (fully managed phones) removes a forgotten passcode while the phone is online and
 asks the person to set a new one. It needs a reason and your own second factor, and works once the
@@ -377,6 +403,18 @@ location reports on (Android doesn't let a work profile take over the screen); p
 refuse it.
 
 **Locate** asks for one report now, in any mode where reports are allowed.
+
+**On the map.** **Devices → Locations** draws the last known position of every device, and a phone's
+**Location** section draws its last 50 reports as a path, the newest in green. The map is to scale with
+north at the top, but has no streets: the console loads nothing from the internet. Your location sites
+(yellow squares) show where things are, so give the important ones a latitude and longitude. The shaded
+circle around a position shows how exact it is; positions close together are one dot with their number.
+Choose a dot to see which devices and times it stands for and to move the map there, then **Closer**.
+Reports without a position are only in the table.
+
+![Last known positions of four phones and two sites](images/console-locations-map.png)
+
+![A phone's path over three hours](images/console-device-location-map.png)
 
 ```mermaid
 stateDiagram-v2
@@ -510,6 +548,6 @@ An hour before the pause ends the phone shows **Downloads resume soon** with the
 
 Pausing compliance while a work profile is turned off, Wi-Fi for work apps only, sign-in with
 single sign-on during work profile setup, an online
-a location map in the console, the Launcher3-based kiosk, AMAPI mode (with silent
+streets on the location map, the Launcher3-based kiosk, AMAPI mode (with silent
 installs from managed Google Play and searching Google Play in the console). See README phases 3, 4
 and 13.

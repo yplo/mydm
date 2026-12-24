@@ -932,6 +932,15 @@ fn uninstall_entries() -> Vec<UninstallEntry> {
     out
 }
 
+/// `DisplayIcon` of each entry, by its key (crate::app_icons).
+#[cfg(windows)]
+pub(crate) fn display_icons() -> Vec<(String, String)> {
+    uninstall_entries()
+        .into_iter()
+        .filter_map(|e| Some((e.key, e.display_icon?)))
+        .collect()
+}
+
 /// Files Windows Installer recorded for a per-machine product.
 #[cfg(windows)]
 fn component_files(code: &str) -> Vec<String> {

@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/mdm.removal_request@1",
+  "title": "Removal requests",
+  "description": "Lets people ask, from the MyDM tray icon or app, to take their device out of management. An admin approves or declines each request under Devices, Removal requests. Without this setting nobody can ask. Design docs/design/removal-requests.md.",
+  "x-category": "Agent",
+  "x-platforms": [
+    "windows",
+    "linux",
+    "freebsd",
+    "android"
+  ],
+  "x-impact": "The MyDM menu or app gets \"Request removal from management\". After an approval the device shows a notice and then unenrolls: the policy's settings, certificates and apps are handled as for any unenroll. Agents older than this setting report it unsupported and show no such entry.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "delivered to the extension app"
+  },
+  "type": "object",
+  "properties": {
+    "allow": {
+      "type": "boolean",
+      "default": true,
+      "title": "People may request removal"
+    },
+    "decision": {
+      "type": "string",
+      "enum": [
+        "admin",
+        "automatic_personal"
+      ],
+      "default": "admin",
+      "title": "Who decides",
+      "x-enum-descriptions": {
+        "admin": "An admin decides every request (default)",
+        "automatic_personal": "Requests from personal phones are approved automatically, an admin decides all others"
+      }
+    },
+    "instructions": {
+      "type": "string",
+      "maxLength": 500,
+      "title": "Instructions",
+      "description": "Shown above the reason, e.g. where to hand in the device."
+    },
+    "notice_minutes": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 60,
+      "default": 5,
+      "title": "Notice before the device unenrolls",
+      "description": "How long the device tells the person after an approval, so they can save their work.",
+      "x-unit": "minutes"
+    }
+  }
+}

@@ -45,6 +45,7 @@ pub const SECTIONS: &[&str] = &[
     crate::downloads::SECTION,
     USB_SECTION,
     crate::device_setup::SECTION,
+    crate::games::SECTION,
     crate::virtualization::SECTION,
 ];
 
@@ -77,6 +78,14 @@ pub struct AppEntry {
         deserialize_with = "lenient_origin"
     )]
     pub origin: Option<crate::app_control::Origin>,
+    /// SHA-256 of its icon as a PNG of at most [`crate::app_icon::MAX_PX`] pixels, where the agent
+    /// found one; the server asks for the picture (`icons_wanted`). Anything else counts as absent.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient_icon"
+    )]
+    pub icon: Option<String>,
     /// Anything else the platform reports (install date, size, …).
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
@@ -86,6 +95,13 @@ fn lenient_origin<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<Option<crate::app_control::Origin>, D::Error> {
     Ok(serde_json::from_value(Value::deserialize(d)?).ok())
+}
+
+fn lenient_icon<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    let v = Value::deserialize(d)?;
+    Ok(v.as_str()
+        .filter(|s| crate::app_icon::is_hash(s))
+        .map(str::to_string))
 }
 
 /// Recursively sort object keys so hashing does not depend on key order.
@@ -172,6 +188,12 @@ pub fn normalize_section(name: &str, value: &Value) -> Result<Value, String> {
         let d = crate::downloads::parse(value)?;
         return Ok(canonicalize(
             &serde_json::to_value(d).expect("downloads serialise"),
+        ));
+    }
+    if name == crate::games::SECTION {
+        let g = crate::games::parse(value)?;
+        return Ok(canonicalize(
+            &serde_json::to_value(g).expect("games serialise"),
         ));
     }
     if !value.is_object() {
@@ -374,6 +396,18 @@ pub fn diff_containers(
     )
 }
 
+/// Diff two `games` sections by game and launcher. Turning reporting off isn't uninstalling
+/// games, so it leaves no entries.
+pub fn diff_games(old: Option<&crate::games::Games>, new: &crate::games::Games) -> Vec<Change> {
+    if new.off {
+        return Vec::new();
+    }
+    diff_maps(
+        old.map(crate::games::items).unwrap_or_default(),
+        crate::games::items(new),
+    )
+}
+
 /// Diff two `services` sections by service name (lower case): a new service, a changed start
 /// type, account or program shows up in the change log (contract §26.3).
 pub fn diff_services(
@@ -433,14 +467,17 @@ pub fn diff_pnp(
 }
 
 /// Diff two app lists by `app_key`.
+///
+/// The icon is left out: another picture is no news about an app.
 pub fn diff_apps(old: &[AppEntry], new: &[AppEntry]) -> Vec<Change> {
     let to_map = |apps: &[AppEntry]| -> BTreeMap<String, Value> {
         apps.iter()
             .map(|a| {
-                (
-                    a.app_key.clone(),
-                    serde_json::to_value(a).expect("apps serialise"),
-                )
+                let mut v = serde_json::to_value(a).expect("apps serialise");
+                if let Some(o) = v.as_object_mut() {
+                    o.remove("icon");
+                }
+                (a.app_key.clone(), v)
             })
             .collect()
     };
@@ -585,6 +622,25 @@ mod tests {
         let c = diff_object(None, &json!({"a": 1, "b": 2}));
         assert!(c.iter().all(|c| c.kind == ChangeKind::Added));
         assert_eq!(c.len(), 2);
+    }
+
+    #[test]
+    fn an_icon_is_a_hash_and_no_change() {
+        let hash = "ab".repeat(32);
+        let app = |icon: Value| {
+            parse_apps(&json!([{"app_key": "vlc", "name": "VLC", "icon": icon}])).unwrap()
+        };
+        let with = app(json!(hash));
+        assert_eq!(with[0].icon.as_deref(), Some(hash.as_str()));
+        for bad in [
+            json!("../x"),
+            json!(hash.to_uppercase()),
+            json!(7),
+            Value::Null,
+        ] {
+            assert_eq!(app(bad)[0].icon, None);
+        }
+        assert!(diff_apps(&app(Value::Null), &with).is_empty());
     }
 
     #[test]

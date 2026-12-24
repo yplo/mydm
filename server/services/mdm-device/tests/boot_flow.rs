@@ -20,6 +20,7 @@ use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::PgPool;
 use std::net::SocketAddr;
 use tower::ServiceExt;
+use uuid::Uuid;
 
 const ADMIN: &str = "test-admin-token-0123456789abcdef0123456789";
 const BASE: &str = "http://mdm.lan:8081";
@@ -125,7 +126,7 @@ async fn lab(pool: &PgPool) -> Lab {
             .with_content(store.clone()),
     );
     let device = mdm_device::router(
-        mdm_device::AppState::new(pool.clone())
+        mdm_device::AppState::new(mdm_db::roles::as_device(pool))
             .with_content(store)
             .with_boot(mdm_device::boot::BootConfig {
                 base_url: BASE.into(),
@@ -562,6 +563,105 @@ async fn codes_and_registered_hardware_start_installs(
     assert_eq!(s, StatusCode::BAD_REQUEST);
 }
 
+#[sqlx::test(migrations = "../../crates/mdm-db/migrations")]
+async fn hardware_list_registers_only_unknown_machines(
+    opts: PgPoolOptions,
+    connect: PgConnectOptions,
+) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let lab = lab(&pool).await;
+    let one = |mac: &str| json!({"macs": [mac], "profile_id": lab.profile_id});
+
+    // A machine installed over the network and enrolled, and one that is registered already.
+    let (s, _) = admin_call(&lab, "/api/v1/boot/hosts", one("00:0c:29:aa:cc:01")).await;
+    assert_eq!(s, StatusCode::CREATED);
+    let uri = menu_uri("00-0c-29-aa-cc-01", "LIST-ENROLLED");
+    let script = get(&lab, &uri, "192.168.50.60").await;
+    install_and_enroll(&lab, &script, "192.168.50.60", "LIST-ENROLLED").await;
+    let (s, _) = admin_call(&lab, "/api/v1/boot/hosts", one("00:0c:29:aa:cc:02")).await;
+    assert_eq!(s, StatusCode::CREATED);
+
+    let machines = json!([
+        {"serial": "LIST-0001", "macs": ["00:0C:29:AA:CC:10"], "profile_id": lab.profile_id, "hostname": "list-1"},
+        // The enrolled machine by its network card, then by the device's serial number.
+        one("00:0c:29:aa:cc:01"),
+        {"serial": "LIST-ENROLLED", "profile_id": lab.profile_id},
+        one("00:0c:29:aa:cc:02"),
+        // The first row's machine again.
+        one("00:0c:29:aa:cc:10"),
+        {"serial": "To be filled by O.E.M.", "profile_id": lab.profile_id},
+        {"serial": "LIST-0002"},
+        {"serial": "LIST-0003", "profile_id": Uuid::new_v4()},
+        {"serial": "LIST-0004", "profile_id": lab.profile_id, "hostname": "no spaces allowed"},
+    ]);
+    let results = [
+        "registered",
+        "enrolled",
+        "enrolled",
+        "exists",
+        "exists",
+        "invalid",
+        "invalid",
+        "invalid",
+        "invalid",
+    ];
+    let count = || async {
+        let (_, hosts) = admin(&lab, Method::GET, "/api/v1/boot/hosts", None).await;
+        hosts.as_array().unwrap().len()
+    };
+    let before = count().await;
+    for dry_run in [true, false] {
+        let (s, r) = admin_call(
+            &lab,
+            "/api/v1/boot/hosts/import",
+            json!({"machines": machines, "dry_run": dry_run}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{r}");
+        let got: Vec<&str> = r["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x["result"].as_str().unwrap())
+            .collect();
+        assert_eq!(got, results, "{r}");
+        assert_eq!(
+            [
+                &r["registered"],
+                &r["existing"],
+                &r["enrolled"],
+                &r["invalid"]
+            ],
+            [&json!(1), &json!(2), &json!(2), &json!(4)],
+            "{r}"
+        );
+        assert_eq!(count().await, before + usize::from(!dry_run));
+    }
+    // It installs at its next network boot, and the enrolled one still boots its disk.
+    let script = get(
+        &lab,
+        &menu_uri("00-0c-29-aa-cc-10", "LIST-0001"),
+        "192.168.50.61",
+    )
+    .await;
+    assert!(script.contains("kernel "), "{script}");
+    let menu = get(&lab, &uri, "192.168.50.60").await;
+    assert!(menu.contains("choose --default disk"), "{menu}");
+
+    // One audit entry for the import (a dry run writes none), and limits on its size.
+    let n: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM audit_log WHERE action = 'boot.host.import'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(n, 1);
+    let (s, _) = admin_call(&lab, "/api/v1/boot/hosts/import", json!({"machines": []})).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+}
+
 #[test]
 fn rbac_covers_boot_routes() {
     use axum::http::Method;
@@ -576,6 +676,10 @@ fn rbac_covers_boot_routes() {
     );
     assert_eq!(
         required(&Method::POST, "/api/v1/boot/profiles"),
+        Some("boot.manage")
+    );
+    assert_eq!(
+        required(&Method::POST, "/api/v1/boot/hosts/import"),
         Some("boot.manage")
     );
     assert!(!Role::ReadOnly.grants("boot.approve"));
@@ -842,6 +946,130 @@ async fn bazzite_install_from_fedora_netinstall(opts: PgPoolOptions, connect: Pg
     assert_eq!(s, StatusCode::CREATED, "{t}");
     let (_, sessions) = admin(&lab, Method::GET, "/api/v1/boot/sessions", None).await;
     assert_eq!(sessions[0]["status"], "enrolled");
+}
+
+/// Debian (docs/design/network-boot-installs-and-recovery-pxe.md, "Debian"): the loader puts the
+/// ISO, its loop driver, the answer file and the scripts into the installer's memory. Only the
+/// last script holds the token, and an ISO without the driver is not installed.
+#[sqlx::test(migrations = "../../crates/mdm-db/migrations")]
+async fn debian_install_from_its_iso(opts: PgPoolOptions, connect: PgConnectOptions) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let lab = lab(&pool).await;
+    let store = mdm_content::ContentStore::new(&lab._dir);
+    let udeb = "loop-modules-6.12.117+deb13-amd64-di_6.12.117-1_amd64.udeb";
+    let boot: &[(&str, &[u8])] = &[("vmlinuz", b"KERNEL"), ("initrd.gz", b"INITRD")];
+    let complete = mdm_netboot::iso::testing::build_iso_dirs(&[
+        ("install.amd", boot),
+        ("pool", &[]),
+        ("pool/main", &[]),
+        ("pool/main/l", &[]),
+        ("pool/main/l/linux-signed-amd64", &[(udeb, b"LOOP")]),
+    ]);
+    let without_driver = mdm_netboot::iso::testing::build_iso_dirs(&[("install.amd", boot)]);
+    let mut profiles = vec![];
+    for (name, iso) in [
+        ("Debian 13", complete),
+        ("Not an installer", without_driver),
+    ] {
+        let stored = store.put_bytes(&iso, 1 << 30).await.unwrap();
+        let mut conn = pool.acquire().await.unwrap();
+        mdm_db::apps::register_blob(
+            &mut conn,
+            DEFAULT_TENANT_ID,
+            &stored.sha256,
+            stored.size as i64,
+            "application/x-iso9660-image",
+            Some("debian.iso"),
+            "test",
+        )
+        .await
+        .unwrap();
+        drop(conn);
+        let (s, img) = admin_call(
+            &lab,
+            "/api/v1/boot/images",
+            json!({"name": name, "os_family": "debian", "version": "13", "sha256": stored.sha256}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{img}");
+        let (s, p) = admin_call(
+            &lab,
+            "/api/v1/boot/profiles",
+            json!({"name": name, "image_id": img["id"], "device_group_id": lab.group_id,
+                   "settings": {"accounts": [{"name": "labadmin", "admin": true}, {"name": "alice"}]}}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{p}");
+        profiles.push((img["id"].clone(), p["id"].clone()));
+    }
+    for (serial, (_, profile)) in ["DEB-SER-0001", "DEB-SER-0002"].iter().zip(&profiles) {
+        let (s, _) = admin_call(
+            &lab,
+            "/api/v1/boot/hosts",
+            json!({"serial": serial, "profile_id": profile, "hostname": "deb-1"}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED);
+    }
+
+    let refused = get(
+        &lab,
+        &menu_uri("00-0c-29-aa-bb-41", "DEB-SER-0002"),
+        "192.168.50.41",
+    )
+    .await;
+    assert!(
+        refused.contains("not a Debian installation ISO") && !refused.contains("ERASED"),
+        "{refused}"
+    );
+
+    let ip = "192.168.50.40";
+    let script = get(&lab, &menu_uri("00-0c-29-aa-bb-40", "DEB-SER-0001"), ip).await;
+    let image_id = profiles[0].0.as_str().unwrap();
+    let udeb_url = format!("/boot/v1/images/{image_id}/pool/main/l/linux-signed-amd64/{udeb}");
+    assert!(
+        script.contains(&format!("{BASE}{udeb_url} /mydm-loop.udeb")),
+        "{script}"
+    );
+    assert!(script.contains(&format!("/boot/v1/iso/{image_id}/image.iso /mydm.iso")));
+    assert!(script.contains("initrd=initrd.magic"));
+    assert_eq!(get(&lab, &udeb_url, ip).await, "LOOP");
+    let key = between(&script, "/boot/v1/s/", &['/']);
+    let preseed = get(&lab, &format!("/boot/v1/s/{key}/preseed.cfg"), ip).await;
+    assert!(preseed.contains("d-i netcfg/hostname string deb-1\n"));
+    assert!(!preseed.contains("mdmenr_"));
+    let early = get(&lab, &format!("/boot/v1/s/{key}/debian-early.sh"), ip).await;
+    assert!(early.contains("/mydm.iso /cdrom") && !early.contains("mdmenr_"));
+    let late = get(&lab, &format!("/boot/v1/s/{key}/debian-late.sh"), ip).await;
+    assert!(late.contains("useradd") && late.contains("alice"));
+    let token = format!(
+        "mdmenr_{}",
+        between(&late, "' mdmenr_", &[';', ' ', '\n', '|'])
+    );
+    // The installer's own events move the session on.
+    for (kind, status) in [("installing", "installing"), ("installed", "first_boot")] {
+        let (s, _) = send(
+            &lab.device,
+            Method::POST,
+            &format!("/boot/v1/s/{key}/events"),
+            ip,
+            None,
+            Some((
+                "application/json",
+                json!({"kind": kind, "message": "m"}).to_string(),
+            )),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NO_CONTENT);
+        let (_, sessions) = admin(&lab, Method::GET, "/api/v1/boot/sessions", None).await;
+        assert_eq!(sessions[0]["status"], status);
+    }
+    let (s, t) = send(&lab.device, Method::POST, "/device/v1/enroll", ip, None,
+        Some(("application/json", json!({"token": token, "platform": "linux", "serial": "DEB-SER-0001", "hostname": "deb-1"}).to_string()))).await;
+    assert_eq!(s, StatusCode::CREATED, "{t}");
 }
 
 /// Images and machines carry a processor architecture; a profile whose image is for another one

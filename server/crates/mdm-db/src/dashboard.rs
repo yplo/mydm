@@ -122,7 +122,8 @@ pub struct Waiting {
 /// - `settings`: security settings changes waiting for a second Owner (`setting_change_requests`);
 /// - `script`: script versions waiting for a second admin (`script_versions`);
 /// - `reconnect`: devices whose certificate ended too long ago, asking to come back
-///   (`device_reconnects`).
+///   (`device_reconnects`);
+/// - `replacement`: device replacements waiting for a second admin (`device_replacements`).
 pub const APPROVAL_KINDS: &[(&str, bool)] = &[
     ("admin_access", true),
     ("credential_view", true),
@@ -131,6 +132,7 @@ pub const APPROVAL_KINDS: &[(&str, bool)] = &[
     ("settings", false),
     ("script", false),
     ("reconnect", true),
+    ("replacement", true),
 ];
 
 fn waiting_sql(kind: &str) -> Option<String> {
@@ -166,6 +168,13 @@ fn waiting_sql(kind: &str) -> Option<String> {
                 "d.status <> 'retired' AND {}",
                 crate::reconnect::WAITING_SQL
             ),
+        ),
+        "replacement" => format!(
+            "SELECT count(*) AS waiting, min(r.created_at) AS oldest_at
+               FROM device_replacements r JOIN devices d ON d.id = r.old_device_id
+              WHERE r.tenant_id = $1 AND {}
+                AND ($2::uuid[] IS NULL OR d.device_group_id = ANY($2))",
+            crate::replacements::WAITING_SQL
         ),
         "settings" => "SELECT count(*) AS waiting, min(requested_at) AS oldest_at
                          FROM setting_change_requests

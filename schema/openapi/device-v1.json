@@ -211,6 +211,77 @@
     }
    }
   },
+  "/device/v1/app-icons": {
+   "get": {
+    "operationId": "app_icons.list",
+    "summary": "What the server still wants from this device.",
+    "tags": [
+     "/device/v1/app-icons"
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/core.api.IconsWanted"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/device/v1/app-icons/{sha256}": {
+   "put": {
+    "operationId": "app_icons.put",
+    "summary": "The picture itself, a PNG.",
+    "tags": [
+     "/device/v1/app-icons"
+    ],
+    "parameters": [
+     {
+      "name": "sha256",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/octet-stream": {}
+     }
+    },
+    "responses": {
+     "204": {
+      "description": "Success, no body."
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/device/v1/certificate/renew": {
    "post": {
     "operationId": "certs.renew",
@@ -1134,6 +1205,46 @@
     }
    }
   },
+  "/device/v1/network-reports": {
+   "post": {
+    "operationId": "network_reports.report",
+    "tags": [
+     "/device/v1/network-reports"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/core.netcheck.Reports"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/device.network_reports.Accepted"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/device/v1/offline-secret/rotate": {
    "post": {
     "operationId": "sync.rotate_offline_secret",
@@ -1397,6 +1508,105 @@
     "responses": {
      "2XX": {
       "description": "Success."
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/device/v1/removal-request": {
+   "get": {
+    "operationId": "removal.get",
+    "summary": "Whether people on this device may ask for its removal, and the newest request.",
+    "tags": [
+     "/device/v1/removal-request"
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/core.removal.RemovalAnswer"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "operationId": "removal.request",
+    "summary": "Ask for the device's removal from management.",
+    "tags": [
+     "/device/v1/removal-request"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/core.removal.NewRemovalRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/core.removal.RemovalAnswer"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "operationId": "removal.withdraw",
+    "summary": "Take back the device's pending request.",
+    "tags": [
+     "/device/v1/removal-request"
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/core.removal.RemovalAnswer"
+        }
+       }
+      }
      },
      "default": {
       "description": "Error",
@@ -3221,6 +3431,21 @@
      "root_cas"
     ]
    },
+   "core.api.IconsWanted": {
+    "description": "`GET /device/v1/app-icons`: what the server still wants, after the agent sent some.",
+    "type": "object",
+    "properties": {
+     "icons_wanted": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    },
+    "required": [
+     "icons_wanted"
+    ]
+   },
    "core.api.InventoryReport": {
     "description": "`POST /device/v1/inventory`, and optionally inside [`EnrollRequest`].",
     "type": "object",
@@ -3270,6 +3495,13 @@
        "type": "string"
       },
       "description": "Sections this server doesn't know and skipped (must-ignore), e.g. a section a newer agent sends."
+     },
+     "icons_wanted": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Icons from the app list the server doesn't have, by SHA-256: the agent sends each to `PUT /device/v1/app-icons/{sha256}`."
      }
     },
     "required": [
@@ -5021,6 +5253,192 @@
      }
     }
    },
+   "core.netcheck.Check": {
+    "description": "One check of the diagnostics.",
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "link",
+       "gateway",
+       "name_resolution",
+       "route",
+       "connection",
+       "proxy",
+       "tls",
+       "captive_portal",
+       "firewall",
+       "other_ways"
+      ]
+     },
+     {
+      "type": "string"
+     }
+    ]
+   },
+   "core.netcheck.CheckResult": {
+    "type": "object",
+    "properties": {
+     "check": {
+      "$ref": "#/components/schemas/core.netcheck.Check"
+     },
+     "outcome": {
+      "$ref": "#/components/schemas/core.netcheck.Outcome"
+     },
+     "detail": {
+      "type": "string",
+      "description": "Plain words for the person and the helpdesk."
+     },
+     "millis": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "check",
+     "outcome",
+     "detail"
+    ]
+   },
+   "core.netcheck.Outcome": {
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "ok",
+       "failed",
+       "warning",
+       "skipped"
+      ]
+     },
+     {
+      "type": "string"
+     }
+    ]
+   },
+   "core.netcheck.Report": {
+    "description": "`POST /device/v1/network-reports` body item (contract: additive device route).",
+    "type": "object",
+    "properties": {
+     "started_at": {
+      "type": "integer"
+     },
+     "trigger": {
+      "$ref": "#/components/schemas/core.netcheck.Trigger"
+     },
+     "checks": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/core.netcheck.CheckResult"
+      }
+     },
+     "steps": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/core.netcheck.StepResult"
+      },
+      "description": "Steps tried, in order, and whether MyDM answered after each."
+     },
+     "recovered_by": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/core.netcheck.Step"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The step after which MyDM answered, if any."
+     }
+    },
+    "required": [
+     "started_at",
+     "trigger",
+     "checks"
+    ]
+   },
+   "core.netcheck.Reports": {
+    "type": "object",
+    "properties": {
+     "reports": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/core.netcheck.Report"
+      }
+     }
+    },
+    "required": [
+     "reports"
+    ]
+   },
+   "core.netcheck.Step": {
+    "description": "The ladder, narrow to broad.",
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "reapply",
+       "clock",
+       "proxy",
+       "name_resolution",
+       "routes_vpn",
+       "firewall",
+       "network_hardening"
+      ]
+     },
+     {
+      "type": "string"
+     }
+    ]
+   },
+   "core.netcheck.StepResult": {
+    "type": "object",
+    "properties": {
+     "step": {
+      "$ref": "#/components/schemas/core.netcheck.Step"
+     },
+     "ran": {
+      "type": "boolean"
+     },
+     "reached": {
+      "type": "boolean"
+     },
+     "settings": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "detail": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "step",
+     "ran",
+     "reached"
+    ]
+   },
+   "core.netcheck.Trigger": {
+    "description": "Who started a run: steps allowed differ (`offline_code_steps` for a code).",
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "automatic",
+       "person",
+       "command",
+       "offline_code"
+      ]
+     },
+     {
+      "type": "string"
+     }
+    ]
+   },
    "core.network_access.NetworkCertificateRequest": {
     "description": "`POST /device/v1/network-certificate`: only the key of the request is used.",
     "type": "object",
@@ -5476,6 +5894,108 @@
       "enum": [
        "fast_writer",
        "ransomware"
+      ]
+     },
+     {
+      "type": "string"
+     }
+    ]
+   },
+   "core.removal.NewRemovalRequest": {
+    "description": "`POST /device/v1/removal-request`.",
+    "type": "object",
+    "properties": {
+     "reason": {
+      "type": "string"
+     },
+     "user": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The account that asks, as the agent took it from the local connection."
+     }
+    }
+   },
+   "core.removal.RemovalAnswer": {
+    "description": "Answer of all three methods: the newest request, and whether the device may send one.",
+    "type": "object",
+    "properties": {
+     "allowed": {
+      "type": "boolean"
+     },
+     "request": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/core.removal.RemovalRequest"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "ask_again_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "description": "After a declined request: no new one before this time."
+     }
+    },
+    "required": [
+     "allowed"
+    ]
+   },
+   "core.removal.RemovalRequest": {
+    "description": "A request as the device sees it.",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "state": {
+      "$ref": "#/components/schemas/core.removal.RequestState"
+     },
+     "requested_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "decided_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "note": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The admin's note."
+     }
+    },
+    "required": [
+     "id",
+     "state",
+     "requested_at"
+    ]
+   },
+   "core.removal.RequestState": {
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "pending",
+       "withdrawn",
+       "declined",
+       "approved",
+       "cancelled",
+       "completed",
+       "failed",
+       "closed"
       ]
      },
      {
@@ -7003,6 +7523,18 @@
     },
     "required": [
      "reports"
+    ]
+   },
+   "device.network_reports.Accepted": {
+    "type": "object",
+    "properties": {
+     "accepted": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "accepted"
     ]
    },
    "device.scripts.RunsRequest": {

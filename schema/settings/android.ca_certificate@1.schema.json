@@ -2,11 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "mdm:setting/android.ca_certificate@1",
   "title": "Trusted CA certificate (Android)",
-  "description": "A trusted CA certificate for the device (or work profile) trust store. One per setting id.",
+  "description": "A trusted CA certificate for the device (or work profile) trust store. One per setting id. New policies use Trusted CA certificates with Android ticked, for phones alone or together with computers.",
   "x-category": "Network",
   "x-platforms": [
     "android"
   ],
+  "x-replaced-by": "desktop.ca_certificates@1",
   "x-impact": "Apps and Wi-Fi trust servers whose certificates this CA issued. Removing the setting removes the certificate.",
   "x-amapi": {
     "field": "openNetworkConfiguration.Certificates[] (Type Authority)",
@@ -23,7 +24,8 @@
       "type": "string",
       "minLength": 1,
       "title": "Certificate id",
-      "description": "Any unique name."
+      "description": "Filled in at publish from the certificate's common name (CN); phones know the certificate by it.",
+      "readOnly": true
     },
     "Type": {
       "const": "Authority",
@@ -32,8 +34,9 @@
     },
     "X509": {
       "type": "string",
-      "description": "Base64 (standard alphabet) DER certificate, as in ONC.",
-      "title": "Certificate"
+      "description": "The CA certificate, as base64 DER; in the console, choose a PEM, CER or DER file or paste its text. It goes by its common name (CN).",
+      "title": "Certificate",
+      "x-editor": "certificate"
     }
   }
 }

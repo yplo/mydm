@@ -22,9 +22,50 @@ pub fn dns_fallback(host: &str) -> Option<&str> {
         .then_some(parent)
 }
 
+/// `address` (a URL or a host) as people see it: with the console's name in place of
+/// `mydm-device.<console name>`, which need not be in DNS (owner, 24 Dec 2026: never show a name
+/// that doesn't resolve). Only for showing: agents connect to, and trust, the address as it is.
+pub fn shown(address: &str) -> String {
+    let start = address.find("://").map_or(0, |i| i + 3);
+    let end = address[start..]
+        .find(['/', ':', '?', '#'])
+        .map_or(address.len(), |i| start + i);
+    match dns_fallback(&address[start..end]) {
+        Some(parent) => format!("{}{parent}{}", &address[..start], &address[end..]),
+        None => address.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::dns_fallback;
+    use super::{dns_fallback, shown};
+
+    #[test]
+    fn people_see_the_name_that_resolves() {
+        for (address, want) in [
+            (
+                "https://mydm-device.mdm.example.org",
+                "https://mdm.example.org",
+            ),
+            (
+                "https://mydm-device.mdm.example.org:8443/x",
+                "https://mdm.example.org:8443/x",
+            ),
+            ("mydm-device.mdm.example.org", "mdm.example.org"),
+            (
+                "https://mdm.example.org:8443",
+                "https://mdm.example.org:8443",
+            ),
+            (
+                "https://mdm-device.example.org",
+                "https://mdm-device.example.org",
+            ),
+            ("http://[fd00::5]:8081", "http://[fd00::5]:8081"),
+            ("", ""),
+        ] {
+            assert_eq!(shown(address), want);
+        }
+    }
 
     #[test]
     fn only_the_fixed_label_falls_back() {

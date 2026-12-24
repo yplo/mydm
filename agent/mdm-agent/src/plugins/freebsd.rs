@@ -3,7 +3,7 @@
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! FreeBSD settings (docs/design/freebsd-agent.md): `freebsd.sysctl@1`, `freebsd.rc_conf@1`,
 //! `freebsd.pf@1` and `freebsd.updates@1`, and the FreeBSD side of the reused `desktop.` types
-//! (`desktop.password@1` through `login.conf`, `desktop.time@1` through `ntpd` and `tzsetup`).
+//! (`desktop.password@1` through `login.conf` and pam_passwdqc, `desktop.time@1` through `ntpd` and `tzsetup`).
 //! `freebsd.pkg_package@1` is in `applications.rs` beside the other package formats.
 //!
 //! Like the Linux plugins, every apply is also the drift check, and the record keeps what was
@@ -181,6 +181,22 @@ fn sysrc_put(sys: &dyn Sys, var: &str, old: Option<&str>) -> Result<(), String> 
     }
 }
 
+/// The variable that turns a service on: what its script says it reads (`service nfsd rcvar`
+/// answers `nfs_server_enable`), else `<name>_enable`.
+fn rcvar(sys: &dyn Sys, svc: &str) -> String {
+    sys.run("service", &[svc, "rcvar"])
+        .ok()
+        .and_then(|o| {
+            o.stdout
+                .lines()
+                .filter(|l| !l.trim_start().starts_with('#'))
+                .find_map(|l| l.split_once('='))
+                .map(|(var, _)| var.trim().trim_start_matches('$').to_string())
+        })
+        .filter(|v| v.ends_with("_enable") && valid_name(v, false))
+        .unwrap_or_else(|| format!("{svc}_enable"))
+}
+
 fn running(sys: &dyn Sys, svc: &str) -> bool {
     sys.run("service", &[svc, "status"]).is_ok_and(|o| o.ok())
 }
@@ -194,7 +210,7 @@ struct Service {
 /// rc.conf variables to set, and the services they cover.
 type RcWanted = (Vec<(String, String)>, Vec<Service>);
 
-fn rc_wanted(value: &Value) -> Result<RcWanted, String> {
+fn rc_wanted(sys: &dyn Sys, value: &Value) -> Result<RcWanted, String> {
     let mut vars = vec![];
     for (k, v) in value["variables"].as_object().into_iter().flatten() {
         let v = str_value(v);
@@ -213,10 +229,10 @@ fn rc_wanted(value: &Value) -> Result<RcWanted, String> {
         if flags.as_deref().is_some_and(|f| !valid_value(f)) {
             return Err(format!("invalid flags for {name}"));
         }
-        vars.push((
-            format!("{name}_enable"),
-            if enable { "YES" } else { "NO" }.into(),
-        ));
+        // A policy that also names the variable itself (templates did, for older agents) says it once.
+        let switch = rcvar(sys, name);
+        vars.retain(|(k, _)| *k != switch);
+        vars.push((switch, if enable { "YES" } else { "NO" }.into()));
         if let Some(f) = &flags {
             vars.push((format!("{name}_flags"), f.clone()));
         }
@@ -240,7 +256,7 @@ impl Plugin for RcConf {
         &[Platform::Freebsd]
     }
     fn apply(&self, sys: &dyn Sys, _id: &str, value: &Value, prev: Option<&Value>) -> Applied {
-        let (vars, services) = match rc_wanted(value) {
+        let (vars, services) = match rc_wanted(sys, value) {
             Ok(w) => w,
             Err(e) => return Applied::failed(e, prev.cloned()),
         };
@@ -410,10 +426,20 @@ impl Plugin for Pf {
         let mut changed = false;
         // The anchor's own file, checked by pf before it is loaded, so a typo never leaves the
         // device with half a ruleset.
-        let content = format!("# Managed by the MyDM agent (freebsd.pf@1)\n{rules}\n");
+        // MyDM's own addresses first (docs/design/server-access-policy.md).
+        let access = super::server_access::pf_lines(&super::server_access::held_allow(sys));
+        let access = if access.is_empty() {
+            String::new()
+        } else {
+            format!("{}\n", access.join("\n"))
+        };
+        let content = format!("# Managed by the MyDM agent (freebsd.pf@1)\n{access}{rules}\n");
         let wrote = match sys.read_string(Path::new(PF_RULES)) {
             Ok(Some(c)) if c == content => false,
             Ok(_) => {
+                // FreeBSD 15's pfctl talks to pf over netlink and fails ("Failed to open netlink")
+                // while pf isn't loaded, even for a dry run (found on mdm-fbsd15, 22 Dec 2026).
+                let _ = sys.run("kldload", &["-n", "pf"]);
                 let check = sys
                     .run_input(
                         "pfctl",
@@ -775,6 +801,79 @@ pub fn login_conf_set(
     Some((s, removed))
 }
 
+/// The password check of `passwd` itself. Since FreeBSD 14 nothing reads `minpasswordlen` and
+/// `mixpasswordcase`: length and mix are pam_passwdqc's, which ships switched off.
+pub const PAM_PASSWD: &str = "/etc/pam.d/passwd";
+const PAM_MARK: &str = "# MyDM password rules (desktop.password@1): this line and the next";
+/// Before a pam_passwdqc line of the site's own while MyDM's is in use.
+const PAM_OFF: &str = "#MyDM-off# ";
+
+/// The pam_passwdqc arguments for a policy, or `None` when it asks for neither length nor mix.
+/// `min` counts for one kind of characters, two, a passphrase, three and four kinds. Root can
+/// still set any password, as on Linux.
+fn passwdqc_args(v: &Value) -> Option<String> {
+    let n = v["min_length"].as_i64().filter(|n| *n > 0);
+    let mix = v["complexity"].as_bool() == Some(true);
+    let min = match (n, mix) {
+        (None, false) => return None,
+        (n, true) => {
+            let n = n.unwrap_or(3);
+            format!("disabled,disabled,disabled,{n},{n}")
+        }
+        (Some(n), false) => format!("{n},{n},{n},{n},{n}"),
+    };
+    Some(format!("min={min} max=128 enforce=users"))
+}
+
+/// `/etc/pam.d/passwd` with MyDM's pam_passwdqc line before the other password lines, or as the
+/// site had it (`None`). A pam_passwdqc line of the site's own is switched off meanwhile: two
+/// would ask twice. `None` back when the file has no password line.
+pub fn passwdqc_set(content: &str, args: Option<&str>) -> Option<String> {
+    let mut lines: Vec<String> = vec![];
+    let mut it = content.lines();
+    while let Some(l) = it.next() {
+        if l == PAM_MARK {
+            it.next();
+        } else {
+            lines.push(l.strip_prefix(PAM_OFF).unwrap_or(l).to_string());
+        }
+    }
+    if let Some(args) = args {
+        let password = |l: &str| l.split_whitespace().next() == Some("password");
+        let at = lines.iter().position(|l| password(l))?;
+        for l in &mut lines {
+            if password(l) && l.contains("pam_passwdqc.so") {
+                *l = format!("{PAM_OFF}{l}");
+            }
+        }
+        lines.insert(at, format!("password\trequisite\tpam_passwdqc.so\t{args}"));
+        lines.insert(at, PAM_MARK.to_string());
+    }
+    let mut s = lines.join("\n");
+    s.push('\n');
+    Some(s)
+}
+
+/// Write the rules of `passwd`; whether the file changed.
+fn passwdqc_apply(sys: &dyn Sys, args: Option<&str>) -> Result<bool, String> {
+    let Some(cur) = sys
+        .read_string(Path::new(PAM_PASSWD))
+        .map_err(|e| e.to_string())?
+    else {
+        return match args {
+            Some(_) => Err(format!("no {PAM_PASSWD}: password length and mix not set")),
+            None => Ok(false),
+        };
+    };
+    let new = passwdqc_set(&cur, args).ok_or(format!("{PAM_PASSWD} has no password line"))?;
+    if new.trim_end() == cur.trim_end() {
+        return Ok(false);
+    }
+    sys.write(Path::new(PAM_PASSWD), new.as_bytes(), 0o644)
+        .map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
 /// What `desktop.password@1` asks of FreeBSD: login.conf capabilities, and what FreeBSD can't do.
 fn password_caps(v: &Value) -> (Vec<String>, Vec<&'static str>) {
     let mut caps = vec![];
@@ -838,6 +937,10 @@ pub fn password_apply(sys: &dyn Sys, v: &Value, prev: Option<&Value>) -> Applied
         }
         changed = true;
     }
+    match passwdqc_apply(sys, passwdqc_args(v).as_deref()) {
+        Ok(c) => changed |= c,
+        Err(e) => return Applied::failed(e, record),
+    }
     if !missing.is_empty() {
         return Applied::failed(
             format!(
@@ -863,6 +966,7 @@ fn login_conf_restore(content: &str, before: &[String]) -> String {
 }
 
 pub fn password_remove(sys: &dyn Sys, record: &Value) -> Result<(), String> {
+    passwdqc_apply(sys, None)?;
     let before: Vec<String> = record["before"]
         .as_array()
         .into_iter()
@@ -1175,6 +1279,8 @@ mod tests {
         let original = "# comment\ndefault:\\\n\t:passwd_format=sha512:\\\n\t:minpasswordlen=6:\\\n\t:umask=022:\n\nstandard:\\\n\t:tc=default:\n";
         let sys = FakeSys::new(Platform::Freebsd);
         sys.put(LOGIN_CONF, original);
+        let pam = "# password\n#password\trequisite\tpam_passwdqc.so\tenforce=users\npassword\trequired\tpam_unix.so\tno_warn try_first_pass nullok\n";
+        sys.put(PAM_PASSWD, pam);
         let v = json!({"min_length": 12, "complexity": true, "lockout_threshold": 5});
         let a = password_apply(&sys, &v, None);
         let now = sys.file(LOGIN_CONF).unwrap();
@@ -1183,6 +1289,11 @@ mod tests {
             "# comment\ndefault:\\\n\t:minpasswordlen=12:mixpasswordcase:\\\n\t:passwd_format=sha512:\\\n\t:umask=022:\n\nstandard:\\\n\t:tc=default:\n"
         );
         assert!(sys.ran().contains(&"cap_mkdb /etc/login.conf".to_string()));
+        let rules = sys.file(PAM_PASSWD).unwrap();
+        assert!(
+            rules.contains("\npassword\trequisite\tpam_passwdqc.so\tmin=disabled,disabled,disabled,12,12 max=128 enforce=users\npassword\trequired\tpam_unix.so"),
+            "{rules}"
+        );
         // Lockout can't be done on FreeBSD: the device is not protected, so it fails, saying so.
         assert_eq!(a.state, SettingState::Failed);
         assert!(a.detail.unwrap().contains("account lockout"));
@@ -1204,6 +1315,45 @@ mod tests {
         assert!(back.contains(":minpasswordlen=6:"), "{back}");
         assert!(!back.contains("mixpasswordcase"));
         assert!(!back.contains("minpasswordlen=12"));
+        assert_eq!(sys.file(PAM_PASSWD).unwrap(), pam);
+    }
+
+    #[test]
+    fn passwdqc_replaces_the_sites_line_and_gives_it_back() {
+        let site = "password\trequisite\tpam_passwdqc.so\tmin=disabled,16,16,16,16\npassword\trequired\tpam_unix.so\n";
+        let args = passwdqc_args(&json!({"min_length": 10})).unwrap();
+        assert_eq!(args, "min=10,10,10,10,10 max=128 enforce=users");
+        let ours = passwdqc_set(site, Some(&args)).unwrap();
+        assert_eq!(
+            ours.lines().filter(|l| l.starts_with("password")).count(),
+            2
+        );
+        assert!(ours.contains("#MyDM-off# password\trequisite"));
+        assert_eq!(passwdqc_set(&ours, Some(&args)).unwrap(), ours);
+        assert_eq!(passwdqc_set(&ours, None).unwrap(), site);
+        assert_eq!(passwdqc_args(&json!({"max_age_days": 90})), None);
+        assert_eq!(passwdqc_set("# nothing\n", Some(&args)), None);
+    }
+
+    #[test]
+    fn a_service_is_switched_by_the_variable_its_script_reads() {
+        let sys = FakeSys::new(Platform::Freebsd);
+        sys.answer("sysrc -n", 1, "");
+        sys.answer("service nfsd status", 1, "nfsd is not running.\n");
+        sys.answer(
+            "service nfsd rcvar",
+            0,
+            "# nfsd : Remote NFS server\n#\nnfs_server_enable=\"NO\"\n#   (default: \"\")\n",
+        );
+        let v = json!({"services": {"nfsd": {"enable": false}}, "variables": {"nfs_server_enable": "NO"}});
+        // A record of an older agent, which set the name's own variable: that one goes.
+        let old = json!({"before": {"nfsd_enable": null}, "running": {"nfsd": false}});
+        let a = RcConf.apply(&sys, "x", &v, Some(&old));
+        assert_eq!(a.state, SettingState::Applied, "{:?}", a.detail);
+        let ran = sys.ran();
+        let set: Vec<_> = ran.iter().filter(|c| c.contains("_enable=")).collect();
+        assert_eq!(set, ["sysrc nfs_server_enable=NO"]);
+        assert!(ran.contains(&"sysrc -x nfsd_enable".to_string()));
     }
 
     #[test]

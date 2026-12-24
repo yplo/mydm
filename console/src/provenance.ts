@@ -75,3 +75,41 @@ export function matchesSearch(c: Chain, q: string): boolean {
   const x = c.trace;
   return [x.name, x.app_key, c.policy?.name, c.feed?.package_id, x.installer?.sha256, x.first?.sha256, ...(x.programs ?? []).flatMap((p) => [p.path, p.sha256])].some((v) => v?.toLowerCase().includes(s));
 }
+
+export interface Difference {
+  kind: string;
+  found: string;
+  usual: string[];
+}
+
+/** Answer of `GET /apps/{id}/usual-origin`. */
+export interface UsualOrigin {
+  installs: number;
+  watched: number;
+  enough: boolean;
+  agreement_percent: number;
+  usual: { kind: string; value: string; installs: number }[];
+  differing_total: number;
+  differing: { device_id: string; hostname?: string | null; version?: string | null; installed_at?: string | null; differences: Difference[]; sensitive: boolean }[];
+  more: boolean;
+}
+
+/** What a compared value is about. */
+export function factLabel(kind: string): string {
+  const m: Record<string, string> = {
+    channel: t("Came from"),
+    origin: t("Source"),
+    app_signer: t("App signature"),
+    installer_signer: t("Installer signature"),
+    started_by: t("Installer started by"),
+    change: t("Changed by the install"),
+  };
+  return m[kind] ?? kind;
+}
+
+/** A compared value in words: signers arrive as "unsigned" or "by <name>". */
+export function factValue(kind: string, value: string): string {
+  if (kind === "channel") return installedBy(value);
+  if (kind === "app_signer" || kind === "installer_signer") return value === "unsigned" ? t("Not signed") : t("Signed by {signer}", { signer: value.replace(/^by /, "") });
+  return value;
+}

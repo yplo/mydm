@@ -42,15 +42,15 @@ public final class KioskHomeGuard {
         return HomeScreens.on(c, HomeScreens.kiosk(c));
     }
 
-    /** The kiosk setting and the agent build a fallback holds for. */
-    static String signature(Context c, JSONObject value) {
+    /** The kiosk setting, its look and the agent build a fallback holds for. */
+    static String signature(Context c, JSONObject value, JSONObject look) {
         long updated = 0;
         try {
             updated = c.getPackageManager().getPackageInfo(c.getPackageName(), 0).lastUpdateTime;
         } catch (PackageManager.NameNotFoundException ignored) {
             // our own package
         }
-        return Integer.toHexString(value.toString().hashCode()) + ":" + updated;
+        return Integer.toHexString((look == null ? value.toString() : value + "|" + look).hashCode()) + ":" + updated;
     }
 
     /**
@@ -68,8 +68,10 @@ public final class KioskHomeGuard {
     }
 
     /** Write the home screen's configuration; true when it changed. */
-    static boolean writeConfig(Context c, String title, List<String> apps) {
-        String cfg = new JSONObject().put("title", title).put("apps", new JSONArray(apps)).toString();
+    static boolean writeConfig(Context c, String title, List<String> apps, JSONObject look) {
+        JSONObject o = new JSONObject().put("title", title).put("apps", new JSONArray(apps));
+        if (look != null) o.put("home", look);
+        String cfg = o.toString();
         SharedPreferences p = prefs(c);
         if (cfg.equals(p.getString(KioskApps.CONFIG, null))) return false;
         p.edit().putString(KioskApps.CONFIG, cfg).commit();

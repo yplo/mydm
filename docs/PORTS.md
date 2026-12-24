@@ -20,7 +20,7 @@ Ports of the MyDM server container:
 
 | Port | Protocol | Open it to | What it carries | Needed |
 | --- | --- | --- | --- | --- |
-| 8080 | TCP (HTTP) | Your reverse proxy; admins directly only in a lab | Web console, first-run wizard, admin API `/api/v1`, the sign-in page `/s/…` and the status page while the server starts | Always, but it can stay internal |
+| 8080 | TCP (HTTP) | Your reverse proxy; admins directly only in a lab | Web console, first-run wizard, admin API `/api/v1`, the sign-in page `/s/…`, the built-in WSUS endpoint for Windows Update and the status page while the server starts | Always, but it can stay internal |
 | 8081 | TCP (HTTP) | Your reverse proxy; machines that boot from the network | Enrollment scripts and agent downloads (`/mdm/…`), certificate and revocation list addresses (`/pki/…`), network boot (`/boot/v1`), the built-in WSUS endpoint, and the device API for a proxy that passes on device certificates | Always, but it can stay internal without network boot |
 | 8443 | TCP (HTTPS, client certificates) | Devices, branch edges and remote staging machines | The same services as 8081 over TLS from your own root CA: enrollment, sync, app downloads, reports, recovery | Unless devices come [through a reverse proxy on 443](REVERSE-PROXY.md#devices-on-443) |
 | 8883 | TCP (MQTT over TLS, client certificates) | Devices | Push, so changes arrive in seconds | No: without it devices ask every 5 minutes |
@@ -63,7 +63,7 @@ PXE needs both of its ports. 8081 can't go through the proxy: the installers use
 | Push | Yes, over 8883 |
 | Network installs | Yes, on the install network |
 | Windows updates installed by the agent | Yes, over 443 |
-| Windows Update asking MyDM's built-in WSUS endpoint | Only for PCs that reach 8081: set **Settings → Windows and driver updates → MyDM's address for Windows Update** to `http://192.168.1.5:8081`. The proxy files in this repository don't pass it on |
+| Windows Update asking MyDM's built-in WSUS endpoint | Yes, over 443 on the console's name, which MyDM gives Windows by itself. Leave **Settings → Windows and driver updates → MyDM's address for Windows Update** empty |
 | Branch edges and remote staging over HTTPS | No: they need 8443. Remote staging can exchange [through a folder](ADMIN-CLI.md#remote-staging-regular-sync) instead |
 | Silent sign-in to web apps | No: it needs its own port, because TLS must end at MyDM. People get the normal sign-in page |
 

@@ -6,12 +6,12 @@
 // group, one-time link codes, OS account links per device, reset, and the app definitions. The
 // server holds only ciphertext, so nothing here shows what a person syncs.
 import { useState } from "react";
-import { AppWindow, CloudCog, Database, KeyRound, Link2, RotateCcw, Trash2, Unlink, Upload, Users } from "lucide-react";
+import { AppWindow, CloudCog, Database, KeyRound, Link2, RotateCcw, Trash2, Unlink, Upload, Users, X } from "lucide-react";
 import { api, type Group } from "./api";
 import { UserPicker } from "./endUsers";
 import { fail, Msg, useLoad, type Flash } from "./pages";
 import { formatBytes } from "./readable";
-import { InnerLink, Empty, Note, Section, Stat, Status } from "./ui";
+import { InnerLink, LinkStat, Empty, Note, Section, Stat, Status } from "./ui";
 import { fmtDateTime, t, tn } from "./i18n";
 
 export type SyncSummary = {
@@ -72,18 +72,26 @@ function LimitBox({ value, onSave }: { value: number | null | undefined; onSave:
   );
 }
 
+/** The people the page's table lists: everyone, or with `?syncing=1` in the address only those who
+ * sync, which is what the number at the top counts. */
+export function listedPeople(items: SyncSummary[], query?: string): { syncing: boolean; people: SyncSummary[] } {
+  const syncing = new URLSearchParams(query ?? "").get("syncing") === "1";
+  return { syncing, people: syncing ? items.filter((s) => s.has_vault) : items };
+}
+
 /** The Settings sync page: totals, people, group limits and app definitions. */
-export function UserSyncPage({ canManage, canManageApps }: { go?: (r: string) => void; canManage: boolean; canManageApps: boolean }) {
+export function UserSyncPage({ query, canManage, canManageApps }: { query?: string; canManage: boolean; canManageApps: boolean }) {
   const [data, err, reload] = useLoad<{ items: SyncSummary[]; totals: Totals; group_limits: GroupLimit[] }>("/user-sync");
   const [msg, setMsg] = useState<Flash>(null);
   const tot = data?.totals;
+  const { syncing, people } = listedPeople(data?.items ?? [], query);
   return (
     <>
       <Msg msg={msg} />
       {err && <Note tone="bad">{err}</Note>}
       {tot && (
         <div className="stats">
-          <Stat icon={Users} label={t("People syncing")} value={data!.items.filter((s) => s.has_vault).length} />
+          <LinkStat href="#/user-sync?syncing=1" icon={Users} label={t("People syncing")} value={listedPeople(data!.items, "syncing=1").people.length} />
           <Stat icon={Database} label={t("Stored on this server")} value={usedOf(tot.total_bytes, tot.total_limit_bytes)} tone={tot.total_warning ? "warn" : undefined} />
           <Stat icon={CloudCog} label={t("Default limit per person")} value={formatBytes(tot.per_user_limit_bytes)} />
         </div>
@@ -91,8 +99,18 @@ export function UserSyncPage({ canManage, canManageApps }: { go?: (r: string) =>
       {tot?.total_warning && <Note tone="bad">{t("Settings sync uses more than 80% of the space this server allows for it (setting user_sync.max_total_gb).")}</Note>}
       <Section title={t("People")} icon={Users}>
         <p className="hint">{t("Everyone who syncs settings or has an account linked on a device. Their settings are encrypted on their devices with a key from their password: this server can't read them.")}</p>
-        {data && data.items.length === 0 && <Empty icon={Users}>{t("Nobody syncs settings yet. Turn on Settings sync in a policy (setting desktop.user_sync@1) and link the device users' accounts.")}</Empty>}
-        {data && data.items.length > 0 && (
+        {data && people.length === 0 && <Empty icon={Users}>{t("Nobody syncs settings yet. Turn on Settings sync in a policy (setting desktop.user_sync@1) and link the device users' accounts.")}</Empty>}
+        {syncing && (
+          <div className="chips" aria-label={t("Filters")}>
+            <span className="chip">
+              {t("People syncing")}
+              <a href="#/user-sync" aria-label={t("Clear filter: {name}", { name: t("People syncing") })} title={t("Clear this filter")}>
+                <X size={14} aria-hidden="true" />
+              </a>
+            </span>
+          </div>
+        )}
+        {people.length > 0 && (
           <table>
             <thead>
               <tr>
@@ -103,7 +121,7 @@ export function UserSyncPage({ canManage, canManageApps }: { go?: (r: string) =>
               </tr>
             </thead>
             <tbody>
-              {data.items.map((s) => (
+              {people.map((s) => (
                 <tr key={s.end_user_id}>
                   <td>
                     <InnerLink href={`#/end-user/${s.end_user_id}`}>

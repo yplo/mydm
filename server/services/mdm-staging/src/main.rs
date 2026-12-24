@@ -504,19 +504,38 @@ async fn serve(staging: std::sync::Arc<Staging>) -> anyhow::Result<()> {
     tracing::info!(tick, "mdm-staging polling app feeds");
     let mut interval = tokio::time::interval(std::time::Duration::from_secs(tick));
     // Package searches from the console wake staging at once (NOTIFY mdm_feed_lookup); the tick
-    // picks up any that arrived while the listener was down.
-    let mut listener = sqlx::postgres::PgListener::connect_with(&listeners).await?;
-    listener.listen("mdm_feed_lookup").await?;
-    loop {
-        tokio::select! {
-            n = listener.recv() => {
-                if let Err(e) = &n {
-                    tracing::warn!(error = %e, "lookup listener");
-                    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-                }
+    // picks up any that arrived while the listener was down. They run apart from the rounds: a
+    // search never waits for a feed round or a download to finish.
+    let search = {
+        let staging = staging.clone();
+        move || {
+            let staging = staging.clone();
+            tokio::spawn(async move {
                 if let Err(e) = staging.run_lookups().await {
                     tracing::warn!(error = %format!("{e:#}"), "package search failed");
                 }
+            });
+        }
+    };
+    let mut listener = sqlx::postgres::PgListener::connect_with(&listeners).await?;
+    listener.listen("mdm_feed_lookup").await?;
+    let woken = std::sync::Arc::new(tokio::sync::Notify::new());
+    {
+        let (search, woken) = (search.clone(), woken.clone());
+        tokio::spawn(async move {
+            loop {
+                if let Err(e) = listener.recv().await {
+                    tracing::warn!(error = %e, "lookup listener");
+                    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                }
+                search();
+                woken.notify_one();
+            }
+        });
+    }
+    loop {
+        tokio::select! {
+            _ = woken.notified() => {
                 if let Err(e) = staging.refresh_indexes(chrono::Utc::now()).await {
                     tracing::warn!(error = %format!("{e:#}"), "package index refresh failed");
                 }
@@ -533,9 +552,7 @@ async fn serve(staging: std::sync::Arc<Staging>) -> anyhow::Result<()> {
                 }
             }
             _ = interval.tick() => {
-                if let Err(e) = staging.run_lookups().await {
-                    tracing::warn!(error = %format!("{e:#}"), "package search failed");
-                }
+                search();
                 if let Err(e) = staging.refresh_indexes(chrono::Utc::now()).await {
                     tracing::warn!(error = %format!("{e:#}"), "package index refresh failed");
                 }

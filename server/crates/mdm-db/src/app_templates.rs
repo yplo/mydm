@@ -35,8 +35,8 @@ pub async fn feed_has(
     package_id: &str,
 ) -> sqlx::Result<bool> {
     sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM feed_packages
-                         WHERE tenant_id = $1 AND feed_id = $2 AND lower(package_id) = lower($3))",
+        "SELECT EXISTS (SELECT 1 FROM feed_packages WHERE tenant_id = $1 AND feed_id = $2
+                           AND package_id = mdm_feed_package_named($1, $2, $3))",
     )
     .bind(tenant_id)
     .bind(feed_id)

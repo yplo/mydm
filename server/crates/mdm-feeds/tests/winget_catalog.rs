@@ -23,7 +23,13 @@ fn reads_every_package_with_tags_and_monikers() {
     assert_eq!(z.version, "26.06");
     assert_eq!(z.publisher.as_deref(), Some("7zip"));
     assert_eq!(z.keywords.as_deref(), Some("7zip archiver compression zip"));
+    assert_eq!(
+        z.products,
+        ["{23170f69-40c1-2702-2409-000001000000}", "7-zip"]
+    );
+    assert_eq!(z.makers, ["igorpavlov"]);
     let n = get("M2Team.NanaZip");
+    assert!(n.products.is_empty() && n.makers.is_empty());
     assert_eq!(n.name.as_deref(), Some("NanaZip"));
     assert_eq!(n.keywords.as_deref(), Some("nanazip archiver zip"));
     // A name longer than a page: read through its overflow pages.

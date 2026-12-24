@@ -1,6 +1,6 @@
 # CIS hardening templates
 
-MyDM ships ready-made hardening policies for Windows 11, Windows Server member servers, Ubuntu 24.04 and 26.04 LTS, Rocky Linux 9 and 10, Red Hat Enterprise Linux 9 and AlmaLinux 9, and Android, each at **Level 1** (essential hardening that keeps a device fully usable) and **Level 2** (stricter, for high-security devices; it holds all of Level 1). They follow the recommendations of the CIS Benchmarks, so a device that has one applied can be checked against the benchmark recommendation by recommendation.
+MyDM ships ready-made hardening policies for Windows 11, Windows Server member servers, Ubuntu 24.04 and 26.04 LTS, Rocky Linux 9 and 10, Red Hat Enterprise Linux 9 and AlmaLinux 9, FreeBSD 14, and Android, each at **Level 1** (essential hardening that keeps a device fully usable) and **Level 2** (stricter, for high-security devices; it holds all of Level 1). They follow the recommendations of the CIS Benchmarks, so a device that has one applied can be checked against the benchmark recommendation by recommendation.
 
 > These templates are written by MyDM. They name CIS recommendation numbers so you can look each one up in your own copy of the benchmark, but they don't contain CIS's text and are not produced, certified or endorsed by CIS. For the complete, licensed benchmark content, import your CIS SecureSuite XCCDF/OVAL files on the **Compliance** page.
 
@@ -19,6 +19,7 @@ MyDM ships ready-made hardening policies for Windows 11, Windows Server member s
 - [For developers](#for-developers)
 - [Services in the Windows templates](#services-in-the-windows-templates)
 - [Services in the Linux templates](#services-in-the-linux-templates)
+- [FreeBSD templates](#freebsd-templates)
 <!-- toc:end -->
 
 ## What is in a template
@@ -27,7 +28,7 @@ Each desktop template is a normal policy with two kinds of settings:
 
 | Part | What it does |
 | --- | --- |
-| **Enforcing settings** | Settings MyDM applies and keeps in place, like any other policy setting. Windows: `windows.security_policy@1` (password and lockout policy, user rights, advanced audit policy, security options), `windows.group_policy@1` (Administrative Template values for the computer and for every user, written to Registry.pol as the Group Policy editor does, including the Defender Firewall profiles) and `windows.registry@1` (start type of services Level 1 or 2 turns off). Linux: `linux.sysctl@1` (kernel network and process parameters), `desktop.password@1` (password length, classes, history, lockout and age) and, on workstations, `desktop.screen_lock@1`. |
+| **Enforcing settings** | Settings MyDM applies and keeps in place, like any other policy setting. Windows: `windows.security_policy@1` (password and lockout policy, user rights, advanced audit policy, security options), `windows.group_policy@1` (Administrative Template values for the computer and for every user, written to Registry.pol as the Group Policy editor does, including the Defender Firewall profiles) and `windows.registry@1` (start type of services Level 1 or 2 turns off). Linux: `linux.sysctl@1` (kernel network and process parameters), `desktop.password@1` (password length, classes, history, lockout and age) and, on workstations, `desktop.screen_lock@1`. FreeBSD: `freebsd.sysctl@1` (kernel parameters), `freebsd.rc_conf@1` (services and `rc.conf`) and `desktop.password@1` (password age). |
 | **Compliance profile** | A `desktop.compliance_profile@1` setting in **audit** mode that tests every recommendation in the template once a day and after every policy change, and reports pass or fail per rule on the **Compliance** page and the device page. Each rule names its CIS recommendation number and level. |
 
 Recommendations that MyDM has no setting for yet are **report-only**: the profile tests and reports them, but nothing changes them on the device. Each template's description says how many of its rules are enforced and how many are report-only. On Linux the kernel parameters, password rules and [services](#services-in-the-linux-templates) are enforced and the rest is report-only today (kernel modules, separate partitions, SSH server options, sudo, the firewall, file permissions, audit rules), because MyDM has no setting types that edit those files yet; on Windows almost everything is enforced, apart from site-specific items (renaming the Administrator and Guest accounts, the sign-in message) and the Windows Update items, which MyDM's own update settings manage.
@@ -43,6 +44,7 @@ The Android templates are settings (screen lock and passcode, lock-screen featur
 | RHEL 9 family server / workstation | CIS Red Hat Enterprise Linux 9 v3.0.0, Server / Workstation; the same numbers as Rocky Linux 9 v3.0.0 | 148 / 191, 144 / 188 |
 | Rocky Linux 9 server / workstation | CIS Rocky Linux 9 v3.0.0, Server / Workstation | 148 / 191, 144 / 188 |
 | Rocky Linux 10 server / workstation | CIS Rocky Linux 10 v1.0.0, Server / Workstation; the CIS RHEL 10 v1.0.1 benchmark has the same numbers | 147 / 191, 143 / 187 |
+| FreeBSD 14 | CIS FreeBSD 14 v1.0.1 (it has no server and workstation profiles) | 99 / 157 |
 | Android hardening | Device-management items of the CIS Google Android Benchmark 1.6.0 | 9 / 9 |
 
 ## Applying a template
@@ -53,6 +55,7 @@ The Android templates are settings (screen lock and passcode, lock-screen featur
 3. Read the settings, change what your site needs, and turn off rules that don't apply with **tailoring** in the compliance profile (each with a reason, so auditors see why). The profile's rules are a table in the policy editor: search them, filter by severity, framework or state, untick **On** to turn a rule off, or **Change value** to expect another value (registry, kernel parameter and security policy checks, keeping the rule's comparison); the reason shows under the rule, and the arrow button takes it back to the benchmark. **Edit as JSON** and **Load from a file** stay for anything else. Typical changes:
    - Windows: give *Create symbolic links* to Virtual Machines on Hyper-V hosts; keep Remote Desktop or the Server service on Level 2 machines that need them; write your own sign-in message.
    - Linux: remove the settings of services this group needs, such as `nginx.service` on web servers or `cups.service` on desktops that print (see [Services in the Linux templates](#services-in-the-linux-templates)); on container hosts and routers, remove `net.ipv4.ip_forward` and the `net.ipv4.conf.*.forwarding` values from the kernel parameters setting and turn those rules off; the Level 2 rule for the `overlay` module fails wherever containers run; on Ubuntu Level 2 keep `squashfs` loadable if you use snaps.
+   - FreeBSD: see [FreeBSD templates](#freebsd-templates).
 4. Assign the policy to a **test group** first. Watch the **Compliance** page: enforced rules turn green after the next sync, report-only rules show what is left to fix by hand.
 5. Roll it out to the remaining groups. To undo, unassign the policy: every enforced value goes back to what the device had before.
 
@@ -111,9 +114,10 @@ Templates for **NIST SP 800-53 Rev. 5** (the Moderate baseline) and **PCI DSS 4.
 | `…-windows-server` | Windows Server 2022 and 2025 member servers | 249 | 231 |
 | `…-ubuntu-server`, `…-ubuntu-workstation` | Ubuntu 24.04 | 161 each | 158 each |
 | `…-rhel9-server`, `…-rhel9-workstation` | RHEL 9, Rocky Linux 9, AlmaLinux 9 | 160, 158 | 157, 155 |
+| `…-freebsd14` | FreeBSD 14, also usable on 15 | 136 | 133 |
 | `…-android` | Fully managed Android devices | 12 | 10 |
 
-The names start with `nist-800-53r5` or `pci-dss-4`. There is no FreeBSD template.
+The names start with `nist-800-53r5` or `pci-dss-4`.
 
 - **They cover only what a device can meet by its settings.** Most of either standard is about people, networks and records. A device that passes every rule meets the device's share of the controls listed, and the templates don't make an organization compliant. They are written by MyDM and not produced, certified or endorsed by NIST or the PCI Security Standards Council. Have your assessor confirm which controls a rule counts towards.
 - **Where the numbers come from.** The mapping is MyDM's own. Its numbers were checked on 7 Dec 2026 against NIST's published Moderate baseline and the PCI DSS 4.0 requirement list of the ComplianceAsCode project, and its meaning against the NIST references in DISA's Windows 11 STIG and in ComplianceAsCode's Linux rules where those cover the same setting. It is not a copy of them: some rules name a different control that fits the setting.
@@ -181,7 +185,7 @@ The same command writes the DISA STIG templates `stig-*.json`. `stig-rules.mjs` 
 
 The Microsoft baseline templates `schema/templates/ms-baseline-*.json` are generated too, by the same code as the import: `schema/templates/msbaseline/*.json` holds what each GPO of a baseline sets in readable form (registry values, security template and audit lines), and `cargo run -p mdm-admx --example msbaseline -- build` runs `mdm_admx::gpo::convert` over it, so a template is exactly what importing that SCT release gives. To follow a new release, download it and run `cargo run -p mdm-admx --example msbaseline -- list <zip>`, then `extract <zip> schema/templates/msbaseline/<name>.json --id … --name … --release … --source … --gpo …` (the command line of each current file is in its `source` and `gpos`; `--delta` adds Microsoft's change for PCs that are not domain members), and `build`. The test `templates_match_their_data_files` (`mdm-admx`) fails when a template is out of date, and `cis_templates.rs` also checks that a device holding the enforced values of each Microsoft template passes every enforced rule.
 
-The template files `schema/templates/cis-*.json` are generated: edit the control lists in `schema/templates/cis/` (`windows.mjs`, `linux.mjs`, `android.mjs`; one definition per recommendation holds both its check and its fix) and run `node schema/templates/cis/build.mjs`. CI runs it with `--check`. `server/services/mdm-api/tests/cis_templates.rs` checks that every rule names its recommendation and level, that Level 2 holds every Level 1 rule unchanged, that every remediation is part of a setting of the template, and that a device holding exactly the enforced values passes every enforced rule.
+The template files `schema/templates/cis-*.json` are generated: edit the control lists in `schema/templates/cis/` (`windows.mjs`, `linux.mjs`, `freebsd.mjs`, `android.mjs`; one definition per recommendation holds both its check and its fix) and run `node schema/templates/cis/build.mjs`. CI runs it with `--check`. `server/services/mdm-api/tests/cis_templates.rs` checks that every rule names its recommendation and level, that Level 2 holds every Level 1 rule unchanged, that every remediation is part of a setting of the template, and that a device holding exactly the enforced values passes every enforced rule.
 
 ## Services in the Windows templates
 
@@ -214,3 +218,45 @@ that aren't installed count as compliant. Dropping the policy puts each service 
 
 Policies made from these templates before this change keep testing services without changing them;
 see [Upgrading](UPGRADING.md).
+
+## FreeBSD templates
+
+`cis-freebsd14-l1` and `cis-freebsd14-l2` follow the CIS FreeBSD 14 Benchmark v1.0.1. `nist-800-53r5-freebsd14`
+and `pci-dss-4-freebsd14` use the same rules. CIS has no benchmark for FreeBSD 15, and DISA has no
+STIG for FreeBSD. The templates also work on FreeBSD 15, with the numbers of the FreeBSD 14
+benchmark. Simpler policies for FreeBSD are in [FreeBSD devices](FREEBSD.md#ready-made-policies).
+
+**What they change**
+
+- Kernel parameters: no forwarding, redirects or source routing, SYN cookies and address space
+  randomization on.
+- Services turned off and stopped: autofs, FTP, Dovecot, Cyrus, NFS server, NIS server, rpcbind, SNMP,
+  squid, and saving crash dumps. Kept on: `ntpd` and `syslogd`, and from Level 2 `auditd`. NIST and
+  PCI DSS keep `auditd` on too.
+- Passwords expire after 365 days (PCI DSS: 90 days).
+
+Everything else is only tested: partitions, SSH, sudo, PAM, file permissions, logging and audit classes.
+
+**Change before you assign one**
+
+- **Routers, VPN gateways, and jail or bhyve hosts that route:** remove `net.inet.ip.forwarding` and
+  `net.inet6.ip6.forwarding` from the kernel parameters and turn those rules off.
+- **Addresses from IPv6 router advertisements:** remove `net.inet6.ip6.accept_rtadv` and turn its rule off
+  if your devices get their IPv6 address that way.
+- **NFS, NIS, FTP, mail, SNMP or proxy servers:** remove the service under **Services** and, for NFS and
+  NIS, also the variable `nfs_server_enable` or `nis_server_enable`.
+- **chrony instead of ntpd:** remove `ntpd` and turn off `svc-ntpd`.
+
+**Rules that fail on a normal FreeBSD**
+
+- `svc-ipfw`: CIS asks for the ipfw firewall. MyDM's firewall setting uses pf, so turn the rule off
+  where you use pf.
+- `kmod-zfs` and `kmod-msdosfs`: systems that start from ZFS or mount their EFI partition need these
+  modules.
+- `uid0-root-only`: FreeBSD ships `toor`, a second account with UID 0. Remove it (`pw userdel toor`)
+  or accept the finding.
+- SSH rules look for the option written in `/etc/ssh/sshd_config`, even where FreeBSD's default is the
+  same value.
+
+**Not covered:** scans of the whole disk, checks across account files, rules a person must judge, and
+account lockout and password history, which FreeBSD's base system doesn't have.

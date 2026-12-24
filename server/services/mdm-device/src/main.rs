@@ -19,33 +19,9 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("connecting to PostgreSQL")?;
     // Safe to run from several services: sqlx serialises migrations with a lock.
-    mdm_db::migrate(&pool).await.context("running migrations")?;
-    // The old database-connected edge (`MDM_ROLE=edge` without `MDM_SERVER_URL`, deprecated): say
-    // so in the log and note it in the central audit log, at the start and then every day while it
-    // runs, so the upgrade wizard keeps showing admins it still runs
-    // (docs/design/network-edge-and-staging-sites.md, "Migration").
-    if std::env::var("MDM_ROLE").is_ok_and(|r| r.trim() == "edge") {
-        tracing::warn!("{}", mdm_db::edges::LEGACY_EDGE_WARNING);
-        let host = std::env::var("HOSTNAME")
-            .ok()
-            .filter(|h| !h.trim().is_empty())
-            .unwrap_or_else(|| listen.clone());
-        let pool = pool.clone();
-        tokio::spawn(async move {
-            let tenant = mdm_core::DEFAULT_TENANT_ID;
-            loop {
-                let noted = mdm_db::tenant_scope::scope(
-                    tenant,
-                    mdm_db::edges::note_legacy_edge(&pool, tenant, &host),
-                )
-                .await;
-                if let Err(e) = noted {
-                    tracing::warn!(error = %e, "could not note the old edge in the audit log");
-                }
-                tokio::time::sleep(mdm_db::edges::LEGACY_EDGE_NOTE_EVERY).await;
-            }
-        });
-    }
+    mdm_db::migrate_or_wait(&pool)
+        .await
+        .context("preparing the database")?;
 
     let listener = tokio::net::TcpListener::bind(&listen)
         .await

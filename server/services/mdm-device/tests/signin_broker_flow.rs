@@ -266,7 +266,8 @@ async fn sign_in_broker(opts: PgPoolOptions, connect: PgConnectOptions) {
         mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()]).with_kek(kek),
     );
     let dev = mdm_device::router(
-        mdm_device::AppState::new(pool.clone()).with_signin_url("https://mdm.lan/"),
+        mdm_device::AppState::new(mdm_db::roles::as_device(&pool))
+            .with_signin_url("https://mdm.lan/"),
     );
 
     let r = json_call(

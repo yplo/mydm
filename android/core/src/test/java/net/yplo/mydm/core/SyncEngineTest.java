@@ -5,6 +5,7 @@ package net.yplo.mydm.core;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import com.github.openjson.JSONArray;
@@ -47,8 +48,10 @@ public class SyncEngineTest {
     static final class FakeHttp implements SyncEngine.Http {
         JSONObject next;
         final List<JSONObject> posted = new ArrayList<>();
+        String askedEtag;
 
         public SyncEngine.Response get(String path, String etag) {
+            askedEtag = etag;
             return new SyncEngine.Response(200, next.toString(), "\"e\"");
         }
 
@@ -235,6 +238,22 @@ public class SyncEngineTest {
         o = engine.sync(state, NOW);
         assertTrue(o.commands.isEmpty());
         assertTrue(o.problems.get(0).contains("WRONG_ROLE"));
+    }
+
+    @Test
+    public void anotherAgentVersionAsksForTheWholePolicyOnce() throws Exception {
+        Envelope p = sign("policy_version", policyKid, policySeed, policy("p1", 1, 6));
+        http.next = response(3, p, p.payloadSha256());
+        engine.sync(state, NOW); // an agent that didn't keep its version
+        for (String version : new String[]{"26.12.18", "26.12.19"}) {
+            state.runBy(version);
+            engine.sync(state, NOW);
+            assertNull(http.askedEtag);
+            state = SyncEngine.State.fromJson(new JSONObject(state.toJson().toString()));
+            state.runBy(version);
+            engine.sync(state, NOW);
+            assertEquals("\"e\"", http.askedEtag);
+        }
     }
 
     @Test

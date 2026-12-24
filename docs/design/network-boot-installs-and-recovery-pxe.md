@@ -9,6 +9,7 @@ Design of one part of MyDM (moved from `PLAN.md` on 4 Dec 2026). The order in wh
 - [What the MDM menu decides](#what-the-mdm-menu-decides)
 - [Boot images and profiles](#boot-images-and-profiles)
 - [Answer files per OS](#answer-files-per-os)
+  - [Debian](#debian)
 - [Recovering a known device](#recovering-a-known-device)
 - [Progress, audit and RBAC](#progress-audit-and-rbac)
 - [Security](#security)
@@ -20,7 +21,7 @@ A PC with no OS, a wiped disk or a broken install boots from the network and com
 **What it covers:**
 
 - **Known device, reinstall approved:** reinstalls the OS and recovers the device to its last known state: same device group, name, policy revision, required apps and accounts (see Replace device).
-- **New hardware registered in advance** (serial, SMBIOS UUID or MAC entered or imported by CSV, with a boot profile): installs with no one at the keyboard.
+- **New hardware registered in advance** (serial, SMBIOS UUID or MAC entered or imported by CSV, with a boot profile): installs with no one at the keyboard. The CSV import (22 Dec 2026, branch `feature/boot-hardware-import`, `mdm-api/src/boot_import.rs`, `POST /api/v1/boot/hosts/import`) answers every row, first with `dry_run`, and never registers a machine that is registered already or runs an enrolled device, since registering erases it at its next network boot.
 - **Unknown hardware:** boots a small menu that asks for an enrolment code, or shows a pairing code that an admin approves in the console while picking the boot profile and device group.
 - **Everything else** boots from its local disk. A MAC address alone never wipes a disk.
 
@@ -72,11 +73,23 @@ A PC with no OS, a wiped disk or a broken install boots from the network and com
 | Ubuntu 22.04 / 24.04 / 26.04 | `casper/vmlinuz` + `casper/initrd` from the ISO, `url=` the ISO, `autoinstall ds=nocloud-net;s=http://<mdm>/boot/v1/s/{session}/` | Subiquity autoinstall (`user-data`, `meta-data`); progress through its `reporting` webhook to `/boot/v1/s/{session}/events` | `late-commands` copy the hash-checked `install.sh`, the agent package and a root-only token file into the target and enable a one-shot first-boot unit that runs the one-liner's install script, then deletes the token |
 | Rocky / Alma / RHEL 8–10 | `images/pxeboot/vmlinuz` + `initrd.img`, `inst.repo=` the ISO tree served by the MDM, `inst.ks=…/ks.cfg` | Kickstart | `%post` writes the same first-boot unit and token file |
 | Bazzite and other bootc images (Fedora Atomic, Fedora/RHEL image mode) | `images/pxeboot/vmlinuz` + `initrd.img` from Fedora's netinstall ISO, `inst.stage2=` the ISO tree (Rocky/Alma/RHEL images: `inst.repo=` as above), `inst.ks=…/ks.cfg` | Kickstart with `ostreecontainer --url=<profile's bootc_image> --transport=registry --no-signature-verification` instead of `%packages`, btrfs on Fedora; `%post` runs `bootc switch --mutate-in-place --enforce-container-sigpolicy` so later updates verify the image's signature and removes Anaconda's `multi-user.target` so the image's own default target applies (`render::kickstart_for`) | `%post` writes the first-boot unit to `/etc` (`/usr` is read-only); `install.sh` picks the static agent on `/run/ostree-booted` systems |
-| Debian 12 / 13 | netboot kernel/initrd from the image | Preseed | `late_command`, same first-boot unit |
+| Debian 13 | `install.amd/vmlinuz` + `initrd.gz` from the ISO, with the whole ISO, its loop driver, the answer file and two scripts added to the installer's root folder by the loader (see "Debian" below) | Preseed (`preseed.cfg`), without the token | `late_command` runs `debian-late.sh`: accounts, package sources, same first-boot unit and token as the others |
 | Windows 10 / 11 / Server | `wimboot` with `bootmgr`, `BCD`, `boot.sdi` and `boot.wim` from the ISO; wimboot injects `winpeshl.ini` and `mdm-agent.exe` into the WinPE RAM disk | Generated `unattend.xml` (specialize and OOBE passes: computer name, locale, OOBE skipped, accounts) | `mdm-agent.exe pe-install` in WinPE partitions the disk (GPT: EFI, MSR, Windows; MBR on BIOS), downloads `install.wim`/`install.esd` by hash from the ISO over HTTP, applies the edition with DISM, runs `bcdboot`, stages the MSI, the unattend file and a token file, and writes `SetupComplete.cmd`, which installs the MSI and enrolls. No SMB share and no Windows server needed |
 
 - The first boot enrolls with a **single-use enrollment token** made for the session: scoped to the profile's device group, expiring with the session, limited to the platform, and bound to the session's hardware (the enrolling device must report the same serial). For a recovery it also names the device it replaces (`replaces_device_id`), so the new record takes over the old one's host name and group, links to it, and the old record is retired with its certificates revoked.
 - Enrollment then runs exactly like the one-liner: pinned TLS to the root hash, device-made key, certificate, policy sync. The install is finished when the first compliance report comes in.
+
+### Debian
+
+Debian's ISOs carry no network-boot files: the installer in `install.amd/` looks for a CD drive and can't read packages over HTTP from the ISO's tree, and the netboot variant would need a signed mirror (22 Dec 2026, read from the Debian 13.8 netinst image). So `mdm_netboot::debian` does it this way:
+
+- **Boot:** the iPXE script loads kernel and initrd and adds files to the installer's root folder (iPXE's `initrd <address> <path>`): `/preseed.cfg`, `/mydm-early.sh`, `/mydm-late.sh`, the ISO's own `loop-modules` package (`debian::loop_udeb` finds it) and the ISO as `/mydm.iso`. On UEFI the kernel gets them all as `initrd=initrd.magic`. An ISO without the loop driver is refused at the menu.
+- **`debian-early.sh start`** (`preseed/early_command`) loads the driver and mounts the ISO on `/cdrom`. The installer takes a mounted `/cdrom` as it is, but then leaves out queueing `apt-cdrom-setup` and `apt-mirror-setup`, so the script does; and `cdrom-detect/hybrid` is set, or `apt-cdrom-setup` would unmount the ISO and look for a drive.
+- **`debian-early.sh disk`** (`partman/early_command`) runs with the network up: it claims the session for the installer's address, picks the first fixed disk and reports the start.
+- **No questions:** root is locked with `*`, because the installer asks for a password when it reads `!`; the mirror and update services stay off, because both ask when they can't be reached.
+- **The token** is only in `debian-late.sh`. The installer copies its answers to `/var/log/installer`, so the answer file never holds it.
+- **curl** is not on the netinst ISO: the first boot stands in for it with `wget`.
+- **Cost:** the ISO sits in memory twice while the kernel unpacks it, so a machine needs 4 GB for the 800 MB netinst image.
 
 ## Recovering a known device
 

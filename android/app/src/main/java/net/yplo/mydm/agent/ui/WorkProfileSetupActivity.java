@@ -39,6 +39,11 @@ public final class WorkProfileSetupActivity extends AgentActivity {
     private String token;
     private String pinHex;
     private boolean fromLink;
+    /**
+     * The link's details across a recreation (rotation, a theme or language change): kept only in
+     * this process's memory, never in the saved state, and dropped when the screen is finished.
+     */
+    private static String[] held;
     private TextView error;
     private MaterialButton go;
 
@@ -54,10 +59,26 @@ public final class WorkProfileSetupActivity extends AgentActivity {
             token = u.getQueryParameter("t");
             pinHex = pinFromB64(u.getQueryParameter("p"));
             fromLink = server != null && token != null && server.startsWith("http");
+            held = fromLink ? new String[] {server, token, pinHex} : null;
+            // Which parts arrived, never their values (the token is a secret).
+            android.util.Log.i("mdm.setup", "enroll link: server " + (server != null) + ", token " + (token != null)
+                    + ", pin " + (pinHex != null) + ", usable " + fromLink);
+        } else if (b != null && held != null) {
+            // Recreated after a configuration change: the link was taken off the intent below.
+            server = held[0];
+            token = held[1];
+            pinHex = held[2];
+            fromLink = true;
         }
         // The link's details are not kept with the activity (recents, a restored task).
         getIntent().setData(null);
         render();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (isFinishing()) held = null;
+        super.onDestroy();
     }
 
     static String pinFromB64(String p) {
@@ -215,7 +236,7 @@ public final class WorkProfileSetupActivity extends AgentActivity {
     static String host(String url) {
         try {
             String h = Uri.parse(url).getHost();
-            return h == null ? url : h;
+            return h == null ? url : net.yplo.mydm.core.DeviceAddress.shown(h);
         } catch (RuntimeException e) {
             return url;
         }

@@ -15,12 +15,20 @@ netinstall ISO, whose profile installs a container image:
 
   python server/deploy/lab-netboot-setup.py --static agent/dist/mydm-agent-<v>-x86_64 \
       --iso fedora=<Fedora-Everything-netinst-x86_64-45.iso> --bootc ghcr.io/ublue-os/bazzite:stable
+
+The administrator of the group's policies (docs/NETBOOT.md "The administrator from the policies"):
+`--managed-admin labco-admin` beside the options above puts it in the group's policy and ticks the
+option in the profiles. After the machine has installed and enrolled, check that the agent took the
+installer's account over (PASS / FAIL, waits up to ten minutes):
+
+  python server/deploy/lab-netboot-setup.py --managed-admin labco-admin --check <host name>
 """
 import argparse
 import hashlib
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -70,6 +78,25 @@ def upload_content(path, media):
     return digest
 
 
+def check_managed(name, hostname):
+    """Is the account's password in the vault? The agent makes a missing account too, so also see
+    that the installer made it: on Linux it takes the profile's SSH key (`ssh <name>@<machine>`),
+    on Windows `net user <name>` shows a password set before the enrollment's event."""
+    applied, dev = [], None
+    for _ in range(60):
+        dev = next((d for d in call("GET", "/devices?hide_retired=true")["items"]
+                    if (d.get("hostname") or "").lower() == hostname.lower()), None)
+        if dev:
+            applied = [v for v in call("GET", f"/devices/{dev['id']}/credentials").get("versions", [])
+                       if v["account"] == name and v["status"] == "applied"]
+            if applied:
+                break
+        time.sleep(10)
+    print(("PASS: " if dev else "FAIL: ") + f"{hostname} is enrolled")
+    print(("PASS: " if applied else "FAIL: ") + f"the password of {name} is in the vault")
+    sys.exit(0 if applied else 1)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--deb")
@@ -79,7 +106,13 @@ def main():
     ap.add_argument("--msi")
     ap.add_argument("--version", default="0.3.0")
     ap.add_argument("--iso", action="append", default=[], help="family=path")
+    ap.add_argument("--managed-admin", help="name of the administrator the group's policy makes")
+    ap.add_argument("--check", help="host name of an installed machine: check its --managed-admin")
     a = ap.parse_args()
+    if a.check:
+        if not a.managed_admin:
+            ap.error("--check needs --managed-admin")
+        check_managed(a.managed_admin, a.check)
 
     releases = call("GET", "/agent-releases") or []
     have = json.dumps(releases)
@@ -109,6 +142,9 @@ def main():
         {"type": "desktop.credential_rotation@1", "value": {"account": "labadmin", "length": 24}},
         {"type": "mdm.agent_config@1", "value": {"poll_interval_secs": 60}},
     ]
+    if a.managed_admin:
+        settings.append({"type": "desktop.credential_rotation@1", "id": "company-admin", "value": {
+            "account": a.managed_admin, "create_if_missing": True, "existing": "refuse"}})
     if app_value:
         settings.insert(0, {"type": "desktop.applications@1", "id": "lab-app", "value": app_value})
     ver = call("POST", f"/policies/{pid}/versions", {"settings": settings})["version"]
@@ -131,7 +167,7 @@ def main():
                     "windows_timezone": "Singapore Standard Time",
                     "accounts": [{"name": "labadmin", "full_name": "Lab Admin", "admin": True},
                                  {"name": "alice", "full_name": "Alice Example"}],
-                    "ssh_server": True}
+                    "ssh_server": True, "managed_admin": bool(a.managed_admin)}
         if fam == "fedora":
             settings["bootc_image"] = a.bootc or "ghcr.io/ublue-os/bazzite:stable"
         for k in (os.environ.get("SSH_KEY"), key):

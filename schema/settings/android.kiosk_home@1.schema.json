@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/android.kiosk_home@1",
+  "title": "Kiosk home screen (Android)",
+  "description": "How the home screen of a multi-app kiosk looks: its own wallpaper, how many apps fit in a row and a column, the size of the icons, and a bar that says when an app is being installed. Leave a field out to keep the launcher's own choice.",
+  "x-category": "Device",
+  "x-platforms": [
+    "android"
+  ],
+  "x-impact": "The kiosk's home screen is drawn again at the next sync. It does nothing without a multi-app kiosk (setting \"Kiosk (Android)\"). The phone's own wallpaper is not changed, so nothing has to be put back when the kiosk ends.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "needs MyDM's own kiosk launcher, which AMAPI mode doesn't use yet",
+    "checked_against": "androidmanagement v1, 2026-11"
+  },
+  "type": "object",
+  "properties": {
+    "wallpaper": {
+      "type": "object",
+      "title": "Wallpaper",
+      "description": "Shown behind the kiosk's apps only. Leave it out to show the phone's own wallpaper, or the one of \"Wallpaper (Android)\".",
+      "required": [
+        "image"
+      ],
+      "properties": {
+        "image": {
+          "type": "object",
+          "title": "Picture",
+          "x-editor": "image",
+          "x-image": {
+            "kind": "wallpaper",
+            "width": 1440,
+            "height": 3120,
+            "formats": [
+              "png",
+              "jpeg"
+            ]
+          },
+          "description": "PNG or JPEG in the shape of the screen, e.g. 1440 × 3120. It fills the screen; what does not fit is cut off at the edges.",
+          "required": [
+            "sha256"
+          ],
+          "properties": {
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "title": "SHA-256 of the image in the content store"
+            },
+            "size": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 31457280,
+              "title": "Size in bytes"
+            },
+            "name": {
+              "type": "string",
+              "pattern": "^[^/\\\\:*?\"<>|]{1,100}$",
+              "title": "File name"
+            }
+          }
+        }
+      }
+    },
+    "columns": {
+      "type": "integer",
+      "minimum": 3,
+      "maximum": 6,
+      "title": "Apps in a row",
+      "description": "Lowered on a screen too narrow for icons a finger can hit."
+    },
+    "rows": {
+      "type": "integer",
+      "minimum": 3,
+      "maximum": 8,
+      "title": "Rows on a page",
+      "description": "The first page's top row holds the kiosk's title. Lowered on a screen that is too short, also when held sideways."
+    },
+    "icon_size": {
+      "type": "string",
+      "enum": [
+        "small",
+        "medium",
+        "large"
+      ],
+      "default": "medium",
+      "title": "Icon size",
+      "x-enum-descriptions": {
+        "small": "Small",
+        "medium": "Medium (the launcher's own size)",
+        "large": "Large"
+      }
+    },
+    "show_installs": {
+      "type": "boolean",
+      "default": true,
+      "title": "Say when an app is being installed",
+      "description": "A bar at the bottom of the home screen while one of the kiosk's apps is installed or updated, waits for Wi-Fi or could not be installed. It can't be tapped."
+    }
+  }
+}

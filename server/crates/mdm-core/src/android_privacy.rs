@@ -43,8 +43,8 @@ pub fn is_personal(mode: Option<&str>) -> bool {
 /// Hardware fields never kept for a personal phone.
 const HARDWARE_FIELDS: [&str; 3] = ["serial", "imeis", "mac_addresses"];
 /// Whole sections never kept for a personal phone: its networks, and what is plugged into it
-/// (`usb`, docs/design/usb-device-control.md "Build spec: USB on Android").
-const SECTIONS: [&str; 2] = ["network", "usb"];
+/// (`usb`, docs/design/usb-device-control.md "Build spec: USB on Android"), and its games.
+const SECTIONS: [&str; 3] = ["network", "usb", crate::games::SECTION];
 
 /// Whether a compliance rule may read `fact` on a device in `mode`. On a personal phone only what
 /// belongs to the work profile and what an employer needs to protect it: never the owner's own

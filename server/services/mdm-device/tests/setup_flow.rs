@@ -120,13 +120,24 @@ async fn new_installation_gets_feeds_and_demo(opts: PgPoolOptions, connect: PgCo
         count(&pool, "app_feeds WHERE credential_enc IS NOT NULL").await,
         0
     );
-    // People, company and helpdesk wait for the region.
+    // People, company and helpdesk wait for the region, and so do the waiting devices.
+    assert_eq!(count(&pool, "waiting_devices").await, 0);
     assert_eq!(count(&pool, "end_users").await, 0);
     assert!(run_pending(&st).await.unwrap(), "the region step waits");
     assert_eq!(count(&pool, "end_users").await, 0);
     set_region(&pool, "SG").await;
     run_pending(&st).await.unwrap();
     assert_eq!(count(&pool, "end_users").await, 8);
+    // Prepared for an emulator and two VMs, each with its group and person, and without a code:
+    // one is shown once, when somebody asks for it.
+    assert_eq!(
+        count(
+            &pool,
+            "waiting_devices WHERE device_group_id IS NOT NULL AND primary_user_id IS NOT NULL AND token_id IS NULL"
+        )
+        .await,
+        mdm_api::setup::DEMO_WAITING.len() as i64
+    );
     // Eight different people from the region's list, with the slots' employee IDs.
     let (_, sg) = demo_region("SG");
     let people: Vec<(String, Option<String>)> =

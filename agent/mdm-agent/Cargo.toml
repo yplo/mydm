@@ -48,6 +48,8 @@ winresource.workspace = true
 md-5.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+# Icons of installed apps, from the programs and .ico files Windows lists them with.
+mdm-pkgicon.workspace = true
 winreg.workspace = true
 windows-service.workspace = true
 windows-sys.workspace = true
@@ -66,7 +68,7 @@ ed25519-dalek.workspace = true
 mdm-api.workspace = true
 mdm-device.workspace = true
 mdm-http.workspace = true
-mdm-db.workspace = true
+mdm-db = { workspace = true, features = ["test-support"] }
 mdm-signer.workspace = true
 mdm-pki.workspace = true
 mdm-content.workspace = true

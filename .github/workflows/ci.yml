@@ -222,9 +222,10 @@ jobs:
           node-version: lts/*
           cache: npm
           cache-dependency-path: console/package-lock.json
-      # The CIS, NIST and PCI DSS templates are built from schema/templates/cis and frameworks: the written files must match.
+      # The CIS, NIST, PCI DSS, STIG and untrusted device templates are built from schema/templates/cis, frameworks and untrusted: the written files must match.
       - run: node schema/templates/cis/build.mjs --check
       - run: node schema/templates/frameworks/build.mjs --check
+      - run: node schema/templates/untrusted/build.mjs --check
       - run: npm ci && npm test && npm run build
         working-directory: console
 

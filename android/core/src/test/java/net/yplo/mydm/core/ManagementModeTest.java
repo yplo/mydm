@@ -101,6 +101,7 @@ public class ManagementModeTest {
         s.put("hardware", new JSONObject().put("model", "Pixel").put("serial", "ABC").put("imeis", new JSONArray().put("1234")));
         s.put("network", new JSONObject().put("interfaces", new JSONArray()));
         s.put("apps", new JSONArray());
+        s.put("games", new JSONObject().put("games", new JSONArray()));
         s.put("downloads", new JSONObject().put("network", new JSONObject().put("roaming", true)).put("held", new JSONArray()));
         JSONObject cope = new JSONObject(s.toString());
         ManagementMode.stripInventory(ManagementMode.BYOD, s);
@@ -108,6 +109,7 @@ public class ManagementModeTest {
         assertFalse(s.getJSONObject("hardware").has("imeis"));
         assertEquals("Pixel", s.getJSONObject("hardware").getString("model"));
         assertFalse(s.has("network"));
+        assertFalse(s.has("games"));
         assertTrue(s.has("apps"));
         assertFalse(s.getJSONObject("downloads").has("network"));
         assertTrue(s.getJSONObject("downloads").has("held"));
@@ -115,6 +117,7 @@ public class ManagementModeTest {
         assertTrue(cope.getJSONObject("downloads").has("network"));
         assertTrue(cope.getJSONObject("hardware").has("serial"));
         assertTrue(cope.has("network"));
+        assertTrue(cope.has("games"));
         assertNull(ManagementMode.place(ManagementMode.COPE, "device", "android.password").reason);
     }
 

@@ -1,6 +1,8 @@
 # mdm-supervisor: PID 1 of the container
 
-Starts the services of `MDM_ROLE` (`server`: `mdm-api`, `mdm-device`, `mdm-broker`, and `mdm-staging` with `MDM_STAGING=connected`; `edge`: `mdm-device`; `staging`: `mdm-staging`), restarts them when they exit, and reports health on `MDM_SUPERVISOR_LISTEN` (default `127.0.0.1:8090`).
+Starts the services of `MDM_ROLE` (`server`: `mdm-api`, `mdm-device`, `mdm-broker`, and `mdm-staging` with `MDM_STAGING=connected`; `edge`: `mdm-edge`; `staging`: `mdm-staging`), restarts them when they exit, and reports health on `MDM_SUPERVISOR_LISTEN` (default `127.0.0.1:8090`).
+
+As PID 1 it runs as two processes: the first only starts the second, passes signals on to it and collects every process that ends (`init.rs`), so health checks that ran into their timeout don't pile up as zombies.
 
 When `MDM_PUBLIC_LISTEN` is set (the image sets `0.0.0.0:8080`) it owns the console port: while `mdm-api` starts or is down it serves the status page (`status.html`) with the start-up steps services report as `MDM-PROGRESS {json}` lines, `503 starting` for `/api/…`, and always `/system/v1/status`, `/system/v1/events` and `/system/v1/resources` (memory per service, disk space and speed, link speed for the sizing panel). `mdm-api` reports how backups stand as `MDM-BACKUP {json}` lines (state `off`, `none`, `done`, `failed` or `unverified` and two times, nothing else since the page is public); the status document carries them as `backup` and `backup_warning`, and the page shows the warning when backups are off, failed, unverified, missing or more than 36 hours old. Once the API answers it forwards to it with a fresh per-start `MDM_INTERNAL_KEY`.
 
@@ -19,7 +21,7 @@ When `MDM_PUBLIC_LISTEN` is set (the image sets `0.0.0.0:8080`) it owns the cons
 ```sh
 cd server
 MDM_ROLE=server MDM_BIN_DIR=target/debug cargo run -p mdm-supervisor
-cargo test -p mdm-supervisor     # unit tests in front.rs, status.rs, resources.rs, shares.rs
+cargo test -p mdm-supervisor     # unit tests in front.rs, status.rs, resources.rs, shares.rs; tests/init.rs (Linux)
 ```
 
 ## Configuration
@@ -37,8 +39,10 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 <!-- modules:begin -->
 | File | What it holds |
 | --- | --- |
+| `db_login.rs` | A database login per service (docs/design/database-roles-per-service.md): each service gets a URL with its own role, and only `mdm-api` the owner's. |
 | `demo.rs` | Demo mode's key ceremony (docs/design/first-run-setup-recovery-and-system-status-in-the-web-admin.md, "Signing keys in demo mode"): the part of demo mode's initial setup that `mdm-api` must never do itself, because it makes **offline** … |
 | `front.rs` | The public console port (`MDM_PUBLIC_LISTEN`, 8080 in the image): the supervisor answers it so the web admin can show boot and upgrade progress while `mdm-api` isn't running (PLAN.md, "First-run setup, recovery and system status in the web … |
+| `init.rs` | PID 1 of the container: starts the supervisor proper as its child, passes signals on to it and collects every process that ends. |
 | `main.rs` | `mdm-supervisor`: PID 1 of the `mdm` container (PLAN.md, "Server deployment (Docker)"; ARCHITECTURE.md §4). |
 | `resources.rs` | What the container has to work with, for the sizing page in the web admin and the sizing step of first-run setup (PLAN.md, "Server sizing and feature recommendations"). |
 | `restore.rs` | `mdm-supervisor restore --from <backup folder> --identity <key file> [--content-dir DIR]` (docs/design/backup-upgrade-and-rollback.md, "First build"): checks the backup against its manifest, decrypts it with the offline backup key, loads … |

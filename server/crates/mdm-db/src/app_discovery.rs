@@ -134,7 +134,11 @@ pub struct Lookup {
     pub feed_id: Option<Uuid>,
     /// Results to skip (paging in the browser).
     pub skip: i32,
+    /// Only the feeds whose list the server doesn't hold.
+    pub live_only: bool,
     pub status: String,
+    /// `packages`, `feed_errors` and `feeds` (where each feed is); filled as feeds answer, so also
+    /// while the search is still `pending`.
     pub results: Option<Value>,
     pub error: Option<String>,
     pub requested_by: String,
@@ -142,7 +146,7 @@ pub struct Lookup {
     pub finished_at: Option<DateTime<Utc>>,
 }
 
-const LOOKUP_COLS: &str = "id, query, publisher, platform, app_key, feed_id, skip, status, results, error, requested_by, requested_at, finished_at";
+const LOOKUP_COLS: &str = "id, query, publisher, platform, app_key, feed_id, skip, live_only, status, results, error, requested_by, requested_at, finished_at";
 
 pub struct NewLookup<'a> {
     pub query: &'a str,
@@ -151,6 +155,7 @@ pub struct NewLookup<'a> {
     pub app_key: Option<&'a str>,
     pub feed_id: Option<Uuid>,
     pub skip: i32,
+    pub live_only: bool,
 }
 
 /// Queue a search and wake staging (`NOTIFY mdm_feed_lookup`, sent at commit). `None` when the
@@ -171,8 +176,8 @@ pub async fn request_lookup(
         return Ok(None);
     }
     let row: Lookup = sqlx::query_as(&format!(
-        "INSERT INTO feed_lookups (id, tenant_id, query, publisher, platform, app_key, requested_by, feed_id, skip)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING {LOOKUP_COLS}"
+        "INSERT INTO feed_lookups (id, tenant_id, query, publisher, platform, app_key, requested_by, feed_id, skip, live_only)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING {LOOKUP_COLS}"
     ))
     .bind(Uuid::now_v7())
     .bind(tenant_id)
@@ -183,6 +188,7 @@ pub async fn request_lookup(
     .bind(actor)
     .bind(l.feed_id)
     .bind(l.skip)
+    .bind(l.live_only)
     .fetch_one(&mut *conn)
     .await?;
     sqlx::query("SELECT pg_notify('mdm_feed_lookup', $1)")
@@ -202,22 +208,44 @@ pub async fn lookup(pool: &PgPool, tenant_id: Uuid, id: Uuid) -> sqlx::Result<Op
     .await
 }
 
-/// Claim the oldest pending search (staging), skipping ones another staging holds.
-pub async fn claim_lookup(
-    conn: &mut PgConnection,
-    tenant_id: Uuid,
-) -> sqlx::Result<Option<Lookup>> {
+/// Claim the oldest pending search (staging). No row lock is held while the feeds are asked, so
+/// their progress can be stored; a search whose staging stopped is claimed again after 3 minutes.
+pub async fn claim_lookup(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Option<Lookup>> {
     sqlx::query_as(&format!(
-        "SELECT {LOOKUP_COLS} FROM feed_lookups WHERE tenant_id = $1 AND status = 'pending'
-          ORDER BY requested_at LIMIT 1 FOR UPDATE SKIP LOCKED"
+        "UPDATE feed_lookups SET started_at = now() WHERE id = (
+            SELECT id FROM feed_lookups WHERE tenant_id = $1 AND status = 'pending'
+               AND (started_at IS NULL OR started_at < now() - interval '3 minutes')
+             ORDER BY requested_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+         RETURNING {LOOKUP_COLS}"
     ))
     .bind(tenant_id)
-    .fetch_optional(conn)
+    .fetch_optional(pool)
     .await
 }
 
+/// What a running search found so far. `false` when it was cancelled meanwhile. Each write renews
+/// the claim.
+pub async fn set_lookup_results(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    id: Uuid,
+    results: &Value,
+) -> sqlx::Result<bool> {
+    Ok(sqlx::query(
+        "UPDATE feed_lookups SET results = $3, started_at = now()
+          WHERE tenant_id = $1 AND id = $2 AND status = 'pending'",
+    )
+    .bind(tenant_id)
+    .bind(id)
+    .bind(results)
+    .execute(pool)
+    .await?
+    .rows_affected()
+        > 0)
+}
+
 pub async fn finish_lookup(
-    conn: &mut PgConnection,
+    pool: &PgPool,
     tenant_id: Uuid,
     id: Uuid,
     results: Option<&Value>,
@@ -226,15 +254,36 @@ pub async fn finish_lookup(
     sqlx::query(
         "UPDATE feed_lookups SET status = CASE WHEN $4::text IS NULL THEN 'done' ELSE 'failed' END,
                 results = $3, error = $4, finished_at = now()
-          WHERE tenant_id = $1 AND id = $2",
+          WHERE tenant_id = $1 AND id = $2 AND status = 'pending'",
     )
     .bind(tenant_id)
     .bind(id)
     .bind(results)
     .bind(error)
-    .execute(conn)
+    .execute(pool)
     .await?;
     Ok(())
+}
+
+/// Forget a search nobody waits for any more (the admin typed something else). Only the one who
+/// asked for it can; `false` when it had finished or isn't theirs.
+pub async fn cancel_lookup(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    id: Uuid,
+    actor: &str,
+) -> sqlx::Result<bool> {
+    Ok(sqlx::query(
+        "DELETE FROM feed_lookups
+          WHERE tenant_id = $1 AND id = $2 AND requested_by = $3 AND status = 'pending'",
+    )
+    .bind(tenant_id)
+    .bind(id)
+    .bind(actor)
+    .execute(conn)
+    .await?
+    .rows_affected()
+        > 0)
 }
 
 /// Drop finished searches older than a day.

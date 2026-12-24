@@ -307,3 +307,102 @@ async fn drafts_are_saved_by_authors_and_published_by_admins(
         "{actions:?}"
     );
 }
+
+/// CA certificates go by their common name (`mdm-api/src/cert_names.rs`): the editor sends none,
+/// the signed version has it, and a certificate that can't be read is a problem of the draft.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn certificates_are_named_at_publish(opts: PgPoolOptions, connect: PgConnectOptions) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let l = setup(&pool).await;
+    let (der, _) = mdm_pki::new_root("Corp Root", 5).unwrap();
+    let x509: String = mdm_pki::der_to_pem(&der)
+        .lines()
+        .filter(|l| !l.starts_with("-----"))
+        .collect();
+
+    let look = "/api/v1/certificates/inspect";
+    let (s, v) = admin(&l, Method::POST, look, Some(json!({"x509": x509}))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(
+        (&v["name"], &v["is_ca"]),
+        (&json!("Corp Root"), &json!(true))
+    );
+    assert_eq!(v["sha256"], mdm_pki::sha256_hex(&der));
+    let (s, _) = admin(&l, Method::POST, look, Some(json!({"x509": "AAAA"}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    let (s, v) = admin(
+        &l,
+        Method::POST,
+        "/api/v1/policies",
+        Some(json!({"name": "Roots"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let policy = format!("/api/v1/policies/{}", v["id"].as_str().unwrap());
+    let settings = |x509: &str| {
+        json!([
+            {"type": "desktop.ca_certificates@1", "id": "corp",
+             "platforms": ["windows", "linux", "freebsd", "android"],
+             "value": {"certificates": [{"name": "", "x509": x509, "store": "root"}]}},
+            {"type": "android.ca_certificate@1", "id": "default",
+             "value": {"GUID": "", "Type": "Authority", "X509": x509}},
+        ])
+    };
+    let (s, v) = admin(
+        &l,
+        Method::PUT,
+        &format!("{policy}/draft"),
+        Some(json!({"settings": settings("AAAA"), "base_version": null})),
+    )
+    .await;
+    assert!(s.is_success(), "{v}");
+    assert!(v["problems"].as_array().unwrap().len() >= 2, "{v}");
+
+    let (s, v) = admin(
+        &l,
+        Method::POST,
+        &format!("{policy}/versions"),
+        Some(json!({"settings": settings(&x509)})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let (_, v) = admin(&l, Method::GET, &format!("{policy}/versions/1"), None).await;
+    let signed = &v["policy"]["settings"];
+    assert_eq!(signed[0]["value"]["certificates"][0]["name"], "Corp Root");
+    assert_eq!(
+        signed[0]["platforms"],
+        json!(["windows", "linux", "freebsd"])
+    );
+    // The one made for phones because Android is ticked, then the admin's own.
+    assert_eq!(signed.as_array().unwrap().len(), 3);
+    for i in [1, 2] {
+        assert_eq!(signed[i]["type"], "android.ca_certificate@1");
+        assert_eq!(signed[i]["platforms"], json!(["android"]));
+        let id = signed[i]["value"]["GUID"].as_str().unwrap();
+        assert!(id.starts_with("Corp Root ("), "{id}");
+    }
+    assert!(signed[1]["id"]
+        .as_str()
+        .unwrap()
+        .starts_with("shared-ca-corp-"));
+
+    // For phones alone nothing of the desktop type is signed.
+    let phones = json!([{"type": "desktop.ca_certificates@1", "id": "corp", "platforms": ["android"],
+        "value": {"certificates": [{"x509": x509}]}}]);
+    let (s, v) = admin(
+        &l,
+        Method::POST,
+        &format!("{policy}/versions"),
+        Some(json!({"settings": phones})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let (_, v) = admin(&l, Method::GET, &format!("{policy}/versions/2"), None).await;
+    let signed = v["policy"]["settings"].as_array().unwrap();
+    assert_eq!(signed.len(), 1);
+    assert_eq!(signed[0]["type"], "android.ca_certificate@1");
+}

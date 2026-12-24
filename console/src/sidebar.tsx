@@ -14,8 +14,9 @@ const keyOf = (n: NavNode, depth: number) => `${depth}:${n.label}`;
 
 /** How many items wait for an admin on a page. */
 function Waiting({ path, status }: { path: string; status?: string }) {
-  const [rows] = useLoad<{ status?: string }[]>(path);
-  const n = rows?.filter((r) => !status || r.status === status).length ?? 0;
+  // A plain list, or a paged one (`{items, total}`), whose total counts every page.
+  const [got] = useLoad<{ status?: string }[] | { total: number }>(path);
+  const n = Array.isArray(got) ? got.filter((r) => !status || r.status === status).length : (got?.total ?? 0);
   return n > 0 ? <span className="nav-count" title={tn(n, "{n} waiting", "{n} waiting")}>{n}</span> : null;
 }
 

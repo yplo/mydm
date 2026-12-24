@@ -29,6 +29,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | --- | --- |
 | `admin_access.rs` | Temporary admin rights requests (PLAN.md, "Temporary admin rights"; docs/contracts/v1.md §18). |
 | `admx.rs` | Imported Administrative Templates (docs/contracts/v1.md §16). |
+| `agent_retention.rs` | Which of the publisher's agent packages the nightly cleanup removes, and which it only takes off the list (docs/design/agent-and-server-updates-from-the-console.md, "Housekeeping"). |
 | `agent_updates.rs` | Agent and server updates from the console (PLAN.md, "Agent and server updates from the console"): the publisher's agent index and its packages (downloaded only when first needed), per-group rollout rules, Update now targets, halted … |
 | `api_tokens.rs` | API tokens with a role and scope (PLAN.md, "Role-based access control for admins"). |
 | `app_control.rs` | Application allow and block lists (PLAN.md, "Application allow and block lists (app control)"). |
@@ -46,6 +47,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `cleanup.rs` | Nightly cleanup (PLAN.md, "One place for apps and updates": retention): what to revoke, retire and delete. |
 | `codesign.rs` | Code-signing and time-stamping certificates, and uploads signed into new copies (docs/design/code-signing.md; migration 20261216000600). |
 | `commands.rs` | Per-device command outbox and compliance reports (docs/contracts/v1.md §6-7; ARCHITECTURE.md §9.3). |
+| `company_admin.rs` | The company administrator (docs/design/company-admin-and-default-sign-in.md): which local administrator the published policies make, and the devices the upgrade wizard's review is about. |
 | `compliance.rs` | Compliance profile results (PLAN.md, Compliance configuration; docs/contracts/v1.md §20). |
 | `compliance_actions.rs` | Compliance actions (docs/design/compliance-configuration.md, "Actions when a device isn't compliant"): each device group's plan of steps, every device's current non-compliance and quarantine, and the lookups network access control systems … |
 | `compliance_refs.rs` | Compliance by framework (PLAN.md, "Compliance configuration", Microsoft security baselines): the framework controls each rule of a published `desktop.compliance_profile@1` serves (its `references`, e.g. |
@@ -57,11 +59,13 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `deployments.rs` | Trial, A/B and gradual deployment of approved app versions (`app`) and Windows updates (`os_update`), with the phases of agent releases (`mdm_core::updates`; PLAN.md, "Agent and server updates from the console"). |
 | `device_sso.rs` | Silent single sign-on on managed devices (contract §41): the session an OS sign-in starts, device-user certificates, what the server checked at the sign-in, and the one-time tickets that take a browser from the certificate address to the … |
 | `devices.rs` | Device registry. |
+| `driver_packages.rs` | Driver packages for Linux and FreeBSD (docs/design/driver-updates-on-every-platform.md): the hardware feed packages declare (`driver_package_hardware`, written by staging), packages linked to a hardware ID by hand (`driver_package_links`), … |
 | `drivers.rs` | Driver updates from the MDM's cache (PLAN.md, "Driver updates from Windows Update"): the fleet's hardware IDs to look up (`driver_lookups`), candidate drivers found in the Microsoft Update Catalog with their cached file once approved … |
 | `edges.rs` | Sites and their edges (docs/design/network-edge-and-staging-sites.md, phase 1): a site is a branch location with the device groups it serves; an edge is a content cache there that joins with a one-time token and then authenticates with its … |
 | `end_users.rs` | Device users: the people who use managed devices, as opposed to console accounts (`users.rs`). |
 | `envelope_signatures.rs` | Signatures added to envelopes after they were stored (dual signing, docs/contracts/v1.md §29): insert-only, keyed by payload type, payload SHA-256 and key, attached when an envelope is served. |
 | `feed_packages.rs` | Package lists of feeds, for the console's package browser and name suggestions (PLAN.md, "Upstream updates", package browser and offline search cache): the full index of apt and F-Droid repositories (checked against their signature), and … |
+| `games.rs` | Games across the fleet, read from the inventory section `games` (docs/design/games-inventory.md). |
 | `group_membership.rs` | The counter of signed group lists (`group_membership@1`, docs/contracts/v1.md §7). |
 | `groups.rs` | Device groups (PLAN.md, "Groups and targeting"): create, list, check, and `archive`, which deletes a group by marking it deleted and renaming it so its history is kept. |
 | `icon_sizes.rs` | How large the apps' icons are, and what an app shows instead of a small one (docs/design/console-look-and-feel-icons-and-layout.md, "Build spec: sharper icons"). |
@@ -72,6 +76,8 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `keys.rs` | Signing-key inventory and key manifests (see `mdm_core::keys`). |
 | `lib.rs` | PostgreSQL access for the MDM server: migrations and one module per area. |
 | `locations.rs` | Device locations and location sites (docs/contracts/v1.md §42): reports are insert-only and idempotent per (device, at, trigger); each is matched to a site by BSSID, then SSID, then the device's reported subnets, offline, and the site's … |
+| `naming.rs` | Device naming rules and the devices named by them (docs/design/device-naming-rules.md). |
+| `network_reports.rs` | Network troubleshooter reports (docs/design/network-troubleshooter.md): insert-only, one per device and start time, pruned by the nightly history cleanup. |
 | `oidc.rs` | Identity provider settings (`identity_providers`, one per tenant), OIDC login state and admin sessions (PLAN.md, "Role-based access control for admins": "OIDC and LDAP groups map to admin roles"; … |
 | `os_catalog.rs` | Downloading the Windows update catalog (table `os_catalog_sync`, one row per tenant; docs/design/windows-updates-from-the-wsus-catalog.md, "Downloading the catalog"). |
 | `os_updates.rs` | Windows update catalog (PLAN.md, "One place for apps and updates"): the updates of the imported wsusscn2.cab, their payload files and which content-store blob holds each file. |
@@ -82,11 +88,14 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `passwords.rs` | Argon2id password hashes with a scheme prefix (`a2id$<PHC string>`), so the parameters can be raised later and old hashes still verify. |
 | `pki.rs` | Certificate authorities and issued certificates (PLAN.md, "Built-in certificate authority"). |
 | `policies.rs` | Policies, immutable signed versions, group assignments and group manifests (PLAN.md, "Policy model"; docs/contracts/v1.md §5). |
+| `policy_stacks.rs` | Stacked policies (docs/design/policy-stacking.md): the stack a version was resolved from and the bases it used, for "Used by", the Dependencies tab and refreshing dependents. |
 | `preferences.rs` | Per-admin console preferences (PLAN.md, "Languages and translations"): today only the console language. |
 | `ransomware.rs` | Ransomware incidents (docs/contracts/v1.md §47): stored once per device and ID, then `open` until an admin resolves them ([`resolve`]) and again after [`reopen`]. |
 | `reconnect.rs` | Devices waiting to be let back into their record after their certificate ended longer ago than the recovery path renews by itself (docs/design/expired-certificates-and-reconnecting.md "Build spec: letting a device back into its record"). |
 | `releases.rs` | Signed desktop agent releases (`agent_release@1`, signed offline with the release key; README phase 5, "signed self-update with rollback"). |
+| `removal_requests.rs` | Removal requests (docs/design/removal-requests.md): `unenroll_requests`. |
 | `replacements.rs` | Device replacements (docs/contracts/v1.md §43): an admin names the device new hardware replaces; enrollment links the new record to it; a background step wipes and retires the old one as chosen. |
+| `reported_icons.rs` | Icons of installed apps, as devices report them (docs/design/console-look-and-feel-icons-and- layout.md, "Build spec: icons of installed apps"): what to ask a device for, what it sent, and the server's own drawing of it. |
 | `roles.rs` | Restricted PostgreSQL roles for services that don't own the schema (staging hardening, 30 Nov 2026 security review; PLAN.md, per-service DB roles). |
 | `root_policy.rs` | MyDM's roots on every device (docs/design/default-agent-policies.md): the tenant's policy with the trust store settings for MyDM's root CAs, assigned by the server to every device group, and the group whose manifest devices without a group … |
 | `saml.rs` | SAML 2.0 service provider state (docs/design/identity-sso-and-sign-in-security.md, "SAML 2.0"): the SAML columns of `identity_providers`, SAML login rows in `oidc_logins` (`protocol = 'saml'`), the replay cache `saml_assertions_seen` and … |
@@ -102,7 +111,9 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `sso.rs` | MyDM as an OpenID Connect provider for web apps (docs/design/identity-sso-and-sign-in-security.md, "MyDM as an identity provider (SSO for web apps)"): registered apps and their secrets, sign-ins in progress, SSO sessions, authorization … |
 | `staging_bundles.rs` | Rows of the staging bundles, server side (docs/design/network-edge-and-staging-sites.md, "Remote staging: design (phase 2)", step c): what a **work** bundle carries to a remote staging machine, and how a **results** bundle from it is taken … |
 | `staging_machines.rs` | Paired remote staging machines and their results bundle keys (docs/design/network-edge-and- staging-sites.md, "Remote staging: design (phase 2)"). |
+| `storage_trend.rs` | What the content store held and what its volume had free, one row a day (`storage_daily`), for the projection of when pruning starts (docs/design/storage-limits-and-logging-controls.md, "Projection"). |
 | `store.rs` | App store requests and the unapproved catalogue devices may search (PLAN.md, "App lifecycle and internal app store": full-screen store, unapproved apps; `mdm_core::store`). |
+| `syslog.rs` | How far the audit log has been handed to a syslog server (docs/design/syslog-and-siem-forwarding.md). |
 | `tenant_scope.rs` | Row-level security's tenant (docs/design/multi-tenancy.md, "Row-level security"; owner, 5 Dec 2026). |
 | `tokens.rs` | One-time, expiring enrollment tokens tied to a device group (PLAN.md, Security design). |
 | `trace_learning.rs` | App versions an allow list learns from install traces (docs/design/app-provenance-tracing.md, "Learnt traces in policy"): the traces of the list's catalog apps, and what became of each version. |
@@ -111,6 +122,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `user_sync.rs` | User settings sync storage (docs/design/user-settings-sync.md, "Policy, server, API and RBAC"; contract docs/contracts/v1.md §36): which OS accounts are linked to which device user, each person's vault header, their encrypted items with a … |
 | `users.rs` | Local console accounts, their second factors and pending sign-ins (PLAN.md, "Console sign-in: local accounts and second factors"). |
 | `vault.rs` | Credential vault storage (PLAN.md, "Credential vault: rotating device admin accounts"). |
+| `waiting_devices.rs` | Waiting devices (docs/design/waiting-devices-and-pairing-codes.md): prepared by an admin, taken over by the device that enrolls with their pairing code. |
 | `web_apps.rs` | Web app catalogue (docs/contracts/v1.md §28.1; PLAN.md "Web apps as installable apps"). |
 | `work_profile.rs` | Work profile notices (docs/design/android-work-profile-follow-ups.md, parts 1 and 3): the notice keys a work profile hands to its personal side, work apps turned off, and profiles the person removed. |
 | `wsus.rs` | Built-in WSUS endpoint: Windows Update clients and their reports (PLAN.md, "Distribution through the WSUS channel"; build plan phase 14). |

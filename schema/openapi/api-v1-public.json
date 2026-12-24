@@ -419,6 +419,42 @@
     "x-mydm-permission": "public",
     "security": []
    }
+  },
+  "/api/v1/setup/wizard/internet": {
+   "post": {
+    "operationId": "wizard.internet",
+    "summary": "Whether staging reached the feeds so far, only for who holds the setup code.",
+    "tags": [
+     "/api/v1/setup"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.wizard.Code"
+       }
+      }
+     }
+    },
+    "responses": {
+     "2XX": {
+      "description": "Success."
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "public",
+    "security": []
+   }
   }
  },
  "components": {
@@ -562,6 +598,10 @@
         "type": "null"
        }
       ]
+     },
+     "device_admin": {
+      "$ref": "#/components/schemas/core.company_admin.Choices-Input",
+      "description": "The local administrator and the MyDM sign-in in the default policies; absent: both, with the name made from the organization's name."
      }
     },
     "required": [
@@ -619,6 +659,28 @@
      "drivers": {
       "type": "boolean",
       "description": "Look up driver updates for the devices' hardware."
+     }
+    }
+   },
+   "core.company_admin.Choices-Input": {
+    "description": "What an admin chose, kept as the outcome of the setup step [`Choices::STEP`].",
+    "type": "object",
+    "properties": {
+     "admin": {
+      "type": "boolean",
+      "description": "Make the local administrator."
+     },
+     "name": {
+      "type": "string",
+      "description": "Its name; empty: made from the organization's name when the policies are published."
+     },
+     "disable_builtin": {
+      "type": "boolean",
+      "description": "Disable the built-in Windows Administrator."
+     },
+     "signin": {
+      "type": "boolean",
+      "description": "Sign-in with a MyDM username."
      }
     }
    }

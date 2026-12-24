@@ -235,6 +235,12 @@ pub const CHECKS: &[Check] = &[
         link: "#/settings/devices",
     },
     Check {
+        id: "company_admin",
+        since: "26.12.23",
+        title: "Company administrator and sign-in",
+        link: "#/settings/company-admin",
+    },
+    Check {
         id: "settings_locked_stale",
         since: "26.12.2",
         title: "Settings fixed by environment variables",
@@ -389,16 +395,15 @@ async fn run(st: &AppState, c: &Check) -> ApiResult<Outcome> {
             }
         }
         "legacy_edge" => {
-            // Seen within a week: the old edge notes itself at its start and daily while it runs.
+            // Seen within a week: an old edge noted itself at its start and daily while it ran.
             let seen = mdm_db::edges::legacy_edges_seen(&st.pool, st.tenant_id, 7).await?;
             if seen.is_empty() {
                 Outcome::NotApplicable
             } else {
                 let hosts: Vec<&str> = seen.iter().map(|(h, _)| h.as_str()).collect();
                 needs(format!(
-                    "MDM_ROLE=edge without MDM_SERVER_URL still runs on {}: {}",
-                    hosts.join(", "),
-                    mdm_db::edges::LEGACY_EDGE_WARNING
+                    "an edge on the central database ran on {} in the last week. This release no longer has that edge: it stops once its host gets this image. Add a new edge under Settings → Sites and start the host with MDM_SERVER_URL and the join token",
+                    hosts.join(", ")
                 ))
             }
         }
@@ -412,6 +417,16 @@ async fn run(st: &AppState, c: &Check) -> ApiResult<Outcome> {
                     "the Windows agent packages are not signed ({}), so the Windows install command and network installs of Windows stop before they install the agent. Use a release with signed packages or, as Owner, turn on Allow an unsigned Windows agent",
                     w.unsigned.join(", ")
                 ))
+            } else {
+                Outcome::Ok
+            }
+        }
+        "company_admin" => {
+            if crate::company_admin::undecided(st).await? {
+                needs(
+                    "decide whether devices get a local administrator named after your \
+                     organization, and whether people sign in with their MyDM username",
+                )
             } else {
                 Outcome::Ok
             }

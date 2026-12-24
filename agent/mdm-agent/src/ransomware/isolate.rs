@@ -13,7 +13,7 @@ use crate::plugins::firewall::PS_OTHER;
 use crate::sys::Sys;
 use mdm_core::Platform;
 use std::collections::BTreeSet;
-use std::net::{IpAddr, ToSocketAddrs};
+use std::net::IpAddr;
 use std::path::Path;
 
 const TABLE: &str = "mydm_isolation";
@@ -27,8 +27,7 @@ pub fn reachable(sys: &dyn Sys, server: &str) -> Vec<IpAddr> {
         match u.host_str().map(|h| h.trim_matches(['[', ']'])) {
             Some(h) if h.parse::<IpAddr>().is_ok() => keep.extend(h.parse::<IpAddr>()),
             Some(h) if sys.is_real() => keep.extend(
-                (h, port)
-                    .to_socket_addrs()
+                crate::net::resolve_blocking(h, port)
                     .into_iter()
                     .flatten()
                     .map(|a| a.ip()),

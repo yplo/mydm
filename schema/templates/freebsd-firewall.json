@@ -1,0 +1,20 @@
+{
+  "template_format": 1,
+  "id": "freebsd-firewall",
+  "name": "Firewall (FreeBSD pf)",
+  "description": "Turns on FreeBSD's pf firewall with a short rule set: everything the device starts itself goes out, SSH, ping and the IPv6 and DHCP messages networking needs come in, and every other connection from outside is blocked. The rules go into pf's anchor \"mydm\", so your own /etc/pf.conf stays as it is. Before you assign it: add a line for every service this device offers (a web server on port 443, for example), and keep the MDM reachable. Not for routers, VPN gateways or jail and bhyve hosts that forward traffic: those need rules of their own. Connections that were open before pf started may have to be opened again.",
+  "category": "Security",
+  "platforms": [
+    "freebsd"
+  ],
+  "settings": [
+    {
+      "type": "freebsd.pf@1",
+      "id": "firewall",
+      "value": {
+        "enable": true,
+        "rules": "# Nothing is filtered on the loopback interface.\npass quick on lo0 all\n\n# Everything this device starts goes out, and the answers come back in. \"flags any\" and \"sloppy\"\n# also keep connections that were open before pf was turned on, such as the agent's own: pf never\n# saw their start, so it can't check their sequence numbers.\npass out quick all flags any keep state (sloppy)\n\n# Services of this device: add a line for each one, for example\n# pass in quick proto tcp to port 443 keep state\n# SSH, also sessions that were open before pf was turned on (\"flags any\", \"sloppy\").\npass in quick proto tcp to port 22 flags any keep state (sloppy)\n\n# Ping, path MTU discovery and IPv6 neighbour discovery.\npass in quick inet proto icmp icmp-type { echoreq, unreach, timex } keep state\npass in quick inet6 proto ipv6-icmp all keep state\n\n# Answers of the DHCP servers (IPv4 and IPv6).\npass in quick inet proto udp from port 67 to port 68 keep state\npass in quick inet6 proto udp from fe80::/10 port 547 to port 546 keep state\n\n# Everything else from outside is dropped.\nblock drop in quick all"
+      }
+    }
+  ]
+}

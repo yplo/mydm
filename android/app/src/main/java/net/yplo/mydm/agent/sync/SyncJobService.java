@@ -18,6 +18,7 @@ import net.yplo.mydm.agent.AgentStore;
 import net.yplo.mydm.agent.backend.ComplianceManager;
 import net.yplo.mydm.agent.backend.DpcBackend;
 import net.yplo.mydm.agent.backend.PolicyBackend;
+import net.yplo.mydm.agent.backend.RemovalManager;
 import net.yplo.mydm.agent.net.DeviceIdentity;
 import net.yplo.mydm.agent.net.HttpClient;
 import net.yplo.mydm.core.LostMode;
@@ -190,6 +191,7 @@ public final class SyncJobService extends JobService {
             net.yplo.mydm.agent.provisioning.Enrollment.runPending(ctx); // throws → job retried with backoff
             if (!store.isEnrolled()) return;
         }
+        net.yplo.mydm.agent.backend.InstallSourceWindow.closeStale(ctx);
         JSONObject cfg = store.config();
         // The last policy's dns_memory_minutes, also right after the app restarted.
         net.yplo.mydm.agent.net.DeviceRoute.setMemoryMinutes(store.backendState()
@@ -213,6 +215,7 @@ public final class SyncJobService extends JobService {
         }
         SyncEngine engine = new SyncEngine(http, "android");
         SyncEngine.State st = store.loadState();
+        st.runBy(net.yplo.mydm.agent.BuildConfig.VERSION_NAME); // saved only with the answer it asks for
         SyncEngine.Outcome o;
         try {
             o = engine.sync(st, now);
@@ -248,6 +251,13 @@ public final class SyncJobService extends JobService {
         for (JSONObject c : o.commands) if ("compliance_check".equals(c.optString("type"))) ComplianceManager.force(store, c);
         List<PolicyBackend.Result> results = backend.apply(merged.settings);
 
+        RemovalManager.remember(ctx, merged.settings);
+        if (!o.notModified) {
+            List<String> handedOut = new ArrayList<>();
+            for (JSONObject c : o.commands) handedOut.add(c.optString("command_id"));
+            RemovalManager.settle(ctx, handedOut);
+        }
+
         List<JSONObject> acks = new ArrayList<>(o.acks);
         for (JSONObject c : commandsToRun(store, o.commands, now)) {
             // Lost mode (contract §42.2): only some commands run now; the rest wait, unacknowledged,
@@ -257,6 +267,7 @@ public final class SyncJobService extends JobService {
                 store.saveLostMode(lost);
                 continue;
             }
+            if (waitsForNotice(ctx, store, st, c)) continue;
             PolicyBackend.Result r = backend.runCommand(c);
             acks.add(SyncEngine.ack(c.getString("command_id"), r.state, r.detail, Instant.now()));
         }
@@ -291,6 +302,11 @@ public final class SyncJobService extends JobService {
         net.yplo.mydm.agent.backend.AppControlManager.sync(store, http);
         // The personal side's notice key from the setup's extras, registered once (work profiles).
         net.yplo.mydm.agent.provisioning.WorkProfileNotices.registerPending(ctx, http);
+        try {
+            RemovalManager.refresh(ctx, http);
+        } catch (Exception e) {
+            Log.w(TAG, "removal request not refreshed", e); // asked again on the next run
+        }
         if (cfg.optBoolean("offline_secret_used", false)) rotateOfflineSecret(store, http);
         try {
             net.yplo.mydm.agent.location.LocationReporter.send(store, http);
@@ -340,6 +356,20 @@ public final class SyncJobService extends JobService {
         }
         out.addAll(fresh);
         return out;
+    }
+
+    /**
+     * An approved removal request whose notice still runs: the command is neither run nor
+     * acknowledged, and the server hands it out again in the round that this schedules.
+     */
+    private static boolean waitsForNotice(Context ctx, AgentStore store, SyncEngine.State st, JSONObject c) {
+        long left = RemovalManager.hold(ctx, c);
+        if (left <= 0) return false;
+        st.seenCommands.remove(c.optString("command_id"));
+        st.etag = null;
+        store.saveState(st);
+        runIn(ctx, left);
+        return true;
     }
 
     private static boolean recovered;
@@ -393,6 +423,7 @@ public final class SyncJobService extends JobService {
         for (JSONObject c : o.commands) {
             String t = c.optString("type");
             if (!"unenroll".equals(t) && !"wipe".equals(t) && !"remove_work_profile".equals(t)) continue;
+            if (waitsForNotice(ctx, store, st, c)) continue;
             PolicyBackend.Result r = backend.runCommand(c);
             acks.add(SyncEngine.ack(c.getString("command_id"), r.state, r.detail, Instant.now()));
         }

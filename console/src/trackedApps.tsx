@@ -68,6 +68,7 @@ export function TrackDialog({ name, matches, onTrack, onClose }: { name: string;
                 {m.feed_name} · <span className="mono">{m.package_id}</span> <span className="muted">{m.version}</span>{" "}
                 {m.source_id && <Status value="active" label={t("In the catalog")} />}
                 {m.blocked && <Status value="failed" label={t("Blocked: {pattern}", { pattern: m.blocked })} />}
+                {m.match === "likely" && <div className="muted small-text">{t("Probably the same app: the name and version are the same, but the feed names another maker.")} {m.publisher}</div>}
                 {m.match === "name" && <div className="muted small-text">{t("Same name only: check that it is the same app.")} {m.publisher}</div>}
               </span>
             </label>
@@ -157,6 +158,11 @@ export function OtherPlatforms({ app, onChanged }: { app: CatalogApp; go?: (r: s
   // An older server, or an app the catalog no longer lists.
   if (!apps || !me?.family) return null;
   const others = apps.filter((a) => a.id !== app.id && a.family?.key === me.family!.key);
+  // Same name, but nothing says the same maker: the admin decides. Only ones the list still shows.
+  const similar = (me.family.similar ?? []).flatMap((s) => {
+    const a = apps.find((x) => x.id === s.app_id);
+    return a && !others.includes(a) ? [{ app: a, likely: s.likely }] : [];
+  });
   const group = async (body: { with_app?: string; separate?: boolean }) => {
     try {
       await api.put(`/apps/${app.id}/family`, body);
@@ -187,6 +193,17 @@ export function OtherPlatforms({ app, onChanged }: { app: CatalogApp; go?: (r: s
           </InnerLink>{" "}
           · <PackageName app={a} />
         </p>
+      ))}
+      {similar.map(({ app: a, likely }) => (
+        <div key={a.id} className="row">
+          <span>
+            <PlatformIcon platform={a.platform} size={14} /> <InnerLink href={`#/app/${a.id}`}>{a.name}</InnerLink> · <PackageName app={a} />
+            <div className="muted small-text">
+              {likely ? t("Probably the same app: the name and version are the same, but the feed names another maker.") : t("Same name only: check that it is the same app.")} {a.publisher}
+            </div>
+          </span>
+          <button onClick={() => void group({ with_app: a.id })}>{t("It is the same app")}</button>
+        </div>
       ))}
       <div className="row">
         <div className="group-pick-field">

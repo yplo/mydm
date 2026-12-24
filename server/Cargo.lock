@@ -2982,6 +2982,7 @@ dependencies = [
  "mdm-db",
  "mdm-device",
  "mdm-http",
+ "mdm-pkgicon",
  "mdm-pkginfo",
  "mdm-pki",
  "mdm-signer",
@@ -3061,6 +3062,7 @@ dependencies = [
  "roxmltree 0.21.2",
  "rsa 0.9.10",
  "rustls",
+ "rustls-native-certs",
  "serde",
  "serde_json",
  "sha1 0.10.7",
@@ -3068,9 +3070,11 @@ dependencies = [
  "sqlx",
  "tar",
  "tokio",
+ "tokio-rustls",
  "tokio-util",
  "tower-http",
  "tracing",
+ "unicode-normalization",
  "url",
  "uuid",
  "zip",
@@ -3256,6 +3260,7 @@ dependencies = [
  "futures-util",
  "hex",
  "mdm-core",
+ "mdm-db",
  "serde",
  "serde_json",
  "sqlx",
@@ -3483,6 +3488,7 @@ dependencies = [
  "ruzstd",
  "tar",
  "thiserror 2.0.21",
+ "tiny-skia",
  "zip",
 ]
 
@@ -3602,6 +3608,7 @@ name = "mdm-supervisor"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "argon2",
  "axum",
  "chrono",
  "futures-util",

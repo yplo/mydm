@@ -9,6 +9,15 @@ export interface Family {
   key: string;
   name: string;
   custom: boolean;
+  /** Windows apps of the same name not grouped with it: another maker is named, or none. */
+  similar?: Similar[];
+}
+
+/** An app that may be the same one; `likely` when the feeds have both in the same version. */
+export interface Similar {
+  app_id: string;
+  name: string;
+  likely: boolean;
 }
 
 /** The order the console lists platforms in. */
@@ -48,7 +57,8 @@ export interface PackageMatch {
   name: string;
   version?: string | null;
   publisher?: string | null;
-  match: "asked" | "known" | "name";
+  /** `maker`: same name and maker. `likely`: same name and version, another maker named. */
+  match: "asked" | "known" | "maker" | "likely" | "name";
   source_id?: string | null;
   app_id?: string | null;
   blocked?: string | null;
@@ -63,7 +73,8 @@ export function open(m: PackageMatch): boolean {
  * What "All platforms" ticks: the package asked about, and one package for every other place the app
  * comes from. Linux feeds are each for their own distribution, so one of each feed (Alpine has firefox
  * and firefox-esr); Windows and Android need one, and none where one is tracked. A package known to be
- * the app goes before one that only shares the name, and winget before other Windows feeds. Without the
+ * the app (or of the same name and maker) goes before a likely one, that before one that only shares
+ * the name, and winget before other Windows feeds. Without the
  * name-only ones the choice would do nothing for most apps, since MyDM knows only some by their
  * packages; the dialog marks them, and nothing is tracked before the admin confirms.
  */
@@ -80,8 +91,8 @@ export function allPlatforms(list: PackageMatch[]): PackageMatch[] {
       if (open(asked)) picked.add(asked);
       continue;
     }
-    const sure = all.filter((m) => m.match === "known");
-    const same = sure.length ? sure : all;
+    const tiers = [all.filter((m) => m.match === "known" || m.match === "maker"), all.filter((m) => m.match === "likely"), all];
+    const same = tiers.find((l) => l.length) ?? all;
     if (same.some((m) => m.source_id)) continue;
     const free = same.filter(open);
     const best = free.find((m) => m.feed_kind.startsWith("winget")) ?? free[0];

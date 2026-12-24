@@ -55,6 +55,23 @@ pub fn dir(state_dir: &Path) -> PathBuf {
     state_dir.join("update")
 }
 
+/// At the start of a round: when another agent version completed the last one (an update, a
+/// rollback, a package installed by hand), everything this version may see or do differently is
+/// done in this round instead of hours later: the whole policy is asked for again (the older
+/// agent ignored what it didn't know, and the server answers an unchanged state with `304`), the
+/// inventory with the version, capabilities and setting types goes out, discovery is read and
+/// compliance profiles are tested. Stays due until a round completes.
+pub fn new_version(st: &mut State, version: &str) -> bool {
+    if st.round_version.as_deref() == Some(version) {
+        return false;
+    }
+    st.etag = None;
+    st.inventory_at = None;
+    st.discovery_at = None;
+    crate::compliance_profile::force(&mut st.applied, None);
+    true
+}
+
 /// After a successful round: tell a waiting update script that this version works.
 pub fn mark_healthy(state_dir: &Path) {
     let _ = crate::state::write_private(
@@ -540,6 +557,36 @@ mod tests {
                 os: vec![],
             }],
             notes: None,
+        }
+    }
+
+    #[test]
+    fn another_version_reports_and_syncs_everything() {
+        let now = Utc::now();
+        let settled = |version: Option<&str>| {
+            let mut st = State::default_for_tests();
+            st.round_version = version.map(Into::into);
+            st.etag = Some("\"e\"".into());
+            st.inventory_at = Some(now);
+            st.discovery_at = Some(now);
+            st.applied.insert(
+                "desktop.compliance_profile#p".into(),
+                serde_json::json!({"last_run": now}),
+            );
+            st
+        };
+        // The same version: nothing extra.
+        let mut st = settled(Some("2.0.0"));
+        assert!(!new_version(&mut st, "2.0.0"));
+        assert!(st.etag.is_some() && st.inventory_at.is_some() && st.discovery_at.is_some());
+        // An update, a rollback, and the state of an agent that didn't keep its version.
+        for before in [Some("1.9.0"), Some("2.1.0"), None] {
+            let mut st = settled(before);
+            assert!(new_version(&mut st, "2.0.0"));
+            assert!(st.etag.is_none() && st.inventory_at.is_none() && st.discovery_at.is_none());
+            assert_eq!(st.applied["desktop.compliance_profile#p"]["force"], true);
+            // A round that fails leaves it due for the next one.
+            assert!(new_version(&mut st, "2.0.0"));
         }
     }
 

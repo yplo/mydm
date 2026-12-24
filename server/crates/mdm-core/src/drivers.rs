@@ -1,9 +1,14 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
-//! Driver updates (PLAN.md, "Driver updates from Windows Update"): the hardware a Windows device
-//! has, which drivers it uses, and the rules the agent and the server share to decide whether an
-//! approved driver package applies.
+//! Driver updates (PLAN.md, "Driver updates from Windows Update"; for Linux and FreeBSD
+//! docs/design/driver-updates-on-every-platform.md): the hardware a device has, which drivers it
+//! uses, and the rules the agent and the server share to decide whether an approved driver package
+//! applies.
+//!
+//! Each platform keeps its own form of hardware ID (`PCI\VEN_8086&DEV_15BB` on Windows, the
+//! kernel's modalias `pci:v00008086d000015BBsv…` on Linux, `pci:v00008086d000015BB` on FreeBSD);
+//! rules are kept per platform and never match across them.
 //!
 //! Agents report present devices as the inventory section `pnp_devices`: each with its hardware
 //! and compatible IDs and the driver in use. The server looks the hardware IDs up in the
@@ -32,8 +37,12 @@ pub struct PnpDevices {
 /// One present device and the driver it uses.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct PnpDevice {
-    /// Device instance ID (`PCI\VEN_8086&DEV_15BB&SUBSYS_...\3&11583659&0&FE`).
+    /// Device instance ID (`PCI\VEN_8086&DEV_15BB&SUBSYS_...\3&11583659&0&FE`; on Linux the
+    /// sysfs device name such as `pci/0000:00:02.0`, on FreeBSD the `pciconf` selector).
     pub instance_id: String,
+    /// `pci` or `usb` on Linux and FreeBSD; absent on Windows, whose IDs carry their bus.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bus: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// Setup class name (`Net`, `Display`, `Firmware`, …).
@@ -73,6 +82,13 @@ pub struct DriverInUse {
     /// Where the driver came from; absent from agents up to 26.12.19.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<DriverOrigin>,
+    /// Linux and FreeBSD: the kernel module bound to the device (`e1000e`, `i915`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub module: Option<String>,
+    /// Linux and FreeBSD: the package that installed the module file; `version` is then that
+    /// package's version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package: Option<String>,
 }
 
 /// Where the driver in use came from. The signer doesn't tell: makers' own drivers and those on
@@ -83,8 +99,11 @@ pub enum DriverOrigin {
     /// Part of Windows.
     Windows,
     WindowsUpdate,
-    /// Installed by MyDM, from the Microsoft Update Catalog.
+    /// Installed by MyDM: from the Microsoft Update Catalog, or a driver package from a feed.
     Mydm,
+    /// Linux and FreeBSD: part of the operating system (the distribution's kernel package, the
+    /// base system). Added 21 Dec 2026; older readers take it as `Unknown`.
+    Os,
     /// Anything else: the maker's installer, another program, the PC maker's image.
     Other,
     /// The PC can't tell (or a newer agent's value).
@@ -208,12 +227,86 @@ pub fn compare_versions(a: &str, b: &str) -> Ordering {
 /// the device's list (hardware IDs first, then compatible IDs), lower is better; `None` when
 /// none fits. This mirrors the first criterion of Windows' own driver ranking.
 pub fn match_rank(device: &PnpDevice, package_ids: &[String]) -> Option<usize> {
-    let ids: Vec<String> = package_ids.iter().map(|i| norm_id(i)).collect();
     device
         .hardware_ids
         .iter()
         .chain(device.compatible_ids.iter())
-        .position(|d| ids.contains(&norm_id(d)))
+        .position(|d| package_ids.iter().any(|p| id_matches(d, p)))
+}
+
+/// Whether a device's ID fits a package's ID. Windows IDs (they hold a backslash) are equal without
+/// regard to case. Linux and FreeBSD IDs are matched as `modprobe` matches modaliases: the
+/// package's ID is a shell pattern (`*`, `?`, `[…]`), here also without regard to case, since
+/// packages write the hex digits either way.
+pub fn id_matches(device_id: &str, package_id: &str) -> bool {
+    let (d, p) = (norm_id(device_id), norm_id(package_id));
+    if d.is_empty() || p.is_empty() {
+        return false;
+    }
+    if d.contains('\\') {
+        return d == p;
+    }
+    glob(p.as_bytes(), d.as_bytes())
+}
+
+/// `fnmatch` without flags, over ASCII: `*`, `?` and bracket sets with ranges and `!`/`^`.
+fn glob(p: &[u8], s: &[u8]) -> bool {
+    let (mut pi, mut si) = (0, 0);
+    let mut star: Option<(usize, usize)> = None;
+    while si < s.len() {
+        let step = match p.get(pi) {
+            Some(b'*') => {
+                star = Some((pi, si));
+                pi += 1;
+                continue;
+            }
+            Some(b'?') => Some(pi + 1),
+            Some(b'[') => set(&p[pi..], s[si])
+                .map(|(hit, len)| (hit, pi + len))
+                .and_then(|(hit, next)| hit.then_some(next)),
+            Some(&c) if c == s[si] => Some(pi + 1),
+            _ => None,
+        };
+        match (step, star) {
+            (Some(next), _) => {
+                pi = next;
+                si += 1;
+            }
+            (None, Some((sp, ss))) => {
+                pi = sp + 1;
+                si = ss + 1;
+                star = Some((sp, ss + 1));
+            }
+            (None, None) => return false,
+        }
+    }
+    p[pi..].iter().all(|&c| c == b'*')
+}
+
+/// A bracket set at the start of `p`: whether `c` is in it, and its length. A `[` without its
+/// `]` is no set (and then fits nothing, which is safer than a literal here).
+fn set(p: &[u8], c: u8) -> Option<(bool, usize)> {
+    let mut i = 1;
+    let negate = matches!(p.get(i), Some(b'!' | b'^'));
+    if negate {
+        i += 1;
+    }
+    let mut hit = false;
+    let mut first = true;
+    while let Some(&x) = p.get(i) {
+        if x == b']' && !first {
+            return Some((hit != negate, i + 1));
+        }
+        first = false;
+        if p.get(i + 1) == Some(&b'-') && p.get(i + 2).is_some_and(|&y| y != b']') {
+            hit |= (x..=p[i + 2]).contains(&c);
+            i += 3;
+        } else {
+            hit |= x == c;
+            i += 1;
+        }
+    }
+    None
 }
 
 /// Where the driver in use matched in the device's ID list (same order as [`match_rank`]), when
@@ -303,6 +396,73 @@ pub fn newer(a: (&str, Option<&str>), b: (&str, Option<&str>)) -> bool {
         (Some(a), Some(b)) => a > b,
         _ => versions == Ordering::Greater,
     }
+}
+
+/// How a platform's packages number their versions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackageStyle {
+    Deb,
+    Rpm,
+    /// FreeBSD `pkg`: `version[_revision][,epoch]`.
+    Pkg,
+}
+
+/// Compare two package versions in a platform's own order.
+pub fn compare_package_versions(style: PackageStyle, a: &str, b: &str) -> Ordering {
+    use crate::linux_pkg::{compare, Style};
+    match style {
+        PackageStyle::Deb => compare(Style::Deb, a, b),
+        PackageStyle::Rpm => compare(Style::Rpm, a, b),
+        PackageStyle::Pkg => {
+            // `1.2_3,1` read as epoch 1, version 1.2, revision 3, which Debian's order compares
+            // as pkg(8) does for the versions drivers carry.
+            let deb = |v: &str| {
+                let (v, e) = v.trim().rsplit_once(',').unwrap_or((v.trim(), "0"));
+                let (v, r) = v.rsplit_once('_').unwrap_or((v, "0"));
+                format!("{e}:{v}-{r}")
+            };
+            compare(Style::Deb, &deb(a), &deb(b))
+        }
+    }
+}
+
+/// Linux and FreeBSD: whether installing driver package `package` at `version` (approved for
+/// the hardware `patterns`) is an update for `device`. `installed` is the version of that
+/// package the device has, if any. The same order as on Windows: it must fit the hardware, a
+/// working driver from elsewhere is kept ([`keeps_own_package_driver`]), and then the package is
+/// an update when it isn't installed yet or `version` is newer in the platform's order.
+pub fn is_package_update_for(
+    device: &PnpDevice,
+    patterns: &[String],
+    style: PackageStyle,
+    version: &str,
+    installed: Option<&str>,
+) -> bool {
+    !has_own_driver(device) && is_newer_package_for(device, patterns, style, version, installed)
+}
+
+/// Whether the package would be an update for `device` if its working driver hadn't come from
+/// elsewhere (DKMS, akmod, a maker's installer): what the console shows as kept.
+pub fn keeps_own_package_driver(
+    device: &PnpDevice,
+    patterns: &[String],
+    style: PackageStyle,
+    version: &str,
+    installed: Option<&str>,
+) -> bool {
+    has_own_driver(device) && is_newer_package_for(device, patterns, style, version, installed)
+}
+
+fn is_newer_package_for(
+    device: &PnpDevice,
+    patterns: &[String],
+    style: PackageStyle,
+    version: &str,
+    installed: Option<&str>,
+) -> bool {
+    match_rank(device, patterns).is_some()
+        && installed
+            .is_none_or(|i| compare_package_versions(style, version, i) == Ordering::Greater)
 }
 
 /// Whether two driver class names mean the same kind of driver. The Microsoft Update Catalog and
@@ -503,6 +663,99 @@ mod tests {
         assert_eq!(d.origin, Some(Unknown));
     }
 
+    fn linux_dev(alias: &str, driver: Option<(&str, &str, DriverOrigin)>) -> PnpDevice {
+        PnpDevice {
+            instance_id: "pci/0000:01:00.0".into(),
+            bus: Some("pci".into()),
+            hardware_ids: vec![alias.into()],
+            driver: driver.map(|(module, version, origin)| DriverInUse {
+                module: Some(module.into()),
+                package: Some("linux-image-6.8.0-50-generic".into()),
+                version: Some(version.into()),
+                origin: Some(origin),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn modalias_patterns_match_as_modprobe_does() {
+        let alias = "pci:v000010DEd00001E84sv00001043sd00008700bc03sc00i00";
+        let m = |p| id_matches(alias, p);
+        assert!(m("pci:v000010DEd00001E84sv*sd*bc03sc*i*"));
+        assert!(m("pci:v000010ded00001e84sv*sd*bc*sc*i*"), "case");
+        assert!(m("pci:v000010DEd00001E8[0-9]sv*"));
+        assert!(m("pci:v000010DEd00001E8?sv*"));
+        assert!(!m("pci:v000010DEd00001E8[!4]sv*"));
+        assert!(!m("pci:v000010DEd00001E85sv*"));
+        assert!(
+            !m("pci:v000010DEd00001E84"),
+            "a pattern fits the whole alias"
+        );
+        assert!(!m("pci:v000010DEd00001E8[4sv*"), "no closing bracket");
+        assert!(m("*"));
+        assert!(!m(""));
+        // FreeBSD's IDs are matched the same way; hand-linked drivers name them exactly.
+        assert!(id_matches(
+            "pci:v00008086d000015BB",
+            "pci:v00008086d000015BB"
+        ));
+        // Windows IDs never as patterns: `*PNP0303` is a real ID there.
+        assert!(id_matches("ACPI\\*PNP0303", "acpi\\*pnp0303"));
+        assert!(!id_matches("ACPI\\PNP0303", "ACPI\\*"));
+        // A pattern of one platform never fits another's ID.
+        assert!(!id_matches("PCI\\VEN_10DE&DEV_1E84", "pci:v000010DE*"));
+    }
+
+    #[test]
+    fn linux_driver_packages() {
+        use DriverOrigin::*;
+        let alias = "pci:v000010DEd00001E84sv00001043sd00008700bc03sc00i00";
+        let pat = vec!["pci:v000010DEd00001E84sv*sd*bc03sc*i*".to_string()];
+        let deb = PackageStyle::Deb;
+        let up = |d: &PnpDevice, v, installed| is_package_update_for(d, &pat, deb, v, installed);
+        // The kernel's own driver (nouveau) or none at all: the approved package goes on.
+        let nouveau = linux_dev(alias, Some(("nouveau", "6.8.0-50.51", Os)));
+        assert!(up(&nouveau, "550.120-0ubuntu1", None));
+        assert!(up(&linux_dev(alias, None), "550.120-0ubuntu1", None));
+        // Installed already: only a newer version, in Debian's order.
+        assert!(!up(&nouveau, "550.120-0ubuntu1", Some("550.120-0ubuntu1")));
+        assert!(!up(&nouveau, "550.120-0ubuntu1", Some("1:550.90-0ubuntu1")));
+        assert!(up(&nouveau, "550.120-0ubuntu2", Some("550.120-0ubuntu1")));
+        // One MyDM put there updates as usual.
+        let ours = linux_dev(alias, Some(("nvidia", "550.90-0ubuntu1", Mydm)));
+        assert!(up(&ours, "550.120-0ubuntu1", Some("550.90-0ubuntu1")));
+        // DKMS or the maker's installer: kept, and said so.
+        for o in [Other, Unknown] {
+            let theirs = linux_dev(alias, Some(("nvidia", "560.35.03", o)));
+            assert!(!up(&theirs, "565.1-1", None), "{o:?}");
+            assert!(keeps_own_package_driver(
+                &theirs, &pat, deb, "565.1-1", None
+            ));
+        }
+        // Other hardware, or a Windows rule for the same chip: not this device.
+        assert!(!up(
+            &linux_dev("pci:v00008086d000015BBsv*", None),
+            "1",
+            None
+        ));
+        let win = vec!["PCI\\VEN_10DE&DEV_1E84".to_string()];
+        assert!(!is_package_update_for(&nouveau, &win, deb, "1", None));
+    }
+
+    #[test]
+    fn package_version_orders() {
+        use PackageStyle::*;
+        let c = compare_package_versions;
+        assert_eq!(c(Rpm, "4.18-1.el10", "4.9-3.el10"), Ordering::Greater);
+        assert_eq!(c(Deb, "1:1.0-1", "2.0-1"), Ordering::Greater);
+        assert_eq!(c(Pkg, "6.1.1_2", "6.1.1_10"), Ordering::Less);
+        assert_eq!(c(Pkg, "550.127.05,1", "565.77"), Ordering::Greater, "epoch");
+        assert_eq!(c(Pkg, "20240410", "20240410_1"), Ordering::Less);
+        assert_eq!(c(Pkg, "1.0", "1.0_0,0"), Ordering::Equal);
+    }
+
     #[test]
     fn class_names_of_the_catalog_and_windows() {
         assert!(same_class("Video", "Display"));
@@ -523,6 +776,15 @@ mod tests {
         ));
         assert!(!is_lookup_id("PRINTENUM\\LocalPrintQueue"));
         assert!(!is_lookup_id("garbage"));
+    }
+
+    #[test]
+    fn os_origin_reads_on_older_lines() {
+        let d: DriverInUse =
+            serde_json::from_str(r#"{"origin":"os","module":"i915","package":"kernel-core"}"#)
+                .unwrap();
+        assert_eq!(d.origin, Some(DriverOrigin::Os));
+        assert_eq!(d.module.as_deref(), Some("i915"));
     }
 
     #[test]

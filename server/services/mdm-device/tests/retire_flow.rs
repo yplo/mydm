@@ -95,7 +95,9 @@ async fn reenrollment_and_unenroll_retire(opts: PgPoolOptions, connect: PgConnec
         mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
             .with_kek(kek.clone()),
     );
-    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()).with_kek(kek));
+    let device = mdm_device::router(
+        mdm_device::AppState::new(mdm_db::roles::as_device(&pool)).with_kek(kek),
+    );
 
     let (first, first_cred) = enroll(&admin, &device, "VMware-56 4d 1a 2b").await;
     let (second, _) = enroll(&admin, &device, "VMware-56 4d 1a 2b").await;
@@ -180,7 +182,7 @@ async fn identity_details_and_search(opts: PgPoolOptions, connect: PgConnectOpti
         DEFAULT_TENANT_ID,
         &[ADMIN.to_string()],
     ));
-    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()));
+    let device = mdm_device::router(mdm_device::AppState::new(mdm_db::roles::as_device(&pool)));
     let (_, t) = call(
         &admin,
         Method::POST,
@@ -301,7 +303,7 @@ async fn installed_apps_across_devices(opts: PgPoolOptions, connect: PgConnectOp
         DEFAULT_TENANT_ID,
         &[ADMIN.to_string()],
     ));
-    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()));
+    let device = mdm_device::router(mdm_device::AppState::new(mdm_db::roles::as_device(&pool)));
     let mut ids = vec![];
     for (platform, ver) in [("android", "1.0"), ("android", "1.1"), ("linux", "2.0")] {
         let (_, t) = call(
@@ -450,7 +452,13 @@ async fn installed_apps_of_desktop_agents_are_listed_and_matched(
             "windows",
             json!([
                 os("win:7-Zip", "7-Zip 24.09 (x64)", "24.09", "Igor Pavlov"),
-                os("win:{1}", "Contoso Payroll", "4.0", "Contoso")
+                os("win:{1}", "Contoso Payroll", "4.0", "Contoso"),
+                os(
+                    "win:{CEC6DE46-720E-4BDF-88EB-531BC85B5279}",
+                    "WordCraft",
+                    "0.19.1",
+                    "Learning Machines LLC"
+                )
             ]),
         ),
         (
@@ -500,14 +508,23 @@ async fn installed_apps_of_desktop_agents_are_listed_and_matched(
     };
     assert_eq!(
         keys(&get("/api/v1/installed-apps").await),
-        ["deb:vlc", "win:7-Zip", "win:{1}"]
+        [
+            "deb:vlc",
+            "win:7-Zip",
+            "win:{1}",
+            "win:{CEC6DE46-720E-4BDF-88EB-531BC85B5279}"
+        ]
     );
     let all = get("/api/v1/installed-apps?include_os=true").await;
-    assert_eq!(keys(&all).len(), 4);
+    assert_eq!(keys(&all).len(), 5);
 
     // Two feeds with a package list, as staging leaves them.
     let mut feeds = vec![];
-    for (name, kind) in [("Chocolatey", "nuget_v2"), ("Ubuntu", "apt")] {
+    for (name, kind) in [
+        ("Chocolatey", "nuget_v2"),
+        ("Ubuntu", "apt"),
+        ("winget", "winget_github"),
+    ] {
         let id = uuid::Uuid::now_v7();
         sqlx::query(
             "INSERT INTO app_feeds (id, tenant_id, name, kind, url, created_by)
@@ -526,6 +543,7 @@ async fn installed_apps_of_desktop_agents_are_listed_and_matched(
         (feeds[0], "7zip.install", "7-Zip (Install)", "24.9.0"),
         (feeds[0], "peazip", "PeaZip", "10.0"),
         (feeds[1], "vlc", "vlc", "3.0.20"),
+        (feeds[2], "ArtCraft.WordCraft", "WordCraft", "0.21.0"),
     ] {
         sqlx::query(
             "INSERT INTO feed_packages (tenant_id, feed_id, package_id, name, version)
@@ -540,6 +558,27 @@ async fn installed_apps_of_desktop_agents_are_listed_and_matched(
         .await
         .unwrap();
     }
+    // WordCraft's publisher isn't the one winget files it under; its product code is in the index.
+    sqlx::query(
+        "UPDATE feed_packages SET publisher = 'ArtCraft' WHERE package_id = 'ArtCraft.WordCraft'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut conn = pool.acquire().await.unwrap();
+    mdm_db::feed_packages::replace_ids(
+        &mut conn,
+        DEFAULT_TENANT_ID,
+        feeds[2],
+        &[(
+            "ArtCraft.WordCraft",
+            mdm_db::feed_packages::IdKind::Product,
+            "{cec6de46-720e-4bdf-88eb-531bc85b5279}",
+        )],
+    )
+    .await
+    .unwrap();
+    drop(conn);
     let ask = || {
         let admin = admin.clone();
         async move {
@@ -551,6 +590,8 @@ async fn installed_apps_of_desktop_agents_are_listed_and_matched(
                 Some(json!({"apps": [
                     {"platform": "windows", "app_key": "win:7-Zip"},
                     {"platform": "windows", "app_key": "win:{1}"},
+                    {"platform": "windows",
+                     "app_key": "win:{CEC6DE46-720E-4BDF-88EB-531BC85B5279}"},
                     {"platform": "linux", "app_key": "deb:vlc"},
                     {"platform": "linux", "app_key": "deb:nothing"}]})),
             )
@@ -568,7 +609,10 @@ async fn installed_apps_of_desktop_agents_are_listed_and_matched(
             .clone()
     };
     let l = ask().await;
-    assert_eq!(l.as_array().unwrap().len(), 3, "{l}");
+    assert_eq!(l.as_array().unwrap().len(), 4, "{l}");
+    let word = of(&l, "win:{CEC6DE46-720E-4BDF-88EB-531BC85B5279}");
+    assert_eq!(word["package"]["package_id"], "ArtCraft.WordCraft", "{l}");
+    assert_eq!(word["package"]["certainty"], "sure", "{l}");
     let zip = of(&l, "win:7-Zip");
     assert_eq!(zip["package"]["package_id"], "7zip.install", "{l}");
     assert!(zip["package"]["source_id"].is_null());
@@ -600,5 +644,5 @@ async fn installed_apps_of_desktop_agents_are_listed_and_matched(
     )
     .await;
     assert_eq!(s, StatusCode::CREATED);
-    assert_eq!(keys(&get("/api/v1/installed-apps").await).len(), 4);
+    assert_eq!(keys(&get("/api/v1/installed-apps").await).len(), 5);
 }

@@ -85,15 +85,30 @@ public final class HttpClient implements SyncEngine.Http {
 
     @Override
     public SyncEngine.Response post(String path, JSONObject body) throws IOException {
+        return send("POST", path, "application/json", body.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** Send a file's bytes. */
+    public SyncEngine.Response put(String path, String type, byte[] body) throws IOException {
+        return send("PUT", path, type, body);
+    }
+
+    private SyncEngine.Response send(String method, String path, String type, byte[] b) throws IOException {
         HttpURLConnection c = open(path);
-        c.setRequestMethod("POST");
+        c.setRequestMethod(method);
         c.setDoOutput(true);
-        c.setRequestProperty("Content-Type", "application/json");
-        byte[] b = body.toString().getBytes(StandardCharsets.UTF_8);
+        c.setRequestProperty("Content-Type", type);
         c.setFixedLengthStreamingMode(b.length);
         try (OutputStream out = c.getOutputStream()) {
             out.write(b);
         }
+        return read(c);
+    }
+
+    /** For the one route that takes something back (removal requests). */
+    public SyncEngine.Response delete(String path) throws IOException {
+        HttpURLConnection c = open(path);
+        c.setRequestMethod("DELETE");
         return read(c);
     }
 

@@ -98,6 +98,9 @@ pub fn routes() -> Router<AppState> {
         .route("/boot/v1/s/{key}/vendor-data", get(vendor_data))
         .route("/boot/v1/s/{key}/events", post(events))
         .route("/boot/v1/s/{key}/ks.cfg", get(ks_cfg))
+        .route("/boot/v1/s/{key}/preseed.cfg", get(preseed))
+        .route("/boot/v1/s/{key}/debian-early.sh", get(debian_early))
+        .route("/boot/v1/s/{key}/debian-late.sh", get(debian_late))
         .route("/boot/v1/s/{key}/winpeshl.ini", get(winpeshl))
         .route("/boot/v1/s/{key}/mdmpe.cmd", get(mdmpe))
         .route("/boot/v1/s/{key}/pe.json", get(pe_json))
@@ -363,6 +366,19 @@ async fn start(
             "MyDM: this boot profile has no container image to install. Ask an admin.",
         ));
     }
+    // Debian's installer gets the whole ISO and mounts it with a driver from the ISO itself.
+    let loop_udeb = if image.os_family == "debian" {
+        match debian_loop_udeb(st, c, image.id).await? {
+            Some(path) => Some(path),
+            None => {
+                return Ok(render::message(
+                    "MyDM: the boot image is not a Debian installation ISO. Ask an admin.",
+                ))
+            }
+        }
+    } else {
+        None
+    };
     // Recovery: the replaced device's group and name come back.
     let old = match replaces {
         Some(d) => devices::get(&st.pool, c.tenant_id, d).await?,
@@ -371,7 +387,7 @@ async fn start(
     let hostname = hostname
         .map(str::to_string)
         .or_else(|| host.hostname.clone())
-        .or_else(|| old.as_ref().and_then(|o| o.hostname.clone()))
+        .or_else(|| old.as_ref().and_then(|o| o.reported_hostname.clone()))
         .or_else(|| {
             (!settings.hostname.is_empty()).then(|| {
                 render::expand_hostname(&settings.hostname, host.serial.as_deref().unwrap_or(""))
@@ -450,6 +466,7 @@ async fn start(
         ipv6: ip.parse::<std::net::IpAddr>().is_ok_and(|a| a.is_ipv6()),
         countdown_secs: COUNTDOWN_SECS,
         serial_console: settings.serial_console,
+        loop_udeb: loop_udeb.as_deref(),
     })
     .map_err(ApiError::BadRequest)
 }
@@ -806,7 +823,34 @@ async fn session_profile(
     let profile = boot::profile(&st.pool, c.tenant_id, s.profile_id)
         .await?
         .ok_or(ApiError::NotFound)?;
-    Ok(serde_json::from_value(profile.settings).unwrap_or_default())
+    let mut settings: ProfileSettings =
+        serde_json::from_value(profile.settings).unwrap_or_default();
+    if !settings.managed_admin {
+        return Ok(settings);
+    }
+    let windows = boot::image(&st.pool, c.tenant_id, s.image_id)
+        .await?
+        .is_some_and(|i| i.os_family == "windows");
+    let platform = if windows { "windows" } else { "linux" };
+    // From the policies the device gets once it is enrolled.
+    let group = s.device_group_id;
+    match mdm_db::company_admin::managed_name(&st.pool, c.tenant_id, group, platform).await? {
+        Some(n) => settings.add_managed(&n),
+        None => {
+            // Without a policy its password would never be set, so no account is made.
+            let why = "no policy of the device group makes an administrator: none is created";
+            tracing::warn!(session = %s.id, platform, "network install: {why}");
+            let told = boot::events(&st.pool, s.id)
+                .await?
+                .iter()
+                .any(|e| e.message.as_deref() == Some(why));
+            if !told {
+                let mut conn = st.pool.acquire().await?;
+                boot::add_event(&mut conn, s.id, "progress", Some(why), None).await?;
+            }
+        }
+    }
+    Ok(settings)
 }
 
 /// `GET /boot/v1/s/{key}/user-data`: the Ubuntu autoinstall answer file, with a new single-use
@@ -853,6 +897,84 @@ async fn ks_cfg(
             enroll_command: &cmds.linux_bash,
         },
         &family,
+    )))
+}
+
+// ---- Debian: answer file and the installer's scripts -----------------------------------------------
+
+/// Where a Debian boot image has its loop driver (`mdm_netboot::debian::loop_udeb`).
+async fn debian_loop_udeb(
+    st: &AppState,
+    c: &BootConfig,
+    image_id: Uuid,
+) -> ApiResult<Option<String>> {
+    let (_, iso) = image_and_path(st, c, image_id).await?;
+    tokio::task::spawn_blocking(move || {
+        let mut m = mdm_netboot::media::Media::open(&iso)?;
+        mdm_netboot::debian::loop_udeb(|dir| {
+            Ok::<_, mdm_netboot::iso::IsoError>(
+                m.list(dir)?
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(name, is_dir, _)| (name, is_dir))
+                    .collect(),
+            )
+        })
+    })
+    .await
+    .map_err(|e| ApiError::Internal(e.into()))?
+    .map_err(|e| ApiError::Internal(anyhow::anyhow!("boot image {image_id}: {e}")))
+}
+
+/// `GET /boot/v1/s/{key}/preseed.cfg`: the Debian answer file; it holds no token.
+async fn preseed(
+    State(st): State<AppState>,
+    ClientIp(ip): ClientIp,
+    Path(key): Path<String>,
+) -> ApiResult<Response> {
+    let c = cfg(&st)?.clone();
+    let s = session_for(&st, &c, &key, &ip).await?;
+    let settings = session_profile(&st, &c, &s).await?;
+    Ok(text(mdm_netboot::debian::preseed(
+        &settings,
+        s.hostname.as_deref(),
+    )))
+}
+
+/// `GET /boot/v1/s/{key}/debian-early.sh`: mounts the ISO in the Debian installer and picks the
+/// disk.
+async fn debian_early(
+    State(st): State<AppState>,
+    ClientIp(ip): ClientIp,
+    Path(key): Path<String>,
+) -> ApiResult<Response> {
+    let c = cfg(&st)?.clone();
+    session_for(&st, &c, &key, &ip).await?;
+    Ok(text(mdm_netboot::debian::early_script(
+        c.base_for(&ip),
+        &key,
+    )))
+}
+
+/// `GET /boot/v1/s/{key}/debian-late.sh`: accounts and the first boot of a Debian install, with a
+/// new single-use token.
+async fn debian_late(
+    State(st): State<AppState>,
+    ClientIp(ip): ClientIp,
+    Path(key): Path<String>,
+) -> ApiResult<Response> {
+    let c = cfg(&st)?.clone();
+    let s = session_for(&st, &c, &key, &ip).await?;
+    let settings = session_profile(&st, &c, &s).await?;
+    let cmds = issue_token(&st, &c, &s, "linux", "debian-late.sh").await?;
+    Ok(text(mdm_netboot::debian::late_script(
+        &render::UbuntuInstall {
+            base: c.base_for(&ip),
+            session_key: &key,
+            hostname: s.hostname.as_deref(),
+            settings: &settings,
+            enroll_command: &cmds.linux_bash,
+        },
     )))
 }
 

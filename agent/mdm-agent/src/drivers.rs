@@ -11,7 +11,8 @@
 //! changes when hardware or a driver changes.
 //!
 //! Left out of the enrollment request and dropped when a server refuses it (`NEWER_SECTIONS`), so
-//! a new agent still works with an older server. Not collected on Linux.
+//! a new agent still works with an older server. Linux and FreeBSD read their PCI and USB
+//! devices through [`crate::drivers_unix`] (docs/design/driver-updates-on-every-platform.md).
 
 use crate::sys::Sys;
 use mdm_core::drivers::{
@@ -33,10 +34,10 @@ pub fn last_read() -> Option<PnpDevices> {
 /// Read the hardware when the policy has driver updates and this process hasn't read it yet
 /// (`mdm-agent sync` is a process of its own; the service keeps what it read).
 pub fn ensure_read(sys: &dyn Sys, merged: &mdm_core::policy::MergedPolicy) {
-    let wants = merged
-        .settings
-        .iter()
-        .any(|m| m.setting.type_name() == crate::plugins::driver_updates::NAME);
+    let wants = merged.settings.iter().any(|m| {
+        let t = m.setting.type_name();
+        t == crate::plugins::driver_updates::NAME || t == crate::plugins::driver_packages::NAME
+    });
     if wants && last_read().is_none() {
         let _ = collect(sys);
     }
@@ -61,7 +62,7 @@ pub fn collect(sys: &dyn Sys) -> Option<PnpDevices> {
 
 fn read(sys: &dyn Sys) -> Option<PnpDevices> {
     if sys.platform() != Platform::Windows {
-        return None;
+        return crate::drivers_unix::read(sys);
     }
     let out = sys
         .run(
@@ -134,9 +135,11 @@ pub fn from_json(v: &Value) -> PnpDevices {
                 date: s(&d["date"]),
                 signer: s(&d["signer"]),
                 matching_id: s(&d["matching"]),
+                ..Default::default()
             };
             Some(PnpDevice {
                 instance_id,
+                bus: None,
                 name: s(&d["name"]),
                 class: s(&d["class"]),
                 hardware_ids,

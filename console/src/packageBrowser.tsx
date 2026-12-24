@@ -20,6 +20,7 @@ import { open, type PackageMatch } from "./appFamilies";
 import { TrackDialog } from "./trackedApps";
 import { AddToPolicyDialog, type CatalogApp } from "./apps";
 import { WindowsCatalog } from "./osCatalog";
+import { SearchProgress, typingPause, useSearch, useStored, type SearchFor } from "./feedSearch";
 
 /** How many packages can be tracked in one go. */
 const MAX_PICKS = 200;
@@ -39,13 +40,6 @@ interface Pkg {
   /** The catalog app, when tracked. */
   app_id?: string;
   blocked?: string;
-}
-
-interface Lookup {
-  id: string;
-  status: "pending" | "done" | "failed";
-  results?: { packages: Pkg[]; feed_errors: string[] };
-  error?: string;
 }
 
 interface IndexState {
@@ -122,15 +116,15 @@ function SuggestBox({
       setList([]);
       return;
     }
-    let live = true;
+    const drop = new AbortController();
     const timer = setTimeout(() => {
       api
-        .get<Suggestion[]>(`/app-updates/suggest?q=${encodeURIComponent(q)}${feedId ? `&feed_id=${feedId}` : ""}`)
-        .then((s) => live && (setList(s), setActive(-1)))
-        .catch(() => live && setList([]));
-    }, 200);
+        .get<Suggestion[]>(`/app-updates/suggest?q=${encodeURIComponent(q)}${feedId ? `&feed_id=${feedId}` : ""}`, drop.signal)
+        .then((s) => (setList(s), setActive(-1)))
+        .catch(() => !drop.signal.aborted && setList([]));
+    }, typingPause(q, 200));
     return () => {
-      live = false;
+      drop.abort();
       clearTimeout(timer);
     };
   }, [value, feedId]);
@@ -266,8 +260,9 @@ function AllowListBox({ picks, setPicks, onSearch }: { picks: Pick[]; setPicks: 
 
 /** One feed's packages: an index or catalog staging copied (apt, F-Droid, Chocolatey, winget
  * community), listed and searched on the server; other feeds searched by staging. */
-function FeedPackages({ feed, picks, setPicks, query, onAdd, onAddToPolicy, adding, onTrackPicks }: { feed: Feed; picks: Pick[]; setPicks: (p: Pick[]) => void; query: string; onAdd: (p: Pick) => void; onAddToPolicy: (p: Pick, appId?: string) => void; adding: string | null; onTrackPicks: () => void; go?: (r: string) => void }) {
-  // `all`: the packages of every feed's stored list at once.
+function FeedPackages({ feed, direct, picks, setPicks, query, onAdd, onAddToPolicy, adding, onTrackPicks }: { feed: Feed; direct: boolean; picks: Pick[]; setPicks: (p: Pick[]) => void; query: string; onAdd: (p: Pick) => void; onAddToPolicy: (p: Pick, appId?: string) => void; adding: string | null; onTrackPicks: () => void; go?: (r: string) => void }) {
+  // `all`: the packages of every feed's stored list at once; `direct`: some feeds have none and
+  // are asked beside them.
   const all = feed.id === ALL;
   // Feeds whose whole index staging reads (apt, F-Droid): listed from the server.
   const hasIndex = all || feed.kind === "apt" || feed.kind === "rpm" || feed.kind === "alpine" || feed.kind === "freebsd" || feed.kind === "fdroid";
@@ -280,9 +275,13 @@ function FeedPackages({ feed, picks, setPicks, query, onAdd, onAddToPolicy, addi
   const [category, setCategory] = useState("");
   const [input, setInput] = useState(query);
   const [submitted, setSubmitted] = useState(query);
-  const [lookup, setLookup] = useState<Lookup | null>(null);
   const [msg, setMsg] = useState<Flash>(null);
-  const [aptPage, aptErr, reloadApt] = useLoad<{
+  const {
+    data: aptPage,
+    err: aptErr,
+    busy: reading,
+    reload: reloadApt,
+  } = useStored<{
     total: number;
     packages: Pkg[];
     index?: IndexState | null;
@@ -304,38 +303,16 @@ function FeedPackages({ feed, picks, setPicks, query, onAdd, onAddToPolicy, addi
     setSubmitted(query);
     setSkip(0);
   }, [query]);
-  // Other feeds: ask staging for the page (it is the only part that reaches the internet).
-  useEffect(() => {
-    if (isApt || !decided) return;
-    if (feed.kind.startsWith("winget") && !submitted.trim()) {
-      setLookup(null);
-      return;
-    }
-    let live = true;
-    setMsg(null);
-    api
-      .post<Lookup>("/installed-apps/lookups", {
-        feed_id: feed.id,
-        query: submitted || undefined,
-        skip,
-      })
-      .then((l) => live && setLookup(l))
-      .catch((e) => live && setMsg(fail(e)));
-    return () => {
-      live = false;
-    };
-  }, [feed.id, feed.kind, isApt, decided, submitted, skip]);
-  useEffect(() => {
-    if (!lookup || lookup.status !== "pending") return;
-    const timer = setTimeout(async () => {
-      try {
-        setLookup(await api.get<Lookup>(`/installed-apps/lookups/${lookup.id}`));
-      } catch (e) {
-        setMsg(fail(e));
-      }
-    }, 1200);
-    return () => clearTimeout(timer);
-  }, [lookup]);
+  // Other feeds: ask staging (it is the only part that reaches the internet) for the page of one
+  // feed, or for what the feeds without a stored list find beside the lists.
+  const text = submitted.trim();
+  let want: SearchFor | null = null;
+  if (all) {
+    if (direct && text.length >= 2 && !category) want = { query: text, live_only: true };
+  } else if (!isApt && decided && (text || !feed.kind.startsWith("winget"))) {
+    want = { feed_id: feed.id, query: text || undefined, skip };
+  }
+  const { search: lookup, err: searchErr, busy: searching } = useSearch<Pkg>(want);
   const refresh = async () => {
     try {
       await api.post(`/app-feeds/${feed.id}/refresh`);
@@ -356,9 +333,11 @@ function FeedPackages({ feed, picks, setPicks, query, onAdd, onAddToPolicy, addi
     const re = (pat: string) => new RegExp("^" + pat.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$", "i");
     return blocks?.find((b) => (!b.feed_id || b.feed_id === fid(p)) && re(b.pattern).test(p.id))?.pattern;
   };
-  const pkgs: Pkg[] = isApt ? (aptPage?.packages ?? []) : (lookup?.results?.packages ?? []);
+  const found = lookup?.results?.packages ?? [];
+  // Beside the lists: after the first page's rows, so nothing moves under the pointer.
+  const pkgs: Pkg[] = isApt ? [...(aptPage?.packages ?? []), ...(skip === 0 ? found : [])] : found;
   const total = isApt ? aptPage?.total : undefined;
-  const pending = isApt ? !aptPage && !aptErr : lookup?.status === "pending";
+  const pending = isApt ? reading : searching;
   const canPage = isApt || feed.kind.startsWith("nuget");
   const step = isApt ? size : PAGE;
   const more = isApt ? (total ?? 0) > skip + step : pkgs.length >= step;
@@ -384,7 +363,7 @@ function FeedPackages({ feed, picks, setPicks, query, onAdd, onAddToPolicy, addi
       setMsg(fail(e));
     }
   };
-  const offerAll = allPicked && total !== undefined && total > pkgs.length && total <= MAX_PICKS && allOf !== listUrl;
+  const offerAll = allPicked && total !== undefined && total > (aptPage?.packages.length ?? 0) && total <= MAX_PICKS && allOf !== listUrl;
   const idx = aptPage?.index;
   return (
     <>
@@ -441,7 +420,7 @@ function FeedPackages({ feed, picks, setPicks, query, onAdd, onAddToPolicy, addi
       </form>
       {all && aptPage && (
         <p className="muted small-text">
-          {t("Every feed's package list at once. Feeds that can only be searched (NuGet v3, winget REST) have their own tab; lists are refreshed under Settings, App feeds.")}
+          {t("Every feed's package list at once. Feeds that can only be searched (NuGet v3, winget REST) are asked when you search; lists are refreshed under Settings, App feeds.")}
         </p>
       )}
       {!all && isApt && idx && (
@@ -467,14 +446,18 @@ function FeedPackages({ feed, picks, setPicks, query, onAdd, onAddToPolicy, addi
         <p className="hint">{t("Tracked F-Droid apps are downloaded by staging, checked against the signed index (SHA-256 and signing certificate) and offered as android.applications@1 settings. Devices install them from the MDM, without Google Play.")}</p>
       )}
       {feed.kind.startsWith("winget") && !isApt && <p className="hint">{t("winget sources can't list everything: search by package ID (Publisher.App) or a name.")}</p>}
-      {(aptErr || lookup?.error) && <Note tone="bad">{aptErr || lookup?.error}</Note>}
-      {lookup?.results?.feed_errors.map((e) => (
-        <Note key={e} tone="bad">
-          {e}
-        </Note>
-      ))}
-      {pending && <Note>{isApt ? t("Loading…") : t("Staging is asking the feed…")}</Note>}
-      {!pending && pkgs.length === 0 && (lookup || aptPage) && <Empty icon={Package}>{t("No packages match.")}</Empty>}
+      {(aptErr || searchErr || lookup?.error) && <Note tone="bad">{aptErr || searchErr || lookup?.error}</Note>}
+      {all ? (
+        <SearchProgress search={lookup} busy={searching} />
+      ) : (
+        lookup?.results?.feed_errors.map((e) => (
+          <Note key={e} tone="bad">
+            {e}
+          </Note>
+        ))
+      )}
+      <div role="status">{pending && <Note>{isApt ? (text ? t("Searching the package lists…") : t("Loading…")) : t("Staging is asking the feed…")}</Note>}</div>
+      {!pending && !searching && pkgs.length === 0 && (lookup || aptPage) && <Empty icon={Package}>{t("No packages match.")}</Empty>}
       {picks.length > 0 && (
         <div className="selection-bar" role="region" aria-label={t("Selected packages")}>
           <span>{tn(picks.length, "{n} package selected", "{n} packages selected")}</span>
@@ -497,7 +480,7 @@ function FeedPackages({ feed, picks, setPicks, query, onAdd, onAddToPolicy, addi
         </div>
       )}
       {pkgs.length > 0 && (
-        <div className="table-scroll">
+        <div className={`table-scroll${isApt && reading ? " stale" : ""}`} aria-busy={pending}>
           <table>
             <thead>
               <tr>
@@ -945,7 +928,7 @@ export function PackageBrowser({ go }: { go: (r: string) => void }) {
             </optgroup>
           </select>
         </label>
-        {feed && <FeedPackages key={feed.id} feed={feed} picks={picks} setPicks={setPicks} query={query} onAdd={addOne} onAddToPolicy={addToPolicy} adding={adding} onTrackPicks={() => void track()} go={go} />}
+        {feed && <FeedPackages key={feed.id} feed={feed} direct={enabled.some((f) => !f.index?.packages)} picks={picks} setPicks={setPicks} query={query} onAdd={addOne} onAddToPolicy={addToPolicy} adding={adding} onTrackPicks={() => void track()} go={go} />}
         <Msg msg={msg} />
         {current === "play" && <PlayApps />}
         {current === "wsus" &&

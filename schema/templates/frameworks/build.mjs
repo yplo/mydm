@@ -21,6 +21,7 @@ import { fileURLToPath } from "node:url";
 import { windowsControls } from "../cis/windows.mjs";
 import { linuxControls, serviceNote } from "../cis/linux.mjs";
 import { androidProfile, testedText } from "../cis/android.mjs";
+import { freebsdControls, freebsdNotes } from "../cis/freebsd.mjs";
 import { controlsFor, unusedLines } from "./map.mjs";
 import { STIG_TARGETS, stigControls } from "./stig.mjs";
 
@@ -66,6 +67,10 @@ const PCI_VALUES = {
     "pam-faillock-deny": { title: "Accounts lock after at most 10 failed sign-ins", ...pam("/etc/security/faillock.conf", "^\\s*deny\\s*=\\s*([1-9]|10)\\s*$", { lockout_threshold: 10 }) },
     "pam-faillock-unlock": { title: "Locked accounts stay locked for at least 30 minutes", ...pam("/etc/security/faillock.conf", "^\\s*unlock_time\\s*=\\s*(0|1[89][0-9]{2}|[2-9][0-9]{3}|[1-9][0-9]{4,})\\s*$", { lockout_minutes: 30 }) },
   },
+  freebsd: {
+    "login-conf-max-age": { title: "Passwords expire after at most 90 days", check: { type: "file", path: "/etc/login.conf", expect: { exists: true, pattern: "^[^#]*:passwordtime=([1-9]|[1-8][0-9]|90)d:" } }, fix: { type: "desktop.password@1", value: { max_age_days: 90 } } },
+    "pam-passwdqc-minlen": { title: "passwd asks for 12 characters or more (pam_passwdqc)", check: { type: "file", path: "/etc/pam.d/passwd", expect: { exists: true, pattern: "^\\s*password\\s+(required|requisite)\\s+pam_passwdqc\\.so\\b.*\\bmin(len)?=disabled,(1[2-9]|[2-9][0-9]|disabled)," } }, fix: null },
+  },
 };
 
 /** Desktop targets: the column of the CIS control list whose checks fit that system. */
@@ -76,12 +81,15 @@ const DESKTOPS = [
   { slug: "ubuntu-workstation", name: "Ubuntu 24.04 workstation", systems: "Ubuntu 24.04 LTS desktops", platform: "linux", target: "uw", controls: linuxControls },
   { slug: "rhel9-server", name: "RHEL 9 family server", systems: "Red Hat Enterprise Linux 9, Rocky Linux 9 and AlmaLinux 9 servers", platform: "linux", target: "rs", controls: linuxControls },
   { slug: "rhel9-workstation", name: "RHEL 9 family workstation", systems: "Red Hat Enterprise Linux 9, Rocky Linux 9 and AlmaLinux 9 desktops", platform: "linux", target: "rw", controls: linuxControls },
+  { slug: "freebsd14", name: "FreeBSD 14", systems: "FreeBSD 14 systems (it runs on FreeBSD 15 too)", platform: "freebsd", target: "f", controls: freebsdControls },
 ];
 
 const SETTING_NAMES = {
   "windows.security_policy@1": "security",
   "windows.group_policy@1": "admin-templates",
   "linux.sysctl@1": "sysctl",
+  "freebsd.sysctl@1": "sysctl",
+  "freebsd.rc_conf@1": "rc-conf",
   "desktop.password@1": "password",
   "desktop.screen_lock@1": "screen-lock",
   "windows.remove_apps@1": "remove-apps",
@@ -163,6 +171,7 @@ function desktop(fw, f, d) {
       `For ${d.systems}. ${f.about} ${rules.length} checks for ${met.size} ${fw === "nist" ? "controls" : "requirements"} are reported on the Compliance page: ${enforced} enforced by the settings of this policy, ${rules.length - enforced} report-only (no MyDM setting changes them).` +
       untestedText(untested) +
       (d.platform === "linux" ? ` Services that aren't needed on most systems are turned off where they are installed.${serviceNote(d.target.endsWith("w"), true)}` : "") +
+      (d.platform === "freebsd" ? ` ${freebsdNotes} FreeBSD has no lockout after failed sign-ins and no password history, so those requirements need another control.` : "") +
       ` Passing every check doesn't make you compliant: most of the standard is about processes, people and networks, and disk encryption, updates and malware protection products have their own policies in MyDM. ${f.not} Try it on a test group first.`,
     category: "Security",
     platforms: [d.platform],
@@ -239,7 +248,7 @@ const templates = [...Object.entries(FRAMEWORKS).flatMap(([fw, f]) => [...DESKTO
 const unused = unusedLines();
 if (unused.length) throw new Error(`map.mjs lines that match no control:\n  ${unused.join("\n  ")}`);
 for (const [platform, values] of Object.entries(PCI_VALUES)) {
-  const list = platform === "windows" ? windowsControls : linuxControls;
+  const list = { windows: windowsControls, linux: linuxControls, freebsd: freebsdControls }[platform];
   for (const id of Object.keys(values)) if (!list.some((c) => c.id === id)) throw new Error(`PCI_VALUES: no ${platform} control ${id}`);
 }
 

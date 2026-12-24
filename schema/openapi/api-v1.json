@@ -5840,6 +5840,49 @@
     "x-mydm-permission": "device.view"
    }
   },
+  "/api/v1/apps/{id}/usual-origin": {
+   "get": {
+    "operationId": "provenance.usual_origin",
+    "summary": "Where a catalog app usually comes from and the installs that differ, among the devices the caller may see; also installs MyDM didn't make, where the installed app is linked to the catalog app.",
+    "tags": [
+     "/api/v1/apps"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.provenance.UsualOrigin"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.view"
+   }
+  },
   "/api/v1/audit": {
    "get": {
     "operationId": "tokens.audit",
@@ -6723,6 +6766,48 @@
     "x-mydm-permission": "boot.view (GET), boot.manage (others)"
    }
   },
+  "/api/v1/boot/hosts/import": {
+   "post": {
+    "operationId": "boot_import.import",
+    "summary": "Register many machines in advance; each installs with its boot profile at its next network boot (its disk is erased).",
+    "tags": [
+     "/api/v1/boot"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.boot_import.ImportBody"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.boot_import.ImportResult"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "boot.view (GET), boot.manage (others)"
+   }
+  },
   "/api/v1/boot/hosts/{id}": {
    "put": {
     "operationId": "boot.update_host",
@@ -6997,6 +7082,59 @@
      }
     },
     "x-mydm-permission": "boot.view (GET), boot.manage (others)"
+   }
+  },
+  "/api/v1/boot/managed-admin": {
+   "get": {
+    "operationId": "boot.managed_admin",
+    "summary": "The administrator a network install with `managed_admin` makes, from the policies of the group.",
+    "tags": [
+     "/api/v1/boot"
+    ],
+    "parameters": [
+     {
+      "name": "platform",
+      "in": "query",
+      "required": true,
+      "description": "`windows` or `linux`.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "device_group_id",
+      "in": "query",
+      "required": false,
+      "description": "The profile's device group; left out: the platform's default group.",
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.boot.ManagedAdmin"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "boot.view"
    }
   },
   "/api/v1/boot/pairings": {
@@ -7597,6 +7735,48 @@
      }
     },
     "x-mydm-permission": "user.break_glass"
+   }
+  },
+  "/api/v1/certificates/inspect": {
+   "post": {
+    "operationId": "cert_names.inspect",
+    "summary": "The name, dates and hash of a certificate, for the policy editor.",
+    "tags": [
+     "/api/v1/certificates"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.cert_names.InspectCertificate"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.cert_names.InspectedCertificate"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "policy.view"
    }
   },
   "/api/v1/cleanup": {
@@ -9935,6 +10115,24 @@
       "schema": {
        "type": "string"
       }
+     },
+     {
+      "name": "replacement",
+      "in": "query",
+      "required": false,
+      "description": "`waiting`: only live devices whose replacement waits for a second admin's approval.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "policy",
+      "in": "query",
+      "required": false,
+      "description": "Only live devices of one group and platform (both needed) whose merged policy is `in_sync`, `not_yet_applied` or `not_reported`, as the group's effective policy counts them (added 23 Dec 2026).",
+      "schema": {
+       "type": "string"
+      }
      }
     ],
     "responses": {
@@ -11246,6 +11444,61 @@
     "x-mydm-permission": "device.lost_mode"
    }
   },
+  "/api/v1/devices/{id}/network-reports": {
+   "get": {
+    "operationId": "server_access.device_network_reports",
+    "summary": "The network troubleshooter's newest reports for a device (docs/design/network-troubleshooter.md).",
+    "tags": [
+     "/api/v1/devices"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "description": "A whole list, without paging.",
+         "type": "object",
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/db.network_reports.Row"
+           }
+          }
+         },
+         "required": [
+          "items"
+         ]
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.view"
+   }
+  },
   "/api/v1/devices/{id}/password-resets": {
    "get": {
     "operationId": "password_resets.list",
@@ -11947,6 +12200,59 @@
     "x-mydm-permission": "boot.approve"
    }
   },
+  "/api/v1/devices/{id}/rename": {
+   "post": {
+    "operationId": "device_names.rename",
+    "summary": "Rename a device in MyDM and, if asked, on the device.",
+    "tags": [
+     "/api/v1/devices"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.device_names.RenameRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.device_names.Renamed"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.command"
+   }
+  },
   "/api/v1/devices/{id}/replace": {
    "post": {
     "operationId": "replace.create",
@@ -11980,7 +12286,27 @@
       "description": "Success.",
       "content": {
        "application/json": {
-        "schema": {}
+        "schema": {
+         "description": "Field names only; their types are not described.",
+         "properties": {
+          "replacement": {},
+          "replacement_id": {}
+         }
+        }
+       }
+      }
+     },
+     "202": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "description": "Field names only; their types are not described.",
+         "properties": {
+          "replacement": {},
+          "replacement_id": {}
+         }
+        }
        }
       }
      },
@@ -12905,6 +13231,206 @@
         }
        }
       }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "app.update.approve"
+   }
+  },
+  "/api/v1/drivers/packages": {
+   "get": {
+    "operationId": "driver_packages.list",
+    "summary": "Driver packages for hardware this platform's devices report, with how many devices each is an update for.",
+    "tags": [
+     "/api/v1/drivers"
+    ],
+    "parameters": [
+     {
+      "name": "platform",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "group_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.driver_packages.PackageList"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "app.view"
+   }
+  },
+  "/api/v1/drivers/packages/approve": {
+   "post": {
+    "operationId": "driver_packages.approve",
+    "summary": "Approve a driver package version (or its rollback) for a group or every group.",
+    "tags": [
+     "/api/v1/drivers"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.driver_packages.Approve"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/db.update_approvals.Approval"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "app.update.approve"
+   }
+  },
+  "/api/v1/drivers/packages/links": {
+   "get": {
+    "operationId": "driver_packages.links",
+    "summary": "The links made by hand.",
+    "tags": [
+     "/api/v1/drivers"
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.driver_packages.LinkList"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "app.view (GET), app.update.approve (others)"
+   },
+   "post": {
+    "operationId": "driver_packages.add_link",
+    "summary": "Link a feed package to hardware by hand (packages that declare nothing, FreeBSD's above all).",
+    "tags": [
+     "/api/v1/drivers"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.driver_packages.NewLink"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/db.driver_packages.Link"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "app.view (GET), app.update.approve (others)"
+   }
+  },
+  "/api/v1/drivers/packages/links/{id}": {
+   "delete": {
+    "operationId": "driver_packages.remove_link",
+    "tags": [
+     "/api/v1/drivers"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Success, no body."
      },
      "default": {
       "description": "Error",
@@ -14175,6 +14701,161 @@
     "x-mydm-permission": "app.view"
    }
   },
+  "/api/v1/games": {
+   "get": {
+    "operationId": "games.list",
+    "summary": "Games installed through launchers and stores, the most common first.",
+    "tags": [
+     "/api/v1/games"
+    ],
+    "parameters": [
+     {
+      "name": "platform",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "$ref": "#/components/schemas/core.platform.Platform-Input"
+      }
+     },
+     {
+      "name": "launcher",
+      "in": "query",
+      "required": false,
+      "description": "`steam`, `epic`, `gog`, `xbox` or `android`.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "device_group_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "q",
+      "in": "query",
+      "required": false,
+      "description": "Part of the name.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.games.GamesAnswer"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.view"
+   }
+  },
+  "/api/v1/games/devices": {
+   "get": {
+    "operationId": "games.devices",
+    "summary": "The devices that have one game.",
+    "tags": [
+     "/api/v1/games"
+    ],
+    "parameters": [
+     {
+      "name": "platform",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "$ref": "#/components/schemas/core.platform.Platform-Input"
+      }
+     },
+     {
+      "name": "launcher",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "id",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "description": "A whole list, without paging.",
+         "type": "object",
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/db.games.GameDevice"
+           }
+          }
+         },
+         "required": [
+          "items"
+         ]
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.view"
+   }
+  },
   "/api/v1/impersonation/accounts": {
    "get": {
     "operationId": "impersonate.accounts",
@@ -14510,6 +15191,58 @@
     "x-mydm-permission": "device.view"
    }
   },
+  "/api/v1/installed-apps/icon": {
+   "get": {
+    "operationId": "app_icons.installed_app_icon",
+    "summary": "The icon devices reported (`icon`), or MyDM's drawing for an app of this `platform` and `name`.",
+    "tags": [
+     "/api/v1/installed-apps"
+    ],
+    "parameters": [
+     {
+      "name": "icon",
+      "in": "query",
+      "required": false,
+      "description": "`icon` of an entry of an app list.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "platform",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "$ref": "#/components/schemas/core.platform.Platform-Input"
+      }
+     },
+     {
+      "name": "name",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "2XX": {
+      "description": "Success."
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.view"
+   }
+  },
   "/api/v1/installed-apps/links": {
    "get": {
     "operationId": "app_discovery.list_links",
@@ -14708,7 +15441,41 @@
       }
      }
     },
-    "x-mydm-permission": "app.view"
+    "x-mydm-permission": "app.view (GET), app.feed.manage (others)"
+   },
+   "delete": {
+    "operationId": "app_discovery.cancel_lookup",
+    "summary": "Stop a search the caller asked for and doesn't want any more; staging stops asking the feeds.",
+    "tags": [
+     "/api/v1/installed-apps"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Success, no body."
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "app.view (GET), app.feed.manage (others)"
    }
   },
   "/api/v1/installed-apps/matches": {
@@ -15908,6 +16675,215 @@
     "x-mydm-permission": "device.view"
    }
   },
+  "/api/v1/naming-rules": {
+   "get": {
+    "operationId": "naming.list",
+    "summary": "The default naming rule and those of the policies, with the ready-made templates and the placeholders.",
+    "tags": [
+     "/api/v1/naming-rules"
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.naming.NamingRules"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "group.view (GET); group.edit"
+   },
+   "put": {
+    "operationId": "naming.save",
+    "summary": "Change the default rule or turn it off; policies carry the others.",
+    "tags": [
+     "/api/v1/naming-rules"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.naming.RuleBody"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/db.naming.NamingRule"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "group.view (GET); group.edit"
+   }
+  },
+  "/api/v1/naming-rules/example": {
+   "post": {
+    "operationId": "naming.example",
+    "summary": "Example names of a template, for a made-up laptop and phone.",
+    "tags": [
+     "/api/v1/naming-rules"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.naming.ExampleBody"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.naming.Examples"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "group.view"
+   }
+  },
+  "/api/v1/naming-rules/preview": {
+   "post": {
+    "operationId": "naming.preview",
+    "summary": "What a rule would call the devices it covers.",
+    "tags": [
+     "/api/v1/naming-rules"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.naming.PreviewBody"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.naming.NamePreview"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "group.edit"
+   }
+  },
+  "/api/v1/naming-rules/{id}/apply": {
+   "post": {
+    "operationId": "naming.apply",
+    "summary": "Rename the devices a rule covers now, except those an admin named.",
+    "tags": [
+     "/api/v1/naming-rules"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.naming.ApplyBody"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.naming.Applied"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "group.edit"
+   }
+  },
   "/api/v1/oidc": {
    "get": {
     "operationId": "oidc.get_provider",
@@ -16969,6 +17945,48 @@
     "x-mydm-permission": "policy.view (GET), policy.edit (others)"
    }
   },
+  "/api/v1/policies/{id}/dependencies": {
+   "get": {
+    "operationId": "stacks.policy_dependencies",
+    "tags": [
+     "/api/v1/policies"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.stacks.Dependencies"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "policy.view"
+   }
+  },
   "/api/v1/policies/{id}/draft": {
    "get": {
     "operationId": "policy_drafts.get",
@@ -17139,6 +18157,58 @@
      }
     },
     "x-mydm-permission": "policy.publish"
+   }
+  },
+  "/api/v1/policies/{id}/refresh-dependents": {
+   "post": {
+    "operationId": "stacks.refresh_policy",
+    "tags": [
+     "/api/v1/policies"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": false,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.stacks.RefreshBody"
+       }
+      }
+     }
+    },
+    "responses": {
+     "2XX": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.stacks.RefreshAnswer"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "policy.edit"
    }
   },
   "/api/v1/policies/{id}/setting-history": {
@@ -17312,6 +18382,47 @@
     "x-mydm-permission": "policy.view (GET), policy.edit (others)"
    }
   },
+  "/api/v1/policy-stacks/resolve": {
+   "post": {
+    "operationId": "stacks.preview",
+    "tags": [
+     "/api/v1/policy-stacks"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.stacks.ResolveBody"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.stacks.ResolveAnswer"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "policy.view"
+   }
+  },
   "/api/v1/policy-templates": {
    "get": {
     "operationId": "policy.list_policy_templates",
@@ -17380,6 +18491,98 @@
      }
     },
     "x-mydm-permission": "setting.view"
+   }
+  },
+  "/api/v1/policy-templates/{id}/dependencies": {
+   "get": {
+    "operationId": "stacks.template_dependencies",
+    "tags": [
+     "/api/v1/policy-templates"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.stacks.Dependencies"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "policy.view"
+   }
+  },
+  "/api/v1/policy-templates/{id}/refresh-dependents": {
+   "post": {
+    "operationId": "stacks.refresh_template",
+    "tags": [
+     "/api/v1/policy-templates"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": false,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.stacks.RefreshBody"
+       }
+      }
+     }
+    },
+    "responses": {
+     "2XX": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.stacks.RefreshAnswer"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "policy.edit"
    }
   },
   "/api/v1/ransomware/incidents": {
@@ -17537,6 +18740,222 @@
     "x-mydm-permission": "device.view"
    }
   },
+  "/api/v1/removal-requests": {
+   "get": {
+    "operationId": "removal_requests.list",
+    "summary": "Requests to take devices out of management, newest first.",
+    "tags": [
+     "/api/v1/removal-requests"
+    ],
+    "parameters": [
+     {
+      "name": "state",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "device_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.removal_requests.RemovalRequests"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.view"
+   }
+  },
+  "/api/v1/removal-requests/{id}/approve": {
+   "post": {
+    "operationId": "removal_requests.approve",
+    "summary": "Approve a request: the device unenrolls the next time it connects.",
+    "tags": [
+     "/api/v1/removal-requests"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": false,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.removal_requests.Approval"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/db.removal_requests.Request"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.wipe"
+   }
+  },
+  "/api/v1/removal-requests/{id}/cancel": {
+   "post": {
+    "operationId": "removal_requests.cancel",
+    "summary": "Take an approval back before the device has unenrolled.",
+    "tags": [
+     "/api/v1/removal-requests"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/db.removal_requests.Request"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.wipe"
+   }
+  },
+  "/api/v1/removal-requests/{id}/decline": {
+   "post": {
+    "operationId": "removal_requests.decline",
+    "summary": "Decline a request; the person sees the note.",
+    "tags": [
+     "/api/v1/removal-requests"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": false,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.removal_requests.Refusal"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/db.removal_requests.Request"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.wipe"
+   }
+  },
   "/api/v1/replacements": {
    "get": {
     "operationId": "replace.list",
@@ -17594,7 +19013,7 @@
   "/api/v1/replacements/{id}": {
    "delete": {
     "operationId": "replace.cancel",
-    "summary": "Cancel a replacement still waiting for its hardware; its token is revoked.",
+    "summary": "Cancel a replacement still waiting for approval or hardware; its token is revoked.",
     "tags": [
      "/api/v1/replacements"
     ],
@@ -17622,6 +19041,139 @@
           "wipe_command_id": {}
          }
         }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.replace"
+   }
+  },
+  "/api/v1/replacements/{id}/approve": {
+   "post": {
+    "operationId": "replace.approve",
+    "summary": "Allow a replacement a different admin asked for (setting `devices.replace_approval`).",
+    "tags": [
+     "/api/v1/replacements"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.replace"
+   }
+  },
+  "/api/v1/replacements/{id}/deny": {
+   "post": {
+    "operationId": "replace.deny",
+    "summary": "Refuse a replacement that waits for approval.",
+    "tags": [
+     "/api/v1/replacements"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.replace"
+   }
+  },
+  "/api/v1/replacements/{id}/start": {
+   "post": {
+    "operationId": "replace.start",
+    "summary": "Start an approved replacement: answers with the token or QR like `POST /devices/{id}/replace`.",
+    "tags": [
+     "/api/v1/replacements"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": false,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.replace.StartRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {}
        }
       }
      },
@@ -20243,6 +21795,42 @@
     "security": []
    }
   },
+  "/api/v1/setup/wizard/internet": {
+   "post": {
+    "operationId": "wizard.internet",
+    "summary": "Whether staging reached the feeds so far, only for who holds the setup code.",
+    "tags": [
+     "/api/v1/setup"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.wizard.Code"
+       }
+      }
+     }
+    },
+    "responses": {
+     "2XX": {
+      "description": "Success."
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "public",
+    "security": []
+   }
+  },
   "/api/v1/signin-tokens": {
    "get": {
     "operationId": "signin_tokens.list",
@@ -22525,6 +24113,112 @@
     "x-mydm-permission": "app.feed.manage"
    }
   },
+  "/api/v1/syslog": {
+   "get": {
+    "operationId": "syslog.get",
+    "summary": "Whether the audit log reaches the log server.",
+    "tags": [
+     "/api/v1/syslog"
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.syslog.Status"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "setting.view"
+   }
+  },
+  "/api/v1/syslog/resend": {
+   "post": {
+    "operationId": "syslog.resend",
+    "summary": "Send older entries, for a log server that is new or lost them.",
+    "tags": [
+     "/api/v1/syslog"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.syslog.Resend"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.syslog.Resending"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "setting.edit_security"
+   }
+  },
+  "/api/v1/syslog/test": {
+   "post": {
+    "operationId": "syslog.test",
+    "summary": "Send one marked message with the saved settings.",
+    "tags": [
+     "/api/v1/syslog"
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.syslog.Tested"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "setting.edit_security"
+   }
+  },
   "/api/v1/update-approvals": {
    "get": {
     "operationId": "update_approvals.list",
@@ -22714,6 +24408,114 @@
    "post": {
     "operationId": "upgrade.acknowledge",
     "summary": "Marks this version's upgrade notes as read.",
+    "tags": [
+     "/api/v1/upgrade"
+    ],
+    "responses": {
+     "204": {
+      "description": "Success, no body."
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "setting.edit"
+   }
+  },
+  "/api/v1/upgrade/company-admin": {
+   "get": {
+    "operationId": "company_admin.review",
+    "summary": "What publishing would add to each default policy and which devices, device users and boot profiles it concerns.",
+    "tags": [
+     "/api/v1/upgrade"
+    ],
+    "parameters": [
+     {
+      "name": "name",
+      "in": "query",
+      "required": false,
+      "description": "The account name to look at; left out: the one decided before or made from the organization's name.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.company_admin.Review"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "policy.view (GET), policy.publish (others)"
+   },
+   "post": {
+    "operationId": "company_admin.publish",
+    "summary": "Adds what was chosen to the default policies and publishes them, moves the groups on their newest version to the new one, switches the chosen boot profiles to the managed administrator and records …",
+    "tags": [
+     "/api/v1/upgrade"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.company_admin.PublishBody"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.company_admin.PublishResult"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "policy.view (GET), policy.publish (others)"
+   }
+  },
+  "/api/v1/upgrade/company-admin/not-now": {
+   "post": {
+    "operationId": "company_admin.not_now",
+    "summary": "The upgrade check stops asking.",
     "tags": [
      "/api/v1/upgrade"
     ],
@@ -23229,6 +25031,180 @@
      }
     },
     "x-mydm-permission": "token.manage"
+   }
+  },
+  "/api/v1/waiting-devices": {
+   "get": {
+    "operationId": "waiting_devices.list",
+    "summary": "Devices prepared in advance that nobody has paired yet.",
+    "tags": [
+     "/api/v1/waiting-devices"
+    ],
+    "parameters": [
+     {
+      "name": "paired",
+      "in": "query",
+      "required": false,
+      "description": "Also those that a device has taken over (default false).",
+      "schema": {
+       "type": "boolean"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "description": "A whole list, without paging.",
+         "type": "object",
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/db.waiting_devices.WaitingDevice"
+           }
+          }
+         },
+         "required": [
+          "items"
+         ]
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "enrollment.view (GET); enrollment.create"
+   },
+   "post": {
+    "operationId": "waiting_devices.create",
+    "summary": "Prepare a device and make its first pairing code.",
+    "tags": [
+     "/api/v1/waiting-devices"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.waiting_devices.NewWaiting"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.waiting_devices.WithCode"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "enrollment.view (GET); enrollment.create"
+   }
+  },
+  "/api/v1/waiting-devices/{id}": {
+   "delete": {
+    "operationId": "waiting_devices.remove",
+    "summary": "Remove it and revoke its code.",
+    "tags": [
+     "/api/v1/waiting-devices"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Success, no body."
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "enrollment.create"
+   }
+  },
+  "/api/v1/waiting-devices/{id}/code": {
+   "post": {
+    "operationId": "waiting_devices.new_code",
+    "summary": "A new pairing code; the one before stops working.",
+    "tags": [
+     "/api/v1/waiting-devices"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "201": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.waiting_devices.WithCode"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "enrollment.create"
    }
   },
   "/api/v1/web-apps": {
@@ -27347,6 +29323,10 @@
        "integer",
        "null"
       ]
+     },
+     "live_only": {
+      "type": "boolean",
+      "description": "Only the feeds whose list the server doesn't hold: the package browser shows what the stored lists have at once (`GET /feed-packages`) and adds these as they answer."
      }
     }
    },
@@ -27544,6 +29524,13 @@
      "custom": {
       "type": "boolean",
       "description": "An admin chose the group; otherwise the server worked it out."
+     },
+     "similar": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.app_family.Similar"
+      },
+      "description": "Windows apps of the same name that weren't grouped with it, since nothing says that the same maker is behind both."
      }
     },
     "required": [
@@ -27589,7 +29576,7 @@
      },
      "match": {
       "type": "string",
-      "description": "`asked` (the package asked about), `known` (MyDM knows the package) or `name` (only the name is the same: it can be a different app)."
+      "description": "`asked` (the package asked about), `known` (MyDM knows the package), `maker` (the same name and maker), `likely` (the same name and version, but another maker is named: probably the same app) or `name` (only the name is the same: it can…"
      },
      "source_id": {
       "type": [
@@ -27669,6 +29656,28 @@
       "description": "Give the app a group of its own."
      }
     }
+   },
+   "api.app_family.Similar": {
+    "description": "An app that may be the same one.",
+    "type": "object",
+    "properties": {
+     "app_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "name": {
+      "type": "string"
+     },
+     "likely": {
+      "type": "boolean",
+      "description": "The feeds offer both in the same version, so they probably are."
+     }
+    },
+    "required": [
+     "app_id",
+     "name",
+     "likely"
+    ]
    },
    "api.app_force.ForceOut": {
     "description": "Answer of the force-install routes.",
@@ -30223,6 +32232,22 @@
      }
     }
    },
+   "api.boot.ManagedAdmin": {
+    "description": "Answer of `GET /api/v1/boot/managed-admin`.",
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "`None`: no policy makes one, and an install with `managed_admin` creates no account."
+     }
+    },
+    "required": [
+     "name"
+    ]
+   },
    "api.boot.NewCode": {
     "type": "object",
     "properties": {
@@ -30585,6 +32610,123 @@
      "truncated"
     ]
    },
+   "api.boot_import.ImportBody": {
+    "type": "object",
+    "properties": {
+     "machines": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.boot_import.Machine"
+      },
+      "description": "1 to 500 machines."
+     },
+     "dry_run": {
+      "type": "boolean",
+      "description": "Check every row and register nothing."
+     }
+    },
+    "required": [
+     "machines"
+    ]
+   },
+   "api.boot_import.ImportResult": {
+    "type": "object",
+    "properties": {
+     "registered": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "With `dry_run`: how many would be registered."
+     },
+     "existing": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "enrolled": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "invalid": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "rows": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.boot_import.ImportRow"
+      }
+     }
+    },
+    "required": [
+     "registered",
+     "existing",
+     "enrolled",
+     "invalid",
+     "rows"
+    ]
+   },
+   "api.boot_import.ImportRow": {
+    "type": "object",
+    "properties": {
+     "row": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Position in `machines`, from 0."
+     },
+     "result": {
+      "type": "string",
+      "description": "`registered`, `exists` (already registered), `enrolled` (an enrolled device runs on it) or `invalid`."
+     },
+     "error": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Why it is `invalid`."
+     }
+    },
+    "required": [
+     "row",
+     "result",
+     "error"
+    ]
+   },
+   "api.boot_import.Machine": {
+    "type": "object",
+    "properties": {
+     "serial": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "smbios_uuid": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "macs": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "profile_id": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "uuid",
+      "description": "The boot profile it installs with."
+     },
+     "hostname": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    }
+   },
    "api.break_glass.Account": {
     "type": "object",
     "properties": {
@@ -30717,6 +32859,63 @@
      "second_factor"
     ]
    },
+   "api.cert_names.InspectCertificate": {
+    "type": "object",
+    "properties": {
+     "x509": {
+      "type": "string",
+      "description": "Base64 DER: the body of a PEM file without its BEGIN and END lines."
+     }
+    },
+    "required": [
+     "x509"
+    ]
+   },
+   "api.cert_names.InspectedCertificate": {
+    "description": "What a certificate says about itself.",
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "description": "Its common name, else its first alternative name, its organization or its hash."
+     },
+     "subject": {
+      "type": "string"
+     },
+     "issuer": {
+      "type": "string"
+     },
+     "sha256": {
+      "type": "string"
+     },
+     "not_before": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "not_after": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "is_ca": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "name",
+     "subject",
+     "issuer",
+     "sha256",
+     "not_before",
+     "not_after",
+     "is_ca"
+    ]
+   },
    "api.cleanup.History": {
     "description": "One history table and what the cleanup deletes from it (docs/design/storage-limits-and- logging-controls.md, \"Build spec: pruning of server history\").",
     "type": "object",
@@ -30775,6 +32974,16 @@
      "delete_files": {
       "type": "boolean"
      },
+     "agent_packages": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/db.agent_retention.Old"
+      },
+      "description": "Replaced agent packages a run would delete."
+     },
+     "agent_bytes": {
+      "type": "integer"
+     },
      "history": {
       "type": "array",
       "items": {
@@ -30789,7 +32998,9 @@
      "drivers",
      "files",
      "file_bytes",
-     "delete_files"
+     "delete_files",
+     "agent_packages",
+     "agent_bytes"
     ]
    },
    "api.cleanup.Revoke": {
@@ -30959,6 +33170,309 @@
      "ca_id",
      "certificates",
      "signed_uploads"
+    ]
+   },
+   "api.company_admin.DeviceName": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "hostname": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "id",
+     "hostname"
+    ]
+   },
+   "api.company_admin.DeviceNames": {
+    "description": "Some devices by name, and how many there are.",
+    "type": "object",
+    "properties": {
+     "count": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.company_admin.DeviceName"
+      },
+      "description": "The first 50."
+     }
+    },
+    "required": [
+     "count",
+     "items"
+    ]
+   },
+   "api.company_admin.PlatformChoice": {
+    "description": "What to add to one platform's default policy.",
+    "type": "object",
+    "properties": {
+     "platform": {
+      "type": "string"
+     },
+     "admin": {
+      "type": "boolean",
+      "description": "The local administrator."
+     },
+     "signin": {
+      "type": "boolean",
+      "description": "The sign-in with a MyDM username."
+     },
+     "accept_old_agents": {
+      "type": "boolean",
+      "description": "Publish although some agents are too old to leave an account of this name alone."
+     }
+    },
+    "required": [
+     "platform"
+    ]
+   },
+   "api.company_admin.PolicyReview": {
+    "description": "One default policy in the review.",
+    "type": "object",
+    "properties": {
+     "platform": {
+      "type": "string"
+     },
+     "policy_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "name": {
+      "type": "string"
+     },
+     "version": {
+      "type": "integer"
+     },
+     "admin": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The administrator it has already; it is left as it is."
+     },
+     "signin": {
+      "type": [
+       "boolean",
+       "null"
+      ],
+      "description": "Whether it has the MyDM sign-in already; `None`: not available on this platform."
+     },
+     "adds": {
+      "type": "array",
+      "items": {},
+      "description": "The settings publishing everything would add."
+     },
+     "devices": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The devices that get the policy's newest version."
+     },
+     "existing": {
+      "$ref": "#/components/schemas/api.company_admin.DeviceNames",
+      "description": "Devices with an account of this name that MyDM doesn't manage: their agents leave it alone and report the setting as failed."
+     },
+     "at_risk": {
+      "$ref": "#/components/schemas/api.company_admin.DeviceNames",
+      "description": "Devices whose agent is too old to leave such an account alone and that have one, or don't say: the administrator is published for this platform only with `accept_old_agents`."
+     },
+     "old_agents": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "How many agents are too old to disable the built-in Administrator."
+     },
+     "builtin_enabled": {
+      "$ref": "#/components/schemas/api.company_admin.DeviceNames",
+      "description": "Windows devices with the built-in Administrator enabled."
+     }
+    },
+    "required": [
+     "platform",
+     "policy_id",
+     "name",
+     "version",
+     "admin",
+     "signin",
+     "adds",
+     "devices",
+     "existing",
+     "at_risk",
+     "old_agents",
+     "builtin_enabled"
+    ]
+   },
+   "api.company_admin.ProfileReview": {
+    "description": "A boot profile with an administrator typed in by hand.",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "name": {
+      "type": "string"
+     },
+     "platform": {
+      "type": "string"
+     },
+     "admins": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "The administrator accounts typed into it."
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "platform",
+     "admins"
+    ]
+   },
+   "api.company_admin.PublishBody": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "platforms": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.company_admin.PlatformChoice"
+      }
+     },
+     "disable_builtin": {
+      "type": "boolean",
+      "description": "Also disable the built-in Windows Administrator."
+     },
+     "profiles": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "format": "uuid"
+      },
+      "description": "Boot profiles whose administrators are replaced by the managed one."
+     }
+    },
+    "required": [
+     "name",
+     "platforms"
+    ]
+   },
+   "api.company_admin.PublishResult": {
+    "description": "Answer of `POST /api/v1/upgrade/company-admin`.",
+    "type": "object",
+    "properties": {
+     "policies": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.company_admin.PublishedPolicy"
+      }
+     },
+     "profiles": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Boot profiles changed to the managed administrator."
+     }
+    },
+    "required": [
+     "policies",
+     "profiles"
+    ]
+   },
+   "api.company_admin.PublishedPolicy": {
+    "type": "object",
+    "properties": {
+     "platform": {
+      "type": "string"
+     },
+     "policy_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "version": {
+      "type": "integer"
+     },
+     "groups": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "How many groups were moved to the new version."
+     }
+    },
+    "required": [
+     "platform",
+     "policy_id",
+     "version",
+     "groups"
+    ]
+   },
+   "api.company_admin.Review": {
+    "description": "Answer of `GET /api/v1/upgrade/company-admin`.",
+    "type": "object",
+    "properties": {
+     "decided": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/core.company_admin.Choices"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "What was decided before, if anything."
+     },
+     "name": {
+      "type": "string"
+     },
+     "name_problem": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Why the name can't be used."
+     },
+     "suggested": {
+      "type": "string",
+      "description": "The name made from the organization's name."
+     },
+     "policies": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.company_admin.PolicyReview"
+      }
+     },
+     "users": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Device users whose account on devices would have this name: they couldn't sign in."
+     },
+     "profiles": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.company_admin.ProfileReview"
+      }
+     }
+    },
+    "required": [
+     "decided",
+     "name",
+     "name_problem",
+     "suggested",
+     "policies",
+     "users",
+     "profiles"
     ]
    },
    "api.compliance.ComplianceResults": {
@@ -31559,6 +34073,14 @@
        }
       ],
       "description": "Commands that failed recently on devices in the caller's groups."
+     },
+     "log_forwarding_failing_since": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "description": "Since when the audit log doesn't reach the log server, once that has lasted an hour."
      }
     },
     "required": [
@@ -31794,6 +34316,45 @@
      "max_failure_percent"
     ]
    },
+   "api.device_names.RenameRequest": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The name to show; `null` or empty shows the host name the device reports again."
+     },
+     "change_hostname": {
+      "type": "boolean",
+      "description": "Windows, Linux and FreeBSD: make the name the computer's own host name too."
+     },
+     "restart": {
+      "type": "boolean",
+      "description": "Windows, with `change_hostname`: restart when the device's update schedule allows it."
+     }
+    }
+   },
+   "api.device_names.Renamed": {
+    "type": "object",
+    "properties": {
+     "device": {
+      "$ref": "#/components/schemas/db.devices.Device"
+     },
+     "command_id": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "uuid",
+      "description": "The command that changes the host name, when that was asked for."
+     }
+    },
+    "required": [
+     "device"
+    ]
+   },
    "api.device_setup.SetupRequest": {
     "type": "object",
     "properties": {
@@ -31823,6 +34384,175 @@
     "required": [
      "command_id",
      "recipes"
+    ]
+   },
+   "api.driver_packages.Approve": {
+    "type": "object",
+    "properties": {
+     "feed_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "package_id": {
+      "type": "string"
+     },
+     "version": {
+      "type": "string"
+     },
+     "group_id": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "uuid"
+     },
+     "action": {
+      "type": "string",
+      "description": "`install`, or `uninstall` (roll back: remove it where MyDM installed it)."
+     },
+     "signed_for_secure_boot": {
+      "type": [
+       "boolean",
+       "null"
+      ],
+      "description": "Mark the package's modules as signed with a key the firmware trusts."
+     },
+     "reason": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "feed_id",
+     "package_id",
+     "version"
+    ]
+   },
+   "api.driver_packages.LinkList": {
+    "type": "object",
+    "properties": {
+     "links": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/db.driver_packages.Link"
+      }
+     }
+    },
+    "required": [
+     "links"
+    ]
+   },
+   "api.driver_packages.NewLink": {
+    "type": "object",
+    "properties": {
+     "platform": {
+      "type": "string"
+     },
+     "feed_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "package_id": {
+      "type": "string"
+     },
+     "hardware_id": {
+      "type": "string",
+      "description": "A hardware ID a device of the platform reported (or a pattern of it, as modprobe reads)."
+     }
+    },
+    "required": [
+     "platform",
+     "feed_id",
+     "package_id",
+     "hardware_id"
+    ]
+   },
+   "api.driver_packages.PackageList": {
+    "type": "object",
+    "properties": {
+     "platform": {
+      "type": "string"
+     },
+     "reporting": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Devices of the platform that report their hardware."
+     },
+     "packages": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.driver_packages.PackageRow"
+      }
+     }
+    },
+    "required": [
+     "platform",
+     "reporting",
+     "packages"
+    ]
+   },
+   "api.driver_packages.PackageRow": {
+    "description": "One package in the list.",
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/db.driver_packages.Offer"
+     },
+     {
+      "type": "object",
+      "properties": {
+       "item_id": {
+        "type": "string",
+        "description": "The approval item ID."
+       },
+       "devices_with_hardware": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "Devices with hardware it serves (of its style and release)."
+       },
+       "devices_needing": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "Devices it is an update for."
+       },
+       "devices_keeping_own": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "Devices that keep a working driver from elsewhere it would otherwise update."
+       },
+       "signed_for_secure_boot": {
+        "type": "boolean"
+       },
+       "blocked_everywhere": {
+        "type": "boolean",
+        "description": "Blocked for every group (`true`), or for some (`group_ids`)."
+       },
+       "blocked_groups": {
+        "type": "array",
+        "items": {
+         "type": "string",
+         "format": "uuid"
+        }
+       },
+       "approvals": {
+        "type": "array",
+        "items": {
+         "$ref": "#/components/schemas/db.update_approvals.Approval"
+        }
+       }
+      },
+      "required": [
+       "item_id",
+       "devices_with_hardware",
+       "devices_needing",
+       "devices_keeping_own",
+       "signed_for_secure_boot",
+       "blocked_everywhere",
+       "blocked_groups",
+       "approvals"
+      ]
+     }
     ]
    },
    "api.drivers.AddedDriver": {
@@ -32360,6 +35090,20 @@
        "string",
        "null"
       ]
+     },
+     "platform": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "`windows` (default), `linux` or `freebsd`: a block holds on that platform only."
+     },
+     "package": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Linux and FreeBSD: one driver package, held where it is installed."
      }
     }
    },
@@ -33131,6 +35875,41 @@
      }
     }
    },
+   "api.games.GamesAnswer": {
+    "description": "Games with how many devices have them, and how many devices report games at all.",
+    "type": "object",
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/db.games.GameRow"
+      }
+     },
+     "total": {
+      "type": "integer"
+     },
+     "devices": {
+      "type": "integer"
+     },
+     "reporting": {
+      "type": "integer",
+      "description": "Devices that report games."
+     },
+     "launchers": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/db.games.LauncherRow"
+      }
+     }
+    },
+    "required": [
+     "items",
+     "total",
+     "devices",
+     "reporting",
+     "launchers"
+    ]
+   },
    "api.handlers.CreateGroup": {
     "type": "object",
     "properties": {
@@ -33544,6 +36323,22 @@
      "name"
     ]
    },
+   "api.installed_match.Certainty": {
+    "description": "How sure a match is, least first.",
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "name",
+       "likely",
+       "sure"
+      ]
+     },
+     {
+      "type": "string"
+     }
+    ]
+   },
    "api.installed_match.InstalledMatch": {
     "description": "What one installed app was matched to; both are `null` when nothing fits.",
     "type": "object",
@@ -33616,6 +36411,10 @@
       "minimum": 0,
       "description": "0 to 100: how well it fits; 100 for the same package name or a package MyDM knows."
      },
+     "certainty": {
+      "$ref": "#/components/schemas/api.installed_match.Certainty",
+      "description": "How sure it is the app: `sure` (its installer leaves the installed app's key, MyDM knows the package, or name and maker are the same), `likely` (name and version are the same, the maker isn't: an admin should look) or `name` (only the…"
+     },
      "source_id": {
       "type": [
        "string",
@@ -33640,6 +36439,7 @@
      "version",
      "publisher",
      "score",
+     "certainty",
      "source_id",
      "blocked"
     ]
@@ -33808,6 +36608,270 @@
      "source",
      "database",
      "mismatch"
+    ]
+   },
+   "api.name_template.Example": {
+    "description": "What a template would call a made-up device.",
+    "type": "object",
+    "properties": {
+     "platform": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "hostname": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The host name it would make, where a device of this platform can take one."
+     },
+     "hostname_shortened": {
+      "type": "boolean",
+      "description": "The host name was cut to fit."
+     }
+    },
+    "required": [
+     "platform",
+     "name",
+     "hostname",
+     "hostname_shortened"
+    ]
+   },
+   "api.naming.Applied": {
+    "type": "object",
+    "properties": {
+     "renamed": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Devices renamed now."
+     }
+    },
+    "required": [
+     "renamed"
+    ]
+   },
+   "api.naming.ApplyBody": {
+    "type": "object",
+    "properties": {
+     "change_hostname": {
+      "type": "boolean",
+      "description": "Change the host names of these computers too."
+     },
+     "restart": {
+      "type": "boolean"
+     }
+    }
+   },
+   "api.naming.ExampleBody": {
+    "type": "object",
+    "properties": {
+     "template": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "template"
+    ]
+   },
+   "api.naming.Examples": {
+    "type": "object",
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.name_template.Example"
+      },
+      "description": "What the template would call a made-up laptop and phone."
+     },
+     "hostname_problem": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Why Windows computer names from this template can't fit."
+     }
+    },
+    "required": [
+     "items",
+     "hostname_problem"
+    ]
+   },
+   "api.naming.NamePreview": {
+    "type": "object",
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.naming.PreviewRow"
+      },
+      "description": "The devices the rule covers, at most 200 of them."
+     },
+     "total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Every device the rule covers."
+     },
+     "named_by_admin": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Devices that keep the name an admin chose; not in the list."
+     }
+    },
+    "required": [
+     "items",
+     "total",
+     "named_by_admin"
+    ]
+   },
+   "api.naming.NamingRules": {
+    "type": "object",
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/db.naming.NamingRule"
+      }
+     },
+     "presets": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.naming.Suggestion"
+      },
+      "description": "Ready-made templates, each with example names."
+     },
+     "placeholders": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Placeholders a template may use."
+     }
+    },
+    "required": [
+     "items",
+     "presets",
+     "placeholders"
+    ]
+   },
+   "api.naming.PreviewBody": {
+    "type": "object",
+    "properties": {
+     "rule_id": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "uuid",
+      "description": "The rule whose devices are listed; absent: the default rule's."
+     },
+     "template": {
+      "type": "string"
+     },
+     "change_hostname": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "template"
+    ]
+   },
+   "api.naming.PreviewRow": {
+    "type": "object",
+    "properties": {
+     "device_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "platform": {
+      "type": "string"
+     },
+     "current": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The name shown now."
+     },
+     "name": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The name the rule gives; absent while something is missing."
+     },
+     "hostname": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The host name the rule gives; absent where it can't be changed or nothing usable is left."
+     },
+     "missing": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Placeholders nothing is known for yet."
+     }
+    },
+    "required": [
+     "device_id",
+     "platform",
+     "current",
+     "name",
+     "hostname",
+     "missing"
+    ]
+   },
+   "api.naming.RuleBody": {
+    "type": "object",
+    "properties": {
+     "enabled": {
+      "type": "boolean",
+      "description": "Off: devices without a rule in their policies aren't named."
+     },
+     "template": {
+      "type": "string"
+     },
+     "change_hostname": {
+      "type": "boolean",
+      "description": "Windows, Linux and FreeBSD: change the computer's own host name too, once."
+     },
+     "restart": {
+      "type": "boolean",
+      "description": "Windows, with `change_hostname`: restart when the update schedule allows it."
+     }
+    },
+    "required": [
+     "template"
+    ]
+   },
+   "api.naming.Suggestion": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "template": {
+      "type": "string"
+     },
+     "examples": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.name_template.Example"
+      }
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "template",
+     "examples"
     ]
    },
    "api.oidc.OidcConfig": {
@@ -35014,12 +38078,23 @@
      "settings": {
       "type": "array",
       "items": {
-       "$ref": "#/components/schemas/core.policy.Setting"
+       "$ref": "#/components/schemas/core.policy.Setting-Input"
       }
      },
      "confirm_warnings": {
       "type": "boolean",
       "description": "The admin saw and accepts the warnings of settings that turn off a service the system or MyDM relies on (`windows.service@1`, `linux.systemd_unit@1`; contract §26.4, §52.1)."
+     },
+     "stack": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/core.policy_stack.Stack"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "A stacked policy (docs/design/policy-stacking.md): the layers and exceptions `settings` (its own settings) sit in."
      }
     },
     "required": [
@@ -35197,7 +38272,10 @@
       "format": "date-time"
      },
      "policy": {},
-     "envelope": {}
+     "envelope": {},
+     "stack": {
+      "description": "A stacked version's layers, exceptions and own settings (docs/design/policy-stacking.md); absent for a plain policy."
+     }
     },
     "required": [
      "version",
@@ -35224,7 +38302,7 @@
      "settings": {
       "type": "array",
       "items": {
-       "$ref": "#/components/schemas/core.policy.Setting"
+       "$ref": "#/components/schemas/core.policy.Setting-Input"
       }
      },
      "base_version": {
@@ -35233,6 +38311,17 @@
        "null"
       ],
       "description": "The published version the draft starts from; default: the latest now."
+     },
+     "stack": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/core.policy_stack.Stack"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "A stacked policy's layers and exceptions (docs/design/policy-stacking.md)."
      }
     },
     "required": [
@@ -35348,6 +38437,53 @@
      "more"
     ]
    },
+   "api.provenance.DifferingInstall": {
+    "description": "An install that isn't like the others.",
+    "type": "object",
+    "properties": {
+     "device_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "hostname": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "version": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "installed_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "differences": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/core.provenance.Difference"
+      }
+     },
+     "sensitive": {
+      "type": "boolean",
+      "description": "It came from somewhere unusual and changed a sensitive place in an unusual way."
+     }
+    },
+    "required": [
+     "device_id",
+     "hostname",
+     "version",
+     "installed_at",
+     "differences",
+     "sensitive"
+    ]
+   },
    "api.provenance.FeedStep": {
     "description": "The feed version the installed package came from.",
     "type": "object",
@@ -35443,6 +38579,81 @@
      "published_by",
      "published_at",
      "deleted"
+    ]
+   },
+   "api.provenance.UsualOrigin": {
+    "description": "Answer of `GET /api/v1/apps/{id}/usual-origin`.",
+    "type": "object",
+    "properties": {
+     "installs": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Installs with a trace; devices whose agent reports none are not in any number here."
+     },
+     "watched": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Of these, those the agent saw happen, so it knows what they changed."
+     },
+     "enough": {
+      "type": "boolean",
+      "description": "False: too few installs to say what is usual, so none differs."
+     },
+     "agreement_percent": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "usual": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.provenance.UsualValue"
+      }
+     },
+     "differing_total": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "differing": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.provenance.DifferingInstall"
+      }
+     },
+     "more": {
+      "type": "boolean",
+      "description": "More installs report the app than were looked at."
+     }
+    },
+    "required": [
+     "installs",
+     "watched",
+     "enough",
+     "agreement_percent",
+     "usual",
+     "differing_total",
+     "differing",
+     "more"
+    ]
+   },
+   "api.provenance.UsualValue": {
+    "description": "One value most installs of the app share.",
+    "type": "object",
+    "properties": {
+     "kind": {
+      "$ref": "#/components/schemas/core.provenance.FactKind"
+     },
+     "value": {
+      "type": "string"
+     },
+     "installs": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "kind",
+     "value",
+     "installs"
     ]
    },
    "api.ransomware.Incidents": {
@@ -35880,6 +39091,59 @@
      "envelope"
     ]
    },
+   "api.removal_requests.Approval": {
+    "type": "object",
+    "properties": {
+     "settings": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "`remove` (default) or `keep` the security settings (contract §21)."
+     },
+     "keep_agent": {
+      "type": [
+       "boolean",
+       "null"
+      ]
+     },
+     "note": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    }
+   },
+   "api.removal_requests.Refusal": {
+    "type": "object",
+    "properties": {
+     "note": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    }
+   },
+   "api.removal_requests.RemovalRequests": {
+    "type": "object",
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/db.removal_requests.Request"
+      }
+     },
+     "total": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "items",
+     "total"
+    ]
+   },
    "api.replace.ReplaceRequest": {
     "type": "object",
     "properties": {
@@ -35945,6 +39209,22 @@
        }
       ],
       "description": "Android QR only: Wi-Fi for provisioning, as for `/enrollment/android-qr`."
+     }
+    }
+   },
+   "api.replace.StartRequest": {
+    "type": "object",
+    "properties": {
+     "wifi": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/api.apps.Wifi"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Android QR only: Wi-Fi for provisioning, as when a replacement starts without approval."
      }
     }
    },
@@ -38366,6 +41646,302 @@
      "app_side"
     ]
    },
+   "api.stacks.Dependencies": {
+    "type": "object",
+    "properties": {
+     "built_from": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.stacks.LayerOut"
+      }
+     },
+     "exceptions": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Exceptions of the latest version (stacked policies only)."
+     },
+     "used_by": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.stacks.Dependent"
+      }
+     }
+    },
+    "required": [
+     "built_from",
+     "exceptions",
+     "used_by"
+    ]
+   },
+   "api.stacks.Dependent": {
+    "type": "object",
+    "properties": {
+     "policy_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "name": {
+      "type": "string"
+     },
+     "version": {
+      "type": "integer",
+      "description": "The latest version of the dependent."
+     },
+     "base_version": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "The base version it uses (none for a template: its file hash)."
+     },
+     "template_sha256": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "follow_latest": {
+      "type": "boolean"
+     },
+     "base_changed": {
+      "type": "boolean",
+      "description": "The base has moved on since (a newer version, or a changed template)."
+     },
+     "has_draft": {
+      "type": "boolean"
+     },
+     "groups": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.stacks.GroupRef"
+      }
+     },
+     "used_by": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.stacks.Dependent"
+      }
+     }
+    },
+    "required": [
+     "policy_id",
+     "name",
+     "version",
+     "base_version",
+     "template_sha256",
+     "follow_latest",
+     "base_changed",
+     "has_draft",
+     "groups",
+     "used_by"
+    ]
+   },
+   "api.stacks.GroupRef": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "name": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "name"
+    ]
+   },
+   "api.stacks.LayerOut": {
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/core.policy_stack.LayerSource"
+     },
+     {
+      "type": "object",
+      "properties": {
+       "name": {
+        "type": [
+         "string",
+         "null"
+        ],
+        "description": "The base policy's name, or the template's."
+       },
+       "latest_version": {
+        "type": [
+         "integer",
+         "null"
+        ],
+        "description": "For a policy layer: the base's latest version now."
+       }
+      },
+      "required": [
+       "name",
+       "latest_version"
+      ]
+     }
+    ]
+   },
+   "api.stacks.RefreshAnswer": {
+    "type": "object",
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.stacks.Refreshed"
+      }
+     }
+    },
+    "required": [
+     "items"
+    ]
+   },
+   "api.stacks.RefreshBody": {
+    "type": "object",
+    "properties": {
+     "policies": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "format": "uuid"
+      },
+      "description": "Which dependents (every level); empty: all."
+     },
+     "move_pins": {
+      "type": "boolean",
+      "description": "Pinned layers move to the base's latest version too."
+     },
+     "publish": {
+      "type": "boolean",
+      "description": "Publish them; otherwise leave drafts."
+     },
+     "confirm_warnings": {
+      "type": "boolean"
+     },
+     "dry_run": {
+      "type": "boolean",
+      "description": "Only show what would change."
+     }
+    }
+   },
+   "api.stacks.Refreshed": {
+    "type": "object",
+    "properties": {
+     "policy_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "name": {
+      "type": "string"
+     },
+     "outcome": {
+      "type": "string",
+      "description": "`published`, `drafted`, `skipped`, `unchanged` or `would_change` (dry run)."
+     },
+     "version": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "changed": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Settings whose value changes (type and id)."
+     },
+     "problems": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    },
+    "required": [
+     "policy_id",
+     "name",
+     "outcome",
+     "version",
+     "changed",
+     "problems"
+    ]
+   },
+   "api.stacks.ResolveAnswer": {
+    "type": "object",
+    "properties": {
+     "settings": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/core.policy.Setting"
+      }
+     },
+     "trace": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/core.policy_stack.Trace"
+      }
+     },
+     "removed": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/core.policy_stack.Trace"
+      }
+     },
+     "relaxed_rules": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/core.policy_stack.RelaxedRule"
+      }
+     },
+     "problems": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "layers": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.stacks.LayerOut"
+      }
+     }
+    },
+    "required": [
+     "settings",
+     "trace",
+     "removed",
+     "relaxed_rules",
+     "problems",
+     "layers"
+    ]
+   },
+   "api.stacks.ResolveBody": {
+    "type": "object",
+    "properties": {
+     "policy_id": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "uuid",
+      "description": "The policy the stack is for (cycle check); none for a new policy."
+     },
+     "stack": {
+      "$ref": "#/components/schemas/core.policy_stack.Stack"
+     },
+     "settings": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/core.policy.Setting-Input"
+      },
+      "description": "The stack's own settings."
+     }
+    },
+    "required": [
+     "stack"
+    ]
+   },
    "api.staging_machines.JoinKey": {
     "type": "object",
     "properties": {
@@ -38532,6 +42108,17 @@
        "$ref": "#/components/schemas/db.cleanup.CategoryUse"
       },
       "description": "The content store by category, largest first (`mdm_db::cleanup::content_by_category`); together they add up to `content_files` and `content_bytes`."
+     },
+     "projection": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/api.storage.ProjectionOut"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "When pruning is expected to start; absent when the volume can't be measured."
      }
     },
     "required": [
@@ -38552,7 +42139,8 @@
      "deleted_files",
      "deleted_bytes",
      "database",
-     "categories"
+     "categories",
+     "projection"
     ]
    },
    "api.storage.Database": {
@@ -38706,6 +42294,54 @@
      "items"
     ]
    },
+   "api.storage.ProjectionOut": {
+    "description": "When usage reaches the start mark (or the minimum free space) if it goes on as measured.",
+    "type": "object",
+    "properties": {
+     "state": {
+      "type": "string",
+      "description": "`measuring` (too few days measured), `reached`, `expected` or `not_soon` (not within a year)."
+     },
+     "on": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date",
+      "description": "The day it is expected (`expected` only)."
+     },
+     "limit": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/core.storage.Limit"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "What is reached first (`expected` only): `budget` or `free_space`."
+     },
+     "growth_bytes_per_day": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "What the store grew by a day over the days measured (negative when it shrank); absent while measuring."
+     },
+     "days_measured": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Days measured, of the last 30."
+     }
+    },
+    "required": [
+     "state",
+     "on",
+     "limit",
+     "growth_bytes_per_day",
+     "days_measured"
+    ]
+   },
    "api.storage.Volume": {
     "type": "object",
     "properties": {
@@ -38774,6 +42410,106 @@
     },
     "required": [
      "decided"
+    ]
+   },
+   "api.syslog.Resend": {
+    "type": "object",
+    "properties": {
+     "since": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Send every entry from this moment on (again)."
+     }
+    },
+    "required": [
+     "since"
+    ]
+   },
+   "api.syslog.Resending": {
+    "type": "object",
+    "properties": {
+     "entries": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "entries"
+    ]
+   },
+   "api.syslog.Status": {
+    "type": "object",
+    "properties": {
+     "enabled": {
+      "type": "boolean"
+     },
+     "started_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "sent_total": {
+      "type": "integer",
+      "description": "Entries sent since forwarding was first used, repeated ones included."
+     },
+     "last_sent_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "waiting": {
+      "type": "integer",
+      "description": "Entries not sent yet."
+     },
+     "last_error": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "error_since": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     }
+    },
+    "required": [
+     "enabled",
+     "started_at",
+     "sent_total",
+     "last_sent_at",
+     "waiting",
+     "last_error",
+     "error_since"
+    ]
+   },
+   "api.syslog.Tested": {
+    "type": "object",
+    "properties": {
+     "ok": {
+      "type": "boolean"
+     },
+     "error": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Why it failed."
+     },
+     "confirmed": {
+      "type": "boolean",
+      "description": "False over UDP, where nothing tells whether the message arrived."
+     }
+    },
+    "required": [
+     "ok",
+     "error",
+     "confirmed"
     ]
    },
    "api.token_import.Skipped": {
@@ -39811,6 +43547,89 @@
      "checked_out_until"
     ]
    },
+   "api.waiting_devices.NewWaiting": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "description": "Becomes the device's asset tag."
+     },
+     "platform": {
+      "$ref": "#/components/schemas/core.platform.Platform-Input"
+     },
+     "device_group_id": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "uuid"
+     },
+     "primary_user_id": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "uuid",
+      "description": "Device user the device will belong to (needs `user.manage`)."
+     },
+     "management_mode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Android: `fully_managed` (default) or `cope_work_profile`."
+     }
+    },
+    "required": [
+     "name",
+     "platform"
+    ]
+   },
+   "api.waiting_devices.WithCode": {
+    "description": "A waiting device with its new code.",
+    "type": "object",
+    "properties": {
+     "waiting_device": {
+      "$ref": "#/components/schemas/db.waiting_devices.WaitingDevice"
+     },
+     "code": {
+      "type": "string",
+      "description": "As shown to people: `ABCD-EFGH-JKMN`."
+     },
+     "qr_svg": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Android: the provisioning QR code with the code in it, once an agent release is there."
+     },
+     "commands": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/core.install.InstallCommands"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The other platforms: the one-line commands with the code in them."
+     },
+     "windows_agent": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/api.windows_agent.WindowsAgent"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "required": [
+     "waiting_device",
+     "code"
+    ]
+   },
    "api.web_apps.DeletedWebApp": {
     "type": "object",
     "properties": {
@@ -39955,6 +43774,10 @@
         "type": "null"
        }
       ]
+     },
+     "device_admin": {
+      "$ref": "#/components/schemas/core.company_admin.Choices-Input",
+      "description": "The local administrator and the MyDM sign-in in the default policies; absent: both, with the name made from the organization's name."
      }
     },
     "required": [
@@ -41323,6 +45146,56 @@
      "paths"
     ]
    },
+   "core.company_admin.Choices": {
+    "description": "What an admin chose, kept as the outcome of the setup step [`Choices::STEP`].",
+    "type": "object",
+    "properties": {
+     "admin": {
+      "type": "boolean",
+      "description": "Make the local administrator."
+     },
+     "name": {
+      "type": "string",
+      "description": "Its name; empty: made from the organization's name when the policies are published."
+     },
+     "disable_builtin": {
+      "type": "boolean",
+      "description": "Disable the built-in Windows Administrator."
+     },
+     "signin": {
+      "type": "boolean",
+      "description": "Sign-in with a MyDM username."
+     }
+    },
+    "required": [
+     "admin",
+     "name",
+     "disable_builtin",
+     "signin"
+    ]
+   },
+   "core.company_admin.Choices-Input": {
+    "description": "What an admin chose, kept as the outcome of the setup step [`Choices::STEP`].",
+    "type": "object",
+    "properties": {
+     "admin": {
+      "type": "boolean",
+      "description": "Make the local administrator."
+     },
+     "name": {
+      "type": "string",
+      "description": "Its name; empty: made from the organization's name when the policies are published."
+     },
+     "disable_builtin": {
+      "type": "boolean",
+      "description": "Disable the built-in Windows Administrator."
+     },
+     "signin": {
+      "type": "boolean",
+      "description": "Sign-in with a MyDM username."
+     }
+    }
+   },
    "core.compliance.AntimalwareExpect": {
     "description": "What an [`Check::Antimalware`] rule asks of at least one product.",
     "type": "object",
@@ -42335,6 +46208,20 @@
        }
       ],
       "description": "Where the driver came from; absent from agents up to 26.12.19."
+     },
+     "module": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Linux and FreeBSD: the kernel module bound to the device (`e1000e`, `i915`)."
+     },
+     "package": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Linux and FreeBSD: the package that installed the module file; `version` is then that package's version."
      }
     }
    },
@@ -42347,6 +46234,7 @@
        "windows",
        "windows_update",
        "mydm",
+       "os",
        "other"
       ]
      },
@@ -42635,6 +46523,183 @@
      }
     ]
    },
+   "core.netcheck.Check": {
+    "description": "One check of the diagnostics.",
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "link",
+       "gateway",
+       "name_resolution",
+       "route",
+       "connection",
+       "proxy",
+       "tls",
+       "captive_portal",
+       "firewall",
+       "other_ways"
+      ]
+     },
+     {
+      "type": "string"
+     }
+    ]
+   },
+   "core.netcheck.CheckResult": {
+    "type": "object",
+    "properties": {
+     "check": {
+      "$ref": "#/components/schemas/core.netcheck.Check"
+     },
+     "outcome": {
+      "$ref": "#/components/schemas/core.netcheck.Outcome"
+     },
+     "detail": {
+      "type": "string",
+      "description": "Plain words for the person and the helpdesk."
+     },
+     "millis": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "check",
+     "outcome",
+     "detail",
+     "millis"
+    ]
+   },
+   "core.netcheck.Outcome": {
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "ok",
+       "failed",
+       "warning",
+       "skipped"
+      ]
+     },
+     {
+      "type": "string"
+     }
+    ]
+   },
+   "core.netcheck.Report": {
+    "description": "`POST /device/v1/network-reports` body item (contract: additive device route).",
+    "type": "object",
+    "properties": {
+     "started_at": {
+      "type": "integer"
+     },
+     "trigger": {
+      "$ref": "#/components/schemas/core.netcheck.Trigger"
+     },
+     "checks": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/core.netcheck.CheckResult"
+      }
+     },
+     "steps": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/core.netcheck.StepResult"
+      },
+      "description": "Steps tried, in order, and whether MyDM answered after each."
+     },
+     "recovered_by": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/core.netcheck.Step"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The step after which MyDM answered, if any."
+     }
+    },
+    "required": [
+     "started_at",
+     "trigger",
+     "checks",
+     "steps",
+     "recovered_by"
+    ]
+   },
+   "core.netcheck.Step": {
+    "description": "The ladder, narrow to broad.",
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "reapply",
+       "clock",
+       "proxy",
+       "name_resolution",
+       "routes_vpn",
+       "firewall",
+       "network_hardening"
+      ]
+     },
+     {
+      "type": "string"
+     }
+    ]
+   },
+   "core.netcheck.StepResult": {
+    "type": "object",
+    "properties": {
+     "step": {
+      "$ref": "#/components/schemas/core.netcheck.Step"
+     },
+     "ran": {
+      "type": "boolean"
+     },
+     "reached": {
+      "type": "boolean"
+     },
+     "settings": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "detail": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "step",
+     "ran",
+     "reached",
+     "settings",
+     "detail"
+    ]
+   },
+   "core.netcheck.Trigger": {
+    "description": "Who started a run: steps allowed differ (`offline_code_steps` for a code).",
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "automatic",
+       "person",
+       "command",
+       "offline_code"
+      ]
+     },
+     {
+      "type": "string"
+     }
+    ]
+   },
    "core.password_reset.LocalAccount": {
     "description": "One account kept on the device itself.",
     "type": "object",
@@ -42678,6 +46743,10 @@
      "kiosk": {
       "type": "boolean",
       "description": "A kiosk's own account."
+     },
+     "builtin": {
+      "type": "boolean",
+      "description": "Windows' built-in Administrator, whatever its name (agents from before it leave it out)."
      }
     },
     "required": [
@@ -42830,6 +46899,36 @@
      "platforms": {
       "type": "array",
       "items": {
+       "$ref": "#/components/schemas/core.platform.Platform"
+      },
+      "description": "Empty = every platform."
+     },
+     "scope": {
+      "$ref": "#/components/schemas/core.policy.Scope"
+     },
+     "value": {}
+    },
+    "required": [
+     "type",
+     "id",
+     "scope",
+     "value"
+    ]
+   },
+   "core.policy.Setting-Input": {
+    "description": "One typed setting inside a policy.",
+    "type": "object",
+    "properties": {
+     "type": {
+      "type": "string",
+      "description": "`<name>@<major>`, e.g."
+     },
+     "id": {
+      "type": "string"
+     },
+     "platforms": {
+      "type": "array",
+      "items": {
        "$ref": "#/components/schemas/core.platform.Platform-Input"
       },
       "description": "Empty = every platform."
@@ -42842,6 +46941,349 @@
     "required": [
      "type",
      "value"
+    ]
+   },
+   "core.policy_stack.Exception": {
+    "description": "One exception: which setting of the layers below, what changes and why.",
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/core.policy_stack.ExceptionOp"
+     },
+     {
+      "type": "object",
+      "properties": {
+       "type": {
+        "type": "string"
+       },
+       "id": {
+        "type": "string"
+       },
+       "scope": {
+        "$ref": "#/components/schemas/core.policy.Scope-Input"
+       },
+       "reason": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "type",
+       "reason"
+      ]
+     }
+    ]
+   },
+   "core.policy_stack.ExceptionOp": {
+    "description": "What an exception does to the setting it names.",
+    "anyOf": [
+     {
+      "description": "Leave the whole setting out.",
+      "type": "object",
+      "properties": {
+       "op": {
+        "const": "remove"
+       }
+      },
+      "required": [
+       "op"
+      ]
+     },
+     {
+      "description": "A JSON merge patch (RFC 7396) on the value: `null` leaves a field out.",
+      "type": "object",
+      "properties": {
+       "op": {
+        "const": "fields"
+       },
+       "patch": {}
+      },
+      "required": [
+       "op",
+       "patch"
+      ]
+     },
+     {
+      "description": "Leave out entries of the top-level list `list`, each named by its key fields.",
+      "type": "object",
+      "properties": {
+       "op": {
+        "const": "remove_entries"
+       },
+       "list": {
+        "type": "string"
+       },
+       "keys": {
+        "type": "array",
+        "items": {}
+       }
+      },
+      "required": [
+       "op",
+       "list",
+       "keys"
+      ]
+     },
+     {
+      "description": "Add entries to the top-level list `list`, replacing those with the same keys.",
+      "type": "object",
+      "properties": {
+       "op": {
+        "const": "add_entries"
+       },
+       "list": {
+        "type": "string"
+       },
+       "entries": {
+        "type": "array",
+        "items": {}
+       }
+      },
+      "required": [
+       "op",
+       "list",
+       "entries"
+      ]
+     },
+     {
+      "type": "object"
+     }
+    ]
+   },
+   "core.policy_stack.LayerSource": {
+    "description": "Where a layer's settings come from.",
+    "anyOf": [
+     {
+      "description": "A template of `schema/templates`, as this server ships it.",
+      "type": "object",
+      "properties": {
+       "kind": {
+        "const": "template"
+       },
+       "template_id": {
+        "type": "string"
+       },
+       "sha256": {
+        "type": [
+         "string",
+         "null"
+        ],
+        "description": "SHA-256 of the template file the settings were taken from (filled by the server)."
+       }
+      },
+      "required": [
+       "kind",
+       "template_id"
+      ]
+     },
+     {
+      "description": "Another policy's published version.",
+      "type": "object",
+      "properties": {
+       "kind": {
+        "const": "policy"
+       },
+       "policy_id": {
+        "type": "string",
+        "format": "uuid"
+       },
+       "version": {
+        "type": [
+         "integer",
+         "null"
+        ],
+        "description": "The pinned version; `None` follows the latest (filled with it when resolving)."
+       },
+       "follow_latest": {
+        "type": "boolean",
+        "description": "Follows the latest version: a new base version makes a draft of this policy."
+       }
+      },
+      "required": [
+       "kind",
+       "policy_id",
+       "follow_latest"
+      ]
+     },
+     {
+      "description": "The stacked policy's own settings.",
+      "type": "object",
+      "properties": {
+       "kind": {
+        "const": "own"
+       }
+      },
+      "required": [
+       "kind"
+      ]
+     },
+     {
+      "type": "object"
+     }
+    ]
+   },
+   "core.policy_stack.LayerSource-Input": {
+    "description": "Where a layer's settings come from.",
+    "anyOf": [
+     {
+      "description": "A template of `schema/templates`, as this server ships it.",
+      "type": "object",
+      "properties": {
+       "kind": {
+        "const": "template"
+       },
+       "template_id": {
+        "type": "string"
+       },
+       "sha256": {
+        "type": [
+         "string",
+         "null"
+        ],
+        "description": "SHA-256 of the template file the settings were taken from (filled by the server)."
+       }
+      },
+      "required": [
+       "kind",
+       "template_id"
+      ]
+     },
+     {
+      "description": "Another policy's published version.",
+      "type": "object",
+      "properties": {
+       "kind": {
+        "const": "policy"
+       },
+       "policy_id": {
+        "type": "string",
+        "format": "uuid"
+       },
+       "version": {
+        "type": [
+         "integer",
+         "null"
+        ],
+        "description": "The pinned version; `None` follows the latest (filled with it when resolving)."
+       },
+       "follow_latest": {
+        "type": "boolean",
+        "description": "Follows the latest version: a new base version makes a draft of this policy."
+       }
+      },
+      "required": [
+       "kind",
+       "policy_id"
+      ]
+     },
+     {
+      "description": "The stacked policy's own settings.",
+      "type": "object",
+      "properties": {
+       "kind": {
+        "const": "own"
+       }
+      },
+      "required": [
+       "kind"
+      ]
+     },
+     {
+      "type": "object"
+     }
+    ]
+   },
+   "core.policy_stack.RelaxedRule": {
+    "description": "A rule of a compliance profile turned off because an exception relaxed what it enforces.",
+    "type": "object",
+    "properties": {
+     "profile_type": {
+      "type": "string",
+      "description": "Type and id of the compliance profile setting."
+     },
+     "profile_id": {
+      "type": "string"
+     },
+     "rule_id": {
+      "type": "string"
+     },
+     "exception": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "profile_type",
+     "profile_id",
+     "rule_id",
+     "exception"
+    ]
+   },
+   "core.policy_stack.Stack": {
+    "description": "The source of a stacked policy, as stored on the policy and its versions.",
+    "type": "object",
+    "properties": {
+     "layers": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/core.policy_stack.LayerSource-Input"
+      }
+     },
+     "exceptions": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/core.policy_stack.Exception"
+      }
+     },
+     "own": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/core.policy.Setting-Input"
+      },
+      "description": "The stacked policy's own settings, kept with the stack on each version (the version's payload holds the resolved settings)."
+     }
+    }
+   },
+   "core.policy_stack.Trace": {
+    "description": "Where one resolved setting came from.",
+    "type": "object",
+    "properties": {
+     "type": {
+      "type": "string"
+     },
+     "id": {
+      "type": "string"
+     },
+     "scope": {
+      "$ref": "#/components/schemas/core.policy.Scope"
+     },
+     "layer": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Index of the layer whose setting was kept."
+     },
+     "replaced": {
+      "type": "array",
+      "items": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "description": "Lower layers that set the same setting and were replaced."
+     },
+     "exceptions": {
+      "type": "array",
+      "items": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "description": "Indexes of the exceptions that changed it."
+     }
+    },
+    "required": [
+     "type",
+     "id",
+     "scope",
+     "layer",
+     "replaced",
+     "exceptions"
     ]
    },
    "core.provenance.Channel": {
@@ -42866,6 +47308,30 @@
      {
       "type": "string"
      }
+    ]
+   },
+   "core.provenance.Difference": {
+    "description": "One value that isn't usual for the app.",
+    "type": "object",
+    "properties": {
+     "kind": {
+      "$ref": "#/components/schemas/core.provenance.FactKind"
+     },
+     "found": {
+      "type": "string"
+     },
+     "usual": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "What is usual; empty for a sensitive change nobody else has."
+     }
+    },
+    "required": [
+     "kind",
+     "found",
+     "usual"
     ]
    },
    "core.provenance.Fact": {
@@ -43959,6 +48425,21 @@
      "what_breaks"
     ]
    },
+   "core.storage.Limit": {
+    "description": "Which limit is reached first.",
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "budget",
+       "free_space"
+      ]
+     },
+     {
+      "type": "string"
+     }
+    ]
+   },
    "core.updates.SupportedOs": {
     "description": "One operating system a package supports.",
     "type": "object",
@@ -44364,6 +48845,30 @@
      "policy_count",
      "imported_by",
      "imported_at"
+    ]
+   },
+   "db.agent_retention.Old": {
+    "description": "A package the cleanup removes.",
+    "type": "object",
+    "properties": {
+     "sha256": {
+      "type": "string"
+     },
+     "flavour": {
+      "type": "string"
+     },
+     "version": {
+      "type": "string"
+     },
+     "size": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "sha256",
+     "flavour",
+     "version",
+     "size"
     ]
    },
    "db.agent_updates.GroupRule": {
@@ -45439,10 +49944,16 @@
       "type": "integer",
       "description": "Results to skip (paging in the browser)."
      },
+     "live_only": {
+      "type": "boolean",
+      "description": "Only the feeds whose list the server doesn't hold."
+     },
      "status": {
       "type": "string"
      },
-     "results": {},
+     "results": {
+      "description": "`packages`, `feed_errors` and `feeds` (where each feed is); filled as feeds answer, so also while the search is still `pending`."
+     },
      "error": {
       "type": [
        "string",
@@ -45472,6 +49983,7 @@
      "app_key",
      "feed_id",
      "skip",
+     "live_only",
      "status",
      "results",
      "error",
@@ -48685,7 +53197,22 @@
       "type": [
        "string",
        "null"
-      ]
+      ],
+      "description": "The name shown: the one an admin chose, else the host name the device reports (docs/design/device-names.md)."
+     },
+     "reported_hostname": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The host name the device reports."
+     },
+     "custom_name": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The name an admin chose; absent while the reported one is shown."
      },
      "serial": {
       "type": [
@@ -48867,6 +53394,103 @@
      "not_seen"
     ]
    },
+   "db.driver_packages.Link": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "platform": {
+      "type": "string"
+     },
+     "feed_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "package_id": {
+      "type": "string"
+     },
+     "hardware_id": {
+      "type": "string"
+     },
+     "style": {
+      "type": "string"
+     },
+     "release": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "created_by": {
+      "type": "string"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time"
+     }
+    },
+    "required": [
+     "id",
+     "platform",
+     "feed_id",
+     "package_id",
+     "hardware_id",
+     "style",
+     "release",
+     "created_by",
+     "created_at"
+    ]
+   },
+   "db.driver_packages.Offer": {
+    "description": "A driver package that may serve hardware of one platform: declared by its feed, or linked by hand (then `patterns` are the linked hardware IDs and `version` the feed's newest).",
+    "type": "object",
+    "properties": {
+     "feed_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "feed_name": {
+      "type": "string"
+     },
+     "package_id": {
+      "type": "string"
+     },
+     "version": {
+      "type": "string"
+     },
+     "style": {
+      "type": "string"
+     },
+     "release": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "patterns": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "linked": {
+      "type": "boolean",
+      "description": "Linked by hand rather than declared by the package."
+     }
+    },
+    "required": [
+     "feed_id",
+     "feed_name",
+     "package_id",
+     "version",
+     "style",
+     "release",
+     "patterns",
+     "linked"
+    ]
+   },
    "db.drivers.Block": {
     "description": "Drivers no device of the group gets (every group without one), whatever is approved: one catalog entry, a class and/or provider, or every driver when none of these is set.",
     "type": "object",
@@ -48900,6 +53524,17 @@
        "null"
       ]
      },
+     "platform": {
+      "type": "string",
+      "description": "`windows`, `linux` or `freebsd`: a block holds on its own platform only (docs/design/driver-updates-on-every-platform.md)."
+     },
+     "package": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Linux and FreeBSD: the driver package devices never get (and hold where it is installed)."
+     },
      "title": {
       "type": [
        "string",
@@ -48927,6 +53562,8 @@
      "driver_class",
      "provider",
      "update_id",
+     "platform",
+     "package",
      "title",
      "reason",
      "created_by",
@@ -49463,6 +54100,119 @@
      "publisher"
     ]
    },
+   "db.games.GameDevice": {
+    "description": "A device that has a game.",
+    "type": "object",
+    "properties": {
+     "device_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "hostname": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "platform": {
+      "type": "string"
+     },
+     "path": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "size_bytes": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "device_id",
+     "hostname",
+     "platform",
+     "path",
+     "size_bytes"
+    ]
+   },
+   "db.games.GameRow": {
+    "description": "One game with how many devices have it.",
+    "type": "object",
+    "properties": {
+     "platform": {
+      "type": "string"
+     },
+     "launcher": {
+      "type": "string"
+     },
+     "id": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "app_key": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "devices": {
+      "type": "integer"
+     },
+     "paths": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "The folders it is in, the first 20; `~` stands for a person's home folder."
+     }
+    },
+    "required": [
+     "platform",
+     "launcher",
+     "id",
+     "name",
+     "app_key",
+     "devices",
+     "paths"
+    ]
+   },
+   "db.games.LauncherRow": {
+    "description": "A launcher found on devices, and on how many its list could not be read.",
+    "type": "object",
+    "properties": {
+     "platform": {
+      "type": "string"
+     },
+     "id": {
+      "type": "string"
+     },
+     "app_key": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Its entry in the app list, to block it by."
+     },
+     "devices": {
+      "type": "integer"
+     },
+     "unreadable": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "platform",
+     "id",
+     "app_key",
+     "devices",
+     "unreadable"
+    ]
+   },
    "db.groups.Archived": {
     "description": "What deleting a group did.",
     "type": "object",
@@ -49700,6 +54450,13 @@
        "string",
        "null"
       ]
+     },
+     "icon": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The icon this device reported for it, once the server has it (`GET /api/v1/installed-apps/icon`)."
      }
     },
     "required": [
@@ -49713,7 +54470,8 @@
      "origin",
      "catalog_app_id",
      "catalog_app_name",
-     "feed_name"
+     "feed_name",
+     "icon"
     ]
    },
    "db.inventory.HardwareComponent": {
@@ -49812,6 +54570,13 @@
      },
      "versions": {
       "description": "`[{\"version\": \"1.2\", \"devices\": 3}, …]`, most devices first."
+     },
+     "icon": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The icon most of these devices report for it, of those the server has (`GET /api/v1/installed-apps/icon`)."
      }
     },
     "required": [
@@ -49821,7 +54586,8 @@
      "publisher",
      "source",
      "devices",
-     "versions"
+     "versions",
+     "icon"
     ]
    },
    "db.inventory.Installs": {
@@ -50136,6 +54902,138 @@
     },
     "required": [
      "name"
+    ]
+   },
+   "db.naming.NamingRule": {
+    "description": "A naming rule: the default one (no group), or what a policy says for a device group.",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "device_group_id": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "uuid"
+     },
+     "device_group_name": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "policy_id": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "uuid",
+      "description": "The policy the rule comes from; absent in the default rule."
+     },
+     "policy_name": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "platforms": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Platforms the policy's rule is for; empty: all."
+     },
+     "enabled": {
+      "type": "boolean",
+      "description": "Off: the devices it covers aren't named."
+     },
+     "template": {
+      "type": "string"
+     },
+     "change_hostname": {
+      "type": "boolean",
+      "description": "Windows, Linux and FreeBSD: change the computer's own host name too, once."
+     },
+     "restart": {
+      "type": "boolean",
+      "description": "Windows, with `change_hostname`: restart when the update schedule allows it."
+     },
+     "started_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Devices enrolled from then on are named by themselves."
+     },
+     "updated_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "updated_by": {
+      "type": "string"
+     },
+     "named_devices": {
+      "type": "integer",
+      "description": "Devices in use that carry a name from this rule."
+     }
+    },
+    "required": [
+     "id",
+     "device_group_id",
+     "device_group_name",
+     "policy_id",
+     "policy_name",
+     "platforms",
+     "enabled",
+     "template",
+     "change_hostname",
+     "restart",
+     "started_at",
+     "updated_at",
+     "updated_by",
+     "named_devices"
+    ]
+   },
+   "db.network_reports.Row": {
+    "type": "object",
+    "properties": {
+     "device_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "started_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "received_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "trigger": {
+      "type": "string"
+     },
+     "recovered_by": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "relaxed": {
+      "type": "boolean"
+     },
+     "report": {
+      "$ref": "#/components/schemas/core.netcheck.Report"
+     }
+    },
+    "required": [
+     "device_id",
+     "started_at",
+     "received_at",
+     "trigger",
+     "recovered_by",
+     "relaxed",
+     "report"
     ]
    },
    "db.oidc.Provider": {
@@ -50966,6 +55864,120 @@
      "expires_at",
      "created_by",
      "created_at"
+    ]
+   },
+   "db.removal_requests.Request": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "device_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "hostname": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "platform": {
+      "type": "string"
+     },
+     "management_mode": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "owner": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The device's assigned person."
+     },
+     "user_name": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "reason": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "state": {
+      "type": "string"
+     },
+     "automatic": {
+      "type": "boolean"
+     },
+     "notice_secs": {
+      "type": "integer"
+     },
+     "note": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "options": {},
+     "command_id": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "uuid"
+     },
+     "requested_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "decided_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "decided_by": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "finished_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     }
+    },
+    "required": [
+     "id",
+     "device_id",
+     "hostname",
+     "platform",
+     "management_mode",
+     "owner",
+     "user_name",
+     "reason",
+     "state",
+     "automatic",
+     "notice_secs",
+     "note",
+     "options",
+     "command_id",
+     "requested_at",
+     "decided_at",
+     "decided_by",
+     "finished_at"
     ]
    },
    "db.saml.SamlProvider": {
@@ -53928,6 +58940,100 @@
      "decided_by",
      "decided_at",
      "used_at"
+    ]
+   },
+   "db.waiting_devices.WaitingDevice": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "name": {
+      "type": "string"
+     },
+     "platform": {
+      "type": "string"
+     },
+     "management_mode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Android: `fully_managed` or `cope_work_profile`."
+     },
+     "device_group_id": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "uuid"
+     },
+     "group_deleted": {
+      "type": "boolean",
+      "description": "Whether that group was deleted since."
+     },
+     "primary_user_id": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "uuid"
+     },
+     "primary_user_name": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "status": {
+      "type": "string",
+      "description": "`no_code`, `waiting`, `expired` (or its code was revoked) or `paired`."
+     },
+     "code_expires_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "created_by": {
+      "type": "string"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "paired_device_id": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "uuid"
+     },
+     "paired_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "platform",
+     "management_mode",
+     "device_group_id",
+     "group_deleted",
+     "primary_user_id",
+     "primary_user_name",
+     "status",
+     "code_expires_at",
+     "created_by",
+     "created_at",
+     "paired_device_id",
+     "paired_at"
     ]
    },
    "db.web_apps.IconLookup": {

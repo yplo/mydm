@@ -1,0 +1,39 @@
+{
+  "template_format": 1,
+  "id": "freebsd-hardening",
+  "name": "Basic hardening (FreeBSD)",
+  "description": "The hardening options FreeBSD's own installer offers, plus quiet answers to port scans, for servers and workstations: people see only their own processes, can't read the kernel's messages or debug other programs, process IDs are random, /tmp is emptied at boot, and closed ports don't answer. No service is turned off. Debuggers such as gdb, lldb and truss then need root. For rules with CIS recommendation numbers, use the CIS templates instead or as well.",
+  "category": "Security",
+  "platforms": [
+    "freebsd"
+  ],
+  "settings": [
+    {
+      "type": "freebsd.sysctl@1",
+      "id": "hardening",
+      "value": {
+        "values": {
+          "security.bsd.see_other_uids": 0,
+          "security.bsd.see_other_gids": 0,
+          "security.bsd.see_jail_proc": 0,
+          "security.bsd.unprivileged_read_msgbuf": 0,
+          "security.bsd.unprivileged_proc_debug": 0,
+          "security.bsd.hardlink_check_uid": 1,
+          "security.bsd.hardlink_check_gid": 1,
+          "net.inet.tcp.blackhole": 2,
+          "net.inet.udp.blackhole": 1,
+          "net.inet.ip.random_id": 1
+        }
+      }
+    },
+    {
+      "type": "freebsd.rc_conf@1",
+      "id": "hardening",
+      "value": {
+        "variables": {
+          "clear_tmp_enable": true
+        }
+      }
+    }
+  ]
+}

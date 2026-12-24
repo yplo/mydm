@@ -24,7 +24,7 @@ The multi-app kiosk's home screen: a fork of AOSP Launcher3 from the release tag
 | Path | What |
 | --- | --- |
 | `launcher3/upstream/` | Launcher3's `src`, `src_plugins`, `src_build_config`, `src_shortcuts_overrides` (the AOSP build's choices), `src_ui_overrides` (without Quickstep), `res`, `protos`, `protos_overrides` and its two manifests, kept as published for reference; `plugin_core/src` is SystemUI's plugin interfaces from `frameworks/base` (Launcher3's build reads them as a prebuilt jar) |
-| `launcher3/src/net/yplo/mydm/launcher/` | Our kiosk code (MyDM's licence headers): the allowed apps and title from the agent (`KioskApps`), the workspace written from the policy's list (`KioskLayout`), reload and exit broadcasts (`KioskHooks`) |
+| `launcher3/src/net/yplo/mydm/launcher/` | Our kiosk code (MyDM's licence headers): the allowed apps and title from the agent (`KioskApps`), the workspace written from the policy's list (`KioskLayout`), reload and exit broadcasts (`KioskHooks`), the grid, icon size and wallpaper of `android.kiosk_home@1` (`KioskLook`) |
 | `launcher3/AndroidManifest.xml` | Our manifest: the components the kiosk needs, none exported |
 | `launcher3/build.gradle` | Library module `:launcher3` (namespace `com.android.launcher3`), protos as protobuf-lite |
 | `launcher3/NOTICE.txt` | Origin, archive hashes, the files we changed, the Apache License 2.0 |

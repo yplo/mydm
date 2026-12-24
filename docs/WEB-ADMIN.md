@@ -17,6 +17,8 @@ public admin API (`/api/v1`), so anything it does can also be scripted.
   - [On a phone or tablet](#on-a-phone-or-tablet)
   - [Home page](#home-page)
   - [Devices](#devices)
+  - [Rename a device](#rename-a-device)
+  - [Name devices by themselves](#name-devices-by-themselves)
   - [Let a device back in](#let-a-device-back-in)
   - [Serial number and hardware name](#serial-number-and-hardware-name)
   - [Tell the person, or lock, after a long time without contact](#tell-the-person-or-lock-after-a-long-time-without-contact)
@@ -29,6 +31,7 @@ public admin API (`/api/v1`), so anything it does can also be scripted.
   - [Policies](#policies)
   - [Admin Templates](#admin-templates)
   - [Enrollment](#enrollment)
+  - [Waiting devices](#waiting-devices)
   - [Network boot](#network-boot)
   - [Sites](#sites)
   - [Apps](#apps)
@@ -373,7 +376,7 @@ The navigation on the left is a tree of six areas, and shows only what your role
 | **Devices** | All devices, Groups, Enrollment, Network boot (Machines, Hardware, Enrollment codes, Boot profiles, Boot images), Scripts |
 | **People** | Device users, Admin rights, Settings sync |
 | **Policies** | All policies, Admin Templates |
-| **Apps** | Catalog, Feeds, Updates, Installed, Web apps, App control (Lists, Training, Events, Requests, Quiet reporting), Agent packages, Driver updates |
+| **Apps** | Catalog, Feeds, Updates, Installed, Games, Web apps, App control (Lists, Training, Events, Requests, Quiet reporting), Agent packages, Driver updates |
 | **Security** | Compliance (Profiles, By framework, Services, Evidence, Actions, Import), Security tools, Audit log |
 | **Settings** | Everything you configure, with [a tree of its own](#settings) |
 
@@ -478,7 +481,7 @@ so a link, a bookmark, a reload and **Back** keep them. Each active filter is na
 with a **×** that clears it; the figures at the top then count only the filtered devices. Those
 figures open the list too: **Compliant**, **Not compliant** and **Not seen for** add their own filter
 to the ones set (**Not seen for** uses the same setting as the home page). Other pages open the list
-with filters of their own (the Services and Security tools figures below); they are named and
+with filters of their own (the Services and Security tools figures below, and **In sync**, **Not yet applied** and **Not reported** on a group's Effective policy tab); they are named and
 cleared the same way.
 
 Across the console a number that counts devices, results or other things opens the list of exactly
@@ -502,6 +505,26 @@ device and your role are there:
 | **Actions** | Scripts, Reinstall from the network |
 
 Each section has its own address (`#/device/<id>/inventory`), so you can send a colleague straight to it.
+
+#### Removal requests
+
+People can ask, on their device, to take it out of management: from the tray menu on Windows and Linux,
+from the status screen on Android, or with `mydm-agent request-removal` (also on FreeBSD). Nobody can
+until a policy has the setting **Removal requests**. There you also write instructions, such as where to
+hand the device in, and choose how long the device warns before it leaves (5 minutes by default).
+
+Requests wait under **Devices → Removal requests**; the menu shows how many. An open one is also at the
+top of the device's page. You need the permission to wipe devices (`device.wipe`, the Admin role or
+higher) to decide:
+
+- **Approve** sends the same signed command as **Unenroll**, with the same choices for Windows and Linux.
+  The device tells the person, waits, and leaves.
+- **Decline** with a note the person sees. They can ask again after 24 hours.
+- **Take approval back** works until the device has left.
+
+Requests from personal phones can be approved automatically (**Who decides** in the setting). Every other
+device always waits for an admin. The states and what moves a request between them are in the
+[design](design/removal-requests.md#life-of-a-request).
 
 ![Devices](images/console-devices.png)
 ![Device detail](images/console-device.png)
@@ -537,6 +560,83 @@ reset again.
 Owner, Admin and Helpdesk can reset (permission `device.password_reset`); every step is in the audit
 log, without the password. Devices with an older agent say so instead of listing accounts. States:
 [design](design/remote-unlock-and-password-reset.md#as-built-online-reset).
+
+### Rename a device
+
+**Rename** on a device's page gives it a name of your own, up to 64 characters. The name shows everywhere
+in MyDM and stays when the device reports in again. The overview then also shows **Name on the device**, the
+one it reports, and search finds the device by both. Leave the name empty to go back to the reported one.
+Owners, Admins and Helpdesk can rename devices.
+
+On Windows, Linux and FreeBSD, tick **Also change the computer's own host name** to rename the computer
+itself:
+
+- Use letters, digits and hyphens: at most 15 characters on Windows, 63 on Linux and FreeBSD.
+- Windows uses the new name after a restart. Tick **Restart the PC as soon as its update schedule allows**
+  or let the person restart later. Linux and FreeBSD use it at once.
+- The device does it at its next sync. The result is under **Commands** on the overview.
+- MyDM leaves some computers as they are and says why in the result: PCs in an Active Directory domain,
+  computers with a Kerberos keytab, Kubernetes nodes and Proxmox VE hosts.
+- If the box can't be ticked, update the device's agent first.
+
+An Android phone's own name can't be changed from MyDM; only the name shown here changes.
+
+### Name devices by themselves
+
+MyDM names new devices by the initials of their user and their model, such as *ML-Pixel-9*. This **default rule** is on from the
+start and covers every device whose policies have no naming rule. Under **Devices → Device naming** you can change
+its template, turn it off, and see every rule with its devices.
+
+To name some devices differently, give their group a policy with the setting **Device naming**. Under
+**Policies → Start from a template** there is a ready-made one for each of these, or write your own template:
+
+| Ready-made | Template | Example |
+| --- | --- | --- |
+| Initials and model | `{initials}-{model}` | ML-Pixel-9 |
+| Initials and serial number | `{initials}-{serial:6}` | ML-3K2A91 |
+| Organization, department and serial number | `{org}-{dept}-{serial:6}` | EXA-FIN-3K2A91 |
+| Team, initials and model | `{team}-{initials}-{model}` | SAL-ML-Pixel-9 |
+| Model and serial number | `{model}-{serial:6}` | Latitude-7440-3K2A91 |
+| Platform and serial number | `{platform}-{serial:8}` | Windows-7F3K2A91 |
+| Department and number | `{department}-{n:3}` | Finance-007 |
+| Group and number | `{group}-{n:3}` | Sales-012 |
+| Asset tag | `{asset}` | A-1042 |
+| Initials and model, upper case | `{upper}{initials}-{model}` | ML-PIXEL-9 |
+| Initials and model, lower case | `{lower}{initials}-{model}` | ml-pixel-9 |
+| Model and serial number, upper case | `{upper}{model}-{serial:6}` | LATITUDE-7440-3K2A91 |
+| Model and serial number, lower case | `{lower}{model}-{serial:6}` | latitude-7440-3k2a91 |
+| User and model | `{user}-{model}` | Mei-Lin-Pixel-9 |
+| Username and model | `{username}-{model}` | mei.lin-Pixel-9 |
+| User and platform | `{user}-{platform}` | Mei-Lin-Windows |
+
+- On a new installation the [built-in default policies](#built-in-default-policies) carry the setting too, so devices
+  in the default groups follow those, not the default rule.
+- Choose from the suggested templates or type your own, on the page and in the policy editor alike. Both show
+  example names for a made-up laptop and phone.
+- In a policy, turn off **Name devices by themselves** to keep the default rule away from a group.
+- The preview shows what the devices would be called. A device that waits says what for, such as its user.
+- New devices are named within a minute. Those already enrolled keep their names until you choose
+  **Preview and apply → Rename these devices**.
+- `{initials}` is the first letter of each part of the user's name. Prefer it to `{user}` and `{username}`: a
+  computer's name is visible to others on the network, and a full name shows who uses it.
+- `{org}`, `{dept}` and `{team}` are short forms of your organization, the user's department and the device group:
+  *Human Resources* becomes *HR*, *Finance* becomes *FIN*. Choose your own under
+  **Settings → Branding → Short names**, such as `Human Resources = PEOPLE, Example Pte Ltd = EX`.
+- **Letters** makes the whole name upper or lower case (`{upper}` or `{lower}` at the start of the template). For one
+  placeholder write `{model:upper}` or `{user:8:lower}`.
+- Names have only plain letters and digits (ASCII), hyphens, dots and underscores. *Zoë* becomes *Zoe*, and other
+  signs become a hyphen, also those in your template. For a user's name in another
+  script the username is used instead.
+- A template whose own text, serial numbers and counters can't fit is refused: 64 characters for a name in MyDM,
+  15 for a Windows computer name when the host name changes too. Longer names are shortened, and the examples say so.
+- A name you give a device yourself always wins. Clear it to hand the device back to the rule.
+- The name follows when the device gets another user, group or asset tag. The same name twice gets `-2`.
+- **Also change the computer's own host name** changes it once per device, made to fit: at most 15 characters
+  on Windows, with serial numbers and counters kept whole. The rules of [Rename a device](#rename-a-device)
+  apply.
+
+Changing the default rule and applying a rule need the permissions to edit groups and to send commands (Owners and
+Admins). Rules in policies need the permission to publish policies.
 
 ### Let a device back in
 
@@ -632,11 +732,21 @@ plain label. **View as JSON** shows the raw report, with **Copy JSON**.
 
 ![Device inventory](images/console-device-inventory.png)
 
-On Windows and Linux devices with Docker or Podman, the **Containers** section lists each engine (how it
-runs: system engine, rootless user engine, Docker Desktop or Podman machine; its VM, version and whether
-it runs), then the containers (name, image, state, ports, created, compose project or pod) and images.
-The agent only reads these and never starts or stops anything. Devices whose agent is older don't show
-the section.
+The **Containers** section of Windows and Linux devices shows:
+
+- **Kubernetes clusters** the device is a node of (K3s, RKE2, kubeadm, MicroK8s, k0s, MicroShift and
+  others) or that run on it (kind, k3d, minikube, Docker Desktop, Rancher Desktop), with version and state.
+  For a control plane node also the cluster's nodes, Helm apps, workloads and pods. A worker node can't
+  list those: enroll the control plane node to see them.
+- **Engines:** Docker, Podman, containerd, CRI-O, LXC, LXD, Incus, systemd-nspawn and Apptainer, with how
+  each runs (system engine, a person's rootless engine, Docker Desktop, Rancher Desktop, Podman machine,
+  part of a cluster), its VM and version.
+- **Containers** (name, image, state, ports, created, project or pod) and **images**.
+
+**Not answering, last known lists** means that the engine or cluster runs but didn't answer, for example
+while it restarts: the lists are the ones it gave last. The agent only reads all this and never starts or
+stops anything, and it never reports environment variables, Helm values or Kubernetes secrets. Devices
+whose agent is older show Docker and Podman only, or no section at all.
 
 ### Compliance
 
@@ -1162,6 +1272,11 @@ its platform's [default group](#default-groups). They do only what the MyDM agen
   stopped**): a scheduled task starts the agent's service again and sets it back to automatic.
   The service lock is off, so local administrators can still stop the service; turn it on in the
   policy if you want that.
+- the network troubleshooter (`mdm.network_recovery@1`, every step on): when the agent has lost
+  MyDM for an hour, it finds out why and relaxes MyDM's own network settings until MyDM answers
+  ([Network troubleshooter](NETWORK-TROUBLESHOOTER.md));
+- device naming by user and model (`mdm.device_naming@1`): change its template there or turn it off for
+  that platform ([Name devices by themselves](#name-devices-by-themselves)).
 
 The agent is installed by the enrollment itself (the one-line script, the MSI or package, or the
 Android QR code); the default policy keeps it loaded and running. The policies carry a
@@ -1192,6 +1307,21 @@ they name, Windows update approvals for the group, sign-in settings, readiness, 
 of agent and Windows update rollouts. They are not listed as the group's members, and admins whose
 role is limited to some groups don't see them. The policy can't be edited or
 deleted, and the group can't be deleted. FreeBSD has no trust store setting yet.
+
+#### MyDM connection on every device
+
+The built-in policy **MyDM connection** (`mdm.server_access@1`) keeps the agent able to reach MyDM
+whatever firewall, DNS, route or VPN settings other policies set: outbound only, only to MyDM's own
+addresses. Like **MyDM roots** it is on every group and on **Devices without a group**, but at the
+highest priority, and it can't be edited, unassigned, deleted or relaxed by an exception. Where its
+addresses come from (resolved, pinned or both), hosts entries and routes are set on **Settings →
+Devices: reaching MyDM**; see [Network troubleshooter and the MyDM
+connection](NETWORK-TROUBLESHOOTER.md#the-mydm-connection-policy).
+
+#### Stacked policies
+
+A policy can be built on templates and other policies, with exceptions that relax what they set,
+and a policy's **Dependencies** show what is built on it: see [Stacked policies](STACKED-POLICIES.md).
 
 ### Admin Templates
 
@@ -1225,6 +1355,31 @@ it: [When the Windows agent is not signed](WINDOWS-LINUX.md#when-the-windows-age
 
 ![Android QR](images/console-enroll-qr.png)
 ![One-line install](images/console-enroll-oneliner.png)
+
+### Waiting devices
+
+A waiting device is prepared before the device exists or is handed out: its name, platform, group,
+user and, for company Android phones, the management mode. **Devices → Waiting devices → Add waiting
+device** shows a **pairing code** such as `ABCD-EFGH-JKMN` once, with the QR code or the command for
+that platform. The device that enrolls with it takes over what you prepared: the name becomes its
+asset tag, and its policies apply from the first sync.
+
+| Status | Meaning |
+| --- | --- |
+| No code yet | Added by demo mode; choose **New code** |
+| Waiting for its device | The code works until the time shown |
+| Code expired | It ran out or was revoked; choose **New code** |
+
+- A code enrolls one device, on the platform (and in the mode) you chose, and lasts 24 hours. Change
+  that under **Settings**, **Pairing code lifetime** (1 hour to 30 days).
+- People can type it wherever the agent asks for an enrollment token, in lower case or without the
+  hyphens. Treat it as a secret all the same.
+- Lost the code? **New code** makes another one and ends the one before. **Delete** ends it too.
+- Waiting devices don't count in the device list, in compliance or in updates.
+- Personal phones aren't prepared this way: they enroll from a link.
+
+Seeing the list needs the permission `enrollment.view`, everything else `enrollment.create`, and
+choosing a user `user.manage`. On the command line: `mydmctl devices waiting list|add|code|delete`.
 
 ### Network boot
 
@@ -1338,7 +1493,10 @@ VirusTotal; a feed you add yourself with a credential stays private.
 
 **Installed apps on devices** lists every app the devices report, collated across the fleet and
 split by platform (tabs), with how many devices have it and in which versions; click an app for the
-devices that have it. System packages (the base OS) are hidden unless you tick **Include system
+devices that have it. Each app shows its own icon once a device has sent it (agents from the next release
+on; at most 20 new icons are asked for at a time), else MyDM's drawing for its name. Icons come from
+the devices, so they appear only in lists of installed apps, never in the catalog, a policy or an App
+Store; **Settings → Icons of installed apps** turns them off. System packages (the base OS) are hidden unless you tick **Include system
 packages**. Every program in a Windows PC's installed apps is listed. On Linux and FreeBSD a package
 is listed as an app when it puts a program in the desktop's menu (Linux, agents from the next release
 on), when MyDM knows it as an app, or when it is in your catalog or linked; the rest counts as system
@@ -1351,7 +1509,10 @@ count as **Other** (`GET /api/v1/installed-apps/links` carries it as `category`)
 **Tracked as** links a Windows or Linux app to a Chocolatey, NuGet or winget package, so it becomes a
 tracked app on the App updates page (quarantine, approval and rollout as for any tracked app).
 MyDM compares each app with your tracked apps and with the package lists of your feeds and shows
-what it found, for example "Looks like 7-Zip" with the package, its feed and version. **Track** tracks
+what it found, for example "Looks like 7-Zip" with the package, its feed and version. For winget it also
+compares the key the installer left in Windows and the maker the installer names, so an app is found even
+where winget files it under another maker. **Probably the same app** means that the name and version are the
+same but the feed names another maker. **Track** tracks
 that package and links the app to it; where you track the package already, **Link** only links them. Nothing
 is tracked until you press the button, and a match by name can be a different app, so check the
 package first. **Other package** (or **Link to package** where nothing fits) asks staging to search every feed for the installed name (winget by likely
@@ -1364,6 +1525,22 @@ apps not tracked yet** to see what is left. Searching and linking need Owner or 
 to some groups) and are audited; on an offline server, type the package ID.
 
 ![Linking an installed app to a feed package](images/console-installed-apps-link.png)
+
+**Games** lists the games that Steam, Epic Games, GOG, the Xbox app and Android have installed, which the
+list of installed apps often doesn't have. It is off at first: turn on **Report installed games** under
+**Settings → Enrollment and check-in → Agent timing**, for everyone or for one device group. Devices then
+report their games with their next inventory and tell their people so, in the tray's information window
+and on the phone's status screen. Personal phones never report games. Accounts, play time and who
+installed a game are never sent. The page keeps three things apart: devices with games, devices that
+don't report (older agents, or the setting is off for them), and launchers whose list could not be read.
+
+![Games on devices](images/console-games.png)
+
+**Block** adds the game to one of your app control block lists; publish the list to send it to devices.
+On Windows and Linux that is a rule for each folder the game is in. A folder rule follows the place, so
+someone who can write to another folder can move the game there; tick the launcher as well to stop it
+and new installs. A game in people's home folders (most of Steam on Linux) can only be stopped through
+its launcher. On Android the rule is the game's package.
 
 A tracked app takes its **icon and description from the feed** (the package's summary and icon,
 updated with each newer version), shown on the App updates page and in the app catalog. Icons are
@@ -1649,7 +1826,9 @@ the next sync; only Windows devices use it. To give one group another server, or
 first, leave the server choice as it is and add **Windows Update from the MDM (WSUS channel)** to a policy
 of that group: a policy's own setting wins over this choice.
 
-With MyDM's function, PCs use the address they enroll with (`MDM_PUBLIC_URL`) unless you give another
+With MyDM's function, PCs use the address they enroll with (`MDM_PUBLIC_URL`). Behind a
+[reverse proxy](REVERSE-PROXY.md) MyDM gives them the console's address instead, because Windows can't use
+the devices' own name. You can give another address
 under **Advanced**, e.g. when Windows Update must reach MyDM on another name or port.
 Over https, Windows itself must trust the certificate. If it comes from MyDM's own CA, add its root to a
 **Trusted certificates** setting first.
@@ -1997,7 +2176,7 @@ Updates of MyDM itself: the agent packages the publisher's signed index offers a
 | **Keys and secrets** | Signing keys and certificates; Credential vault |
 | **Devices** | Enrollment and check-in (enrollment, agent timing); Device users (sign-in, settings sync); Admin rights and scripts; Sites |
 | **Apps and updates** | App feeds; App updates (updates, deployment); App checks and rules (malware scan, app control, web apps); Windows and driver updates; MyDM updates (agents, server, packages) |
-| **Server** | Internet access; Storage and cleanup; Backups; Server sizing and environment; Changes, export and import |
+| **Server** | Internet access; Storage and cleanup; Backups; Log forwarding; Server sizing and environment; Changes, export and import |
 
 A section shows everything that belongs together on one page; its parts are listed under it in the tree
 while it is open, clicking a part goes straight to it, and the part you are at is highlighted. Sections and parts each have an address
@@ -2017,6 +2196,28 @@ longer matches or can't be reached, with their feed, what happened and when. **S
 file again and keep it once its hash matches (it needs the right to upload content; audited as
 `content.store_requested`). Devices report the settings that need it `pending` until then. The same from the
 command line: `mydmctl pass-through` ([ADMIN-CLI](ADMIN-CLI.md)).
+
+#### Log forwarding
+
+**Settings → Log forwarding** (Owner) sends the audit log to a syslog server or SIEM on your network as it is written:
+who did what to which device, from admins, devices and MyDM itself.
+
+1. Enter the **Log server** as host and port, for example `logs.corp.lan:6514`. It must have a private address: MyDM
+   never sends its audit log to the internet. For a SIEM in the cloud, use its forwarder on your own network.
+2. Keep **TLS** as the connection where the log server offers it. If its certificate comes from your own certificate
+   authority, paste that authority's certificate (PEM). With TCP or UDP anyone on the way can read the entries.
+3. Choose **JSON**, or **CEF** for a product that parses it better. Save, then choose **Send a test message**.
+4. Turn on **Forward the audit log**. It begins with that change; **Send older entries** sends earlier ones from a date on.
+
+Each entry is one RFC 5424 message with the action as its message ID. The entry's number (`id`) and `hash` let the SIEM
+notice a gap or a changed entry. An entry can arrive twice after a broken connection, with the same number. Failed
+sign-ins, viewed passwords, wipes, revoked keys and bans have the severity *warning*, everything else *notice*.
+
+While the log server is away, entries wait in MyDM and nothing is lost; after an hour the dashboard says so.
+Turning forwarding off or changing the server is sent to the old server as its last entry.
+
+For rsyslog, load `imtcp` with TLS and raise `maxMessageSize` to `64k`, or it cuts long entries. No port has to be opened
+on MyDM's side: it makes the connection. On the command line: `mydmctl syslog show|test|resend`.
 
 The pages that used to have their own place in the navigation now open in Settings, and their old
 addresses still work: `#/access` (Console accounts), `#/keys` (Signing keys), `#/updates` (Agent
@@ -2065,6 +2266,8 @@ stateDiagram-v2
   **Cleanup report** under it shows recent runs; **Preview** lists what a run would do now and
   **Run now** runs it. How many approved versions of each app are kept besides the current one is
   set under App updates for everyone and can be changed per app on the tracked app's page.
+  The same run deletes agent packages that newer versions replaced
+  ([what stays](UPDATES.md#replaced-packages-are-removed)); its settings are under Agent packages.
 
 - **Server sizing** sets the memory the server should stay within (4 GB recommended; the default
   features fit in 2 GB), the number of devices to plan for, and the internet, local network and disk

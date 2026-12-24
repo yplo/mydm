@@ -45,6 +45,7 @@ no dependency on anything outside the MDM (offline sites get the same console).
 
 - [Build spec: app icons from packages](#build-spec-app-icons-from-packages)
 - [Build spec: sharper icons](#build-spec-sharper-icons)
+- [Build spec: icons of installed apps](#build-spec-icons-of-installed-apps)
 <!-- toc:end -->
 
 ## Build spec: app icons from packages
@@ -112,3 +113,48 @@ An archive in an archive is read up to three deep and 128 MB. The search of one 
 **Older agents** show the icon they are given. Nothing changes on devices.
 
 **Left out.** Enlarging a small icon by calculation (it stays blurred), and looking for larger icons on the internet.
+
+## Build spec: icons of installed apps
+
+*22 Dec 2026, built on branch `feature/installed-app-icons` (migration `20261223000600`, contract §62); not merged before the owner approves it. The "first reported" half of "App icons" above.*
+
+**What it does.** Apps the server has no package for (installed by hand, by the PC's maker or by the system) show their own icon in a device's app list and on the Installed apps page, instead of MyDM's drawing for their name.
+
+**How it runs.**
+
+1. The agent gives each app in the inventory section `apps` an optional field `icon`: the SHA-256 of its icon as a PNG of at most 128 pixels. It works an icon out once per app version and remembers the hash, so an unchanged app costs nothing.
+2. The server answers the inventory with `icons_wanted`: the hashes it doesn't have, at most 20 per report.
+3. The agent sends those to a new route, `PUT /device/v1/app-icons/{sha256}`, at most 64 KB each. The server takes only a hash it asked this device for.
+4. The server checks the hash, reads the picture in the same separate, limited process as icons from packages, draws it again and stores its own copy. A picture it can't read is remembered as such and never asked for again.
+
+| System | Where the icon comes from |
+| --- | --- |
+| Windows | The first icon of the program or `.ico` file Windows lists the app with (`DisplayIcon`), below `Program Files` or `Windows\Installer`. Store apps aren't in the inventory's app list, so they have none |
+| Linux, FreeBSD | The PNG in the `hicolor` theme or `/usr/share/pixmaps` that the app's desktop file names; SVGs are left out |
+| Android | The launcher icon, drawn by Android |
+
+**Security.** The agent runs as SYSTEM or root, so it reads only files that ordinary users can't change (`Program Files`, `/usr`), with fixed limits; an app installed in a person's own folder keeps the drawing. A device can send a misleading picture, so a reported icon is shown **only in lists of installed apps**, never in the catalog, an App Store or a policy. A device's own list shows what that device reported; the Installed apps page shows the icon most devices report for the app.
+
+**Privacy.** Nothing new is learnt: only apps the inventory already names get an icon. On personal phones that is the work profile alone, on the device and again on the server.
+
+**Settings.** `inventory.app_icons` (Admin, on) turns it off for everyone. At most 5,000 reported icons are kept; the nightly cleanup removes those no app has named for 30 days.
+
+**Compatibility.** `icon` and `icons_wanted` are optional. An older agent sends no hash and its apps keep the drawing; an older server never asks. A changed icon alone is no line in the device's timeline. One new table, no new port, variable or secret.
+
+**Tests.** Unwanted, too large, damaged and mislabelled uploads refused; an agent without the field; a personal phone; lab runs on Windows 11, Ubuntu and the emulator.
+
+**As built.** The pictures are kept in the table `reported_icons`, not in the content store, so no policy or catalog app can name one. `mdm-device` checks a picture only from outside (hash, size, PNG header); `mdm-api` reads it in the process icons from packages use (`app_icons.rs`, `package_icons::read_picture`). An app without a reported icon shows MyDM's drawing for its name in the same lists (`GET /api/v1/installed-apps/icon`).
+
+```mermaid
+stateDiagram-v2
+  [*] --> wanted: a device's app list names an icon the server lacks
+  wanted --> wanted: no picture for a day, another device is asked
+  wanted --> uploaded: PUT with the right hash and a small PNG
+  wanted --> unreadable: the right hash, but no such PNG
+  uploaded --> ready: drawn again by mdm-api
+  uploaded --> unreadable: it can't be read
+  ready --> [*]: no device has named it for 30 days
+  unreadable --> [*]: no device has named it for 30 days
+```
+
+**Decision for the owner:** build it as above (recommended), or keep MyDM's drawings for apps without a package.

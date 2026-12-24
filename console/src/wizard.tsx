@@ -5,13 +5,14 @@
 // "Choice 1: new server"): on a new installation the console shows this wizard instead of the
 // sign-in page. Setup code from the server's log, the Owner (and an optional second
 // administrator), the organization (name, region and time zone from this browser, language),
-// two-step sign-in, the app feeds to keep and the proxy, the first device groups, where Windows PCs
+// the local administrator and MyDM sign-in on devices, two-step sign-in, the app feeds to keep and the proxy, the first device groups, where Windows PCs
 // get updates (as they are, MyDM's WSUS function or an own WSUS server), then a review
 // before anything is written (POST /api/v1/setup/wizard).
 // The routes exist only while the server waits for setup; afterwards they answer 404.
 
 import { useEffect, useState } from "react";
-import { Boxes, Building2, CheckCircle2, ClipboardCheck, Download, Globe, KeyRound, ShieldCheck, UserPlus } from "lucide-react";
+import { Boxes, Building2, CheckCircle2, ClipboardCheck, Download, Globe, KeyRound, ShieldCheck, UserCog, UserPlus } from "lucide-react";
+import { accountName, nameProblems } from "./companyAdmin";
 import { Brand } from "./signin";
 import { LANGUAGES, locale, t } from "./i18n";
 import { browserLanguages, regionFromLanguages } from "./region";
@@ -36,6 +37,8 @@ export interface WizardInfo {
   platforms?: { platform: string; group: string }[];
   /** MyDM's WSUS function needs MDM_PUBLIC_URL. */
   windows_updates?: { sources: string[]; mydm_available: boolean };
+  /** Names the administrator on devices can't have. */
+  reserved_accounts?: string[];
 }
 
 export type UpdateSource = "unmanaged" | "mydm" | "wsus";
@@ -60,6 +63,8 @@ export interface WizardForm {
   /** Platforms to make a device group for. */
   groups: string[];
   windows_updates: { source: UpdateSource; wsus_url: string; catalog: boolean; drivers: boolean };
+  /** The local administrator and MyDM sign-in in the default policies; `name` null: made from the organization's name. */
+  device_admin: { admin: boolean; name: string | null; disable_builtin: boolean; signin: boolean };
 }
 
 const emptyAccount = (): AccountForm => ({ username: "", display: "", password: "", confirm: "" });
@@ -94,6 +99,9 @@ export function regionName(code: string, fallback: string): string {
   }
 }
 
+/** Whether staging reached the feeds; null: nothing to check. */
+export type Internet = "waiting" | "reached" | "failed" | null;
+
 /** The shape of a setup code, as a placeholder. */
 const CODE_SHAPE = "XXXX-XXXX-XXXX"; // i18n-ignore
 const PROXY_EXAMPLE = "http://proxy.example:3128"; // i18n-ignore
@@ -113,14 +121,19 @@ export function accountProblems(a: AccountForm, min: number): string[] {
   return out;
 }
 
-/** What blocks each step: index 0 the code, 1 the accounts, 2 the organization, 4 the feeds and proxy, 6 Windows updates. */
-export function stepProblems(f: WizardForm, min: number): string[][] {
+/** The administrator's account name on devices: typed, or made from the organization's name. */
+export function deviceAdminName(f: WizardForm, reserved: string[] = []): string {
+  return f.device_admin.name?.trim() ?? accountName(f.organization.name, reserved);
+}
+
+/** What blocks each step: index 0 the code, 1 the accounts, 2 the organization, 3 the administrator on devices, 5 the feeds and proxy, 7 Windows updates. */
+export function stepProblems(f: WizardForm, min: number, reserved: string[] = []): string[][] {
   const accounts = accountProblems(f.owner, min);
   if (f.second) {
     accounts.push(...accountProblems(f.second, min));
     if (f.second.username.trim().toLowerCase() === f.owner.username.trim().toLowerCase()) accounts.push(t("The second administrator needs another username"));
   }
-  return [f.code.replace(/[^A-Za-z0-9]/g, "").length >= 12 ? [] : [t("Enter the setup code")], accounts, f.organization.name.length > 100 ? [t("At most 100 characters")] : [], [], proxyProblems(f.proxy_url), [], wsusProblems(f.windows_updates)];
+  return [f.code.replace(/[^A-Za-z0-9]/g, "").length >= 12 ? [] : [t("Enter the setup code")], accounts, f.organization.name.length > 100 ? [t("At most 100 characters")] : [], f.device_admin.admin ? nameProblems(deviceAdminName(f, reserved), reserved) : [], [], proxyProblems(f.proxy_url), [], wsusProblems(f.windows_updates)];
 }
 
 /** The proxy address: empty, or http(s):// without a user name or password. */
@@ -149,7 +162,8 @@ export function wsusProblems(w: WizardForm["windows_updates"]): string[] {
 }
 
 /** The request body for POST /api/v1/setup/wizard. */
-export function applyBody(f: WizardForm) {
+export function applyBody(f: WizardForm, reserved: string[] = []) {
+  const da = f.device_admin;
   const acc = (a: AccountForm) => ({ username: a.username.trim().toLowerCase(), display: a.display.trim() || null, password: a.password });
   return {
     code: f.code,
@@ -162,7 +176,28 @@ export function applyBody(f: WizardForm) {
     no_proxy: f.no_proxy.trim(),
     groups: f.groups,
     windows_updates: { ...f.windows_updates, wsus_url: f.windows_updates.source === "wsus" ? f.windows_updates.wsus_url.trim() : "" },
+    device_admin: { admin: da.admin, name: da.admin ? deviceAdminName(f, reserved) : "", disable_builtin: da.admin && da.disable_builtin, signin: da.signin },
   };
+}
+
+/** What the feeds step says about the server's internet access; null: nothing to say. */
+export function internetNote(info: Pick<WizardInfo, "staging" | "proxy_locked"> & { internet: Internet }): { text: string; bad: boolean } | null {
+  if (info.staging !== "connected") return null;
+  switch (info.internet) {
+    case "waiting":
+      return { text: t("Checking whether the server reaches the internet. This can take some minutes; you can go on."), bad: false };
+    case "reached":
+      return { text: t("The server reaches the internet and reads the feeds."), bad: false };
+    case "failed":
+      return {
+        text: info.proxy_locked
+          ? t("No feed answered through the proxy that MDM_PROXY names. Check it on the server. Without internet access, app packages and updates can be brought in from another machine.")
+          : t("No feed answered. If the server needs a proxy, enter it below: the check then runs again. Without internet access, app packages and updates can be brought in from another machine."),
+        bad: true,
+      };
+    default:
+      return null;
+  }
 }
 
 async function post(path: string, body: unknown): Promise<unknown> {
@@ -189,6 +224,7 @@ const STEPS = [
   { icon: KeyRound, title: () => t("Setup code") },
   { icon: UserPlus, title: () => t("Administrator") },
   { icon: Building2, title: () => t("Organization") },
+  { icon: UserCog, title: () => t("Device administrator and sign-in") },
   { icon: ShieldCheck, title: () => t("Sign-in security") },
   { icon: Globe, title: () => t("App feeds") },
   { icon: Boxes, title: () => t("Device groups") },
@@ -203,6 +239,7 @@ const UPDATE_SOURCES: { source: UpdateSource; title: () => string; hint: () => s
 ];
 
 export function FirstRunWizard({ info, onDone }: { info: WizardInfo; onDone: (username: string) => void }) {
+  const [internet, setInternet] = useState<Internet>(null);
   const [step, setStep] = useState(0);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -224,12 +261,30 @@ export function FirstRunWizard({ info, onDone }: { info: WizardInfo; onDone: (us
     no_proxy: "",
     groups: (info.platforms ?? []).map((p) => p.platform),
     windows_updates: { source: "unmanaged", wsus_url: "", catalog: true, drivers: true },
+    device_admin: { admin: true, name: null, disable_builtin: true, signin: true },
   }));
   const feeds = info.feeds ?? [];
   const platforms = info.platforms ?? [];
   useEffect(() => setErr(null), [step]);
+  // While the feeds step is open, ask for the internet check's result until there is one.
+  const asking = step === 5 && info.staging === "connected" && internet !== "reached" && internet !== "failed";
+  const code = f.code;
+  useEffect(() => {
+    if (!asking) return;
+    // Best effort: without an answer the step just says nothing. Stops at the first refusal, since the
+    // code changes when the server restarts and wrong ones count as failed sign-ins.
+    let timer = 0;
+    const ask = () => void post("/setup/wizard/internet", { code }).then((v) => setInternet((v as { internet: Internet }).internet), () => clearInterval(timer));
+    timer = window.setInterval(ask, 10_000);
+    ask();
+    return () => clearInterval(timer);
+  }, [asking, code]);
+  const note = internetNote({ ...info, internet });
   const min = info.password_min_length;
-  const problems = stepProblems(f, min)[step] ?? [];
+  const reserved = info.reserved_accounts ?? [];
+  const problems = stepProblems(f, min, reserved)[step] ?? [];
+  const da = f.device_admin;
+  const setDa = (d: Partial<WizardForm["device_admin"]>) => setF({ ...f, device_admin: { ...da, ...d } });
   const org = f.organization;
   const setOrg = (o: Partial<WizardForm["organization"]>) => setF({ ...f, organization: { ...org, ...o } });
   const wu = f.windows_updates;
@@ -270,7 +325,7 @@ export function FirstRunWizard({ info, onDone }: { info: WizardInfo; onDone: (us
       setBusy(true);
       if (step === 0) await post("/setup/wizard/code", { code: f.code });
       if (step === STEPS.length - 1) {
-        const r = (await post("/setup/wizard", applyBody(f))) as { groups?: { name: string }[] };
+        const r = (await post("/setup/wizard", applyBody(f, reserved))) as { groups?: { name: string }[] };
         setMadeGroups((r.groups ?? []).map((g) => g.name));
         setDone(f.owner.username.trim().toLowerCase());
         return;
@@ -349,6 +404,41 @@ export function FirstRunWizard({ info, onDone }: { info: WizardInfo; onDone: (us
     case 3:
       body = (
         <>
+          <p className="muted">{t("These go into the default policies, which devices get when they enroll without a group. All of it is optional, and you can change it later in the policies.")}</p>
+          <label className="check">
+            <input type="checkbox" checked={da.admin} onChange={(e) => setDa({ admin: e.target.checked })} />
+            {t("Make a local administrator on every device")}
+          </label>
+          <p className="small muted">{t("On Windows, Linux and FreeBSD. Each device makes its own password, keeps it in the credential vault and replaces it regularly.")}</p>
+          {da.admin && (
+            <>
+              <label className="field">
+                <span className="label">{t("Account name")}</span>
+                <input value={deviceAdminName(f, reserved)} maxLength={20} spellCheck={false} autoComplete="off" onChange={(e) => setDa({ name: e.target.value.toLowerCase() })} />
+              </label>
+              {da.name !== null && (
+                <button type="button" className="link" onClick={() => setDa({ name: null })}>
+                  {t("Use the organization's name again")}
+                </button>
+              )}
+            </>
+          )}
+          <label className="check">
+            <input type="checkbox" checked={da.admin && da.disable_builtin} disabled={!da.admin} onChange={(e) => setDa({ disable_builtin: e.target.checked })} />
+            {t("Disable the built-in Windows Administrator")}
+          </label>
+          <p className="small muted">{t("Only once the new administrator's password is in the vault and it works.")}</p>
+          <label className="check">
+            <input type="checkbox" checked={da.signin} onChange={(e) => setDa({ signin: e.target.checked })} />
+            {t("Let people sign in with their MyDM username")}
+          </label>
+          <p className="small muted">{t("On Windows and Linux, for the people you add under Device users. Console accounts such as yours can't sign in on devices.")}</p>
+        </>
+      );
+      break;
+    case 4:
+      body = (
+        <>
           <label className="check">
             <input type="checkbox" checked={f.require_second_factor} onChange={(e) => setF({ ...f, require_second_factor: e.target.checked })} />
             {t("Require two-step sign-in for administrators (recommended)")}
@@ -357,11 +447,16 @@ export function FirstRunWizard({ info, onDone }: { info: WizardInfo; onDone: (us
         </>
       );
       break;
-    case 4:
+    case 5:
       body = (
         <>
           <p className="muted">{t("The server added these public app repositories as feeds. Untick the ones you don't need: they are switched off, and you can switch them on again under Settings, App feeds.")}</p>
           {info.staging !== "connected" && <p className="small muted">{t("Staging is not connected (MDM_STAGING), so nothing is downloaded until it is.")}</p>}
+          {note && (
+            <p className={note.bad ? "error" : "small muted"} role="status">
+              {note.text}
+            </p>
+          )}
           <div className="wizard-list">
             {feeds.map((fd) => (
               <label key={fd.id} className="check">
@@ -389,7 +484,7 @@ export function FirstRunWizard({ info, onDone }: { info: WizardInfo; onDone: (us
         </>
       );
       break;
-    case 5:
+    case 6:
       body = (
         <>
           <p className="muted">{t("Devices are managed in groups. Make an empty group for each platform you will enroll; you can rename them or add more later.")}</p>
@@ -402,7 +497,7 @@ export function FirstRunWizard({ info, onDone }: { info: WizardInfo; onDone: (us
         </>
       );
       break;
-    case 6:
+    case 7:
       body = (
         <>
           <p className="muted">{t("Choose where Windows PCs get Windows updates. You can change it later under Settings, Windows and driver updates.")}</p>
@@ -458,6 +553,12 @@ export function FirstRunWizard({ info, onDone }: { info: WizardInfo; onDone: (us
             <dd>{org.time_zone || "—"}</dd>
             <dt>{t("Default language")}</dt>
             <dd>{languageLabel}</dd>
+            <dt>{t("Local administrator on devices")}</dt>
+            <dd>{da.admin ? deviceAdminName(f, reserved) : t("None")}</dd>
+            <dt>{t("Built-in Windows Administrator")}</dt>
+            <dd>{da.admin && da.disable_builtin ? t("Disabled") : t("Left as it is")}</dd>
+            <dt>{t("Sign-in on devices with a MyDM username")}</dt>
+            <dd>{da.signin ? t("On") : t("Off")}</dd>
             <dt>{t("Two-step sign-in")}</dt>
             <dd>{f.require_second_factor ? t("Required") : t("Optional")}</dd>
             <dt>{t("App feeds")}</dt>

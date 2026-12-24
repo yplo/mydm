@@ -1,6 +1,6 @@
-# Driver updates for Windows devices
+# Driver updates
 
-MyDM keeps the drivers of your Windows PCs up to date without the PCs ever contacting Microsoft. The agents report the hardware each PC has; MyDM's staging service looks those hardware IDs up in the Microsoft Update Catalog; you approve a driver for a device group, and the PCs that have that hardware and an older driver install it from MyDM. A driver that came from the maker's own installer is left alone. This guide shows how to work with the **Driver updates** page. The feature's summary is in [FEATURES.md](../FEATURES.md#driver-updates); the design is [Driver updates from Windows Update](design/windows-updates-from-the-wsus-catalog.md).
+MyDM keeps the drivers of your Windows PCs up to date, and on Linux and FreeBSD installs driver packages from your own feeds ([Linux and FreeBSD](#linux-and-freebsd)). It keeps the drivers of Windows PCs current without the PCs ever contacting Microsoft. The agents report the hardware each PC has; MyDM's staging service looks those hardware IDs up in the Microsoft Update Catalog; you approve a driver for a device group, and the PCs that have that hardware and an older driver install it from MyDM. A driver that came from the maker's own installer is left alone. This guide shows how to work with the **Driver updates** page. The feature's summary is in [FEATURES.md](../FEATURES.md#driver-updates); the design is [Driver updates from Windows Update](design/windows-updates-from-the-wsus-catalog.md).
 
 <!-- toc:begin -->
 **Contents**
@@ -16,6 +16,7 @@ MyDM keeps the drivers of your Windows PCs up to date without the PCs ever conta
 - [When the catalog can't be read](#when-the-catalog-cant-be-read)
 - [Settings](#settings)
 - [What the PC does](#what-the-pc-does)
+- [Linux and FreeBSD](#linux-and-freebsd)
 <!-- toc:end -->
 
 
@@ -181,3 +182,18 @@ On **Settings → Windows and driver updates**, part **Driver updates**:
 ## What the PC does
 
 The agent reads the drivers in use from the live device properties, installs an approved driver with `pnputil` only where the PC has hardware it fits and runs an older driver (one with an earlier [date](#graphics-drivers-with-different-version-numbers)) that [came from Windows](#drivers-that-did-not-come-from-windows), checks Microsoft's signatures first, and reports each driver in its compliance report. Windows Update stops installing drivers on its own on PCs that get the setting. Windows 7, 8 and 8.1 PCs report the setting `unsupported`.
+
+## Linux and FreeBSD
+
+Each platform has its own part of the **Driver updates** page (**Windows**, **Linux**, **FreeBSD**). A rule never crosses platforms: approving or blocking a package for hardware your Linux PCs report never touches a Windows PC with the same chip. The design is [Driver updates on every platform](design/driver-updates-on-every-platform.md).
+
+- **Where drivers come from:** only the apt, dnf and FreeBSD feeds you added (Settings, App feeds), never a maker's `.run` installer. Debian and Ubuntu packages that list the hardware they serve (`Modaliases:`), and rpm packages that provide `modalias(...)` (ELRepo `kmod-*`, for example), are matched by themselves. For a package that says nothing, which is every FreeBSD package, use **Linked by hand**: choose the feed, the package and a hardware ID one of your devices reports (`pci:v000010ECd00008125sv*sd*bc*sc*i*`; `*` and `?` work as in modprobe).
+- **What is listed:** a package appears only when an enrolled device of that platform, package format and distribution release has hardware it serves. **Devices** counts those it is an update for, and how many keep a driver from elsewhere.
+- **Approve** downloads the package once (it is tracked under Apps like any feed package) and the group's `Drivers: <group>` policy carries it once staging has it. **Roll back** removes it only where MyDM installed it. Taking a package out of the policy leaves it installed.
+- **Drivers from elsewhere are kept:** a working driver built by DKMS or akmod, or installed by a maker's installer, is never replaced. A driver of the distribution's kernel package or FreeBSD's base system can be.
+- **Secure Boot:** a PC with Secure Boot on can only load kernel modules signed with a key its firmware trusts, and MyDM never enrolls a key. Mark a package **Signed for Secure Boot** only when its modules are signed that way (ELRepo's packages carry a key you can enroll yourself, for example); otherwise those PCs show the driver as pending and install nothing.
+- **Block** holds the package on the devices (`apt-mark hold`, `dnf versionlock`, `zypper addlock`, `pkg lock`), so neither MyDM nor a normal upgrade changes it. MyDM never blacklists a kernel module, since that can stop a machine from starting.
+
+From the command line: `mydmctl drivers packages --platform linux`, `mydmctl drivers package-approve --feed <id> <package> <version> --group <group>`, `mydmctl drivers link --platform freebsd --feed <id> <package> <hardware-id>`, and `mydmctl drivers block --platform linux --package <package> --group <group>`.
+
+Agents older than this release don't report Linux or FreeBSD hardware: their devices aren't counted, and they report the setting `unsupported`.

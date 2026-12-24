@@ -73,13 +73,14 @@ pub struct LocalUser {
     pub microsoft: bool,
 }
 
-/// What to change about a Windows local account's password; `None` leaves it as it is.
+/// What to change about a Windows local account and its password; `None` leaves it as it is.
 #[derive(Default)]
 pub struct PasswordChange<'a> {
     pub password: Option<&'a str>,
     pub never_expires: Option<bool>,
     pub must_change: Option<bool>,
     pub unlock: bool,
+    pub enabled: Option<bool>,
 }
 
 /// A Windows service or driver as the Service Control Manager reports it (contract §26).
@@ -262,6 +263,11 @@ pub trait Sys: Send + Sync {
         ))
     }
 
+    /// Names of a registry key's subkeys.
+    fn reg_subkeys(&self, _key: &str) -> io::Result<Vec<String>> {
+        Ok(vec![])
+    }
+
     /// Delete a registry key with its values (only keys the agent made).
     fn reg_delete_key(&self, _key: &str) -> io::Result<()> {
         Err(io::Error::new(
@@ -275,6 +281,15 @@ pub trait Sys: Send + Sync {
             io::ErrorKind::Unsupported,
             "shortcuts are Windows only",
         ))
+    }
+
+    /// A file people can write, for a service that may read everything: only a regular file of at
+    /// most `max` bytes that is really below `root`, whatever links lie on the way.
+    fn read_bounded(&self, _root: &Path, file: &Path, max: u64) -> io::Result<Option<Vec<u8>>> {
+        match self.read(file)? {
+            Some(b) if b.len() as u64 > max => Err(io::ErrorKind::InvalidData.into()),
+            b => Ok(b),
+        }
     }
 
     fn read_string(&self, path: &Path) -> io::Result<Option<String>> {
@@ -357,12 +372,33 @@ pub trait Sys: Send + Sync {
             "only on Windows",
         ))
     }
+    /// Windows: whether an account of that name has a session, connected or not.
+    fn local_signed_in(&self, _name: &str) -> io::Result<bool> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "only on Windows",
+        ))
+    }
     /// The desktop session of `user_id` (SID in the Windows session `session`, or `uid:<n>`).
     /// `None`: that person isn't signed in there. An error says nothing either way.
     fn os_session(&self, _user_id: &str, _session: Option<u32>) -> io::Result<Option<OsSession>> {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "not on this platform",
+        ))
+    }
+    /// Windows: the domain this PC is a member of ([`crate::host_name`]).
+    fn joined_domain(&self) -> io::Result<Option<String>> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "only on Windows",
+        ))
+    }
+    /// Windows: the computer name used from the next start on ([`crate::host_name`]).
+    fn set_computer_name(&self, _name: &str) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "only on Windows",
         ))
     }
     /// Windows: one service or driver (`None`: not installed) ([`crate::winsvc`]).
@@ -538,6 +574,18 @@ impl Sys for OsSys {
         crate::winaccounts::change(name, c)
     }
     #[cfg(windows)]
+    fn local_signed_in(&self, name: &str) -> io::Result<bool> {
+        crate::winaccounts::signed_in(name)
+    }
+    #[cfg(windows)]
+    fn joined_domain(&self) -> io::Result<Option<String>> {
+        crate::host_name::joined_domain()
+    }
+    #[cfg(windows)]
+    fn set_computer_name(&self, name: &str) -> io::Result<()> {
+        crate::host_name::set_computer_name(name)
+    }
+    #[cfg(windows)]
     fn svc_query(&self, name: &str) -> io::Result<Option<SvcInfo>> {
         crate::winsvc::query(name)
     }
@@ -558,6 +606,47 @@ impl Sys for OsSys {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e),
         }
+    }
+    fn read_bounded(&self, root: &Path, file: &Path, max: u64) -> io::Result<Option<Vec<u8>>> {
+        use std::io::Read;
+        let real = match std::fs::canonicalize(self.at(file)) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            r => r?,
+        };
+        if !real.starts_with(std::fs::canonicalize(self.at(root))?) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let mut o = std::fs::OpenOptions::new();
+        o.read(true);
+        // A named pipe would keep the service waiting for a writer.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            const O_NONBLOCK: i32 = if cfg!(target_os = "freebsd") {
+                0x4
+            } else {
+                0o4000
+            };
+            o.custom_flags(O_NONBLOCK);
+        }
+        let f = o.open(&real)?;
+        // A folder on the way can have been swapped for a link since: ask what was opened.
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::fd::AsRawFd;
+            if std::fs::read_link(format!("/proc/self/fd/{}", f.as_raw_fd()))? != real {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+        }
+        if !f.metadata()?.is_file() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let mut b = vec![];
+        f.take(max + 1).read_to_end(&mut b)?;
+        if b.len() as u64 > max {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok(Some(b))
     }
     fn write(&self, path: &Path, data: &[u8], mode: u32) -> io::Result<()> {
         let p = self.at(path);
@@ -754,6 +843,10 @@ impl Sys for OsSys {
         winreg_impl::key_exists(key)
     }
     #[cfg(windows)]
+    fn reg_subkeys(&self, key: &str) -> io::Result<Vec<String>> {
+        winreg_impl::subkeys(key)
+    }
+    #[cfg(windows)]
     fn reg_delete_key(&self, key: &str) -> io::Result<()> {
         winreg_impl::delete_key(key)
     }
@@ -854,6 +947,15 @@ mod winreg_impl {
         }
     }
 
+    pub fn subkeys(key: &str) -> io::Result<Vec<String>> {
+        let (hive, path) = split(key)?;
+        match hive.open_subkey_with_flags(path, KEY_READ) {
+            Ok(k) => k.enum_keys().collect(),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(vec![]),
+            Err(e) => Err(e),
+        }
+    }
+
     pub fn key_exists(key: &str) -> io::Result<bool> {
         let (hive, path) = split(key)?;
         match hive.open_subkey_with_flags(path, KEY_READ) {
@@ -919,10 +1021,15 @@ pub struct FakeSys {
     pub protected_services: Mutex<Vec<String>>,
     /// Windows local accounts; a password set on one is the file `/fake/logon/<account>`.
     pub users: Mutex<Vec<LocalUser>>,
+    /// Windows local accounts with a session.
+    pub signed_in: Mutex<Vec<String>>,
     /// Desktop sessions by user ID.
     pub os_sessions: Mutex<BTreeMap<String, OsSession>>,
     /// Folders and files only root may read ([`Sys::open_to_everyone`] opens them).
     pub closed: Mutex<std::collections::BTreeSet<PathBuf>>,
+    /// The Windows domain the PC is in, and the computer name set for the next start.
+    pub domain: Mutex<Option<String>>,
+    pub computer_name: Mutex<Option<String>>,
 }
 
 impl FakeSys {
@@ -945,8 +1052,11 @@ impl FakeSys {
             services: Default::default(),
             protected_services: Default::default(),
             users: Default::default(),
+            signed_in: Default::default(),
             os_sessions: Default::default(),
             closed: Default::default(),
+            domain: Default::default(),
+            computer_name: Default::default(),
         }
     }
     /// A local HTTP API at `endpoint` answers `path` with `body`.
@@ -998,6 +1108,13 @@ impl FakeSys {
 impl Sys for FakeSys {
     fn platform(&self) -> mdm_core::Platform {
         self.platform
+    }
+    fn joined_domain(&self) -> io::Result<Option<String>> {
+        Ok(self.domain.lock().unwrap().clone())
+    }
+    fn set_computer_name(&self, name: &str) -> io::Result<()> {
+        *self.computer_name.lock().unwrap() = Some(name.into());
+        Ok(())
     }
     fn boot_time(&self) -> Option<u64> {
         *self.boot.lock().unwrap()
@@ -1195,7 +1312,12 @@ impl Sys for FakeSys {
         }
         u.never_expires = c.never_expires.unwrap_or(u.never_expires);
         u.must_change = c.must_change.unwrap_or(u.must_change);
+        u.disabled = c.enabled.map_or(u.disabled, |e| !e);
         Ok(())
+    }
+    fn local_signed_in(&self, name: &str) -> io::Result<bool> {
+        let who = self.signed_in.lock().unwrap();
+        Ok(who.iter().any(|n| n.eq_ignore_ascii_case(name)))
     }
     /// The password of a fake account is the file `/fake/logon/<account>`.
     fn logon_check(&self, account: &str, password: &str) -> io::Result<bool> {
@@ -1235,6 +1357,18 @@ impl Sys for FakeSys {
             .unwrap()
             .keys()
             .any(|(have, _)| *have == k || have.starts_with(&sub)))
+    }
+    fn reg_subkeys(&self, key: &str) -> io::Result<Vec<String>> {
+        let below = format!("{}\\", key.to_ascii_uppercase());
+        let reg = self.registry.lock().unwrap();
+        let mut out: Vec<String> = reg
+            .keys()
+            .filter_map(|(have, _)| have.strip_prefix(&below)?.split('\\').next())
+            .map(str::to_string)
+            .collect();
+        out.sort();
+        out.dedup();
+        Ok(out)
     }
     fn svc_query(&self, name: &str) -> io::Result<Option<SvcInfo>> {
         Ok(self

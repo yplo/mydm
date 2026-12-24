@@ -34,6 +34,7 @@ import {
   X,
 } from "lucide-react";
 import { api, type Group } from "./api";
+import { HardwareImport } from "./hardwareImport";
 import { fail, Msg, useLoad, type Flash } from "./pages";
 import { InnerLink, PlatformIcon, Empty, Note, Section, Status } from "./ui";
 import { fmtDateTime, t, tj, tn } from "./i18n";
@@ -61,6 +62,8 @@ interface ProfileSettings {
   hostname?: string;
   disk_layout?: string;
   accounts?: Account[];
+  /** Also make the administrator of the device group's policies (the vault keeps its password). */
+  managed_admin?: boolean;
   ssh_server?: boolean;
   serial_console?: boolean;
   ssh_keys?: string[];
@@ -1139,6 +1142,7 @@ interface ProfileForm {
   locale: string;
   keyboard: string;
   accounts: Account[];
+  managed_admin: boolean;
   ssh_server: boolean;
   serial_console: boolean;
   bootc_image: string;
@@ -1201,6 +1205,7 @@ const BLANK_PROFILE: ProfileForm = {
   locale: "en_US.UTF-8",
   keyboard: "us",
   accounts: [],
+  managed_admin: true,
   ssh_server: false,
   serial_console: false,
   bootc_image: "",
@@ -1225,6 +1230,7 @@ function Profiles({ l, reload }: { l: Lookup; reload: () => void }) {
       locale: p.settings.locale ?? "en_US.UTF-8",
       keyboard: p.settings.keyboard ?? "us",
       accounts: (p.settings.accounts ?? []).map((a) => ({ ...a })),
+      managed_admin: !!p.settings.managed_admin,
       ssh_server: !!p.settings.ssh_server,
       serial_console: !!p.settings.serial_console,
       bootc_image: p.settings.bootc_image ?? "",
@@ -1253,6 +1259,7 @@ function Profiles({ l, reload }: { l: Lookup; reload: () => void }) {
             full_name: (a.full_name ?? "").trim(),
             admin: !!a.admin,
           })),
+        managed_admin: f.managed_admin,
         ssh_server: f.ssh_server,
         ...(f.serial_console ? { serial_console: true } : {}),
         bootc_image: f.bootc_image.trim() || undefined,
@@ -1331,7 +1338,14 @@ function Profiles({ l, reload }: { l: Lookup; reload: () => void }) {
                   </dd>
                   <dt>{t("Accounts")}</dt>
                   <dd>
-                    {accounts.length === 0
+                    {p.settings.managed_admin && (
+                      <span className="nb-chip nb-chip-admin">
+                        {t("Administrator from the policies")}
+                      </span>
+                    )}
+                    {accounts.length === 0 && p.settings.managed_admin
+                      ? null
+                      : accounts.length === 0
                       ? t("none")
                       : accounts.map((a) => (
                           <span
@@ -1535,6 +1549,24 @@ function ProfileEditor({
     : f.bootc_image
       ? "custom"
       : "";
+  // The administrator the group's policies make, for this platform.
+  const platform = img?.os_family === "windows" ? "windows" : "linux";
+  const [managed, setManaged] = useState<string | null | undefined>(undefined);
+  useEffect(() => {
+    let live = true;
+    setManaged(undefined);
+    api
+      .get<{ name: string | null }>(
+        `/boot/managed-admin?platform=${platform}${f.device_group_id ? `&device_group_id=${f.device_group_id}` : ""}`,
+      )
+      .then(
+        (v) => live && setManaged(v.name),
+        () => undefined,
+      );
+    return () => {
+      live = false;
+    };
+  }, [platform, f.device_group_id]);
   const setAcc = (i: number, a: Partial<Account>) =>
     setF({
       ...f,
@@ -1739,6 +1771,23 @@ function ProfileEditor({
       </fieldset>
       <fieldset>
         <legend>{t("Local accounts")}</legend>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={f.managed_admin}
+            onChange={(e) => setF({ ...f, managed_admin: e.target.checked })}
+          />
+          {managed
+            ? t("Make the administrator of the group's policies: {name}", { name: managed })
+            : t("Make the administrator of the group's policies")}
+        </label>
+        {f.managed_admin && managed === null && (
+          <p className="error">
+            {t(
+              "No policy of this device group makes a local administrator, so none is created: nothing would ever set its password. Add a Credential rotation setting that creates the account to a policy of the group.",
+            )}
+          </p>
+        )}
         {f.accounts.length > 0 && (
           <table className="account-rows">
             <thead>
@@ -1800,7 +1849,7 @@ function ProfileEditor({
               ...f,
               accounts: [
                 ...f.accounts,
-                { name: "", full_name: "", admin: f.accounts.length === 0 },
+                { name: "", full_name: "", admin: f.accounts.length === 0 && !f.managed_admin },
               ],
             })
           }
@@ -1990,7 +2039,7 @@ function FamilyOptions() {
       <option value="fedora">
         {t("Fedora netinstall (Bazzite and other bootc images)")}
       </option>
-      <option value="debian">{t("Debian (not yet)")}</option>
+      <option value="debian">Debian</option> {/* i18n-ignore */}
       <option value="windows">{t("Windows 10 / 11")}</option>
     </>
   );
@@ -2329,6 +2378,7 @@ function Hardware({ l, canManage }: { l: Lookup; canManage: boolean }) {
         </button>
       </div>
       <Msg msg={msg} />
+      {canManage && <HardwareImport profiles={live} onDone={reload} />}
     </Section>
   );
 }

@@ -7,6 +7,7 @@ How to swap a device for new hardware, and how to clear one so someone else can 
 
 - [Which one do I need?](#which-one-do-i-need)
 - [Replace a device](#replace-a-device)
+  - [Approval by a second admin](#approval-by-a-second-admin)
   - [From the command line](#from-the-command-line)
   - [The states of a replacement](#the-states-of-a-replacement)
 - [Reset a phone](#reset-a-phone)
@@ -64,6 +65,16 @@ You need the role Admin or Owner.
 
 The command or QR code waits 72 hours unless you chose otherwise. To stop a replacement that is still waiting, open the old device, choose **Replace device** and then **Cancel the waiting replacement**.
 
+### Approval by a second admin
+
+An Owner can require that a second admin agrees: **Settings → Approvals → Approval before a device is replaced**. Then:
+
+1. **Start replacement** only asks. There is no token or QR code yet, and nothing is wiped.
+2. A different admin sees **Replacements to approve** on the home page, opens the old device, chooses **Replace device**, and then **Approve** or **Deny**. If the old device will be wiped, they need the right to wipe devices too.
+3. Once approved, either of them chooses **Replace device** and **Start replacement** on the same page, and the QR code or command appears.
+
+A request that nobody answers, or an approved one that nobody starts, ends after the hours chosen in the form (72 unless changed).
+
 ### From the command line
 
 ```sh
@@ -72,6 +83,8 @@ mydmctl devices replace <id>                          # a phone: wiped once the 
 mydmctl devices replace <id> --serial <new serial>    # recognize the new device by its serial number
 mydmctl devices replacements                          # every replacement and its state
 mydmctl devices replace-cancel <replacement id>
+mydmctl devices replace-approve <replacement id>      # or replace-deny: as the second admin
+mydmctl devices replace-start <replacement id>        # once approved: prints the token
 ```
 
 ### The states of a replacement
@@ -81,12 +94,21 @@ mydmctl devices replace-cancel <replacement id>
 ```mermaid
 stateDiagram-v2
     [*] --> pending: Replace device
+    [*] --> waiting_approval: Replace device, approval required
+    waiting_approval --> approved: second admin approves
+    waiting_approval --> denied: second admin denies
+    waiting_approval --> cancelled: admin cancels
+    waiting_approval --> expired: time runs out
+    approved --> pending: Start replacement
+    approved --> cancelled: admin cancels
+    approved --> expired: time runs out
     pending --> enrolled: new device enrolls
     pending --> cancelled: admin cancels
     pending --> expired: time runs out
     enrolled --> done: old device retired
     pending --> done: enrolls with retire
     done --> [*]
+    denied --> [*]
     cancelled --> [*]
     expired --> [*]
 ```

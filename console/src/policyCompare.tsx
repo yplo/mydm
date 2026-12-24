@@ -15,7 +15,7 @@ import { CategoryIcon, Err, fail, Msg, publishWithConfirm, useLoad, type Flash }
 import { type Choice, defaultChoices, diffSettings, type DiffRow, effectiveChoice, formatRef, mergeSettings, parseRef, type Preset, type SourceRef, summarize } from "./policyMerge";
 import { checksOf, pickKey, type Picks, type Side, strictMerge, type StrictField, strictRows, type StrictRow, uniqueIds } from "./policyStrict";
 import { choiceLabel, diffSheet, fieldSchema, settingsSheet, statusLabel } from "./settingsExport";
-import { platformsOf } from "./settingPlatforms";
+import { editable, platformsOf } from "./settingPlatforms";
 import { saveSheets } from "./sheet";
 import { Empty, Note, Platforms, Section, Stat } from "./ui";
 
@@ -60,7 +60,7 @@ function useSide(ref: SourceRef | null, templates: PolicyTemplateSummary[] | und
         const v = ref.version ?? d.latest_version;
         if (!v) return setLoaded({ name: d.name, settings: [] });
         const r = await api.get<{ policy: { settings: Setting[] } }>(`/policies/${ref.id}/versions/${v}`);
-        if (live) setLoaded({ name: `${d.name} v${v}`, settings: r.policy.settings });
+        if (live) setLoaded({ name: `${d.name} v${v}`, settings: editable(r.policy.settings) });
       } catch (e) {
         if (live) setErr(e instanceof Error ? e.message : String(e));
       }

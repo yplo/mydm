@@ -46,6 +46,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `agent_source.rs` | Agent packages from the publisher's signed index (PLAN.md, "Agent and server updates from the console"). |
 | `boot_images.rs` | Boot image downloads (docs/design/first-run-setup-recovery-and-system-status-in-the-web-admin.md, "Demo mode"): staging takes a queued `boot_image_downloads` row, reads the preset's checksum list and checks its signature with the pinned … |
 | `drivers.rs` | Driver updates on staging (PLAN.md, "Driver updates from Windows Update"): the only place that talks to the Microsoft Update Catalog. |
+| `feed_search.rs` | Answers package searches (docs/design/app-lifecycle-and-internal-app-store.md, "Search speed and progress"). |
 | `lib.rs` | Staging: the only process that talks to app feeds (PLAN.md, "Upstream updates: quarantine, then automatic or manual approval"; ARCHITECTURE.md §5.2). |
 | `main.rs` | Binary entry point: reads the environment and starts the program. |
 | `os_catalog.rs` | The Windows update catalog (`wsusscn2.cab`, about 700 MB) from Microsoft (docs/design/windows-updates-from-the-wsus-catalog.md, "Downloading the catalog"): when an admin asks or the schedule is due, staging downloads it unless Microsoft … |

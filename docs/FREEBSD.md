@@ -18,6 +18,7 @@ aarch64. There are no screenshots, since FreeBSD devices have no tray. How it wo
   - [Packages](#packages)
   - [System updates](#system-updates)
   - [Settings shared with Windows and Linux](#settings-shared-with-windows-and-linux)
+- [Ready-made policies](#ready-made-policies)
 - [Commands](#commands)
 - [Inventory](#inventory)
 - [Unenrolling](#unenrolling)
@@ -113,15 +114,28 @@ windows and, on a laptop, while it runs on its battery, up to the deadline set t
 
 | Setting | On FreeBSD |
 | --- | --- |
-| Passwords (`desktop.password@1`) | The `default` class of `/etc/login.conf`: minimum length, mixed case, maximum age. FreeBSD has no password history, minimum age or lockout: a policy that asks for one reports `failed` with the reason |
+| Passwords (`desktop.password@1`) | Maximum age in the `default` class of `/etc/login.conf`; minimum length and mixed characters as a `pam_passwdqc` line in `/etc/pam.d/passwd`, which `passwd` checks (root can still set any password). A `pam_passwdqc` line of your own is switched off meanwhile and comes back when the setting goes. FreeBSD has no password history, minimum age or lockout: a policy that asks for one reports `failed` with the reason |
 | Time (`desktop.time@1`) | `server` lines in `/etc/ntp.conf`, `ntpd` enabled and restarted, the time zone with `tzsetup` |
 | Trusted CA certificates (`desktop.ca_certificates@1`) | One `.crt` file per certificate in `/usr/local/share/certs`, then `certctl rehash`, which links it into `/etc/ssl/certs` (and, on FreeBSD 15, adds it to the bundle `/etc/ssl/cert.pem`). A file deleted by hand is written again at the next sync; undo deletes the files and rehashes. The built-in policy **MyDM roots** puts MyDM's roots there, so OpenSSL, `fetch` and `pkg` trust the server |
 | Local admin passwords (`desktop.credential_rotation@1`) | `pw` creates the account (in group `wheel`) if needed and sets the password from standard input, after it is escrowed in the vault |
 | Compliance profiles (`desktop.compliance_profile@1`) | File, rc.d service, `sysctl`, `pkg`, mount (`mount -p`) and kernel module (`kldstat`) checks |
 
+## Ready-made policies
+
+**Policies → Start from a template**, tab **FreeBSD**. Using one makes a normal policy that you can
+change; no device changes until you assign it to a group.
+
+| Template | What it does |
+| --- | --- |
+| Basic hardening | The hardening options of FreeBSD's installer: people see only their own processes, only root reads kernel messages or debugs programs, `/tmp` is emptied at boot, and closed ports don't answer. No service is turned off |
+| Firewall (pf) | Blocks connections from outside except SSH, ping, and what DHCP and IPv6 need. Add a line for each service the device offers before you assign it |
+| Automatic updates | Installs base system and package updates between 02:00 and 06:00, without restarting |
+| Compliance baseline | 35 checks with their CIS, PCI DSS and NIST numbers. Changes nothing |
+| CIS Level 1 and Level 2, NIST SP 800-53, PCI DSS | Full hardening that also turns services off. Read [FreeBSD templates](CIS-HARDENING.md#freebsd-templates) first |
+
 ## Commands
 
-**Sync**, **Message** (`wall` and the system console), **Restart** (`shutdown -r +1`),
+**Sync**, **Message** (`wall` and the system console; the MyDM tray isn't built for FreeBSD yet), **Restart** (`shutdown -r +1`),
 and **Unenroll** work. **Lock** and **Unlock account** report `failed` with the reason: FreeBSD
 has no session manager to lock screens through and no failed-login lockout. **Wipe** is not
 available on Windows, Linux or FreeBSD desktops.
@@ -133,6 +147,9 @@ hardware strings from SMBIOS (`kenv`), installed packages (`pkg query`), `secure
 ZFS-on-GELI encryption, and jails (`jls`) in a section of their own, which older servers ignore.
 
 ## Unenrolling
+
+Where a policy has the setting **Removal requests**, a person can ask for it with `mydm-agent
+request-removal --reason "…"`; an admin decides in the [console](WEB-ADMIN.md#removal-requests).
 
 Unenroll removes every setting (giving the machine back as it was), then the agent removes its
 own package with `pkg delete` a few seconds later, retrying for up to an hour while `pkg` is busy.

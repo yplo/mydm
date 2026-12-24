@@ -70,7 +70,9 @@ async fn setup(pool: &PgPool) -> Lab {
             mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
                 .with_kek(kek.clone()),
         ),
-        device: mdm_device::router(mdm_device::AppState::new(pool.clone()).with_kek(kek)),
+        device: mdm_device::router(
+            mdm_device::AppState::new(mdm_db::roles::as_device(pool)).with_kek(kek),
+        ),
     };
     let root = SigningKey::from_bytes(&[7; 32]);
     let pk = mdm_core::envelope::b64(root.verifying_key().as_bytes());
@@ -402,6 +404,30 @@ async fn effective_policy_traces_each_setting_to_its_policy_and_version(pool: Pg
     assert_eq!(d["held"][0]["current"], false);
     assert_eq!(d["held"][1]["merged_policy_sha256"], Value::Null);
     assert_eq!(d["held"][1]["devices"][0]["hostname"], "pc-02");
+    // The device list shows exactly the devices each number counts.
+    let list = |policy: &str| {
+        format!(
+            "/api/v1/devices?device_group_id={gid}&platform=windows&counts=true&policy={policy}"
+        )
+    };
+    for (policy, want) in [
+        ("in_sync", None),
+        ("not_yet_applied", Some("pc-01")),
+        ("not_reported", Some("pc-02")),
+    ] {
+        let (s, v) = l.admin(Method::GET, &list(policy), None).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        assert_eq!(v["counts"]["total"], d[policy], "{policy}: {v}");
+        assert_eq!(v["items"][0]["hostname"].as_str(), want, "{policy}: {v}");
+    }
+    for bad in [
+        list("other"),
+        "/api/v1/devices?policy=in_sync".to_string(),
+        format!("/api/v1/devices?policy=in_sync&device_group_id={gid}"),
+    ] {
+        let (s, v) = l.admin(Method::GET, &bad, None).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{bad}: {v}");
+    }
     // Android: no devices of that platform here.
     let (_, a) = l
         .admin(

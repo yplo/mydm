@@ -26,7 +26,8 @@ describe("navigation tree", () => {
     expect(labels("app/123")).toEqual(["Apps", t("Catalog")]);
     expect(labels("apps/control")).toEqual(["Apps", "App control", "Lists"]);
     expect(labels("apps/control/events")).toEqual(["Apps", "App control", "Events"]);
-    expect(labels("drivers")).toEqual(["Apps", "Driver updates"]);
+    expect(labels("drivers")).toEqual(["Apps", "Driver updates", "Windows"]);
+    expect(labels("drivers/freebsd")).toEqual(["Apps", "Driver updates", "FreeBSD"]);
     expect(labels("settings/vault")).toEqual(["Settings"]);
     expect(labels("about")).toEqual([]);
   });
@@ -79,5 +80,6 @@ describe("trees on pages", () => {
     expect(names()).toEqual([["Other", "mdm.c@1"], ["Security", "linux.a@1", "windows.b@1"]]);
     expect(names("", "linux")).toEqual([["Other", "mdm.c@1"], ["Security", "linux.a@1"]]); // no platforms: every platform
     expect(names("bravo")).toEqual([["Security", "windows.b@1"]]);
+    expect(typesByCategory([type("old.d@1", { title: "Old", "x-replaced-by": "mdm.c@1" })])).toEqual([]);
   });
 });

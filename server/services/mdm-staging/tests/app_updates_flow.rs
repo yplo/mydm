@@ -2688,6 +2688,122 @@ async fn same_app_on_several_platforms(pool: PgPool) {
     }
 }
 
+/// Like WordCraft (owner, 24 Dec 2026), for an app MyDM doesn't know: winget and Chocolatey name different makers. It is never joined
+/// silently, but offered as probably the same app, and one confirmation groups it.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn an_app_whose_feeds_name_different_makers(pool: PgPool) {
+    let state = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()]);
+    let app = mdm_api::router(state);
+    let mut feeds = vec![];
+    for (name, kind, url) in [
+        (
+            "winget",
+            "winget_github",
+            "https://github.com/microsoft/winget-pkgs",
+        ),
+        (
+            "Chocolatey",
+            "nuget_v2",
+            "https://community.chocolatey.org/api/v2/",
+        ),
+    ] {
+        let (s, f) = admin(
+            &app,
+            Method::POST,
+            "/api/v1/app-feeds",
+            Some(json!({"name": name, "kind": kind, "url": url})),
+        )
+        .await;
+        assert!(s.is_success(), "{f}");
+        feeds.push(f["id"].as_str().unwrap().to_string());
+    }
+    let packages = [
+        (&feeds[0], "Paperworks.Inkloom", "Paperworks"),
+        (&feeds[1], "inkloom", "storytold"),
+    ];
+    let mut ids = vec![];
+    for (feed, id, publisher) in packages {
+        sqlx::query(
+            "INSERT INTO feed_packages (tenant_id, feed_id, package_id, name, version, publisher)
+             VALUES ($1, $2::uuid, $3, 'Inkloom', '0.21.0', $4)",
+        )
+        .bind(DEFAULT_TENANT_ID)
+        .bind(feed)
+        .bind(id)
+        .bind(publisher)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let (s, v) = admin(
+            &app,
+            Method::POST,
+            "/api/v1/app-updates/sources",
+            Some(json!({"feed_id": feed, "package_id": id})),
+        )
+        .await;
+        assert!(s.is_success(), "{v}");
+        ids.push(v["app_id"].as_str().unwrap().to_string());
+    }
+    let mut conn = pool.acquire().await.unwrap();
+    use mdm_db::feed_packages::{replace_ids, IdKind};
+    replace_ids(
+        &mut conn,
+        DEFAULT_TENANT_ID,
+        feeds[0].parse().unwrap(),
+        &[
+            (
+                "Paperworks.Inkloom",
+                IdKind::Product,
+                "{cec6de46-720e-4bdf-88eb-531bc85b5279}",
+            ),
+            ("Paperworks.Inkloom", IdKind::Maker, "learningmachines"),
+        ],
+    )
+    .await
+    .unwrap();
+    drop(conn);
+
+    let (s, m) = admin(
+        &app,
+        Method::GET,
+        &format!(
+            "/api/v1/app-updates/matches?feed_id={}&package_id=inkloom",
+            feeds[1]
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{m}");
+    assert_eq!(m["packages"][1]["package_id"], "Paperworks.Inkloom", "{m}");
+    assert_eq!(m["packages"][1]["match"], "likely", "{m}");
+
+    let families = || async {
+        let (_, l) = admin(&app, Method::GET, "/api/v1/apps", None).await;
+        ids.iter()
+            .map(|id| {
+                let a = l.as_array().unwrap().iter().find(|a| a["id"] == **id);
+                a.unwrap()["family"].clone()
+            })
+            .collect::<Vec<_>>()
+    };
+    let f = families().await;
+    assert_ne!(f[0]["key"], f[1]["key"]);
+    assert_eq!(f[1]["similar"][0]["app_id"], ids[0].as_str(), "{f:?}");
+    assert_eq!(f[1]["similar"][0]["likely"], true, "{f:?}");
+    let family = format!("/api/v1/apps/{}/family", ids[1]);
+    let (s, v) = admin(
+        &app,
+        Method::PUT,
+        &family,
+        Some(json!({"with_app": ids[0]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let f = families().await;
+    assert_eq!(f[0]["key"], f[1]["key"]);
+    assert!(f[0]["similar"].is_null() && f[1]["similar"].is_null());
+}
+
 /// Quarantine is per version (PLAN.md, "Upstream updates: quarantine, then automatic or manual
 /// approval"): when an app keeps releasing, each version keeps the dates staging first saw it
 /// with, waits out its own quarantine, and a newer release neither restarts an older version's

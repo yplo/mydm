@@ -662,50 +662,11 @@ pub async fn site_ids(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Vec<Uuid>>
         .await
 }
 
-/// Audit action the old database-connected edge (`MDM_ROLE=edge` without `MDM_SERVER_URL`) writes
-/// when it starts and daily while it runs, so admins see on the central server that one still runs
-/// (docs/design/network-edge-and-staging-sites.md, "Migration"; deprecated, removed in a later
-/// release).
+/// Audit action the old database-connected edge (`MDM_ROLE=edge` without `MDM_SERVER_URL`) wrote
+/// when it started and daily while it ran, in the releases from 26.12.18 to 26.12.22. The edge is
+/// gone; a branch host still on one of those images keeps writing it, which is how the upgrade
+/// check names the hosts to move (docs/design/network-edge-and-staging-sites.md, "Migration").
 pub const LEGACY_EDGE_ACTION: &str = "edge.legacy_running";
-
-/// What the old edge logs, and what the upgrade check tells admins after the host names.
-pub const LEGACY_EDGE_WARNING: &str = "this old edge uses the central database, which is \
-     deprecated and goes in a later release; set MDM_SERVER_URL and join it again as a new edge \
-     from Settings → Sites";
-
-/// How often a running old edge notes itself again, so the upgrade check (which looks back 7
-/// days) keeps showing it however long it runs without a restart.
-pub const LEGACY_EDGE_NOTE_EVERY: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
-
-/// Note that an old database-connected edge runs on `host`: one audit entry per host and
-/// 12 hours, so a service that restarts often doesn't fill the log. `true` when it wrote one.
-pub async fn note_legacy_edge(pool: &PgPool, tenant_id: Uuid, host: &str) -> sqlx::Result<bool> {
-    let mut tx = pool.begin().await?;
-    let target = format!("edge-host:{host}");
-    let recent: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM audit_log WHERE tenant_id = $1 AND action = $2
-                          AND target = $3 AND at > now() - interval '12 hours')",
-    )
-    .bind(tenant_id)
-    .bind(LEGACY_EDGE_ACTION)
-    .bind(&target)
-    .fetch_one(&mut *tx)
-    .await?;
-    if recent {
-        return Ok(false);
-    }
-    crate::audit::append(
-        &mut tx,
-        tenant_id,
-        "system:edge",
-        LEGACY_EDGE_ACTION,
-        &target,
-        serde_json::json!({"host": host}),
-    )
-    .await?;
-    tx.commit().await?;
-    Ok(true)
-}
 
 /// Hosts where an old database-connected edge started within the last `days` days, with the
 /// last time each did, newest first.

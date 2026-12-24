@@ -262,6 +262,12 @@ fn status_tab(status: Option<&Status>, now: DateTime<Utc>) -> Tab {
         if let Some(srv) = &s.server {
             rows.push(row(tr("Managed by"), srv.clone()));
         }
+        if s.games_reported {
+            rows.push(row(
+                tr("Installed games"),
+                tr("Your organization can see which games are installed on this device."),
+            ));
+        }
         if let Some(d) = &s.device_id {
             rows.push(row(tr("Device ID"), d.clone()));
         }

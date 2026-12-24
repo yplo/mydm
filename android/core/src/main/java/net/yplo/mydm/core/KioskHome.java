@@ -17,7 +17,9 @@ import java.util.List;
  * agent's basic grid. No Android APIs, so the JVM tests check them.
  *
  * <p>The configuration is {@code {"title", "apps": [package, …], "store", "settings", "unlock"}},
- * the last three being class names of the agent's screens (absent: no button).
+ * the last three being class names of the agent's screens (absent: no button). {@code "home"} holds
+ * what {@code android.kiosk_home@1} asks for: {@code {"wallpaper": path, "dark_text", "columns",
+ * "rows", "icon_size", "show_installs"}} (absent: the launcher's own look).
  */
 public final class KioskHome {
     /** Crashes within {@link #CRASH_WINDOW_MS} that make the agent fall back to the basic grid. */
@@ -41,6 +43,57 @@ public final class KioskHome {
     /** Whether the home screen lists this package. No or empty configuration: nothing shows. */
     public static boolean allowed(JSONObject config, String pkg, String self) {
         return pkg != null && apps(config, self).contains(pkg);
+    }
+
+    /** The smallest square a finger hits, in dp; a cell of the grid is never smaller. */
+    public static final int TOUCH_DP = 48;
+    /** What the page keeps beside the grid, in dp: margins; page dots and the empty dock below it. */
+    private static final int SIDE_DP = 32;
+    private static final int BELOW_DP = 160;
+    private static final int BELOW_LANDSCAPE_DP = 40;
+
+    /** The look {@code android.kiosk_home@1} asks for, or null for the launcher's own. */
+    public static JSONObject look(JSONObject config) {
+        return config == null ? null : config.optJSONObject("home");
+    }
+
+    /** Whether the bar about installs shows. */
+    public static boolean showsInstalls(JSONObject config) {
+        JSONObject h = look(config);
+        return h != null && h.optBoolean("show_installs", true);
+    }
+
+    /**
+     * Columns and rows for the grid: what the setting asks for, else the launcher's own numbers,
+     * lowered to what fits every way the screen can be held with cells a finger can hit.
+     * {@code screens} holds the usable width and height in dp of each.
+     */
+    public static int[] grid(JSONObject home, int columns, int rows, float[][] screens) {
+        int c = home == null ? 0 : home.optInt("columns", 0);
+        int r = home == null ? 0 : home.optInt("rows", 0);
+        c = c > 0 ? c : columns;
+        r = r > 0 ? r : rows;
+        for (float[] s : screens) {
+            c = Math.min(c, (int) ((s[0] - SIDE_DP) / TOUCH_DP));
+            r = Math.min(r, (int) ((s[1] - (s[0] > s[1] ? BELOW_LANDSCAPE_DP : BELOW_DP)) / TOUCH_DP));
+        }
+        // The first page's top row is the title bar: at least one row is left for apps.
+        return new int[] {Math.max(c, 1), Math.max(r, 2)};
+    }
+
+    /** Icon size in dp for {@code icon_size}, from the launcher's own, never wider than its cell. */
+    public static float icon(JSONObject home, float own, float cellWidth) {
+        String s = home == null ? "medium" : home.optString("icon_size", "medium");
+        float dp = "small".equals(s) ? own * 0.8f : "large".equals(s) ? own * 1.25f : own;
+        return Math.max(16, Math.min(dp, cellWidth - 4));
+    }
+
+    /** Whether labels on a picture with these pixels (ARGB) are dark: only on a clearly light one. */
+    public static boolean darkText(int[] pixels) {
+        if (pixels.length == 0) return false;
+        double sum = 0;
+        for (int p : pixels) sum += 0.2126 * ((p >> 16) & 255) + 0.7152 * ((p >> 8) & 255) + 0.0722 * (p & 255);
+        return sum / pixels.length > 180;
     }
 
     /** A place on the home screen: page, column and row. */

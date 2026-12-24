@@ -112,6 +112,7 @@ if ([Environment]::OSVersion.Version.Build -eq 7601 -and (Stage) -lt 3) {
 ev 'progress' "PowerShell $($PSVersionTable.PSVersion): enrolling"
 @CERTS@
 foreach ($a in @(@ACCOUNTS@)) { net user $a /logonpasswordchg:yes | Out-Null }
+@NOTE@
 $ok = $false
 for ($n = 0; $n -lt 30 -and -not $ok; $n++) {
     $global:LASTEXITCODE = 1

@@ -96,6 +96,9 @@ impl MdmTray {
                 }
             }
             Action::SigninSecurity => crate::factors::open(),
+            Action::TroubleshootConnection => {
+                let _ = self.cmds.send(Cmd::NetworkCheck);
+            }
             Action::OpenApps(link) => {
                 if menu::safe_link(link) {
                     let _ = std::process::Command::new("xdg-open").arg(link).spawn();
@@ -118,6 +121,17 @@ impl MdmTray {
                     .as_ref()
                     .is_some_and(|s| s.password_change.is_some());
                 change_password(self.cmds.clone(), self.notes.clone(), mydm);
+            }
+            Action::RequestRemoval => {
+                let instructions = self
+                    .status
+                    .as_ref()
+                    .and_then(|s| s.removal.as_ref())
+                    .and_then(|r| r.instructions.clone());
+                request_removal(self.cmds.clone(), self.notes.clone(), instructions);
+            }
+            Action::WithdrawRemoval => {
+                let _ = self.cmds.send(Cmd::WithdrawRemoval);
             }
             // ksni redraws the menu and tooltip after the callback returns.
             Action::SetLanguage(tag) => {
@@ -285,6 +299,55 @@ fn block_dialog(
             minutes,
             reason: (!reason.is_empty()).then_some(reason),
         });
+    });
+}
+
+/// Ask for the device's removal from management: the admin's instructions and a reason. Runs on
+/// its own thread.
+fn request_removal(
+    cmds: Sender<Cmd>,
+    notes: tokio::sync::mpsc::UnboundedSender<Note>,
+    instructions: Option<String>,
+) {
+    std::thread::spawn(move || {
+        let title = tr("MyDM: removal from management");
+        let Some(tool) = dialog_tool() else {
+            let _ = notes.send((
+                title,
+                tr("Install zenity or kdialog to send the request from the tray."),
+                true,
+            ));
+            return;
+        };
+        let prompt = text::removal_prompt(instructions.as_deref());
+        let mut c = std::process::Command::new(tool);
+        if !utf8_locale() {
+            c.env("LC_ALL", "C.UTF-8");
+        }
+        if tool == "kdialog" {
+            c.args([
+                "--title",
+                &title,
+                "--geometry",
+                "460x160",
+                "--inputbox",
+                &prompt,
+            ]);
+        } else {
+            c.args([
+                "--entry", "--title", &title, "--width", "460", "--text", &prompt,
+            ]);
+        }
+        let Ok(o) = c.output() else { return };
+        if !o.status.success() {
+            return;
+        }
+        let reason = String::from_utf8_lossy(&o.stdout).trim().to_string();
+        if reason.is_empty() {
+            let _ = notes.send((title, tr("Type a reason first."), true));
+            return;
+        }
+        let _ = cmds.send(Cmd::RequestRemoval(reason));
     });
 }
 
@@ -891,17 +954,19 @@ pub fn run(opts: Options) -> Result<()> {
             notes: note_tx.clone(),
             host: host.clone(),
         };
+        // The service is asked first: messages from IT and notices don't wait for the icon, whose
+        // registration on the session bus can take a while where no tray host answers.
+        let poller = std::thread::spawn(move || {
+            poll::run(cmd_rx, move |e| {
+                let _ = ev_tx.send(e);
+            })
+        });
         // Spawn even when no tray host is up yet; the item registers when one appears.
         let handle = tray
             .assume_sni_available(true)
             .spawn()
             .await
             .map_err(|e| anyhow::anyhow!("can't start the tray item on the session bus: {e}"))?;
-        let poller = std::thread::spawn(move || {
-            poll::run(cmd_rx, move |e| {
-                let _ = ev_tx.send(e);
-            })
-        });
         // Notifications on the session bus; without a notification service they're skipped.
         let bus = zbus::Connection::session().await.ok();
         let mut installs = Installs::default();
@@ -910,10 +975,16 @@ pub fn run(opts: Options) -> Result<()> {
         let no_host_check = tokio::time::sleep(NO_HOST_AFTER);
         tokio::pin!(no_host_check);
         let mut told = false;
+        // The helpdesk the policy names, for the "From …" line of messages from IT.
+        let mut helpdesk: Option<String> = None;
         loop {
             tokio::select! {
                 e = ev_rx.recv() => match e {
                     Some(Event::Status(s)) => {
+                        helpdesk = s
+                            .as_ref()
+                            .and_then(|s| s.helpdesk.as_ref())
+                            .and_then(|h| h.name.clone());
                         if let Some(bus) = bus.as_ref() {
                             installs.update(bus, s.as_deref()).await;
                         }
@@ -932,6 +1003,19 @@ pub fn run(opts: Options) -> Result<()> {
                     }
                     Some(Event::Notify { title, body, warning }) => {
                         let _ = note_tx.send((title, body, warning));
+                    }
+                    Some(Event::Message { id: _, title, body }) => {
+                        let from = mdm_ui_core::text::message_from(helpdesk.as_deref());
+                        let shown = match bus.as_ref() {
+                            Some(bus) => message_note(bus, &title, &body, &from).await,
+                            None => false,
+                        };
+                        // No notification service: a plain window is still better than nothing.
+                        if !shown {
+                            std::thread::spawn(move || {
+                                message_window(&title, &format!("{body}\n\n{from}"))
+                            });
+                        }
                     }
                     Some(Event::BlockDialog(item, list)) => {
                         let (cmds, notes) = (cmd_tx_dialog.clone(), note_tx.clone());
@@ -1117,6 +1201,89 @@ impl Installs {
                     &(n,),
                 )
                 .await;
+        }
+    }
+}
+
+/// A message from IT (contract §60): critical, so GNOME and Plasma keep it on screen until it is
+/// closed, resident, with an OK button. The body is escaped where the server reads markup, so
+/// nothing in a message becomes markup or a link. False when no notification server took it.
+async fn message_note(bus: &zbus::Connection, title: &str, body: &str, from: &str) -> bool {
+    let markup = capabilities(bus).await.iter().any(|c| c == "body-markup");
+    let body = if markup {
+        let esc = |s: &str| {
+            s.replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;")
+        };
+        format!("{}\n\n<i>{}</i>", esc(body), esc(from))
+    } else {
+        format!("{body}\n\n{from}")
+    };
+    let mut hints: HashMap<&str, zbus::zvariant::Value> = HashMap::new();
+    hints.insert("urgency", zbus::zvariant::Value::U8(2));
+    hints.insert("resident", zbus::zvariant::Value::Bool(true));
+    hints.insert("category", zbus::zvariant::Value::from("x-mydm.message"));
+    hints.insert("desktop-entry", zbus::zvariant::Value::from("mydm-tray"));
+    let ok = tr("OK");
+    let actions: Vec<&str> = vec!["default", ok.as_str()];
+    bus.call_method(
+        Some("org.freedesktop.Notifications"),
+        "/org/freedesktop/Notifications",
+        Some("org.freedesktop.Notifications"),
+        "Notify",
+        &(
+            "MyDM", // product name
+            0u32,
+            "dialog-information",
+            title,
+            body.as_str(),
+            actions,
+            hints,
+            0i32, // never expires
+        ),
+    )
+    .await
+    .is_ok()
+}
+
+/// What the notification server can do (`body-markup`, `actions`, …).
+async fn capabilities(bus: &zbus::Connection) -> Vec<String> {
+    let Ok(r) = bus
+        .call_method(
+            Some("org.freedesktop.Notifications"),
+            "/org/freedesktop/Notifications",
+            Some("org.freedesktop.Notifications"),
+            "GetCapabilities",
+            &(),
+        )
+        .await
+    else {
+        return vec![];
+    };
+    r.body().deserialize::<Vec<String>>().unwrap_or_default()
+}
+
+/// Without a notification service: kdialog or zenity, when one is installed.
+fn message_window(title: &str, text: &str) {
+    for tool in ["kdialog", "zenity"] {
+        let mut c = std::process::Command::new(tool);
+        if tool == "kdialog" {
+            c.args(["--title", title, "--msgbox", text]);
+        } else {
+            c.args([
+                "--info",
+                "--no-markup",
+                "--title",
+                title,
+                "--width",
+                "460",
+                "--text",
+                text,
+            ]);
+        }
+        if c.status().is_ok() {
+            return;
         }
     }
 }

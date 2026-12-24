@@ -133,15 +133,44 @@ pub async fn retire_version(
 /// - update files only of updates with an active approval;
 /// - Windows update catalogs only the newest `os_catalog.keep_files` (a policy's own catalog is
 ///   in its payload);
-/// - app version installers only of versions not retired, rejected or withdrawn.
+/// - app version installers only of versions not retired, rejected or withdrawn;
+/// - agent packages of the publisher only while stored (`cached`), not those merely listed.
 pub async fn referenced_blobs(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<BTreeSet<String>> {
+    let mut out = referenced_blobs_except(pool, tenant_id, &["agent_source_packages"]).await?;
+    let agents: Vec<String> = sqlx::query_scalar(
+        "SELECT sha256 FROM agent_source_packages WHERE tenant_id = $1 AND state = 'cached'",
+    )
+    .bind(tenant_id)
+    .fetch_all(pool)
+    .await?;
+    out.extend(agents);
+    Ok(out)
+}
+
+/// Tables that name an agent package without needing its file: the package lists themselves, and
+/// what edges and devices reported about a hash.
+pub const NOT_USING_AGENTS: &[&str] = &[
+    "agent_releases",
+    "agent_source_packages",
+    "edge_reports",
+    "file_lookups",
+];
+
+/// [`referenced_blobs`] without the `…sha256` columns of the tables in `skip`.
+pub async fn referenced_blobs_except(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    skip: &[&str],
+) -> sqlx::Result<BTreeSet<String>> {
     let columns: Vec<(String, String)> = sqlx::query_as(
         "SELECT table_name::text, column_name::text FROM information_schema.columns
           WHERE table_schema = current_schema() AND column_name LIKE '%sha256'
             AND data_type IN ('text', 'character varying')
             AND table_name NOT IN ('content_blobs', 'os_update_files', 'app_upstream_versions', 'cleanup_runs',
-                                   'os_updates', 'os_update_catalogs')",
+                                   'os_updates', 'os_update_catalogs')
+            AND table_name <> ALL($1)",
     )
+    .bind(skip.iter().map(|t| t.to_string()).collect::<Vec<_>>())
     .fetch_all(pool)
     .await?;
     let mut out = BTreeSet::new();
@@ -457,6 +486,15 @@ pub struct HistoryRule {
 /// Every history table the cleanup prunes, in order: script runs before commands, since a run
 /// keeps its command.
 pub const HISTORY: &[HistoryRule] = &[
+    // Network troubleshooter reports (docs/design/network-troubleshooter.md), with the reports.
+    HistoryRule {
+        table: "device_network_reports",
+        setting: "history.report_days",
+        cond: "t.received_at < $2",
+        child: None,
+        key: "id",
+        split: None,
+    },
     HistoryRule {
         table: "device_reports",
         setting: "history.report_days",
@@ -530,6 +568,14 @@ pub const HISTORY: &[HistoryRule] = &[
         // An approved request allows its program until `until`: it stays until then.
         cond: "t.status <> 'pending' AND (t.until IS NULL OR t.until < now())
                AND coalesce(t.until, t.decided_at, t.expires_at, t.requested_at) < $2",
+        child: None,
+        key: "id",
+        split: None,
+    },
+    HistoryRule {
+        table: "unenroll_requests",
+        setting: "history.request_days",
+        cond: "t.state NOT IN ('pending', 'approved') AND t.finished_at < $2",
         child: None,
         key: "id",
         split: None,

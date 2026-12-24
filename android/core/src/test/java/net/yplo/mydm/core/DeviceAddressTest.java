@@ -19,4 +19,11 @@ public class DeviceAddressTest {
             assertNull(h, DeviceAddress.dnsFallback(h));
         }
     }
+
+    @Test
+    public void peopleSeeTheNameThatResolves() {
+        assertEquals("mdm.example.org", DeviceAddress.shown("mydm-device.mdm.example.org"));
+        assertEquals("mdm-device.example.org", DeviceAddress.shown("mdm-device.example.org"));
+        assertNull(DeviceAddress.shown(null));
+    }
 }

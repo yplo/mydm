@@ -63,6 +63,10 @@ pub struct NewLookup {
     feed_id: Option<Uuid>,
     #[serde(default)]
     skip: Option<i32>,
+    /// Only the feeds whose list the server doesn't hold: the package browser shows what the
+    /// stored lists have at once (`GET /feed-packages`) and adds these as they answer.
+    #[serde(default)]
+    live_only: bool,
 }
 
 /// `POST /api/v1/installed-apps/lookups`: ask staging to search every feed. Answered in the
@@ -116,6 +120,7 @@ pub async fn request_lookup(
             app_key: b.app_key.as_deref(),
             feed_id: b.feed_id,
             skip,
+            live_only: b.live_only,
         },
         &actor,
     )
@@ -130,7 +135,7 @@ pub async fn request_lookup(
         "feed_lookup.request",
         &format!("feed_lookup:{}", row.id),
         json!({"query": query, "platform": b.platform, "app_key": b.app_key,
-               "feed_id": b.feed_id, "skip": skip}),
+               "feed_id": b.feed_id, "skip": skip, "live_only": b.live_only}),
     )
     .await?;
     tx.commit().await?;
@@ -162,6 +167,31 @@ pub async fn get_lookup(
         }
     }
     Ok(Json(l))
+}
+
+/// `DELETE /api/v1/installed-apps/lookups/{id}`: stop a search the caller asked for and doesn't
+/// want any more; staging stops asking the feeds. `404` when it finished or isn't the caller's.
+pub async fn cancel_lookup(
+    State(st): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<StatusCode> {
+    unscoped()?;
+    let actor = crate::rbac::actor();
+    let mut tx = st.pool.begin().await?;
+    if !db::cancel_lookup(&mut tx, st.tenant_id, id, &actor).await? {
+        return Err(ApiError::NotFound);
+    }
+    audit::append(
+        &mut tx,
+        st.tenant_id,
+        &actor,
+        "feed_lookup.cancel",
+        &format!("feed_lookup:{id}"),
+        json!({}),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 // ---------- package indexes (apt) and suggestions ----------
@@ -352,6 +382,48 @@ pub async fn all_feed_packages(
     package_page(&st, None, q).await.map(Json)
 }
 
+/// The packages per category of one feed (or all): counting reads the whole list, so the figures
+/// are kept while the lists stay as they are, 5 minutes at most (categories of older rows are
+/// filled in later without a new list).
+#[derive(Clone, Default)]
+pub(crate) struct CategoryCache(std::sync::Arc<std::sync::Mutex<Kept>>);
+
+type Counts = Vec<(String, i64)>;
+type Kept = std::collections::HashMap<(Uuid, Option<Uuid>), (String, std::time::Instant, Counts)>;
+
+const CATEGORIES_KEPT: std::time::Duration = std::time::Duration::from_secs(300);
+
+async fn category_counts(st: &AppState, feed: Option<Uuid>) -> sqlx::Result<Counts> {
+    let mut lists: Vec<String> = mdm_db::feed_packages::states(&st.pool, st.tenant_id)
+        .await?
+        .into_iter()
+        .filter(|s| feed.is_none_or(|f| f == s.feed_id))
+        .map(|s| {
+            format!(
+                "{} {} {:?} {:?}",
+                s.feed_id, s.packages, s.release_sha256, s.refreshed_at
+            )
+        })
+        .collect();
+    lists.sort();
+    let lists = lists.join("\n");
+    let key = (st.tenant_id, feed);
+    let held = |k: &Kept| {
+        k.get(&key)
+            .filter(|(l, at, _)| *l == lists && at.elapsed() < CATEGORIES_KEPT)
+            .map(|(_, _, c)| c.clone())
+    };
+    if let Some(c) = st.feed_categories.0.lock().ok().and_then(|k| held(&k)) {
+        return Ok(c);
+    }
+    let counts = mdm_db::feed_packages::categories(&st.pool, st.tenant_id, feed).await?;
+    if let Ok(mut k) = st.feed_categories.0.lock() {
+        k.retain(|_, (_, at, _)| at.elapsed() < CATEGORIES_KEPT);
+        k.insert(key, (lists, std::time::Instant::now(), counts.clone()));
+    }
+    Ok(counts)
+}
+
 /// One page of stored feed packages, of one feed or of all.
 async fn package_page(
     st: &AppState,
@@ -373,18 +445,17 @@ async fn package_page(
                 .ok_or_else(|| ApiError::BadRequest(format!("unknown category `{c}`")))?,
         ),
     };
-    let (total, rows) =
-        mdm_db::feed_packages::search(&st.pool, st.tenant_id, id, &query, category, skip, limit)
-            .await?;
-    let categories: Vec<CategoryCount> =
-        mdm_db::feed_packages::categories(&st.pool, st.tenant_id, id)
-            .await?
-            .into_iter()
-            .map(|(c, count)| CategoryCount {
-                category: if c.is_empty() { "none".into() } else { c },
-                count,
-            })
-            .collect();
+    let ((total, rows), counts) = tokio::try_join!(
+        mdm_db::feed_packages::search(&st.pool, st.tenant_id, id, &query, category, skip, limit),
+        category_counts(st, id)
+    )?;
+    let categories: Vec<CategoryCount> = counts
+        .into_iter()
+        .map(|(c, count)| CategoryCount {
+            category: if c.is_empty() { "none".into() } else { c },
+            count,
+        })
+        .collect();
     let state = match id {
         Some(id) => mdm_db::feed_packages::state(&st.pool, st.tenant_id, id).await?,
         None => None,

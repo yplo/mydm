@@ -42,6 +42,12 @@ pub struct CatalogPackage {
     /// Words that find the package besides its name: tags, winget moniker.
     pub keywords: Option<String>,
     pub homepage: Option<String>,
+    /// The keys its installers leave in Windows' list of installed programs, in lower case
+    /// (winget index).
+    pub products: Vec<String>,
+    /// The publishers its installers write there, reduced to letters and digits
+    /// ([`crate::matching::maker_key`]). The id names another one for one package in seven.
+    pub makers: Vec<String>,
 }
 
 /// A whole catalog as read.
@@ -155,7 +161,11 @@ pub fn winget_index(msix: &[u8]) -> Result<Catalog> {
     })
 }
 
-/// Read `index.db` (winget source schema 2: `packages`, `tags2`, `tags2_map`).
+/// The most product codes kept of one package (some list one for every version and language).
+const MAX_PRODUCTS: usize = 2000;
+
+/// Read `index.db` (winget source schema 2: `packages`, `tags2`, `tags2_map`, and where present
+/// `productcodes2` and `norm_publishers2`).
 pub fn winget_db(bytes: &[u8]) -> Result<Vec<CatalogPackage>> {
     let db = sqlite::Db::open(bytes)?;
     // packages: rowid, id, name, moniker, latest_version, arp_min_version, arp_max_version, hash
@@ -173,6 +183,21 @@ pub fn winget_db(bytes: &[u8]) -> Result<Vec<CatalogPackage>> {
             }
         }
     }
+    let values = |table: &str| -> HashMap<i64, Vec<String>> {
+        let mut m: HashMap<i64, Vec<String>> = HashMap::new();
+        for r in db.rows(table).unwrap_or_default() {
+            if let (Some(v), Some(p)) = (r.get(0).as_str(), r.get(1).as_int()) {
+                let v = v.trim().to_lowercase();
+                let of = m.entry(p).or_default();
+                if !v.is_empty() && v.len() <= 300 && of.len() < MAX_PRODUCTS && !of.contains(&v) {
+                    of.push(v);
+                }
+            }
+        }
+        m
+    };
+    let mut products = values("productcodes2");
+    let mut makers = values("norm_publishers2");
     let mut out = Vec::new();
     for r in db.rows("packages")? {
         let (Some(id), Some(version)) = (r.get(1).as_str(), r.get(4).as_str()) else {
@@ -193,6 +218,8 @@ pub fn winget_db(bytes: &[u8]) -> Result<Vec<CatalogPackage>> {
             description: None,
             keywords: (!words.is_empty()).then(|| clip(&words.join(" "), 300)),
             homepage: None,
+            products: products.remove(&r.rowid).unwrap_or_default(),
+            makers: makers.remove(&r.rowid).unwrap_or_default(),
         });
     }
     if out.is_empty() {
@@ -243,6 +270,8 @@ async fn nuget_v2(c: &FeedClient, base: &str, limits: Limits) -> Result<Catalog>
                     name,
                     version: e.version,
                     id: e.id,
+                    products: vec![],
+                    makers: vec![],
                 },
             );
         }

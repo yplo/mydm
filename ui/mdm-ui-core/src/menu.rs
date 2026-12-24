@@ -12,6 +12,7 @@ use chrono::{DateTime, Utc};
 use mdm_core::admin_access::GrantState;
 use mdm_core::device_sso::{SessionState, TrayStatus};
 use mdm_core::local::{AdminAccess, Status};
+use mdm_core::removal::{RemovalStatus, RequestState};
 
 /// What choosing an entry does.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,6 +57,13 @@ pub enum Action {
     /// Sign in to work apps again, or sign out of them (contract §41).
     SsoSignin,
     SsoSignout,
+    /// **Troubleshoot connection…**: the network troubleshooter with its recovery steps (shown
+    /// while `Status::network_check` says the agent has it).
+    TroubleshootConnection,
+    /// Ask for the device's removal from management: each front end asks for the reason.
+    RequestRemoval,
+    /// Take the waiting request back.
+    WithdrawRemoval,
 }
 
 /// A themed icon name (freedesktop names, for Linux menus).
@@ -73,11 +81,13 @@ pub fn picture(e: &Entry) -> Option<&'static str> {
             Action::Open(_) => Some("support"),
             Action::RequestAdmin => Some("elevate"),
             Action::EndAdmin => Some("permission"),
+            Action::RequestRemoval | Action::WithdrawRemoval => Some("request"),
             Action::SetStartupPin | Action::ChangeStartupPin | Action::ChangePassword => {
                 Some("password")
             }
             Action::SigninSecurity | Action::SsoSignin | Action::SsoSignout => Some("permission"),
             Action::OpenApps(_) => Some("store"),
+            Action::TroubleshootConnection => Some("support"),
             Action::BlockedApp(_) => Some("noncompliant"),
             Action::Hide | Action::SetLanguage(_) => None,
         },
@@ -171,6 +181,34 @@ fn work_apps(s: &TrayStatus) -> Vec<Entry> {
     }
 }
 
+/// Removal from management: ask, wait for the answer, or the time left before the device leaves.
+fn removal(r: &RemovalStatus) -> Vec<Entry> {
+    let item = |label: String, action: Action| Entry::Item {
+        label,
+        enabled: true,
+        icon: "mail-send",
+        action,
+        default: false,
+    };
+    if let Some(secs) = r.leaving_secs {
+        return vec![Entry::Label(trf(
+            "This device leaves management in {duration}",
+            &[("duration", &text::leaving_label(secs))],
+        ))];
+    }
+    match r.request.as_ref().map(|q| q.state) {
+        Some(RequestState::Pending) => vec![
+            Entry::Label(tr("Removal requested, waiting for your IT department")),
+            item(tr("Withdraw removal request"), Action::WithdrawRemoval),
+        ],
+        _ if r.can_request => vec![item(
+            tr("Request removal from management…"),
+            Action::RequestRemoval,
+        )],
+        _ => vec![],
+    }
+}
+
 /// [`build`] with the sign-in to work apps (`None`: not offered or not known).
 pub fn build_with(
     status: Option<&Status>,
@@ -256,6 +294,19 @@ pub fn build_with(
             });
         }
         m.push(Entry::Separator);
+        if let Some(n) = &s.network_check {
+            m.push(Entry::Item {
+                label: if n.running {
+                    tr("Troubleshooting the connection…")
+                } else {
+                    tr("Troubleshoot connection…")
+                },
+                enabled: !n.running,
+                icon: "network-wired",
+                action: Action::TroubleshootConnection,
+                default: false,
+            });
+        }
         if s.ui.show_sync_button {
             m.push(Entry::Item {
                 label: if s.syncing {
@@ -330,6 +381,9 @@ pub fn build_with(
             action: Action::ChangePassword,
             default: false,
         });
+    }
+    if let Some(r) = status.and_then(|s| s.removal.as_ref()) {
+        m.extend(removal(r));
     }
     let helpdesk = status.and_then(|s| s.helpdesk.as_ref());
     let contact = status.and_then(|s| s.ui.support_contact.as_ref());
@@ -461,6 +515,7 @@ mod tests {
             Action::SigninSecurity,
             Action::SsoSignin,
             Action::SsoSignout,
+            Action::TroubleshootConnection,
             Action::OpenApps("https://mdm.example.org/sso/account".into()),
             Action::BlockedApp("x".into()),
         ]
@@ -476,6 +531,43 @@ mod tests {
             assert!(mdm_core::store_icons::EXTRA.contains(&kind), "{kind}");
         }
         assert_eq!(picture(&entries[3]), Some("mail"));
+    }
+
+    #[test]
+    fn removal_is_asked_for_waited_for_and_announced() {
+        let _g = crate::text::tests::LANG_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        i18n::set_language("en");
+        let menu = |r: Option<RemovalStatus>| {
+            let s = Status {
+                enrolled: true,
+                removal: r,
+                ..Default::default()
+            };
+            labels(&build(Some(&s), None, Utc::now()))
+        };
+        let ask = "Request removal from management…".to_string();
+        assert!(!menu(None).contains(&ask));
+        let mut r = RemovalStatus {
+            can_request: true,
+            ..Default::default()
+        };
+        assert!(menu(Some(r.clone())).contains(&ask));
+        r.can_request = false;
+        r.request = Some(mdm_core::removal::RemovalRequest {
+            id: Default::default(),
+            state: RequestState::Pending,
+            requested_at: Utc::now(),
+            decided_at: None,
+            note: None,
+        });
+        let m = menu(Some(r.clone()));
+        assert!(m.contains(&"Withdraw removal request".to_string()) && !m.contains(&ask));
+        r.leaving_secs = Some(61);
+        let m = menu(Some(r));
+        assert!(m.contains(&"This device leaves management in 2 minutes".to_string()));
+        assert!(!m.contains(&"Withdraw removal request".to_string()));
     }
 
     #[test]

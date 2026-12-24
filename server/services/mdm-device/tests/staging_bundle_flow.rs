@@ -140,7 +140,7 @@ async fn work_goes_out_and_results_come_back_without_overturning_the_server(pool
             .with_kek(kek)
             .with_content(store.clone()),
     );
-    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()));
+    let device = mdm_device::router(mdm_device::AppState::new(mdm_db::roles::as_device(&pool)));
     let (cmd_kid, cmd_public) = signing(&admin).await;
 
     // A paired machine with its bundle key.
@@ -315,6 +315,25 @@ async fn work_goes_out_and_results_come_back_without_overturning_the_server(pool
         json!({"feed_id": feed, "package_id": "7zip", "version": "24.08", "name": "7-Zip"}),
         json!({"feed_id": Uuid::new_v4(), "package_id": "stray", "version": "1"}),
     ]);
+    // Hardware a driver package declares, read with the feed's index; another feed's is dropped.
+    tables.insert(
+        "driver_package_hardware".to_string(),
+        vec![
+            json!({"feed_id": feed, "package_id": "7zip", "version": "24.08",
+            "patterns": ["pci:v000010DEd00002684sv*"], "style": "deb", "release": null}),
+            json!({"feed_id": Uuid::new_v4(), "package_id": "stray", "version": "1",
+            "patterns": ["pci:v*"], "style": "deb"}),
+        ],
+    );
+    // What winget's index says about a package: another feed's is dropped too.
+    tables.insert(
+        "feed_package_ids".to_string(),
+        vec![
+            json!({"feed_id": feed, "package_id": "7zip", "kind": "product", "value": "7-zip"}),
+            json!({"feed_id": Uuid::new_v4(), "package_id": "stray", "kind": "maker",
+            "value": "stray"}),
+        ],
+    );
     tables.insert(
         "feed_lookups".to_string(),
         vec![json!({"id": lookup.0, "status": "done",
@@ -363,6 +382,13 @@ async fn work_goes_out_and_results_come_back_without_overturning_the_server(pool
     let sum = &v(&b)["summary"]["import"];
     assert_eq!(sum["ignored"], json!(["future_table"]));
     assert_eq!(sum["dropped"]["app_upstream_versions"], 3, "{sum}");
+    assert_eq!(sum["dropped"]["driver_package_hardware"], 1, "{sum}");
+    assert_eq!(sum["dropped"]["feed_package_ids"], 1, "{sum}");
+    let ids: Vec<(String, String)> = sqlx::query_as("SELECT kind, value FROM feed_package_ids")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(ids, [("product".into(), "7-zip".into())]);
     assert!(
         store.exists(&inst).await,
         "the installer is in the content store"
@@ -421,6 +447,15 @@ async fn work_goes_out_and_results_come_back_without_overturning_the_server(pool
             .await
             .unwrap();
     assert_eq!(pkgs, [("7zip".into(),), ("notepadplusplus".into(),)]);
+    let hw: Vec<(String, Vec<String>)> =
+        sqlx::query_as("SELECT package_id, patterns FROM driver_package_hardware ORDER BY 1")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        hw,
+        [("7zip".into(), vec!["pci:v000010DEd00002684sv*".to_string()])]
+    );
     let (status, query): (String, String) =
         sqlx::query_as("SELECT status, query FROM feed_lookups WHERE id = $1")
             .bind(lookup.0)
@@ -526,7 +561,7 @@ async fn a_large_results_bundle_arrives_in_fixed_size_parts_and_resumes(pool: Pg
     let admin = mdm_api::router(
         mdm_api::AppState::new(pool.clone(), t, &[ADMIN.to_string()]).with_content(store.clone()),
     );
-    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()));
+    let device = mdm_device::router(mdm_device::AppState::new(mdm_db::roles::as_device(&pool)));
     // Parts of 1 MB.
     sqlx::query(
         "INSERT INTO server_settings (tenant_id, key, value, version, updated_by)

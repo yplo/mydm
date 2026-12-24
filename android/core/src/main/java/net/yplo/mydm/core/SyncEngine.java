@@ -91,6 +91,18 @@ public final class SyncEngine {
         public long serverTrustDone;
         /** Counter of the last signed group list taken (group_membership@1, contract §7); null before the first. */
         public Long membershipCounter;
+        /** The agent version that took the last sync answer; null in the state of agents that didn't keep it. */
+        public String agentVersion;
+
+        /**
+         * Before a sync: another agent version asks for the whole answer again, since the one
+         * before ignored what it didn't know and the server answers an unchanged state with 304.
+         */
+        public void runBy(String version) {
+            if (version.equals(agentVersion)) return;
+            etag = null;
+            agentVersion = version;
+        }
 
         public JSONObject toJson() {
             JSONObject o = new JSONObject();
@@ -106,6 +118,7 @@ public final class SyncEngine {
             if (serverTrust != null) o.put("server_trust", serverTrust.toJson());
             o.put("server_trust_done", serverTrustDone);
             if (membershipCounter != null) o.put("membership_counter", membershipCounter.longValue());
+            if (agentVersion != null) o.put("agent_version", agentVersion);
             return o;
         }
 
@@ -127,6 +140,7 @@ public final class SyncEngine {
             s.serverTrust = ServerTrust.fromJson(o.optJSONObject("server_trust"));
             s.serverTrustDone = o.optLong("server_trust_done", 0);
             if (o.has("membership_counter")) s.membershipCounter = o.getLong("membership_counter");
+            s.agentVersion = o.optString("agent_version", null);
             return s;
         }
     }

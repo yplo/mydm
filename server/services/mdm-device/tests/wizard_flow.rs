@@ -78,6 +78,15 @@ fn answers(code: &str) -> Value {
     })
 }
 
+/// What staging would record.
+async fn internet(pool: &PgPool, outcome: &str) {
+    sqlx::query("UPDATE setup_steps SET outcome = $1 WHERE step = 'internet_check'")
+        .bind(outcome)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
 #[sqlx::test(migrator = "mdm_db::MIGRATOR")]
 async fn new_installation_runs_the_wizard(opts: PgPoolOptions, connect: PgConnectOptions) {
     let pool = mdm_db::tenant_scope::guard(opts)
@@ -114,6 +123,26 @@ async fn new_installation_runs_the_wizard(opts: PgPoolOptions, connect: PgConnec
     assert!(!feeds.is_empty());
     assert_eq!(feeds.len() as i64, count(&pool, "app_feeds").await);
     let off = feeds[0]["id"].clone();
+    // The internet check waits for staging. Its result is only for who has the setup code, and
+    // never with the error text.
+    assert!(info.get("internet").is_none(), "{info}");
+    let ask = |code: &str| {
+        let body = json!({ "code": code });
+        call(
+            &app,
+            Method::POST,
+            "/api/v1/setup/wizard/internet",
+            Some(body),
+        )
+    };
+    let (s, v) = ask("AAAA-AAAA-AAAA").await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    assert!(!v.to_string().contains("waiting"), "{v}");
+    let (s, v) = ask(&code).await;
+    assert_eq!((s, &v), (StatusCode::OK, &json!({"internet": "waiting"})));
+    internet(&pool, "failed: no feed answered (dns error)").await;
+    let (_, v) = ask(&code).await;
+    assert_eq!(v, json!({"internet": "failed"}));
     assert_eq!(info["windows_updates"]["mydm_available"], false);
     assert_eq!(info["platforms"].as_array().unwrap().len(), 3);
 
@@ -254,6 +283,14 @@ async fn new_installation_runs_the_wizard(opts: PgPoolOptions, connect: PgConnec
             .unwrap();
     assert!(audited >= 12, "{audited}");
 
+    // The proxy from the wizard is checked again.
+    let check: String =
+        sqlx::query_scalar("SELECT outcome FROM setup_steps WHERE step = 'internet_check'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(check, "pending");
+
     // The Owner signs in as usual and is asked to set up a second step.
     let (s, l) = call(
         &app,
@@ -268,6 +305,11 @@ async fn new_installation_runs_the_wizard(opts: PgPoolOptions, connect: PgConnec
     // The wizard is gone: same code, every route a bare 404; a restart doesn't bring it back.
     for (m, uri, body) in [
         (Method::GET, "/api/v1/setup/wizard", None),
+        (
+            Method::POST,
+            "/api/v1/setup/wizard/internet",
+            Some(json!({ "code": code })),
+        ),
         (
             Method::POST,
             "/api/v1/setup/wizard/code",

@@ -8,6 +8,7 @@
 
 pub mod admin_access;
 pub mod admx;
+pub mod agent_retention;
 pub mod agent_updates;
 pub mod api_tokens;
 pub mod app_control;
@@ -25,6 +26,7 @@ pub mod break_glass;
 pub mod cleanup;
 pub mod codesign;
 pub mod commands;
+pub mod company_admin;
 pub mod compliance;
 pub mod compliance_actions;
 pub mod compliance_refs;
@@ -36,11 +38,13 @@ pub mod default_policies;
 pub mod deployments;
 pub mod device_sso;
 pub mod devices;
+pub mod driver_packages;
 pub mod drivers;
 pub mod edges;
 pub mod end_users;
 pub mod envelope_signatures;
 pub mod feed_packages;
+pub mod games;
 pub mod group_membership;
 pub mod groups;
 pub mod icon_sizes;
@@ -50,6 +54,8 @@ pub mod install_plans;
 pub mod inventory;
 pub mod keys;
 pub mod locations;
+pub mod naming;
+pub mod network_reports;
 pub mod oidc;
 pub mod os_catalog;
 pub mod os_updates;
@@ -60,11 +66,14 @@ pub mod password_resets;
 pub mod passwords;
 pub mod pki;
 pub mod policies;
+pub mod policy_stacks;
 pub mod preferences;
 pub mod ransomware;
 pub mod reconnect;
 pub mod releases;
+pub mod removal_requests;
 pub mod replacements;
+pub mod reported_icons;
 pub mod roles;
 pub mod root_policy;
 pub mod saml;
@@ -80,7 +89,9 @@ pub mod signin_factors;
 pub mod sso;
 pub mod staging_bundles;
 pub mod staging_machines;
+pub mod storage_trend;
 pub mod store;
+pub mod syslog;
 pub mod tenant_scope;
 pub mod tokens;
 pub mod trace_learning;
@@ -89,6 +100,7 @@ pub mod user_signin;
 pub mod user_sync;
 pub mod users;
 pub mod vault;
+pub mod waiting_devices;
 pub mod web_apps;
 pub mod work_profile;
 pub mod wsus;
@@ -149,6 +161,23 @@ pub async fn migrate(pool: &PgPool) -> Result<(), sqlx::migrate::MigrateError> {
         Err(e) => println!(
             "row-level security: cannot set up the role mdm_app ({e}); requests use the login role"
         ),
+    }
+    Ok(())
+}
+
+/// Make the schema ready for a service: its owner runs the migrations, a service with a login of
+/// its own (docs/design/database-roles-per-service.md) waits until `mdm-api` has run them.
+pub async fn migrate_or_wait(pool: &PgPool) -> Result<(), sqlx::migrate::MigrateError> {
+    let may_change: bool =
+        sqlx::query_scalar("SELECT has_schema_privilege(current_schema(), 'CREATE')")
+            .fetch_one(pool)
+            .await?;
+    if may_change {
+        return migrate(pool).await;
+    }
+    while !roles::schema_ready(pool).await? {
+        println!("waiting for mdm-api to update the database");
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     }
     Ok(())
 }

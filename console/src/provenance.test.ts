@@ -3,7 +3,7 @@
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // Words and search of the app provenance chain.
 import { describe, expect, it } from "vitest";
-import { installedBy, matchesSearch, programName, signerText, type Chain } from "./provenance";
+import { factLabel, factValue, installedBy, matchesSearch, programName, signerText, type Chain } from "./provenance";
 
 const chain: Chain = {
   device_id: "d",
@@ -13,6 +13,13 @@ const chain: Chain = {
 };
 
 describe("app provenance", () => {
+  it("puts compared values in words", () => {
+    expect(factValue("channel", "mdm")).toBe("MyDM");
+    expect(factValue("app_signer", "by igor pavlov")).toBe("Signed by igor pavlov");
+    expect(factValue("installer_signer", "unsigned")).toBe("Not signed");
+    expect(factValue("change", "added service helper")).toBe("added service helper");
+    expect(factLabel("a_newer_kind")).toBe("a_newer_kind");
+  });
   it("names programs from either kind of path", () => {
     expect(programName("C:\\Program Files\\7-Zip\\7zFM.exe")).toBe("7zFM.exe");
     expect(programName("/usr/bin/htop")).toBe("htop");

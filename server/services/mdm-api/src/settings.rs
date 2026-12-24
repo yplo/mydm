@@ -405,7 +405,19 @@ pub async fn change(
 /// with `request` when the change waits for a second Owner.
 pub async fn patch(State(st): State<AppState>, Json(b): Json<Patch>) -> ApiResult<Response> {
     match change(&st, &b.values, &b.versions, b.reason.as_deref()).await? {
-        Outcome::Applied => Ok(list(State(st)).await?.into_response()),
+        Outcome::Applied => {
+            // MyDM connection follows these at once, not at the next 15-minute check
+            // (docs/design/server-access-policy.md).
+            if b.values.keys().any(|k| k.starts_with("server_access.")) {
+                let st = st.clone();
+                tokio::spawn(async move {
+                    if let Err(e) = crate::server_access::sync(&st).await {
+                        tracing::warn!(error = %format!("{e:#}"), "MyDM connection policy not updated");
+                    }
+                });
+            }
+            Ok(list(State(st)).await?.into_response())
+        }
         Outcome::Requested(r) => {
             Ok((StatusCode::ACCEPTED, Json(json!({ "request": r }))).into_response())
         }

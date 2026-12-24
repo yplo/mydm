@@ -17,7 +17,8 @@
 //!
 //! Linux: GNOME, Cinnamon and MATE through a system dconf database (with locks when users mustn't
 //! change it), the LightDM GTK greeter, KDE's lock screen (`/etc/xdg/kscreenlockerrc`, only when
-//! nobody else wrote it) and a Plymouth script theme `mydm` (logo, background colour, disk
+//! nobody else wrote it), KDE's wallpaper through an autostart entry that asks Plasma for it at
+//! sign-in (Plasma keeps it per person), and a Plymouth script theme `mydm` (logo, background colour, disk
 //! password prompt) chosen in `plymouthd.conf`, with the initramfs rebuilt.
 //!
 //! Everything changed is recorded, so dropping the setting (or a part of it) puts back what was
@@ -65,6 +66,10 @@ const DCONF_LOCKS: &str = "/etc/dconf/db/local.d/locks/60-mydm-branding";
 const LIGHTDM_DIR: &str = "/etc/lightdm";
 const LIGHTDM_CONF: &str = "/etc/lightdm/lightdm-gtk-greeter.conf.d/60-mydm-branding.conf";
 const KDE_LOCK: &str = "/etc/xdg/kscreenlockerrc";
+/// Plasma's own tool for the wallpaper; it needs the person's running desktop.
+const KDE_TOOL: &str = "/usr/bin/plasma-apply-wallpaperimage";
+const KDE_AUTOSTART: &str = "/etc/xdg/autostart/mydm-wallpaper.desktop";
+const KDE_SCRIPT: &str = "/usr/share/mydm/branding/kde-wallpaper.sh";
 const PLYMOUTH_THEMES: &str = "/usr/share/plymouth/themes";
 const PLYMOUTH_THEME: &str = "/usr/share/plymouth/themes/mydm";
 const PLYMOUTHD_CONF: &str = "/etc/plymouth/plymouthd.conf";
@@ -873,6 +878,48 @@ fn has_dconf(sys: &dyn Sys) -> bool {
     !matches!(sys.run("dconf", &["help"]), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
 }
 
+/// Runs the script as the person who signs in, on Plasma only.
+const KDE_ENTRY: &str = "[Desktop Entry]
+Type=Application
+Name=MyDM Wallpaper
+Exec=sh /usr/share/mydm/branding/kde-wallpaper.sh
+OnlyShowIn=KDE;
+NoDisplay=true
+";
+
+/// Sets the wallpaper at sign-in: every time, or `once` per picture where the person may choose
+/// another. Plasma's tool fails until its desktop answers, so the script tries for two minutes;
+/// Plasma 5 doesn't know the style option and gets the picture in its own style (filled).
+fn kde_script(image: &str, style: &str, sha: &str, once: bool) -> String {
+    let mode = match style {
+        "stretch" => "stretch",
+        "fit" => "preserveAspectFit",
+        "center" => "pad",
+        _ => "preserveAspectCrop",
+    };
+    // Only hex digits reach the script, whatever the policy says.
+    let sha: String = sha.chars().filter(char::is_ascii_hexdigit).collect();
+    let once = if once { "yes" } else { "no" };
+    format!(
+        r#"#!/bin/sh
+{MARK}
+picture='{image}'
+sha='{sha}'
+once={once}
+state="${{XDG_STATE_HOME:-$HOME/.local/state}}/mydm"
+if [ "$once" = yes ] && [ "$(cat "$state/kde-wallpaper" 2>/dev/null)" = "$sha" ]; then exit 0; fi
+tries=0
+until plasma-apply-wallpaperimage --fill-mode {mode} "$picture" >/dev/null 2>&1 ||
+    plasma-apply-wallpaperimage "$picture" >/dev/null 2>&1; do
+    tries=$((tries + 1))
+    [ "$tries" -lt 24 ] || exit 1
+    sleep 5
+done
+mkdir -p "$state" && printf '%s' "$sha" >"$state/kde-wallpaper"
+"#
+    )
+}
+
 fn linux(sys: &dyn Sys, v: &Value, prev: Option<&Value>) -> Applied {
     let mut r = Round::default();
     let allowed = person_may_override(v);
@@ -957,6 +1004,19 @@ fn linux(sys: &dyn Sys, v: &Value, prev: Option<&Value>) -> Applied {
         if let Err(e) = dconf_update(sys) {
             r.errors.push(e);
         }
+    }
+
+    if let Some((img, style)) = wallpaper
+        .as_ref()
+        .filter(|_| sys.path_exists(Path::new(KDE_TOOL)))
+    {
+        anything = true;
+        let sha = v["wallpaper"]["image"]["sha256"]
+            .as_str()
+            .unwrap_or_default();
+        let script = kde_script(img, style, sha, !lock);
+        r.file(sys, KDE_SCRIPT, script.as_bytes(), "KDE wallpaper");
+        r.file(sys, KDE_AUTOSTART, KDE_ENTRY.as_bytes(), "KDE wallpaper");
     }
 
     // LightDM GTK greeter and KDE's lock screen.
@@ -1631,6 +1691,35 @@ Value: /usr/share/plymouth/themes/spinner/spinner.plymouth
         assert!(sys.file(DCONF_DB).is_none() && sys.file(LIGHTDM_CONF).is_none());
         assert!(sys.file(DCONF_PROFILE).is_none());
         assert!(sys.file("/usr/share/mydm/branding/wallpaper.jpg").is_none());
+    }
+
+    #[test]
+    fn kde_wallpaper_is_set_at_sign_in() {
+        let sys = FakeSys::new(Platform::Linux);
+        sys.put(KDE_TOOL, "");
+        let mut v = json!({"wallpaper": {"image": image(&sys, "w.png", PNG), "style": "fit"}});
+        let a = Branding.apply(&sys, "default", &v, None);
+        assert_eq!(a.state, SettingState::Applied, "{:?}", a.detail);
+        assert!(sys.file(KDE_AUTOSTART).unwrap().contains(KDE_SCRIPT));
+        let s = sys.file(KDE_SCRIPT).unwrap();
+        assert!(s.contains("picture='/usr/share/mydm/branding/wallpaper.png'"));
+        assert!(s.contains("--fill-mode preserveAspectFit") && s.contains("once=no"));
+        let rec = a.record.unwrap();
+        let again = Branding.apply(&sys, "default", &v, Some(&rec));
+        assert_eq!(again.state, SettingState::Compliant, "{:?}", again.detail);
+
+        // Only a default: once per picture, then the person's choice stays.
+        v["person_override"] = json!("allowed");
+        let b = Branding.apply(&sys, "default", &v, Some(&rec));
+        assert!(sys.file(KDE_SCRIPT).unwrap().contains("once=yes"));
+
+        // Dropped: nothing of it stays behind.
+        let c = Branding.apply(&sys, "default", &json!({}), b.record.as_ref());
+        assert!(sys.file(KDE_AUTOSTART).is_none() && sys.file(KDE_SCRIPT).is_none());
+        Branding.remove(&sys, &c.record.unwrap()).unwrap();
+
+        let s = kde_script("/x.png", "tile", "ab'; rm -rf ~ #", false);
+        assert!(s.contains("sha='abf'"), "{s}");
     }
 
     #[test]

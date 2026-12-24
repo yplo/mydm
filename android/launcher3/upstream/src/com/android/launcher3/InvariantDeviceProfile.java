@@ -339,6 +339,16 @@ public class InvariantDeviceProfile {
         mExtraAttrs = closestProfile.extraAttrs;
 
         iconSize = displayOption.iconSizes;
+        // Changed by MyDM contributors, 22 Dec 2026: the grid and icon size of the kiosk policy.
+        net.yplo.mydm.launcher.KioskLook kiosk = net.yplo.mydm.launcher.KioskLook.grid(
+                context, displayInfo, numColumns, numRows);
+        if (kiosk != null) {
+            numColumns = kiosk.columns;
+            numRows = kiosk.rows;
+            numSearchContainerColumns = kiosk.columns;
+            isScalable = false;
+            iconSize = kiosk.icons(iconSize);
+        }
         float maxIconSize = iconSize[0];
         for (int i = 1; i < iconSize.length; i++) {
             maxIconSize = Math.max(maxIconSize, iconSize[i]);

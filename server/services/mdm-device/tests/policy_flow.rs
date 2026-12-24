@@ -113,7 +113,8 @@ async fn setup(pool: &PgPool) -> Lab {
     let state = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
         .with_kek(kek.clone());
     let admin_app = mdm_api::router(state.clone());
-    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()).with_kek(kek));
+    let device =
+        mdm_device::router(mdm_device::AppState::new(mdm_db::roles::as_device(pool)).with_kek(kek));
     let root = SigningKey::from_bytes(&[9; 32]);
     let mut l = Lab {
         admin: admin_app,
@@ -1669,6 +1670,30 @@ async fn windows_update_server_reaches_groups(opts: PgPoolOptions, connect: PgCo
     assert_eq!(mdm_api::windows_update::round(&l.state).await.unwrap(), 0);
     let (_, u) = source(late.id.to_string()).await;
     assert_eq!(u["value"]["server_url"], "https://mdm.example:8443");
+
+    // A server that handed out the agents' name before an upgrade: the round publishes the
+    // console's address to every group, once, with nothing done by hand.
+    let (s, _) = set(json!({"windows_update.mydm_url": "https://mydm-device.mdm.example"})).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "nothing Windows can reach");
+    let mut upgraded = l.state.clone();
+    upgraded.windows_update_url = mdm_api::windows_update::own_address(
+        "https://mydm-device.mdm.example",
+        Some("https://mdm.example"),
+        true,
+    );
+    let mut conn = pool.acquire().await.unwrap();
+    sqlx::query("UPDATE server_settings SET value = to_jsonb($1::text) WHERE key = 'windows_update.mydm_url'")
+        .bind("https://mydm-device.mdm.example")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    drop(conn);
+    assert_eq!(mdm_api::windows_update::round(&upgraded).await.unwrap(), 2);
+    assert_eq!(mdm_api::windows_update::round(&upgraded).await.unwrap(), 0);
+    for g in [pcs.clone(), late.id.to_string()] {
+        let (_, u) = source(g).await;
+        assert_eq!(u["value"]["server_url"], "https://mdm.example");
+    }
 
     // Not managed: taken out, so agents put the PCs' previous settings back.
     let (s, _) = set(json!({"windows_update.source": "unmanaged"})).await;

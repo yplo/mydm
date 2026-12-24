@@ -76,7 +76,7 @@ async fn the_edge_signs_in_with_its_certificate_over_tls(pool: PgPool) {
         mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
             .with_kek(kek.clone()),
     );
-    let dstate = mdm_device::AppState::new(pool.clone()).with_kek(kek);
+    let dstate = mdm_device::AppState::new(mdm_db::roles::as_device(&pool)).with_kek(kek);
     let device = mdm_device::router(dstate.clone());
 
     // The offline root, the server TLS intermediate and the edge intermediate.

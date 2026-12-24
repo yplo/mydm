@@ -189,7 +189,7 @@ fn nft_rule(r: &Rule) -> Vec<String> {
     out
 }
 
-fn nft_ruleset(table: &str, w: &Wanted) -> String {
+fn nft_ruleset(table: &str, w: &Wanted, allow: &[(IpAddr, u16)]) -> String {
     let mut s = String::from("# Managed by the MyDM agent (desktop.firewall@1)\n");
     // Declare, delete and recreate in one transaction: nft -f applies the file atomically.
     s += &format!("table inet {table}\ndelete table inet {table}\ntable inet {table} {{\n");
@@ -213,6 +213,13 @@ fn nft_ruleset(table: &str, w: &Wanted) -> String {
         s += "    ct state established,related accept\n";
         if inbound {
             s += "    icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert, nd-router-solicit } accept\n";
+        }
+        // MyDM's own addresses before anything that could drop them: a drop in this table
+        // would win over an accept anywhere else (docs/design/server-access-policy.md).
+        if !inbound {
+            for line in super::server_access::nft_lines(allow) {
+                s += &format!("    {line}\n");
+            }
         }
         // Block rules first: they win over allow rules, as on Windows.
         for allow in [false, true] {
@@ -248,7 +255,7 @@ fn apply_linux(
             _ => None,
         }
     };
-    let content = nft_ruleset(&table, w);
+    let content = nft_ruleset(&table, w, &super::server_access::held_allow(sys));
     let wrote = match conf::apply_file(sys, &file, &content, 0o600) {
         Ok(c) => c,
         Err(e) => return Applied::failed(e.to_string(), Some(base)),
@@ -538,7 +545,7 @@ mod tests {
     #[test]
     fn linux_ruleset_blocks_first_and_splits_families() {
         let w = parse(&value()).unwrap();
-        let s = nft_ruleset("mydm_default", &w);
+        let s = nft_ruleset("mydm_default", &w, &[]);
         assert!(s.contains("table inet mydm_default\ndelete table inet mydm_default\n"));
         assert!(s.contains("policy drop;"));
         assert!(s.contains(

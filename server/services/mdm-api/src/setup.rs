@@ -84,6 +84,21 @@ pub const DEMO_KIOSKS: &[(&str, &str, &str)] = &[
     ("Android kiosks", "android", "android-kiosk-hardened"),
 ];
 
+/// Devices the demo prepares for an emulator or a VM (name, platform, management mode, group,
+/// employee ID of its user). They have no pairing code: a code is shown once, so the person makes
+/// one when the emulator or VM runs.
+pub const DEMO_WAITING: &[(&str, &str, Option<&str>, &str, &str)] = &[
+    (
+        "Android emulator",
+        "android",
+        Some("fully_managed"),
+        "Android devices",
+        "DEMO-01",
+    ),
+    ("Windows VM", "windows", None, "Windows devices", "DEMO-02"),
+    ("Linux VM", "linux", None, "Linux devices", "DEMO-03"),
+];
+
 /// Policies the Windows groups get from the existing templates: the Windows clean-up
 /// ("debloat") set, and service hardening (unneeded services off, the agent locked against
 /// local administrators with its watchdog) on both Windows groups. Removed apps don't come back
@@ -400,6 +415,14 @@ pub async fn first_start(st: &AppState, feeds: DefaultFeeds, demo: bool) -> anyh
                 // never makes offline keys), the agent packages and a group per platform.
                 add_demo(&mut tx, st).await?;
                 setup::claim(&mut tx, st.tenant_id, "demo", "added").await?;
+                // No wizard asks here: the demo's default policies get the company administrator
+                // and the MyDM sign-in, as a new installation does by default.
+                crate::company_admin::record(
+                    &mut tx,
+                    st.tenant_id,
+                    &mdm_core::company_admin::Choices::default(),
+                )
+                .await?;
                 setup::claim(&mut tx, st.tenant_id, "demo_keys", PENDING).await?;
                 // People, company and helpdesk wait for the region (locale.region).
                 setup::claim(&mut tx, st.tenant_id, "demo_region", PENDING).await?;
@@ -408,6 +431,7 @@ pub async fn first_start(st: &AppState, feeds: DefaultFeeds, demo: bool) -> anyh
                 // Stage 2, the demo add-ons.
                 setup::claim(&mut tx, st.tenant_id, "demo_apps", PENDING).await?;
                 setup::claim(&mut tx, st.tenant_id, "demo_library", PENDING).await?;
+                setup::claim(&mut tx, st.tenant_id, "demo_waiting", PENDING).await?;
                 setup::claim(&mut tx, st.tenant_id, "demo_policies", PENDING).await?;
                 setup::claim(&mut tx, st.tenant_id, "demo_traces", PENDING).await?;
                 setup::claim(&mut tx, st.tenant_id, "demo_boot", PENDING).await?;
@@ -519,6 +543,19 @@ pub async fn run_pending(st: &AppState) -> anyhow::Result<bool> {
         };
         setup::set_outcome(&mut conn, st.tenant_id, "demo_library", &outcome).await?;
     }
+    // Their users come with the region.
+    if !region_waiting
+        && setup::take(&mut conn, st.tenant_id, "demo_waiting", PENDING, "running").await?
+    {
+        let outcome = match demo_waiting(st).await {
+            Ok(n) => format!("added: {n}"),
+            Err(e) => {
+                tracing::warn!(error = %e, "demo waiting devices not added");
+                format!("failed: {e}")
+            }
+        };
+        setup::set_outcome(&mut conn, st.tenant_id, "demo_waiting", &outcome).await?;
+    }
     if setup::outcome(&mut conn, st.tenant_id, "demo_boot")
         .await?
         .as_deref()
@@ -559,7 +596,14 @@ pub async fn run_pending(st: &AppState) -> anyhow::Result<bool> {
         // Once a policy signing key is active. The defaults don't count for `setup::is_fresh`, so
         // the first-run wizard still opens on a new installation that has them.
         // (Without MDM_KEK nothing can be signed until a restart with it: no point waiting.)
-        if !crate::default_policies::policy_key_ready(st).await? {
+        // While the first-run wizard is open its answers (company administrator, sign-in) decide
+        // version 1; a server set up through the API alone gets the defaults with its keys and
+        // decides in the upgrade review. (The demo's company, which names the administrator,
+        // comes with the region.)
+        if st.wizard.is_open()
+            || region_waiting
+            || !crate::default_policies::policy_key_ready(st).await?
+        {
             waiting = true;
         } else {
             match crate::default_policies::ensure(st).await {
@@ -617,10 +661,12 @@ pub const STEPS: &[(&str, &str)] = &[
     ("agent_source", "Agent packages"),
     ("demo_apps", "Sample apps"),
     ("demo_library", "Scripts, web apps, site and app lists"),
+    ("demo_waiting", "Waiting devices for an emulator or VMs"),
     ("demo_policies", "Policies"),
     ("demo_traces", "Sample devices with app origins"),
     ("demo_boot_images", "Linux boot images downloaded"),
     ("demo_boot", "Network boot install profiles"),
+    ("company_admin", "Device administrator and sign-in"),
     ("default_policies", "Default agent policy per platform"),
 ];
 
@@ -1377,6 +1423,51 @@ async fn demo_region_data(st: &AppState, region: &str) -> anyhow::Result<String>
     }
     tx.commit().await?;
     Ok(format!("added: {code}, {company}"))
+}
+
+/// Adds [`DEMO_WAITING`]; a group or person deleted meanwhile is left out.
+async fn demo_waiting(st: &AppState) -> anyhow::Result<usize> {
+    let mut tx = st.pool.begin().await?;
+    for (name, platform, mode, group, employee) in DEMO_WAITING {
+        let group_id: Option<uuid::Uuid> = sqlx::query_scalar(
+            "SELECT id FROM device_groups WHERE tenant_id = $1 AND name = $2 AND deleted_at IS NULL",
+        )
+        .bind(st.tenant_id)
+        .bind(group)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let user: Option<uuid::Uuid> = sqlx::query_scalar(
+            "SELECT id FROM end_users WHERE tenant_id = $1 AND employee_id = $2 LIMIT 1",
+        )
+        .bind(st.tenant_id)
+        .bind(employee)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let id = mdm_db::waiting_devices::create(
+            &mut tx,
+            st.tenant_id,
+            &mdm_db::waiting_devices::NewWaitingDevice {
+                name,
+                platform,
+                management_mode: *mode,
+                device_group_id: group_id,
+                primary_user_id: user,
+                created_by: ACTOR,
+            },
+        )
+        .await?;
+        audit::append(
+            &mut tx,
+            st.tenant_id,
+            ACTOR,
+            "waiting_device.create",
+            &format!("waiting_device:{id}"),
+            json!({"name": name, "platform": platform, "device_group_id": group_id, "demo": true}),
+        )
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(DEMO_WAITING.len())
 }
 
 async fn add_demo(tx: &mut sqlx::PgConnection, st: &AppState) -> anyhow::Result<()> {

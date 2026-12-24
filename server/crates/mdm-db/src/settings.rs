@@ -185,6 +185,7 @@ pub const CATEGORIES: &[Category] = &[
     Category { id: "helpdesk", title: "Helpdesk", description: "Who users contact for help. Shown on the console sign-in page, and offered to the tray and Android status screens.", icon: "life-buoy" },
     Category { id: "language", title: "Language", description: "Default language for the console and device screens.", icon: "languages" },
     Category { id: "network", title: "Internet access", description: "Outbound proxy for the parts of the server that may reach the internet (staging feeds, optional AMAPI). Devices never use it.", icon: "globe" },
+    Category { id: "server_access", title: "Devices: reaching MyDM", description: "The built-in policy MyDM connection on every device group keeps the agent able to reach MyDM through any firewall other policies set: outbound only, only to MyDM's own addresses. Here you choose where those addresses come from, and add hosts entries or routes where the network needs them.", icon: "shield" },
     Category { id: "agent_timing", title: "Devices: agent timing", description: "How often agents check in, retry and put changed settings back, and the offline unlock limits. Set here for every device; a device group can have its own values below. Delivered to devices in a signed policy (Settings: <group>).", icon: "timer" },
     Category { id: "approvals", title: "Changes and approvals", description: "How changes to these settings are made.", icon: "shield-check" },
     Category { id: "updates", title: "App updates", description: "Defaults for new app sources that follow Chocolatey, NuGet or winget feeds.", icon: "refresh-cw" },
@@ -203,6 +204,7 @@ pub const CATEGORIES: &[Category] = &[
     Category { id: "backup", title: "Backups", description: "Nightly encrypted backups of the database and the content store to MDM_BACKUP_DIR, encrypted to the offline keys in MDM_BACKUP_RECIPIENTS.", icon: "archive" },
     Category { id: "cleanup", title: "Cleanup", description: "The nightly cleanup of replaced Windows updates, old app versions and files nothing uses any more.", icon: "trash-2" },
     Category { id: "storage", title: "Storage budget", description: "How much of the content volume the MDM's files may take. Checked every hour: from the start mark, files nothing uses any more go first, oldest first, until usage is back at the stop mark. The Storage panel below shows what is used and by what.", icon: "hard-drive" },
+    Category { id: "syslog", title: "Log forwarding", description: "Sends the audit log to a syslog server or SIEM on your network as it is written.", icon: "send" },
     Category { id: "protection", title: "Unrecognised traffic and bans", description: "Callers without a credential get no answer (or a bare 404, see below) on everything but sign-in, discovery, enrollment and the other public paths. These limits count per client address; going over a sign-in or enrollment limit, or probing, bans the address (each repeat bans twice as long). Banned clients are listed below.", icon: "shield-check" },
     Category { id: "sizing", title: "Server sizing", description: "What this server has to work with. The sizing panel below compares it with the memory, disk and network each feature needs and recommends which to turn on or off. Leave a speed at 0 to use what the server measures.", icon: "gauge" },
 ];
@@ -212,6 +214,9 @@ const SSO_MODES: &[(&str, &str)] = &[
     ("upstream", "From your identity provider"),
     ("mydm", "MyDM is the identity provider"),
 ];
+
+const REPLACE_APPROVAL: &[(&str, &str)] =
+    &[("off", "Off"), ("required", "A second admin approves")];
 
 const SSO_PROTOCOLS: &[(&str, &str)] = &[("oidc", "OpenID Connect")];
 
@@ -267,6 +272,21 @@ const PASS_THROUGH: &[(&str, &str)] = &[
     ("on", "On: stream feed packages and drivers from upstream"),
 ];
 
+const SYSLOG_TRANSPORTS: &[(&str, &str)] = &[
+    (
+        "tls",
+        "TLS: encrypted, and the log server's certificate is checked",
+    ),
+    ("tcp", "TCP: anyone on the way can read the entries"),
+    (
+        "udp",
+        "UDP: anyone on the way can read the entries, and lost ones go unnoticed",
+    ),
+];
+const SYSLOG_FORMATS: &[(&str, &str)] = &[
+    ("rfc5424_json", "JSON"),
+    ("rfc5424_cef", "CEF (Common Event Format)"),
+];
 const SCAN_MODE: &[(&str, &str)] = &[
     ("off", "Off: packages are not scanned"),
     (
@@ -274,6 +294,13 @@ const SCAN_MODE: &[(&str, &str)] = &[
         "Warn: a detection is a review note; the version can still be approved",
     ),
     ("block", "Block: a detected version is rejected"),
+];
+
+/// `server_access.mode`: where the addresses of the policy MyDM connection come from.
+const SERVER_ACCESS_MODES: &[(&str, &str)] = &[
+    ("dynamic", "Resolved by the server and on each device"),
+    ("pinned", "Only the pinned addresses"),
+    ("both", "Pinned addresses and what the names resolve to"),
 ];
 
 const APPROVAL: &[(&str, &str)] = &[
@@ -436,6 +463,7 @@ pub const REGISTRY: &[Def] = &[
     device(def("agent.mqtt_port", "agent_timing", "Push port (MQTT)", "The port devices reach the push broker on. Change it only when the server's 8883 is mapped to another port outside (Docker, firewall, proxy); devices then connect there. Agents too old for this setting keep using 8883 and poll when it is closed.", int(1, 65535, "port"), Default::Int(8883), Edit::Admin), "mqtt_port"),
     device(def("agent.safe_apply_minutes", "agent_timing", "Undo service changes after losing contact for", "If a Windows or Linux device can't reach the server for this long after a service setting changed it, the agent puts the service back (contract §26, §52). 0 turns this off.", int(0, 1440, "minutes"), Default::Int(30), Edit::Admin), "safe_apply_minutes"),
     device(def("agent.dns_memory_minutes", "agent_timing", "Remember a device address without a DNS record for", "When the device address (mydm-device.<console name>) has no DNS record, agents connect to the console's name instead and remember the missing record this long, so they skip that lookup. 0 looks it up for every connection. A record added later is used once this time has passed.", int(0, 1440, "minutes"), Default::Int(60), Edit::Admin), "dns_memory_minutes"),
+    device(def("inventory.games", "agent_timing", "Report installed games", "Windows, Linux and Android devices list the games that Steam, Epic Games, GOG, the Xbox app and Android have installed (Apps, Games). The device shows its people that games are reported. Personal phones never report them.", Kind::Boolean, Default::Bool(false), Edit::Admin), "report_games"),
     // Changes and approvals
     def("admin_access.two_admin", "admin_access", "Two-admin approval of admin rights", "A request for temporary admin rights, and an admin's own grant from the console, needs the approval of two different admins before the device is told. The first approval keeps the request waiting.", Kind::Boolean, Default::Bool(false), Edit::Owner),
     def("admin_access.max_open_per_device", "admin_access", "Waiting requests per device", "More requests from one device while this many still wait are refused at once (the user is told).", int(1, 50, "requests"), Default::Int(5), Edit::Admin),
@@ -478,6 +506,7 @@ pub const REGISTRY: &[Def] = &[
     def("devices.failed_commands_days", "enrollment", "Failed commands shown for", "The home page and the Failed commands page list commands that devices ran and that failed, or refused, within this time. Commands an older agent doesn't know count as unsupported, never as failed.", int(1, 90, "days"), Default::Int(7), Edit::Admin),
     def("enrollment.token_hours", "enrollment", "Enrollment token lifetime", "Default lifetime of a new enrollment token or QR code. One-line commands show the token, so they last an hour unless the admin picks longer.", int(1, 720, "hours"), Default::Int(24), Edit::Admin),
     def("enrollment.token_max_uses", "enrollment", "Enrollment token uses", "Default number of devices one token may enroll.", int(1, 10000, "devices"), Default::Int(1), Edit::Admin),
+    def("enrollment.pairing_code_hours", "enrollment", "Pairing code lifetime", "How long the pairing code of a waiting device works. A code enrolls one device and is shown once; a new one can be made any time.", int(1, 720, "hours"), Default::Int(24), Edit::Admin),
     def(ALLOW_UNSIGNED_WINDOWS_AGENT, "enrollment", "Allow an unsigned Windows agent", "The Windows install command stops when the agent's MSI has no Authenticode signature. On: it warns and installs the MSI, as long as its SHA-256 is the one this server wrote into the script. An MSI whose signature is not valid is refused either way. Commands generated before a change stop working.", Kind::Boolean, Default::Bool(false), Edit::Owner),
     def("enrollment.android_group.fully_managed", "android_groups", "Group for company Android phones", "Device group (ID) a fully managed Android phone joins when its QR code names no group. Empty: no group. Settings → Enrollment → Create a group per mode fills it.", Kind::Text { max: 36 }, Default::Str(""), Edit::Admin),
     def("enrollment.android_group.byod_work_profile", "android_groups", "Group for personal Android phones", "Device group (ID) a personal phone with a work profile joins when its link names no group. Empty: no group.", Kind::Text { max: 36 }, Default::Str(""), Edit::Admin),
@@ -486,6 +515,7 @@ pub const REGISTRY: &[Def] = &[
     def("devices.poll_secs", "enrollment", "Check-in interval", "How often devices check in when push (MQTT) is not available.", int(60, 3600, "seconds"), Default::Int(300), Edit::Admin),
     def("devices.byod_removed_after_days", "enrollment", "Personal phone likely removed after", "A personal phone with a work profile that hasn't been heard from this long (time with work apps turned off not counted) shows as Work profile likely removed. 0: never.", int(0, 365, "days"), Default::Int(30), Edit::Admin),
     def("devices.byod_unenroll_after_days", "enrollment", "Unenroll a likely removed personal phone after", "A personal phone marked Work profile likely removed is unenrolled this long after it was marked. 0: never (an admin confirms instead).", int(0, 3650, "days"), Default::Int(90), Edit::Admin),
+    def("devices.replace_approval", "approvals", "Approval before a device is replaced", "With a second admin: Replace device only asks. Another admin approves it on the old device's page, and only then is there a token or QR code for the new hardware, or a wipe of the old one.", Kind::Choice(REPLACE_APPROVAL), Default::Str("off"), Edit::Owner),
     def("devices.max_concurrent", "enrollment", "Device requests at once", "How many check-ins, syncs, reports and acknowledgements one device API process handles at the same time. Beyond this, devices are told to come back later (503 with Retry-After) and keep working on their held policy, so a burst after an outage flattens out instead of piling up. 0 = no limit.", int(0, 100_000, "requests"), Default::Int(400), Edit::Admin),
     def("devices.busy_retry_secs", "enrollment", "Come back after", "How long a device told the server is busy waits before it asks again. Each device adds up to 20 % at random, and the server stretches the check-in interval to this while it is more than three quarters busy.", int(10, 3600, "seconds"), Default::Int(120), Edit::Admin),
     def("ingest.max_waiting", "enrollment", "Reports kept waiting", "While the device API is more than three quarters busy, inventory, reports and compliance results are written to a queue and applied as soon as there is room. This is how many may wait; beyond it devices are told to come back later. 0 = never queue.", int(0, 1_000_000, "reports"), Default::Int(50_000), Edit::Admin),
@@ -503,6 +533,7 @@ pub const REGISTRY: &[Def] = &[
     // Branding
     public(def("branding.product_name", "branding", "Product name", "Shown in the console header, the browser tab and on the sign-in page.", Kind::Text { max: 40 }, Default::Str("MyDM"), Edit::Admin)),
     public(def("branding.organization", "branding", "Organization", "Your organization's name, shown under the product name.", Kind::Text { max: 100 }, Default::Str(""), Edit::Admin)),
+    def("branding.short_names", "branding", "Short names", "Short forms of your organization, departments and device groups for automatic device names, as name = short form, comma-separated (e.g. Example Pte Ltd = EX, Human Resources = HR). Names not listed are shortened by MyDM.", Kind::Text { max: 2000 }, Default::Str(""), Edit::Admin),
     public(def("branding.accent_color", "branding", "Accent colour", "Colour of buttons and highlights. Empty uses the theme's colour.", Kind::Color, Default::Str(""), Edit::Admin)),
     public(def("branding.sign_in_message", "branding", "Sign-in message", "Text shown on the sign-in page, for example an acceptable-use notice.", Kind::MultiLine { max: 2000 }, Default::Str(""), Edit::Admin)),
     // Helpdesk
@@ -511,6 +542,11 @@ pub const REGISTRY: &[Def] = &[
     public(planned(def("helpdesk.phone", "helpdesk", "Phone", "", Kind::Text { max: 40 }, Default::Str(""), Edit::Admin), TRAY_WORK)),
     public(planned(def("helpdesk.url", "helpdesk", "Web page", "Support portal or ticket page.", Kind::Url, Default::Str(""), Edit::Admin), TRAY_WORK)),
     public(planned(def("helpdesk.hours", "helpdesk", "Opening hours", "For example \"Mon-Fri 8:00-18:00\".", Kind::Text { max: 100 }, Default::Str(""), Edit::Admin), TRAY_WORK)),
+    // Reaching MyDM (docs/design/server-access-policy.md)
+    def("server_access.mode", "server_access", "Addresses", "Where the addresses devices may always reach come from. Resolved: the server looks the names up every 15 minutes and the agent again on the device. Pinned: only the addresses below. Both: the addresses below and what the names resolve to.", Kind::Choice(SERVER_ACCESS_MODES), Default::Str("dynamic"), Edit::Owner),
+    def("server_access.pinned", "server_access", "Pinned addresses", "IPv4 or IPv6 addresses of the server, comma-separated, for Pinned or Both. Needed when the server is reached by an address that no name resolves to, or by different addresses inside and outside the network.", Kind::Text { max: 2000 }, Default::Str(""), Edit::Owner),
+    def("server_access.hosts_entries", "server_access", "Write hosts entries", "Put the pinned addresses in each device's hosts file, in a block marked as MyDM's, so the server's names work without DNS. Off by default: a hosts entry goes stale when the server moves.", Kind::Boolean, Default::Bool(false), Edit::Owner),
+    def("server_access.routes", "server_access", "Routes", "Routes devices need to reach MyDM, as network via gateway, comma-separated (e.g. 10.20.0.0/16 via 10.0.0.1). A route that leaves MyDM unreachable is undone on the device. Empty: none.", Kind::Text { max: 2000 }, Default::Str(""), Edit::Owner),
     // Language
     public(env(def("locale.region", "language", "Region", "Country or region your organization is in. Empty: the console fills it in from the first admin's browser (its language and region settings). Demo mode picks its people, company names and helpdesk number from it.", Kind::Choice(REGIONS), Default::Str(""), Edit::Admin), "MDM_REGION")),
     public(def("locale.default", "language", "Default language", "Language the console uses for admins who haven't picked one and whose browser language it doesn't have, as a language tag (en, en-GB, zh-CN, ja, de...).", Kind::Language, Default::Str("en"), Edit::Admin)),
@@ -528,7 +564,7 @@ pub const REGISTRY: &[Def] = &[
     // Windows Update server (docs/design/windows-updates-from-the-wsus-catalog.md)
     def("windows_update.source", "windows_update", "Windows updates come from", "MyDM's built-in WSUS function offers PCs only the updates you approve in MyDM: import the Windows update catalog and approve updates first, or PCs get none. With your own WSUS server you approve updates there, and MyDM only points PCs at it. Not managed puts each PC's previous Windows Update settings back.", Kind::Choice(WINDOWS_UPDATE_SOURCES), Default::Str("unmanaged"), Edit::Admin),
     def("windows_update.wsus_url", "windows_update", "Your WSUS server", "Address with its port, e.g. https://wsus.example:8531 (http://wsus.example:8530 works too, but https keeps others on the network from tampering with the answers). Used when updates come from your own WSUS server.", Kind::Url, Default::Str(""), Edit::Admin),
-    def("windows_update.mydm_url", "windows_update", "MyDM's address for Windows Update", "Address of this server's device API as PCs reach it, e.g. https://mdm.example:8443. Empty: the address devices enroll with (MDM_PUBLIC_URL). With https, Windows itself must trust the certificate: with MyDM's own CA, add its root to a Trusted certificates setting.", Kind::Url, Default::Str(""), Edit::Admin),
+    def("windows_update.mydm_url", "windows_update", "MyDM's address for Windows Update", "Address of this server's device API as PCs reach it, e.g. https://mdm.example:8443. Empty: MyDM chooses it: the address devices enroll with (MDM_PUBLIC_URL), or behind a reverse proxy the console's address. A name that starts with mydm-device. works only for MyDM's agents, not for Windows. With https, Windows itself must trust the certificate: with MyDM's own CA, add its root to a Trusted certificates setting.", Kind::Url, Default::Str(""), Edit::Admin),
     def("windows_update.install", "windows_update", "Install updates", "How Windows Update installs what the update server offers.", Kind::Choice(WINDOWS_UPDATE_INSTALL), Default::Str("automatic"), Edit::Admin),
     def("windows_update.install_hour", "windows_update", "Scheduled install hour", "Hour of the day, in each PC's own time, when updates install automatically.", int(0, 23, "hour"), Default::Int(3), Edit::Admin),
     def("windows_update.block_microsoft", "windows_update", "Block Microsoft's update servers", "Windows Update never asks Microsoft, even when the update server can't be reached. Microsoft Store updates and Defender definitions that come through Windows Update may stop too.", Kind::Boolean, Default::Bool(false), Edit::Admin),
@@ -546,6 +582,9 @@ pub const REGISTRY: &[Def] = &[
     def("agent_source.keys", "agent_source", "Publisher keys", "Public keys the index must be signed with, as kid:key, comma-separated (two while the publisher rolls its key). Also checks the index bundled in the image.", Kind::Text { max: 2000 }, Default::Str(""), Edit::Owner),
     def("agent_source.check_hours", "agent_source", "Check the index every", "How often staging reads the index for new versions.", int(1, 168, "hours"), Default::Int(6), Edit::Admin),
     def("agent_source.prefetch", "agent_source", "Download new versions at once", "Off: a package is downloaded the first time something needs it. On: every package of a new version is downloaded as soon as the index lists it.", Kind::Boolean, Default::Bool(false), Edit::Admin),
+    def("agent_source.remove_old", "agent_source", "Remove replaced packages", "The nightly cleanup removes downloaded agent packages that newer versions replaced, and takes old versions off the list. It keeps the current version, versions devices still run, versions a group is pinned to, releases still rolling out, and the last package for an older system. Packages you uploaded yourself stay. A removed package can be fetched again while the publisher offers it.", Kind::Boolean, Default::Bool(true), Edit::Admin),
+    def("agent_source.keep_previous", "agent_source", "Earlier versions kept", "How many versions before the current one stay stored for each package, to go back to. 0 keeps only the current version and those still needed.", int(0, 20, "versions"), Default::Int(1), Edit::Admin),
+    def("agent_source.keep_days", "agent_source", "Keep replaced packages for", "A package is removed only once a newer version has been stored this long, and not sooner than this after it was downloaded again.", int(1, 365, "days"), Default::Int(7), Edit::Admin),
     def("agent_updates.mode", "agent_updates", "Rollout", "What devices do when a new signed agent release is published.", Kind::Choice(ROLLOUT_MODES), Default::Str("automatic"), Edit::Admin),
     def("agent_updates.delay_hours", "agent_updates", "Wait before the first devices update", "Hours after a release is published before automatic rollout starts (time to halt it).", int(0, 720, "hours"), Default::Int(0), Edit::Admin),
     def("agent_updates.spread_days", "agent_updates", "Spread the rollout over", "Days in which automatic rollout reaches every device, a growing share each hour, the same devices first every time. 0: all at once.", int(0, 60, "days"), Default::Int(0), Edit::Admin),
@@ -579,7 +618,16 @@ pub const REGISTRY: &[Def] = &[
     def("server_updates.hour_utc", "server_updates", "Automatic updates at", "Hour of the day (UTC) automatic server updates are approved.", int(0, 23, "hour (UTC)"), Default::Int(3), Edit::Owner),
     def("updates.catalog_cache", "updates", "Keep feed catalogs for offline search", "On: staging copies the package list (names, versions, summaries and tags; no packages) of Chocolatey and winget community feeds, so the package browser and the allow-list box find packages by any part of their name, or a near miss, without asking the feed. apt and F-Droid indexes are always kept.", Kind::Boolean, Default::Bool(true), Edit::Admin),
     def("updates.catalog_refresh_hours", "updates", "Read feed catalogs every", "How often staging reads a Chocolatey or winget catalog again. Reading Chocolatey's takes several minutes of slow paging, so keep it at a day or more for the community repository.", int(1, 720, "hours"), Default::Int(24), Edit::Admin),
+    def("updates.search_timeout_secs", "updates", "Wait for a feed's search at most", "How long a package search waits for one feed that is asked directly (NuGet v3, private winget sources, and lists not copied yet). The others are searched meanwhile, and the slow one is shown as timed out.", int(5, 120, "seconds"), Default::Int(20), Edit::Admin),
     // App control (PLAN.md, "Application allow and block lists (app control)")
+    // Log forwarding (docs/design/syslog-and-siem-forwarding.md)
+    def("syslog.enabled", "syslog", "Forward the audit log", "Every new entry goes to the log server below. Older entries can be sent afterwards with Send older entries.", Kind::Boolean, Default::Bool(false), Edit::Owner),
+    def("syslog.address", "syslog", "Log server", "Host and port, e.g. logs.corp.lan:6514 (the usual ports: 6514 for TLS, 514 for TCP and UDP). It must have a private address: MyDM never sends its audit log to the internet.", Kind::Text { max: 300 }, Default::Str(""), Edit::Owner),
+    def("syslog.transport", "syslog", "Connection", "Use TLS wherever the log server offers it.", Kind::Choice(SYSLOG_TRANSPORTS), Default::Str("tls"), Edit::Owner),
+    def("syslog.ca", "syslog", "Certificate authority", "The PEM certificate of the authority that issued the log server's certificate, for TLS. Empty: the authorities this server's system trusts.", Kind::MultiLine { max: 20_000 }, Default::Str(""), Edit::Owner),
+    def("syslog.format", "syslog", "Format", "How each entry is written. JSON holds everything; choose CEF for a product that parses it better.", Kind::Choice(SYSLOG_FORMATS), Default::Str("rfc5424_json"), Edit::Owner),
+    def("syslog.facility", "syslog", "Syslog facility", "The number the log server sorts messages by. 13 is the one for audit logs; 16 to 23 are for local use.", int(0, 23, "facility"), Default::Int(13), Edit::Owner),
+    def("syslog.include_address", "syslog", "Send IP addresses", "Off: IP addresses in the entries are left out. MyDM's own audit log keeps them.", Kind::Boolean, Default::Bool(true), Edit::Owner),
     def("scan.mode", "scan", "Scan packages", "What a detection does. Each tracked app can override it.", Kind::Choice(SCAN_MODE), Default::Str("off"), Edit::Admin),
     env(def("scan.clamd", "scan", "ClamAV (clamd) address", "unix:/run/clamav/clamd.sock or tcp://host:3310 (the scan compose profile runs one). Empty: ClamAV off.", Kind::Text { max: 300 }, Default::Str(""), Edit::Owner), "MDM_CLAMD"),
     def("scan.clamd_max_mb", "scan", "Largest file sent to ClamAV", "Keep it at or below clamd's StreamMaxLength. A larger package is not scanned (an error, never clean).", int(1, 4096, "MB"), Default::Int(100), Edit::Admin),
@@ -600,6 +648,7 @@ pub const REGISTRY: &[Def] = &[
     def("app_control.enforce_warn_percent", "app_control", "Warn before enforcing above", "Switching a list to enforce warns when the replay of recent training data shows blocks on more than this share of devices.", int(0, 100, "%"), Default::Int(5), Edit::Admin),
     def("app_control.max_rows_per_device_day", "app_control", "Program rows per device and day", "The most new programs a device may add to the training data in one day; more are only counted. A backstop for devices that report every build of a program (quiet reporting groups them on newer agents).", int(100, 100_000, "rows"), Default::Int(2000), Edit::Admin),
     def("app_control.request_expiry_hours", "app_control", "Approval requests wait for", "A user's request to allow a blocked app expires when nobody decides it within this time; the user is told.", int(1, 720, "hours"), Default::Int(24), Edit::Admin),
+    def("provenance.agreement_percent", "app_control", "Usual when shared by", "Where an app comes from (channel, source, signer, what its install changes) is shown as usual on the app's page when at least this share of the devices that report it agree. Installs that differ are listed there; nothing is blocked.", int(51, 100, "%"), Default::Int(80), Edit::Admin),
     // Cleanup
     def("cleanup.revoke_superseded_days", "cleanup", "Revoke replaced update approvals after", "An approved Windows update that a newer approved update replaces (for the same groups) has its approval revoked this many days after the newer one was approved. 0 never revokes.", int(0, 365, "days"), Default::Int(30), Edit::Admin),
     def("cleanup.content_grace_days", "cleanup", "Keep unused files for", "Files in the content store that no policy, approval, catalog or app version uses any more are listed (or deleted) only once they are this old.", int(1, 3650, "days"), Default::Int(30), Edit::Admin),
@@ -612,6 +661,7 @@ pub const REGISTRY: &[Def] = &[
     def("backup.verify_every_run", "backup", "Check every backup", "On: every backup is restored into a scratch database before it is encrypted, to prove it can be restored. Off: once a week (the first backup of each week).", Kind::Boolean, Default::Bool(false), Edit::Admin),
     def("backup.base_every_days", "backup", "Base backup every", "With WAL archiving on (MDM_BACKUP_WAL_DIR), how often a backup also takes a physical base backup for point-in-time recovery. Restores to a time start from the newest base backup before it and replay the WAL after it, so more often means faster restores and bigger backups.", int(1, 90, "days"), Default::Int(7), Edit::Owner),
     def("inventory.retention_days", "cleanup", "Keep past inventories for", "How far back a device's inventory can be shown as it was on a past date. Older full copies are dropped by the nightly cleanup; the newest one before the limit is kept so that date still works. The change log itself is kept.", int(30, 3650, "days"), Default::Int(730), Edit::Admin),
+    def("inventory.app_icons", "enrollment", "Icons of installed apps", "On: devices send the icons of the apps they have installed, so the app lists of devices and of the fleet show them. Only pictures the server doesn't have yet are sent, at most 64 KB each. Off: nothing is asked for or shown, and the lists show MyDM's drawings.", Kind::Boolean, Default::Bool(true), Edit::Admin),
     def("ransomware.retention_days", "cleanup", "Keep resolved ransomware incidents for", "Resolved ransomware incidents older than this are deleted by the nightly cleanup. Open ones stay (docs/contracts/v1.md §47).", int(1, 3650, "days"), Default::Int(365), Edit::Admin),
     def("location.retention_days", "cleanup", "Keep device locations for", "Location reports older than this are deleted by the nightly cleanup (docs/contracts/v1.md §42).", int(1, 3650, "days"), Default::Int(30), Edit::Admin),
     def("history.report_days", "cleanup", "Keep settings reports for", "Each device's settings reports older than this are deleted by the nightly cleanup; the newest report of each device stays. 0 keeps them all.", int(0, 3650, "days"), Default::Int(90), Edit::Admin),

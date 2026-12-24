@@ -35,6 +35,8 @@ interface Plan {
   files: Blob[];
   file_bytes: number;
   delete_files: boolean;
+  agent_packages?: { sha256: string; flavour: string; version: string; size: number }[];
+  agent_bytes?: number;
 }
 interface Summary {
   revoked?: number;
@@ -44,6 +46,8 @@ interface Summary {
   deleted_files?: number;
   deleted_bytes?: number;
   kept_in_use?: number;
+  agent_packages_removed?: number;
+  agent_package_bytes?: number;
 }
 interface Run {
   id: string;
@@ -95,7 +99,7 @@ export function CleanupReport({ canRun }: { canRun: boolean }) {
     setBusy(false);
   };
   const runNow = async () => {
-    if (!window.confirm(t("Run the cleanup now? Replaced update approvals are revoked and old app versions retired; unused files are deleted only if Delete unused files is on."))) return;
+    if (!window.confirm(t("Run the cleanup now? Replaced update approvals are revoked and old app versions retired; replaced agent packages are deleted if Remove replaced packages is on, unused files only if Delete unused files is on."))) return;
     setBusy(true);
     setMsg(null);
     try {
@@ -103,9 +107,10 @@ export function CleanupReport({ canRun }: { canRun: boolean }) {
       const s = r.summary;
       setMsg({
         ok: true,
-        text: t("Cleanup done: {revoked} approvals revoked, {retired} app versions retired, {deleted} files deleted.", {
+        text: t("Cleanup done: {revoked} approvals revoked, {retired} app versions retired, {packages} agent packages and {deleted} files deleted.", {
           revoked: s.revoked ?? 0,
           retired: s.retired ?? 0,
+          packages: s.agent_packages_removed ?? 0,
           deleted: s.deleted_files ?? 0,
         }),
       });
@@ -141,6 +146,9 @@ export function CleanupReport({ canRun }: { canRun: boolean }) {
             <li>{tn(plan.revoke.length, "revoke {n} replaced update approval", "revoke {n} replaced update approvals")}</li>
             <li>{tn(plan.retire.length, "retire {n} old app version", "retire {n} old app versions")}</li>
             {(plan.drivers?.length ?? 0) > 0 && <li>{tn(plan.drivers?.length ?? 0, "release the file of {n} driver no group needs", "release the files of {n} drivers no group needs")}</li>}
+            {(plan.agent_packages?.length ?? 0) > 0 && (
+              <li>{tn(plan.agent_packages?.length ?? 0, "delete {n} replaced agent package ({size})", "delete {n} replaced agent packages ({size})", { size: formatBytes(plan.agent_bytes ?? 0) })}</li>
+            )}
             <li>
               {plan.delete_files
                 ? tn(plan.files.length, "delete {n} unused file ({size})", "delete {n} unused files ({size})", { size: formatBytes(plan.file_bytes) })
@@ -187,6 +195,27 @@ export function CleanupReport({ canRun }: { canRun: boolean }) {
             </table>
           )}
           <More total={plan.retire.length} />
+          {!!plan.agent_packages?.length && (
+            <table>
+              <thead>
+                <tr>
+                  <th>{t("Agent package")}</th>
+                  <th>{t("Version")}</th>
+                  <th>{t("Size")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {plan.agent_packages.slice(0, SHOW).map((p) => (
+                  <tr key={p.sha256}>
+                    <td>{p.flavour}</td>
+                    <td>{p.version}</td>
+                    <td>{formatBytes(p.size)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          <More total={plan.agent_packages?.length ?? 0} />
           {plan.files.length > 0 && (
             <table>
               <thead>
@@ -222,6 +251,7 @@ export function CleanupReport({ canRun }: { canRun: boolean }) {
               <th>{t("By")}</th>
               <th>{t("Approvals revoked")}</th>
               <th>{t("App versions retired")}</th>
+              <th>{t("Agent packages deleted")}</th>
               <th>{t("Unused files")}</th>
               <th>{t("Files deleted")}</th>
             </tr>
@@ -233,6 +263,10 @@ export function CleanupReport({ canRun }: { canRun: boolean }) {
                 <td>{r.triggered_by}</td>
                 <td>{r.finished_at ? r.summary.revoked ?? 0 : t("running")}</td>
                 <td>{r.summary.retired ?? "—"}</td>
+                <td>
+                  {r.summary.agent_packages_removed ?? "—"}
+                  {r.summary.agent_package_bytes ? ` (${formatBytes(r.summary.agent_package_bytes)})` : ""}
+                </td>
                 <td>
                   {r.summary.unused_files ?? "—"}
                   {r.summary.unused_bytes ? ` (${formatBytes(r.summary.unused_bytes)})` : ""}

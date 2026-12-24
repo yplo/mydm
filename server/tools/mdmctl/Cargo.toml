@@ -35,7 +35,7 @@ mdm-api.workspace = true
 mdm-core.workspace = true
 ed25519-dalek.workspace = true
 mdm-content.workspace = true
-mdm-db.workspace = true
+mdm-db = { workspace = true, features = ["test-support"] }
 mdm-device.workspace = true
 mdm-saml = { workspace = true, features = ["test-idp"] }
 mdm-signer.workspace = true

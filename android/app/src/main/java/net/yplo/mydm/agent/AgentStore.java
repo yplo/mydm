@@ -232,6 +232,16 @@ public final class AgentStore {
         writeAtomic("app-provenance.json", s.toString().getBytes(StandardCharsets.UTF_8));
     }
 
+    /** Removal requests: the server's answer and a running notice (RemovalManager); never null. */
+    public synchronized JSONObject removal() {
+        JSONObject s = readJson("removal.json");
+        return s != null ? s : new JSONObject();
+    }
+
+    public synchronized void saveRemoval(JSONObject s) {
+        writeAtomic("removal.json", s.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
     /** After an offline code was used the secret must be rotated (PLAN.md key inventory). */
     public synchronized void markOfflineSecretUsed() {
         JSONObject c = config();
@@ -241,7 +251,7 @@ public final class AgentStore {
 
     /** Forget everything (after unenroll). */
     public synchronized void clear() {
-        for (String n : new String[]{"config.json", "state.json", "backend.json", "credential.bin", "offline_secret.bin", "breakglass.bin", "pending_enroll.json", "pending_token.bin", "events.json", "status.json", "app-provenance.json", "locations.json", "lost_mode.json", "contact_loss.json"}) {
+        for (String n : new String[]{"config.json", "state.json", "backend.json", "credential.bin", "offline_secret.bin", "breakglass.bin", "pending_enroll.json", "pending_token.bin", "events.json", "status.json", "app-provenance.json", "locations.json", "lost_mode.json", "contact_loss.json", "removal.json"}) {
             //noinspection ResultOfMethodCallIgnored
             new File(dir, n).delete();
         }

@@ -21,7 +21,8 @@ pub const SETTING_TYPE: &str = "windows.update_source@1";
 const ACTOR: &str = "system:windows-update";
 
 /// What to deliver: the value of `windows.update_source@1`, or `None` when MyDM leaves Windows
-/// Update alone. `Err` says what is missing. `mydm_address` is the address devices enroll with.
+/// Update alone. `Err` says what is missing. `mydm_address` is [`mydm_address`]'s. A name only
+/// MyDM's agents can use, given by hand, counts as none.
 pub fn desired(
     get: &dyn Fn(&str) -> Value,
     mydm_address: Option<&str>,
@@ -30,8 +31,11 @@ pub fn desired(
     let server = match text("windows_update.source").as_str() {
         "mydm" => {
             let own = text("windows_update.mydm_url");
-            if own.is_empty() {
-                mydm_address.unwrap_or_default().to_string()
+            if own.is_empty() || agents_only(&own) {
+                mydm_address
+                    .filter(|a| !agents_only(a))
+                    .unwrap_or_default()
+                    .to_string()
             } else {
                 own
             }
@@ -43,7 +47,7 @@ pub fn desired(
         return Err(if text("windows_update.source") == "wsus" {
             "give the address of your WSUS server, e.g. https://wsus.example:8531"
         } else {
-            "MyDM needs the address PCs reach it at: set MDM_PUBLIC_URL on the server, or give MyDM's address for Windows Update"
+            "MyDM needs an address Windows itself can reach: give MyDM's address for Windows Update (a name that starts with mydm-device. works only for MyDM's agents), or set MDM_PUBLIC_URL on the server"
         });
     }
     if server.len() > 300 {
@@ -57,9 +61,47 @@ pub fn desired(
     })))
 }
 
-/// The address devices enroll with, which also answers Windows Update.
+/// Whether only MyDM's agents can use this address: they connect to `<console name>` when
+/// `mydm-device.<console name>` has no DNS record (`mdm_core::device_address`); Windows can't.
+fn agents_only(address: &str) -> bool {
+    url::Url::parse(address)
+        .ok()
+        .and_then(|u| {
+            u.host_str()
+                .map(|h| mdm_core::device_address::dns_fallback(h).is_some())
+        })
+        .unwrap_or(false)
+}
+
+/// The console's address when Windows Update must use that instead of `device_url`, the address
+/// devices enroll with: that one is a name only agents can use, or its reverse proxy
+/// (`behind_proxy`) serves nothing but the agents' paths, with a certificate from MyDM's own CA.
+/// Only where the supervisor owns the console port, which passes Windows Update on.
+pub fn own_address(
+    device_url: &str,
+    console_url: Option<&str>,
+    behind_proxy: bool,
+) -> Option<String> {
+    let device = url::Url::parse(device_url).ok()?;
+    let name = device
+        .host_str()
+        .and_then(mdm_core::device_address::dns_fallback);
+    if name.is_none() && !behind_proxy {
+        return None;
+    }
+    let console = console_url
+        .and_then(|c| url::Url::parse(c).ok())
+        .filter(|c| c.scheme() == "https" && c.host_str().is_some())
+        .map(|c| c.origin().ascii_serialization());
+    console.or_else(|| name.map(|n| format!("https://{n}")))
+}
+
+/// This server's address for Windows Update: the console's where Windows needs that, else the
+/// address devices enroll with, which also answers Windows Update.
 pub fn mydm_address(st: &AppState) -> Option<&str> {
-    st.install.as_ref().map(|i| i.server_url.as_str())
+    st.windows_update_url
+        .as_deref()
+        .or_else(|| st.install.as_ref().map(|i| i.server_url.as_str()))
 }
 
 /// [`desired`] for the stored settings.
@@ -160,6 +202,26 @@ mod tests {
     }
 
     #[test]
+    fn windows_gets_the_consoles_address_behind_a_proxy() {
+        let one_name = "https://mydm-device.mdm.example.org";
+        let console = Some("https://mdm.example.org/");
+        let own = |d, c, p| own_address(d, c, p);
+        let want = Some("https://mdm.example.org".to_string());
+        assert_eq!(own(one_name, console, true), want);
+        assert_eq!(own(one_name, None, false), want, "from the name itself");
+        assert_eq!(own(one_name, Some("http://localhost:8080"), true), want);
+        // The devices' own name in DNS: its proxy host still serves agents only.
+        assert_eq!(own("https://mdm-device.example.org", console, true), want);
+        assert_eq!(own("https://mdm-device.example.org", None, true), None);
+        // No proxy: the device API answers Windows itself, as before.
+        assert_eq!(own("https://mdm.example:8443", console, false), None);
+        assert_eq!(
+            own(one_name, Some("https://mdm.example.org:444"), true).as_deref(),
+            Some("https://mdm.example.org:444")
+        );
+    }
+
+    #[test]
     fn the_three_choices() {
         let mdm = Some("https://mdm.example:8443");
         assert_eq!(value(&[], mdm), Ok(None), "left alone unless chosen");
@@ -189,6 +251,20 @@ mod tests {
             "never MyDM's address"
         );
         assert!(value(&[("windows_update.source", "mydm")], None).is_err());
+        // A name only agents can use is never handed to Windows, whoever gave it.
+        let agents = "https://mydm-device.mdm.example.org";
+        assert!(value(&[("windows_update.source", "mydm")], Some(agents)).is_err());
+        let by_hand = [
+            ("windows_update.source", "mydm"),
+            ("windows_update.mydm_url", agents),
+        ];
+        assert!(value(&by_hand, Some(agents)).is_err());
+        assert_eq!(
+            value(&by_hand, Some("https://mdm.example.org"))
+                .unwrap()
+                .unwrap()["server_url"],
+            "https://mdm.example.org"
+        );
         assert!(value(&[("windows_update.source", "wsus")], mdm).is_err());
     }
 }

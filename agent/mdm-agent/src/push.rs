@@ -8,6 +8,7 @@
 //! push and the agent keeps polling.
 
 use crate::net::{self, Tls};
+use crate::network::{self, Changes};
 use crate::state::Store;
 use anyhow::{bail, Context, Result};
 use bytes::BytesMut;
@@ -25,12 +26,21 @@ pub const MQTT_PORT: u16 = 8883;
 const KEEPALIVE: Duration = Duration::from_secs(60);
 const MAX_PACKET: usize = 256 * 1024;
 
-/// Keep a push connection up for as long as the agent runs; `nudge` wakes the sync loop.
-pub async fn run(store: &Store, nudge: Arc<Notify>) {
+/// Keep a push connection up for as long as the agent runs; `nudge` wakes the sync loop. On a new
+/// network it connects again at once: the old connection would look alive for minutes.
+pub async fn run(store: &Store, nudge: Arc<Notify>, mut networks: Changes) {
     let mut failures = 0u32;
     loop {
         let started = std::time::Instant::now();
-        match connect_and_listen(store, &nudge).await {
+        networks.borrow_and_update();
+        let ended = tokio::select! {
+            r = connect_and_listen(store, &nudge) => r,
+            _ = network::changed(&mut networks) => {
+                failures = 0;
+                continue;
+            }
+        };
+        match ended {
             Ok(()) => failures = 0,
             Err(e) => {
                 if started.elapsed() > Duration::from_secs(300) {
@@ -41,7 +51,10 @@ pub async fn run(store: &Store, nudge: Arc<Notify>) {
             }
         }
         let wait = crate::agent::backoff(15, 900, failures);
-        tokio::time::sleep(Duration::from_secs(wait)).await;
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_secs(wait)) => {}
+            _ = network::changed(&mut networks) => failures = 0,
+        }
     }
 }
 

@@ -25,5 +25,6 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 <!-- modules:begin -->
 | File | What it holds |
 | --- | --- |
+| `cert_name.rs` | What a certificate is called, read from the certificate itself (docs/design/built-in-certificate-authority.md, "Certificate names"): its common name, else its first subject alternative name, its organization, or the start of its SHA-256. |
 | `lib.rs` | Built-in certificate authority (PLAN.md, "Built-in certificate authority"). |
 <!-- modules:end -->

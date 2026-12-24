@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Container engines inventory for Windows and Linux (PLAN.md, Device inventory and change
-//! history: container engines): Docker and Podman engines, how each runs, and their containers
-//! and images.
+//! history: container engines): the engines, how each runs, and their containers and images. This
+//! file reads Docker and Podman, `runtimes` the other container runtimes (containerd, CRI-O, LXC,
+//! LXD, Incus, systemd-nspawn, Apptainer) and `kubernetes` the clusters.
 //!
 //! Everything here is read-only. The agent never starts, stops, pulls or removes anything, and
 //! never wakes an engine that isn't running:
@@ -29,24 +30,70 @@
 //! Reported as the inventory section `containers`. Left out of the enrollment request and dropped
 //! when a server refuses it, so a new agent still works with an older server.
 
-use crate::sys::Sys;
+use crate::sys::{Output, Sys};
 use mdm_core::containers::{port_string, short_id, Container, Containers, Engine, Image};
 use mdm_core::Platform;
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 pub use mdm_core::containers::SECTION;
 
-/// Every engine on this machine with its containers and images. Empty lists when there is no
-/// engine, so a removed engine also leaves the server's copy (unchanged hashes aren't resent).
+mod kubernetes;
+mod runtimes;
+
+/// The last report, to fill in what doesn't answer later (in the agent's state folder).
+const LAST: &str = "containers-last.json";
+
+/// Every engine and cluster on this machine with what it holds. Empty lists when there is none,
+/// so a removed engine also leaves the server's copy (unchanged hashes aren't resent).
 pub fn collect(sys: &dyn Sys) -> Containers {
     let mut out = Containers::default();
     match sys.platform() {
         Platform::Windows => windows(sys, &mut out),
         _ => linux(sys, &mut out),
     }
-    out
+    kubernetes::in_desktop_engines(&mut out);
+    mdm_core::containers::fit(out)
+}
+
+/// [`collect`] for a report to the server: an engine or cluster that runs but doesn't answer, or
+/// that is stopped for now, keeps the lists it had in the last report (`dir` is the agent's state
+/// folder), so it doesn't look as if everything on it was removed.
+pub fn report(sys: &dyn Sys, dir: &Path) -> Containers {
+    let mut now = collect(sys);
+    let file = dir.join(LAST);
+    let last = sys
+        .read_string(&file)
+        .ok()
+        .flatten()
+        .and_then(|t| serde_json::from_str::<Containers>(&t).ok());
+    if let Some(last) = &last {
+        mdm_core::containers::keep_last(&mut now, last);
+        now = mdm_core::containers::fit(now);
+    }
+    // Only where there is something to keep, and only when it changed.
+    let matters = !now.clusters.is_empty() || now.engines.iter().any(|e| e.answered.is_some());
+    if (matters || last.is_some()) && last.as_ref() != Some(&now) {
+        if let Ok(text) = serde_json::to_vec(&now) {
+            if let Err(e) = sys.write(&file, &text, 0o600) {
+                tracing::debug!(error = %e, "container inventory not kept");
+            }
+        }
+    }
+    now
+}
+
+/// Run a command that only lists something, stopped after a minute where the system has
+/// `timeout`: a runtime that hangs must not hold up the round.
+fn limited(sys: &dyn Sys, program: &str, args: &[&str]) -> std::io::Result<Output> {
+    const TIMEOUT: &str = "/usr/bin/timeout";
+    if !sys.path_exists(Path::new(TIMEOUT)) {
+        return sys.run(program, args);
+    }
+    let mut a = vec!["60", program];
+    a.extend_from_slice(args);
+    sys.run(TIMEOUT, &a)
 }
 
 // ---- Engine API (Docker and Podman's Docker-compatible API) ----
@@ -82,6 +129,7 @@ struct ApiEngine {
     /// `/info` ID, to tell the same engine behind two pipes.
     id: Option<String>,
     desktop: bool,
+    rancher: bool,
 }
 
 /// Ask an engine API endpoint who it is. `None` when nothing answers.
@@ -99,14 +147,22 @@ fn api_engine(sys: &dyn Sys, endpoint: &str) -> Option<ApiEngine> {
     let os = s(&info, "OperatingSystem");
     let desktop = platform.contains("Docker Desktop")
         || os.as_deref().is_some_and(|o| o.contains("Docker Desktop"));
+    let rancher = os.as_deref().is_some_and(|o| o.contains("Rancher Desktop"));
     let rootless = info["SecurityOptions"].as_array().map(|o| {
         o.iter()
             .filter_map(Value::as_str)
             .any(|o| o.contains("name=rootless"))
     });
     let kernel = s(&info, "KernelVersion").or_else(|| s(&version, "KernelVersion"));
+    let oci_runtimes = info["Runtimes"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(name, _)| name.clone())
+        .collect();
     let engine = Engine {
         key: String::new(),
+        oci_runtimes,
         kind: if podman { "podman" } else { "docker" }.into(),
         version: s(&version, "Version"),
         api_version: s(&version, "ApiVersion"),
@@ -122,12 +178,13 @@ fn api_engine(sys: &dyn Sys, endpoint: &str) -> Option<ApiEngine> {
         storage_driver: s(&info, "Driver"),
         cpus: info["NCPU"].as_u64(),
         memory_bytes: info["MemTotal"].as_u64(),
-        extra: BTreeMap::new(),
+        ..Default::default()
     };
     Some(ApiEngine {
         engine,
         id: s(&info, "ID"),
         desktop,
+        rancher,
     })
 }
 
@@ -157,7 +214,7 @@ fn api_lists(sys: &dyn Sys, endpoint: &str, key: &str, out: &mut Containers) {
                         .collect()
                 })
                 .unwrap_or_default();
-            out.containers.push(Container {
+            let mut k = Container {
                 engine: key.into(),
                 name,
                 id: s(c, "Id").map(|i| short_id(&i)),
@@ -167,9 +224,11 @@ fn api_lists(sys: &dyn Sys, endpoint: &str, key: &str, out: &mut Containers) {
                 ports,
                 created: rfc3339(c["Created"].as_i64()),
                 project: label_project(&c["Labels"]),
-                pod: None,
-                extra: BTreeMap::new(),
-            });
+                ..Default::default()
+            };
+            if kubernetes::from_labels(&mut k, &c["Labels"], out) {
+                out.containers.push(k);
+            }
         }
     }
     if let Some(list) = api_json(sys, endpoint, "/images/json") {
@@ -181,7 +240,7 @@ fn api_lists(sys: &dyn Sys, endpoint: &str, key: &str, out: &mut Containers) {
                 tags: tags(&i["RepoTags"]),
                 size_bytes: i["Size"].as_u64(),
                 created: rfc3339(i["Created"].as_i64()),
-                extra: BTreeMap::new(),
+                ..Default::default()
             });
         }
     }
@@ -297,12 +356,11 @@ fn windows_homes(sys: &dyn Sys) -> Vec<(String, String)> {
 }
 
 fn windows(sys: &dyn Sys, out: &mut Containers) {
-    let machines = machine_configs(sys, &windows_homes(sys), &["wsl", "hyperv"]);
-    let mut pipes: Vec<String> = sys
-        .named_pipes()
-        .into_iter()
-        .filter(|p| engine_pipe(p))
-        .collect();
+    let homes = windows_homes(sys);
+    let machines = machine_configs(sys, &homes, &["wsl", "hyperv"]);
+    let all_pipes = sys.named_pipes();
+    runtimes::windows(sys, &all_pipes, out);
+    let mut pipes: Vec<String> = all_pipes.into_iter().filter(|p| engine_pipe(p)).collect();
     // Podman's own pipes first, so an engine also behind `docker_engine` gets its machine name.
     pipes.sort_by_key(|p| (!p.starts_with("podman"), p.clone()));
     let pipe_set: BTreeSet<String> = pipes.iter().cloned().collect();
@@ -358,6 +416,10 @@ fn windows(sys: &dyn Sys, out: &mut Containers) {
                     .is_some_and(|k| k.to_lowercase().contains("wsl"));
                 e.vm = Some(if wsl { "wsl" } else { "hyperv" }.into());
             }
+        } else if found.rancher {
+            e.key = "docker:rancher-desktop".into();
+            e.mode = Some("rancher_desktop".into());
+            e.vm = Some("wsl".into());
         } else {
             e.key = "docker".into();
             e.mode = Some("service".into());
@@ -392,7 +454,7 @@ fn windows(sys: &dyn Sys, out: &mut Containers) {
             storage_driver: None,
             cpus: m.cpus,
             memory_bytes: m.memory_bytes,
-            extra: BTreeMap::new(),
+            ..Default::default()
         });
     }
     // Docker Desktop installed but not running.
@@ -411,6 +473,7 @@ fn windows(sys: &dyn Sys, out: &mut Containers) {
             ));
         }
     }
+    kubernetes::in_homes(sys, &homes, out);
 }
 
 fn stopped(key: &str, kind: &str, version: Option<String>, mode: &str) -> Engine {
@@ -418,20 +481,9 @@ fn stopped(key: &str, kind: &str, version: Option<String>, mode: &str) -> Engine
         key: key.into(),
         kind: kind.into(),
         version,
-        api_version: None,
         mode: Some(mode.into()),
-        rootless: None,
-        vm: None,
-        machine: None,
-        user: None,
         running: Some(false),
-        os: None,
-        kernel: None,
-        arch: None,
-        storage_driver: None,
-        cpus: None,
-        memory_bytes: None,
-        extra: BTreeMap::new(),
+        ..Default::default()
     }
 }
 
@@ -496,9 +548,13 @@ fn find_binary(sys: &dyn Sys, name: &str) -> Option<String> {
     .find(|p| sys.path_exists(Path::new(p)))
 }
 
-/// `Docker version 27.3.1, build ce12230` / `podman version 5.2.2` → the version.
+/// `Docker version 27.3.1, build ce12230` / `podman version 5.2.2` /
+/// `containerd github.com/containerd/containerd v1.7.22 7f7fdf5` → the version.
 fn cli_version(sys: &dyn Sys, bin: &str) -> Option<String> {
-    let o = sys.run(bin, &["--version"]).ok().filter(|o| o.ok())?;
+    if bin.is_empty() {
+        return None;
+    }
+    let o = limited(sys, bin, &["--version"]).ok().filter(|o| o.ok())?;
     o.stdout
         .split_whitespace()
         .nth(2)
@@ -569,6 +625,15 @@ fn linux(sys: &dyn Sys, out: &mut Containers) {
             .push(stopped("docker", "docker", version, "service"));
     }
 
+    kubernetes::collect(sys, &procs, out);
+    runtimes::linux(sys, &procs, &users, out);
+    runtimes::system_containers(sys, &procs, out);
+    podman(sys, &users, out);
+    // Last: it fills in clusters found by their containers.
+    kubernetes::in_homes(sys, &kubernetes::linux_homes(&users), out);
+}
+
+fn podman(sys: &dyn Sys, users: &[User], out: &mut Containers) {
     // Podman: no daemon; its own list commands.
     let Some(podman) = find_binary(sys, "podman") else {
         return;
@@ -662,7 +727,8 @@ fn podman_engine(
         storage_driver: s(&info["store"], "graphDriverName"),
         cpus: host["cpus"].as_u64(),
         memory_bytes: host["memTotal"].as_u64(),
-        extra: BTreeMap::new(),
+        oci_runtimes: s(&host["ociRuntime"], "name").into_iter().collect(),
+        ..Default::default()
     });
     if let Some(list) = podman_json(sys, podman, as_user, &["ps", "-a", "--format", "json"]) {
         for c in list.as_array().into_iter().flatten() {
@@ -693,7 +759,7 @@ fn podman_engine(
                         .collect()
                 })
                 .unwrap_or_default();
-            out.containers.push(Container {
+            let mut k = Container {
                 engine: key.clone(),
                 name,
                 id: s(c, "Id").map(|i| short_id(&i)),
@@ -704,8 +770,11 @@ fn podman_engine(
                 created: rfc3339(c["Created"].as_i64()),
                 project: label_project(&c["Labels"]),
                 pod: s(c, "PodName"),
-                extra: BTreeMap::new(),
-            });
+                ..Default::default()
+            };
+            if kubernetes::from_labels(&mut k, &c["Labels"], out) {
+                out.containers.push(k);
+            }
         }
     }
     if let Some(list) = podman_json(sys, podman, as_user, &["images", "--format", "json"]) {
@@ -720,14 +789,14 @@ fn podman_engine(
                     .collect(),
                 size_bytes: i["Size"].as_u64(),
                 created: rfc3339(i["Created"].as_i64()),
-                extra: BTreeMap::new(),
+                ..Default::default()
             });
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::sys::FakeSys;
 
@@ -769,11 +838,11 @@ mod tests {
         assert_eq!(
             keys,
             vec![
-                "podman:machine:podman-machine-default",
-                "podman:machine:other"
+                "podman:machine:other",
+                "podman:machine:podman-machine-default"
             ]
         );
-        let e = &c.engines[0];
+        let e = &c.engines[1];
         assert_eq!(e.kind, "podman");
         assert_eq!(e.version.as_deref(), Some("5.4.0"));
         assert_eq!(e.mode.as_deref(), Some("podman_machine"));
@@ -781,7 +850,7 @@ mod tests {
         assert_eq!(e.rootless, Some(false));
         assert_eq!(e.user.as_deref(), Some("alice"));
         assert_eq!(e.running, Some(true));
-        let stopped = &c.engines[1];
+        let stopped = &c.engines[0];
         assert_eq!(stopped.running, Some(false));
         assert_eq!(stopped.rootless, Some(true));
         assert_eq!(stopped.memory_bytes, Some(1024 * 1024 * 1024));
@@ -831,7 +900,7 @@ mod tests {
         assert_eq!(c.engines[0].version.as_deref(), Some("4.36.0"));
     }
 
-    fn proc(sys: &FakeSys, pid: u32, comm: &str, uid: u32) {
+    pub(crate) fn proc(sys: &FakeSys, pid: u32, comm: &str, uid: u32) {
         sys.put(&format!("/proc/{pid}/comm"), &format!("{comm}\n"));
         sys.put(
             &format!("/proc/{pid}/status"),
@@ -946,6 +1015,41 @@ mod tests {
         let c = collect(&sys);
         assert_eq!(c.engines[0].version.as_deref(), Some("5.2.2"));
         assert_eq!(sys.ran(), vec!["/usr/bin/podman --version"]);
+    }
+
+    #[test]
+    fn a_cluster_that_is_restarting_keeps_its_lists() {
+        let sys = FakeSys::new(Platform::Linux);
+        let dir = Path::new("/var/lib/mydm");
+        // No cluster: nothing is written.
+        report(&sys, dir);
+        assert!(sys.list_dir(dir).unwrap().is_empty());
+
+        sys.put("/usr/local/bin/k3s", "");
+        proc(&sys, 700, "k3s-server", 0);
+        let get = "/usr/local/bin/k3s kubectl --request-timeout=20s get";
+        sys.answer(get, 0, r#"{"items":[]}"#);
+        sys.answer(
+            &format!("{get} --raw /version"),
+            0,
+            r#"{"gitVersion":"v1.34.6+k3s1"}"#,
+        );
+        sys.answer(
+            &format!("{get} nodes"),
+            0,
+            r#"{"items":[{"metadata":{"name":"n1"},"status":{}}]}"#,
+        );
+        assert_eq!(report(&sys, dir).nodes.len(), 1);
+        sys.answer(&format!("{get} --raw /version"), 1, "");
+        for _ in 0..2 {
+            let c = report(&sys, dir);
+            assert_eq!(c.clusters[0].answered, Some(false));
+            assert_eq!(c.nodes.len(), 1);
+        }
+        // Uninstalled: gone.
+        sys.remove(Path::new("/usr/local/bin/k3s")).unwrap();
+        let c = report(&sys, dir);
+        assert!(c.clusters.is_empty() && c.nodes.is_empty());
     }
 
     #[test]

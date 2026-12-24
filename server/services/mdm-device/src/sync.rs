@@ -252,6 +252,12 @@ pub async fn acks(
             )
             .await?;
             crate::scripts::on_ack(&mut tx, r.command_id, r.status, r.detail.as_deref()).await?;
+        } else if r.status == CommandStatus::Done
+            && mdm_db::removal_requests::ran_cancelled(&mut tx, dev.id, r.command_id).await?
+        {
+            // The device had the unenroll before an admin took the approval back, and has left.
+            retire_if_final(&mut tx, &dev, r.command_id, r.status).await?;
+            accepted += 1;
         }
     }
     devices::touch(&mut tx, dev.id).await?;

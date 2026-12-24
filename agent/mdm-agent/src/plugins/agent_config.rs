@@ -73,6 +73,50 @@ impl Plugin for Helpdesk {
     }
 }
 
+/// `mdm.removal_request@1`: whether people may ask to take the device out of management (read by
+/// `crate::removal`); reported compliant.
+pub struct RemovalRequests;
+
+impl Plugin for RemovalRequests {
+    fn name(&self) -> &'static str {
+        "mdm.removal_request"
+    }
+    fn majors(&self) -> &'static [u32] {
+        &[1]
+    }
+    fn platforms(&self) -> &'static [Platform] {
+        &[Platform::Windows, Platform::Linux, Platform::Freebsd]
+    }
+    fn apply(&self, _: &dyn Sys, _: &str, _: &Value, _: Option<&Value>) -> Applied {
+        Applied::ok(false, None)
+    }
+    fn remove(&self, _: &dyn Sys, _: &Value) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// `mdm.device_naming@1`: how the server names the device (carried out by the server); reported
+/// compliant.
+pub struct DeviceNaming;
+
+impl Plugin for DeviceNaming {
+    fn name(&self) -> &'static str {
+        "mdm.device_naming"
+    }
+    fn majors(&self) -> &'static [u32] {
+        &[1]
+    }
+    fn platforms(&self) -> &'static [Platform] {
+        &[Platform::Windows, Platform::Linux, Platform::Freebsd]
+    }
+    fn apply(&self, _: &dyn Sys, _: &str, _: &Value, _: Option<&Value>) -> Applied {
+        Applied::ok(false, None)
+    }
+    fn remove(&self, _: &dyn Sys, _: &Value) -> Result<(), String> {
+        Ok(())
+    }
+}
+
 /// `mdm.content_sources@1`: the branch edges content is downloaded from first (read by
 /// `crate::content::sources`); reported compliant.
 pub struct ContentSources;
@@ -130,6 +174,8 @@ pub struct Numbers {
     /// How long a device address without a DNS record is remembered (`crate::net::resolve`);
     /// 0 = looked up for every connection.
     pub dns_memory_minutes: u64,
+    /// List installed games in the inventory (`crate::games`).
+    pub report_games: bool,
 }
 
 pub fn numbers(merged: Option<&MergedPolicy>) -> Numbers {
@@ -155,5 +201,9 @@ pub fn numbers(merged: Option<&MergedPolicy>) -> Numbers {
         dns_memory_minutes: get("dns_memory_minutes")
             .unwrap_or(crate::net::DEFAULT_DNS_MEMORY_MINUTES)
             .min(1440),
+        report_games: v
+            .and_then(|v| v.get("report_games"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     }
 }

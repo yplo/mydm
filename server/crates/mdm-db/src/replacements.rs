@@ -3,7 +3,9 @@
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Device replacements (docs/contracts/v1.md §43): an admin names the device new hardware
 //! replaces; enrollment links the new record to it; a background step wipes and retires the old
-//! one as chosen. Status `pending → enrolled → done`, or `cancelled` / `expired`.
+//! one as chosen. Status `pending → enrolled → done`, or `cancelled` / `expired`. With the setting
+//! `devices.replace_approval` on it starts as `waiting_approval`: a second admin makes it
+//! `approved` or `denied`, and starting it makes it `pending`.
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -12,6 +14,10 @@ use uuid::Uuid;
 
 /// What the admin chose for the old hardware (§43.3).
 pub const RETIRE_OLD: &[&str] = &["wipe_now", "wipe_on_contact", "retire", "overlap"];
+
+/// A replacement (`r`) of a live device (`d`) that waits for a second admin.
+pub const WAITING_SQL: &str =
+    "d.status <> 'retired' AND r.status = 'waiting_approval' AND r.expires_at > now()";
 
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct Replacement {
@@ -31,6 +37,11 @@ pub struct Replacement {
     pub expires_at: DateTime<Utc>,
     pub enrolled_at: Option<DateTime<Utc>>,
     pub completed_at: Option<DateTime<Utc>>,
+    /// How long the token or the serial waits once the replacement starts.
+    pub wait_hours: i32,
+    /// The second admin who approved or denied it, where one had to.
+    pub decided_by: Option<String>,
+    pub decided_at: Option<DateTime<Utc>>,
     /// Old device's hostname and serial, for lists (joined, not stored).
     #[sqlx(default)]
     pub old_hostname: Option<String>,
@@ -44,7 +55,7 @@ pub struct Replacement {
     pub old_group_id: Option<Uuid>,
 }
 
-const COLS: &str = "r.id, r.old_device_id, r.new_device_id, r.method, r.serial, r.platform, r.retire_old, r.overlap_days, r.token_id, r.status, r.wipe_command_id, r.requested_by, r.created_at, r.expires_at, r.enrolled_at, r.completed_at, d.hostname AS old_hostname, d.serial AS old_serial, d.status AS old_status, d.device_group_id AS old_group_id";
+const COLS: &str = "r.id, r.old_device_id, r.new_device_id, r.method, r.serial, r.platform, r.retire_old, r.overlap_days, r.token_id, r.status, r.wipe_command_id, r.requested_by, r.created_at, r.expires_at, r.enrolled_at, r.completed_at, r.wait_hours, r.decided_by, r.decided_at, d.hostname AS old_hostname, d.serial AS old_serial, d.status AS old_status, d.device_group_id AS old_group_id";
 const FROM: &str = "device_replacements r JOIN devices d ON d.id = r.old_device_id";
 
 pub struct NewReplacement<'a> {
@@ -57,6 +68,9 @@ pub struct NewReplacement<'a> {
     pub token_id: Option<Uuid>,
     pub requested_by: &'a str,
     pub expires_at: DateTime<Utc>,
+    pub wait_hours: i32,
+    /// `pending`, or `waiting_approval` when a second admin has to approve it first.
+    pub status: &'a str,
 }
 
 pub async fn create(
@@ -66,8 +80,8 @@ pub async fn create(
 ) -> sqlx::Result<Uuid> {
     sqlx::query_scalar(
         "INSERT INTO device_replacements
-           (id, tenant_id, old_device_id, method, serial, platform, retire_old, overlap_days, token_id, requested_by, expires_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+           (id, tenant_id, old_device_id, method, serial, platform, retire_old, overlap_days, token_id, requested_by, expires_at, wait_hours, status)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
          RETURNING id",
     )
     .bind(Uuid::now_v7())
@@ -81,8 +95,59 @@ pub async fn create(
     .bind(r.token_id)
     .bind(r.requested_by)
     .bind(r.expires_at)
+    .bind(r.wait_hours)
+    .bind(r.status)
     .fetch_one(conn)
     .await
+}
+
+/// The second admin's answer to a waiting request; an approved one waits `wait_hours` again to be
+/// started. Returns whether it was still waiting.
+pub async fn decide(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    id: Uuid,
+    approve: bool,
+    by: &str,
+) -> sqlx::Result<bool> {
+    Ok(sqlx::query(
+        "UPDATE device_replacements
+            SET status = CASE WHEN $3 THEN 'approved' ELSE 'denied' END,
+                decided_by = $4, decided_at = now(),
+                expires_at = CASE WHEN $3 THEN now() + wait_hours * interval '1 hour' ELSE expires_at END,
+                completed_at = CASE WHEN $3 THEN NULL ELSE now() END
+          WHERE tenant_id = $1 AND id = $2 AND status = 'waiting_approval' AND expires_at > now()",
+    )
+    .bind(tenant_id)
+    .bind(id)
+    .bind(approve)
+    .bind(by)
+    .execute(conn)
+    .await?
+    .rows_affected()
+        > 0)
+}
+
+/// Start an approved replacement: it waits for its hardware from now on. Returns whether it was
+/// still approved (two admins starting it at once: one gets it).
+pub async fn start(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    id: Uuid,
+    token_id: Option<Uuid>,
+) -> sqlx::Result<bool> {
+    Ok(sqlx::query(
+        "UPDATE device_replacements
+            SET status = 'pending', token_id = $3, expires_at = now() + wait_hours * interval '1 hour'
+          WHERE tenant_id = $1 AND id = $2 AND status = 'approved' AND expires_at > now()",
+    )
+    .bind(tenant_id)
+    .bind(id)
+    .bind(token_id)
+    .execute(conn)
+    .await?
+    .rows_affected()
+        > 0)
 }
 
 pub async fn get(
@@ -99,7 +164,7 @@ pub async fn get(
     .await
 }
 
-/// The open (pending or enrolled) replacement of a device, if any.
+/// The replacement of a device that is under way (asked for, waiting or enrolled), if any.
 pub async fn open_for(
     conn: &mut PgConnection,
     tenant_id: Uuid,
@@ -107,7 +172,7 @@ pub async fn open_for(
 ) -> sqlx::Result<Option<Replacement>> {
     sqlx::query_as(&format!(
         "SELECT {COLS} FROM {FROM}
-          WHERE r.tenant_id = $1 AND r.old_device_id = $2 AND r.status IN ('pending', 'enrolled')"
+          WHERE r.tenant_id = $1 AND r.old_device_id = $2 AND r.status IN ('waiting_approval', 'approved', 'pending', 'enrolled')"
     ))
     .bind(tenant_id)
     .bind(old_device_id)
@@ -209,7 +274,7 @@ pub async fn finish(
 ) -> sqlx::Result<bool> {
     Ok(sqlx::query(
         "UPDATE device_replacements SET status = $3, completed_at = now()
-          WHERE tenant_id = $1 AND id = $2 AND status IN ('pending', 'enrolled')",
+          WHERE tenant_id = $1 AND id = $2 AND status IN ('waiting_approval', 'approved', 'pending', 'enrolled')",
     )
     .bind(tenant_id)
     .bind(id)
@@ -220,12 +285,12 @@ pub async fn finish(
         > 0)
 }
 
-/// Open replacements the background step looks at: pending ones (expiry) and enrolled ones
+/// Open replacements the background step looks at: those not enrolled yet (expiry) and enrolled ones
 /// (wipe due, old record retired).
 pub async fn open(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Vec<Replacement>> {
     sqlx::query_as(&format!(
         "SELECT {COLS} FROM {FROM}
-          WHERE r.tenant_id = $1 AND r.status IN ('pending', 'enrolled')
+          WHERE r.tenant_id = $1 AND r.status IN ('waiting_approval', 'approved', 'pending', 'enrolled')
           ORDER BY r.created_at"
     ))
     .bind(tenant_id)

@@ -10,7 +10,7 @@ use crate::state::{State, Store};
 use crate::sync;
 use crate::sys::Sys;
 use anyhow::{bail, Context, Result};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use mdm_core::api::{
     AckRequest, CommandResult, ComplianceReport, DeviceEvent, EnrollRequest, EnrollResponse,
     InventoryReportResponse, SyncResponse,
@@ -160,6 +160,7 @@ pub async fn enroll_with(
         clock: None,
         disk_pin_change: None,
         accounts_checked_at: None,
+        round_version: None,
         server,
         ca_sha256: a.ca_sha256,
         root_cas: roots,
@@ -182,10 +183,12 @@ pub async fn enroll_with(
         server_device_api: vec![],
         poll_interval_secs: e.poll_interval_secs.map(u64::from).unwrap_or(300),
         mqtt_port: None,
+        report_games: false,
         applied: Default::default(),
         offline_secret: e.offline_secret,
         inventory_hashes: Default::default(),
         inventory_at: None,
+        inventory_host: None,
         last_sync: None,
         last_ok_started: None,
         last_error: None,
@@ -224,6 +227,14 @@ pub struct Round {
 }
 
 const INVENTORY_EVERY_SECS: i64 = 6 * 3600;
+
+/// Every few hours, and at once when the computer has another host name: on Windows a new name
+/// (contract §65) counts only after a restart, long after the command's own round.
+fn inventory_due(st: &State, now: DateTime<Utc>, host: Option<&str>) -> bool {
+    st.inventory_at
+        .is_none_or(|t| (now - t).num_seconds() > INVENTORY_EVERY_SECS)
+        || (host.is_some() && host != st.inventory_host.as_deref())
+}
 const DISCOVERY_EVERY_HOURS: i64 = 24;
 
 /// Ask for signed time and act on it (crate::clock); problems go into the round's list.
@@ -282,6 +293,7 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
         bail!("lab build that never syncs (MDM_AGENT_LAB_FAIL_SYNC)");
     }
     let mut st = store.load()?.context("not enrolled")?;
+    crate::update::new_version(&mut st, net::AGENT_VERSION);
     // For troubleshooting (log level debug, mdm.agent_storage@1): one line per round.
     tracing::debug!(device = %st.device_id, "sync round starting");
     // App control keeps its book next to the state (also for undoing its pins on unenroll).
@@ -376,8 +388,18 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
     let mut acks: Vec<CommandResult> = o.acks;
     for c in &o.commands {
         let (status, detail) = run_command(sys, plugins, &store.dir, &mut st, c, &mut out);
+        if status == CommandStatus::Pending {
+            continue; // a removal notice runs: acknowledged when it is carried out
+        }
         out.commands_run.push((c.command_type, status));
         acks.push(sync::result(c.command_id, status, &detail, Utc::now()));
+    }
+    // A removal notice whose command the server no longer hands out is over.
+    let handed: Vec<_> = o.commands.iter().map(|c| c.command_id).collect();
+    if !out.not_modified {
+        if let Err(e) = crate::removal::settle(&store.dir, &handed) {
+            out.problems.push(format!("removal notice: {e:#}"));
+        }
     }
     // Keep the seen-command list before acking, so a crash never runs a command twice.
     store.save(&st)?;
@@ -434,6 +456,22 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
     // Silent single sign-on: keep the sessions of people signed in to the OS (contract §41).
     crate::device_sso::tick(&store.dir, sys, true).await;
 
+    // MyDM answered: a relaxation by the network troubleshooter ends, so this round applies
+    // the whole policy again, and its reports go to the server (docs/design/network-troubleshooter.md).
+    crate::netcheck::contact(&store.dir);
+    let net_reports = crate::netcheck::pending_reports(&store.dir);
+    if !net_reports.is_empty() {
+        let body = mdm_core::netcheck::Reports {
+            reports: net_reports,
+        };
+        match client.post("/device/v1/network-reports", &body).await {
+            // An older server answers 404: keep them for `mydm-agent netcheck`.
+            Ok(r) if r.status.is_success() => crate::netcheck::reports_sent(&store.dir),
+            Ok(_) => {}
+            Err(e) => out.problems.push(format!("network reports: {e:#}")),
+        }
+    }
+
     // Policy.
     let mut round_gate: Option<std::sync::Arc<crate::schedule::Gate>> = None;
     if let Some(m) = &o.merged {
@@ -472,6 +510,8 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
             let setup = crate::device_setup::prepare(&store.dir, sys, &m, now);
             let setup_changed = setup.changed;
             let _setup = crate::device_setup::enter(setup);
+            let _vault = crate::credentials::enter(&m, &st.vault);
+            crate::plugins::server_access::note_own_server(sys, &st.server);
             out.settings = plugins::apply_all(plugins, sys, &m, &mut st.applied);
             crate::content::say_waiting(&mut out.settings, &m, &fetched.waiting);
             if crate::device_setup::settle(&store.dir, sys, &m, &st.applied, now) || setup_changed {
@@ -576,6 +616,7 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
     }
     if o.merged.is_some() {
         st.mqtt_port = numbers.mqtt_port;
+        st.report_games = numbers.report_games;
     }
     crate::net::set_dns_memory_minutes(numbers.dns_memory_minutes);
     // Self-update: the outcome of an update this agent (or its predecessor) started.
@@ -672,20 +713,20 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
     }
 
     // Inventory, every few hours (only changed sections).
-    if st
-        .inventory_at
-        .is_none_or(|t| (now - t).num_seconds() > INVENTORY_EVERY_SECS)
-    {
+    let host = crate::inventory::hostname();
+    if inventory_due(&st, now, host.as_deref()) {
         let mut all = crate::inventory::collect(sys);
         crate::inventory::add_clock(&mut all, st.clock.as_ref());
         crate::password_reset::add_inventory(&mut all, sys, &store.dir, &st);
         crate::app_origin::annotate(&mut all, &store.dir);
+        crate::app_icons::annotate(&mut all, &store.dir, sys);
         if let Some(p) = crate::provenance::section(&store.dir) {
             all.insert(mdm_core::provenance::SECTION.into(), p);
         }
         if let Some(s) = crate::device_setup::section(&store.dir, sys) {
             all.insert(mdm_core::device_setup::SECTION.into(), s);
         }
+        crate::inventory::add_games(&mut all, sys, st.report_games, &st.inventory_hashes);
         let mut inv = crate::inventory::changed(all, &st.inventory_hashes);
         let mut resp = client.post("/device/v1/inventory", &inv).await?;
         // A server older than the security tools inventory refuses unknown sections with 400:
@@ -701,8 +742,10 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
             resp = client.post("/device/v1/inventory", &inv).await?;
         }
         let r: InventoryReportResponse = resp.ok()?.json()?;
+        crate::app_icons::send(&client, &store.dir, &r).await;
         st.inventory_hashes = r.hashes;
         st.inventory_at = Some(now);
+        st.inventory_host = host;
         st.accounts_checked_at = Some(now);
     } else if crate::password_reset::accounts_check_due(st.accounts_checked_at, now) {
         // Between inventories: an account made or changed since shows up in the console's
@@ -727,6 +770,11 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
         }
     }
 
+    // Removal requests: the server's answer to an open one.
+    if let Err(e) = crate::removal::refresh(&client, &store.dir, &merged).await {
+        tracing::warn!(error = %format!("{e:#}"), "removal request");
+    }
+
     // Windows 7: the Aero look once the graphics are rated (crate::aero).
     crate::aero::check(sys, &store.dir);
 
@@ -748,9 +796,12 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
     st.last_sync = Some(crate::clock::now());
     st.last_ok_started = Some(now.timestamp());
     st.last_error = None;
+    st.round_version = Some(net::AGENT_VERSION.into());
     st.reenroll_since = None;
     crate::contact_loss::contact(&store.dir);
-    out.next_secs = st.poll_interval_secs;
+    out.next_secs = st
+        .poll_interval_secs
+        .min(crate::removal::next_round(&store.dir).unwrap_or(u64::MAX));
     store.save(&st)?;
     crate::update::mark_healthy(&store.dir);
     Ok(out)
@@ -808,6 +859,10 @@ async fn recover(
     st.seen_commands = tmp.seen_commands;
     out.problems = o.problems;
     out.problems.push(why);
+    let handed: Vec<_> = o.commands.iter().map(|c| c.command_id).collect();
+    if let Err(e) = crate::removal::settle(&store.dir, &handed) {
+        out.problems.push(format!("removal notice: {e:#}"));
+    }
     let mut acks = o.acks;
     for c in o
         .commands
@@ -815,6 +870,9 @@ async fn recover(
         .filter(|c| matches!(c.command_type, CommandType::Unenroll | CommandType::Wipe))
     {
         let (status, detail) = run_command(sys, plugins, &store.dir, &mut st, c, &mut out);
+        if status == CommandStatus::Pending {
+            continue; // a removal notice runs: acknowledged when it is carried out
+        }
         out.commands_run.push((c.command_type, status));
         acks.push(sync::result(c.command_id, status, &detail, Utc::now()));
     }
@@ -831,7 +889,10 @@ async fn recover(
         store.clear()?;
         remove_agent(sys, &mut out);
     }
-    out.next_secs = st.poll_interval_secs.max(3600);
+    out.next_secs = st
+        .poll_interval_secs
+        .max(3600)
+        .min(crate::removal::next_round(&store.dir).unwrap_or(u64::MAX));
     Ok(out)
 }
 
@@ -919,42 +980,17 @@ fn run_command(
         CommandType::Message if text.is_empty() => {
             (CommandStatus::Failed, "no message text".into())
         }
-        CommandType::Message if linux => {
-            // Logged-in terminals get it through wall; a headless server's screen (the system
-            // console) gets it too, so it shows at a login prompt.
-            let console = sys
-                .run(
-                    "sh",
-                    &["-c", "printf '\\n%s\\n' \"$1\" > /dev/console", "sh", &text],
-                )
-                .is_ok_and(|o| o.ok());
-            // On standard input: FreeBSD's and BusyBox's `wall` take a file name as their
-            // argument, util-linux's reads standard input when given none.
-            let wall = match sys.run_input(
-                "wall",
-                &[],
-                format!(
-                    "{text}
-"
-                )
-                .as_bytes(),
-            ) {
-                Ok(o) if o.ok() => (CommandStatus::Done, String::new()),
-                Ok(o) => (
-                    CommandStatus::Failed,
-                    format!("wall exited {}: {}", o.code, o.text()),
-                ),
-                Err(e) => (CommandStatus::Failed, format!("wall: {e}")),
-            };
-            match wall {
-                // No `wall` (minimal embedded images): the console was the only screen.
-                (CommandStatus::Failed, m) if m.starts_with("wall:") && console => {
-                    (CommandStatus::Done, String::new())
-                }
-                r => r,
-            }
-        }
-        CommandType::Message => run("msg.exe", &["*", "/TIME:3600", &text]),
+        // Shown by the tray as a native notification; without one, the agent delivers it itself
+        // (contract §60, user_messages.rs).
+        CommandType::Message => crate::user_messages::deliver(
+            sys,
+            dir,
+            &c.command_id.to_string(),
+            &title,
+            &body,
+            None,
+            Utc::now(),
+        ),
         CommandType::Lock if freebsd => (
             CommandStatus::Failed,
             "FreeBSD has no session manager to lock screens through".into(),
@@ -1065,6 +1101,26 @@ fn run_command(
             st.inventory_at = None;
             r
         }
+        // The computer's own host name (contract §65).
+        CommandType::SetHostname => {
+            let (status, mut detail, waits) = crate::host_name::command(sys, &c.params);
+            if status == CommandStatus::Done {
+                // The new name goes out in this round.
+                st.inventory_at = None;
+            }
+            if waits && c.params.get("restart").and_then(|v| v.as_bool()) == Some(true) {
+                let mut restart = c.clone();
+                restart.command_type = CommandType::Reboot;
+                restart.params = serde_json::json!({"when": "allowed"});
+                let (r, why) = run_command(sys, plugins, dir, st, &restart, out);
+                detail = match (r, why.is_empty()) {
+                    (CommandStatus::Done, true) => format!("{detail}; it restarts in a minute"),
+                    (CommandStatus::Done, false) => format!("{detail}; {why}"),
+                    _ => format!("{detail}; the restart failed: {why}"),
+                };
+            }
+            (status, detail)
+        }
         // An admin approved setting up missing dependencies (contract §48): done in this round.
         CommandType::DeviceSetup => crate::device_setup::approve(
             dir,
@@ -1098,6 +1154,29 @@ fn run_command(
             }
         }
         CommandType::Unenroll => {
+            // An approved removal request: tell the people signed in, wait, and carry it out only
+            // when the server hands the command out again (crate::removal).
+            match crate::removal::hold(dir, c, crate::removal::anyone_signed_in(sys)) {
+                Ok(Some((secs, tell))) => {
+                    st.seen_commands.remove(&c.command_id);
+                    st.etag = None;
+                    if tell {
+                        let mut message = c.clone();
+                        message.command_type = CommandType::Message;
+                        message.params = serde_json::json!({"title": "MyDM", "body": format!(
+                            "Your IT department approved the request to remove this device from management. It leaves management in about {} minute(s). Save your work now.",
+                            secs.div_ceil(60)
+                        )});
+                        let (told, why) = run_command(sys, plugins, dir, st, &message, out);
+                        if told != CommandStatus::Done {
+                            out.problems.push(format!("removal notice: {why}"));
+                        }
+                    }
+                    return (CommandStatus::Pending, "the notice is running".into());
+                }
+                Ok(None) => {}
+                Err(e) => out.problems.push(format!("removal notice: {e:#}")),
+            }
             // `params.settings: "keep"` leaves the hardening in place (contract §21).
             let keep = crate::kept::SettingsMode::from_params(&c.params)
                 == crate::kept::SettingsMode::Keep;
@@ -1268,6 +1347,8 @@ pub fn enforce_offline(
         .collect();
     let held: Vec<mdm_core::policy::PolicyVersion> = st.policies.values().cloned().collect();
     let mut merged = mdm_core::policy::merge(&refs, &held, sys.platform());
+    // Settings the network troubleshooter relaxed stay out until MyDM answers or time is up.
+    let relaxed = crate::netcheck::hold_back(&store.dir, &mut merged, Utc::now().timestamp());
     let marked = crate::appstore::mark(&store.dir, &mut merged);
     plugins::applications::components::mark(sys, &mut merged, &st.applied);
     plugins::applications::package_set::mark(sys, &mut merged);
@@ -1290,11 +1371,14 @@ pub fn enforce_offline(
         let setup = crate::device_setup::prepare(&store.dir, sys, &merged, now);
         let setup_changed = setup.changed;
         let _setup = crate::device_setup::enter(setup);
-        let reports = plugins::apply_all(plugins, sys, &merged, &mut st.applied);
+        let _vault = crate::credentials::enter(&merged, &st.vault);
+        crate::plugins::server_access::note_own_server(sys, &st.server);
+        let mut reports = plugins::apply_all(plugins, sys, &merged, &mut st.applied);
         if crate::device_setup::settle(&store.dir, sys, &merged, &st.applied, now) || setup_changed
         {
             st.inventory_at = None;
         }
+        reports.extend(relaxed);
         reports
     };
     plan.settle(&reports);
@@ -1339,7 +1423,9 @@ pub async fn run(store: &Store, sys: &dyn Sys) -> Result<()> {
     let mut failures: u32 = 0;
     // MQTT push wakes the loop early; it only nudges, the round verifies everything.
     let nudge = std::sync::Arc::new(tokio::sync::Notify::new());
-    let push = crate::push::run(store, nudge.clone());
+    // A new network ends the wait after a failed round, and moves the push connection over.
+    let mut networks = crate::network::spawn(store.dir.clone());
+    let push = crate::push::run(store, nudge.clone(), networks.clone());
     tokio::pin!(push);
     // The user's apps (tray, `mydm-agent status`) read status and ask for a round here.
     let os: std::sync::Arc<dyn Sys> = std::sync::Arc::new(crate::sys::OsSys::new());
@@ -1385,6 +1471,9 @@ pub async fn run(store: &Store, sys: &dyn Sys) -> Result<()> {
                     }
                     // Second-factor lockouts and bypasses count the same way (contract §35).
                     crate::signin_factors::tick(&d);
+                    // Messages from IT no tray showed (contract §60).
+                    crate::user_messages::tick(&d, &crate::sys::OsSys::new(), Utc::now());
+                    crate::removal::tick(&d);
                     // How long the server hasn't answered (contract §57): counted in days, so
                     // every ten minutes is often enough to read the held policy for it.
                     if tenth {
@@ -1418,9 +1507,32 @@ pub async fn run(store: &Store, sys: &dyn Sys) -> Result<()> {
             tokio::time::sleep(Duration::from_secs(5)).await;
             continue;
         }
+        // **Troubleshoot connection** from the tray (agent_local@1 `network_check`): the person
+        // asking is the yes to the steps that ask first.
+        if let Some(recover) = local.take_network_check() {
+            match crate::netcheck::run(
+                store,
+                sys,
+                &plugins,
+                mdm_core::netcheck::Trigger::Person,
+                recover,
+                &|_| Some(true),
+            ) {
+                Ok(r) => {
+                    tracing::info!(recovered_by = ?r.recovered_by, "network troubleshooter ran for the person")
+                }
+                Err(e) => {
+                    tracing::warn!(error = %format!("{e:#}"), "network troubleshooter failed")
+                }
+            }
+            local.network_check_done();
+        }
         local.set_syncing(true);
+        networks.borrow_and_update();
         let result = round(store, sys, &plugins).await;
         local.set_syncing(false);
+        // Whether the server couldn't be reached, so that a new network is worth a try.
+        let mut unreached = false;
         let wait = match result {
             Ok(r) => {
                 failures = 0;
@@ -1458,6 +1570,14 @@ pub async fn run(store: &Store, sys: &dyn Sys) -> Result<()> {
                         tracing::warn!(error = %format!("{e:#}"), "offline enforcement failed")
                     }
                 }
+                // Out of touch long enough: the network troubleshooter (mdm.network_recovery@1).
+                let last_contact = store
+                    .load()
+                    .ok()
+                    .flatten()
+                    .and_then(|s| s.last_sync)
+                    .map(|t| t.timestamp());
+                crate::netcheck::maybe_automatic(store, sys, &plugins, last_contact);
                 // Retry with backoff, but come back at least every 15 minutes: that is also the
                 // offline drift check. The policy's longer cap is for phones on battery.
                 let n = agent_config::numbers(None);
@@ -1466,13 +1586,17 @@ pub async fn run(store: &Store, sys: &dyn Sys) -> Result<()> {
                 // least that, spread out, but no longer than the shared limit (contract §37).
                 match net::busy_in(&e) {
                     Some(b) => mdm_core::backoff::after_busy(b.secs, wait, unit_random()),
-                    None => wait,
+                    None => {
+                        unreached = true;
+                        wait
+                    }
                 }
             }
         };
         tokio::select! {
             _ = tokio::time::sleep(Duration::from_secs(wait)) => {}
             _ = nudge.notified() => {}
+            _ = crate::network::changed(&mut networks), if unreached => failures = 0,
             _ = &mut push => {}
         }
     }
@@ -1508,6 +1632,20 @@ fn rand_u64() -> u64 {
 #[cfg(test)]
 mod wait_tests {
     use super::*;
+
+    #[test]
+    fn another_host_name_makes_the_inventory_due() {
+        let now = Utc::now();
+        let mut st = State::default_for_tests();
+        assert!(inventory_due(&st, now, Some("pc-1")), "never sent");
+        st.inventory_at = Some(now);
+        st.inventory_host = Some("pc-1".into());
+        assert!(!inventory_due(&st, now, Some("pc-1")));
+        assert!(!inventory_due(&st, now, None), "unknown isn't another name");
+        assert!(inventory_due(&st, now, Some("pc-2")));
+        let later = now + chrono::Duration::hours(7);
+        assert!(inventory_due(&st, later, Some("pc-1")));
+    }
 
     #[test]
     fn a_turn_to_download_brings_the_next_round_forward() {

@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/mdm.device_naming@1",
+  "title": "Device naming",
+  "description": "Names devices by themselves from what MyDM knows about them, such as their user and model. Without this setting the default rule under Devices, Device naming applies. Design docs/design/device-naming-rules.md.",
+  "x-category": "Agent",
+  "x-platforms": [
+    "windows",
+    "linux",
+    "freebsd",
+    "android"
+  ],
+  "x-impact": "Devices that enroll from now on show the new name in MyDM. Those already enrolled keep theirs until you rename them under Devices, Device naming. A name an admin gave always wins. The server does the naming; agents older than this setting report it unsupported and are named all the same.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "carried out by the server"
+  },
+  "type": "object",
+  "properties": {
+    "enabled": {
+      "type": "boolean",
+      "default": true,
+      "title": "Name devices by themselves",
+      "description": "Off: these devices keep the name they report, whatever the default rule says."
+    },
+    "template": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "default": "{initials}-{model}",
+      "x-editor": "naming_template",
+      "title": "Template",
+      "description": "Text and placeholders: {user}, {initials}, {username}, {department}, {model}, {manufacturer}, {serial}, {asset}, {platform}, {group}, {hostname} and {n}. {serial:6} takes the last 6 characters of the serial number, {user:8} the first 8 of the name, {n:3} counts 001, 002. Spaces become hyphens. {upper} or {lower} at the start sets the case of the whole name."
+    },
+    "change_hostname": {
+      "type": "boolean",
+      "default": false,
+      "title": "Also change the computer's own host name",
+      "description": "Windows, Linux and FreeBSD, once per device. At most 15 characters on Windows. Kubernetes nodes and computers joined to a domain are left as they are."
+    },
+    "restart": {
+      "type": "boolean",
+      "default": false,
+      "title": "Restart Windows PCs for it",
+      "description": "With the host name: as soon as the update schedule allows. Otherwise the new name counts after the next restart."
+    }
+  }
+}

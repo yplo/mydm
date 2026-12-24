@@ -4,7 +4,7 @@
 // The navigation tree (owner, 7 Dec 2026; docs/WEB-ADMIN.md "Pages"): a few areas in the sidebar, each
 // opening to its pages, and pages that used to have tabs opening to their parts. Every node is an
 // address. A new page gets a node in the area it belongs to, never an area of its own.
-import { AppWindow, Boxes, LayoutDashboard, ListX, ClipboardCheck, CloudCog, Cog, Contact, Cpu, Disc3, Eye, FileCheck, FileSliders, FileUp, FileWarning, Globe, GraduationCap, HardDrive, Hourglass, Inbox, KeyRound, LayoutTemplate, Library, MapPinned, ListChecks, MonitorSmartphone, Network, Package, PackageCheck, PackageSearch, QrCode, RefreshCw, ScrollText, Settings as SettingsIcon, ShieldBan, ShieldCheck, ShieldOff, SquareTerminal, UserCog, Users, VolumeX, type LucideIcon, TrendingUp } from "lucide-react";
+import { AppWindow, Boxes, LayoutDashboard, ListX, ClipboardCheck, CloudCog, Cog, Contact, Cpu, Disc3, Eye, FileCheck, FileSliders, FileUp, FileWarning, Gamepad2, Globe, GraduationCap, HardDrive, Hourglass, Inbox, KeyRound, LayoutTemplate, Library, MapPinned, ListChecks, MonitorSmartphone, Network, Package, PackageCheck, PackageSearch, QrCode, RefreshCw, ScrollText, Settings as SettingsIcon, ShieldBan, ShieldCheck, ShieldOff, SquareTerminal, Tag, UserCog, Users, VolumeX, type LucideIcon, TrendingUp } from "lucide-react";
 import { t } from "./i18n";
 import { TREE } from "./settingsTree";
 
@@ -36,6 +36,9 @@ export const NAV: NavNode[] = [
       { route: "devices", label: t("All devices"), icon: MonitorSmartphone, perm: "device.view", details: ["device"], subtitle: t("Every enrolled phone, tablet and computer, their state and the commands sent to them.") },
       { route: "groups", label: t("Groups"), icon: Boxes, perm: "group.view", subtitle: t("Devices are managed in groups. Each group gets a signed set of policies.") },
       { route: "enroll", label: t("Enrollment"), icon: QrCode, perm: "enrollment.create", subtitle: t("Add Android devices with a QR code, Windows and Linux with one command.") },
+      { route: "removal-requests", label: t("Removal requests"), icon: Inbox, perm: "device.view", waiting: { path: "/removal-requests?state=pending&limit=1" }, subtitle: t("People who ask to take their device out of management: approve or decline.") },
+      { route: "waiting-devices", label: t("Waiting devices"), icon: Hourglass, perm: "enrollment.view", subtitle: t("Devices prepared before they are handed out, each with a one-time pairing code.") },
+      { route: "naming", label: t("Device naming"), icon: Tag, perm: "group.view", subtitle: t("Templates that name devices by themselves, such as user and model.") },
       {
         route: "netboot",
         label: t("Network boot"),
@@ -86,6 +89,7 @@ export const NAV: NavNode[] = [
       part("apps/add", t("Feeds"), PackageSearch),
       part("apps/updates", t("Updates"), RefreshCw),
       part("apps/installed", t("Installed"), ListChecks),
+      { ...part("apps/games", t("Games"), Gamepad2), perm: "device.view" },
       part("apps/web", t("Web apps"), Globe),
       {
         ...part("apps/control", t("App control"), ShieldBan),
@@ -100,7 +104,13 @@ export const NAV: NavNode[] = [
         ],
       },
       part("apps/agent", t("Agent packages"), PackageCheck),
-      { route: "drivers", label: t("Driver updates"), icon: Cpu, subtitle: t("Driver updates for the hardware your Windows devices report, from the Microsoft Update Catalog. Approved drivers are kept by the MDM; devices never contact Microsoft for them.") },
+      {
+        route: "drivers",
+        label: t("Driver updates"),
+        icon: Cpu,
+        subtitle: t("Driver updates for the hardware your devices report, kept per platform: Windows drivers from the Microsoft Update Catalog, Linux and FreeBSD driver packages from your feeds. Approved drivers are kept by the MDM."),
+        children: [part("drivers", t("Windows"), MonitorSmartphone), part("drivers/linux", t("Linux"), SquareTerminal), part("drivers/freebsd", t("FreeBSD"), SquareTerminal)],
+      },
     ],
   },
   {

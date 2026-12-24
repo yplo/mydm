@@ -10,6 +10,7 @@
 #   - a changed list and title reach the home screen; a rotation and a reboot keep it locked;
 #   - seven taps on the title bar open the unlock screen; pause_kiosk leaves the kiosk and brings it back;
 #   - three crashes of the home screen fall back to the basic grid, which a new policy version ends;
+#   - android.kiosk_home@1 gives it a picture, a grid and larger icons, and dropping it takes them away;
 #   - dropping the kiosk leaves the system launcher home and the fork switched off.
 #
 #   LAB=.lab-kiosk3 API=http://127.0.0.1:20240 DEVICE_URL=https://10.0.2.2:20243 \
@@ -180,8 +181,43 @@ until_ 30 'api "$API/api/v1/devices/$dev/reports" | grep -q "basic kiosk screen 
 publish 3 "$(kiosk "Reception desk" '["com.android.settings","com.android.chrome"]')" && ok "kiosk policy v3 published" || bad "publish v3"
 until_ 45 'resumed | grep -q "$FORK" && [ -n "$(box "Reception desk" "$(ui)")" ]' && ok "a new policy version tries the fork again" || bad "fork not back: $(resumed)"
 
+echo "== the home screen's options (android.kiosk_home@1)"
+T=${TMPDIR:-/tmp}/mdm-kiosk-home
+# A plain orange picture; and the colour of one dot of the screen, as "r g b".
+python -c "import sys,zlib,struct
+c=lambda t,d: struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d))
+w,h=90,195
+sys.stdout.buffer.write(b'\x89PNG\r\n\x1a\n'+c(b'IHDR',struct.pack('>IIBBBBB',w,h,8,2,0,0,0))+c(b'IDAT',zlib.compress((b'\0'+bytes((230,120,20))*w)*h))+c(b'IEND',b''))" > "$T.png"
+dot() { adb_ exec-out screencap | python -c "import sys,struct
+b=sys.stdin.buffer.read(); w,h=struct.unpack('<II',b[:8]); o=len(b)-w*h*4+(int(sys.argv[2])*w+int(sys.argv[1]))*4
+print(*b[o:o+3])" "$1" "$2"; }
+img=$(curl -fsS -H "$H" -H 'Content-Type: application/octet-stream' -H 'X-Filename: orange.png' --data-binary @"$T.png" "$API/api/v1/content/images")
+sha=$(jget "$img" sha256)
+[ -n "$sha" ] && ok "wallpaper uploaded" || bad "no wallpaper: $img"
+look() { # apps JSON, look JSON
+  printf '%s,{"type":"android.kiosk_home@1","value":%s}]' "$(kiosk "Reception desk" "$1" | sed 's/]$//')" "$2"
+}
+two='["com.android.settings","com.android.chrome"]'
+set -- $(box Chrome "$(ui)"); before=${1:-0}
+publish 4 "$(look "$two" "{\"wallpaper\":{\"image\":{\"sha256\":\"$sha\"}},\"columns\":3,\"rows\":4,\"icon_size\":\"large\"}")" \
+  && ok "kiosk policy v4 with a look published" || bad "publish v4"
+until_ 45 '[ "$(dot 540 1500)" = "230 120 20" ]' && ok "the picture is behind the apps" || bad "colour behind the apps: $(dot 540 1500)"
+resumed | grep -q "$FORK" && locked && ok "still the fork, locked" || bad "after the look: $(resumed)"
+sleep 3
+set -- $(box Chrome "$(ui)")
+[ $# -eq 4 ] && [ "$1" -gt "$before" ] && ok "wider cells: Chrome moved from $before to $1" || bad "Chrome at ${1:-nowhere}, before $before"
+shot android-kiosk-home-look
+adb_ shell settings put system user_rotation 1
+sleep 4
+[ -n "$(box Chrome "$(ui)")" ] && [ "$(dot 1500 500)" = "230 120 20" ] && ok "landscape: apps and picture" || bad "landscape: $(dot 1500 500)"
+adb_ shell settings put system user_rotation 0
+sleep 3
+until_ 30 'api "$API/api/v1/devices/$dev/reports" | tr -d " \n" | grep -q "android.kiosk_home"' && ok "the setting is reported" || bad "no report of android.kiosk_home"
+publish 5 "$(kiosk "Reception desk" "$two")" && ok "kiosk policy v5 without the look published" || bad "publish v5"
+until_ 45 '[ "$(dot 540 1500)" != "230 120 20" ]' && ok "the phone's own wallpaper is back" || bad "still the kiosk's picture"
+
 echo "== the kiosk dropped"
-publish 4 '[]' && ok "policy without the kiosk published" || bad "publish v4"
+publish 6 '[]' && ok "policy without the kiosk published" || bad "publish v6"
 until_ 45 '! locked && ! homes | grep -q "$PKG/"' && ok "out of lock task, all the agent's home apps switched off" || bad "still in the kiosk"
 adb_ shell input keyevent KEYCODE_HOME
 sleep 3

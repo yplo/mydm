@@ -18,6 +18,39 @@ export function defaultPlatforms(sch?: JsonSchema): string[] | undefined {
   return list.length && !ALL_PLATFORMS.every((p) => list.includes(p)) ? [...list] : undefined;
 }
 
+/** Every platform a type can be ticked for. */
+export function possiblePlatforms(sch?: JsonSchema): string[] {
+  return sch?.["x-platforms"]?.length ? [...sch["x-platforms"], ...(sch["x-optional-platforms"] ?? [])] : ALL_PLATFORMS;
+}
+
+/** The Android settings the server made from a CA certificate setting (`mdm-api` `cert_names.rs`). */
+const SHARED_CA = /^shared-ca-(.+)-[0-9a-f]{16}$/;
+
+/** A published version's settings as an admin edits them: the ones the server made for Android are
+ * the tick on the setting they were made from, and make one for Android alone where that isn't there. */
+export function editable(settings: Setting[]): Setting[] {
+  const CA = "desktop.ca_certificates@1";
+  const from = (s: Setting) => (s.type === "android.ca_certificate@1" ? SHARED_CA.exec(s.id ?? "")?.[1] : undefined);
+  const sources = new Set(settings.filter((s) => s.type === CA).map((s) => s.id ?? "default"));
+  const made = new Map<string, Setting[]>();
+  for (const s of settings) {
+    const id = from(s);
+    if (id !== undefined) made.set(id, [...(made.get(id) ?? []), s]);
+  }
+  if (!made.size) return settings;
+  return settings.flatMap((s) => {
+    const id = from(s);
+    if (id !== undefined) {
+      const all = made.get(id) ?? [];
+      if (sources.has(id) || all[0] !== s) return [];
+      const certificates = all.map((x) => ({ name: "", x509: (x.value as { X509?: string }).X509 ?? "", store: "root" }));
+      return [{ ...s, type: CA, id, value: { certificates } }];
+    }
+    if (s.type !== CA || !made.has(s.id ?? "default") || s.platforms?.includes("android")) return [s];
+    return [{ ...s, platforms: [...(s.platforms?.length ? s.platforms : ["windows", "linux", "freebsd"]), "android"] }];
+  });
+}
+
 /** Platforms a setting reaches: its own list, else its schema's, else every platform. */
 export function settingPlatforms(s: Setting, sch?: JsonSchema): string[] {
   if (s.platforms?.length) return s.platforms;

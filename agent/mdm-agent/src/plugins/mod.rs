@@ -21,6 +21,7 @@ pub mod ca_certificates;
 pub mod conf;
 pub mod device_sso;
 pub mod directory_signin;
+pub mod driver_packages;
 pub mod driver_updates;
 pub mod firewall;
 pub mod freebsd;
@@ -37,6 +38,7 @@ pub mod runtimes;
 pub mod screen_lock;
 pub mod security_policy;
 pub mod serial_console;
+pub mod server_access;
 pub mod services;
 pub mod signin_factor;
 pub mod sysctl;
@@ -113,9 +115,13 @@ pub fn all() -> Vec<Box<dyn Plugin>> {
         Box::new(agent_config::AgentConfig),
         Box::new(agent_config::AgentUi),
         Box::new(agent_config::Helpdesk),
+        Box::new(agent_config::RemovalRequests),
+        Box::new(agent_config::DeviceNaming),
         Box::new(crate::schedule::UpdateSchedulePlugin),
         Box::new(agent_config::ContentSources),
         Box::new(agent_config::AgentStorage),
+        Box::new(server_access::ServerAccessPlugin),
+        Box::new(server_access::NetworkRecoveryPlugin),
         Box::new(password::Password),
         Box::new(screen_lock::ScreenLock),
         Box::new(sysctl::Sysctl),
@@ -136,6 +142,7 @@ pub fn all() -> Vec<Box<dyn Plugin>> {
         Box::new(k3s::K3s),
         Box::new(k3s::K3sApp),
         Box::new(applications::VmGuestApp),
+        Box::new(driver_packages::DriverPackages),
         Box::new(time::Time),
         Box::new(network::Network),
         Box::new(group_policy::GroupPolicy),
@@ -192,10 +199,20 @@ pub fn apply_all(
     let is_profile = |m: &&mdm_core::policy::MergedSetting| {
         m.setting.type_name() == mdm_core::compliance::setting::SETTING_NAME
     };
+    // MyDM connection first: the allow list it writes is read by MyDM's firewall settings in the
+    // same round (docs/design/server-access-policy.md).
+    let is_access =
+        |m: &&mdm_core::policy::MergedSetting| m.setting.type_name() == "mdm.server_access";
     let ordered = merged
         .settings
         .iter()
-        .filter(|m| !is_profile(m))
+        .filter(is_access)
+        .chain(
+            merged
+                .settings
+                .iter()
+                .filter(|m| !is_profile(m) && !is_access(m)),
+        )
         .chain(merged.settings.iter().filter(is_profile));
     for m in ordered {
         let s = &m.setting;

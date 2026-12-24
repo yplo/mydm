@@ -168,7 +168,7 @@ async fn unapproved_apps_are_listed_requested_and_decided(
             .with_content(store.clone()),
     );
     let device = mdm_device::router(
-        mdm_device::AppState::new(pool.clone())
+        mdm_device::AppState::new(mdm_db::roles::as_device(&pool))
             .with_kek(kek)
             .with_content(store.clone()),
     );

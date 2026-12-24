@@ -35,11 +35,12 @@ const STATE_FILE: &str = "staging.json";
 const KEY_MANIFESTS: &str = "key_manifests";
 const BUNDLE_KEYS: &str = "bundle_keys";
 /// Results tables of which only what is new goes into a bundle.
-const ONLY_NEW: [&str; 4] = [
+const ONLY_NEW: [&str; 5] = [
     "audit_log",
     "content_blobs",
     "feed_indexes",
     "feed_packages",
+    "feed_package_ids",
 ];
 
 /// The setup file the server writes for a new machine (`setup_format` 1). Holds a one-time

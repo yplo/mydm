@@ -59,7 +59,7 @@ pub const MAX_USERSYNC_BODY: u32 = 24 * 1024 * 1024;
 pub struct Request {
     pub v: u32,
     pub op: Op,
-    /// `install_app`: the setting id of the offered app.
+    /// `install_app`: the setting id of the offered app; `message_shown`: the message id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     /// `admin_request`: minutes asked for (default: the policy's `default_minutes`).
@@ -123,6 +123,14 @@ pub struct Request {
     /// pages through `store_list`; older services ignore it and send the list anyway).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub brief: bool,
+    /// `status`: this client shows `Status::messages` as notifications and answers
+    /// `message_shown` (the tray; contract §60, added 22 Dec 2026). The service then counts on it
+    /// to show messages from IT. Older services ignore it; one-shot clients leave it out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub notifies: bool,
+    /// `network_check`: also try the recovery steps (default: only the checks).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub recover: bool,
     /// `factor_confirm`, `factor_remove`: which factor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub factor_id: Option<String>,
@@ -183,6 +191,8 @@ impl Request {
             package: None,
             desktop: None,
             brief: false,
+            notifies: false,
+            recover: false,
             factor_id: None,
             factor_kind: None,
             label: None,
@@ -281,6 +291,11 @@ pub enum Op {
     /// (from the connection). Whether the policy turns sync on, with its options, and whether
     /// the caller's account is linked.
     UsersyncStatus,
+    /// Ask for the device's removal from management (`reason`), while `Status::removal` says so;
+    /// the account comes from the connection (docs/design/removal-requests.md).
+    RemovalRequest,
+    /// Take the caller's own pending removal request back.
+    RemovalWithdraw,
     /// Link the caller's account (body: `{username, password}` or `{code}`).
     UsersyncLink,
     UsersyncUnlink,
@@ -311,6 +326,16 @@ pub enum Op {
     SsoSignin,
     /// **Sign out of work apps**: ends the caller's SSO session and revokes its certificates.
     SsoSignout,
+    /// The tray showed one of `Status::messages` (`id`) to its person (contract §60, added
+    /// 22 Dec 2026). Answered empty, also for an id the service no longer holds; older services
+    /// answer `unsupported`.
+    MessageShown,
+    /// **Troubleshoot connection** (docs/design/network-troubleshooter.md; added 21 Dec 2026,
+    /// older agents answer `unsupported`): run the network checks now and, with `recover`, the
+    /// steps the policy's `mdm.network_recovery@1` allows. The person asking is the yes to steps
+    /// that ask first. Runs in the service's loop; `Status::network_check` shows it running and
+    /// then its report. Rate limited like `sync_now`.
+    NetworkCheck,
     #[serde(other)]
     Unknown,
 }
@@ -342,6 +367,9 @@ pub struct Response {
     /// `request_approval`: the request's state.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval: Option<crate::app_control::RequestStatus>,
+    /// `network_check`: whether a run was started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_check: Option<SyncAccepted>,
     /// `store_list`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub store: Option<crate::store::StorePage>,
@@ -351,6 +379,9 @@ pub struct Response {
     /// `store_request`: the request's state.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub store_request: Option<crate::store::RequestStatus>,
+    /// `removal_request`, `removal_withdraw`: the request as the server holds it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removal: Option<crate::removal::RemovalAnswer>,
     /// `store_icon`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<AppIcon>,
@@ -712,6 +743,43 @@ pub struct Status {
     /// trays never send them).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub activity_wanted: bool,
+    /// The device reports its installed games (`mdm.agent_config@1` `report_games`), which its
+    /// people are told (added 22 Dec 2026; older services leave it out).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub games_reported: bool,
+    /// Messages from IT for the caller not shown yet (contract §60, added 22 Dec 2026): those for
+    /// everyone and those for the caller's own account. The tray shows each once as a
+    /// notification and answers `message_shown`. Older services leave it out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub messages: Vec<UserMessage>,
+    /// The network troubleshooter: running now, and its last report (added 21 Dec 2026; older
+    /// agents leave it out and the tray hides **Troubleshoot connection…**).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_check: Option<NetworkCheckStatus>,
+    /// Removal requests: whether one can be sent, the newest one, and a running notice (absent
+    /// while the policy doesn't allow them, and from older agents).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removal: Option<crate::removal::RemovalStatus>,
+}
+
+/// A message from IT waiting for the person (contract §60).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UserMessage {
+    /// Stable for the message: the command id, or the agent's own id for its notices.
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub body: String,
+    pub at: DateTime<Utc>,
+}
+
+/// `Status::network_check`. The report names checks, outcomes and MyDM's own setting keys only.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkCheckStatus {
+    #[serde(default)]
+    pub running: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last: Option<crate::netcheck::Report>,
 }
 
 /// Helpdesk details from `mdm.helpdesk@1`. Every field is off (absent) unless the admin set it.
@@ -955,12 +1023,17 @@ pub fn setting_title(setting_type: &str) -> String {
         "mdm.content_sources" => "Content sources (branch edges)",
         "mdm.install_plan" => "Install plan check",
         "mdm.offline_codes" => "Offline codes",
+        "mdm.removal_request" => "Removal requests",
+        "mdm.device_naming" => "Device naming",
         "mdm.script" => "Scripts",
         "mdm.contact_loss" => "Long time without contact",
         "mdm.signed_time" => "Device clock",
+        "mdm.server_access" => "Reaching MyDM",
+        "mdm.network_recovery" => "Network troubleshooter",
         "mdm.update_schedule" => "Business hours and update timing",
         "windows.admin_templates" => "Administrative Templates",
         "windows.driver_updates" => "Driver updates",
+        "desktop.driver_package" => "Driver packages",
         "windows.pinned_apps" => "Pinned apps",
         "windows.remove_apps" => "Removed apps",
         "windows.security_policy" => "Security settings",

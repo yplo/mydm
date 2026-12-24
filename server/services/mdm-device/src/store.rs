@@ -27,6 +27,10 @@ use uuid::Uuid;
 
 /// Open requests one device may hold at once.
 const MAX_PENDING: i64 = 20;
+/// Catalogue searches at once; more wait their turn, so that many people searching can't take the
+/// database from the devices' syncs. A search the person gave up leaves the queue by itself.
+const SEARCHES: usize = 4;
+static SEARCHING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(SEARCHES);
 
 #[derive(Deserialize)]
 pub struct CatalogQuery {
@@ -131,6 +135,7 @@ pub async fn catalog(
     let native = native_format(&st, dev.tenant_id, dev.id).await?;
     let query = mdm_core::store::clean_query(&q.q);
     let limit = mdm_core::store::page_size(q.limit);
+    let turn = SEARCHING.acquire().await;
     let (total, rows) = db::catalog(
         &st.pool,
         dev.tenant_id,
@@ -141,6 +146,7 @@ pub async fn catalog(
         limit as i64,
     )
     .await?;
+    drop(turn);
     let blocks = mdm_db::app_discovery::blocklist(&st.pool, dev.tenant_id).await?;
     let items = rows
         .into_iter()

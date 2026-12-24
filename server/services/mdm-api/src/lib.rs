@@ -27,6 +27,7 @@ pub mod app_details;
 pub mod app_discovery;
 pub mod app_family;
 pub mod app_force;
+pub mod app_icons;
 pub mod app_templates;
 pub mod app_updates;
 pub mod apps;
@@ -35,10 +36,13 @@ mod bans;
 pub mod baselines;
 mod boot;
 mod boot_folder;
+mod boot_import;
 pub mod branding;
 mod break_glass;
+pub mod cert_names;
 pub mod cleanup;
 pub mod codesign;
+pub mod company_admin;
 pub mod compliance;
 pub mod compliance_actions;
 pub mod compliance_trend;
@@ -46,17 +50,22 @@ pub mod dashboard;
 pub mod default_policies;
 pub mod demo_traces;
 pub mod deployments;
+pub mod device_names;
 pub mod device_setup;
+pub mod driver_packages;
 pub mod drivers;
 pub mod effective;
 pub mod end_users;
 pub mod evidence;
+mod games;
 mod handlers;
 pub mod impersonate;
 pub mod ingest;
 pub mod installed_match;
 pub mod key_setup;
 pub mod locations;
+pub mod name_template;
+pub mod naming;
 pub mod network_certs;
 pub mod oidc;
 pub mod os_catalog;
@@ -77,12 +86,14 @@ pub mod rbac;
 pub mod readiness;
 pub mod reconnect;
 pub mod releases;
+pub mod removal_requests;
 pub mod replace;
 pub mod roles;
 pub mod saml;
 pub mod scripts;
 pub mod security_tools;
 pub mod self_update;
+pub mod server_access;
 pub mod server_trust;
 pub mod services;
 pub mod setting_support;
@@ -94,9 +105,11 @@ pub mod signin_page;
 pub mod signin_tokens;
 pub mod sites;
 pub mod sso;
+pub mod stacks;
 pub mod staging_machines;
 pub mod storage;
 pub mod store_requests;
+pub mod syslog;
 pub mod token_import;
 mod tokens;
 pub mod trace_learning;
@@ -107,6 +120,7 @@ pub mod upgrade;
 pub mod user_sync;
 pub mod user_sync_apps;
 pub mod vault;
+pub mod waiting_devices;
 pub mod web_app_detect;
 mod web_app_icons;
 pub mod web_apps;
@@ -142,6 +156,9 @@ pub struct AppState {
     admin_token_hashes: Arc<[String]>,
     /// Addresses and CA pin for one-line enrollment commands.
     pub install: Option<InstallConfig>,
+    /// This server's address as Windows Update can use it, where that isn't the address devices
+    /// enroll with ([`windows_update::own_address`]).
+    pub windows_update_url: Option<String>,
     /// Online signer (policy and command keys) and the KEK. `None` when
     /// `MDM_KEK` is unset: signing endpoints then answer 503.
     pub signer: Option<mdm_signer::Signer>,
@@ -171,6 +188,8 @@ pub struct AppState {
     pub app_templates: Option<Arc<Vec<app_templates::AppTemplate>>>,
     /// The first-run wizard: open with this start's setup code on a new installation.
     pub wizard: Arc<wizard::Wizard>,
+    /// How many feed packages are in each category, until a list changes.
+    pub(crate) feed_categories: app_discovery::CategoryCache,
 }
 
 #[derive(Clone, Debug)]
@@ -193,6 +212,7 @@ impl AppState {
             tenant_id,
             admin_token_hashes: admin_tokens.iter().map(|t| hash_secret(t)).collect(),
             install: None,
+            windows_update_url: None,
             signer: None,
             content: None,
             boot_image_dir: None,
@@ -206,6 +226,7 @@ impl AppState {
             shield: Arc::new(mdm_http::guard::Shield::new(pool_for_shield, tenant_id)),
             app_templates: None,
             wizard: Default::default(),
+            feed_categories: Default::default(),
         }
     }
 
@@ -362,6 +383,10 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/v1/setup/wizard/code",
             post(wizard::check_code).layer(login()),
+        )
+        .route(
+            "/api/v1/setup/wizard/internet",
+            post(wizard::internet).layer(login()),
         )
         .route(
             "/api/v1/auth/branding",
@@ -579,10 +604,30 @@ fn v1(state: AppState) -> Router<AppState> {
         // Replace device (docs/contracts/v1.md §43).
         .route("/devices/{id}/replace", post(replace::create))
         .route("/devices/{id}/replace/preview", get(replace::preview))
+        .route(
+            "/waiting-devices",
+            get(waiting_devices::list).post(waiting_devices::create),
+        )
+        .route("/naming-rules", get(naming::list).put(naming::save))
+        .route("/naming-rules/{id}/apply", post(naming::apply))
+        .route("/naming-rules/example", post(naming::example))
+        .route("/naming-rules/preview", post(naming::preview))
+        .route("/waiting-devices/{id}", delete(waiting_devices::remove))
+        .route(
+            "/waiting-devices/{id}/code",
+            post(waiting_devices::new_code),
+        )
         .route("/replacements", get(replace::list))
         .route("/replacements/{id}", axum::routing::delete(replace::cancel))
+        .route("/replacements/{id}/approve", post(replace::approve))
+        .route("/replacements/{id}/deny", post(replace::deny))
+        .route("/replacements/{id}/start", post(replace::start))
         // Location and lost mode (docs/contracts/v1.md §42).
         .route("/devices/{id}/locations", get(locations::for_device))
+        .route(
+            "/devices/{id}/network-reports",
+            get(server_access::device_network_reports),
+        )
         .route("/devices/{id}/locate", post(locations::locate))
         .route(
             "/devices/{id}/lost-mode",
@@ -623,6 +668,7 @@ fn v1(state: AppState) -> Router<AppState> {
         )
         .route("/devices/{id}/readiness", get(readiness::device_readiness))
         .route("/devices/{id}/setup", post(device_setup::approve))
+        .route("/devices/{id}/rename", post(device_names::rename))
         .route("/devices/{id}/unlock-codes", post(policy::unlock_code))
         .route("/devices/{id}/credentials", get(vault::list))
         .route("/recovery-keys", get(vault::find_keys))
@@ -729,6 +775,19 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/app-control/events", get(app_control::events))
         .route("/app-control/training", get(app_control::training_runs))
         .route("/app-control/requests", get(app_control::requests))
+        .route("/removal-requests", get(removal_requests::list))
+        .route(
+            "/removal-requests/{id}/approve",
+            post(removal_requests::approve),
+        )
+        .route(
+            "/removal-requests/{id}/decline",
+            post(removal_requests::decline),
+        )
+        .route(
+            "/removal-requests/{id}/cancel",
+            post(removal_requests::cancel),
+        )
         .route("/store-requests", get(store_requests::list))
         .route(
             "/store-requests/{id}/approve",
@@ -822,6 +881,15 @@ fn v1(state: AppState) -> Router<AppState> {
             get(effective::setting_history),
         )
         .route(
+            "/policies/{id}/dependencies",
+            get(stacks::policy_dependencies),
+        )
+        .route(
+            "/policies/{id}/refresh-dependents",
+            post(stacks::refresh_policy),
+        )
+        .route("/policy-stacks/resolve", post(stacks::preview))
+        .route(
             "/policies/{id}/versions/{version}",
             get(policy::get_version),
         )
@@ -836,6 +904,14 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/key-setup", get(key_setup::get_state))
         .route("/upgrade", get(upgrade::get_state))
         .route("/upgrade/acknowledge", post(upgrade::acknowledge))
+        .route(
+            "/upgrade/company-admin",
+            get(company_admin::review).post(company_admin::publish),
+        )
+        .route(
+            "/upgrade/company-admin/not-now",
+            post(company_admin::not_now),
+        )
         .route("/keys", get(policy::list_keys).post(policy::create_key))
         .route("/keys/{kid}/activate", post(policy::activate_key))
         .route("/keys/{kid}/retire", post(policy::retire_key))
@@ -963,8 +1039,21 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/storage", get(storage::get))
         .route("/storage/devices", get(storage::devices))
         .route("/storage/check", post(storage::check_now))
+        .route("/syslog", get(syslog::get))
+        .route("/syslog/test", post(syslog::test))
+        .route("/syslog/resend", post(syslog::resend))
         .route("/drivers", get(drivers::list))
         .route("/drivers/lookups", get(drivers::lookups))
+        .route("/drivers/packages", get(driver_packages::list))
+        .route("/drivers/packages/approve", post(driver_packages::approve))
+        .route(
+            "/drivers/packages/links",
+            get(driver_packages::links).post(driver_packages::add_link),
+        )
+        .route(
+            "/drivers/packages/links/{id}",
+            delete(driver_packages::remove_link),
+        )
         .route("/drivers/manual", post(drivers::manual))
         .route("/drivers/inspect", post(drivers::inspect))
         .route(
@@ -1011,6 +1100,7 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/apps/{id}", get(apps::get_app).patch(apps::edit_app))
         .route("/apps/{id}/icon", get(apps::app_icon))
         .route("/apps/{id}/provenance", get(provenance::app))
+        .route("/apps/{id}/usual-origin", get(provenance::usual_origin))
         .route("/apps/{id}/files", get(allowed_files::app))
         .route("/devices/{id}/app-provenance", get(provenance::device))
         .route("/apps/{id}/family", put(app_family::set))
@@ -1029,8 +1119,11 @@ fn v1(state: AppState) -> Router<AppState> {
             "/apps/{id}/approve",
             post(app_approve::approve_app).delete(app_approve::unapprove_app),
         )
+        .route("/games", get(games::list))
+        .route("/games/devices", get(games::devices))
         .route("/installed-apps", get(apps::installed_apps))
         .route("/installed-apps/devices", get(apps::installed_app_devices))
+        .route("/installed-apps/icon", get(app_icons::installed_app_icon))
         .route(
             "/installed-apps/catalog",
             post(apps::add_installed_to_catalog),
@@ -1107,7 +1200,7 @@ fn v1(state: AppState) -> Router<AppState> {
         )
         .route(
             "/installed-apps/lookups/{id}",
-            get(app_discovery::get_lookup),
+            get(app_discovery::get_lookup).delete(app_discovery::cancel_lookup),
         )
         .route("/services", get(services::fleet))
         .route("/services/{name}/devices", get(services::devices))
@@ -1175,9 +1268,18 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/enrollment/android-byod", post(apps::android_byod))
         .route("/setting-types", get(policy::list_setting_types))
         .route("/setting-types/support", get(setting_support::support))
+        .route("/certificates/inspect", post(cert_names::inspect))
         .route("/readiness", post(readiness::readiness))
         .route("/policy-templates", get(policy::list_policy_templates))
         .route("/policy-templates/{id}", get(policy::get_policy_template))
+        .route(
+            "/policy-templates/{id}/dependencies",
+            get(stacks::template_dependencies),
+        )
+        .route(
+            "/policy-templates/{id}/refresh-dependents",
+            post(stacks::refresh_template),
+        )
         .route("/boot/image-presets", get(boot::list_image_presets))
         .route(
             "/boot/downloads",
@@ -1199,6 +1301,7 @@ fn v1(state: AppState) -> Router<AppState> {
             "/boot/profiles",
             get(boot::list_profiles).post(boot::create_profile),
         )
+        .route("/boot/managed-admin", get(boot::managed_admin))
         .route(
             "/boot/profiles/{id}",
             put(boot::update_profile).delete(boot::retire_profile),
@@ -1208,6 +1311,7 @@ fn v1(state: AppState) -> Router<AppState> {
             get(boot::list_hosts).post(boot::register_host),
         )
         .route("/boot/hosts/assign", post(boot::assign_profile))
+        .route("/boot/hosts/import", post(boot_import::import))
         .route(
             "/boot/hosts/{id}",
             put(boot::update_host).delete(boot::delete_host),

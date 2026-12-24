@@ -43,6 +43,22 @@ The Ed25519 keys that sign policies, commands and releases stay separate from th
 - **Console:** a PKI page shows the hierarchy, expiry dates, issued and revoked certificates, and lets admins download the root for devices the MDM doesn't manage.
 - **Database:** `cert_authorities` (role, certificate, encrypted key reference, not\_after, parent) alongside `issued_certs`.
 
+**Certificate names** (owner, 24 Dec 2026: "read the certificate name from the common name field and do not show the name field"; `mdm_pki::cert_name`, `mdm-api/src/cert_names.rs`): nobody types a name for a CA certificate in a policy. The editor shows the name it reads through `POST /api/v1/certificates/inspect` (`policy.view`), and publishing fills it in.
+
+- **Name:** the common name; without one the first subject alternative name, then the organization, then `Certificate` and the start of the SHA-256.
+- **In `desktop.ca_certificates@1`** `name` always follows the certificate, also over a name a caller sent. Every agent refuses characters outside `A-Z a-z 0-9 . _ ( ) -` and space, so others are left out, and a common name with none of these gives way to the next choice. Certificates in one setting that share a name each get the start of their SHA-256: `Corp Root (3fa9c1d2)`.
+- **In `android.ca_certificate@1`** the hidden field is `GUID`, what phones know the certificate by. It is filled in when empty, always with the SHA-256 part. An id in use stays: an agent given a new id for the same certificate would remove the certificate until its next round. Only an id made this way for another certificate is renewed.
+- **A certificate that can't be read** is refused at publish when it has no name; with one it is left as it was.
+
+**One setting for every platform** (owner, 24 Dec 2026; `mdm-api/src/cert_names.rs` `share`, console `settingPlatforms.ts` `editable`): `desktop.ca_certificates@1` can be ticked for Android too (`x-optional-platforms` in its schema: offered, never a default). At publish the server makes one `android.ca_certificate@1` per trusted root, with the id `shared-ca-<setting id>-<start of the SHA-256>`, so phones need no new agent.
+
+- **Intermediates stay off phones:** Android has no store for them, and there each would be trusted by itself.
+- **The signed desktop setting doesn't name Android,** since phones would report its type unsupported. The settings made from it are the record of the tick: the editor shows them as the tick, and a version that is read and published again through the API is recognised by them. To stop sharing through the API, leave them out.
+- **Android alone** works too: then only the Android settings are signed, and the editor makes the shared setting again from them. Intermediates in it are not kept, since no phone gets them.
+- **`android.ca_certificate@1`** is no longer offered under Add a setting (`x-replaced-by` in its schema). Existing ones keep working and can be edited; the API still takes new ones.
+- **Merging:** settings with the same id replace each other per type. Where a second policy overrides the desktop setting, phones keep the roots of both. The same goes for a stacked policy whose base is shared with Android.
+- **Emulator run:** `android/scripts/ca-certs-emulator-test.py` against `lab.sh up certnames`: ticked, unticked, Android alone, and an existing Android setting replaced.
+
 **ACME for all platforms:**
 
 `mdm-pki` also runs an ACME server (the protocol Let's Encrypt uses, RFC 8555), so any machine on the network can get and renew certificates from the internal CA automatically.

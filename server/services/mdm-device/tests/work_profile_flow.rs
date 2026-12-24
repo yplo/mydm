@@ -93,7 +93,7 @@ async fn tokens_bind_the_management_mode(opts: PgPoolOptions, connect: PgConnect
         DEFAULT_TENANT_ID,
         &[ADMIN.to_string()],
     ));
-    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()));
+    let device = mdm_device::router(mdm_device::AppState::new(mdm_db::roles::as_device(&pool)));
 
     // A mode needs an Android token and a known value.
     let (s, _) = call(
@@ -171,7 +171,7 @@ async fn a_personal_phone_keeps_its_hardware_ids_and_networks(
         DEFAULT_TENANT_ID,
         &[ADMIN.to_string()],
     ));
-    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()));
+    let device = mdm_device::router(mdm_device::AppState::new(mdm_db::roles::as_device(&pool)));
     let byod = token(&admin, Some("byod_work_profile")).await;
     let (s, e) = enroll(&device, &byod, Some("byod_work_profile"), "PERSONAL-1").await;
     assert_eq!(s, StatusCode::CREATED, "{e}");
@@ -243,7 +243,7 @@ async fn the_byod_page_is_public_and_static(opts: PgPoolOptions, connect: PgConn
         DEFAULT_TENANT_ID,
         &[ADMIN.to_string()],
     ));
-    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()));
+    let device = mdm_device::router(mdm_device::AppState::new(mdm_db::roles::as_device(&pool)));
     let resp = device
         .clone()
         .oneshot(
@@ -293,7 +293,7 @@ async fn a_token_without_a_group_uses_the_group_of_its_mode(
         DEFAULT_TENANT_ID,
         &[ADMIN.to_string()],
     ));
-    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()));
+    let device = mdm_device::router(mdm_device::AppState::new(mdm_db::roles::as_device(&pool)));
     let group = |name: &'static str| {
         let admin = admin.clone();
         async move {
@@ -423,7 +423,7 @@ async fn the_personal_side_tells_work_off_and_removal(
         DEFAULT_TENANT_ID,
         &[ADMIN.to_string()],
     ));
-    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()));
+    let device = mdm_device::router(mdm_device::AppState::new(mdm_db::roles::as_device(&pool)));
     let any = token(&admin, None).await;
 
     // Only a work profile gets a notice key.
@@ -706,7 +706,7 @@ async fn silent_personal_phones_are_marked_then_unenrolled(
         .unwrap();
     let st = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()]);
     let admin = mdm_api::router(st.clone());
-    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()));
+    let device = mdm_device::router(mdm_device::AppState::new(mdm_db::roles::as_device(&pool)));
     let any = token(&admin, None).await;
     let mut ids = vec![];
     for (mode, serial) in [
@@ -815,7 +815,7 @@ async fn a_link_that_needs_a_sign_in_enrolls_nothing_alone(
         DEFAULT_TENANT_ID,
         &[ADMIN.to_string()],
     ));
-    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()));
+    let device = mdm_device::router(mdm_device::AppState::new(mdm_db::roles::as_device(&pool)));
     let (s, t) = call(
         &admin,
         Method::POST,

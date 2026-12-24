@@ -7,6 +7,7 @@
 // the publisher's signed index lists, downloaded only when first needed.
 import { useState } from "react";
 import { Download, Upload, Zap, PackageCheck, Pause, Play, RefreshCw, Rocket, Server, Users } from "lucide-react";
+import { isReplaced, ReplacedToggle } from "./agentPackages";
 import { api } from "./api";
 import { Err, useLoad } from "./pages";
 import { Empty, Note, Section, Status } from "./ui";
@@ -604,6 +605,8 @@ function GroupsSection({ ov, groups, busy, run }: { ov: Overview; groups: Group[
 function PackagesSection({ ov, busy, run }: { ov: Overview; busy: boolean; run: Run }) {
   const src = ov.source;
   const configured = !!ov.settings.source_url || src?.url === "bundle";
+  const [showReplaced, setShowReplaced] = useState(false);
+  const packages = showReplaced ? ov.packages : ov.packages.filter((p) => !isReplaced(p));
   return (
     <Section
       title={t("Agent packages from the publisher")}
@@ -647,7 +650,8 @@ function PackagesSection({ ov, busy, run }: { ov: Overview; busy: boolean; run: 
       {src?.error && <Note tone="bad">{src.error}</Note>}
       <p className="muted small-text">{t("No internet access? Upload the offline bundle from the release (agent packages with the signed agent-index.json); desktop machines get the agent and its desktop add-on together.")}</p>
       <p className="muted small-text">{t("A package is downloaded only when something needs it: a device or install script asks for it, a signed release names it, or you fetch it here. Its hash must match the signed index.")}</p>
-      {ov.packages.length > 0 && (
+      <ReplacedToggle count={ov.packages.filter(isReplaced).length} shown={showReplaced} onChange={setShowReplaced} />
+      {packages.length > 0 && (
         <table>
           <thead>
             <tr>
@@ -659,7 +663,7 @@ function PackagesSection({ ov, busy, run }: { ov: Overview; busy: boolean; run: 
             </tr>
           </thead>
           <tbody>
-            {ov.packages.map((p) => (
+            {packages.map((p) => (
               <tr key={p.sha256}>
                 <td className="mono">{p.version}</td>
                 <td className="mono">{p.flavour}</td>
@@ -667,12 +671,12 @@ function PackagesSection({ ov, busy, run }: { ov: Overview; busy: boolean; run: 
                 <td>
                   <Status
                     value={p.state === "cached" ? "ready" : p.state === "failed" ? "failed" : p.state === "wanted" ? "pending" : "available"}
-                    label={p.state === "cached" ? t("Stored") : p.state === "failed" ? t("Download failed") : p.state === "wanted" ? t("Downloading") : t("Listed")}
+                    label={p.state === "cached" ? t("Stored") : p.state === "failed" ? t("Download failed") : p.state === "wanted" ? t("Downloading") : isReplaced(p) ? t("Replaced") : t("Listed")}
                   />
                   {p.error && <div className="muted small-text">{p.error}</div>}
                 </td>
                 <td>
-                  {(p.state === "available" || p.state === "failed") && (
+                  {(p.state === "available" || p.state === "failed" || isReplaced(p)) && (
                     <button className="small" disabled={busy} onClick={() => run(() => api.post(`/agent-source/packages/${p.sha256}/fetch`))}>
                       <Download size={14} /> {t("Fetch")}
                     </button>

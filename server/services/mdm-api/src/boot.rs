@@ -12,7 +12,7 @@
 use crate::rbac;
 use crate::AppState;
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     Json,
 };
@@ -332,6 +332,37 @@ pub struct ProfileBody {
     settings: Value,
 }
 
+#[derive(Deserialize)]
+pub struct ManagedAdminQuery {
+    /// `windows` or `linux`.
+    platform: String,
+    /// The profile's device group; left out: the platform's default group.
+    #[serde(default)]
+    device_group_id: Option<Uuid>,
+}
+
+/// Answer of `GET /api/v1/boot/managed-admin`.
+#[derive(Serialize)]
+pub struct ManagedAdmin {
+    /// `None`: no policy makes one, and an install with `managed_admin` creates no account.
+    pub name: Option<String>,
+}
+
+/// `GET /api/v1/boot/managed-admin?platform=&device_group_id=`: the administrator a network
+/// install with `managed_admin` makes, from the policies of the group.
+pub async fn managed_admin(
+    State(st): State<AppState>,
+    Query(q): Query<ManagedAdminQuery>,
+) -> ApiResult<Json<ManagedAdmin>> {
+    if let Some(g) = q.device_group_id {
+        in_scope(Some(g))?;
+    }
+    let name =
+        mdm_db::company_admin::managed_name(&st.pool, st.tenant_id, q.device_group_id, &q.platform)
+            .await?;
+    Ok(Json(ManagedAdmin { name }))
+}
+
 async fn check_profile(st: &AppState, b: &ProfileBody) -> ApiResult<Value> {
     let name = b.name.trim();
     if name.is_empty() {
@@ -519,7 +550,7 @@ fn yes() -> bool {
     true
 }
 
-async fn check_host_profile(
+pub(crate) async fn check_host_profile(
     st: &AppState,
     profile_id: Option<Uuid>,
     hostname: &Option<String>,
@@ -545,38 +576,44 @@ async fn check_host_profile(
     Ok(())
 }
 
+/// What a machine to register is known by: its SMBIOS UUID and serial number, brought to the form
+/// the boot loader's are kept in and left out where they mean nothing, and its MAC addresses.
+pub(crate) fn identity(
+    smbios_uuid: Option<&str>,
+    serial: Option<&str>,
+    macs: &[String],
+) -> ApiResult<(boot::Facts, Vec<String>)> {
+    let fact = |k: &str, v: &str| {
+        mdm_device_facts(&std::collections::HashMap::from([(
+            k.to_string(),
+            v.to_string(),
+        )]))
+    };
+    let f = boot::Facts {
+        smbios_uuid: smbios_uuid.and_then(|u| fact("uuid", u).smbios_uuid),
+        serial: serial.and_then(|s| fact("serial", s).serial),
+        ..Default::default()
+    };
+    let good: Vec<String> = macs.iter().filter_map(|m| fact("mac", m).mac).collect();
+    if good.len() != macs.len() || good.len() > 8 {
+        return Err(ApiError::BadRequest(
+            "`macs` must be up to 8 MAC addresses".into(),
+        ));
+    }
+    if f.smbios_uuid.is_none() && f.serial.is_none() && good.is_empty() {
+        return Err(ApiError::BadRequest(
+            "give a meaningful serial, an SMBIOS UUID or a MAC address".into(),
+        ));
+    }
+    Ok((f, good))
+}
+
 /// Register hardware in advance: the next boot installs with the profile, nobody at the keyboard.
 pub async fn register_host(
     State(st): State<AppState>,
     Json(b): Json<HostBody>,
 ) -> ApiResult<(StatusCode, Json<boot::Host>)> {
-    let mut q = std::collections::HashMap::new();
-    if let Some(u) = &b.smbios_uuid {
-        q.insert("uuid".to_string(), u.clone());
-    }
-    if let Some(s) = &b.serial {
-        q.insert("serial".to_string(), s.clone());
-    }
-    let f = mdm_device_facts(&q);
-    let macs: Vec<String> = b
-        .macs
-        .iter()
-        .filter_map(|m| {
-            let mut q = std::collections::HashMap::new();
-            q.insert("mac".to_string(), m.clone());
-            mdm_device_facts(&q).mac
-        })
-        .collect();
-    if macs.len() != b.macs.len() || macs.len() > 8 {
-        return Err(ApiError::BadRequest(
-            "`macs` must be up to 8 MAC addresses".into(),
-        ));
-    }
-    if f.smbios_uuid.is_none() && f.serial.is_none() && macs.is_empty() {
-        return Err(ApiError::BadRequest(
-            "give a meaningful serial, an SMBIOS UUID or a MAC address".into(),
-        ));
-    }
+    let (f, macs) = identity(b.smbios_uuid.as_deref(), b.serial.as_deref(), &b.macs)?;
     check_host_profile(&st, b.profile_id, &b.hostname, None).await?;
     let mut tx = st.pool.begin().await?;
     let h = boot::register_host(
@@ -1114,7 +1151,8 @@ async fn host_of_device(
         h.device_id = Some(dev.id);
         return Ok(h);
     }
-    let hostname = dev.hostname.as_deref();
+    // The machine's own name, not one an admin chose for MyDM's pages.
+    let hostname = dev.reported_hostname.as_deref();
     Ok(boot::register_host(
         conn,
         tenant_id,

@@ -25,6 +25,7 @@
 pub mod agent_source;
 pub mod boot_images;
 pub mod drivers;
+pub mod feed_search;
 pub mod os_catalog;
 pub mod package_sets;
 pub mod pass_through;
@@ -170,131 +171,6 @@ impl Staging {
             }
         }
         Ok(sum)
-    }
-
-    /// Answer every waiting package search (PLAN.md, "Installed apps linked to feed packages"):
-    /// search each enabled feed for the installed name, rank the packages against it and store
-    /// the best 20. A feed that fails is named in the results instead of failing the search.
-    pub async fn run_lookups(&self) -> anyhow::Result<usize> {
-        let mut done = 0;
-        loop {
-            let mut tx = self.pool.begin().await?;
-            let Some(l) = mdm_db::app_discovery::claim_lookup(&mut tx, self.tenant_id).await?
-            else {
-                break;
-            };
-            let mut found: Vec<serde_json::Value> = Vec::new();
-            let mut errors: Vec<String> = Vec::new();
-            if let Some(feed_id) = l.feed_id {
-                // The package browser: one feed, one page, in the feed's own order.
-                let res = async {
-                    let feed = db::feed(&self.pool, self.tenant_id, feed_id)
-                        .await?
-                        .context("feed is gone")?;
-                    let c = self.client(&feed).await?;
-                    let pkgs = c
-                        .search_page(&l.query, l.skip.max(0) as usize, PAGE)
-                        .await?;
-                    self.keep_apt_index(&feed, &c).await;
-                    Ok::<_, anyhow::Error>((feed, pkgs))
-                }
-                .await;
-                let (results, error) = match res {
-                    Ok((feed, pkgs)) => (
-                        Some(serde_json::json!({
-                            "packages": pkgs.into_iter().map(|p| package_json(&feed, p, None)).collect::<Vec<_>>(),
-                            "feed_errors": [], "skip": l.skip, "page_size": PAGE,
-                        })),
-                        None,
-                    ),
-                    Err(e) => (
-                        None,
-                        Some(format!("{e:#}").chars().take(500).collect::<String>()),
-                    ),
-                };
-                mdm_db::app_discovery::finish_lookup(
-                    &mut tx,
-                    self.tenant_id,
-                    l.id,
-                    results.as_ref(),
-                    error.as_deref(),
-                )
-                .await?;
-                tx.commit().await?;
-                done += 1;
-                continue;
-            }
-            for feed in db::feeds(&self.pool, self.tenant_id).await? {
-                if !feed.enabled {
-                    continue;
-                }
-                let res = async {
-                    let c = self.client(&feed).await?;
-                    if feed.kind == "winget_github" {
-                        // No name search in the community repository: try the likely ids.
-                        let mut all = Vec::new();
-                        for id in
-                            mdm_feeds::matching::winget_candidates(&l.query, l.publisher.as_deref())
-                        {
-                            all.extend(c.search(&id, 1).await?);
-                        }
-                        return Ok::<_, anyhow::Error>(all);
-                    }
-                    let mut all = c.search(&l.query, 25).await?;
-                    self.keep_apt_index(&feed, &c).await;
-                    // "Microsoft Visual Studio Code" is listed as "Visual Studio Code": also
-                    // search without a leading publisher word.
-                    let first = l.query.split_whitespace().next().unwrap_or("");
-                    let pub_first = l
-                        .publisher
-                        .as_deref()
-                        .and_then(|p| p.split_whitespace().next());
-                    if pub_first.is_some_and(|p| p.eq_ignore_ascii_case(first))
-                        && l.query.split_whitespace().count() > 1
-                    {
-                        let rest = l.query[first.len()..].trim().to_string();
-                        for p in c.search(&rest, 25).await? {
-                            if !all.iter().any(|a| a.id.eq_ignore_ascii_case(&p.id)) {
-                                all.push(p);
-                            }
-                        }
-                    }
-                    Ok(all)
-                }
-                .await;
-                match res {
-                    Ok(pkgs) => {
-                        for (p, score) in
-                            mdm_feeds::matching::rank(&l.query, l.publisher.as_deref(), pkgs)
-                        {
-                            found.push(package_json(&feed, p, Some(score)));
-                        }
-                    }
-                    Err(e) => errors.push(format!(
-                        "{}: {}",
-                        feed.name,
-                        format!("{e:#}").chars().take(200).collect::<String>()
-                    )),
-                }
-            }
-            found.sort_by(|a, b| b["score"].as_u64().cmp(&a["score"].as_u64()));
-            found.truncate(20);
-            let results = serde_json::json!({"packages": found, "feed_errors": errors});
-            mdm_db::app_discovery::finish_lookup(
-                &mut tx,
-                self.tenant_id,
-                l.id,
-                Some(&results),
-                None,
-            )
-            .await?;
-            tx.commit().await?;
-            done += 1;
-        }
-        if done > 0 {
-            mdm_db::app_discovery::prune_lookups(&self.pool, self.tenant_id).await?;
-        }
-        Ok(done)
     }
 
     async fn client(&self, feed: &db::Feed) -> anyhow::Result<FeedClient> {
@@ -607,6 +483,22 @@ impl Staging {
                         Some(&progress.stored),
                     )
                     .await?;
+                    if let Some(style) = Some(i.hardware.0).filter(|s| !s.is_empty()) {
+                        let release = mdm_feeds::closure::release(
+                            FeedKind::parse(&feed.kind),
+                            &feed.url,
+                            &feed.options,
+                        );
+                        mdm_db::driver_packages::replace_hardware(
+                            &mut tx,
+                            self.tenant_id,
+                            feed.id,
+                            style,
+                            release.as_deref(),
+                            &i.hardware.1,
+                        )
+                        .await?;
+                    }
                     mdm_db::audit::append(
                         &mut tx,
                         self.tenant_id,
@@ -752,6 +644,19 @@ impl Staging {
                         Some(&progress.stored),
                     )
                     .await?;
+                    use mdm_db::feed_packages::IdKind;
+                    let ids: Vec<(&str, IdKind, &str)> = cat
+                        .packages
+                        .iter()
+                        .flat_map(|p| {
+                            let products = p.products.iter().map(|v| (IdKind::Product, v));
+                            products
+                                .chain(p.makers.iter().map(|v| (IdKind::Maker, v)))
+                                .map(|(kind, v)| (p.id.as_str(), kind, v.as_str()))
+                        })
+                        .collect();
+                    mdm_db::feed_packages::replace_ids(&mut tx, self.tenant_id, feed.id, &ids)
+                        .await?;
                     mdm_db::audit::append(
                         &mut tx,
                         self.tenant_id,
@@ -1708,6 +1613,9 @@ impl Staging {
 /// homepage).
 struct IndexRows {
     release_sha256: String,
+    /// The hardware driver packages declare (apt `Modaliases:`, rpm `modalias(...)`), with the
+    /// package style; empty for other kinds (docs/design/driver-updates-on-every-platform.md).
+    hardware: (&'static str, Vec<mdm_db::driver_packages::Declared>),
     date: Option<DateTime<Utc>>,
     signed: bool,
     #[allow(clippy::type_complexity)]
@@ -1724,7 +1632,18 @@ struct IndexRows {
 
 impl IndexRows {
     fn from_apt(i: &mdm_feeds::apt::Index) -> IndexRows {
+        let hardware = i
+            .newest()
+            .into_iter()
+            .filter(|p| !p.modaliases.is_empty())
+            .map(|p| mdm_db::driver_packages::Declared {
+                package_id: p.package.clone(),
+                version: p.version.clone(),
+                patterns: p.modaliases.clone(),
+            })
+            .collect();
         IndexRows {
+            hardware: ("deb", hardware),
             release_sha256: i.release_sha256.clone(),
             date: i.date,
             signed: i.signed,
@@ -1748,7 +1667,20 @@ impl IndexRows {
 
     /// rpm: the section is the licence (the group is "Unspecified" on most repositories).
     fn from_rpm(i: &mdm_feeds::rpm::Index) -> IndexRows {
+        let hardware = i
+            .newest()
+            .into_iter()
+            .filter_map(|p| {
+                let patterns = mdm_feeds::modalias::of_rpm(&p.provides);
+                (!patterns.is_empty()).then(|| mdm_db::driver_packages::Declared {
+                    package_id: p.name.clone(),
+                    version: p.version.clone(),
+                    patterns,
+                })
+            })
+            .collect();
         IndexRows {
+            hardware: ("rpm", hardware),
             release_sha256: i.release_sha256.clone(),
             date: i.date,
             signed: i.signed,
@@ -1773,6 +1705,7 @@ impl IndexRows {
     /// Alpine: the section is the licence, the publisher the maintainer.
     fn from_alpine(i: &mdm_feeds::alpine::Index) -> IndexRows {
         IndexRows {
+            hardware: ("", vec![]),
             release_sha256: i.release_sha256.clone(),
             date: i.date,
             signed: i.signed,
@@ -1797,6 +1730,7 @@ impl IndexRows {
     /// FreeBSD: the section is the port's category and the licence, the publisher the maintainer.
     fn from_freebsd(i: &mdm_feeds::freebsd::Index) -> IndexRows {
         IndexRows {
+            hardware: ("", vec![]),
             release_sha256: i.release_sha256.clone(),
             date: i.date,
             signed: i.signed,
@@ -1829,6 +1763,7 @@ impl IndexRows {
     /// and the licence, so the browser shows them.
     fn from_fdroid(i: &mdm_feeds::fdroid::Index) -> IndexRows {
         IndexRows {
+            hardware: ("", vec![]),
             release_sha256: i.release_sha256.clone(),
             date: i.date,
             signed: true,

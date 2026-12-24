@@ -4,6 +4,8 @@
 import { BreakGlassWarning } from "./breakGlass";
 import { DashboardPage } from "./dashboard";
 import { FailedCommandsPage } from "./failedCommands";
+import { WaitingDevicesPage } from "./waitingDevices";
+import { DeviceNamingPage } from "./deviceNaming";
 import { CredentialRequestsPage } from "./credentialRequests";
 import { UpgradeBanner } from "./upgradeWizard";
 import { CertHealthBanner } from "./certAuthorities";
@@ -26,6 +28,7 @@ import { EndUserDetail, EndUsers } from "./endUsers";
 import { UserSyncPage } from "./userSync";
 import { CompliancePage } from "./compliance";
 import { AdminRights } from "./adminAccess";
+import { RemovalRequestsPage } from "./removalRequests";
 import { ScriptDetail, ScriptsPage, type ScriptPerms } from "./scripts";
 import { NetBoot } from "./netboot";
 import { Locations } from "./location";
@@ -37,6 +40,7 @@ import { FirstRunWizard, wizardInfo, type WizardInfo } from "./wizard";
 import { AdminTemplates } from "./admx";
 import { AppPage, AppsPage, AppUpdateRedirect, appsRedirect } from "./apps";
 import { DriverUpdates } from "./drivers";
+import { DriverPackages } from "./driverPackages";
 import { PolicyCompare } from "./policyCompare";
 import { DeviceDetail, Devices, Enrollment, Groups, Policies, PolicyEditor } from "./pages";
 import { applySavedTheme, LanguageSwitch, Note, PageHeader, ThemeSwitch } from "./ui";
@@ -184,10 +188,10 @@ function App() {
       );
       break;
     case "device":
-      body = <DeviceDetail id={arg} tab={route.split("/")[2]} canAssign={can(me, "user.manage")} canSeeUsers={can(me, "user.view")} canResetFactors={can(me, "end_user.factors.manage")} canResetPasswords={can(me, "device.password_reset")} scriptPerms={scriptPerms(me)} canSeeSync={can(me, "user_sync.view")} canManageSync={can(me, "user_sync.manage")} canManageBoot={can(me, "boot.manage")} canLocate={can(me, "device.locate")} canLostMode={can(me, "device.lost_mode")} canSetup={can(me, "device.setup")} canReconnect={can(me, "device.reconnect")} canSeeRansomware={can(me, "ransomware.view")} canManageRansomware={can(me, "ransomware.manage")} go={go} />;
+      body = <DeviceDetail id={arg} tab={route.split("/")[2]} canWipe={can(me, "device.wipe")} canAssign={can(me, "user.manage")} canSeeUsers={can(me, "user.view")} canResetFactors={can(me, "end_user.factors.manage")} canResetPasswords={can(me, "device.password_reset")} scriptPerms={scriptPerms(me)} canSeeSync={can(me, "user_sync.view")} canManageSync={can(me, "user_sync.manage")} canManageBoot={can(me, "boot.manage")} canLocate={can(me, "device.locate")} canLostMode={can(me, "device.lost_mode")} canSetup={can(me, "device.setup")} canReconnect={can(me, "device.reconnect")} canRename={can(me, "device.command")} canSeeRansomware={can(me, "ransomware.view")} canManageRansomware={can(me, "ransomware.manage")} go={go} />;
       break;
     case "user-sync":
-      body = <UserSyncPage go={go} canManage={can(me, "user_sync.manage")} canManageApps={can(me, "user_sync.manage_apps")} />;
+      body = <UserSyncPage query={route.split("?")[1]} canManage={can(me, "user_sync.manage")} canManageApps={can(me, "user_sync.manage_apps")} />;
       break;
     case "end-users":
       body = <EndUsers go={go} canImportTokens={can(me, "end_user.tokens.import")} canManageTokens={can(me, "end_user.factors.manage")} />;
@@ -212,6 +216,9 @@ function App() {
       break;
     case "admin-rights":
       body = <AdminRights go={go} />;
+      break;
+    case "removal-requests":
+      body = <RemovalRequestsPage go={go} canDecide={can(me, "device.wipe")} />;
       break;
     case "scripts":
       body = <ScriptsPage go={go} perms={scriptPerms(me)} />;
@@ -238,7 +245,7 @@ function App() {
       body = <AppUpdateRedirect id={arg} />;
       break;
     case "drivers":
-      body = <DriverUpdates />;
+      body = arg === "linux" || arg === "freebsd" ? <DriverPackages platform={arg} /> : <DriverUpdates />;
       break;
     case "compliance":
       body = <CompliancePage part={arg} args={route.split("?")[0].split("/").slice(2)} query={route.split("?")[1]} go={go} can={(p) => can(me, p)} />;
@@ -254,6 +261,12 @@ function App() {
       break;
     case "dashboard":
       body = <DashboardPage canView={can(me, "device.view")} go={go} />;
+      break;
+    case "waiting-devices":
+      body = <WaitingDevicesPage canAdd={can(me, "enrollment.create")} canAssign={can(me, "user.manage")} />;
+      break;
+    case "naming":
+      body = <DeviceNamingPage canEdit={can(me, "group.edit") && can(me, "device.command")} go={go} />;
       break;
     case "failed-commands":
       body = <FailedCommandsPage />;

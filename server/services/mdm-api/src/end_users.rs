@@ -159,6 +159,10 @@ pub async fn create(
     Json(b): Json<UserBody>,
 ) -> ApiResult<(StatusCode, Json<end_users::EndUser>)> {
     let f = fields(&b).map_err(ApiError::BadRequest)?;
+    let admins = mdm_db::company_admin::names(&st.pool, st.tenant_id).await?;
+    if let Some(e) = crate::company_admin::clash(f.username, &admins) {
+        return Err(ApiError::BadRequest(e));
+    }
     let actor = crate::rbac::actor();
     let mut tx = st.pool.begin().await?;
     let u = end_users::create(&mut tx, st.tenant_id, &f, &actor)
@@ -204,6 +208,12 @@ pub async fn patch(
         disabled: None,
     };
     let f = fields(&merged).map_err(ApiError::BadRequest)?;
+    if f.username != cur.username {
+        let admins = mdm_db::company_admin::names(&st.pool, st.tenant_id).await?;
+        if let Some(e) = crate::company_admin::clash(f.username, &admins) {
+            return Err(ApiError::BadRequest(e));
+        }
+    }
     let disabled = b.disabled.unwrap_or(cur.disabled_at.is_some());
     let mut tx = st.pool.begin().await?;
     let u = match end_users::update(&mut tx, st.tenant_id, id, &f, disabled).await? {
@@ -290,9 +300,15 @@ pub async fn import(
         rows: Vec::with_capacity(b.users.len()),
     };
     let mut created_ids = Vec::new();
+    let admins = mdm_db::company_admin::names(&st.pool, st.tenant_id).await?;
     for (row, u) in b.users.iter().enumerate() {
         let username = u.username.trim().to_string();
-        match fields(u) {
+        let checked =
+            fields(u).and_then(|f| match crate::company_admin::clash(f.username, &admins) {
+                Some(e) => Err(e),
+                None => Ok(f),
+            });
+        match checked {
             Err(e) => {
                 out.invalid += 1;
                 out.rows.push(ImportRow {

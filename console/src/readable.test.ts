@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 import { describe, expect, it } from "vitest";
-import { accountSourceLabel, accountsBySource, columnsOf, engineName, filterRows, formatBytes, hardwareName, isPlaceholder, withoutPlaceholders, inventoryOrder, isRows, labelFor, scalarText, serialSourceText, skewText, usedPercent } from "./readable";
+import { accountsBySource, accountSourceLabel, clusterName, columnsOf, engineName, filterRows, formatBytes, hardwareName, inventoryOrder, isPlaceholder, isRows, labelFor, scalarText, serialSourceText, skewText, usedPercent, withoutPlaceholders } from "./readable";
 
 describe("readable JSON", () => {
   it("formats sizes in binary steps", () => {
@@ -59,6 +59,13 @@ describe("readable JSON", () => {
     expect(engineName({ key: "podman:machine:podman-machine-default", kind: "podman", machine: "podman-machine-default", user: "yplo" })).toBe("Podman · podman-machine-default");
     expect(engineName({ key: "docker:user:alice", kind: "docker", user: "alice" })).toBe("Docker · alice");
     expect(engineName({ key: "docker", kind: "docker" })).toBe("Docker");
+    expect(engineName({ key: "containerd:k3s", kind: "containerd", cluster: "k3s" }, new Map([["k3s", "K3s"]]))).toBe("containerd · K3s");
+    expect(engineName({ key: "crio", kind: "crio" })).toBe("CRI-O");
+    // A newer agent's kind is shown as it is.
+    expect(engineName({ key: "new", kind: "new" })).toBe("new");
+    expect(clusterName({ key: "k3s", distribution: "k3s" })).toBe("K3s");
+    expect(clusterName({ key: "kind:docker/dev", distribution: "kind", name: "dev" })).toBe("kind · dev");
+    expect(clusterName({ key: "x", distribution: "rancher_desktop", user: "alice" })).toBe("Rancher Desktop · alice");
     expect(inventoryOrder(["mdm", "containers", "apps"])).toEqual(["apps", "containers", "mdm"]);
   });
 

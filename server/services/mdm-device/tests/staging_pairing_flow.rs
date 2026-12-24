@@ -89,7 +89,7 @@ async fn a_staging_machine_pairs_and_rotates_its_bundle_key(pool: PgPool) {
         DEFAULT_TENANT_ID,
         &[ADMIN.to_string()],
     ));
-    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()));
+    let device = mdm_device::router(mdm_device::AppState::new(mdm_db::roles::as_device(&pool)));
     let (s, b) = send(
         &admin,
         Method::POST,

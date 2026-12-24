@@ -1,0 +1,31 @@
+{
+  "template_format": 1,
+  "id": "device-naming-model-serial",
+  "name": "Name devices by model and serial number",
+  "description": "Names devices by themselves, such as Latitude-7440-3K2A91. A name you give a device yourself always wins. Host names stay as they are unless you turn that on in the setting.",
+  "category": "Device naming",
+  "platforms": [
+    "windows",
+    "linux",
+    "freebsd",
+    "android"
+  ],
+  "settings": [
+    {
+      "type": "mdm.device_naming@1",
+      "id": "default",
+      "platforms": [
+        "windows",
+        "linux",
+        "freebsd",
+        "android"
+      ],
+      "value": {
+        "enabled": true,
+        "template": "{model}-{serial:6}",
+        "change_hostname": false,
+        "restart": false
+      }
+    }
+  ]
+}

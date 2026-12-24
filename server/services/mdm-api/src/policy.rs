@@ -527,6 +527,10 @@ pub struct PublishVersion {
     /// MyDM relies on (`windows.service@1`, `linux.systemd_unit@1`; contract §26.4, §52.1). Older consoles don't send it.
     #[serde(default)]
     pub confirm_warnings: bool,
+    /// A stacked policy (docs/design/policy-stacking.md): the layers and exceptions `settings` (its
+    /// own settings) sit in. The server resolves it and signs the result. Older consoles don't send it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stack: Option<mdm_core::policy_stack::Stack>,
 }
 
 /// Warnings an admin must confirm before publishing (contract §26.1): services the catalogue
@@ -593,6 +597,18 @@ pub async fn publish_in(
     body: PublishVersion,
     actor: &str,
 ) -> ApiResult<PublishedVersion> {
+    let mut body = body;
+    // A stacked policy: resolve its layers and exceptions into the settings to sign.
+    let stacked = match body.stack.take() {
+        Some(stack) => {
+            refuse_managed(&mut *tx, st, id).await?;
+            let (settings, loaded) =
+                crate::stacks::prepare(st, &mut *tx, id, &stack, &body.settings).await?;
+            body.settings = settings;
+            Some(loaded)
+        }
+        None => None,
+    };
     let warnings = service_warnings(&body.settings);
     if !warnings.is_empty() && !body.confirm_warnings {
         return Err(ApiError::BadRequest(format!(
@@ -603,6 +619,11 @@ pub async fn publish_in(
     let lowered = protection_lowered(&body.settings);
     refuse_managed(&mut *tx, st, id).await?;
     let published = sign_policy_version(st, &mut *tx, id, body.settings, actor).await?;
+    if let Some(loaded) = &stacked {
+        crate::stacks::record(st, &mut *tx, id, published.version, loaded, actor).await?;
+    }
+    // Stacks that follow this policy get a draft to bring them up to date (never published here).
+    crate::stacks::after_publish(st, &mut *tx, id, published.version, actor).await?;
     if !warnings.is_empty() {
         audit::append(
             &mut *tx,
@@ -652,6 +673,12 @@ pub(crate) async fn refuse_managed(
                 .into(),
         ));
     }
+    if mdm_db::root_policy::is_connection_policy(tx, st.tenant_id, id).await? {
+        return Err(ApiError::Conflict(
+            "this is MyDM's connection policy: the server keeps it on every group so devices can always reach MyDM; change its addresses on the Settings page"
+                .into(),
+        ));
+    }
     if mdm_db::trace_learning::is_training_policy(tx, st.tenant_id, id).await? {
         return Err(ApiError::Conflict(
             "this policy is kept by app control (training group); change the app list's rule"
@@ -661,7 +688,8 @@ pub(crate) async fn refuse_managed(
     Ok(())
 }
 
-/// Images a branding setting references by SHA-256 (`desktop.branding@1`, `android.branding@1`):
+/// Images a branding setting references by SHA-256 (`desktop.branding@1`, `android.branding@1`,
+/// `android.kiosk_home@1`):
 /// every `sha256` inside the value (PLAN.md, "Branding images").
 pub fn image_refs(s: &Setting) -> Vec<String> {
     fn walk(v: &Value, out: &mut Vec<String>) {
@@ -679,7 +707,11 @@ pub fn image_refs(s: &Setting) -> Vec<String> {
     let mut out = vec![];
     if matches!(
         s.type_name(),
-        "desktop.branding" | "android.branding" | "mdm.agent_ui" | "linux.k3s"
+        "desktop.branding"
+            | "android.branding"
+            | "android.kiosk_home"
+            | "mdm.agent_ui"
+            | "linux.k3s"
     ) {
         walk(&s.value, &mut out);
     }
@@ -708,16 +740,24 @@ pub async fn check_settings(
     crate::web_apps::stamp(st, &mut settings).await?;
     crate::scripts::stamp(st, &mut settings).await?;
     crate::user_sync_apps::stamp(st, &mut settings).await?;
-    let mut problems = crate::sso::device::stamp(st, &mut settings);
+    let mut problems = crate::cert_names::stamp(&mut settings);
+    problems.extend(crate::sso::device::stamp(st, &mut settings));
     if settings.len() > 500 {
         problems.push("at most 500 settings per policy".to_string());
+    }
+    if let Some(p) = crate::server_access::refuse_in_policy(&settings) {
+        problems.push(p);
     }
     let mut seen = BTreeSet::new();
     for s in &mut settings {
         default_platforms(s);
     }
     for s in &settings {
-        if let Err(e) = validate_setting(s) {
+        if let Some(e) = crate::cert_names::problem(s) {
+            problems.push(e);
+        } else if let Err(e) = validate_setting(s) {
+            problems.push(e);
+        } else if let Some(e) = crate::naming::problem(s) {
             problems.push(e);
         } else if let Some(e) = mdm_core::k3s::problem(s.type_name(), &s.value) {
             problems.push(format!("{} `{}`: {e}", s.setting_type, s.id));
@@ -867,6 +907,10 @@ pub struct VersionView {
     pub published_at: DateTime<Utc>,
     pub policy: Value,
     pub envelope: Value,
+    /// A stacked version's layers, exceptions and own settings (docs/design/policy-stacking.md);
+    /// absent for a plain policy.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stack: Option<Value>,
 }
 
 /// A group's assignments and the revision of its latest signed manifest.
@@ -921,7 +965,9 @@ pub async fn get_version(
             .map_err(|e| ApiError::Internal(e.into()))?,
     )
     .map_err(|e| ApiError::Internal(e.into()))?;
+    let stack = mdm_db::policy_stacks::stack_of(&mut conn, st.tenant_id, id, version).await?;
     Ok(Json(VersionView {
+        stack,
         version: row.version,
         payload_sha256: row.payload_sha256,
         kid: row.kid,
@@ -1170,6 +1216,11 @@ pub async fn create_command(
             "missing packages are approved through /api/v1/devices/{id}/setup".into(),
         ));
     }
+    if ty == CommandType::SetHostname {
+        return Err(ApiError::BadRequest(
+            "devices are renamed through /api/v1/devices/{id}/rename".into(),
+        ));
+    }
     if ty == CommandType::ResetPassword {
         return Err(ApiError::BadRequest(
             "passwords are reset through /api/v1/devices/{id}/password-resets".into(),
@@ -1268,7 +1319,7 @@ pub async fn create_command(
 /// `remove` (default) or `keep`. `keep` goes only to a Windows or Linux device whose agent lists
 /// the capability in its `mdm` inventory section: an older agent would ignore it and remove every
 /// setting, the opposite of what the admin chose.
-async fn check_unenroll_params(
+pub async fn check_unenroll_params(
     st: &AppState,
     device: &mdm_db::devices::Device,
     params: &Value,
@@ -1948,6 +1999,7 @@ mod schema_tests {
                 serde_json::from_value(t["platforms"].clone()).expect(id);
             assert!(!platforms.is_empty(), "{id}");
             let mut seen = std::collections::BTreeSet::new();
+            let mut covered = std::collections::BTreeSet::new();
             for s in settings {
                 let s: Setting = serde_json::from_value(s.clone()).expect(id);
                 assert!(
@@ -1968,11 +2020,15 @@ mod schema_tests {
                     .iter()
                     .map(|p| p.as_str().to_string())
                     .collect();
-                assert_eq!(
-                    reach, platforms,
-                    "{id}: {} needs `platforms` like the template's",
+                // A single-platform template: exactly its platform. A unified template
+                // (several platforms): each setting reaches some of them and none other
+                // (docs/design/policy-stacking.md "The untrusted device template").
+                assert!(
+                    !reach.is_empty() && reach.is_subset(&platforms),
+                    "{id}: {} needs `platforms` within the template's",
                     s.setting_type
                 );
+                covered.extend(reach.iter().cloned());
                 assert!(
                     sent.platforms.iter().all(|p| runs_on.contains(p)),
                     "{id}: {} doesn't run on {platforms:?}",
@@ -1991,6 +2047,10 @@ mod schema_tests {
                     }
                 }
             }
+            assert_eq!(
+                covered, platforms,
+                "{id}: a platform of the template has no setting"
+            );
         }
     }
 

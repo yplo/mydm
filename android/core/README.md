@@ -32,6 +32,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | --- | --- |
 | `Abis.java` | Whether an app's APK runs on this device's processor (PLAN.md, "App catalog": packages for another CPU). |
 | `AppControl.java` | `android.app_control@1` (PLAN.md, "Application allow and block lists (app control)"): the merge of every held app control setting and the decision for one app. |
+| `AppIcons.java` | Icons of installed apps (docs/contracts/v1.md §62): the limits, and what the server asks for in `icons_wanted`. |
 | `B64.java` | base64url without padding, as every binary value in the contract (docs/contracts/v1.md §1). |
 | `Backoff.java` | Shared backoff (ARCHITECTURE.md §9.4; docs/contracts/v1.md §37): from 1 minute, doubling, ±20% jitter, capped at 3 days. |
 | `ComplianceFacts.java` | The facts of `android` compliance checks (docs/contracts/v1.md §55.2): what each one is made of, and which a personal phone never tells. |
@@ -52,14 +53,17 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `KeyAttestation.java` | What the secure hardware says about how the phone started: the `RootOfTrust` of an Android key attestation (certificate extension 1.3.6.1.4.1.11129.2.1.17). |
 | `KeyRole.java` | Signing-key roles and which payload types each may sign (mirrors mdm_core::keys). |
 | `KioskHome.java` | The multi-app kiosk's home screen decisions (docs/design/android-kiosk-launcher3.md), shared by the agent, which writes the home screen's configuration, and the Launcher3 fork, which reads it: which apps show, where each goes, and when the … |
+| `KioskInstalls.java` | What the kiosk home screen's bar says about app installs (docs/design/android-kiosk-launcher3.md, "Build spec: kiosk home screen options"): running installs first, then how the last ones ended for `#HOLD_MS`, then what waits for a network. |
 | `Location.java` | Location reports (docs/contracts/v1.md §42): the `mdm.location@1` setting, the report JSON sent to `POST /device/v1/locations`, the offline queue and when the next report is due. |
 | `LostMode.java` | Lost mode on the phone (docs/contracts/v1.md §42.2). |
 | `ManagedBookmarks.java` | A person's synced bookmarks as Chrome's managed bookmarks on Android (docs/design/user-settings-sync.md, "Bookmarks on Android"): a read-only folder, filled from the opened `browser.bookmarks@1` items, in Chrome's `ManagedBookmarks` format … |
 | `ManagementMode.java` | Android management modes and where a setting lands (docs/design/android-management-modes.md, "Build spec: work profiles"; contract §31): fully managed, work profile on a personal device (BYOD) and work profile on a company-owned device … |
+| `NetCheck.java` | The network troubleshooter's rules (docs/design/network-troubleshooter.md), the twin of `mdm_core::netcheck`: the setting `mdm.network_recovery@1` with its defaults (every step on, owner 21 Dec 2026), which steps may run for which trigger, … |
 | `OfflineTimer.java` | Countdowns for offline codes that never read the date and time (docs/contracts/v1.md §27.1): the challenge's life, the lockout after wrong codes and the kiosk pause are counted on the time since boot (`SystemClock.elapsedRealtime()`), with … |
 | `PolicyMerge.java` | Deterministic merge of group policies (docs/contracts/v1.md §5.3). |
 | `PostQuantum.java` | ML-DSA-65 (FIPS 204), the post-quantum half of dual signatures (docs/contracts/v1.md §29): pure ML-DSA with an empty context string, as `mdm_core::pq` signs. |
 | `Provenance.java` | Where the apps on this device came from (inventory section `app_provenance`, contract §24, docs/design/app-provenance-tracing.md; the Rust agent's twin is provenance.rs). |
+| `RemovalRequests.java` | Removal requests (`mdm.removal_request@1`; docs/design/removal-requests.md): what the person may do now and the notice before an approved unenroll, as pure decisions. |
 | `SecurityTools.java` | Security tools inventory for Android (PLAN.md, Device inventory and change history: security tools), the twin of `mdm_core::security_tools`: matches installed packages against the shared catalog `schema/inventory/security-tools.json` … |
 | `ServerTrust.java` | The signed list of root CAs a device trusts its server by (`server_trust@1`, docs/contracts/v1.md §50), the Java twin of `mdm_core::server_trust`. |
 | `SignedTime.java` | Signed server time and wrong device clocks (docs/contracts/v1.md §33), the Java twin of `mdm_core::signed_time`: the `timestamp` envelope is checked at the payload's own time, for this device and nonce, never before the last-known-good … |

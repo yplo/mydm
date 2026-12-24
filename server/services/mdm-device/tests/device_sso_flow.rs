@@ -464,7 +464,7 @@ async fn lab(pool: PgPool) -> Lab {
         .with_sso_device_url(CERT_URL)
         .unwrap();
     let api = mdm_api::router(api_state.clone());
-    let device_state = mdm_device::AppState::new(pool.clone())
+    let device_state = mdm_device::AppState::new(mdm_db::roles::as_device(&pool))
         .with_kek(kek)
         .with_signin_url(CONSOLE);
     let device = mdm_device::router(device_state.clone());

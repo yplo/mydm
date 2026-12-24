@@ -6,7 +6,7 @@
 //! "Android kiosk mode and QR provisioning").
 
 use crate::app_updates::PolicyRef;
-use crate::handlers::{issue_token, CreateToken};
+use crate::handlers::{issue_token, issue_token_as, CreateToken, TokenForm};
 use crate::AppState;
 use axum::{
     body::Body,
@@ -521,7 +521,8 @@ pub async fn list_apps(State(st): State<AppState>) -> ApiResult<Json<Vec<AppView
         }
         by_app.entry(s.app_id).or_default().push(s.clone());
     }
-    let families = crate::app_family::of(&catalog, &all);
+    let facts = crate::app_family::facts(&st.pool, st.tenant_id, &catalog, &all).await?;
+    let families = crate::app_family::of(&catalog, &all, &facts);
     let mut waiting: std::collections::HashMap<Uuid, Vec<mdm_db::app_updates::PolicyAdd>> =
         Default::default();
     for w in mdm_db::app_updates::policy_adds(&st.pool, st.tenant_id, None).await? {
@@ -1023,20 +1024,42 @@ pub struct AndroidQr {
     /// Leave all system apps enabled (default true: fewer surprises on first boot).
     #[serde(default)]
     leave_system_apps: Option<bool>,
+    /// Set by the server for a waiting device: the token is a pairing code.
+    #[serde(skip)]
+    pairing: bool,
 }
 
 /// Holds the enrollment token, shown once. Never `Debug`: it must not be logged.
 #[derive(Serialize)]
 pub struct AndroidQrOut {
-    enrollment_token: mdm_db::tokens::EnrollmentToken,
-    token: String,
+    pub(crate) enrollment_token: mdm_db::tokens::EnrollmentToken,
+    pub(crate) token: String,
     /// What the QR code holds, as Android's provisioning extras.
     provisioning: Value,
-    qr_svg: String,
+    pub(crate) qr_svg: String,
     secret: bool,
 }
 
 impl AndroidQr {
+    /// The QR of a waiting device: one use, its group and mode, a pairing code as the token.
+    pub(crate) fn for_pairing(
+        device_group_id: Option<Uuid>,
+        description: String,
+        ttl_hours: i64,
+        management_mode: Option<String>,
+    ) -> AndroidQr {
+        AndroidQr {
+            pairing: true,
+            ..AndroidQr::for_replacement(
+                device_group_id,
+                description,
+                ttl_hours,
+                management_mode,
+                None,
+            )
+        }
+    }
+
     /// The QR of a replacement (contract §43.2): one use, the old phone's group and mode.
     pub(crate) fn for_replacement(
         device_group_id: Option<Uuid>,
@@ -1157,13 +1180,17 @@ pub async fn android_qr(
         management_mode: Some(mode.clone()),
         require_signin: false,
     };
-    let (token, row) = issue_token(
+    let (token, row) = issue_token_as(
         &st,
         &req,
         None,
         24 * 30,
-        json!({"via": "android_qr", "management_mode": mode, "wifi_ssid": wifi_ssid}),
-        true,
+        json!({"via": if body.pairing { "waiting_device" } else { "android_qr" }, "management_mode": mode, "wifi_ssid": wifi_ssid}),
+        if body.pairing {
+            TokenForm::PairingCode
+        } else {
+            TokenForm::Short
+        },
     )
     .await?;
     extras["t"] = json!(token);
@@ -1365,6 +1392,7 @@ pub async fn installed_apps(
             q.include_os,
             q.not_in_catalog,
             crate::app_family::known_linux_packages(),
+            crate::app_icons::on(&st).await?,
             q.limit.unwrap_or(2000).clamp(1, 10_000),
         )
         .await?,
@@ -1529,7 +1557,7 @@ pub async fn app_icon(
 }
 
 /// The icon for an app without its own: (set, kind, PNG).
-fn generic_icon(
+pub(crate) fn generic_icon(
     platform: &str,
     name: &str,
     category: Option<&str>,

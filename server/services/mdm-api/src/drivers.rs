@@ -271,6 +271,12 @@ pub struct NewBlock {
     all_drivers: bool,
     #[serde(default)]
     reason: Option<String>,
+    /// `windows` (default), `linux` or `freebsd`: a block holds on that platform only.
+    #[serde(default)]
+    platform: Option<String>,
+    /// Linux and FreeBSD: one driver package, held where it is installed.
+    #[serde(default)]
+    package: Option<String>,
 }
 
 /// `POST /api/v1/drivers/blocks`: block one driver, a class and/or provider, or every driver, for
@@ -295,14 +301,33 @@ pub async fn add_block(
     let provider = text("provider", &b.provider, 200)?;
     let reason = text("reason", &b.reason, 500)?;
     let update_id = b.update_id.as_deref().map(guid).transpose()?;
+    let platform = b.platform.as_deref().unwrap_or("windows");
+    if !matches!(platform, "windows" | "linux" | "freebsd") {
+        return Err(ApiError::BadRequest(
+            "platform is windows, linux or freebsd".into(),
+        ));
+    }
+    let package = text("package", &b.package, 200)?;
+    if platform == "windows" && package.is_some() {
+        return Err(ApiError::BadRequest(
+            "package is for Linux and FreeBSD blocks; block Windows drivers by update_id, class or provider".into(),
+        ));
+    }
+    if platform != "windows" && (update_id.is_some() || class.is_some() || provider.is_some()) {
+        return Err(ApiError::BadRequest(
+            "Linux and FreeBSD blocks name a package, or all_drivers".into(),
+        ));
+    }
     let kinds = [
         update_id.is_some(),
         class.is_some() || provider.is_some(),
+        package.is_some(),
         b.all_drivers,
     ];
     if kinds.iter().filter(|k| **k).count() != 1 {
         return Err(ApiError::BadRequest(
-            "say what to block: update_id, driver_class and/or provider, or all_drivers".into(),
+            "say what to block: update_id, driver_class and/or provider, package, or all_drivers"
+                .into(),
         ));
     }
     let driver = match &update_id {
@@ -326,6 +351,8 @@ pub async fn add_block(
         provider: provider.as_deref(),
         update_id: update_id.as_deref(),
         reason: reason.as_deref(),
+        platform: Some(platform),
+        package: package.as_deref(),
     };
     let row = db::add_block(&mut tx, st.tenant_id, &new, &actor)
         .await?
@@ -338,6 +365,7 @@ pub async fn add_block(
         &format!("driver_block:{}", row.id),
         json!({"group_id": b.group_id, "update_id": update_id, "driver_class": class,
                "provider": provider, "all_drivers": b.all_drivers, "reason": reason,
+               "platform": platform, "package": package,
                "title": driver.map(|d| d.title)}),
     )
     .await?;
@@ -985,19 +1013,31 @@ async fn lock_group(conn: &mut sqlx::PgConnection, group_id: Uuid) -> ApiResult<
 /// assigned at priority 0. A policy made only for a block lets Windows Update install drivers again
 /// once no block is left; one that delivered drivers keeps that off, as it always did.
 pub async fn sync_group(st: &AppState, group_id: Uuid, actor: &str) -> ApiResult<bool> {
-    let mut blocks = db::blocks(&st.pool, st.tenant_id).await?;
-    blocks.retain(|b| b.applies_to(Some(group_id)));
+    let mut all_blocks = db::blocks(&st.pool, st.tenant_id).await?;
+    all_blocks.retain(|b| b.applies_to(Some(group_id)));
+    // Windows' rules decide the Windows setting; Linux and FreeBSD blocks only hold packages.
+    let blocks: Vec<db::Block> = all_blocks
+        .iter()
+        .filter(|b| b.platform == "windows")
+        .cloned()
+        .collect();
     let mut value = group_value(st, group_id, &blocks).await?;
+    // Linux and FreeBSD driver packages (docs/design/driver-updates-on-every-platform.md), kept
+    // in the stored value beside Windows' list so a change to either makes a new version.
+    let packages = crate::driver_packages::group_settings(st, group_id, &all_blocks).await?;
     let mut conn = st.pool.acquire().await?;
     let existing = db::managed_policy(&mut conn, st.tenant_id, group_id).await?;
     drop(conn);
-    let empty = value["drivers"].as_array().is_none_or(|a| a.is_empty());
-    if existing.is_none() && empty && blocks.is_empty() {
+    let empty = value["drivers"].as_array().is_none_or(|a| a.is_empty()) && packages.is_empty();
+    if existing.is_none() && empty && all_blocks.is_empty() {
         return Ok(false);
     }
     let for_block = empty && existing.as_ref().is_none_or(|m| m.for_block);
     if for_block && blocks.is_empty() {
         value["exclude_from_windows_update"] = json!(false);
+    }
+    if !packages.is_empty() {
+        value["packages"] = json!(packages);
     }
     if st.signer.is_none() {
         return Err(ApiError::Unavailable(
@@ -1025,11 +1065,8 @@ pub async fn sync_group(st: &AppState, group_id: Uuid, actor: &str) -> ApiResult
         let v = if published.as_ref() == Some(&value) && latest.is_some() {
             latest.unwrap_or_default()
         } else {
-            let setting: Setting =
-                serde_json::from_value(json!({"type": SETTING_TYPE, "value": value}))
-                    .map_err(|e| ApiError::Internal(e.into()))?;
             changed = true;
-            policy::sign_policy_version(st, &mut tx, policy_id, vec![setting], actor)
+            policy::sign_policy_version(st, &mut tx, policy_id, settings_of(&value)?, actor)
                 .await?
                 .version
         };
@@ -1060,6 +1097,52 @@ pub async fn sync_group(st: &AppState, group_id: Uuid, actor: &str) -> ApiResult
     }
     tx.commit().await?;
     Ok(changed)
+}
+
+/// The policy's settings from the stored value: Windows' list, and one setting per Linux or
+/// FreeBSD driver package (with its platform, so other devices drop it in the merge).
+fn settings_of(value: &Value) -> ApiResult<Vec<Setting>> {
+    let mut win = value.clone();
+    let packages = win
+        .as_object_mut()
+        .and_then(|o| o.remove("packages"))
+        .and_then(|p| p.as_array().cloned())
+        .unwrap_or_default();
+    let mut out = vec![json!({"type": SETTING_TYPE, "value": win})];
+    let mut ids = std::collections::BTreeSet::new();
+    for p in packages {
+        let platform = if p["format"] == "pkg" {
+            "freebsd"
+        } else {
+            "linux"
+        };
+        out.push(json!({
+            "type": crate::driver_packages::SETTING_TYPE,
+            "id": package_setting_id(&p, &mut ids),
+            "platforms": [platform],
+            "value": p,
+        }));
+    }
+    out.into_iter()
+        .map(|s| serde_json::from_value(s).map_err(|e| ApiError::Internal(e.into())))
+        .collect()
+}
+
+/// A package setting's ID, the same from one version of the policy to the next: a hold and the
+/// install that follows when the block is lifted must not share one, or the agent sees a changed
+/// value instead of a dropped hold and never lifts it. A second setting for the same package and
+/// role (another feed) gets a number.
+fn package_setting_id(p: &Value, ids: &mut std::collections::BTreeSet<String>) -> String {
+    let package = p["package_name"].as_str().unwrap_or_default();
+    let role = if p["action"] == "hold" { "hold" } else { "pkg" };
+    let base = format!("driver-{role}-{package}");
+    let mut id = base.clone();
+    let mut n = 2;
+    while !ids.insert(id.clone()) {
+        id = format!("{base}-{n}");
+        n += 1;
+    }
+    id
 }
 
 async fn create_managed(
@@ -1129,4 +1212,22 @@ pub async fn sync_all(st: &AppState, actor: &str) -> ApiResult<usize> {
         }
     }
     Ok(n)
+}
+
+#[cfg(test)]
+mod package_id_tests {
+    use super::*;
+
+    #[test]
+    fn a_hold_and_an_install_never_share_an_id() {
+        let mut ids = std::collections::BTreeSet::new();
+        let hold = json!({"package_name": "sl", "action": "hold"});
+        let inst = json!({"package_name": "sl", "action": "install"});
+        assert_eq!(package_setting_id(&hold, &mut ids), "driver-hold-sl");
+        assert_eq!(package_setting_id(&inst, &mut ids), "driver-pkg-sl");
+        assert_eq!(package_setting_id(&inst, &mut ids), "driver-pkg-sl-2");
+        // A later policy without the hold gives the install the same ID as before.
+        let mut later = std::collections::BTreeSet::new();
+        assert_eq!(package_setting_id(&inst, &mut later), "driver-pkg-sl");
+    }
 }

@@ -8,6 +8,7 @@
 
 import { useState, type ReactNode } from "react";
 import { Braces, Check, Copy, Cpu, Table2 } from "lucide-react";
+import { InstalledIcon, keyPlatform } from "./appIcon";
 import { fmtDateTime, fmtNumber, t, tn } from "./i18n";
 import { PAGE_SIZES, Pager } from "./pager";
 import { Empty, Status, nice } from "./ui";
@@ -415,7 +416,7 @@ interface SectionRow {
 }
 
 /** Sections in the order they are shown; others follow in alphabetical order. */
-const SECTION_ORDER = ["hardware", "virtualization", "os", "image", "network", "apps", "containers", "security", "users", "local_accounts", "directory_accounts", "mdm"];
+const SECTION_ORDER = ["hardware", "virtualization", "os", "image", "network", "apps", "games", "containers", "security", "users", "local_accounts", "directory_accounts", "mdm"];
 
 function sectionTitle(name: string): string {
   const titles: Record<string, string> = {
@@ -424,6 +425,7 @@ function sectionTitle(name: string): string {
     os: t("Operating system"),
     network: t("Network"),
     apps: t("Software"),
+    games: t("Games"),
     security: t("Security"),
     users: t("Users"),
     local_accounts: t("Local accounts"),
@@ -509,7 +511,7 @@ function Network({ data }: { data: Obj }) {
 
 function Software({ data }: { data: unknown }) {
   if (!isRows(data)) return <Readable value={data} name="apps" />;
-  const extra = columnsOf(data).filter((k) => !["name", "version", "publisher", "source", "app_key", "origin"].includes(k));
+  const extra = columnsOf(data).filter((k) => !["name", "version", "publisher", "source", "app_key", "origin", "icon"].includes(k));
   return (
     <>
       <p className="hint">{tn(data.length, "{n} app installed.", "{n} apps installed.")}</p>
@@ -518,7 +520,15 @@ function Software({ data }: { data: unknown }) {
         pageKey="inventoryApps"
         searchable
         columns={[
-          { key: "name", render: (a) => <strong>{String(a.name ?? a.app_key ?? "—")}</strong> },
+          {
+            key: "name",
+            render: (a) => (
+              <span className="device-cell">
+                <InstalledIcon platform={keyPlatform(String(a.app_key ?? ""))} name={String(a.name ?? "")} icon={typeof a.icon === "string" ? a.icon : null} />
+                <strong>{String(a.name ?? a.app_key ?? "—")}</strong>
+              </span>
+            ),
+          },
           { key: "version" },
           { key: "publisher" },
           { key: "source" },
@@ -537,8 +547,10 @@ function engineModeLabel(mode: unknown): string {
   const m: Record<string, string> = {
     service: t("System engine"),
     user: t("User engine (rootless)"),
-    docker_desktop: t("Docker Desktop"),
+    docker_desktop: "Docker Desktop", // i18n-ignore
     podman_machine: t("Podman machine"),
+    rancher_desktop: "Rancher Desktop", // i18n-ignore
+    kubernetes: t("Part of a Kubernetes cluster"),
   };
   return typeof mode === "string" ? (m[mode] ?? nice(mode)) : "—";
 }
@@ -549,9 +561,48 @@ function engineVmLabel(vm: unknown): string {
   return typeof vm === "string" ? (m[vm] ?? vm) : "—";
 }
 
-/** A short name for an engine: "Podman · podman-machine-default", "Docker · alice". */
-export function engineName(e: Obj): string {
-  const kind = e.kind === "podman" ? "Podman" : e.kind === "docker" ? "Docker" : String(e.kind ?? "—"); // i18n-ignore
+const ENGINE_KINDS: Record<string, string> = {
+  docker: "Docker", // i18n-ignore
+  podman: "Podman", // i18n-ignore
+  containerd: "containerd", // i18n-ignore
+  crio: "CRI-O", // i18n-ignore
+  lxc: "LXC", // i18n-ignore
+  lxd: "LXD", // i18n-ignore
+  incus: "Incus", // i18n-ignore
+  nspawn: "systemd-nspawn", // i18n-ignore
+  apptainer: "Apptainer", // i18n-ignore
+  singularity: "SingularityCE", // i18n-ignore
+};
+
+const DISTRIBUTIONS: Record<string, string> = {
+  k3s: "K3s", // i18n-ignore
+  rke2: "RKE2", // i18n-ignore
+  microk8s: "MicroK8s", // i18n-ignore
+  k0s: "k0s", // i18n-ignore
+  microshift: "MicroShift", // i18n-ignore
+  kubeadm: "Kubernetes (kubeadm)", // i18n-ignore
+  canonical_k8s: "Canonical Kubernetes", // i18n-ignore
+  eks: "Amazon EKS", // i18n-ignore
+  kind: "kind", // i18n-ignore
+  k3d: "k3d", // i18n-ignore
+  minikube: "minikube", // i18n-ignore
+  rancher_desktop: "Rancher Desktop", // i18n-ignore
+  docker_desktop: "Docker Desktop", // i18n-ignore
+  kubernetes: "Kubernetes", // i18n-ignore
+};
+
+/** A short name for a cluster: "K3s", "kind · dev", "minikube · alice". */
+export function clusterName(c: Obj): string {
+  const kind = DISTRIBUTIONS[String(c.distribution)] ?? String(c.distribution ?? "—");
+  const name = typeof c.name === "string" && c.name !== c.distribution ? c.name : c.user;
+  return typeof name === "string" ? `${kind} · ${name}` : kind;
+}
+
+/** A short name for an engine: "Podman · podman-machine-default", "Docker · alice", "containerd · K3s". */
+export function engineName(e: Obj, clusters?: Map<string, string>): string {
+  const kind = ENGINE_KINDS[String(e.kind)] ?? String(e.kind ?? "—");
+  if (typeof e.cluster === "string") return `${kind} · ${clusters?.get(e.cluster) ?? e.cluster}`;
+  if (e.mode === "rancher_desktop") return `${kind} · Rancher Desktop`; // i18n-ignore
   if (typeof e.machine === "string") return `${kind} · ${e.machine}`;
   if (typeof e.user === "string") return `${kind} · ${e.user}`;
   return kind;
@@ -569,45 +620,172 @@ function Lines({ list }: { list: unknown }) {
   );
 }
 
+/** Whether an engine or cluster runs, and whether its lists are only the last ones it gave. */
+function runState(e: Obj) {
+  if (e.running === false) return <Status value="stopped" label={t("Not running")} />;
+  if (e.answered === false) return <Status value="pending" label={t("Not answering, last known lists")} />;
+  return e.running === true ? <Status value="running" label={t("Running")} /> : <span className="muted">—</span>;
+}
+
+/** The state of a container, node, workload, pod or Helm release. */
+function stateCell(r: Obj) {
+  const v = r.state ?? r.status;
+  return (
+    <>
+      <Status value={typeof v === "string" ? v : null} />
+      {typeof r.reason === "string" && <div className="muted">{r.reason}</div>}
+    </>
+  );
+}
+
+/** "Control plane" or "Worker" of this device in a cluster. */
+function roleLabel(role: unknown): string {
+  return role === "server" ? t("Control plane") : role === "worker" ? t("Worker") : typeof role === "string" ? nice(role) : "—";
+}
+
+/** The Kubernetes part of the `containers` section: clusters, nodes, Helm apps, workloads and pods. */
+function Kubernetes({ data, names }: { data: Obj; names: Map<string, string> }) {
+  const list = (k: string) => (Array.isArray(data[k]) ? (data[k] as unknown[]).filter(isObj) : []);
+  const clusters = list("clusters");
+  const nodes = list("nodes");
+  const apps = list("apps");
+  const workloads = list("workloads");
+  const pods = list("pods");
+  if (clusters.length === 0) return null;
+  // With one cluster its name on every row says nothing.
+  const cluster: Column[] = clusters.length > 1 ? [{ key: "cluster", label: t("Cluster"), render: (r) => names.get(String(r.cluster)) ?? String(r.cluster ?? "—") }] : [];
+  const name: Column = { key: "name", render: (r) => <strong>{String(r.name ?? "—")}</strong> };
+  const namespace: Column = { key: "namespace", label: t("Namespace") };
+  const state: Column = { key: "state", label: t("State"), render: stateCell };
+  const images: Column = { key: "images", label: t("Images"), render: (r) => <Lines list={r.images} /> };
+  const unasked = clusters.some((c) => c.answered === undefined);
+  return (
+    <>
+      <h4>{t("Kubernetes clusters")}</h4>
+      <DataTable
+        rows={clusters}
+        pageKey="inventoryClusters"
+        columns={[
+          { key: "key", label: t("Cluster"), render: (c) => <strong>{clusterName(c)}</strong> },
+          { key: "version" },
+          { key: "role", label: t("This device"), render: (c) => roleLabel(c.role) },
+          { key: "running", label: t("State"), render: runState },
+          { key: "user", label: t("Account") },
+        ]}
+      />
+      {unasked && <p className="hint">{t("Worker nodes and clusters that run inside containers or a virtual machine are listed without their workloads: enroll the control plane node to see those.")}</p>}
+      {nodes.length > 0 && (
+        <>
+          <h4>{t("Nodes")}</h4>
+          <DataTable
+            rows={nodes}
+            pageKey="inventoryNodes"
+            columns={[
+              name,
+              ...cluster,
+              { key: "roles", label: t("Roles"), render: (n) => (Array.isArray(n.roles) && n.roles.length ? n.roles.join(", ") : "—") },
+              state,
+              { key: "version" },
+              { key: "runtime", label: t("Container runtime"), render: (n) => String(n.runtime ?? "—").replace("://", " ") },
+              { key: "os", label: t("Operating system") },
+              { key: "addresses", label: t("Addresses"), render: (n) => <Lines list={n.addresses} /> },
+            ]}
+          />
+        </>
+      )}
+      {apps.length > 0 && (
+        <>
+          <h4>{t("Kubernetes apps (Helm)")}</h4>
+          <DataTable
+            rows={apps}
+            pageKey="inventoryHelmApps"
+            searchable
+            columns={[name, ...cluster, namespace, { key: "chart", label: t("Helm chart") }, { key: "version", label: t("Chart version") }, { key: "status", label: t("State"), render: stateCell }]}
+          />
+        </>
+      )}
+      {workloads.length > 0 && (
+        <>
+          <h4>{t("Workloads")}</h4>
+          <DataTable
+            rows={workloads}
+            pageKey="inventoryWorkloads"
+            searchable
+            columns={[
+              name,
+              { key: "kind", label: t("Kind") },
+              ...cluster,
+              namespace,
+              state,
+              { key: "ready", label: t("Ready"), render: (w) => (typeof w.desired === "number" ? `${Number(w.ready ?? 0)} / ${w.desired}` : "—") },
+              images,
+              { key: "ports", label: t("Ports"), render: (w) => <Lines list={w.ports} /> },
+              { key: "created", label: t("Created"), render: (w) => scalarText("created_at", w.created) },
+            ]}
+          />
+        </>
+      )}
+      {pods.length > 0 && (
+        <>
+          <h4>{t("Pods")}</h4>
+          <DataTable
+            rows={pods}
+            pageKey="inventoryPods"
+            searchable
+            columns={[name, ...cluster, namespace, state, { key: "node", label: t("Node") }, { key: "workload", label: t("Workload") }, images]}
+          />
+        </>
+      )}
+    </>
+  );
+}
+
 /**
- * The `containers` section (Docker and Podman on Windows and Linux): engines, then containers and
- * images in tables. Devices whose agent is older than the section don't have it at all.
+ * The `containers` section (container engines and Kubernetes on Windows and Linux): clusters and
+ * what runs on them, engines, then containers and images in tables. Devices whose agent is older
+ * than the section don't have it at all, and older agents leave the clusters out.
  */
 export function Containers({ data }: { data: unknown }) {
   if (!isObj(data)) return <Readable value={data} name="containers" />;
   const engines = Array.isArray(data.engines) ? data.engines.filter(isObj) : [];
   const containers = Array.isArray(data.containers) ? data.containers.filter(isObj) : [];
   const images = Array.isArray(data.images) ? data.images.filter(isObj) : [];
-  if (engines.length === 0) return <span className="muted">{t("No Docker or Podman engine found on this device.")}</span>;
-  const nameOf = new Map(engines.map((e) => [String(e.key), engineName(e)]));
+  const clusters = Array.isArray(data.clusters) ? data.clusters.filter(isObj) : [];
+  if (engines.length === 0 && clusters.length === 0) return <span className="muted">{t("No container engine or Kubernetes cluster found on this device.")}</span>;
+  const clusterNames = new Map(clusters.map((c) => [String(c.key), clusterName(c)]));
+  const nameOf = new Map(engines.map((e) => [String(e.key), engineName(e, clusterNames)]));
   const engineCell = (r: Obj) => nameOf.get(String(r.engine)) ?? String(r.engine ?? "—");
   const running = containers.filter((c) => c.state === "running").length;
   return (
     <>
       <p className="hint">
+        {clusters.length > 0 && <>{tn(clusters.length, "{n} cluster", "{n} clusters")} · </>}
         {tn(engines.length, "{n} engine", "{n} engines")} · {tn(containers.length, "{n} container", "{n} containers")} · {tn(running, "{n} running", "{n} running")} · {tn(images.length, "{n} image", "{n} images")}
       </p>
-      <h4>{t("Engines")}</h4>
-      <DataTable
-        rows={engines}
-        pageKey="inventoryEngines"
-        columns={[
-          { key: "key", label: t("Engine"), render: (e) => <strong>{engineName(e)}</strong> },
-          { key: "version" },
-          { key: "mode", label: t("Runs as"), render: (e) => engineModeLabel(e.mode) },
-          { key: "rootless", label: t("Rootless") },
-          { key: "vm", label: t("Virtual machine"), render: (e) => engineVmLabel(e.vm) },
-          {
-            key: "running",
-            label: t("State"),
-            render: (e) => (e.running === true ? <Status value="running" label={t("Running")} /> : e.running === false ? <Status value="stopped" label={t("Not running")} /> : <span className="muted">—</span>),
-          },
-          { key: "os", label: t("Operating system") },
-          { key: "storage_driver", label: t("Storage driver") },
-          { key: "cpus", label: t("Processors") },
-          { key: "memory_bytes" },
-        ]}
-      />
+      {data.truncated === true && <p className="hint">{t("This device holds more than fits in a report: some lists are cut short.")}</p>}
+      <Kubernetes data={data} names={clusterNames} />
+      {engines.length > 0 && (
+        <>
+          <h4>{t("Engines")}</h4>
+          <DataTable
+            rows={engines}
+            pageKey="inventoryEngines"
+            columns={[
+              { key: "key", label: t("Engine"), render: (e) => <strong>{engineName(e, clusterNames)}</strong> },
+              { key: "version" },
+              { key: "mode", label: t("Runs as"), render: (e) => engineModeLabel(e.mode) },
+              { key: "rootless", label: t("Rootless") },
+              { key: "vm", label: t("Virtual machine"), render: (e) => engineVmLabel(e.vm) },
+              { key: "running", label: t("State"), render: runState },
+              { key: "os", label: t("Operating system") },
+              { key: "storage_driver", label: t("Storage driver") },
+              ...(engines.some((e) => Array.isArray(e.oci_runtimes)) ? [{ key: "oci_runtimes", label: t("OCI runtimes"), render: (e: Obj) => <Lines list={e.oci_runtimes} /> }] : []),
+              { key: "cpus", label: t("Processors") },
+              { key: "memory_bytes" },
+            ]}
+          />
+        </>
+      )}
       <h4>{t("Containers")}</h4>
       {containers.length === 0 ? (
         <span className="muted">{t("No containers.")}</span>
@@ -617,12 +795,20 @@ export function Containers({ data }: { data: unknown }) {
           pageKey="inventoryContainers"
           searchable
           columns={[
-            { key: "name", render: (c) => <strong>{String(c.name ?? "—")}</strong> },
+            {
+              key: "name",
+              render: (c) => (
+                <>
+                  <strong>{String(c.name ?? "—")}</strong>
+                  {c.kind === "virtual_machine" && <div className="muted">{t("Virtual machine")}</div>}
+                </>
+              ),
+            },
             { key: "image", label: t("Image"), render: (c) => <span className="mono">{String(c.image ?? "—")}</span> },
-            { key: "state", label: t("State"), render: (c) => <Status value={typeof c.state === "string" ? c.state : null} /> },
+            { key: "state", label: t("State"), render: stateCell },
             { key: "ports", label: t("Ports"), render: (c) => <Lines list={c.ports} /> },
             { key: "created", label: t("Created"), render: (c) => scalarText("created_at", c.created) },
-            { key: "project", label: t("Compose project or pod"), render: (c) => String(c.project ?? c.pod ?? "—") },
+            { key: "project", label: t("Project or pod"), render: (c) => (c.namespace && c.pod ? `${String(c.namespace)}/${String(c.pod)}` : String(c.project ?? c.pod ?? "—")) },
             { key: "engine", label: t("Engine"), render: engineCell },
             { key: "id", label: t("ID") },
           ]}
@@ -844,8 +1030,57 @@ function DirectoryAccounts({ data }: { data: Obj }) {
   );
 }
 
+const launcherNames: Record<string, string> = { steam: "Steam", epic: "Epic Games", gog: "GOG", xbox: "Xbox", android: "Android" }; // i18n-ignore
+
+/** A launcher's name; one this console doesn't know yet by its id. */
+export function launcherLabel(id: unknown): string {
+  return typeof id === "string" ? (launcherNames[id] ?? id) : "—";
+}
+
+/** The launchers with a name here, for filters. */
+export const LAUNCHER_IDS = Object.keys(launcherNames);
+
+/** A size as people read it. */
+export function gameSize(bytes: unknown): string {
+  if (typeof bytes !== "number" || bytes <= 0) return "—";
+  const gb = bytes / 1024 ** 3;
+  return gb >= 1 ? `${fmtNumber(Math.round(gb * 10) / 10)} GB` : `${fmtNumber(Math.max(1, Math.round(bytes / 1024 ** 2)))} MB`;
+}
+
+/** Games installed through launchers and stores (`games`, docs/design/games-inventory.md). */
+function Games({ data }: { data: Obj }) {
+  if (data.off === true) return <span className="muted">{t("This device no longer reports games.")}</span>;
+  const games = isRows(data.games) ? data.games : [];
+  const unread = (isRows(data.launchers) ? data.launchers : []).filter((l) => l.state !== "read");
+  return (
+    <>
+      {unread.map((l) => (
+        <p key={String(l.id)} className="bad-text small-text">
+          {t("The list of games of {launcher} could not be read.", { launcher: launcherLabel(l.id) })}
+        </p>
+      ))}
+      {data.truncated === true && <p className="muted small-text">{t("More games were found than are listed.")}</p>}
+      {games.length ? (
+        <DataTable
+          rows={games}
+          pageKey="inventory.games"
+          columns={[
+            { key: "name", render: (g) => <strong>{String(g.name ?? "—")}</strong> },
+            { key: "launcher", label: t("Launcher"), render: (g) => launcherLabel(g.launcher) },
+            { key: "size_bytes", label: t("Size"), render: (g) => gameSize(g.size_bytes) },
+            { key: "path", render: (g) => (g.path ? <span className="mono small-text">{String(g.path)}</span> : <span className="muted">—</span>) },
+          ]}
+        />
+      ) : (
+        <span className="muted">{t("No games found.")}</span>
+      )}
+    </>
+  );
+}
+
 function InventorySection({ name, data }: { name: string; data: unknown }) {
   if (name === "containers") return <Containers data={data} />;
+  if (name === "games" && isObj(data)) return <Games data={data} />;
   if (name === "directory_accounts" && isObj(data)) return <DirectoryAccounts data={data} />;
   if (name === "virtualization" && isObj(data)) return <Virtualization data={data} />;
   if (name === "hardware" && isObj(data)) return <Hardware data={data} />;

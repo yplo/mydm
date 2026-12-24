@@ -128,7 +128,7 @@ async fn credential_vault_end_to_end(opts: PgPoolOptions, connect: PgConnectOpti
             .with_kek(kek.clone()),
     );
     let device = mdm_device::router(
-        mdm_device::AppState::new(pool.clone())
+        mdm_device::AppState::new(mdm_db::roles::as_device(&pool))
             .with_kek(kek)
             .with_vault_retention(365, 2),
     );
@@ -543,7 +543,9 @@ async fn four_eyes_approval(opts: PgPoolOptions, connect: PgConnectOptions) {
             .with_kek(kek.clone())
             .with_vault_approval(true),
     );
-    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()).with_kek(kek));
+    let device = mdm_device::router(
+        mdm_device::AppState::new(mdm_db::roles::as_device(&pool)).with_kek(kek),
+    );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let server = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, device).await.unwrap() });
@@ -727,7 +729,9 @@ async fn lab(pool: PgPool, value: Value) -> Lab {
         mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
             .with_kek(kek.clone()),
     );
-    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()).with_kek(kek));
+    let device = mdm_device::router(
+        mdm_device::AppState::new(mdm_db::roles::as_device(&pool)).with_kek(kek),
+    );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let server = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, device).await.unwrap() });
@@ -868,5 +872,52 @@ async fn checkout_holds_then_rotates(opts: PgPoolOptions, connect: PgConnectOpti
     let (_, audit) = admin(&l.api, Method::GET, "/api/v1/audit?limit=200", None).await;
     let text = audit.to_string();
     assert!(text.contains("credential.checkout") && text.contains("credential.checkin"));
+    let _ = std::fs::remove_dir_all(&l.dir);
+}
+
+/// `existing: refuse` (docs/design/company-admin-and-default-sign-in.md): an account MyDM didn't
+/// make keeps its password and nothing is escrowed; one a network install made is taken.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn somebody_elses_account_keeps_its_password(opts: PgPoolOptions, connect: PgConnectOptions) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let value = json!({"account": "acme-admin", "create_if_missing": true, "existing": "refuse"});
+    let l = lab(pool, value).await; // every account exists on this device
+    let plugins = plugins::all();
+    let versions = format!("/api/v1/devices/{}/credentials", l.dev);
+    let r = agent::round(&l.store, &l.sys, &plugins).await.unwrap();
+    assert!(r.rotated.is_empty(), "{:?}", r.rotated);
+    let setting = r
+        .settings
+        .iter()
+        .find(|s| s.setting_type == "desktop.credential_rotation@1")
+        .unwrap();
+    assert_eq!(setting.state, mdm_core::policy::SettingState::Failed);
+    assert!(
+        l.sys.inputs.lock().unwrap().is_empty(),
+        "no password was set"
+    );
+    let (_, c) = admin(&l.api, Method::GET, &versions, None).await;
+    assert_eq!(c["accounts"], json!([]), "nothing is in the vault: {c}");
+
+    l.sys.put("/etc/mydm/installed-accounts", "acme-admin\n");
+    let r = agent::round(&l.store, &l.sys, &plugins).await.unwrap();
+    assert_eq!(
+        r.rotated,
+        vec![("acme-admin".to_string(), 1, RotateReason::Initial)],
+        "{:?}",
+        r.problems
+    );
+    // From now on it is MyDM's, also without the installer's note.
+    l.sys.put("/etc/mydm/installed-accounts", "");
+    let r = agent::round(&l.store, &l.sys, &plugins).await.unwrap();
+    let setting = r
+        .settings
+        .iter()
+        .find(|s| s.setting_type == "desktop.credential_rotation@1")
+        .unwrap();
+    assert_ne!(setting.state, mdm_core::policy::SettingState::Failed);
     let _ = std::fs::remove_dir_all(&l.dir);
 }

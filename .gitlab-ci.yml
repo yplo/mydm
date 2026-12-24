@@ -180,9 +180,10 @@ console:
     fallback_keys: [npm-$CI_DEFAULT_BRANCH]
     paths: [.npm]
   script:
-    # The CIS, NIST and PCI DSS templates are built from schema/templates/cis and frameworks: the written files must match.
+    # The CIS, NIST, PCI DSS, STIG and untrusted device templates are built from schema/templates/cis, frameworks and untrusted: the written files must match.
     - node schema/templates/cis/build.mjs --check
     - node schema/templates/frameworks/build.mjs --check
+    - node schema/templates/untrusted/build.mjs --check
     - cd console
     - npm ci --cache "$CI_PROJECT_DIR/.npm" --prefer-offline --no-audit --no-fund
     - npm test

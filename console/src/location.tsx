@@ -2,13 +2,15 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 /** Location and lost mode (docs/contracts/v1.md §42): the device page's Location section and the
- * Locations page (latest per device, location sites). Coordinates and site names only, no map
- * tiles (offline). Every read is audited on the server. */
-import { useEffect, useState } from "react";
+ * Locations page (latest per device, location sites). Coordinates, site names and a
+ * map drawn without tiles (locationMap.tsx). Every read is audited on the server. */
+import { useEffect, useMemo, useState } from "react";
 import { Crosshair, MapPinned, Siren, Trash2 } from "lucide-react";
 import { api } from "./api";
 import { InnerLink, Empty, Note, Section } from "./ui";
 import { t } from "./i18n";
+import type { Spot } from "./geo";
+import { LocationMap } from "./locationMap";
 
 export interface LocationRow {
   device_id: string;
@@ -60,6 +62,28 @@ export function triggerText(trigger: string): string {
   return m[trigger] ?? trigger;
 }
 
+/** The reports that carry a position, as points of the map. */
+export function mapSpots(rows: LocationRow[]): Spot[] {
+  return rows.flatMap((r) =>
+    r.lat == null || r.lon == null
+      ? []
+      : [
+          {
+            key: `${r.device_id}|${r.at}|${r.trigger}`,
+            lat: r.lat,
+            lon: r.lon,
+            accuracyM: r.accuracy_m,
+            label: [r.hostname, r.site_name, new Date(r.at).toLocaleString(), triggerText(r.trigger)].filter(Boolean).join(" · "),
+          },
+        ],
+  );
+}
+
+/** The sites that have a position. */
+export function mapSites(sites: Site[]): Spot[] {
+  return sites.flatMap((s) => (s.lat == null || s.lon == null ? [] : [{ key: s.id, lat: s.lat, lon: s.lon, label: s.name }]));
+}
+
 /** Split a text area into a clean list (one per line or comma). */
 export function listOf(text: string): string[] {
   return text
@@ -81,6 +105,9 @@ const err = (e: unknown) => (e instanceof Error ? e.message : String(e));
 export function DeviceLocation({ deviceId, personal, canLostMode }: { deviceId: string; personal: boolean; canLostMode: boolean }) {
   const [data, setData] = useState<{ reported: boolean; lost_mode: boolean; reporting_allowed: boolean; items: LocationRow[] } | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  const [sites, setSites] = useState<Site[]>([]);
+  const spots = useMemo(() => mapSpots(data?.items ?? []), [data]);
+  const places = useMemo(() => mapSites(sites), [sites]);
   const [lost, setLost] = useState({ open: false, message: "", phone: "", sound: false });
   const load = () =>
     api
@@ -89,6 +116,8 @@ export function DeviceLocation({ deviceId, personal, canLostMode }: { deviceId: 
       .catch((e) => setMsg(err(e)));
   useEffect(() => {
     load();
+    // The map does without the sites when they can't be read.
+    if (!personal) api.get<{ items: Site[] }>("/location-sites").then((v) => setSites(v.items)).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deviceId]);
 
@@ -157,6 +186,7 @@ export function DeviceLocation({ deviceId, personal, canLostMode }: { deviceId: 
         </fieldset>
       )}
       {msg && <Note>{msg}</Note>}
+      {spots.length > 0 && <LocationMap key={deviceId} spots={spots} sites={places} path label={t("Map of this device's reported positions")} />}
       {data && data.items.length > 1 && (
         <table>
           <thead>
@@ -188,6 +218,8 @@ export function Locations({ canManage }: { canManage: boolean }) {
   const [rows, setRows] = useState<LocationRow[] | null>(null);
   const [sites, setSites] = useState<Site[]>([]);
   const [msg, setMsg] = useState<string | null>(null);
+  const spots = useMemo(() => mapSpots(rows ?? []), [rows]);
+  const places = useMemo(() => mapSites(sites), [sites]);
   const [form, setForm] = useState({ name: "", building: "", lat: "", lon: "", bssids: "", ssids: "", subnets: "" });
   const load = () => {
     api.get<{ items: LocationRow[] }>("/locations/latest").then((v) => setRows(v.items)).catch((e) => setMsg(err(e)));
@@ -227,6 +259,8 @@ export function Locations({ canManage }: { canManage: boolean }) {
         {rows && rows.length === 0 ? (
           <Empty icon={MapPinned}>{t("No device has reported a location yet.")}</Empty>
         ) : (
+          <>
+          <LocationMap spots={spots} sites={places} label={t("Map of the devices' last known positions")} />
           <table>
             <thead>
               <tr>
@@ -249,6 +283,7 @@ export function Locations({ canManage }: { canManage: boolean }) {
               ))}
             </tbody>
           </table>
+          </>
         )}
       </Section>
       <Section title={t("Location sites")} icon={MapPinned}>

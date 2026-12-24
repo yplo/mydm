@@ -281,6 +281,17 @@ impl Trace {
     pub fn catalog_app(&self) -> Option<Uuid> {
         self.app_id.or(self.first.as_ref().map(|f| f.app_id))
     }
+
+    /// The trace as its install is compared: an app MyDM installed and something else updated
+    /// since (usually its own updater) still came from MyDM. Who signed it stays today's.
+    pub fn as_installed(mut self) -> Trace {
+        if self.first.is_some() {
+            self.channel = Channel::Mdm;
+            self.origin = None;
+            self.installer = None;
+        }
+        self
+    }
 }
 
 /// The inventory section.

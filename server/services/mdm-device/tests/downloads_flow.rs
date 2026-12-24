@@ -40,7 +40,7 @@ fn apps(pool: &PgPool) -> Apps {
             DEFAULT_TENANT_ID,
             &[ADMIN.to_string()],
         )),
-        device: mdm_device::router(mdm_device::AppState::new(pool.clone())),
+        device: mdm_device::router(mdm_device::AppState::new(mdm_db::roles::as_device(pool))),
     }
 }
 
