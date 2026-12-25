@@ -14,6 +14,7 @@ COPY docs/UPGRADING.md docs/UPGRADING.md
 # The agent and the user apps are members of the server workspace, so Cargo needs their
 # manifests and sources.
 COPY agent/mdm-agent agent/mdm-agent
+COPY agent/mdm-ebpf-common agent/mdm-ebpf-common
 COPY agent/pam-mydm agent/pam-mydm
 COPY ui ui
 COPY LICENSE LICENSE.GPL-3.0 NOTICE ./
@@ -38,6 +39,7 @@ COPY schema schema
 COPY server server
 COPY docs/UPGRADING.md docs/UPGRADING.md
 COPY agent/mdm-agent agent/mdm-agent
+COPY agent/mdm-ebpf-common agent/mdm-ebpf-common
 COPY agent/pam-mydm agent/pam-mydm
 COPY ui ui
 RUN cd server && cargo build ${CARGO_BUILD_JOBS:+-j "$CARGO_BUILD_JOBS"} --release -p mdm-ceremony --lib --target wasm32-unknown-unknown \
