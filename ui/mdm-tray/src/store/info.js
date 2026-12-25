@@ -84,6 +84,13 @@ function draw() {
           setTimeout(load, 3000);
         });
         bar.append(x);
+      } else if (b.action === "open_store") {
+        // The store is this server's own first page.
+        const a = el("a", "", b.label);
+        a.href = "/";
+        a.target = "_blank";
+        a.rel = "noopener";
+        bar.append(a);
       } else if (b.action === "open" && b.link && b.link.startsWith("https://")) {
         const a = el("a", "", b.label);
         a.href = b.link;

@@ -17,6 +17,7 @@ pub mod factors;
 pub mod i18n;
 pub mod info;
 pub mod menu;
+pub mod prompt;
 pub mod store;
 pub mod text;
 
@@ -193,10 +194,12 @@ impl Client {
     }
 
     /// The status, as the tray asks for it: with the messages from IT it should show
-    /// (`Status::messages`, contract §60).
+    /// (`Status::messages`, contract §60) and the question before updates and restarts
+    /// (`Status::prompt`, contract §56.6).
     pub fn status_notifying(&mut self) -> Result<Status> {
         let mut req = Request::new(self.v, Op::Status);
         req.notifies = true;
+        req.prompts = true;
         self.call_req(req)?
             .status
             .context("the agent sent no status")
@@ -498,6 +501,26 @@ impl Client {
         self.call_req(req)?
             .sso_certificate
             .context("the agent sent no answer")
+    }
+
+    /// The person's answer to `Status::prompt` (contract §56.6): `later` is the chosen `kind`,
+    /// `None` means now. The inner error is the service's refusal: `gone` (no longer open) or
+    /// `others` (ask again, then send `others_ok`).
+    pub fn prompt_answer(
+        &mut self,
+        id: &str,
+        later: Option<&str>,
+        others_ok: bool,
+    ) -> Result<std::result::Result<(), LocalError>> {
+        let mut req = Request::new(self.v, Op::PromptAnswer);
+        req.id = Some(id.to_string());
+        req.answer = Some(if later.is_some() { "later" } else { "now" }.to_string());
+        req.later = later.map(String::from);
+        req.others_ok = others_ok;
+        Ok(match self.send_req(req)?.error {
+            Some(e) => Err(e),
+            None => Ok(()),
+        })
     }
 
     pub fn install_app(&mut self, id: &str) -> Result<InstallAccepted> {

@@ -3,6 +3,7 @@
   "$id": "mdm:setting/windows.driver_updates@1",
   "title": "Driver updates",
   "description": "Installs the driver updates approved for this group from the MDM, or offers them to users in the tray's App store when approved as optional. The server writes the list of approved drivers into each group's managed policy \"Drivers: <group>\"; approve drivers on the Driver updates page instead of editing it. The agent installs an approved driver only on a PC with hardware it fits and only when it is newer than the driver in use, never over one that didn't come from Windows (the maker's own installer, for example), from the copy the MDM keeps: devices never contact Microsoft or Windows Update for drivers. Rolling back puts the previous driver back from the PC's driver store.",
+  "x-user-groups": false,
   "x-category": "Updates",
   "x-platforms": [
     "windows"

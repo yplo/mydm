@@ -13,6 +13,8 @@ import { AdmxEditor } from "./admx";
 import { IconSetPicker } from "./iconSets";
 import { ImageField } from "./imageField";
 import { CertificateField } from "./certificateField";
+import { withImported } from "./certificateFile";
+import { CertificateImport } from "./certificateImport";
 import { NamingTemplateField } from "./namingTemplate";
 import { FileField } from "./fileField";
 import { WebAppPicker } from "./webApps";
@@ -183,7 +185,21 @@ export function SchemaField({ name, schema, value, onChange, required }: FieldPr
       <fieldset>
         <legend>{schema.title ?? humanize(name)}</legend>
         {schema.description && !schema["x-impact"] && <p className="hint">{schema.description}</p>}
-        {Object.entries(schema.properties).map(([k, sub]) => (
+        {Object.entries(schema.properties).map(([k, sub]) => sub["x-editor"] === "certificate" && schema.properties?.store ? (
+          <CertificateField
+            key={k}
+            schema={sub}
+            value={obj[k]}
+            required={schema.required?.includes(k)}
+            onImport={(f) => onChange(withImported(obj, k, f))}
+            onChange={(v) => {
+              const next = { ...obj };
+              if (v === undefined) delete next[k];
+              else next[k] = v;
+              onChange(next);
+            }}
+          />
+        ) : (
           <SchemaField
             key={k}
             name={k}
@@ -350,6 +366,8 @@ export function SchemaField({ name, schema, value, onChange, required }: FieldPr
   if (ty === "array" && schema.items && typeOf(schema.items) === "object" && schema.items.properties) {
     const arr = (Array.isArray(value) ? value : []) as Json[];
     const item = schema.items;
+    // CA certificates: a file can add several at once, in place of entries still empty.
+    const certs = item.properties?.x509?.["x-editor"] === "certificate" ? (arr as { [k: string]: Json }[]).filter((c) => c.x509) : null;
     return (
       <div className="field field-list">
         {label}
@@ -362,6 +380,13 @@ export function SchemaField({ name, schema, value, onChange, required }: FieldPr
             </div>
           ))}
           <button onClick={() => onChange([...arr, initialValue(item)])}>{t("Add")}</button>
+          {certs && (
+            <CertificateImport
+              have={certs.map((c) => String(c.x509))}
+              room={(schema.maxItems ?? Infinity) - certs.length}
+              onAdd={(found) => onChange([...certs, ...found.map((f) => withImported(initialValue(item) as { [k: string]: Json }, "x509", f))])}
+            />
+          )}
         </div>
       </div>
     );

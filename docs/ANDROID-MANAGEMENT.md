@@ -58,7 +58,7 @@ phone. Everything below works offline: the phone only needs your server, never t
 | `android.system_update@1` | Automatic, windowed or postponed OS updates |
 | `android.wifi@1` | Saved Wi-Fi networks: open, WPA2 and WPA3 personal, and [company Wi-Fi](#company-wi-fi) (enterprise, 802.1X) |
 | `android.time@1` | Automatic date and time, and a fixed time zone |
-| `android.ca_certificate@1` | Trusted CA certificates. Choose the certificate file or paste it; its name is its common name (CN). In new policies, add **Trusted CA certificates** and tick **Android**, alone or with the computers' platforms |
+| `android.ca_certificate@1` | Trusted CA certificates. **Import from file** takes PEM, CRT, CER, DER, P12 and PFX files, or paste the certificate; its name is its common name (CN). In new policies, add **Trusted CA certificates** and tick **Android**, alone or with the computers' platforms |
 | `android.applications@1` | Required, available, blocked apps from the content store |
 | `android.kiosk@1` | Single-app or multi-app kiosk |
 | `mdm.removal_request@1` | People may ask to remove the phone from management; instructions, who decides, notice |
@@ -91,7 +91,7 @@ keeps every version. Add the returned `android.applications@1` value to a policy
 The agent checks the file's SHA-256, package name and signer against the signed policy before
 installing anything.
 
-The **App store** (from the agent's status screen) lists every app you offer, installed or not,
+The **App store** (**MyDM Store** in the launcher, or from the agent's status screen) lists every app you offer, installed or not,
 with a search box, **All / Installed / Available / Updates** with counts, and categories (`category`
 under `mdm` in `android.applications@1`). The list only draws what is on screen, so it stays quick
 with thousands of apps. Where **Let people list unapproved apps** is on (`mdm.agent_ui@1`), a

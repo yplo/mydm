@@ -156,20 +156,25 @@ pub fn state_mark(s: SettingState) -> &'static str {
     }
 }
 
-/// "Firewall: OK", with the setting's id when there are several of a type.
-pub fn setting_line(s: &SettingStatus, all: &[SettingStatus]) -> String {
+/// A setting's name in a list: "Firewall", or with what it is about when known
+/// ("Managed apps (7-Zip)"). The setting's id stands in where the agent gives no name and there
+/// are several of the type, and tells two of the same name apart.
+pub fn setting_label(s: &SettingStatus, all: &[SettingStatus]) -> String {
     let title = setting_name(&s.setting_type);
-    let several = all
-        .iter()
-        .filter(|o| o.setting_type == s.setting_type)
-        .count()
-        > 1;
-    let name = if several && s.id != "default" {
-        format!("{title} ({})", s.id)
-    } else {
-        title
-    };
-    format!("{name}: {}", state_label(s.state))
+    let of_type = || all.iter().filter(|o| o.setting_type == s.setting_type);
+    match s.name.as_deref() {
+        Some(n) if of_type().filter(|o| o.name.as_deref() == Some(n)).count() > 1 => {
+            format!("{title} ({n}, {})", s.id)
+        }
+        Some(n) => format!("{title} ({n})"),
+        None if s.id != "default" && of_type().count() > 1 => format!("{title} ({})", s.id),
+        None => title,
+    }
+}
+
+/// "Firewall: OK", with the setting's name as [`setting_label`] gives it.
+pub fn setting_line(s: &SettingStatus, all: &[SettingStatus]) -> String {
+    format!("{}: {}", setting_label(s, all), state_label(s.state))
 }
 
 /// Settings sorted for display: the ones needing attention first, then by name.
@@ -184,6 +189,7 @@ pub fn sorted(settings: &[SettingStatus]) -> Vec<&SettingStatus> {
             !needs_attention(s.state),
             s.state == SettingState::Unsupported,
             setting_name(&s.setting_type),
+            s.name.as_deref().unwrap_or(&s.id).to_lowercase(),
             s.id.clone(),
         )
     });
@@ -532,7 +538,12 @@ pub fn blocked_notification(list: &BlockedList, b: &BlockedItem) -> (String, Str
             "You can request approval from the tray's Blocked apps menu.",
         ));
     }
-    (tr("App blocked"), body)
+    let title = if b.kind.as_deref() == Some("usb") {
+        tr("USB device blocked")
+    } else {
+        tr("App blocked")
+    };
+    (title, body)
 }
 
 /// A notification when a request for a blocked app was answered.
@@ -699,6 +710,44 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn settings_carry_the_apps_name() {
+        let _g = english();
+        let s = |id: &str, name: Option<&str>| SettingStatus {
+            setting_type: "desktop.applications@1".into(),
+            id: id.into(),
+            state: SettingState::Compliant,
+            detail: None,
+            name: name.map(Into::into),
+            app: None,
+        };
+        let all = [
+            s("app-z", Some("ArtCraft Paint")),
+            s("app-7zip-7zip", Some("7-Zip")),
+            s("app-old", None),
+            s("app-a", Some("Twin")),
+            s("app-b", Some("Twin")),
+        ];
+        let shown: Vec<String> = sorted(&all)
+            .into_iter()
+            .map(|x| setting_label(x, &all))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                "Managed apps (7-Zip)",
+                "Managed apps (app-old)",
+                "Managed apps (ArtCraft Paint)",
+                "Managed apps (Twin, app-a)",
+                "Managed apps (Twin, app-b)",
+            ]
+        );
+        // One setting of its type: its app's name still shows, an id never does.
+        assert_eq!(setting_label(&all[1], &all[1..2]), "Managed apps (7-Zip)");
+        assert_eq!(setting_label(&all[2], &all[2..3]), "Managed apps");
+        assert_eq!(setting_line(&all[1], &all), "Managed apps (7-Zip): OK");
+    }
+
+    #[test]
     fn headline_counts_problems() {
         let _g = english();
         let mut s = Status {
@@ -711,6 +760,8 @@ pub(crate) mod tests {
             id: "default".into(),
             state: SettingState::Failed,
             detail: Some("nft missing".into()),
+            name: None,
+            app: None,
         });
         assert_eq!(
             headline(Some(&s)),

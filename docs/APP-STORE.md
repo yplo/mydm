@@ -11,6 +11,7 @@ and what users see on each platform while an app installs.
 
 - [How an app reaches the store](#how-an-app-reaches-the-store)
 - [Adding feeds](#adding-feeds)
+  - [Order of feeds](#order-of-feeds)
 - [Finding apps](#finding-apps)
   - [Progress of a search](#progress-of-a-search)
   - [Type ahead in the allow list](#type-ahead-in-the-allow-list)
@@ -24,9 +25,11 @@ and what users see on each platform while an app installs.
   - [Searching F-Droid](#searching-f-droid)
   - [Adding Google Play apps](#adding-google-play-apps)
   - [Pasting a list](#pasting-a-list)
+  - [MSI or EXE](#msi-or-exe)
 - [Tracking, approving and offering](#tracking-approving-and-offering)
   - [One app on several platforms](#one-app-on-several-platforms)
   - [What an app needs](#what-an-app-needs)
+  - [Apps without an installer](#apps-without-an-installer)
   - [Untracking an app](#untracking-an-app)
   - [Application templates](#application-templates)
   - [Container host and build tools templates](#container-host-and-build-tools-templates)
@@ -126,6 +129,27 @@ default).
 Google Play needs no feed: Play apps are added by package name (see
 [Adding Google Play apps](#adding-google-play-apps)).
 
+### Order of feeds
+
+winget and Chocolatey have many of the same apps. **Settings → App feeds → Order of feeds** says which
+feed goes first; winget is first until you change it with the arrows. The order counts when two feeds
+**surely** have the same app: MyDM knows the package, or the name and the maker are the same.
+
+- **Installed apps** suggests the package of the feed that comes first.
+- **Track app** on a package of a later feed ticks the package of the earlier one instead and says so. You
+  can tick the other one before you confirm.
+- **Add to policy** on a package of a later feed offers the package of the earlier one first; you can take
+  the one you clicked instead. A package that is in the catalog already is added as it is.
+- **All platforms** takes the feed that comes first for Windows and for Android.
+
+The order never changes an app you track already: it stays with its feed, versions, approvals and
+policies. Linux and FreeBSD feeds have no order, because each is for its own system release. Templates
+and search results don't use the order either. On the command line: `mydmctl apps feed-order winget Chocolatey`, or `--reset` for MyDM's own order.
+
+![The order of the Windows feeds](images/console-feed-order.png)
+
+![Add to policy offers the package of the feed that comes first](images/console-feed-order-add-to-policy.png)
+
 ## Finding apps
 
 Open **Apps → Feeds**. Pick a feed in the list (each shows how many apps it has, and **All feeds**
@@ -205,8 +229,9 @@ list.
 
 Chocolatey often has several packages for one app: `7zip` (a meta package that pulls in
 `7zip.install`), `7zip.install` and `7zip.portable`. Pick the `.install` package: it wraps the MSI or
-EXE installer that MyDM runs silently. Packages that need more than one silent installer (unpacking
-a zip, changing PATH, running scripts) stay in review.
+EXE installer that MyDM runs silently. Zip files and single programs work too
+([Apps without an installer](#apps-without-an-installer)). Packages that need more than that, such as
+scripts that change the registry, stay in review.
 
 ### Searching winget
 
@@ -336,6 +361,15 @@ required app can't install silently; the phone asks the user to install it.
 `choco list`, `winget export`, `apt list` and `dnf list installed` works as it is, so you can copy
 the apps of a reference PC.
 
+### MSI or EXE
+
+Where a winget package has both an MSI and an EXE installer, MyDM takes the MSI. **Installer type,
+where the package has both** under **Rules** on the app's page takes the EXE instead. Choose the type your
+devices already have: Notepad++, for example, has both, and its MSI doesn't replace a copy the EXE
+installed, so Windows then lists the app twice. A change fetches the versions that aren't approved
+yet again, and they can't be approved until staging has done so. Approved versions keep the file they
+were approved with.
+
 ## Tracking, approving and offering
 
 With the allow list filled, choose how new versions are approved (**Manual**, **Automatic after the
@@ -416,6 +450,30 @@ flowchart TD
   M --> A
   A --> D[Devices install what they lack, then the app]
 ```
+
+### Apps without an installer
+
+Some Windows apps, above all command-line tools, come as a zip file or as a single program. MyDM
+installs them without running anything from the package: the agent checks the zip, unpacks it into
+`C:\Program Files\MyDM Apps` and makes its programs available. The setting type is
+`windows.archive_app@1`, for Windows 7 and later.
+
+- **From a feed:** track the package on Chocolatey or winget like any other. The version's row shows
+  its commands, its Start menu entries and who signed each program. A new version that adds or drops a
+  command or a Start menu entry, or whose programs are signed by someone else, waits in review.
+- **Your own file:** **Apps → Add apps → Apps without an installer**. Upload a zip file or an `.exe`,
+  choose the folder of the zip that holds the app, tick the programs people should start by name
+  (**Command**) or from the **Start menu**, and add the value to a policy as a `windows.archive_app@1`
+  setting. `.7z` and `.tar.gz` files don't work; pack them as a zip first.
+
+  ![A zip file after its upload: name, version, folder and the programs in it](images/console-apps-without-installer.png)
+
+- **On the PC:** people type the command in a terminal. A terminal that was open before knows it after
+  the next sign-in. The app is listed under Installed apps, and people can run but not change it.
+- **Updates** don't close a running program: it keeps its old version until it ends. Changed or missing
+  files are put back.
+- These apps can only be installed by policy. They aren't offered in the App Store yet.
+- An agent older than this feature reports the setting as not supported, which counts as compliant.
 
 ### Untracking an app
 
@@ -552,8 +610,12 @@ that is now detected halts its app's automatic rollout: roll it back, or resume 
 
 ## What users see
 
-The offered apps appear in each platform's store: the **App store** entry of the MyDM tray menu on
-Windows and Linux, and the app store screen of the MyDM app on Android. When a user picks an app,
+The offered apps appear in each platform's store. **MyDM App Store** is in the app launcher for every
+user: the Start menu on Windows, the applications menu on Linux desktops, and, as **MyDM Store**, the phone's launcher on
+Android (with a work profile, among the work apps). It is also in the MyDM tray menu on Windows and
+Linux and on the status screen of the MyDM app on Android. With **Show the app store** off
+(`mdm.agent_ui@1`), the launcher entry goes away with the next sync. FreeBSD, and Linux devices with
+the static agent (such as Bazzite), have no tray and no store. When a user picks an app,
 the agent downloads it from the MDM, checks its SHA-256 and installs it silently. The device shows
 how far it got with a progress bar in the system's own notifications: a progress toast on Windows,
 the job view on KDE Plasma, and a notification updated in place on GNOME, Xfce and Android.
@@ -579,7 +641,7 @@ The WinUI 3 App Store, installed with the agent. Windows 10 before 1809 gets the
 
 | | Store | Install in progress |
 | --- | --- | --- |
-| Windows 11 | <img src="images/windows-11-store-install.gif" alt="Installing an app from the App Store on Windows 11, step by step" width="380"> | <img src="images/windows-11-install-progress.png" alt="Windows install progress notification with a progress bar" width="380"> |
+| Windows 11 | <img src="images/windows-11-store.png" alt="The App Store on Windows 11" width="380"> | <img src="images/windows-11-install-progress.png" alt="Windows install progress notification with a progress bar" width="380"> |
 
 ### Windows 7, 8 and 8.1
 
@@ -648,7 +710,7 @@ requested packages a category (the Package browser's categories; others under **
 
 
 <p>
-<img src="images/windows-11-store-unapproved.png" alt="Unapproved apps from the Chocolatey feed" width="49%">
+<img src="images/windows-7-store-requested.png" alt="Unapproved apps from the Chocolatey feed on Windows 7, one requested" width="49%">
 <img src="images/console-store-requests.png" alt="App store requests in the console" width="49%">
 </p>
 

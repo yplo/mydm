@@ -55,6 +55,21 @@ const MACHINE_PERSONALIZATION: &str = r"Software\Policies\Microsoft\Windows\Pers
 /// file it reads (a JPEG under 256 KB).
 const MACHINE_SYSTEM: &str = r"Software\Policies\Microsoft\Windows\System";
 const WIN7_LOGON_JPG: &str = r"C:\Windows\System32\oobe\info\backgrounds\backgroundDefault.jpg";
+/// Screens for which Windows 7 looks for a sign-in background of their own (`background<w>x<h>.jpg`)
+/// before it stretches `backgroundDefault.jpg`. Left out: 1360x768, as good as the usual 16:9.
+const WIN7_LOGON_SHAPES: [(u32, u32); 11] = [
+    (1024, 768),
+    (1280, 960),
+    (1600, 1200),
+    (1280, 1024),
+    (1280, 768),
+    (1440, 900),
+    (1920, 1200),
+    (768, 1280),
+    (960, 1280),
+    (1024, 1280),
+    (900, 1440),
+];
 /// Windows 8, the first build with a lock screen.
 const WINDOWS_8: u32 = 9200;
 /// Windows 10, the first build whose Pro edition the tray's per-user lock screen works on.
@@ -615,8 +630,59 @@ fn windows7_logon(
     r.notes.push(
         "Windows 7 has no lock screen: the picture is the sign-in screen's background".into(),
     );
-    r.file(sys, WIN7_LOGON_JPG, &data, "sign-in screen")
-        .is_some()
+    let placed = r
+        .file(sys, WIN7_LOGON_JPG, &data, "sign-in screen")
+        .is_some();
+    if placed {
+        windows7_shapes(sys, r, src, same, prev);
+    }
+    placed
+}
+
+/// Windows 7 stretches the default background over the whole screen, so a wide picture looks
+/// squeezed on a 4:3, 5:4, 16:10 or upright one. For the sizes it knows by name it gets a copy cut
+/// to that shape around the middle. Without a copy the default shows, so nothing here is an error.
+fn windows7_shapes(sys: &dyn Sys, r: &mut Round, src: &str, same: bool, prev: Option<&Value>) {
+    let staged = |w: u32, h: u32| format!(r"{WIN_DIR}\logon-{w}x{h}.jpg");
+    let there = WIN7_LOGON_SHAPES
+        .iter()
+        .all(|(w, h)| sys.exists(Path::new(&staged(*w, *h))));
+    if !(same && there) {
+        let sizes: Vec<String> = WIN7_LOGON_SHAPES
+            .iter()
+            .map(|(w, h)| format!("'{w}x{h}'"))
+            .collect();
+        // The paths are the agent's own, without quotes.
+        let script = WIN7_SHAPES_SCRIPT
+            .replace("@SRC@", src)
+            .replace("@DIR@", WIN_DIR)
+            .replace("@SIZES@", &sizes.join(","));
+        let made = sys.run(
+            "powershell.exe",
+            &["-NoProfile", "-NonInteractive", "-Command", &script],
+        );
+        if !made.is_ok_and(|o| o.ok()) {
+            r.notes.push(
+                "sign-in screen: no copies cut to other screen shapes, so the picture is stretched there".into(),
+            );
+            return;
+        }
+    }
+    for (w, h) in WIN7_LOGON_SHAPES {
+        let from = staged(w, h);
+        let to = WIN7_LOGON_JPG.replace("Default", &format!("{w}x{h}"));
+        // A PC vendor's own file for this size stays.
+        let ours = prev
+            .and_then(|p| p["files"].as_array())
+            .is_some_and(|f| f.iter().any(|x| x.as_str() == Some(to.as_str())));
+        let Ok(Some(data)) = sys.read(Path::new(&from)) else {
+            continue;
+        };
+        r.files.push(from);
+        if data.len() < 256 * 1024 && (ours || !sys.exists(Path::new(&to))) {
+            r.file(sys, &to, &data, "sign-in screen");
+        }
+    }
 }
 
 /// Windows 7: `src` as a JPEG at `dst` (scaled to at most 1920 x 1200, under `max` bytes),
@@ -660,6 +726,25 @@ fn win7_jpeg(
 
 /// Scale and save as JPEG under `@MAX@` bytes; `@SRC@` and `@DST@` are filled in.
 const WIN7_LOGON_SCRIPT: &str = "$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.Drawing;     $src = [Drawing.Image]::FromFile('@SRC@');     $k = [Math]::Min(1.0, [Math]::Min(1920 / $src.Width, 1200 / $src.Height));     $w = [int]($src.Width * $k); $h = [int]($src.Height * $k);     $b = New-Object Drawing.Bitmap $w, $h; $g = [Drawing.Graphics]::FromImage($b);     $g.InterpolationMode = 'HighQualityBicubic'; $g.DrawImage($src, 0, 0, $w, $h); $g.Dispose(); $src.Dispose();     $c = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' };     foreach ($q in 90, 80, 70, 60, 50, 40, 30) {       $p = New-Object Drawing.Imaging.EncoderParameters 1;       $p.Param[0] = New-Object Drawing.Imaging.EncoderParameter ([Drawing.Imaging.Encoder]::Quality), ([long]$q);       $b.Save('@DST@', $c, $p); if ((Get-Item '@DST@').Length -lt @MAX@) { break } };     $b.Dispose()";
+
+/// One copy per size of `@SIZES@`, filled by the middle of the picture, under 250,000 bytes.
+const WIN7_SHAPES_SCRIPT: &str = "$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.Drawing; \
+    $src = [Drawing.Image]::FromFile('@SRC@'); \
+    $c = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' }; \
+    foreach ($s in @SIZES@) { \
+      $w, $h = $s.Split('x') | ForEach-Object { [int]$_ }; \
+      $k = [Math]::Max($w / $src.Width, $h / $src.Height); \
+      $sw = $src.Width * $k; $sh = $src.Height * $k; \
+      $b = New-Object Drawing.Bitmap $w, $h; $g = [Drawing.Graphics]::FromImage($b); \
+      $g.InterpolationMode = 'HighQualityBicubic'; \
+      $g.DrawImage($src, [single](($w - $sw) / 2), [single](($h - $sh) / 2), [single]$sw, [single]$sh); $g.Dispose(); \
+      $f = '@DIR@\\logon-' + $s + '.jpg'; \
+      foreach ($q in 90, 80, 70, 60, 50, 40, 30) { \
+        $p = New-Object Drawing.Imaging.EncoderParameters 1; \
+        $p.Param[0] = New-Object Drawing.Imaging.EncoderParameter ([Drawing.Imaging.Encoder]::Quality), ([long]$q); \
+        $b.Save($f, $c, $p); if ((Get-Item $f).Length -lt 250000) { break } }; \
+      $b.Dispose() }; \
+    $src.Dispose()";
 
 // ---- Linux ----
 
@@ -1470,12 +1555,21 @@ mod tests {
         .unwrap();
         // The conversion's output (PowerShell isn't run by the fake).
         sys.put(&format!(r"{WIN_DIR}\logon-screen.jpg"), "jpeg-bytes");
+        let shaped = |size: &str| WIN7_LOGON_JPG.replace("Default", size);
+        for size in ["1280x1024", "1024x768"] {
+            sys.put(&format!(r"{WIN_DIR}\logon-{size}.jpg"), size);
+        }
+        sys.put(&shaped("1024x768"), "vendor");
         sys.answer("powershell.exe", 0, "");
         let v = json!({"lock_screen": {"image": image(&sys, "l.png", PNG)}});
         let a = Branding.apply(&sys, "default", &v, None);
         assert_eq!(a.state, SettingState::Applied, "{:?}", a.detail);
         assert_eq!(sys.file(WIN7_LOGON_JPG).as_deref(), Some("jpeg-bytes"));
         assert!(a.detail.as_deref().unwrap().contains("no lock screen"));
+        let square = sys.file(&shaped("1280x1024"));
+        assert_eq!(square.as_deref(), Some("1280x1024"));
+        let vendor = sys.file(&shaped("1024x768"));
+        assert_eq!(vendor.as_deref(), Some("vendor"), "a vendor's file stays");
         let rec = a.record.unwrap();
         assert_eq!(rec["logon_sha"], json!("a".repeat(64)));
         let pol = sys
@@ -1488,6 +1582,8 @@ mod tests {
         // Dropped: the background goes again.
         Branding.remove(&sys, &rec).unwrap();
         assert!(sys.file(WIN7_LOGON_JPG).is_none());
+        assert!(sys.file(&shaped("1280x1024")).is_none());
+        assert!(sys.file(&shaped("1024x768")).is_some());
 
         // A PC vendor's own background stays.
         sys.put(WIN7_LOGON_JPG, "vendor");

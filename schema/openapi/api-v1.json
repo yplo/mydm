@@ -1944,6 +1944,48 @@
     "x-mydm-permission": "app.view (GET), app.feed.manage (others)"
    }
   },
+  "/api/v1/app-feeds/order": {
+   "put": {
+    "operationId": "feed_order.set_order",
+    "summary": "Which feed goes first when several have the same app.",
+    "tags": [
+     "/api/v1/app-feeds"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.feed_order.NewOrder"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.feed_order.FeedOrder"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "app.feed.manage"
+   }
+  },
   "/api/v1/app-feeds/presets": {
    "get": {
     "operationId": "app_discovery.feed_presets",
@@ -5016,6 +5058,44 @@
     "x-mydm-permission": "app.upload"
    }
   },
+  "/api/v1/apps/archive": {
+   "post": {
+    "operationId": "archive_apps.upload",
+    "summary": "Upload a zip file or a single program that needs no installer (raw bytes, optional `X-Filename`).",
+    "tags": [
+     "/api/v1/apps"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/octet-stream": {}
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.archive_apps.UploadedArchive"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "app.upload"
+   }
+  },
   "/api/v1/apps/desktop": {
    "post": {
     "operationId": "apps.upload_desktop_package",
@@ -5881,6 +5961,51 @@
      }
     },
     "x-mydm-permission": "device.view"
+   }
+  },
+  "/api/v1/apps/{id}/waiting-policies/{policy_id}": {
+   "delete": {
+    "operationId": "apps.cancel_waiting",
+    "summary": "The app no longer waits to go into the policy.",
+    "tags": [
+     "/api/v1/apps"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "policy_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Success, no body."
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "policy.publish"
    }
   },
   "/api/v1/audit": {
@@ -12788,6 +12913,110 @@
     "x-mydm-permission": "device.offline_code"
    }
   },
+  "/api/v1/devices/{id}/usb/allow": {
+   "post": {
+    "operationId": "usb_control.allow",
+    "tags": [
+     "/api/v1/devices"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.usb_control.AllowBody"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.usb_control.Issued"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "usb.manage"
+   }
+  },
+  "/api/v1/devices/{id}/usb/suspend": {
+   "post": {
+    "operationId": "usb_control.suspend",
+    "tags": [
+     "/api/v1/devices"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.usb_control.SuspendBody"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.usb_control.Issued"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "usb.manage"
+   }
+  },
   "/api/v1/devices/{id}/user-signin": {
    "get": {
     "operationId": "end_users.device_signin",
@@ -14222,6 +14451,61 @@
     "x-mydm-permission": "sso.sessions.manage"
    }
   },
+  "/api/v1/end-users/{id}/user-groups": {
+   "get": {
+    "operationId": "user_groups.of_user",
+    "summary": "The user groups a person is in now.",
+    "tags": [
+     "/api/v1/end-users"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "description": "A whole list, without paging.",
+         "type": "object",
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/db.user_groups.GroupRef"
+           }
+          }
+         },
+         "required": [
+          "items"
+         ]
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "user.view"
+   }
+  },
   "/api/v1/end-users/{id}/user-sync": {
    "get": {
     "operationId": "user_sync.get_user",
@@ -14701,6 +14985,184 @@
     "x-mydm-permission": "app.view"
    }
   },
+  "/api/v1/firmware": {
+   "get": {
+    "operationId": "firmware.list",
+    "summary": "Releases for the parts the fleet reports, how many devices each is an update for, their approvals, and the state of the maker's list.",
+    "tags": [
+     "/api/v1/firmware"
+    ],
+    "parameters": [
+     {
+      "name": "group_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "needed",
+      "in": "query",
+      "required": false,
+      "description": "Only releases that are an update for at least one device, or approved somewhere.",
+      "schema": {
+       "type": "boolean"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.firmware.FirmwareList"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "app.view"
+   }
+  },
+  "/api/v1/firmware/approve": {
+   "post": {
+    "operationId": "firmware.approve",
+    "summary": "Approve a release for a group or every group.",
+    "tags": [
+     "/api/v1/firmware"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.firmware.Approve"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/db.update_approvals.Approval"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "app.update.approve"
+   }
+  },
+  "/api/v1/firmware/files": {
+   "post": {
+    "operationId": "firmware.add_file",
+    "summary": "Add firmware by hand from a `.cab` uploaded to the content store, for sites without internet.",
+    "tags": [
+     "/api/v1/firmware"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.firmware.AddFile"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/db.firmware.Release"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "app.update.approve"
+   }
+  },
+  "/api/v1/firmware/{release_id}": {
+   "get": {
+    "operationId": "firmware.get",
+    "summary": "One release, the devices with the part and what they run, and its approvals, also those taken back.",
+    "tags": [
+     "/api/v1/firmware"
+    ],
+    "parameters": [
+     {
+      "name": "release_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.firmware.FirmwareDetail"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "app.view"
+   }
+  },
   "/api/v1/games": {
    "get": {
     "operationId": "games.list",
@@ -14854,6 +15316,50 @@
      }
     },
     "x-mydm-permission": "device.view"
+   }
+  },
+  "/api/v1/identity-groups": {
+   "get": {
+    "operationId": "user_groups.identity_groups",
+    "summary": "Groups of the identity provider seen at people's sign-ins, to pick from when mapping.",
+    "tags": [
+     "/api/v1/identity-groups"
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "description": "A whole list, without paging.",
+         "type": "object",
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/db.user_groups.SeenGroup"
+           }
+          }
+         },
+         "required": [
+          "items"
+         ]
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "user.view"
    }
   },
   "/api/v1/impersonation/accounts": {
@@ -15521,6 +16027,58 @@
      }
     },
     "x-mydm-permission": "app.view"
+   }
+  },
+  "/api/v1/installed-apps/remove": {
+   "post": {
+    "operationId": "app_removal.remove_installed",
+    "summary": "Publish the policy's next version with a setting that uninstalls an app devices report and keeps it uninstalled.",
+    "tags": [
+     "/api/v1/installed-apps"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.app_removal.RemoveInstalled"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.app_removal.Removal"
+        }
+       }
+      }
+     },
+     "201": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.app_removal.Removal"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "policy.publish"
    }
   },
   "/api/v1/inventory/changes": {
@@ -24537,6 +25095,780 @@
     "x-mydm-permission": "setting.edit"
    }
   },
+  "/api/v1/usb/events": {
+   "get": {
+    "operationId": "usb_control.events",
+    "tags": [
+     "/api/v1/usb"
+    ],
+    "parameters": [
+     {
+      "name": "device_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "kind",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "usb_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "since",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "format": "date-time"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.usb_control.EventsPage"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "usb.view (GET)"
+   }
+  },
+  "/api/v1/usb/models": {
+   "get": {
+    "operationId": "usb_control.models",
+    "tags": [
+     "/api/v1/usb"
+    ],
+    "parameters": [
+     {
+      "name": "days",
+      "in": "query",
+      "required": false,
+      "description": "Days back (default 30, at most 3650).",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "description": "A whole list, without paging.",
+         "type": "object",
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/db.usb_control.ModelRow"
+           }
+          }
+         },
+         "required": [
+          "items"
+         ]
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "usb.view (GET)"
+   }
+  },
+  "/api/v1/usb/requests": {
+   "get": {
+    "operationId": "usb_control.requests",
+    "tags": [
+     "/api/v1/usb"
+    ],
+    "parameters": [
+     {
+      "name": "device_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "open",
+      "in": "query",
+      "required": false,
+      "description": "Pending requests only.",
+      "schema": {
+       "type": "boolean"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/db.usb_control.Request"
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "usb.view (GET)"
+   }
+  },
+  "/api/v1/usb/requests/{rid}/approve": {
+   "post": {
+    "operationId": "usb_control.approve_request",
+    "tags": [
+     "/api/v1/usb"
+    ],
+    "parameters": [
+     {
+      "name": "rid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.usb_control.ApproveBody"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/db.usb_control.Request"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "usb.manage"
+   }
+  },
+  "/api/v1/usb/requests/{rid}/deny": {
+   "post": {
+    "operationId": "usb_control.deny_request",
+    "tags": [
+     "/api/v1/usb"
+    ],
+    "parameters": [
+     {
+      "name": "rid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.usb_control.DenyBody"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/db.usb_control.Request"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "usb.manage"
+   }
+  },
+  "/api/v1/user-groups": {
+   "get": {
+    "operationId": "user_groups.list",
+    "summary": "Every user group with its member, device and policy counts.",
+    "tags": [
+     "/api/v1/user-groups"
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "description": "A whole list, without paging.",
+         "type": "object",
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/db.user_groups.UserGroup"
+           }
+          }
+         },
+         "required": [
+          "items"
+         ]
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "user.view (GET), user.manage (others)"
+   },
+   "post": {
+    "operationId": "user_groups.create",
+    "summary": "A new user group without members or policies.",
+    "tags": [
+     "/api/v1/user-groups"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.user_groups.GroupBody"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/db.user_groups.UserGroup"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "user.view (GET), user.manage (others)"
+   }
+  },
+  "/api/v1/user-groups/{id}": {
+   "get": {
+    "operationId": "user_groups.get",
+    "summary": "The group, who is in it and why, and the devices it reaches.",
+    "tags": [
+     "/api/v1/user-groups"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.user_groups.GroupDetail"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "user.view (GET), user.manage (others)"
+   },
+   "patch": {
+    "operationId": "user_groups.patch",
+    "summary": "Name and description.",
+    "tags": [
+     "/api/v1/user-groups"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.user_groups.GroupBody"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/db.user_groups.UserGroup"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "user.view (GET), user.manage (others)"
+   },
+   "delete": {
+    "operationId": "user_groups.delete",
+    "summary": "Refused while policies are attached.",
+    "tags": [
+     "/api/v1/user-groups"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Success, no body."
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "user.view (GET), user.manage (others)"
+   }
+  },
+  "/api/v1/user-groups/{id}/effective-policy": {
+   "get": {
+    "operationId": "user_groups.effective",
+    "summary": "What the group's policies add up to by themselves on one platform; each device merges them with its own group's.",
+    "tags": [
+     "/api/v1/user-groups"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "platform",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "$ref": "#/components/schemas/core.platform.Platform-Input"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.effective.Explained"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "group.view"
+   }
+  },
+  "/api/v1/user-groups/{id}/mappings": {
+   "put": {
+    "operationId": "user_groups.put_mappings",
+    "summary": "Replace the identity provider's groups that fill it.",
+    "tags": [
+     "/api/v1/user-groups"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.user_groups.MappingsBody"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.user_groups.Changed"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "user.manage"
+   }
+  },
+  "/api/v1/user-groups/{id}/members": {
+   "put": {
+    "operationId": "user_groups.put_members",
+    "summary": "Replace the people picked by hand.",
+    "tags": [
+     "/api/v1/user-groups"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.user_groups.MembersBody"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.user_groups.Changed"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "user.manage"
+   }
+  },
+  "/api/v1/user-groups/{id}/policies": {
+   "get": {
+    "operationId": "user_groups.get_policies",
+    "summary": "The policies attached to it.",
+    "tags": [
+     "/api/v1/user-groups"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.policy.GroupPolicies"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "group.view (GET), group.assign (others)"
+   },
+   "put": {
+    "operationId": "user_groups.put_policies",
+    "summary": "Replace the attached policies and sign them.",
+    "tags": [
+     "/api/v1/user-groups"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.policy.Assign"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.policy.SignedAssignments"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "group.view (GET), group.assign (others)"
+   }
+  },
   "/api/v1/user-sync": {
    "get": {
     "operationId": "user_sync.list",
@@ -29599,6 +30931,14 @@
        "null"
       ],
       "description": "The blocklist pattern that keeps this package from being tracked."
+     },
+     "feed_order": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 0,
+      "description": "The feed's place in the order of feeds of this platform, from 1; left out for Linux and FreeBSD."
      }
     },
     "required": [
@@ -29767,6 +31107,206 @@
      "version_code",
      "outcome",
      "rules_hold_critical"
+    ]
+   },
+   "api.app_removal.Conflict": {
+    "description": "A policy of the same groups that installs or offers the app.",
+    "type": "object",
+    "properties": {
+     "policy_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "policy_name": {
+      "type": "string"
+     },
+     "group_name": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "policy_id",
+     "policy_name",
+     "group_name"
+    ]
+   },
+   "api.app_removal.PolicyGroup": {
+    "description": "A group with the policy.",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "name": {
+      "type": "string"
+     },
+     "version": {
+      "type": "integer",
+      "description": "The version it has now."
+     },
+     "moves": {
+      "type": "boolean",
+      "description": "It gets the new version when groups are moved: it has the newest one now."
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "version",
+     "moves"
+    ]
+   },
+   "api.app_removal.Reached": {
+    "description": "An installed app the removal reaches.",
+    "type": "object",
+    "properties": {
+     "app_key": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "publisher": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "devices": {
+      "type": "integer",
+      "description": "Devices that have it, all groups."
+     },
+     "policy_devices": {
+      "type": "integer",
+      "description": "Devices that have it in groups with this policy."
+     }
+    },
+    "required": [
+     "app_key",
+     "name",
+     "publisher",
+     "devices",
+     "policy_devices"
+    ]
+   },
+   "api.app_removal.Removal": {
+    "description": "What `POST /api/v1/installed-apps/remove` did, or with `dry_run` would do.",
+    "type": "object",
+    "properties": {
+     "policy_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "policy_name": {
+      "type": "string"
+     },
+     "version": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "The published version; absent for a dry run."
+     },
+     "setting_type": {
+      "type": "string"
+     },
+     "setting_id": {
+      "type": "string"
+     },
+     "pattern": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Windows: the installed names it removes, `*` for any text."
+     },
+     "reaches": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.app_removal.Reached"
+      }
+     },
+     "replaces": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "The policy's settings that install or offer the app, taken out with `replace`."
+     },
+     "conflicts": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.app_removal.Conflict"
+      },
+      "description": "Policies that would put the app back; publishing is refused while there are any."
+     },
+     "already": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The setting that removes the app already, if any; publishing is refused then."
+     },
+     "groups": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.app_removal.PolicyGroup"
+      }
+     },
+     "moved": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Groups that got the new version."
+     }
+    },
+    "required": [
+     "policy_id",
+     "policy_name",
+     "setting_type",
+     "setting_id",
+     "reaches",
+     "replaces",
+     "conflicts",
+     "groups",
+     "moved"
+    ]
+   },
+   "api.app_removal.RemoveInstalled": {
+    "type": "object",
+    "properties": {
+     "platform": {
+      "$ref": "#/components/schemas/core.platform.Platform-Input"
+     },
+     "app_key": {
+      "type": "string",
+      "description": "The app as `GET /api/v1/installed-apps` names it."
+     },
+     "policy_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "other_versions": {
+      "type": "boolean",
+      "description": "Windows: also other versions, where the installed name holds the version."
+     },
+     "replace": {
+      "type": "boolean",
+      "description": "Take the policy's own settings that install or offer the app out of it."
+     },
+     "move_groups": {
+      "type": "boolean",
+      "description": "Give the groups that have the policy's newest version the new one."
+     },
+     "dry_run": {
+      "type": "boolean",
+      "description": "Only say what would happen; nothing is published."
+     }
+    },
+    "required": [
+     "platform",
+     "app_key",
+     "policy_id"
     ]
    },
    "api.app_templates.AppTemplate": {
@@ -30359,11 +31899,24 @@
          }
         ],
         "description": "The state of that list, once it was read."
+       },
+       "platform": {
+        "type": "string",
+        "description": "The platform its packages are for."
+       },
+       "order": {
+        "type": [
+         "integer",
+         "null"
+        ],
+        "minimum": 0,
+        "description": "Its place among the platform's feeds when several have the same app, from 1; left out for Linux and FreeBSD feeds, which have no order."
        }
       },
       "required": [
        "refreshable",
-       "index"
+       "index",
+       "platform"
       ]
      }
     ]
@@ -31647,7 +33200,7 @@
         "items": {
          "$ref": "#/components/schemas/db.app_updates.PolicyAdd"
         },
-        "description": "Policies it is added to once a version is approved."
+        "description": "Policies it is added to once a version is approved, and those adding it failed for."
        },
        "family": {
         "anyOf": [
@@ -31796,6 +33349,65 @@
     },
     "required": [
      "ssid"
+    ]
+   },
+   "api.archive_apps.FoundProgram": {
+    "description": "A program found in an uploaded archive.",
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string",
+      "description": "Below `root`."
+     },
+     "name": {
+      "type": "string",
+      "description": "The name it would be started by."
+     }
+    },
+    "required": [
+     "path",
+     "name"
+    ]
+   },
+   "api.archive_apps.UploadedArchive": {
+    "description": "An uploaded zip file or program, and a setting to start from.",
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/db.apps.Blob"
+     },
+     {
+      "type": "object",
+      "properties": {
+       "files": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "How many files it holds."
+       },
+       "programs": {
+        "type": "array",
+        "items": {
+         "$ref": "#/components/schemas/api.archive_apps.FoundProgram"
+        },
+        "description": "Every program in it."
+       },
+       "folders": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        },
+        "description": "Folders every file or program could lie in, for the choice of `root`."
+       },
+       "setting": {
+        "description": "`windows.archive_app@1` with every program as a command, as far as names allow."
+       }
+      },
+      "required": [
+       "files",
+       "programs",
+       "folders",
+       "setting"
+      ]
+     }
     ]
    },
    "api.backups.BackupsAnswer": {
@@ -32962,6 +34574,13 @@
        "$ref": "#/components/schemas/db.drivers.Unneeded"
       }
      },
+     "firmware": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/db.firmware.Unneeded"
+      },
+      "description": "Firmware files no group has approved any more."
+     },
      "files": {
       "type": "array",
       "items": {
@@ -32996,6 +34615,7 @@
      "revoke",
      "retire",
      "drivers",
+     "firmware",
      "files",
      "file_bytes",
      "delete_files",
@@ -34987,6 +36607,13 @@
       "type": "string",
       "format": "uuid"
      },
+     "hostname": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The device's name; null when it never sent one."
+     },
      "device_group_id": {
       "type": [
        "string",
@@ -35007,6 +36634,7 @@
     },
     "required": [
      "device_id",
+     "hostname",
      "device_group_id",
      "hardware"
     ]
@@ -35190,6 +36818,17 @@
          "null"
         ]
        },
+       "user_groups": {
+        "type": "array",
+        "items": {
+         "$ref": "#/components/schemas/db.user_groups.GroupRef"
+        },
+        "description": "The user groups its device user is in."
+       },
+       "user_groups_supported": {
+        "type": "boolean",
+        "description": "Whether it gets their policies: agents before 26.12.17 don't (they couldn't let go of them)."
+       },
        "device": {
         "$ref": "#/components/schemas/api.effective.DeviceSync"
        }
@@ -35197,6 +36836,8 @@
       "required": [
        "group_id",
        "group_name",
+       "user_groups",
+       "user_groups_supported",
        "device"
       ]
      }
@@ -35599,6 +37240,17 @@
        "null"
       ]
      },
+     "user_group": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/db.user_groups.GroupRef"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The user group of the device's user it comes through (docs/design/user-groups.md); left out for the device's own group."
+     },
      "managed": {
       "type": "boolean",
       "description": "A policy MyDM keeps for the group (`Settings: <group>`, `Drivers: <group>`, MyDM roots)."
@@ -35874,6 +37526,269 @@
       "description": "Only rules citing this framework (`cis`, `ms_security_baseline`, `pci_dss_4`, …)."
      }
     }
+   },
+   "api.feed_order.FeedOrder": {
+    "description": "Answer of `PUT /api/v1/app-feeds/order`.",
+    "type": "object",
+    "properties": {
+     "platform": {
+      "type": "string"
+     },
+     "feeds": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.feed_order.Placed"
+      }
+     }
+    },
+    "required": [
+     "platform",
+     "feeds"
+    ]
+   },
+   "api.feed_order.NewOrder": {
+    "type": "object",
+    "properties": {
+     "platform": {
+      "type": "string",
+      "description": "`windows` or `android`."
+     },
+     "feeds": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "format": "uuid"
+      },
+      "description": "The platform's feeds, first one first."
+     }
+    },
+    "required": [
+     "platform",
+     "feeds"
+    ]
+   },
+   "api.feed_order.Placed": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "name": {
+      "type": "string"
+     },
+     "kind": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "kind"
+    ]
+   },
+   "api.firmware.AddFile": {
+    "type": "object",
+    "properties": {
+     "sha256": {
+      "type": "string",
+      "description": "The `.cab` uploaded to the content store (`POST /api/v1/content`)."
+     }
+    },
+    "required": [
+     "sha256"
+    ]
+   },
+   "api.firmware.Approve": {
+    "type": "object",
+    "properties": {
+     "release_id": {
+      "type": "string"
+     },
+     "group_id": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "uuid"
+     },
+     "action": {
+      "type": "string",
+      "description": "`install`, `optional` (offered in the App Store) or `downgrade`."
+     },
+     "from_versions": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "`downgrade`: the versions it goes back from."
+     },
+     "reason": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "release_id"
+    ]
+   },
+   "api.firmware.FirmwareDetail": {
+    "type": "object",
+    "properties": {
+     "release": {
+      "$ref": "#/components/schemas/db.firmware.Release"
+     },
+     "devices": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.firmware.PartDevice"
+      }
+     },
+     "approvals": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/db.update_approvals.Approval"
+      }
+     }
+    },
+    "required": [
+     "release",
+     "devices",
+     "approvals"
+    ]
+   },
+   "api.firmware.FirmwareList": {
+    "type": "object",
+    "properties": {
+     "firmware": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.firmware.FirmwareRow"
+      }
+     },
+     "devices": {
+      "$ref": "#/components/schemas/api.firmware.ReportingLinux"
+     },
+     "catalog": {
+      "$ref": "#/components/schemas/db.firmware.CatalogStatus",
+      "description": "When the maker's list was last read, and what went wrong."
+     },
+     "discovery": {
+      "type": "boolean",
+      "description": "Whether staging looks for firmware at all (setting `drivers.discovery`)."
+     }
+    },
+    "required": [
+     "firmware",
+     "devices",
+     "catalog",
+     "discovery"
+    ]
+   },
+   "api.firmware.FirmwareRow": {
+    "type": "object",
+    "properties": {
+     "release": {
+      "$ref": "#/components/schemas/db.firmware.Release"
+     },
+     "devices_needing": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Devices it is an update for."
+     },
+     "devices_with_part": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Devices with the part, whatever version it runs."
+     },
+     "approvals": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/db.update_approvals.Approval"
+      }
+     }
+    },
+    "required": [
+     "release",
+     "devices_needing",
+     "devices_with_part",
+     "approvals"
+    ]
+   },
+   "api.firmware.PartDevice": {
+    "type": "object",
+    "properties": {
+     "device_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "hostname": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "device_group_id": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "uuid"
+     },
+     "part": {
+      "type": "string"
+     },
+     "version": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The version it runs, written as the release writes its own; absent when it can't be told."
+     },
+     "state": {
+      "type": "string",
+      "description": "`update`, `current` or `unclear` (fwupd can't update it, or its version can't be compared)."
+     },
+     "last": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/core.fwupd.Outcome"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "What fwupd says about its last update."
+     }
+    },
+    "required": [
+     "device_id",
+     "hostname",
+     "device_group_id",
+     "part",
+     "version",
+     "state",
+     "last"
+    ]
+   },
+   "api.firmware.ReportingLinux": {
+    "type": "object",
+    "properties": {
+     "linux": {
+      "type": "integer"
+     },
+     "reporting": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Those whose fwupd answered."
+     }
+    },
+    "required": [
+     "linux",
+     "reporting"
+    ]
    },
    "api.games.GamesAnswer": {
     "description": "Games with how many devices have them, and how many devices report games at all.",
@@ -43054,6 +44969,243 @@
      "sections"
     ]
    },
+   "api.usb_control.AllowBody": {
+    "type": "object",
+    "properties": {
+     "match": {
+      "$ref": "#/components/schemas/core.usb_control.DeviceMatch"
+     },
+     "minutes": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "reason": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "match",
+     "minutes"
+    ]
+   },
+   "api.usb_control.ApproveBody": {
+    "type": "object",
+    "properties": {
+     "minutes": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 0,
+      "description": "Allow on the device for this long (default: what the user asked for)."
+     },
+     "any_serial": {
+      "type": [
+       "boolean",
+       "null"
+      ],
+      "description": "Allow every device of this model, not only this serial."
+     },
+     "note": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    }
+   },
+   "api.usb_control.DenyBody": {
+    "type": "object",
+    "properties": {
+     "note": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    }
+   },
+   "api.usb_control.EventsPage": {
+    "type": "object",
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/db.usb_control.EventRow"
+      }
+     },
+     "total": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "items",
+     "total"
+    ]
+   },
+   "api.usb_control.Issued": {
+    "type": "object",
+    "properties": {
+     "command_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "until": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     }
+    },
+    "required": [
+     "command_id"
+    ]
+   },
+   "api.usb_control.SuspendBody": {
+    "type": "object",
+    "properties": {
+     "minutes": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "reason": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "minutes"
+    ]
+   },
+   "api.user_groups.Changed": {
+    "description": "What a change of members or mappings does to devices.",
+    "type": "object",
+    "properties": {
+     "dry_run": {
+      "type": "boolean",
+      "description": "Only worked out, nothing was saved."
+     },
+     "people_added": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "people_removed": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "devices_gaining": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/db.user_groups.Reached"
+      },
+      "description": "Devices that get the group's policies now."
+     },
+     "devices_losing": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/db.user_groups.Reached"
+      },
+      "description": "Devices that lose them."
+     }
+    },
+    "required": [
+     "dry_run",
+     "people_added",
+     "people_removed",
+     "devices_gaining",
+     "devices_losing"
+    ]
+   },
+   "api.user_groups.GroupBody": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "description": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "name"
+    ]
+   },
+   "api.user_groups.GroupDetail": {
+    "description": "A user group with the people in it and the devices they have.",
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/db.user_groups.UserGroup"
+     },
+     {
+      "type": "object",
+      "properties": {
+       "members": {
+        "type": "array",
+        "items": {
+         "$ref": "#/components/schemas/db.user_groups.Member"
+        }
+       },
+       "devices": {
+        "type": "array",
+        "items": {
+         "$ref": "#/components/schemas/db.user_groups.Reached"
+        }
+       }
+      },
+      "required": [
+       "members",
+       "devices"
+      ]
+     }
+    ]
+   },
+   "api.user_groups.MappingsBody": {
+    "type": "object",
+    "properties": {
+     "values": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Groups of the identity provider, as it sends them at sign-in (Entra ID: object IDs)."
+     },
+     "dry_run": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "values"
+    ]
+   },
+   "api.user_groups.MembersBody": {
+    "type": "object",
+    "properties": {
+     "user_ids": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "format": "uuid"
+      },
+      "description": "Everybody picked by hand; people the identity provider's groups bring stay."
+     },
+     "dry_run": {
+      "type": "boolean",
+      "description": "Only say what would change."
+     }
+    },
+    "required": [
+     "user_ids"
+    ]
+   },
    "api.user_sync.LimitBody": {
     "type": "object",
     "properties": {
@@ -46410,6 +48562,39 @@
      "status"
     ]
    },
+   "core.fwupd.Outcome": {
+    "type": "object",
+    "properties": {
+     "state": {
+      "$ref": "#/components/schemas/core.fwupd.UpdateState"
+     },
+     "error": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "state"
+    ]
+   },
+   "core.fwupd.UpdateState": {
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "pending",
+       "success",
+       "failed",
+       "needs_reboot"
+      ]
+     },
+     {
+      "type": "string"
+     }
+    ]
+   },
    "core.install.InstallCommands": {
     "type": "object",
     "properties": {
@@ -48484,6 +50669,154 @@
      "name"
     ]
    },
+   "core.usb_control.DeviceMatch": {
+    "description": "Which devices a rule or exception names.",
+    "type": "object",
+    "properties": {
+     "vendor_id": {
+      "type": "string",
+      "description": "Four lower-case hex digits."
+     },
+     "product_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "serial": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "vendor_id"
+    ]
+   },
+   "core.usb_control.DeviceState": {
+    "description": "What the agent decided for a device (inventory `state`).",
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "allowed",
+       "partial",
+       "read_only",
+       "blocked"
+      ]
+     },
+     {
+      "type": "string"
+     }
+    ]
+   },
+   "core.usb_control.Interface": {
+    "description": "One interface of a device.",
+    "type": "object",
+    "properties": {
+     "number": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Interface number (`bInterfaceNumber`)."
+     },
+     "class": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "subclass": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "protocol": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "authorized": {
+      "type": [
+       "boolean",
+       "null"
+      ],
+      "description": "Linux: the kernel lets a driver bind to it."
+     }
+    },
+    "required": [
+     "number",
+     "class",
+     "subclass",
+     "protocol"
+    ]
+   },
+   "core.usb_control.UsbDevice": {
+    "description": "A device as the inventory section `usb` and the events carry it (§58.2 plus §59 fields).",
+    "type": "object",
+    "properties": {
+     "vendor_id": {
+      "type": "string"
+     },
+     "product_id": {
+      "type": "string"
+     },
+     "class": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "`bDeviceClass` (0 = per interface)."
+     },
+     "manufacturer": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "product": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "serial": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "interfaces": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/core.usb_control.Interface"
+      }
+     },
+     "port": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Where it is plugged in (Linux `1-2.3`, Windows the location path)."
+     },
+     "state": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/core.usb_control.DeviceState"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "rule": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The rule that decided."
+     }
+    },
+    "required": [
+     "vendor_id",
+     "product_id",
+     "class"
+    ]
+   },
    "core.web_apps.Fields": {
     "description": "The admin-written fields of a catalogue entry (§28.1).",
     "type": "object",
@@ -50274,6 +52607,26 @@
      "requested_at": {
       "type": "string",
       "format": "date-time"
+     },
+     "version": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The newest version nobody decided on yet, its state, and when its quarantine ends."
+     },
+     "version_status": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "ready_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
      }
     },
     "required": [
@@ -50284,7 +52637,10 @@
      "status",
      "error",
      "requested_by",
-     "requested_at"
+     "requested_at",
+     "version",
+     "version_status",
+     "ready_at"
     ]
    },
    "db.app_updates.Rollout": {
@@ -54100,6 +56456,241 @@
      "publisher"
     ]
    },
+   "db.firmware.CatalogStatus": {
+    "description": "What the console shows about the list.",
+    "type": "object",
+    "properties": {
+     "checked_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "ok_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "description": "When it was last read and its signature held."
+     },
+     "newest_release_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "components": {
+      "type": "integer",
+      "description": "Device kinds in the whole list."
+     },
+     "signer": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "error": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "checked_at",
+     "ok_at",
+     "newest_release_at",
+     "components",
+     "signer",
+     "error"
+    ]
+   },
+   "db.firmware.Release": {
+    "description": "A firmware release in the console's list.",
+    "type": "object",
+    "properties": {
+     "release_id": {
+      "type": "string"
+     },
+     "component_id": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "vendor": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "guids": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "needs_guids": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Other parts the PC must have."
+     },
+     "version": {
+      "type": "string"
+     },
+     "version_format": {
+      "type": "string"
+     },
+     "protocol": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "urgency": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "What the maker says: `low`, `medium`, `high` or `critical`."
+     },
+     "released_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "notes": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "issues": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "CVEs and other issues it fixes."
+     },
+     "requires": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "What fwupd asks for before it installs it."
+     },
+     "url": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "cab_digest": {
+      "type": "string",
+      "description": "The file's SHA-256 as the signed list gives it."
+     },
+     "size": {
+      "type": "integer"
+     },
+     "source": {
+      "type": "string",
+      "description": "`lvfs`, or `upload` for a file an admin added."
+     },
+     "listed": {
+      "type": "boolean",
+      "description": "Whether the maker's list still has it."
+     },
+     "first_seen": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "updated_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "file_sha256": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The kept file."
+     },
+     "fetched_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "fetch_error": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "release_id",
+     "component_id",
+     "name",
+     "vendor",
+     "guids",
+     "needs_guids",
+     "version",
+     "version_format",
+     "protocol",
+     "urgency",
+     "released_at",
+     "notes",
+     "issues",
+     "requires",
+     "url",
+     "cab_digest",
+     "size",
+     "source",
+     "listed",
+     "first_seen",
+     "updated_at",
+     "file_sha256",
+     "fetched_at",
+     "fetch_error"
+    ]
+   },
+   "db.firmware.Unneeded": {
+    "description": "A kept file no group needs any more, fetched before the cleanup's grace period.",
+    "type": "object",
+    "properties": {
+     "release_id": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "version": {
+      "type": "string"
+     },
+     "file_sha256": {
+      "type": "string"
+     },
+     "size": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "release_id",
+     "name",
+     "version",
+     "file_sha256",
+     "size"
+    ]
+   },
    "db.games.GameDevice": {
     "description": "A device that has a game.",
     "type": "object",
@@ -54296,7 +56887,7 @@
      },
      "kind": {
       "type": "string",
-      "description": "`inventory`, `report` or `compliance_results`."
+      "description": "`inventory`, `report`, `compliance_results` or `acks`."
      },
      "received_at": {
       "type": "string",
@@ -58210,6 +60801,421 @@
      "rule",
      "revoked_by",
      "revoked_at"
+    ]
+   },
+   "db.usb_control.EventRow": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "device_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "hostname": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "device_group_id": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "uuid"
+     },
+     "at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "kind": {
+      "type": "string"
+     },
+     "usb_id": {
+      "type": "string"
+     },
+     "serial": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "usb_device": {
+      "$ref": "#/components/schemas/core.usb_control.UsbDevice"
+     },
+     "user_name": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "rule": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "reason": {},
+     "mechanism": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "count": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "id",
+     "device_id",
+     "hostname",
+     "device_group_id",
+     "at",
+     "kind",
+     "usb_id",
+     "serial",
+     "usb_device",
+     "user_name",
+     "rule",
+     "reason",
+     "mechanism",
+     "count"
+    ]
+   },
+   "db.usb_control.ModelRow": {
+    "description": "One line per USB model seen in the fleet: on how many devices, blocked how often, last seen.",
+    "type": "object",
+    "properties": {
+     "usb_id": {
+      "type": "string"
+     },
+     "name": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "devices": {
+      "type": "integer"
+     },
+     "blocked": {
+      "type": "integer"
+     },
+     "would_block": {
+      "type": "integer"
+     },
+     "last_seen": {
+      "type": "string",
+      "format": "date-time"
+     }
+    },
+    "required": [
+     "usb_id",
+     "name",
+     "devices",
+     "blocked",
+     "would_block",
+     "last_seen"
+    ]
+   },
+   "db.usb_control.Request": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "device_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "hostname": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "device_group_id": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "uuid"
+     },
+     "requested_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "received_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "expires_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "usb_id": {
+      "type": "string"
+     },
+     "serial": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "usb_device": {
+      "$ref": "#/components/schemas/core.usb_control.UsbDevice"
+     },
+     "reason": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "minutes": {
+      "type": "integer"
+     },
+     "user_name": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "status": {
+      "type": "string"
+     },
+     "decided_by": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "decided_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "decision_note": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "until": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "command_id": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "uuid"
+     }
+    },
+    "required": [
+     "id",
+     "device_id",
+     "hostname",
+     "device_group_id",
+     "requested_at",
+     "received_at",
+     "expires_at",
+     "usb_id",
+     "serial",
+     "usb_device",
+     "reason",
+     "minutes",
+     "user_name",
+     "status",
+     "decided_by",
+     "decided_at",
+     "decision_note",
+     "until",
+     "command_id"
+    ]
+   },
+   "db.user_groups.GroupRef": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "name": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "name"
+    ]
+   },
+   "db.user_groups.Member": {
+    "description": "Somebody in a user group, and why.",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "username": {
+      "type": "string"
+     },
+     "display_name": {
+      "type": "string"
+     },
+     "disabled": {
+      "type": "boolean"
+     },
+     "by_hand": {
+      "type": "boolean",
+      "description": "Picked by hand."
+     },
+     "through": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Mapped groups of the identity provider that put the person here."
+     },
+     "groups_synced_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "device_count": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "id",
+     "username",
+     "display_name",
+     "disabled",
+     "by_hand",
+     "through",
+     "groups_synced_at",
+     "device_count"
+    ]
+   },
+   "db.user_groups.Reached": {
+    "description": "A device a user group reaches through its device user.",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "hostname": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "platform": {
+      "type": "string"
+     },
+     "agent_version": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "end_user_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "supported": {
+      "type": "boolean",
+      "description": "The agent is new enough to get policies through user groups."
+     }
+    },
+    "required": [
+     "id",
+     "hostname",
+     "platform",
+     "agent_version",
+     "end_user_id",
+     "supported"
+    ]
+   },
+   "db.user_groups.SeenGroup": {
+    "description": "A group of the identity provider seen at sign-ins, and how many people have it.",
+    "type": "object",
+    "properties": {
+     "value": {
+      "type": "string"
+     },
+     "people": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "value",
+     "people"
+    ]
+   },
+   "db.user_groups.UserGroup": {
+    "description": "A user group as the console lists it.",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "name": {
+      "type": "string"
+     },
+     "description": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "member_count": {
+      "type": "integer",
+      "description": "People in it now, however they got there."
+     },
+     "device_count": {
+      "type": "integer",
+      "description": "Devices of those people that aren't retired."
+     },
+     "policy_count": {
+      "type": "integer"
+     },
+     "mappings": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Groups of the identity provider that fill it."
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "description",
+     "created_at",
+     "member_count",
+     "device_count",
+     "policy_count",
+     "mappings"
     ]
    },
    "db.user_signin.Account": {

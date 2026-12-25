@@ -50,7 +50,7 @@ tap() {
 # with an empty search box.
 store() {
   adb_ shell am force-stop "$PKG" >/dev/null 2>&1 || true
-  adb_ shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
+  adb_ shell am start -n "$PKG/net.yplo.mydm.agent.ui.StatusActivity" >/dev/null 2>&1
   sleep 4
   tap "App store" || { adb_ shell input swipe 500 1500 500 500; sleep 1; tap "App store"; }
   sleep 4
@@ -74,6 +74,12 @@ unapproved_on() {
     ui | grep -q "approved for this device" && return 0
   done
 }
+# Whether the launcher has "MyDM Store" (ui/StoreLauncher), and MyDM's own icon.
+launcher() {
+  adb_ shell cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER 2>/dev/null \
+    | tr -d '\r' | grep "$PKG/"
+}
+in_launcher() { launcher | grep -q "ui.StoreLauncher"; }
 # Search the store for $1.
 find_() {
   q=$1
@@ -99,6 +105,7 @@ for i in $(seq 1 10); do
   adb_ shell dpm set-device-owner "$PKG/.AdminReceiver" >/dev/null 2>&1 && break
   sleep 6
 done
+ok "! in_launcher" "no store icon before enrollment"
 adb_ shell settings put system screen_off_timeout 1800000
 adb_ shell svc power stayon true
 
@@ -118,6 +125,20 @@ ok '[ -n "$dev" ]' "enrolled"
 sleep 10
 sync_now
 sync_now
+
+# The launcher's icon, opened the way a launcher does it.
+ok 'in_launcher && launcher | grep -q "ui.StatusActivity"' "the launcher has MyDM Store beside MyDM Agent"
+adb_ shell am force-stop "$PKG" >/dev/null 2>&1 || true
+adb_ shell am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 \
+  -n "$PKG/net.yplo.mydm.agent.ui.StoreLauncher" --es query shift >/dev/null 2>&1
+sleep 6
+x=$(ui)
+ok 'printf %s "$x" | grep -q "text=\"Team Notes\""' "its icon opens the store, without another app's search"
+adb_ shell input keyevent KEYCODE_HOME
+sleep 1
+adb_ shell input swipe 540 1900 540 500
+sleep 3
+shot android-launcher-store
 
 store
 x=$(ui)
@@ -168,6 +189,19 @@ unapproved_on
 sleep 6
 shot android-store-approved
 ok 'ui | grep -q "Approved, being prepared"' "the approval shows in the store"
+
+# The store turned off by policy: its icon goes, and comes back with it.
+pid=$(sed -n 's/.*"policy": *"\([^"]*\)".*/\1/p' "$LAB/seed.json")
+pver=$(sed -n 's/.*"version": *\([0-9]*\).*/\1/p' "$LAB/seed.json")
+off=$(jget "$(api -d "{\"name\":\"Store off $(date +%s)\"}" "$API/api/v1/policies")" id)
+api -d '{"settings":[{"type":"mdm.agent_ui@1","id":"default","value":{"show_app_store":false}}]}' "$API/api/v1/policies/$off/versions" >/dev/null
+assign() { api -X PUT -d "{\"assignments\":[{\"policy_id\":\"$pid\",\"version\":$pver,\"priority\":10}$1]}" "$API/api/v1/device-groups/$gid/policies" >/dev/null; }
+assign ",{\"policy_id\":\"$off\",\"version\":1,\"priority\":1000}"
+sync_now; sync_now
+ok '! in_launcher && launcher | grep -q "ui.StatusActivity"' "store off: only MyDM Agent is left in the launcher"
+assign ""
+sync_now; sync_now
+ok 'in_launcher' "store on again: the icon is back"
 
 adb_ emu kill >/dev/null 2>&1 || true
 echo "$pass/$((pass+fail)) passed"

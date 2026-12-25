@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-3.0-only
+# Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+# Shared by the kernel programs (agent/mdm-ebpf, its own workspace) and the agent.
+[package]
+name = "mdm-ebpf-common"
+version = "0.1.0"
+edition = "2021"
+license = "LGPL-3.0-only"
+publish = false
+# Member of the server workspace, with literal fields so the BPF build needs nothing of it.
+workspace = "../../server"
+
+[lib]
+path = "src/lib.rs"

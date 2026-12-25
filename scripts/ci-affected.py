@@ -51,6 +51,7 @@ SCHEMA = {
     "scap": ["mdm-core"],
     "feeds": ["mdm-feeds"],
     "drivers": ["mdm-feeds"],
+    "firmware": ["mdm-feeds"],
     "openapi": ["mdm-api"],
     "user-sync": ["mdm-core", "mdm-api"],
     "demo": ["mdm-api"],

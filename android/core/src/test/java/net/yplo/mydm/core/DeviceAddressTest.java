@@ -26,4 +26,16 @@ public class DeviceAddressTest {
         assertEquals("mdm-device.example.org", DeviceAddress.shown("mdm-device.example.org"));
         assertNull(DeviceAddress.shown(null));
     }
+
+    @Test
+    public void messagesNameWhatResolves() {
+        assertEquals("Unable to resolve host \"mdm.example.org\": No address",
+                DeviceAddress.shownIn("Unable to resolve host \"mydm-device.mdm.example.org\": No address"));
+        assertEquals("cannot reach https://mdm.example.org:8443/x, a.b.",
+                DeviceAddress.shownIn("cannot reach https://MyDM-Device.mdm.example.org:8443/x, mydm-device.a.b."));
+        for (String s : new String[]{"mydm-device-sso.json", "mydm-device", "x.mydm-device.example.org", ""}) {
+            assertEquals(s, DeviceAddress.shownIn(s));
+        }
+        assertNull(DeviceAddress.shownIn(null));
+    }
 }

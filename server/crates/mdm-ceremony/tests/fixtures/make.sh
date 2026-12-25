@@ -21,6 +21,19 @@ for bits in 4096 2048; do
   cat rsa.key rsa.pem > rsa$bits.pem
 done
 mv rsa4096.pem rsa-pkcs1.pem
+# A server's P12 with its chain, as other CAs hand them out: its own key and certificate, an
+# intermediate and the root; "legacy" is RC2 and 3DES.
+mk() { openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -config min.cnf -keyout "$1.key" -subj "/O=Example Corp/CN=$2" -out "$1.csr"; }
+printf 'basicConstraints=critical,CA:TRUE,pathlen:0\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n' > int.ext
+printf 'basicConstraints=CA:FALSE\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n' > leaf.ext
+mk int "Fixture Issuing CA"
+openssl x509 -req -in int.csr -CA root.pem -CAkey ec.key -days 14000 -extfile int.ext -out int.pem
+mk leaf "server.example.org"
+openssl x509 -req -in leaf.csr -CA int.pem -CAkey int.key -days 13000 -extfile leaf.ext -out leaf.pem
+cat int.pem root.pem > chain.tmp
+openssl pkcs12 -export -inkey leaf.key -in leaf.pem -certfile chain.tmp -passout pass:fixture -out chain.p12
+openssl pkcs12 -export -legacy -inkey leaf.key -in leaf.pem -certfile chain.tmp -passout pass:fixture -out chain-legacy.p12
+rm -f chain.tmp int.* leaf.* *.srl
 rm -f min.cnf ec.key root.pem rsa.key rsa.pem
 
 # text files with LF everywhere

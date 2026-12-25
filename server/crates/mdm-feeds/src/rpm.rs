@@ -111,7 +111,7 @@ fn attr(e: &quick_xml::events::BytesStart, name: &[u8]) -> Option<String> {
 }
 
 /// Element text, with entity and character references resolved.
-fn push_ref(out: &mut String, r: &quick_xml::events::BytesRef) {
+pub(crate) fn push_ref(out: &mut String, r: &quick_xml::events::BytesRef) {
     if let Ok(Some(c)) = r.resolve_char_ref() {
         out.push(c);
     } else if let Ok(name) = r.decode() {
@@ -672,6 +672,8 @@ pub fn resolve(base: &str, index: &Index, id: &str, version: &str) -> Result<Res
             format: Format::Rpm,
             url: Some(join(&base, &p.location)),
             embedded: None,
+            nested: None,
+            archive: None,
             checksum: p.sha256.clone().map(|hex| Checksum {
                 algorithm: "sha256".into(),
                 hex,

@@ -159,6 +159,10 @@ pub(crate) fn wanted_by_setting(merged: &MergedPolicy) -> Vec<(String, String, S
                 out.extend(crate::plugins::driver_updates::wanted_files(
                     &m.setting.value,
                 ));
+            } else if m.setting.type_name() == mdm_core::fwupd::TYPE_NAME {
+                out.extend(crate::plugins::firmware_updates::wanted_files(
+                    &m.setting.value,
+                ));
             } else {
                 if let Some(f) = setting_file(m.setting.type_name(), &m.setting.value) {
                     out.push(f);
@@ -624,6 +628,10 @@ pub fn attach(state_dir: &Path, merged: &mut MergedPolicy) {
         }
         if m.setting.type_name() == DRIVERS {
             crate::plugins::driver_updates::attach(&dir(state_dir), &mut m.setting.value);
+            continue;
+        }
+        if m.setting.type_name() == mdm_core::fwupd::TYPE_NAME {
+            crate::plugins::firmware_updates::attach(&dir(state_dir), &mut m.setting.value);
             continue;
         }
         attach_listed(state_dir, &mut m.setting.value);

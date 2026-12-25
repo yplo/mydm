@@ -3,6 +3,7 @@
   "$id": "mdm:setting/windows.vm_guest_app@1",
   "title": "Virtual machine guest tools (Windows)",
   "description": "Installs one package, such as VMware Tools or the virtio drivers with the QEMU guest agent, only on virtual machines of the hypervisors you choose. Every other PC, physical or virtual, is left alone and counts as compliant, so one policy can serve a mixed group. The package is a tracked app like any other: approved versions replace it. Hyper-V needs nothing, Windows has its guest services built in. Contract docs/contracts/v1.md §49.4.",
+  "x-user-groups": false,
   "x-category": "Virtual machines",
   "x-platforms": [
     "windows"

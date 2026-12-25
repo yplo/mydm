@@ -18,7 +18,6 @@ use mdm_core::removal::{
     clean, NewRemovalRequest, RemovalAnswer, RemovalRequest, RemovalSetting, RequestState,
     ASK_AGAIN_HOURS, MAX_REASON,
 };
-use mdm_core::Platform;
 use mdm_db::devices::{self, Device, DeviceIdentity};
 use mdm_db::{audit, removal_requests as db};
 use mdm_http::{ApiError, ApiResult};
@@ -32,10 +31,7 @@ async fn setting(
     let device = devices::get(&st.pool, dev.tenant_id, dev.id)
         .await?
         .ok_or(ApiError::Unauthorized)?;
-    let platform: Platform = device.platform.parse().unwrap_or(Platform::Unknown);
-    let merged =
-        crate::install_plans::merged_for(st, dev.tenant_id, device.device_group_id, platform)
-            .await?;
+    let merged = crate::install_plans::merged_for_device(st, dev.tenant_id, &device).await?;
     let s = RemovalSetting::allowed(&merged.settings);
     Ok((device, s))
 }

@@ -8,6 +8,7 @@ is in [`docs/UPGRADING.md`](docs/UPGRADING.md); the full list of features is in
 <!-- toc:begin -->
 **Contents**
 
+- [26.12.26](#261226)
 - [26.12.24](#261224)
 - [26.12.22](#261222)
 - [26.12.21](#261221)
@@ -16,6 +17,83 @@ is in [`docs/UPGRADING.md`](docs/UPGRADING.md); the full list of features is in
 - [26.12.16](#261216)
 - [26.12.15](#261215)
 <!-- toc:end -->
+
+## 26.12.26
+
+The App Store on Windows is no longer lost when the agent updates. Policies can follow a person to all
+their devices, USB devices can be controlled on Windows and Linux, Linux PCs get firmware updates,
+installed apps can be removed through a policy, zip files install as apps on Windows, and the MyDM
+window and the App Store have a new look.
+
+**If you run 26.12.24 or an earlier release on Windows PCs:** an agent update could delete the App
+Store app, and **MyDM App Store** then opened in an older look, made for Windows 7 to 8.1. The
+update to this release puts the missing files back by itself, and later updates keep them.
+
+Upgrading from 26.12.24 runs by itself, with five database migrations. Afterwards, make new install
+commands under **Enrollment**: commands copied before stop working once the server offers the new
+agent packages, as after every agent update. On Linux and FreeBSD, kernel parameters that a policy no
+longer names go back to their earlier values once the agent is updated. If a firewall limits the
+staging service, let it reach the firmware service's addresses. The details are in
+[`docs/UPGRADING.md`](https://github.com/yplo/mydm/blob/main/docs/UPGRADING.md#261226).
+
+**Server and console**
+
+- **User groups:** policies follow a person to all their devices. Fill a group by hand or from your
+  identity provider's groups.
+- **USB control** for Windows and Linux: see which USB devices people plug in, allow or block them by
+  kind, maker, model or serial number, make storage read-only, and approve requests from people. Start
+  with the mode that only records. ([guide](https://github.com/yplo/mydm/blob/main/docs/USB-CONTROL.md))
+- **Remove an installed app through a policy:** a new button in the lists of installed apps, and
+  `mydmctl apps remove-installed`. MyDM's own agent can't be removed this way.
+- **winget goes before Chocolatey** for apps you start to track; change the order under
+  **Settings → App feeds**. Apps you track already stay with their feed.
+- A device's page links to its device user and its group.
+- **MSI or EXE:** choose which installer a winget app uses. The MSI stays the default.
+- **A policy's apps in one list,** including those that wait for their first approved version and those
+  that couldn't be added, with the reason.
+- **CA certificates from a file:** import PEM, CRT, CER, DER, P12 and PFX files, also with a whole
+  chain. The file is opened in the browser; its password and private key are never sent.
+- **Shorter automatic device names,** such as *asus-z13*, with a text for what is unknown.
+- **One DNS name:** install commands, enrollment links and error messages name only an address that is
+  in DNS, for servers whose devices use `mydm-device.<console name>`.
+- **Apps without an installer:** zip files and single programs from Chocolatey, winget or your own
+  upload install on Windows PCs.
+- New demo servers make a release key, so agent updates can be tried on them.
+
+**Windows and Linux**
+
+- **Firmware updates on Linux** for docks, disks, mainboards and other parts, approved per group on the
+  **Driver updates** page. Tested on an emulated device only so far: try each update on a PC you can
+  spare first.
+- **Ask before updates and restarts:** people can choose the time, as on Android, where a policy turns
+  it on.
+- Kernel parameters go back to their earlier values when a policy stops naming them, also on FreeBSD.
+- **New look for the MyDM window and the App Store** on Windows 10 (1809 and later) and 11: navigation
+  on the left, light, dark and high contrast, and a new icon that follows the light or dark mode. On
+  Windows 7 and 8 both windows share one header, with Aero glass on Windows 7.
+- **A clearer MyDM window:** it shows the real names of apps and certificates, puts problems first with
+  their reason, and lists apps as pending upgrade, required and available. It follows the language
+  Windows is shown in.
+- **Open App Store** button in the MyDM window, hidden where a policy turns the store off.
+- The App Store no longer offers **Update** for an app that updated itself past the policy's version.
+  On Windows 7 and 8, opening the store a second time from the tray shows the apps again.
+- The Windows agent is smaller: the 64-bit installer went from 51.7 to 47.4 MB.
+- **MyDM App Store** is in the applications menu on Linux desktops.
+- **App control on Linux** can use eBPF, which checks programs in the kernel. With the automatic
+  setting it is used where the kernel runs it, by default on the Red Hat family; elsewhere nothing
+  changes.
+- Blocking a driver package on Rocky Linux and other systems with dnf 4 says when dnf's versionlock
+  plugin is missing, and automatic setup can install it.
+
+**Android**
+
+- The app store has an icon of its own, **MyDM Store**, in the launcher.
+
+**Known issue**
+
+- **Linux without a web browser:** the App Store and the MyDM window open in the web browser there. On a
+  desktop that has none, nothing happens when you open them, also from the new applications menu entry.
+  Install a browser until a later release fixes this. 26.12.24 has the same fault.
 
 ## 26.12.24
 

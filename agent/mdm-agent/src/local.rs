@@ -223,6 +223,16 @@ impl Local {
                     if req.brief {
                         s.apps.clear();
                     }
+                    // Only for a client that shows it (contract §56.6); the service counts on it.
+                    if req.prompts {
+                        crate::install_prompts::tray_seen(caller);
+                        s.prompt = crate::install_prompts::prompt_for(
+                            &self.dir,
+                            self.sys.as_ref(),
+                            caller,
+                            chrono::Utc::now(),
+                        );
+                    }
                     // Messages from IT for this caller (contract §60), only to a client that
                     // shows them. A message for an account goes only to that account, named
                     // from the connection.
@@ -302,9 +312,15 @@ impl Local {
             },
             Op::RequestApproval => {
                 let (sees_all, name) = caller_view(caller, who);
-                match crate::app_control::request_approval(
+                let block_id = req.block_id.as_deref().unwrap_or_default();
+                let ask = if crate::usb_control::owns_block(&self.dir, block_id) {
+                    crate::usb_control::request_approval
+                } else {
+                    crate::app_control::request_approval
+                };
+                match ask(
                     &self.dir,
-                    req.block_id.as_deref().unwrap_or_default(),
+                    block_id,
                     Some(caller),
                     name.as_deref(),
                     sees_all,
@@ -476,6 +492,32 @@ impl Local {
             // Answered by `answer_sso` (they need the server); reached only from tests.
             Op::SsoStatus | Op::SsoCertificate | Op::SsoSignin | Op::SsoSignout => {
                 Response::error(v, "unsupported", "needs the server connection")
+            }
+            Op::PromptAnswer => {
+                let r = crate::install_prompts::answer(
+                    &self.dir,
+                    self.sys.as_ref(),
+                    caller,
+                    &crate::install_prompts::Answer {
+                        id: req.id.as_deref().unwrap_or_default(),
+                        answer: req.answer.as_deref().unwrap_or_default(),
+                        later: req.later.as_deref(),
+                        others_ok: req.others_ok,
+                        by: who().map(|c| c.account.name),
+                    },
+                    chrono::Utc::now(),
+                );
+                match r {
+                    Ok(()) => {
+                        // Carried out by a round, right away.
+                        self.nudge.notify_one();
+                        Response {
+                            v,
+                            ..Default::default()
+                        }
+                    }
+                    Err((code, text)) => Response::error(v, code, text),
+                }
             }
             Op::MessageShown => {
                 if let Some(id) = req.id.as_deref() {
@@ -1111,7 +1153,32 @@ impl Local {
     pub fn status_for(&self, caller: &str) -> Status {
         let mut s = self.status_plain();
         if s.enrolled {
-            let list = crate::app_control::blocked_list(&self.dir, Some(caller), caller == "uid:0");
+            let mut list =
+                crate::app_control::blocked_list(&self.dir, Some(caller), caller == "uid:0");
+            // USB devices blocked for this caller join the same list (contract §59.6).
+            let (usb, setting) =
+                crate::usb_control::blocked_items(&self.dir, Some(caller), caller == "uid:0");
+            if let Some(u) = setting {
+                if list.styles.is_empty() {
+                    list.styles = u.notify.user_style.clone();
+                }
+                if list.message.is_none() {
+                    list.message = u.notify.message.clone();
+                }
+                if u.exceptions_allowed && u.mode == mdm_core::usb_control::Mode::Enforce {
+                    list.can_request = true;
+                    for m in &u.request_durations_minutes {
+                        if !list.durations_minutes.contains(m) {
+                            list.durations_minutes.push(*m);
+                        }
+                    }
+                    list.durations_minutes.sort_unstable();
+                }
+            }
+            if !usb.is_empty() {
+                list.items.extend(usb);
+                list.items.sort_by_key(|a| std::cmp::Reverse(a.at));
+            }
             if !list.styles.is_empty() || !list.items.is_empty() {
                 s.blocked = Some(list);
             }
@@ -1176,6 +1243,60 @@ pub fn status_of(st: &State, syncing: bool) -> Status {
     status_with(st, syncing, &crate::appstore::Requests::new())
 }
 
+/// The held policy's value for a reported setting.
+fn value_of<'a>(
+    merged: &'a mdm_core::policy::MergedPolicy,
+    s: &mdm_core::api::SettingReport,
+) -> Option<&'a serde_json::Value> {
+    merged
+        .settings
+        .iter()
+        .map(|m| &m.setting)
+        .find(|m| m.setting_type == s.setting_type && m.id == s.id)
+        .map(|m| &m.value)
+}
+
+/// What an app setting wants and what the last round found, for the list of apps in the MyDM
+/// window. Names, versions and the catalogue ID only.
+fn setting_app(
+    st: &State,
+    s: &mdm_core::api::SettingReport,
+    v: &serde_json::Value,
+) -> Option<mdm_core::local::SettingApp> {
+    use mdm_core::local::AppWant;
+    let base = s.setting_type.split('@').next().unwrap_or_default();
+    let want = match base {
+        "desktop.applications" | "linux.apk_package" | "freebsd.pkg_package" => {
+            match v["action"].as_str() {
+                Some("remove") => AppWant::Removed,
+                _ => AppWant::Required,
+            }
+        }
+        "desktop.store_app" => AppWant::Available,
+        "desktop.app_upgrade" => AppWant::Upgraded,
+        _ => return None,
+    };
+    let text = |v: &serde_json::Value| {
+        v.as_str()
+            .map(|t| t.chars().filter(|c| !c.is_control()).take(80).collect())
+    };
+    let record = st.applied.get(&format!("{base}#{}", s.id));
+    let installed: Option<String> = record.and_then(|r| text(&r["installed_version"]));
+    let version: Option<String> = text(&v["version"]).filter(|t: &String| !t.is_empty());
+    let upgrade = want != AppWant::Removed
+        && match (record, &version) {
+            (Some(r), Some(w)) => crate::plugins::applications::upgrade_waiting(r, w),
+            _ => false,
+        };
+    Some(mdm_core::local::SettingApp {
+        want,
+        version,
+        installed_version: installed,
+        upgrade,
+        app_id: text(&v["mdm"]["app_id"]),
+    })
+}
+
 /// The status, with the app store as the pending requests show it.
 pub fn status_with(st: &State, syncing: bool, requests: &crate::appstore::Requests) -> Status {
     let merged = crate::agent::held_merged(st, platform());
@@ -1197,10 +1318,14 @@ pub fn status_with(st: &State, syncing: bool, requests: &crate::appstore::Reques
             detail: if ui.show_settings == "full" && !private_detail(&s.setting_type) {
                 s.detail
                     .as_ref()
+                    .map(|d| mdm_core::device_address::shown_in(d))
                     .map(|d| d.chars().filter(|c| !c.is_control()).take(160).collect())
             } else {
                 None
             },
+            name: value_of(&merged, s)
+                .and_then(|v| mdm_core::local::setting_subject(&s.setting_type, v)),
+            app: value_of(&merged, s).and_then(|v| setting_app(st, s, v)),
         })
         .collect();
     let compliance = compliance_of(true, &all, st.last_checked_at.is_some());
@@ -1215,7 +1340,10 @@ pub fn status_with(st: &State, syncing: bool, requests: &crate::appstore::Reques
             .as_deref()
             .map(|h| h.chars().take(12).collect()),
         last_sync: st.last_sync,
-        last_error: st.last_error.clone(),
+        last_error: st
+            .last_error
+            .as_deref()
+            .map(mdm_core::device_address::shown_in),
         reenrollment_needed: st.reenroll_since,
         no_contact_since: None, // filled by `Local::status_plain`
         games_reported: st.report_games,
@@ -1256,8 +1384,11 @@ pub fn status_with(st: &State, syncing: bool, requests: &crate::appstore::Reques
         signin_factors: crate::signin_factors::setting_of(&merged)
             .is_some_and(|s| s.mode != mdm_core::signin_factor::Mode::Off),
         activity_wanted: crate::schedule::schedule(&merged)
-            .is_some_and(|s| s.user_active_minutes > 0 || s.fullscreen || s.call),
+            .is_some_and(|s| s.user_active_minutes > 0 || s.fullscreen || s.call)
+            || crate::install_prompts::setting(&merged).is_some(),
         password_change: None,
+        // Filled per caller by `answer_as` for clients that show it.
+        prompt: None,
         // Filled per caller by `answer_as` for clients that show them.
         messages: vec![],
         // Filled by `Local::status_plain`, which knows whether a run is going.
@@ -1274,7 +1405,7 @@ fn private_detail(setting_type: &str) -> bool {
 }
 
 /// `mdm.agent_ui@1` from the merged policy, with the schema's defaults.
-fn ui_options(m: &mdm_core::policy::MergedPolicy) -> UiOptions {
+pub(crate) fn ui_options(m: &mdm_core::policy::MergedPolicy) -> UiOptions {
     let mut o = UiOptions::default();
     let Some(v) = m
         .settings
@@ -1961,6 +2092,42 @@ mod tests {
         assert!(!body.contains("pass-"));
         let r = rt.block_on(l.change_password(&req, None));
         assert_eq!(r.error.unwrap().code, "not_allowed");
+    }
+
+    #[test]
+    fn app_settings_say_what_is_wanted_and_here() {
+        use mdm_core::local::AppWant;
+        use serde_json::json;
+        let mut st = State::default_for_tests();
+        let mut app = |ty: &str, installed: Option<&str>, v: serde_json::Value| {
+            let base = ty.split('@').next().unwrap();
+            st.applied.insert(
+                format!("{base}#a"),
+                json!({ "installed_version": installed }),
+            );
+            let s: mdm_core::api::SettingReport =
+                serde_json::from_value(json!({"type": ty, "id": "a", "state": "pending"})).unwrap();
+            setting_app(&st, &s, &v)
+        };
+        let v = json!({"name": "7-Zip", "version": "24.09", "install_args": ["/secret"],
+                       "mdm": {"app_id": "id-1"}});
+        let a = app("desktop.applications@1", Some("24.08"), v.clone()).unwrap();
+        assert_eq!((a.want, a.upgrade), (AppWant::Required, true));
+        assert_eq!(a.app_id.as_deref(), Some("id-1"));
+        assert!(!serde_json::to_string(&a).unwrap().contains("secret"));
+        let a = app("desktop.applications@1", None, v.clone()).unwrap();
+        assert_eq!((a.installed_version, a.upgrade), (None, false));
+        // It updated itself past the policy's version: nothing waits.
+        let a = app("desktop.applications@1", Some("25.01"), v.clone()).unwrap();
+        assert_eq!((a.want, a.upgrade), (AppWant::Required, false));
+        // An upgrade setting never goes back to an older version.
+        let a = app("desktop.app_upgrade@1", Some("25.01"), v.clone()).unwrap();
+        assert_eq!((a.want, a.upgrade), (AppWant::Upgraded, false));
+        let a = app("desktop.store_app@1", Some(""), v).unwrap();
+        assert_eq!((a.want, a.upgrade), (AppWant::Available, false));
+        let a = app("desktop.applications@1", None, json!({"action": "remove"})).unwrap();
+        assert_eq!(a.want, AppWant::Removed);
+        assert!(app("desktop.firewall@1", None, json!({"version": "1"})).is_none());
     }
 
     #[test]

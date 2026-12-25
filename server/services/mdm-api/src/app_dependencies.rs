@@ -648,13 +648,17 @@ fn place_to_track<'a>(
     let kind = FeedKind::parse(&src.feed_kind);
     if matches!(kind, FeedKind::NugetV2 | FeedKind::NugetV3) {
         let winget = app_family::known_key(kind, &need.id).and_then(|k| app_family::winget_id(&k));
-        let feed = feeds.iter().find(|f| {
-            f.enabled
-                && matches!(
-                    FeedKind::parse(&f.kind),
-                    FeedKind::WingetGithub | FeedKind::WingetRest
-                )
-        });
+        let order = crate::feed_order::order_of(feeds);
+        let feed = feeds
+            .iter()
+            .filter(|f| {
+                f.enabled
+                    && matches!(
+                        FeedKind::parse(&f.kind),
+                        FeedKind::WingetGithub | FeedKind::WingetRest
+                    )
+            })
+            .min_by_key(|f| order.get(&f.id));
         if let (Some(id), Some(f)) = (winget, feed) {
             return Some((f, id));
         }

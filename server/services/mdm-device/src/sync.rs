@@ -92,16 +92,20 @@ pub async fn sync(
     let device = devices::get(&st.pool, dev.tenant_id, dev.id)
         .await?
         .ok_or(ApiError::Unauthorized)?;
-    // A device without a group gets the group kept for those (MyDM's roots).
-    if let Some(group_id) =
-        mdm_db::root_policy::policy_group(&st.pool, dev.tenant_id, device.device_group_id).await?
-    {
+    // Its own group (or the one kept for devices without a group) and its person's user groups.
+    let groups = mdm_db::user_groups::policy_groups(&st.pool, dev.tenant_id, &device).await?;
+    let mut sent = std::collections::HashSet::new();
+    for group_id in groups {
         if let Some(gm) = policies::latest_group_manifest(&st.pool, dev.tenant_id, group_id).await?
         {
             group_manifests.push(envelope(gm.envelope)?);
             group_ids.push(group_id);
             for p in policies::assigned_envelopes(&st.pool, dev.tenant_id, group_id).await? {
-                policy_envs.push(envelope(p)?);
+                // A policy version in two user groups is sent once.
+                let env = envelope(p)?;
+                if sent.insert(env.payload.clone()) {
+                    policy_envs.push(env);
+                }
             }
         }
     }
@@ -196,6 +200,9 @@ pub async fn sync(
     Ok(([(header::ETAG, etag_value)], Json(body)).into_response())
 }
 
+/// The longest `detail` of a command's result, in bytes.
+const MAX_DETAIL: usize = 2000;
+
 pub async fn acks(
     State(st): State<AppState>,
     AuthedDevice(dev): AuthedDevice,
@@ -207,62 +214,71 @@ pub async fn acks(
             "at most 500 results per request".into(),
         ));
     }
+    if req
+        .results
+        .iter()
+        .any(|r| r.detail.as_ref().is_some_and(|d| d.len() > MAX_DETAIL))
+    {
+        return Err(ApiError::BadRequest(
+            "`detail` is at most 2000 characters".into(),
+        ));
+    }
     let mut tx = st.pool.begin().await?;
+    let accepted = apply_acks(&mut tx, &dev, &req.results, Utc::now(), None).await?;
+    devices::touch(&mut tx, dev.id).await?;
+    tx.commit().await?;
+    Ok(Json(AckResponse { accepted }))
+}
+
+/// Record a device's command results and do what follows from them. The one place for both ways a
+/// result comes in: `POST /device/v1/acks`, and MQTT, whose results `mdm-broker` puts in the ingest
+/// queue (`via`: `mqtt`). A result closes its command, so whoever records it has to do the rest
+/// too: a second one changes nothing. Returns how many counted.
+pub async fn apply_acks(
+    conn: &mut sqlx::PgConnection,
+    dev: &devices::DeviceIdentity,
+    results: &[mdm_core::api::CommandResult],
+    received_at: chrono::DateTime<Utc>,
+    via: Option<&str>,
+) -> ApiResult<usize> {
     let mut accepted = 0;
-    for r in &req.results {
-        if r.detail.as_ref().is_some_and(|d| d.len() > 2000) {
-            return Err(ApiError::BadRequest(
-                "`detail` is at most 2000 characters".into(),
-            ));
-        }
+    for r in results {
         if r.status == CommandStatus::Pending || r.status == CommandStatus::Unknown {
             // Not final: keep it in the outbox, nothing to record yet.
             continue;
         }
-        let at = r.at.unwrap_or_else(Utc::now);
-        if commands::record_result(
-            &mut tx,
-            dev.id,
-            r.command_id,
-            r.status.as_str(),
-            r.detail.as_deref(),
-            at,
-        )
-        .await?
+        let at = r.at.unwrap_or(received_at);
+        let detail = r.detail.as_deref();
+        if commands::record_result(conn, dev.id, r.command_id, r.status.as_str(), detail, at)
+            .await?
         {
             accepted += 1;
+            let mut entry = json!({"status": r.status, "detail": r.detail});
+            if let Some(via) = via {
+                entry["via"] = json!(via);
+            }
             audit::append(
-                &mut tx,
+                conn,
                 dev.tenant_id,
                 &format!("device:{}", dev.id),
                 "device.command_result",
                 &format!("command:{}", r.command_id),
-                json!({"status": r.status, "detail": r.detail}),
+                entry,
             )
             .await?;
-            retire_if_final(&mut tx, &dev, r.command_id, r.status).await?;
-            crate::admin_access::on_ack(&mut tx, &dev, r.command_id, r.status, r.detail.as_deref())
-                .await?;
-            crate::password_resets::on_ack(
-                &mut tx,
-                &dev,
-                r.command_id,
-                r.status,
-                r.detail.as_deref(),
-            )
-            .await?;
-            crate::scripts::on_ack(&mut tx, r.command_id, r.status, r.detail.as_deref()).await?;
+            retire_if_final(conn, dev, r.command_id, r.status).await?;
+            crate::admin_access::on_ack(conn, dev, r.command_id, r.status, detail).await?;
+            crate::password_resets::on_ack(conn, dev, r.command_id, r.status, detail).await?;
+            crate::scripts::on_ack(conn, r.command_id, r.status, detail).await?;
         } else if r.status == CommandStatus::Done
-            && mdm_db::removal_requests::ran_cancelled(&mut tx, dev.id, r.command_id).await?
+            && mdm_db::removal_requests::ran_cancelled(conn, dev.id, r.command_id).await?
         {
             // The device had the unenroll before an admin took the approval back, and has left.
-            retire_if_final(&mut tx, &dev, r.command_id, r.status).await?;
+            retire_if_final(conn, dev, r.command_id, r.status).await?;
             accepted += 1;
         }
     }
-    devices::touch(&mut tx, dev.id).await?;
-    tx.commit().await?;
-    Ok(Json(AckResponse { accepted }))
+    Ok(accepted)
 }
 
 /// Whether an event goes into the audit log: offline unlock, tamper.

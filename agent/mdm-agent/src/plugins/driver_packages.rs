@@ -142,6 +142,36 @@ fn has(sys: &dyn Sys, prog: &str) -> bool {
     sys.run(prog, &["--version"]).is_ok_and(|o| o.ok())
 }
 
+const VERSIONLOCK_MISSING: &str = "holding an rpm package needs dnf's versionlock plugin \
+     (python3-dnf-plugin-versionlock): install it, or allow Automatic setup of what settings need \
+     (recipe dnf-versionlock)";
+
+/// The words of the recipe `dnf-versionlock` while automatic setup waits to add it (approval,
+/// business hours, a restart); `None` when it isn't waiting.
+fn waiting_for_versionlock() -> Option<String> {
+    use mdm_core::device_setup::State;
+    crate::device_setup::open_of(NAME)
+        .into_iter()
+        .find(|o| {
+            o.id == "dnf-versionlock"
+                && matches!(
+                    o.state,
+                    State::WaitingApproval | State::WaitingTime | State::WaitingRestart
+                )
+        })
+        .map(|o| o.detail)
+}
+
+/// Whether dnf has its `versionlock` command: built into dnf 5, a plugin for dnf 4 (the same
+/// files the recipe `dnf-versionlock` looks for).
+fn has_versionlock(sys: &dyn Sys) -> bool {
+    mdm_core::device_setup::recipe("dnf-versionlock").is_some_and(|r| {
+        r.files
+            .iter()
+            .any(|f| sys.path_exists(std::path::Path::new(f)))
+    })
+}
+
 /// Hold `package` where the package manager can: `Ok(false)` when it isn't installed (FreeBSD's
 /// lock needs an installed package; MyDM itself never installs a blocked one).
 fn hold(sys: &dyn Sys, format: &str, package: &str) -> Result<bool, String> {
@@ -150,9 +180,8 @@ fn hold(sys: &dyn Sys, format: &str, package: &str) -> Result<bool, String> {
         "rpm" if has(sys, "zypper") => {
             run_ok(sys, "zypper", &["--non-interactive", "addlock", package]).map(|_| true)
         }
-        "rpm" => run_ok(sys, "dnf", &["-y", "-q", "versionlock", "exclude", package])
-            .map(|_| true)
-            .map_err(|e| format!("{e} (needs dnf's versionlock plugin)")),
+        "rpm" if !has_versionlock(sys) => Err(VERSIONLOCK_MISSING.into()),
+        "rpm" => run_ok(sys, "dnf", &["-y", "-q", "versionlock", "exclude", package]).map(|_| true),
         "pkg" => {
             let installed = sys
                 .run("pkg", &["info", "-e", package])
@@ -172,6 +201,8 @@ fn unhold(sys: &dyn Sys, format: &str, package: &str) -> Result<(), String> {
         "rpm" if has(sys, "zypper") => {
             run_ok(sys, "zypper", &["--non-interactive", "removelock", package])
         }
+        // Without the versionlock command nothing could have been held: nothing to undo.
+        "rpm" if !has_versionlock(sys) => Ok(()),
         "rpm" => run_ok(sys, "dnf", &["-y", "-q", "versionlock", "delete", package]),
         "pkg" => run_ok(sys, "pkg", &["unlock", "-y", "-q", package]),
         f => Err(format!("unknown format {f:?}")),
@@ -183,6 +214,8 @@ fn held_now(sys: &dyn Sys, format: &str, package: &str) -> Option<bool> {
     let out = match format {
         "deb" => sys.run("apt-mark", &["showhold"]).ok()?,
         "rpm" if has(sys, "zypper") => sys.run("zypper", &["--non-interactive", "locks"]).ok()?,
+        // Without the versionlock command nothing can be held.
+        "rpm" if !has_versionlock(sys) => return Some(false),
         "rpm" => sys.run("dnf", &["-q", "versionlock", "list"]).ok()?,
         "pkg" => sys.run("pkg", &["lock", "-l", "-q"]).ok()?,
         _ => return None,
@@ -248,7 +281,11 @@ impl Plugin for DriverPackages {
                         format!("{package} is not installed; MyDM won't install it"),
                         Some(rec),
                     ),
-                    Err(e) => Applied::failed(e, Some(rec)),
+                    Err(e) => match waiting_for_versionlock() {
+                        // Automatic setup will add the plugin once its approval or time comes.
+                        Some(words) => pending(words, Some(rec)),
+                        None => Applied::failed(e, Some(rec)),
+                    },
                 }
             }
             "remove" => {
@@ -487,6 +524,33 @@ mod tests {
             .ran()
             .iter()
             .any(|c| c.contains("blacklist") || c.contains("modprobe")));
+    }
+
+    #[test]
+    fn an_rpm_hold_needs_the_versionlock_plugin() {
+        let s = FakeSys::new(Platform::Linux);
+        s.answer("zypper --version", 1, "");
+        let r = DriverPackages.apply(&s, "a", &setting("hold"), None);
+        assert_eq!(r.state, SettingState::Failed, "{:?}", r.detail);
+        assert!(r.detail.unwrap().contains("dnf-versionlock"));
+        assert!(
+            !s.ran().iter().any(|c| c.contains("versionlock")),
+            "{:?}",
+            s.ran()
+        );
+        // Nothing was held, so dropping the setting has nothing to undo (no retry every round).
+        DriverPackages
+            .remove(&s, &json!({"hold": "kmod-r8125", "format": "rpm"}))
+            .unwrap();
+        assert!(!s.ran().iter().any(|c| c.contains("versionlock")));
+
+        s.put("/etc/dnf/plugins/versionlock.conf", "[main]\nenabled = 1\n");
+        let r = DriverPackages.apply(&s, "a", &setting("hold"), None);
+        assert_eq!(r.state, SettingState::Applied, "{:?}", r.detail);
+        assert!(s
+            .ran()
+            .iter()
+            .any(|c| c == "dnf -y -q versionlock exclude kmod-r8125"));
     }
 
     #[test]

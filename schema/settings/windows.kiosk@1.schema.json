@@ -3,6 +3,7 @@
   "$id": "mdm:setting/windows.kiosk@1",
   "title": "Kiosk (Windows)",
   "description": "Turns a Windows PC into a kiosk running one app or a few. The apps are set here, with the package to install where they need one; nobody adds or picks apps on the PC. Single app: a Store app through Assigned Access, or a desktop program as the account's shell. Several apps: Assigned Access with a restricted Start menu and taskbar (Pro, Enterprise and Education), or the MyDM launcher as the shell where Assigned Access isn't available, with AppLocker allowing only the listed programs. The restrictions below close the usual ways out of a kiosk; each is undone when the setting is dropped.",
+  "x-user-groups": false,
   "x-category": "Device",
   "x-platforms": [
     "windows"

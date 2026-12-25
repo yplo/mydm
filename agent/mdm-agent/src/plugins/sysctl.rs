@@ -10,7 +10,7 @@ use super::conf;
 use super::{Applied, Plugin};
 use crate::sys::Sys;
 use mdm_core::Platform;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::path::Path;
 
 pub struct Sysctl;
@@ -31,6 +31,16 @@ fn valid_key(k: &str) -> bool {
         && k.chars()
             .all(|c| c.is_ascii_alphanumeric() || "._-/".contains(c))
         && !k.contains("..")
+}
+
+/// Put back the values found before, then reload every file there is, which wins.
+fn put_back(sys: &dyn Sys, before: &Map<String, Value>) {
+    for (k, v) in before {
+        if let Some(v) = v.as_str().filter(|v| valid_key(k) && !v.contains('\n')) {
+            let _ = sys.run("sysctl", &["-w", &format!("{k}={v}")]);
+        }
+    }
+    let _ = sys.run("sysctl", &["--system"]);
 }
 
 impl Plugin for Sysctl {
@@ -75,6 +85,8 @@ impl Plugin for Sysctl {
                 }
             }
         }
+        // Parameters an earlier version of the setting named and this one doesn't.
+        let dropped = conf::take_dropped(&mut before, &want);
         let record = Some(json!({"file": file, "before": before}));
         let content = std::iter::once("# Managed by the MyDM agent (linux.sysctl@1)\n".to_string())
             .chain(want.iter().map(|(k, v)| format!("{k} = {v}\n")))
@@ -83,11 +95,14 @@ impl Plugin for Sysctl {
             Ok(c) => c,
             Err(e) => return Applied::failed(e.to_string(), record),
         };
+        if !dropped.is_empty() {
+            put_back(sys, &dropped);
+        }
         let drift = want
             .iter()
             .any(|(k, v)| !live(k).is_some_and(|l| same(&l, v)));
         if !wrote && !drift {
-            return Applied::ok(false, record);
+            return Applied::ok(!dropped.is_empty(), record);
         }
         let out = sys.run("sysctl", &["-p", &file]);
         let bad: Vec<String> = want
@@ -111,13 +126,9 @@ impl Plugin for Sysctl {
     fn remove(&self, sys: &dyn Sys, record: &Value) -> Result<(), String> {
         if let Some(f) = record["file"].as_str() {
             sys.remove(Path::new(f)).map_err(|e| e.to_string())?;
-            // Put back the values found before, then reload every other file, which wins.
-            for (k, v) in record["before"].as_object().into_iter().flatten() {
-                if let Some(v) = v.as_str().filter(|v| valid_key(k) && !v.contains('\n')) {
-                    let _ = sys.run("sysctl", &["-w", &format!("{k}={v}")]);
-                }
+            if let Some(before) = record["before"].as_object() {
+                put_back(sys, before);
             }
-            let _ = sys.run("sysctl", &["--system"]);
         }
         Ok(())
     }
@@ -167,5 +178,30 @@ mod tests {
         );
         assert!(ran.contains(&"sysctl -w kernel.kptr_restrict=0".to_string()));
         assert_eq!(ran.last().unwrap(), "sysctl --system");
+    }
+
+    #[test]
+    fn a_parameter_the_setting_no_longer_names_goes_back() {
+        let sys = FakeSys::new(Platform::Linux);
+        sys.put("/proc/sys/net/ipv4/ip_forward", "0\n");
+        sys.put("/proc/sys/kernel/kptr_restrict", "2\n");
+        let prev = json!({"file": "/etc/sysctl.d/90-mydm-default.conf",
+            "before": {"net.ipv4.ip_forward": "1", "kernel.kptr_restrict": "1"}});
+        let v = json!({"values": {"kernel.kptr_restrict": 2}});
+        let a = Sysctl.apply(&sys, "default", &v, Some(&prev));
+        assert_eq!(a.state, SettingState::Applied);
+        let ran = sys.ran();
+        assert_eq!(ran[0], "sysctl -w net.ipv4.ip_forward=1", "{ran:?}");
+        assert_eq!(ran[1], "sysctl --system", "{ran:?}");
+        assert!(!ran.iter().any(|r| r.contains("kptr_restrict=")), "{ran:?}");
+        let rec = a.record.unwrap();
+        assert_eq!(rec["before"], json!({"kernel.kptr_restrict": "1"}));
+        // Once is enough.
+        let n = sys.ran().len();
+        assert_eq!(
+            Sysctl.apply(&sys, "default", &v, Some(&rec)).state,
+            SettingState::Compliant
+        );
+        assert_eq!(sys.ran().len(), n);
     }
 }

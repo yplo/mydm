@@ -227,6 +227,9 @@ state | grep -qE 'android.kiosk@1(/device)?=not_allowed' && ok "kiosk not allowe
 state | grep -qE 'android.work_profile@1(/device)?=(compliant|applied)' && ok "android.work_profile@1 applied" || bad "work_profile"
 restriction_on "$WP" no_cross_profile_copy_paste && ok "copy and paste to personal apps blocked" || bad "copy-paste restriction missing"
 restriction_on 0 no_cross_profile_copy_paste && bad "restriction leaked to the personal side" || ok "personal side has no work restrictions"
+store_icon() { adb_ shell cmd package query-activities --user "$1" --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER 2>/dev/null | grep -q "$PKG/.*StoreLauncher"; }
+store_icon "$WP" && ok "MyDM Store is among the work apps" || bad "no store icon in the work profile"
+store_icon 0 && bad "an empty store on the personal side" || ok "no store icon on the personal side"
 shot android-work-profile-status.png
 
 if [ -n "$NOTICES" ]; then

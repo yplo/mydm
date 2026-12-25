@@ -83,6 +83,7 @@ even for ten devices.)
 | `POST /device/v1/reports` | yes, unless it carries an `offline_unlock…` or `security.…` event | Those events are audited, and an offline unenroll retires the device, before the device gets its answer |
 | `POST /device/v1/compliance/results` | yes | Many rows per report |
 | check-in, sync, acks | no | The device needs the answer, or a command's state depends on it |
+| Command results over MQTT (`ack` topic) | always | `mdm-broker` writes them (`mdm_db::ingest::push_acks`) and `mdm-device` applies them with the same function as the acks route (`sync::apply_acks`): a result closes its command, so whoever records it must also do what follows, such as retiring an unenrolled device, and the broker has no rights for that. Only results for the device's own open commands are queued |
 
 **No wire change.** Agents in the field read the answer, so it stays `200` with the same fields, not
 `202`. A queued inventory answers the hashes stored so far, so a desktop agent sends those sections
@@ -103,7 +104,7 @@ reads it). Contract, agents and Android stay as they are.
 - Entries of a device that has been retired meanwhile are dropped.
 
 **Table** `ingest_queue` (one migration, forced row-level security): `id`, `tenant_id`, `device_id`,
-`kind` (`inventory`, `report`, `compliance_results`), `payload`, `received_at`, `attempts`,
+`kind` (`inventory`, `report`, `compliance_results`, `acks`), `payload`, `received_at`, `attempts`,
 `next_try_at`, `failed_at`, `error`, `overtaken`. A plain table rather than a partitioned one: rows live for
 seconds, and partitions help tables that keep history (step 2).
 

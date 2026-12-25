@@ -645,6 +645,8 @@ pub fn resolve(index: &Index, id: &str, version: &str) -> Result<Resolved> {
             format: Format::Freebsd,
             url: Some(join(&index.base, &p.path)),
             embedded: None,
+            nested: None,
+            archive: None,
             checksum: p.sum.clone(),
             architecture: architecture.map(String::from),
             scope: Some("machine".into()),

@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Device groups (PLAN.md, "Groups and targeting"): create, list, check, and `archive`, which
-//! deletes a group by marking it deleted and renaming it so its history is kept.
+//! deletes a group by marking it deleted and renaming it so its history is kept. `list` and
+//! `exists` know device groups only; user groups (`user_groups.rs`) share the table.
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use sqlx::{FromRow, PgConnection, PgPool};
@@ -35,7 +36,7 @@ pub async fn create(
 
 pub async fn list(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Vec<DeviceGroup>> {
     sqlx::query_as(
-        "SELECT id, name, created_at FROM device_groups WHERE tenant_id = $1 AND deleted_at IS NULL ORDER BY name",
+        "SELECT id, name, created_at FROM device_groups WHERE tenant_id = $1 AND kind = 'device' AND deleted_at IS NULL ORDER BY name",
     )
     .bind(tenant_id)
     .fetch_all(pool)
@@ -44,11 +45,41 @@ pub async fn list(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Vec<DeviceGrou
 
 pub async fn exists(conn: &mut PgConnection, tenant_id: Uuid, id: Uuid) -> sqlx::Result<bool> {
     sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM device_groups WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL)",
+        "SELECT EXISTS (SELECT 1 FROM device_groups WHERE tenant_id = $1 AND id = $2 AND kind = 'device' AND deleted_at IS NULL)",
     )
     .bind(tenant_id)
     .bind(id)
     .fetch_one(conn)
+    .await
+}
+
+/// The names of every group that isn't deleted, user groups included: for code that starts from
+/// what is assigned (policy rollouts), where both kinds turn up.
+pub async fn names(
+    pool: &PgPool,
+    tenant_id: Uuid,
+) -> sqlx::Result<std::collections::HashMap<Uuid, String>> {
+    let rows: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT id, name FROM device_groups WHERE tenant_id = $1 AND deleted_at IS NULL",
+    )
+    .bind(tenant_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().collect())
+}
+
+/// What a group that isn't deleted holds: `device` or `user`.
+pub async fn kind(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    id: Uuid,
+) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar(
+        "SELECT kind FROM device_groups WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL",
+    )
+    .bind(tenant_id)
+    .bind(id)
+    .fetch_optional(conn)
     .await
 }
 

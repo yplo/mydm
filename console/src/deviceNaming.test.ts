@@ -24,5 +24,6 @@ describe("device naming", () => {
   it("names what a newer server adds as it is", () => {
     expect(presetLabel("later", "Later one")).toBe("Later one");
     expect(fieldLabel("later")).toBe("later");
+    expect([fieldLabel("maker"), fieldLabel("shortmodel")]).toEqual(["Maker (short)", "Model (short)"]);
   });
 });

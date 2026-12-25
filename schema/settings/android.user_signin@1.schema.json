@@ -3,6 +3,7 @@
   "$id": "mdm:setting/android.user_signin@1",
   "title": "Sign in with a MyDM account (Android)",
   "description": "After enrollment the device shows a sign-in screen, locked in front (lock task), before anything else can be used. The person signs in with their MyDM username and password; the server checks them and makes them the device's assigned user. Android has no local accounts to create: the person's name shows on the status screen.",
+  "x-user-groups": false,
   "x-category": "Security",
   "x-platforms": [
     "android"

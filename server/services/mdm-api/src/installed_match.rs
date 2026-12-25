@@ -72,6 +72,8 @@ struct Facts {
     listed: HashMap<(Uuid, String), feed_packages::Listed>,
     /// The packages whose installers leave the app's own key.
     products: HashSet<(Uuid, String)>,
+    /// Each feed's place among its platform's feeds.
+    order: crate::feed_order::Order,
 }
 
 /// The key an installer left in Windows' list of installed programs, as the winget index has it.
@@ -255,9 +257,12 @@ fn best<'a>(
         (score >= MIN_SCORE).then_some((c, score, certainty))
     });
     let wanted_arch = arch_of(&app.name);
+    // Linux feeds have no place: all are equal.
+    let place = |c: &feed_packages::Candidate| Reverse(facts.order.get(&c.feed_id).copied());
     scored.max_by(|(a, sa, ca), (b, sb, cb)| {
         let rank = |c: &feed_packages::Candidate, score: u32, certainty: Certainty| {
             let id = c.package_id.to_ascii_lowercase();
+            let portable = id.ends_with(".portable");
             let arch = arch_of(&c.package_id).or_else(|| c.name.as_deref().and_then(arch_of));
             (
                 tracked.contains_key(&(c.feed_id, id.clone())),
@@ -268,12 +273,14 @@ fn best<'a>(
                 // One family can hold several lines (Visual C++ 2013 and 2015+): the one whose
                 // major version is the installed one's.
                 shared_version(app.version.as_deref(), c.version.as_deref()) > 0,
+                // Surely the app in several feeds: the order of feeds decides, but a portable
+                // package never goes before one with an installer.
+                (certainty == Certainty::Sure).then(|| (!portable, place(c))),
                 score,
                 // Python 3.12 and not 3.9; the repository of the release the package came from.
                 shared_version(app.version.as_deref(), c.version.as_deref()),
-                !id.ends_with(".portable"),
-                // winget installs what the maker publishes.
-                c.feed_kind.starts_with("winget"),
+                !portable,
+                place(c),
                 Reverse(id.len()),
             )
         };
@@ -415,6 +422,7 @@ pub async fn matches(
             feed_packages::listed(&st.pool, st.tenant_id, &looked).await?
         },
         products: HashSet::new(),
+        order: crate::feed_order::order_of(&app_updates::feeds(&st.pool, st.tenant_id).await?),
     };
 
     let mut out = Vec::with_capacity(installed.len());
@@ -541,6 +549,45 @@ mod tests {
         );
         let a = app("windows", "win:x", "Contoso Payroll 4", "4.0");
         assert!(best(&a, &found, &HashMap::new(), &Facts::default()).is_none());
+    }
+
+    #[test]
+    fn the_order_of_feeds_decides_between_packages_that_surely_are_the_app() {
+        let mut winget = pkg("winget_github", "Contoso.Notes", "Notes", "2.0");
+        let mut choco = pkg("nuget_v2", "notes", "Notes", "2.1");
+        let mut portable = pkg("winget_github", "Contoso.Notes.Portable", "Notes", "2.1");
+        portable.feed_id = winget.feed_id;
+        for c in [&mut winget, &mut choco, &mut portable] {
+            c.publisher = Some("Contoso".into());
+        }
+        let mut a = app("windows", "win:Notes", "Notes", "2.1");
+        a.publisher = Some("Contoso".into());
+        let found = [choco.clone(), winget.clone(), portable.clone()];
+        let facts = |first: Uuid, second: Uuid| Facts {
+            order: HashMap::from([(first, 1), (second, 2)]),
+            ..Default::default()
+        };
+        let pick = |found: &[feed_packages::Candidate], own: &HashMap<_, _>, f: &Facts| {
+            let (c, _, sure) = best(&a, found, own, f).unwrap();
+            assert_eq!(sure, Certainty::Sure);
+            c.package_id.clone()
+        };
+        let none = HashMap::new();
+        let winget_first = facts(winget.feed_id, choco.feed_id);
+        // Also where the other feed's version is closer to the installed one.
+        assert_eq!(pick(&found, &none, &winget_first), "Contoso.Notes");
+        let choco_first = facts(choco.feed_id, winget.feed_id);
+        assert_eq!(pick(&found, &none, &choco_first), "notes");
+        // A portable package never goes before one with an installer.
+        let two = [choco.clone(), portable];
+        assert_eq!(pick(&two, &none, &winget_first), "notes");
+        // An app that is tracked stays with its feed.
+        let own = HashMap::from([((choco.feed_id, "notes".to_string()), Uuid::now_v7())]);
+        assert_eq!(pick(&found, &own, &winget_first), "notes");
+        // A package that only may be the app never goes first.
+        winget.publisher = Some("Somebody Else".into());
+        winget.version = Some("2.1".into());
+        assert_eq!(pick(&[winget, choco], &none, &winget_first), "notes");
     }
 
     #[test]

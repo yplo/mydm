@@ -3,6 +3,7 @@
   "$id": "mdm:setting/mdm.agent_protection@1",
   "title": "Protect the MyDM agent (Windows)",
   "description": "Keeps local administrators from stopping, reconfiguring or removing the MyDM agent's service, and restarts it if it is stopped anyway. The agent always restarts itself after a crash and keeps its own folders private; these options go further. Contract §26.2.",
+  "x-user-groups": false,
   "x-category": "Agent",
   "x-platforms": [
     "windows"

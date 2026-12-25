@@ -3,6 +3,7 @@
   "$id": "mdm:setting/mdm.signed_time@1",
   "title": "Wrong device clocks",
   "description": "What the agent does when its clock is wrong. It asks the server for a signed timestamp when the clock is impossible (earlier than the agent's build date or than the last time it knew to be right), when a certificate looks expired or not yet valid, and once a day. Contract docs/contracts/v1.md §33.",
+  "x-user-groups": false,
   "x-category": "Agent",
   "x-platforms": [
     "windows",

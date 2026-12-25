@@ -748,6 +748,7 @@ pub async fn check_settings(
     if let Some(p) = crate::server_access::refuse_in_policy(&settings) {
         problems.push(p);
     }
+    problems.extend(crate::archive_apps::conflicts(&settings));
     let mut seen = BTreeSet::new();
     for s in &mut settings {
         default_platforms(s);
@@ -761,6 +762,14 @@ pub async fn check_settings(
             problems.push(e);
         } else if let Some(e) = mdm_core::k3s::problem(s.type_name(), &s.value) {
             problems.push(format!("{} `{}`: {e}", s.setting_type, s.id));
+        } else if s.type_name() == mdm_core::archive_app::TYPE_NAME {
+            if let Some(e) = crate::archive_apps::problem(st, &s.value).await {
+                problems.push(format!("{} `{}`: {e}", s.setting_type, s.id));
+            }
+        } else if s.setting_type == mdm_core::usb_control::SETTING {
+            if let Err(e) = crate::usb_control::check_setting(&s.value) {
+                problems.push(format!("{} `{}`: {e}", s.setting_type, s.id));
+            }
         } else if s.type_name() == mdm_core::network_access::WIFI {
             if let Some(e) = crate::network_certs::problem(st, &s.value).await? {
                 problems.push(format!("{} `{}`: {e}", s.setting_type, s.id));
@@ -1007,24 +1016,28 @@ pub async fn get_group_policies(
     if !groups::exists(&mut conn, st.tenant_id, group_id).await? {
         return Err(ApiError::NotFound);
     }
+    Ok(Json(policies_of(&st, group_id).await?))
+}
+
+/// What is assigned to a group of either kind, with its manifest revision.
+pub(crate) async fn policies_of(st: &AppState, group_id: Uuid) -> ApiResult<GroupPolicies> {
+    let mut conn = st.pool.acquire().await?;
     let a = policies::assignments(&mut conn, st.tenant_id, group_id).await?;
     let rev = policies::latest_group_manifest(&st.pool, st.tenant_id, group_id)
         .await?
         .map(|m| m.revision);
-    Ok(Json(GroupPolicies {
+    Ok(GroupPolicies {
         revision: rev,
         assignments: a,
-    }))
+    })
 }
 
-/// Replace a group's assignments (assign, unassign, roll back) and sign the
-/// group's next manifest revision.
-pub async fn put_group_policies(
-    State(st): State<AppState>,
-    Path(group_id): Path<Uuid>,
-    Json(body): Json<Assign>,
-) -> ApiResult<Json<SignedAssignments>> {
-    signer(&st)?;
+/// The checks both kinds of groups share: each policy once, live, with that version.
+pub(crate) async fn check_assignments(
+    st: &AppState,
+    tx: &mut sqlx::PgConnection,
+    body: &Assign,
+) -> ApiResult<Vec<(Uuid, i64, i32)>> {
     if body.assignments.len() > 100 {
         return Err(ApiError::BadRequest(
             "at most 100 policies per group".into(),
@@ -1038,19 +1051,13 @@ pub async fn put_group_policies(
                 a.policy_id
             )));
         }
-    }
-    let mut tx = st.pool.begin().await?;
-    if !groups::exists(&mut tx, st.tenant_id, group_id).await? {
-        return Err(ApiError::NotFound);
-    }
-    for a in &body.assignments {
-        if !policies::is_live(&mut tx, st.tenant_id, a.policy_id).await? {
+        if !policies::is_live(&mut *tx, st.tenant_id, a.policy_id).await? {
             return Err(ApiError::BadRequest(format!(
                 "policy {} does not exist or was deleted",
                 a.policy_id
             )));
         }
-        if policies::version(&mut tx, st.tenant_id, a.policy_id, a.version)
+        if policies::version(&mut *tx, st.tenant_id, a.policy_id, a.version)
             .await?
             .is_none()
         {
@@ -1060,6 +1067,26 @@ pub async fn put_group_policies(
             )));
         }
     }
+    Ok(body
+        .assignments
+        .iter()
+        .map(|a| (a.policy_id, a.version, a.priority))
+        .collect())
+}
+
+/// Replace a group's assignments (assign, unassign, roll back) and sign the
+/// group's next manifest revision.
+pub async fn put_group_policies(
+    State(st): State<AppState>,
+    Path(group_id): Path<Uuid>,
+    Json(body): Json<Assign>,
+) -> ApiResult<Json<SignedAssignments>> {
+    signer(&st)?;
+    let mut tx = st.pool.begin().await?;
+    if !groups::exists(&mut tx, st.tenant_id, group_id).await? {
+        return Err(ApiError::NotFound);
+    }
+    let mut items = check_assignments(&st, &mut tx, &body).await?;
     // The group's Settings policy stays assigned at priority 0 (an older version may be picked
     // to roll it back, but it can't be dropped or raised above an admin's policies).
     // The same for the group's Drivers policy (Driver updates page).
@@ -1073,18 +1100,9 @@ pub async fn put_group_policies(
                 .map(|m| m.policy_id),
         )
         .collect();
-    let mut items: Vec<(Uuid, i64, i32)> = body
-        .assignments
-        .iter()
-        .map(|a| {
-            let prio = if managed.contains(&a.policy_id) {
-                0
-            } else {
-                a.priority
-            };
-            (a.policy_id, a.version, prio)
-        })
-        .collect();
+    for i in items.iter_mut().filter(|i| managed.contains(&i.0)) {
+        i.2 = 0;
+    }
     for m in &managed {
         if !items.iter().any(|i| i.0 == *m) {
             if let Some(a) = policies::assignments(&mut tx, st.tenant_id, group_id)
@@ -1102,7 +1120,9 @@ pub async fn put_group_policies(
 }
 
 /// Replace a group's assignments, sign its next manifest revision, audit it and nudge its
-/// devices, inside the caller's transaction (assignment endpoint and app-update rollouts).
+/// devices, inside the caller's transaction (assignment endpoint and app-update rollouts). Every
+/// device group carries MyDM's roots and connection policy; user groups are checked and keep one
+/// version per policy ([`crate::user_groups`]).
 pub async fn sign_group_assignments(
     st: &AppState,
     tx: &mut sqlx::PgConnection,
@@ -1110,10 +1130,30 @@ pub async fn sign_group_assignments(
     items: &[(Uuid, i64, i32)],
     actor: &str,
 ) -> ApiResult<SignedAssignments> {
-    let signer = signer(st)?;
-    // Every group carries MyDM's roots (default_policies::sync_roots).
+    if groups::kind(&mut *tx, st.tenant_id, group_id)
+        .await?
+        .as_deref()
+        == Some("user")
+    {
+        return crate::user_groups::sign(st, tx, group_id, items, actor).await;
+    }
+    crate::user_groups::refuse_in_device_group(st, &mut *tx, items).await?;
     let items = crate::default_policies::with_roots(&mut *tx, st.tenant_id, items).await?;
-    let revision = policies::replace_assignments(&mut *tx, st.tenant_id, group_id, &items).await?;
+    let out = sign_assignments(st, &mut *tx, group_id, &items, actor).await?;
+    push(&mut *tx, json!({"kind": "policy", "tenant_id": st.tenant_id, "group_id": group_id, "revision": out.revision})).await?;
+    Ok(out)
+}
+
+/// Store and sign exactly these assignments, without checks and without a nudge.
+pub(crate) async fn sign_assignments(
+    st: &AppState,
+    tx: &mut sqlx::PgConnection,
+    group_id: Uuid,
+    items: &[(Uuid, i64, i32)],
+    actor: &str,
+) -> ApiResult<SignedAssignments> {
+    let signer = signer(st)?;
+    let revision = policies::replace_assignments(&mut *tx, st.tenant_id, group_id, items).await?;
     let refs: Vec<PolicyRef> = policies::assignments(&mut *tx, st.tenant_id, group_id)
         .await?
         .into_iter()
@@ -1155,7 +1195,6 @@ pub async fn sign_group_assignments(
         json!({"revision": revision, "assignments": manifest.policies}),
     )
     .await?;
-    push(&mut *tx, json!({"kind": "policy", "tenant_id": st.tenant_id, "group_id": group_id, "revision": revision})).await?;
     Ok(SignedAssignments {
         revision,
         assignments: manifest.policies,
@@ -1203,6 +1242,14 @@ pub async fn create_command(
     ) {
         return Err(ApiError::BadRequest(
             "app control commands are sent through /api/v1/devices/{id}/app-control and /api/v1/app-control/requests".into(),
+        ));
+    }
+    if matches!(
+        ty,
+        CommandType::UsbControlAllow | CommandType::UsbControlSuspend
+    ) {
+        return Err(ApiError::BadRequest(
+            "USB control commands are sent through /api/v1/devices/{id}/usb and /api/v1/usb/requests".into(),
         ));
     }
     if ty == CommandType::RunScript {

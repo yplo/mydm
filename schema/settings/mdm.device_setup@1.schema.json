@@ -3,6 +3,7 @@
   "$id": "mdm:setting/mdm.device_setup@1",
   "title": "Automatic setup of what settings need",
   "description": "Some settings need a package that a Linux device may not have, such as nftables for the firewall. This setting decides whether the agent only reports the gap, installs the package after an admin's approval, or installs it by itself. The agent knows a fixed list of packages; a policy can only allow them, never name others. Contract docs/contracts/v1.md §48.",
+  "x-user-groups": false,
   "x-category": "Agent",
   "x-platforms": [
     "linux"

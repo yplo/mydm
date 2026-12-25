@@ -21,6 +21,10 @@ const STAGING_WRITE: &[&str] = &[
     "driver_lookups",
     "driver_updates",
     "driver_catalog_status",
+    // Firmware of Linux devices (docs/design/linux-firmware-updates-fwupd.md).
+    "firmware_lookups",
+    "firmware_releases",
+    "firmware_catalog_status",
     // The hardware Linux driver packages declare (docs/design/driver-updates-on-every-platform.md).
     "driver_package_hardware",
     "package_scan_requests",
@@ -219,10 +223,15 @@ const DEVICE: &[(&str, &str)] = &[
     // Replaced per feed with a remote staging machine's results, like feed_packages.
     ("feed_package_ids", "SID"),
     ("feed_packages", "SIUD"),
+    // Taken from a remote staging machine's results, like driver_updates.
+    ("firmware_catalog_status", "SIU"),
+    ("firmware_lookups", "SI"),
+    ("firmware_releases", "SIU"),
     ("group_manifests", "S"),
     ("group_membership_counters", "SIU"),
     ("group_pacing", "S"),
     ("group_policy_assignments", "S"),
+    ("identity_group_mappings", "S"),
     ("ingest_queue", "SIUD"),
     ("inventory_changes", "SI"),
     ("inventory_section_versions", "SI"),
@@ -272,6 +281,10 @@ const DEVICE: &[(&str, &str)] = &[
     ("tenants", "S"),
     ("unenroll_requests", "SIU"),
     ("update_approvals", "S"),
+    ("usb_events", "SI"),
+    ("usb_requests", "SIU"),
+    // Which user groups a device's person is in (user_groups.rs).
+    ("user_group_members", "S"),
     ("user_signin_events", "SI"),
     ("user_sync_daily", "SIU"),
     ("user_sync_group_limits", "S"),
@@ -363,14 +376,14 @@ pub const DEVICE_NONE: &[&str] = &[
 ];
 
 /// What `mdm-broker` may do: know a device by its certificate or credential, issue its own server
-/// certificate, pass commands on and record their results.
+/// certificate, pass commands on and hand their results to `mdm-device` through the ingest queue.
 const BROKER: &[(&str, &str)] = &[
     ("_sqlx_migrations", "S"),
-    ("audit_log", "SI"),
     ("cert_authorities", "S"),
-    ("device_commands", "SU"),
+    ("device_commands", "S"),
     ("devices", "SU"),
     ("end_users", "S"),
+    ("ingest_queue", "I"),
     ("issued_certs", "S"),
     ("tenants", "S"),
 ];

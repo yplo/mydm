@@ -47,7 +47,13 @@ pub const SECTIONS: &[&str] = &[
     crate::device_setup::SECTION,
     crate::games::SECTION,
     crate::virtualization::SECTION,
+    crate::fwupd::SECTION,
+    KERNEL_SECURITY_SECTION,
 ];
+
+/// Linux: what the kernel offers for enforcement and which mechanism each control uses
+/// (docs/design/linux-enforcement-with-ebpf.md). Older agents leave it out: "not reported".
+pub const KERNEL_SECURITY_SECTION: &str = "kernel_security";
 
 /// Upper bounds that keep a single report from flooding the database.
 pub const MAX_APPS: usize = 10_000;
@@ -312,6 +318,8 @@ fn comparable(section: &str, item: &str, value: &Value) -> Value {
         ("usb", "devices" | "accessories" | "functions", Value::Array(items)) => {
             sorted(items.clone())
         }
+        // fwupd lists devices in any order.
+        ("firmware", "devices", Value::Array(items)) => sorted(items.clone()),
         ("network", "interfaces", Value::Array(ifs)) => {
             sorted(ifs.iter().filter_map(comparable_interface).collect())
         }

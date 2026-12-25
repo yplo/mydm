@@ -21,9 +21,18 @@ pub const LINUX_PATH: &str = "/mdm/install.sh";
 pub const WINDOWS_PATH: &str = "/mdm/install.ps1";
 pub const LINUX_PATH_V1: &str = "/mdm/v1/install.sh";
 pub const WINDOWS_PATH_V1: &str = "/mdm/v1/install.ps1";
+/// The scripts for commands that name the console where devices use `mydm-device.<console name>`
+/// ([`Scripts::for_device_name`]). Paths of their own, so that commands copied before these
+/// existed still find the script whose hash they carry.
+pub const LINUX_PATH_V2: &str = "/mdm/v2/install.sh";
+pub const WINDOWS_PATH_V2: &str = "/mdm/v2/install.ps1";
 
 const LINUX_SLOT: &str = "MDM_PACKAGES=\"\"";
 const WINDOWS_SLOT: &str = "$Packages = @{}";
+/// Where [`Scripts::for_device_name`] adds its line: after the address was used as the default for
+/// where packages come from.
+const LINUX_SERVER_SLOT: &str = "[ -n \"$FROM\" ] || FROM=\"$SERVER\"\n";
+const WINDOWS_SERVER_SLOT: &str = "if (-not $From) { $From = $Server }\n";
 const WINDOWS_UNSIGNED_SLOT: &str = "$AllowUnsigned = $false";
 
 /// The scripts as served, with the SHA-256 of every current agent package written in, so a
@@ -41,6 +50,29 @@ impl Scripts {
     }
     pub fn windows_sha256(&self) -> String {
         sha256_hex(self.windows.as_bytes())
+    }
+    /// The same scripts for a `--server` that is the console's address: they put
+    /// `mydm-device.` back for the agent, which needs it to check the server's certificate and
+    /// finds the way through the console's name (docs/REVERSE-PROXY.md "With one DNS name").
+    pub fn for_device_name(&self) -> Scripts {
+        use crate::device_address::LABEL;
+        let why = "# The agent gets the devices' own name, which needs no DNS record.\n";
+        Scripts {
+            linux: self.linux.replacen(
+                LINUX_SERVER_SLOT,
+                &format!(
+                    "{LINUX_SERVER_SLOT}{why}SERVER=\"${{SERVER%%://*}}://{LABEL}.${{SERVER#*://}}\"\n"
+                ),
+                1,
+            ),
+            windows: self.windows.replacen(
+                WINDOWS_SERVER_SLOT,
+                &format!(
+                    "{WINDOWS_SERVER_SLOT}{why}$Server = $Server -replace '://', '://{LABEL}.'\n"
+                ),
+                1,
+            ),
+        }
     }
 }
 
@@ -164,7 +196,9 @@ fn safe_token(s: &str) -> bool {
 /// Build both one-liners.
 /// - `bootstrap_url`: where devices fetch the script; plain HTTP on the LAN is
 ///   fine because the hash is checked before anything runs.
-/// - `server_url`: the HTTPS address the agent enrolls with.
+/// - `server_url`: the HTTPS address the agent enrolls with. For `mydm-device.<console name>`,
+///   which need not be in DNS, the commands name the console and fetch the script that puts the
+///   label back (owner, 24 Dec 2026: never show a name that doesn't resolve).
 pub fn install_commands(
     bootstrap_url: &str,
     server_url: &str,
@@ -188,13 +222,19 @@ pub fn install_commands(
         Some(h) => (format!(" --ca-sha256 {h}"), format!(" -CaSha256 {h}")),
         None => (String::new(), String::new()),
     };
+    let for_device_name = scripts.for_device_name();
+    let (server, scripts, linux_path, windows_path) =
+        match crate::device_address::console_address(&server) {
+            Some(console) => (console, &for_device_name, LINUX_PATH_V2, WINDOWS_PATH_V2),
+            None => (server, scripts, LINUX_PATH, WINDOWS_PATH),
+        };
     let sh_hash = scripts.linux_sha256();
     let ps_hash = scripts.windows_sha256();
     let linux_bash = format!(
-        "curl -fsSL {boot}{LINUX_PATH} -o /tmp/mdm-install.sh && echo \"{sh_hash}  /tmp/mdm-install.sh\" | sha256sum -c - && printf '%s\\n' {token} | sudo sh /tmp/mdm-install.sh --from {boot} --server {server}{sh_ca} --token-stdin"
+        "curl -fsSL {boot}{linux_path} -o /tmp/mdm-install.sh && echo \"{sh_hash}  /tmp/mdm-install.sh\" | sha256sum -c - && printf '%s\\n' {token} | sudo sh /tmp/mdm-install.sh --from {boot} --server {server}{sh_ca} --token-stdin"
     );
     let freebsd_sh = format!(
-        "fetch -q -o /tmp/mdm-install.sh {boot}{LINUX_PATH} && sha256 -q -c {sh_hash} /tmp/mdm-install.sh && printf '%s\\n' {token} | sh /tmp/mdm-install.sh --from {boot} --server {server}{sh_ca} --token-stdin"
+        "fetch -q -o /tmp/mdm-install.sh {boot}{linux_path} && sha256 -q -c {sh_hash} /tmp/mdm-install.sh && printf '%s\\n' {token} | sh /tmp/mdm-install.sh --from {boot} --server {server}{sh_ca} --token-stdin"
     );
     // TLS 1.2 first (3072): Windows PowerShell 5.1 on Windows 7 and 8.1 offers only TLS 1.0 by
     // default, which an HTTPS bootstrap address refuses. Then the elevation check, before anything
@@ -208,7 +248,7 @@ pub fn install_commands(
     let windows_powershell = format!(
         "[Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor 3072; \
          if(-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){{ Write-Error 'mydm: run this in an elevated PowerShell (Run as administrator)'; $global:LASTEXITCODE=1 }} \
-         else {{ try {{ $mydm=(iwr {boot}{WINDOWS_PATH} -UseBasicParsing).RawContentStream.ToArray(); \
+         else {{ try {{ $mydm=(iwr {boot}{windows_path} -UseBasicParsing).RawContentStream.ToArray(); \
          if(([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($mydm)) -replace '-','') -eq '{}'){{ \
          & ([scriptblock]::Create([Text.Encoding]::UTF8.GetString($mydm).TrimStart([char]0xFEFF))) -From {boot} -Server {server}{ps_ca} -Token {token}; $global:LASTEXITCODE=0 }} \
          else {{ Write-Error 'MDM install script hash mismatch'; $global:LASTEXITCODE=1 }} }} \
@@ -296,6 +336,45 @@ mod tests {
                 "a".repeat(64)
             )
         );
+    }
+
+    #[test]
+    fn commands_name_only_an_address_that_resolves() {
+        let scripts = render(&Default::default(), false);
+        let build = |server: &str| {
+            install_commands("https://mdm.example.org", server, "t", None, &scripts).unwrap()
+        };
+        let c = build("https://mydm-device.mdm.example.org:8443");
+        for line in [&c.linux_bash, &c.freebsd_sh] {
+            assert!(line.contains("https://mdm.example.org/mdm/v2/install.sh"));
+            assert!(line.contains(" --server https://mdm.example.org:8443 --token-stdin"));
+            assert!(line.contains(&c.linux_script_sha256) && !line.contains("mydm-device"));
+        }
+        assert!(c
+            .windows_powershell
+            .contains("iwr https://mdm.example.org/mdm/v2/install.ps1"));
+        assert!(c
+            .windows_powershell
+            .contains("-Server https://mdm.example.org:8443 -Token t"));
+        assert!(!c.windows_powershell.contains("mydm-device"));
+        let v2 = scripts.for_device_name();
+        assert_eq!(c.linux_script_sha256, v2.linux_sha256());
+        assert_eq!(c.windows_script_sha256, v2.windows_sha256());
+        assert!(v2
+            .linux
+            .contains("\nSERVER=\"${SERVER%%://*}://mydm-device.${SERVER#*://}\"\n"));
+        assert!(v2
+            .windows
+            .contains("\n$Server = $Server -replace '://', '://mydm-device.'\n"));
+        // Any other address is used as it is, with the script that copied commands know.
+        let c = build("https://mdm-device.example.org");
+        assert!(c
+            .linux_bash
+            .contains("--server https://mdm-device.example.org --token-stdin"));
+        assert!(c
+            .linux_bash
+            .contains("https://mdm.example.org/mdm/install.sh"));
+        assert_eq!(c.linux_script_sha256, scripts.linux_sha256());
     }
 
     #[test]

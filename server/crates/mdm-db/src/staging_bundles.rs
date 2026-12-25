@@ -47,7 +47,8 @@ pub const WORK: &[WorkTable] = &[
     WorkTable {
         name: "app_feeds",
         filter: "true",
-        drop: &["created_by"],
+        // The order of feeds is only for choices on the server.
+        drop: &["created_by", "position"],
     },
     WorkTable {
         name: "apps",
@@ -90,10 +91,20 @@ pub const WORK: &[WorkTable] = &[
         drop: &[],
     },
     WorkTable {
+        name: "firmware_lookups",
+        filter: "true",
+        drop: &[],
+    },
+    WorkTable {
+        name: "firmware_releases",
+        filter: "true",
+        drop: &[],
+    },
+    WorkTable {
         name: "update_approvals",
         // One approval per driver: without their groups two would be the same row on staging. An
         // uninstall only stands for the driver when nothing else approves it.
-        filter: "x.item_kind = 'driver' AND x.revoked_at IS NULL AND NOT EXISTS (
+        filter: "x.item_kind IN ('driver', 'firmware') AND x.revoked_at IS NULL AND NOT EXISTS (
             SELECT 1 FROM update_approvals o WHERE o.tenant_id = x.tenant_id
                AND o.item_kind = x.item_kind AND o.item_id = x.item_id AND o.revoked_at IS NULL
                AND (o.action = 'uninstall', o.id) < (x.action = 'uninstall', x.id))",
@@ -128,6 +139,8 @@ pub const RESULTS: &[&str] = &[
     "driver_lookups",
     "driver_updates",
     "driver_catalog_status",
+    "firmware_releases",
+    "firmware_catalog_status",
     "package_scans",
     "audit_log",
 ];
@@ -148,6 +161,16 @@ impl ImportSummary {
             *self.dropped.entry(table.into()).or_default() += dropped;
         }
     }
+}
+
+/// Fill `firmware_lookups` from the fleet, for the same reason as [`refresh_driver_lookups`].
+pub async fn refresh_firmware_lookups(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<u64> {
+    let guids = crate::firmware::guids(&crate::firmware::fleet(pool, tenant_id, None).await?);
+    if guids.is_empty() {
+        return Ok(0);
+    }
+    let mut conn = pool.acquire().await?;
+    crate::firmware::add_lookups(&mut conn, tenant_id, &guids).await
 }
 
 /// Fill `driver_lookups` from the fleet (what staging does itself when it shares the database),
@@ -557,6 +580,16 @@ const STAGING_OWNED: &[(&str, &[&str])] = &[
     (
         "driver_lookups",
         &["first_seen", "checked_at", "found", "error"],
+    ),
+    (
+        "firmware_releases",
+        &[
+            "listed",
+            "updated_at",
+            "file_sha256",
+            "fetched_at",
+            "fetch_error",
+        ],
     ),
 ];
 
@@ -1441,6 +1474,57 @@ pub async fn import_results(
         &["tenant_id"],
         "true",
         &excluded(&["ok_at", "changed_at", "changed_error"], false),
+        &real,
+    )
+    .await?;
+    sum.add(t, rows(t).len(), n);
+
+    // Firmware releases, as drivers. One an admin uploaded here stays as it is.
+    let t = "firmware_releases";
+    let real = columns(conn, t).await?;
+    let fr = without_missing(prepare(rows(t), tenant_id, &[]), "file_sha256", &missing);
+    let set: Vec<(String, String)> = present(&fr, &real)
+        .into_iter()
+        .filter(|c| c != "release_id" && c != "source" && c != "cab_digest")
+        .map(|c| {
+            let e = format!("EXCLUDED.{}", q(&c));
+            (c, e)
+        })
+        .collect();
+    let n = upsert(
+        conn,
+        tenant_id,
+        t,
+        &fr,
+        &["tenant_id", "release_id"],
+        "r.source = 'lvfs' AND NOT EXISTS (SELECT 1 FROM firmware_releases o
+           WHERE o.tenant_id = $2 AND o.release_id = r.release_id AND o.source = 'upload')",
+        &set,
+        &real,
+    )
+    .await?;
+    sum.add(t, rows(t).len(), n);
+
+    let t = "firmware_catalog_status";
+    let real = columns(conn, t).await?;
+    let n = upsert(
+        conn,
+        tenant_id,
+        t,
+        &prepare(rows(t), tenant_id, &[]),
+        &["tenant_id"],
+        "true",
+        &excluded(
+            &[
+                "checked_at",
+                "ok_at",
+                "newest_release_at",
+                "components",
+                "signer",
+                "error",
+            ],
+            false,
+        ),
         &real,
     )
     .await?;

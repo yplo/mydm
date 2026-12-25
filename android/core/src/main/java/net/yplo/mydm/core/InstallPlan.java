@@ -86,7 +86,7 @@ public final class InstallPlan {
     }
 
     static final Set<String> KINDS = new HashSet<>(java.util.Arrays.asList(
-            "app", "store_app", "app_upgrade", "os_update", "driver", "android_app", "agent"));
+            "app", "store_app", "app_upgrade", "os_update", "driver", "firmware", "android_app", "agent"));
 
     static String knownKind(String k) {
         return KINDS.contains(k) ? k : "unknown";
@@ -143,6 +143,7 @@ public final class InstallPlan {
                 case "linux.k3s@1":
                 case "linux.apk_package@1":
                 case "freebsd.pkg_package@1":
+                case "windows.archive_app@1":
                     if (!removing && hash(mdm) != null) add(out, new Item("app", sid, text(v, "version"), hash(mdm), size(mdm)));
                     break;
                 case "desktop.store_app@1":
@@ -161,6 +162,15 @@ public final class InstallPlan {
                     for (int j = 0; list != null && j < list.length(); j++) {
                         String id = text(list.optJSONObject(j), "update_id");
                         if (id != null) add(out, new Item("os_update", id.toLowerCase(Locale.ROOT), null, null, null));
+                    }
+                    break;
+                }
+                case "linux.firmware_updates@1": {
+                    JSONArray list = v.optJSONArray("firmware");
+                    for (int j = 0; list != null && j < list.length(); j++) {
+                        JSONObject f = list.optJSONObject(j);
+                        String id = text(f, "release_id");
+                        if (id != null) add(out, new Item("firmware", id, text(f, "version"), hash(f), size(f)));
                     }
                     break;
                 }
@@ -185,7 +195,7 @@ public final class InstallPlan {
 
     /** Kinds sort in the order mdm-core declares them, then id, version and hash. */
     private static final List<String> KIND_ORDER = java.util.Arrays.asList(
-            "app", "store_app", "app_upgrade", "os_update", "driver", "android_app", "agent", "unknown");
+            "app", "store_app", "app_upgrade", "os_update", "driver", "firmware", "android_app", "agent", "unknown");
 
     private static void add(TreeMap<String, Item> out, Item i) {
         String sort = String.format(Locale.ROOT, "%02d", KIND_ORDER.indexOf(i.kind)) + "\u0000" + i.id + "\u0000"

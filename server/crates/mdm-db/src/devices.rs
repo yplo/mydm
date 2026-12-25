@@ -152,13 +152,16 @@ pub struct DeviceFilter<'a> {
     /// The merged policy the devices should hold (`None`: nothing is assigned), read only with
     /// `policy`.
     pub policy_sha256: Option<&'a str>,
+    /// Devices that should hold something else than `policy_sha256` (their person's user groups
+    /// add policies), and the hash each should hold.
+    pub policy_own: (&'a [Uuid], &'a [String]),
 }
 
 /// How a device's reported merged policy compares with the one it should hold. A device that
 /// never reported one is `not_reported`, never out of sync.
 pub const POLICY_HOLD: &[&str] = &["in_sync", "not_yet_applied", "not_reported"];
 
-/// The filter of [`list`] and [`counts`]: `$2`–`$24` bound by [`bind_filter`] (`$5` cursor,
+/// The filter of [`list`] and [`counts`]: `$2`–`$26` bound by [`bind_filter`] (`$5` cursor,
 /// `$6` limit and `$12` offset are used by `list` only). The state and last-contact filters are
 /// the home page's own expressions, so a list opened from a tile counts what the tile counted.
 static FILTER: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
@@ -177,7 +180,9 @@ static FILTER: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
                   WHERE r.old_device_id = devices.id AND {}))
             AND ($23::text IS NULL OR (status <> 'retired' AND $23 =
                  CASE WHEN merged_policy_sha256 IS NULL THEN 'not_reported'
-                      WHEN merged_policy_sha256 = $24 THEN 'in_sync'
+                      WHEN merged_policy_sha256 = coalesce(
+                           (SELECT o.sha FROM unnest($25::uuid[], $26::text[]) o(id, sha)
+                             WHERE o.id = devices.id), $24) THEN 'in_sync'
                       ELSE 'not_yet_applied' END))",
         crate::dashboard::STATE_SQL,
         crate::dashboard::seen_sql("$15"),
@@ -235,6 +240,8 @@ fn bind_filter<'q, O>(
         .bind(f.replacement_waiting)
         .bind(f.policy)
         .bind(f.policy_sha256)
+        .bind(f.policy_own.0)
+        .bind(f.policy_own.1)
 }
 
 pub async fn list(

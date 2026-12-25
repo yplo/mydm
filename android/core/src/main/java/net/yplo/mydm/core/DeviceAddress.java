@@ -30,4 +30,16 @@ public final class DeviceAddress {
         String parent = dnsFallback(host);
         return parent == null ? host : parent;
     }
+
+    private static final java.util.regex.Pattern NAME =
+            java.util.regex.Pattern.compile("(?i)(?<![a-z0-9.-])" + LABEL + "\\.[a-z0-9.-]*[a-z0-9]");
+
+    /** A message (an error, for example) with the console's name wherever it names a device address. */
+    public static String shownIn(String text) {
+        if (text == null) return null;
+        java.util.regex.Matcher m = NAME.matcher(text);
+        StringBuffer out = new StringBuffer();
+        while (m.find()) m.appendReplacement(out, java.util.regex.Matcher.quoteReplacement(shown(m.group())));
+        return m.appendTail(out).toString();
+    }
 }

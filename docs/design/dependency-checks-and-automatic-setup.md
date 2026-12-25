@@ -129,6 +129,7 @@ A recipe is a fixed entry in the agent's own code (`mdm_core::device_setup`, sha
 | `nftables` | `desktop.firewall@1` on Linux | `nft` runs | `nftables` | yes |
 | `tpm2-tools` | `mdm.disk_encryption@1` on Linux with a TPM 2.0 and dracut | `/usr/bin/tpm2` | `tpm2-tools` | yes |
 | `systemd-cryptsetup` | the same | `/usr/bin/systemd-cryptenroll` | `systemd-cryptsetup` (Debian and Ubuntu releases that split it out) | yes |
+| `dnf-versionlock` | blocks of rpm driver packages in `desktop.driver_package@1` (dnf 4 holds a package only through this plugin; dnf 5 and zypper need nothing) | `/etc/dnf/plugins/versionlock.conf`, `/usr/bin/dnf5` or `/usr/bin/zypper` | `python3-dnf-plugin-versionlock` | added 24 Dec 2026, after the Rocky 9 lab run found the block failing |
 | NetworkManager, dracut, Plymouth | `desktop.network@1`, disk encryption, boot logo | | | no: installing them can change a server's network or how it starts, so they stay a step for the admin |
 
 Packages come from the repositories the device already uses, through `apt-get`, `dnf` or `zypper`, with only the packages of the recipe named. An offline site needs its own mirror for that; without one the recipe fails with the package manager's reason. Windows, FreeBSD and Android have no recipe in the first version and only check and report.

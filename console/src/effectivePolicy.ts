@@ -19,6 +19,8 @@ export interface EffSource {
   latest_version?: number | null;
   /** The group's Settings policy (kept by the Settings page). */
   managed?: boolean;
+  /** The user group of the device's user it comes through; missing for the device's own group. */
+  user_group?: { id: string; name: string };
   deleted?: boolean;
 }
 
@@ -62,6 +64,9 @@ export interface EffectivePolicy {
   other_platforms: Omit<EffSetting, "value">[];
   group_id?: string | null;
   group_name?: string | null;
+  /** Device view: the user groups of its user, and whether its agent gets their policies. */
+  user_groups?: { id: string; name: string }[];
+  user_groups_supported?: boolean;
   /** Group view: active devices per platform. */
   device_counts?: Record<string, number>;
   /** Group view: which merged policy the group's devices of this platform hold. */

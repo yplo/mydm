@@ -24,6 +24,7 @@ After=network-online.target\n\
 [Service]\n\
 Type=simple\n\
 ExecStart={exe} run\n\
+ExecStopPost={exe} usb-release\n\
 Restart=on-failure\n\
 RestartSec=30\n\
 Environment=MDM_LOG=info\n\
@@ -147,6 +148,9 @@ fn uninstall_rc() -> Result<()> {
 pub fn uninstall() -> Result<()> {
     if cfg!(target_os = "freebsd") {
         return uninstall_rc();
+    }
+    if let Some(e) = crate::store_launcher::forget(&crate::sys::OsSys::new()) {
+        eprintln!("mydm-agent: {e}");
     }
     for (unit, path) in [(crate::names::UNIT, UNIT_PATH)] {
         if !std::path::Path::new(path).exists() {

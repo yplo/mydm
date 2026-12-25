@@ -473,6 +473,7 @@ export interface JsonSchema {
   /** A dedicated editor instead of the generated form (`admx`, `image`, `app_lists`). */
   "x-editor"?: string;
   maxLength?: number;
+  maxItems?: number;
   /** `app_lists`: the platforms whose app lists the setting may use. */
   "x-list-platforms"?: string[];
   /** Filled in by the server; not edited in forms. */

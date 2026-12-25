@@ -9,8 +9,8 @@
 //! each start and never printed. Once the API answers and lists the setup step `demo_keys` as
 //! `pending` (only a new database gets that step, `mdm-api` `setup.rs`), this module does what
 //! `server/deploy/lab-setup.sh` does, through `mdm-keytool` for the offline halves and the admin API
-//! for the rest: trust root, policy, command and vault keys, key manifest v1 signed with the root,
-//! keys activated; root CA, then the device identity, server TLS and edge intermediates signed with
+//! for the rest: trust root, policy, command and vault keys, an offline release key (for agent
+//! updates), key manifest v1 signed with the root, keys activated; root CA, then the device identity, server TLS and edge intermediates signed with
 //! it. The offline halves stay in `MDM_DEMO_KEYS_DIR` (default `/var/lib/mdm/demo-offline-keys`),
 //! never in the API service, with a README saying they are demo keys. It also writes an
 //! enrollment command per demo group there. Every step is idempotent, so a restart part-way
@@ -179,7 +179,7 @@ fn restrict(path: &Path) {
 fn restrict(_: &Path) {}
 
 const README: &str = "MyDM DEMO KEYS - NEVER USE FOR REAL DEVICES\n\n\
-This folder holds the offline halves of a demo server's trust root and root CA, made by demo mode\n\
+This folder holds the offline halves of a demo server's trust root, root CA and release key, made by demo mode\n\
 (MDM_DEMO=1) on a new database. Anyone who reads them can sign policies and certificates that\n\
 this server's devices trust. A real installation makes these keys in the first-run wizard's key\n\
 ceremony and keeps them only in its encrypted recovery kit, never on the server.\n\n\
@@ -257,6 +257,27 @@ pub async fn ceremony(
         if !has(&keys, |k| k["role"] == role) {
             api.post("/keys", json!({"role": role})).await?;
         }
+    }
+    // The release key signs agent updates (`keytool release-sign`): offline, like the root.
+    if !has(&keys, |k| k["role"] == "release") {
+        if !dir.join("release-1.json").exists() {
+            run_keytool(&[
+                "release-key-new",
+                "--version",
+                "1",
+                "--out",
+                &file("release-1.json"),
+            ])
+            .await?;
+            restrict(&dir.join("release-1.json"));
+        }
+        let key: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("release-1.json"))?)?;
+        api.post(
+            "/key-manifests/offline-keys",
+            json!({"role": "release", "public_key": key["public_key"], "kid": key["kid"]}),
+        )
+        .await?;
     }
 
     // 2. Key manifest v1, signed with the root, then the keys activated.

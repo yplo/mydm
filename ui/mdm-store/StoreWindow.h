@@ -6,7 +6,7 @@
 // (ui/mdm-tray/src/store/store.js) so both look and behave the same.
 #pragma once
 #include "pch.h"
-#include "Agent.h"
+#include "Look.h"
 
 namespace MyDMStore
 {
@@ -20,22 +20,21 @@ namespace MyDMStore
         using JsonObject = winrt::Windows::Data::Json::JsonObject;
         using UIElement = winrt::Microsoft::UI::Xaml::UIElement;
 
-        winrt::Microsoft::UI::Xaml::UIElement Build();
+        UIElement SearchBox();
+        UIElement Build();
+        void Reflow();
+        std::wstring Where() const;
+        void Go(std::wstring const& tag);
         winrt::Microsoft::UI::Xaml::UIElement About();
         void Banner(std::wstring const& text, bool bad);
         void HideBanner();
-        winrt::Microsoft::UI::Xaml::Controls::Button NavButton(std::wstring const& label, std::optional<int64_t> count,
-                                                               bool current, std::function<void()> click);
         void DrawSide(JsonObject const* store);
         void Pager(int64_t total);
         winrt::fire_and_forget Load();
-        winrt::Microsoft::UI::Xaml::Controls::Border Card(winrt::Microsoft::UI::Xaml::FrameworkElement icon,
-                                                          winrt::Microsoft::UI::Xaml::FrameworkElement info,
-                                                          winrt::Microsoft::UI::Xaml::FrameworkElement action);
-        winrt::Microsoft::UI::Xaml::FrameworkElement Letter(std::wstring const& name);
-        winrt::Microsoft::UI::Xaml::FrameworkElement Icon(JsonObject const& app);
-        winrt::Microsoft::UI::Xaml::FrameworkElement Icon(std::wstring const& id, std::wstring const& name);
-        winrt::fire_and_forget FillIcon(winrt::Microsoft::UI::Xaml::Controls::Grid host, std::wstring id);
+        winrt::Microsoft::UI::Xaml::Controls::Border AppTile(winrt::Microsoft::UI::Xaml::FrameworkElement picture,
+                                                             winrt::Microsoft::UI::Xaml::Controls::StackPanel what,
+                                                             winrt::Microsoft::UI::Xaml::Controls::StackPanel state,
+                                                             winrt::Microsoft::UI::Xaml::Controls::Button action);
         UIElement AppCard(JsonObject const& app);
         UIElement CatalogCard(JsonObject const& item);
         winrt::fire_and_forget Install(std::wstring id, winrt::Microsoft::UI::Xaml::Controls::Button b);
@@ -43,15 +42,12 @@ namespace MyDMStore
 
         Text T;
         winrt::Microsoft::UI::Xaml::Window window;
-        winrt::Microsoft::UI::Xaml::Controls::TextBox search;
-        winrt::Microsoft::UI::Xaml::Controls::StackPanel filters;
-        winrt::Microsoft::UI::Xaml::Controls::StackPanel cats;
-        winrt::Microsoft::UI::Xaml::Controls::TextBlock catHead;
-        winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch unapproved;
+        winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox search;
+        winrt::Microsoft::UI::Xaml::Controls::NavigationView nav{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::InfoBar banner;
         winrt::Microsoft::UI::Xaml::Controls::TextBlock section;
         winrt::Microsoft::UI::Xaml::Controls::TextBlock note;
-        winrt::Microsoft::UI::Xaml::Controls::StackPanel list;
+        winrt::Microsoft::UI::Xaml::Controls::Grid list;
         winrt::Microsoft::UI::Xaml::Controls::TextBlock empty;
         winrt::Microsoft::UI::Xaml::Controls::Button prev, next;
         winrt::Microsoft::UI::Xaml::Controls::TextBlock range;
@@ -59,7 +55,10 @@ namespace MyDMStore
         winrt::Microsoft::UI::Xaml::Controls::ScrollViewer scroll;
         winrt::Microsoft::UI::Xaml::DispatcherTimer poll;
         winrt::Microsoft::UI::Xaml::DispatcherTimer typing;
-        std::map<std::wstring, winrt::Microsoft::UI::Xaml::Media::Imaging::BitmapImage> icons;
+        Pictures pictures;
+        // The navigation as last drawn, and whether it is being drawn (its selection is ours then).
+        std::wstring side;
+        bool drawing = false;
 
         std::wstring query;
         std::wstring category;

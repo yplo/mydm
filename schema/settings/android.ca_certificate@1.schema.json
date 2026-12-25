@@ -34,7 +34,7 @@
     },
     "X509": {
       "type": "string",
-      "description": "The CA certificate, as base64 DER; in the console, choose a PEM, CER or DER file or paste its text. It goes by its common name (CN).",
+      "description": "The CA certificate, as base64 DER; in the console, import a PEM, CER, DER or P12 file or paste its text. It goes by its common name (CN).",
       "title": "Certificate",
       "x-editor": "certificate"
     }

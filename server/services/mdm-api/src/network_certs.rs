@@ -9,10 +9,7 @@
 
 use crate::{effective, AppState};
 use chrono::{Duration, Utc};
-use mdm_core::{
-    network_access::{self, certificate_days},
-    platform::Platform,
-};
+use mdm_core::network_access::{self, certificate_days};
 use mdm_db::{audit, pki};
 use mdm_http::ApiResult;
 use serde_json::{json, Value};
@@ -79,12 +76,17 @@ pub async fn run_once(st: &AppState) -> ApiResult<Round> {
         .await?,
         dropped: 0,
     };
-    let mut by_group = BTreeMap::new();
+    let mut by_groups = BTreeMap::new();
     for h in pki::network_cert_holders(&st.pool, st.tenant_id).await? {
-        if let Entry::Vacant(e) = by_group.entry(h.device_group_id) {
-            e.insert(effective::group_settings(st, h.device_group_id, Platform::Android).await?);
+        let Some(d) = mdm_db::devices::get(&st.pool, st.tenant_id, h.device_id).await? else {
+            continue;
+        };
+        // Its person's user groups can bring the Wi-Fi too.
+        let groups = mdm_db::user_groups::policy_groups(&st.pool, st.tenant_id, &d).await?;
+        if let Entry::Vacant(e) = by_groups.entry(groups.clone()) {
+            e.insert(effective::device_settings(st, &d).await?);
         }
-        let settings = &by_group[&h.device_group_id];
+        let settings = &by_groups[&groups];
         if certificate_days(settings, h.management_mode.as_deref()).is_some() {
             continue;
         }

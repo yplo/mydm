@@ -60,6 +60,8 @@ pub enum Kind {
     OsUpdate,
     /// A driver of `windows.driver_updates@1`.
     Driver,
+    /// A firmware of `linux.firmware_updates@1`, by its release ID.
+    Firmware,
     /// `android.applications@1` with an APK.
     AndroidApp,
     /// The agent's own update (§14).
@@ -346,6 +348,7 @@ pub fn named_items<'a>(settings: impl IntoIterator<Item = &'a Setting>) -> Vec<P
             | "linux.k3s@1"
             | "linux.apk_package@1"
             | "freebsd.pkg_package@1"
+            | "windows.archive_app@1"
                 if !removing && hash(&mdm).is_some() =>
             {
                 out.insert(app(Kind::App, text(v, "version")));
@@ -394,6 +397,24 @@ pub fn named_items<'a>(settings: impl IntoIterator<Item = &'a Setting>) -> Vec<P
                             version: Some(ver),
                             sha256: hash(&mdm),
                             size: size(&mdm),
+                        });
+                    }
+                }
+            }
+            crate::fwupd::SETTING_TYPE => {
+                for f in v
+                    .get("firmware")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
+                    if let Some(id) = text(f, "release_id") {
+                        out.insert(PlanItem {
+                            kind: Kind::Firmware,
+                            id,
+                            version: text(f, "version"),
+                            sha256: hash(f),
+                            size: size(f),
                         });
                     }
                 }
@@ -698,7 +719,7 @@ mod tests {
 
     #[test]
     fn unknown_values_are_kept_apart() {
-        let i: PlanItem = serde_json::from_value(json!({"kind": "firmware", "id": "x"})).unwrap();
+        let i: PlanItem = serde_json::from_value(json!({"kind": "hologram", "id": "x"})).unwrap();
         assert_eq!(i.kind, Kind::Unknown);
         let s: InstallPlanSetting = serde_json::from_value(json!({"mode": "strict"})).unwrap();
         assert!(s.asks() && !s.requires());

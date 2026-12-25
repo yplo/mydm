@@ -3,6 +3,7 @@
   "$id": "mdm:setting/linux.vm_guest_tools@1",
   "title": "Virtual machine guest tools (Linux)",
   "description": "Installs the guest tools that fit the hypervisor a Linux virtual machine runs on, from the distribution's own packages: the QEMU guest agent on Proxmox VE and other KVM hosts, Open VM Tools on VMware, the guest services on Hyper-V, the Guest Additions on VirtualBox. The agent finds out by itself where it runs. Physical machines and containers (LXC, Docker) need nothing and count as compliant. Contract docs/contracts/v1.md §49.3.",
+  "x-user-groups": false,
   "x-category": "Virtual machines",
   "x-platforms": [
     "linux"

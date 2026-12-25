@@ -3,6 +3,7 @@
   "$id": "mdm:setting/windows.code_signing_trust@1",
   "title": "Trust files MyDM signs (Windows)",
   "description": "Kept by the server (Settings, Code signing): the MyDM root in Trusted Root Certification Authorities, the code-signing CA in Intermediate Certification Authorities and the code-signing certificate in Trusted Publishers, so programs and installers MyDM signed are trusted without a prompt about an unknown publisher. Delivered in each device group's Settings policy; certificates the agent added are removed with the setting.",
+  "x-user-groups": false,
   "x-category": "Security",
   "x-platforms": [
     "windows"

@@ -3,6 +3,7 @@
   "$id": "mdm:setting/desktop.driver_package@1",
   "title": "Driver package (Linux and FreeBSD)",
   "description": "Installs one driver package from a feed (a .deb, .rpm or FreeBSD package whose kernel modules serve the listed hardware), or holds it so neither MyDM nor a normal upgrade installs it. The server writes these settings into each group's managed policy \"Drivers: <group>\" from the approvals and blocks on the Driver updates page; approve drivers there instead of adding this setting by hand. The agent installs the package only on a device that reports hardware it fits, only when it is newer than what the device uses, and never over a working driver that didn't come from the operating system or from MyDM (DKMS, akmod, a maker's installer). With Secure Boot on, a package whose modules aren't marked as signed with a key the firmware trusts is left pending: MyDM never enrols a key and never turns Secure Boot off.",
+  "x-user-groups": false,
   "x-category": "Updates",
   "x-platforms": [
     "linux",
@@ -13,6 +14,25 @@
     "field": null,
     "amapi_mode": "not for Android: Android has no installable drivers"
   },
+  "x-requires": [
+    {
+      "id": "dnf-versionlock",
+      "title": "dnf versionlock plugin",
+      "where": "device",
+      "platforms": [
+        "linux"
+      ],
+      "when": {
+        "format": "rpm",
+        "action": "hold"
+      },
+      "check": {
+        "kind": "recipe",
+        "name": "dnf-versionlock"
+      },
+      "fix": "Install the package python3-dnf-plugin-versionlock (dnf 4), or allow Automatic setup of what settings need"
+    }
+  ],
   "type": "object",
   "required": [
     "name",

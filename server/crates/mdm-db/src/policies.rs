@@ -323,6 +323,24 @@ pub async fn latest_group_manifest(
     .await
 }
 
+/// The groups that have a policy, in any version: id, name and the version.
+pub async fn groups_with(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    policy_id: Uuid,
+) -> sqlx::Result<Vec<(Uuid, String, i64)>> {
+    sqlx::query_as(
+        "SELECT g.id, g.name, a.version FROM group_policy_assignments a
+           JOIN device_groups g ON g.tenant_id = a.tenant_id AND g.id = a.group_id
+          WHERE a.tenant_id = $1 AND a.policy_id = $2 AND g.deleted_at IS NULL
+          ORDER BY g.name",
+    )
+    .bind(tenant_id)
+    .bind(policy_id)
+    .fetch_all(pool)
+    .await
+}
+
 /// Envelopes of every policy version a group's current assignments reference.
 pub async fn assigned_envelopes(
     pool: &PgPool,

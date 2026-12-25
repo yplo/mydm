@@ -6,6 +6,7 @@
 //! the setting gives back the file exactly as it was.
 
 use crate::sys::Sys;
+use serde_json::{Map, Value};
 use std::path::Path;
 
 pub const BEGIN: &str = "# BEGIN MyDM (managed by the MyDM agent; do not edit)";
@@ -20,6 +21,19 @@ fn key_of(line: &str) -> Option<&str> {
     t.split(|c: char| c == '=' || c.is_whitespace())
         .next()
         .filter(|k| !k.is_empty())
+}
+
+/// Takes the parameters out of `before` (what each was before the setting) that the setting no
+/// longer names, so that they can go back.
+pub fn take_dropped(
+    before: &mut Map<String, Value>,
+    want: &[(String, String)],
+) -> Map<String, Value> {
+    let (kept, dropped) = std::mem::take(before)
+        .into_iter()
+        .partition(|(k, _)| want.iter().any(|(w, _)| w == k));
+    *before = kept;
+    dropped
 }
 
 /// The file without anything the agent added.

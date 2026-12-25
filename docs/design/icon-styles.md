@@ -8,6 +8,7 @@ commit what it writes.
 <!-- toc:begin -->
 **Contents**
 
+- [Small sizes](#small-sizes)
 - [What there is](#what-there-is)
 - [The design grid](#the-design-grid)
 - [The styles](#the-styles)
@@ -48,11 +49,16 @@ commit what it writes.
   - [Cubie (`cubie`)](#cubie-cubie)
 <!-- toc:end -->
 
+## Small sizes
+
+Small icons must be recognisable at 100 % scaling (owner, 25 Dec 2026), so nothing is just scaled down to 32 pixels or less. The glossy program icon's small sizes are drawn by hand (`SMALL` in `make-icon.py`), and the flat one is drawn anew for every size (`flat_mark`; `python ui/assets/make-icon.py program` writes only the program icon). The pictures of every set, an admin's own package included, are cut to their solid part and sharpened when a Windows menu or list shows them small (`ui/mdm-tray/src/crisp.rs`). The older MyDM window's line icons lie on the pixel grid (`info_icons.rs`), and the tray icon's mark is at least two pixels wide (`icon.rs`).
+
 ## What there is
 
 | Icon | File | Style |
 | --- | --- | --- |
-| The MyDM program icon (agent, tray, App Store, `mydmctl`, `mdm-keytool`) | `ui/assets/mydm.ico` (16 to 256 px) | Windows 7, the mark's own shape without a background box |
+| The MyDM program icon on Windows 10 and 11 (agent, tray, App Store, `mydmctl`, `mdm-keytool`) | `ui/assets/mydm-light.ico`, `mydm-dark.ico` (16 to 256 px) | Flat: filled shapes with soft gradients, a clear gap round the phone, each size drawn on whole pixels (`flat_mark`). The WinUI 3 windows switch between the two with light and dark mode; the program files carry the dark-mode one (owner, 25 Dec 2026) |
+| The MyDM program icon on Windows 7 to 8.1 and Linux | `ui/assets/mydm.ico` (16 to 256 px), `mydm-{48,128}.png` | Windows 7, the mark's own shape without a background box, filling the picture from edge to edge; up to 32 px the same drawing on whole pixels, slightly exaggerated (`small_mark`; owner, 25 Dec 2026) |
 | The "Sign in with your work account" tile | `ui/assets/mydm-tile.bmp` (192 px, 24-bit) | iOS classic, filling the square (Windows shows it in a frame) |
 | Account pictures of the accounts the sign-in makes | `ui/assets/mydm-account-{48,192,448}.png`, `mydm-account-admin-*.png` | iOS classic, filling the square; administrators add a glossy gold shield badge |
 | App Store category icons: apps, office, development, graphics, media, internet, communication, security, utilities, education, games, science, ai, business, health, travel, shopping, weather, sports, books | `ui/assets/icon-packs/<set>.mdmicons` (one package per set, 128 px PNGs) | every set |
@@ -110,7 +116,7 @@ filled in its own colours with one of five gradients (`WIN7` in `make-icon.py`):
 
 Each part gets a darker rim (its shape grown 5 px at master size), then one soft drop shadow
 under the whole symbol and one glass gloss over its upper half. Use two to four colours per icon
-and keep the family's colour for the main part. The MyDM program icon is this style.
+and keep the family's colour for the main part. The MyDM program icon of Windows 7 to 8.1 and Linux is this style.
 
 ### Metro
 

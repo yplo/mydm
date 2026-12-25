@@ -10,10 +10,14 @@
 //! in the order they arrived: worker and request both hold the device's row lock, and a report
 //! that comes while older ones wait either joins them or applies them first ([`admit`]). An entry
 //! is deleted in the transaction that applies it.
+//!
+//! Command results that came over MQTT always go this way ([`Kind::Acks`], written by
+//! `mdm-broker`): what follows from one, such as retiring an unenrolled device, is this service's
+//! work, and the broker's login has no rights for it.
 
 use crate::{busy, AppState};
 use mdm_core::{
-    api::{ComplianceReport, InventoryReport},
+    api::{AckRequest, ComplianceReport, InventoryReport},
     compliance::setting::ResultsRequest,
 };
 use mdm_db::{
@@ -190,6 +194,20 @@ async fn apply_entry(
             let r: ComplianceReport = read(e)?;
             crate::sync::apply_report(conn, tenant, device, &r, e.received_at, !e.overtaken)
                 .await?;
+        }
+        Kind::Acks => {
+            // From `mdm-broker`, which may not carry out what follows from a result. Each one
+            // closes its own command, so a later one never replaces it: nothing to overtake.
+            let r: AckRequest = read(e)?;
+            let dev = DeviceIdentity {
+                id: device,
+                tenant_id: tenant,
+                status: mdm_core::DeviceStatus::Active.as_str().into(),
+            };
+            let via = Some("mqtt");
+            crate::sync::apply_acks(conn, &dev, &r.results, e.received_at, via).await?;
+            queue::done(conn, e.id).await?;
+            return Ok(());
         }
         Kind::ComplianceResults => {
             let r: ResultsRequest = read(e)?;

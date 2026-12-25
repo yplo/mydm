@@ -49,6 +49,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `app_icons.rs` | Icons of installed apps (docs/contracts/v1.md §62): each app of the inventory's app list that has an icon gets its SHA-256, and the pictures the server asks for are sent. |
 | `app_origin.rs` | Which installed apps this agent installed itself, and for which catalog app (docs/design/app-provenance-tracing.md, "Step 1: install-origin trust in app control"). |
 | `appstore.rs` | The desktop app store (PLAN.md, "App lifecycle and internal app store"; "Optional settings view and app store (Windows and Linux)"). |
+| `archive.rs` | Unpacking archive apps and the folder links they use (`plugins::archive_apps`, docs/design/archive-apps-and-script-packages.md). |
 | `bitlocker.rs` | BitLocker recovery keys in the credential vault (docs/contracts/v1.md §15; PLAN.md, "Remote unlock and password reset", disk recovery key). |
 | `cert.rs` | Device certificate lifecycle on the agent (PLAN.md, "Expired certificates and reconnecting"): renew at 70 % of the lifetime with a new key, and when the server no longer accepts the certificate (expired while the device was away), use the … |
 | `clock.rs` | Wrong device clocks and signed server time (docs/contracts/v1.md §33; shared rules in `mdm_core::signed_time`). |
@@ -67,12 +68,19 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `disk_encryption.rs` | Disk encryption and pre-boot authentication (docs/contracts/v1.md §22; setting `mdm.disk_encryption@1`, rules in `mdm_core::disk_encryption`). |
 | `drivers.rs` | Hardware for driver updates (PLAN.md, "Driver updates from Windows Update"): present Plug and Play devices on Windows with their hardware and compatible IDs and the driver each uses, reported as the inventory section `pnp_devices`. |
 | `drivers_unix.rs` | Hardware for driver updates on Linux and FreeBSD (docs/design/driver-updates-on-every-platform.md): PCI and USB devices with the ID the kernel matches drivers by, the kernel module bound to each, the package that installed that module and … |
+| `ebpf/boot.rs` | Turning BPF LSM on at boot (`desktop.app_control@1` `linux.ebpf_boot`, docs/design/linux-enforcement-with-ebpf.md "Turning BPF LSM on"): `bpf` is added to the kernel's `lsm=` list, keeping every module that runs now in its order, through … |
+| `ebpf/btf.rs` | A small reader of the kernel's BTF (`/sys/kernel/btf/vmlinux`): where a field sits in a kernel structure, and how many parameters a function takes. |
+| `ebpf/engine.rs` | Loading the BPF LSM programs with Aya, their self-test, and the maps the agent fills (docs/design/linux-enforcement-with-ebpf.md, "Build spec"). |
+| `ebpf/mod.rs` | eBPF on Linux (docs/design/linux-enforcement-with-ebpf.md, "Build spec"): what the kernel supports (inventory section `kernel_security`), and the BPF LSM programs of `agent/mdm-ebpf`: loaded once, proven to run, then fed by the agent: … |
 | `elevate.rs` | Windows: the program a pending administrator prompt is for, and starting a program elevated as a user without their password (`desktop.temporary_admin@1` `uac_tile`, the Ask IT tile; docs/contracts/v1.md §18, PLAN.md "Temporary admin … |
 | `fido_hid.rs` | The security keys plugged into this machine, opened as FIDO HID devices (usage page 0xF1D0) for `mdm_core::fido` (contract §35.9): `/dev/hidraw*` on Linux, HID device paths on Windows (the agent runs as SYSTEM, which Windows lets open FIDO … |
+| `fwupd.rs` | Talking to fwupd on Linux (docs/design/linux-firmware-updates-fwupd.md): the inventory section `firmware`, installing one file, fwupd's own sources, and the book of what this agent wrote. |
 | `games.rs` | Inventory section `games` (docs/design/games-inventory.md): what Steam, Epic Games, GOG and the Xbox app have installed. |
 | `host_name.rs` | Changing the computer's own host name (command `set_hostname`, docs/contracts/v1.md §65). |
 | `image.rs` | Agents built into a device image: Yocto Project and other embedded Linux builds (`yocto/meta-mydm`, PLAN.md "Embedded Linux (Yocto Project)"). |
 | `install_plan.rs` | Install plans on the desktop agent (`mdm.install_plan@1`, docs/contracts/v1.md §38; `mdm_core::install_plan`). |
+| `install_prompts.rs` | Asking the person before an update closes an app or the computer restarts, on Windows and Linux (`mdm.install_prompts@1`, docs/contracts/v1.md §56; docs/design/progress-and-notifications-on-devices.md, "Build spec: install prompts on … |
+| `install_prompts_tests.rs` | Tests of `install_prompts.rs`: who is asked, what an answer does, and that every wait ends. |
 | `install_trace.rs` | Which programs an installer the agent runs writes (docs/design/app-provenance-tracing.md, "Install trace"; security path: app control allows traced programs of an approved app). |
 | `inventory.rs` | Inventory for Windows and Linux (PLAN.md, "Device inventory"): the same sections as Android (`hardware`, `os`, `apps`, `security`, `network`, `mdm`), plus `security_tools`, `containers` and `pnp_devices` (Windows, Linux, FreeBSD), sent … |
 | `kept.rs` | Unenroll that keeps the hardening (docs/contracts/v1.md §21; PLAN.md, Unenrollment, mode "Release"): the `unenroll` command with `params.settings: "keep"` leaves the security settings in place and removes only what works while the device … |
@@ -91,6 +99,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `plugins/applications.rs` | `desktop.applications@1`: install, update or remove one application from a package in the content store (PLAN.md, Plugins: apps; README phase 5 exit test "install a catalog app"). |
 | `plugins/applications/components.rs` | What an app needs, installed before it (`mdm.components` of the app setting types, docs/design/app-dependencies.md): the Visual C++ runtime, .NET and other packages the server put into the app's own signed setting, in the order to install … |
 | `plugins/applications/package_set.rs` | Linux apps that bring what they need (`mdm.package_sets`, docs/design/app-dependencies.md "Linux packages"): the server sends, per distribution release, every package the app may need. |
+| `plugins/archive_apps.rs` | `windows.archive_app@1`: apps that come as a zip file or a single program (docs/design/archive-apps-and-script-packages.md). |
 | `plugins/branding.rs` | `desktop.branding@1`: the organisation's images on Windows and Linux (PLAN.md, "Branding images"): desktop wallpaper, lock screen, a Windows screensaver, a Linux boot splash and the Windows "About" logo and support details. |
 | `plugins/ca_certificates.rs` | `desktop.ca_certificates@1`: CA certificates in the machine trust store (PLAN.md, Plugins: certificates with Windows system and user scopes; this is the machine scope). |
 | `plugins/conf.rs` | Editing configuration files the agent shares with the system: the agent's lines live in one marked block at the end, and lines it overrides are commented out with a marker, so removing the setting gives back the file exactly as it was. |
@@ -99,6 +108,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `plugins/driver_packages.rs` | `desktop.driver_package@1`: one driver package from a feed on Linux or FreeBSD, installed where the device has hardware it serves, or held for a block (docs/design/driver-updates-on-every-platform.md). |
 | `plugins/driver_updates.rs` | `windows.driver_updates@1`: install the driver updates approved for the device's group from the MDM's content store, and roll them back (PLAN.md, "Driver updates from Windows Update"). |
 | `plugins/firewall.rs` | `desktop.firewall@1`: the host firewall on, a default for incoming connections, and allow and block rules (PLAN.md, Plugins: firewall). |
+| `plugins/firmware_updates.rs` | `linux.firmware_updates@1`: install the firmware approved for the device's group through fwupd (docs/design/linux-firmware-updates-fwupd.md). |
 | `plugins/freebsd.rs` | FreeBSD settings (docs/design/freebsd-agent.md): `freebsd.sysctl@1`, `freebsd.rc_conf@1`, `freebsd.pf@1` and `freebsd.updates@1`, and the FreeBSD side of the reused `desktop.` types (`desktop.password@1` through `login.conf` and … |
 | `plugins/group_policy.rs` | `windows.group_policy@1`: local group policy without a domain (PLAN.md, "Windows group policy without a domain"): the agent writes the local `Registry.pol` (machine, or the one for all users) natively, bumps `gpt.ini` so Windows sees a new … |
 | `plugins/k3s.rs` | `linux.k3s@1` and `linux.k3s_app@1`: a single-node Kubernetes (k3s) on a Linux device and Helm charts on it (docs/design/container-hosts-and-build-runners.md). |
@@ -151,10 +161,16 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `signin_factors.rs` | Second factors at the OS sign-in, the device's part (contract §35; docs/design/identity-sso-and-sign-in-security.md, "Second factors at the OS sign-in", "Lost factors and recovery"). |
 | `state.rs` | What the agent keeps between runs (PLAN.md, "Agent core": local state). |
 | `storage.rs` | The agent's storage budget and log controls (docs/design/storage-limits-and-logging-controls.md, "Agent storage job"; setting `mdm.agent_storage@1`). |
+| `store_launcher.rs` | "MyDM App Store" in the Start menu and the Linux app menu (docs/WINDOWS-LINUX.md "App store"). |
 | `sync.rs` | One sync round (docs/contracts/v1.md §5–7), the Rust twin of the Android `SyncEngine`: verify every envelope against the trust store, refuse downgrades and replays, keep only policies an accepted group manifest references by hash, merge, … |
 | `sys.rs` | The operating system as plugins see it: files, commands and (on Windows) the registry. |
 | `tray_start.rs` | The tray icon on every device with a desktop (owner, 15 Dec 2026; agent/README.md "Tray icon"). |
 | `update.rs` | Signed self-update with rollback (README phase 5; docs/contracts/v1.md §14). |
+| `usb_control/linux.rs` | Linux USB control watcher (contract §59.3): kernel uevents from a netlink socket (no libudev, no udev daemon needed) start a look at the devices present; a look every 30 seconds covers a socket that can't be opened or a missed event. |
+| `usb_control/mod.rs` | USB control on Windows and Linux (docs/design/usb-device-control.md, "Build spec: USB control on Windows and Linux"; setting `desktop.usb_control@1`, contract §59, rules in `mdm_core::usb_control`). |
+| `usb_control/sysfs.rs` | Linux USB control through sysfs (contract §59.3): devices from `/sys/bus/usb/devices`, the kernel's USB authorization (`authorized_default`, `interface_authorized_default`, per device and per interface `authorized`, the mechanism USBGuard … |
+| `usb_control/winbus.rs` | Windows USB control (contract §59.3): Windows' own device installation restrictions under `HKLM\SOFTWARE\Policies\Microsoft\Windows\DeviceInstall\Restrictions`, enforced by Plug and Play also while the agent is stopped, and the read-only … |
+| `usb_control/windows.rs` | Windows USB control: the native device list (Configuration Manager calls that Windows 7 already has, so the Windows 7 build keeps its imports) and the watcher, which looks every two seconds. |
 | `user_messages.rs` | Messages from IT for the people at this device, shown as native notifications by the tray (contract §60, docs/design/progress-and-notifications-on-devices.md "Build spec: messages to device users in native notifications"). |
 | `usersync.rs` | Settings sync relay (docs/design/user-settings-sync.md, "Where the code runs"; contract docs/contracts/v1.md §36.5): the person's own `mydm-sync` encrypts, decrypts and merges; the agent only passes its calls on to `/device/v1/user-sync/*` … |
 | `virtualization.rs` | Finds out whether this device is a physical machine, a virtual machine or a container, which hypervisor runs it and which of its guest tools are there (`mdm_core::virtualization`, docs/contracts/v1.md §49.1). |

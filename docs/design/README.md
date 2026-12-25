@@ -19,9 +19,11 @@ One file per part of MyDM: what it does, how it works, its rules and decisions. 
 | [Offline content](offline-content.md) | [Pass-through downloads (proxy instead of storing)](offline-content.md#pass-through-downloads-proxy-instead-of-storing) |
 | [Driver updates on every platform](driver-updates-on-every-platform.md) | Linux and FreeBSD hardware and driver packages, rules per platform (spec awaiting approval, 21 Dec 2026) |
 | [Windows updates from the WSUS catalog](windows-updates-from-the-wsus-catalog.md) | [Distribution through the WSUS channel](windows-updates-from-the-wsus-catalog.md#distribution-through-the-wsus-channel) · [Driver updates from Windows Update (planned 1 Dec 2026; built on branch `feature/driver-updates`, 2 Dec 2026, Windows 11 lab VM 10/10)](windows-updates-from-the-wsus-catalog.md#driver-updates-from-windows-update-planned-1-dec-2026-built-on-branch-featuredriver-updates-2-dec-2026-windows-11-lab-vm-1010) |
-| [Linux firmware updates (fwupd)](linux-firmware-updates-fwupd.md) | Planned (8 Dec 2026): firmware from the LVFS approved per group and installed with `fwupdmgr`; spec awaits the owner's approval |
+| [Linux firmware updates (fwupd)](linux-firmware-updates-fwupd.md) | Planned (8 Dec 2026): firmware from the LVFS approved per group and installed with `fwupdmgr`; building approved by the owner 24 Dec 2026, built on `feature/linux-firmware` |
 | [App lifecycle and internal app store](app-lifecycle-and-internal-app-store.md) | — |
+| [Apps from archives and script packages](archive-apps-and-script-packages.md) | Spec of 24 Dec 2026, awaiting the owner's approval: zip files and single programs from Chocolatey and winget unpacked by the agent, scripts only of the organization's own |
 | [App dependencies](app-dependencies.md) | Spec of 12 Dec 2026, being built: what an app needs is tracked, approved and installed with it (Chocolatey, winget, apt, dnf) |
+| [Remove installed apps](remove-installed-apps.md) | Part 1 built: an installed app removed through a policy. Part 2, Windows programs without a silent uninstaller, waits for the owner's approval |
 | [Application templates (pre-approved app bundles)](application-templates-pre-approved-app-bundles.md) | — |
 | [Runtime templates (Visual C++, .NET)](runtime-templates.md) | — |
 | [Container hosts and build runners](container-hosts-and-build-runners.md) | Built on `feature/container-hosts` (13 Dec 2026): k3s, Helm charts, GitLab Runner, Docker and build tools |
@@ -97,6 +99,7 @@ One file per part of MyDM: what it does, how it works, its rules and decisions. 
 | [Branding images](branding-images.md) | — |
 | [Virtual machine guests: detection, guest tools and serial console](virtual-machine-guests.md) | — |
 | [Icon styles](icon-styles.md) | The six icon sets (iOS, iOS classic, Windows 7, Metro, Windows 11, Material), the design grid, colours, and how to add an icon (5 Dec 2026) |
+| [User groups: policies that follow a person](user-groups.md) | Building approved 24 Dec 2026, on branch `feature/user-groups`: groups of device users, filled by hand or from the identity provider, whose policies reach their devices |
 | [Device users](device-users.md) | — |
 | [User sign-in on enrolled devices and kiosk hardening](user-sign-in-on-enrolled-devices-and-kiosk-hardening.md) | [Where the person signs in](user-sign-in-on-enrolled-devices-and-kiosk-hardening.md#where-the-person-signs-in) · [Passwords](user-sign-in-on-enrolled-devices-and-kiosk-hardening.md#passwords) · [Accounts and policy](user-sign-in-on-enrolled-devices-and-kiosk-hardening.md#accounts-and-policy) · [Kiosk hardening and templates](user-sign-in-on-enrolled-devices-and-kiosk-hardening.md#kiosk-hardening-and-templates) · [Server and API](user-sign-in-on-enrolled-devices-and-kiosk-hardening.md#server-and-api) · [Not in this step](user-sign-in-on-enrolled-devices-and-kiosk-hardening.md#not-in-this-step) |
 | [OIDC user enrollment and group-based policies](oidc-user-enrollment-and-group-based-policies.md) | — |

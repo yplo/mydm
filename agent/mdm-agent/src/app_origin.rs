@@ -183,7 +183,7 @@ fn inside(path: &str, folders: &[String]) -> bool {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Installed {
     pub app_id: Uuid,
-    /// msi, exe, deb, rpm, apk, pkg
+    /// msi, exe, deb, rpm, apk, pkg, archive (`product_code` names its entry in the registry)
     pub format: String,
     /// As the OS reports it; `None` until the first round that sees it (a restart was pending).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -742,7 +742,7 @@ pub fn annotate(sections: &mut BTreeMap<String, Value>, dir: &Path) {
         let hit = origins.values().find(|o| {
             same(o.version.as_deref(), version.as_deref())
                 && match o.format.as_str() {
-                    "msi" if o.product_code.is_some() => o
+                    "msi" | "archive" if o.product_code.is_some() => o
                         .product_code
                         .as_deref()
                         .is_some_and(|c| key.eq_ignore_ascii_case(&format!("win:{c}"))),

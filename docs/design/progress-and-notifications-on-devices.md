@@ -65,6 +65,7 @@ When updates or apps are ready and need the user's timing (a restart, or closing
 **Contents**
 
 - [Build spec: install prompts on Android](#build-spec-install-prompts-on-android)
+- [Build spec: install prompts on Windows and Linux](#build-spec-install-prompts-on-windows-and-linux)
 - [Build spec: messages to device users in native notifications](#build-spec-messages-to-device-users-in-native-notifications)
 <!-- toc:end -->
 
@@ -132,6 +133,65 @@ The states are the decisions of `core/InstallPrompts.decide` (`ask`, `snoozed`, 
 **Tests.** The decision table in both languages. Emulator: an update of an app in use asks and doesn't install; **Later** holds it, also while locked; **Install now** installs; not in use installs quietly; no snooze left shows no **Later**; the countdown at the deadline; a restart waits for an answer; a critical update installs at once; business hours show no prompt; everything gone with the policy. An older agent reports the setting `unsupported` and stays compliant.
 
 **Chosen by the owner.** The defaults (3 times, 72 hours, 15 minutes), and that a restart waits for an answer or the deadline instead of happening while the phone lies locked, as **Restart when allowed** does today.
+
+## Build spec: install prompts on Windows and Linux
+
+Status: approved by the owner 23 Dec 2026. The agent is built on `feature/desktop-prompts`, the tray on `feature/desktop-prompts-tray` on top of the native messages (contract §60); lab runs are left. Contract: §56.6. No migration, no new route. Security path: a new operation on the local agent socket, so the code needs the owner's review.
+
+**What is missing today.** On a PC an app update installs as soon as it is due and may close the program somebody is working in. [Business hours](business-hours-and-activity-aware-updates.md) can hold it back, but nobody is asked. A restart the agent starts itself gives a warning of a few minutes that can't be put off.
+
+**Setting.** The same `mdm.install_prompts@1`, with the same four fields and defaults (3 times, 72 hours, 15 minutes, 30 % battery). Its `x-platforms` gets `windows` and `linux`. Older desktop agents report it `unsupported`, which counts as compliant, and go on as before. A policy published for Android only keeps its platforms, so nothing changes on PCs by itself.
+
+**What asks.**
+
+| Waiting | Asks? |
+| --- | --- |
+| A newer version of a required app that is installed (`desktop.applications@1`, `desktop.app_upgrade@1`) | Yes, while somebody uses the PC. After 10 minutes without input it installs quietly |
+| A restart sent as **Restart when allowed**, or one the update schedule starts because updates need it | Yes, while anybody is signed in at the desktop, also when the screen is locked: open work would be lost |
+| The same restart with nobody signed in | No: it restarts when the schedule allows, as today |
+| First install, an install somebody asked for in the App Store, a removal | No |
+| What an app needs, a shared runtime (Visual C++, .NET) or k3s | No: it follows the schedule only |
+| An app marked critical or sent with **Force now** | No: it installs at once |
+| Windows updates, drivers and the agent itself | No: they install in the background, and only the restart they need asks |
+| **Restart** without "when allowed", a security command | No |
+| A kiosk, a server without a desktop, FreeBSD | No: they follow the schedule only |
+
+**Who is asked.** The service decides and keeps the time; the tray only shows the question and passes on the answer.
+
+- Everybody signed in at the desktop sees the same question. **Now** or **Later** from any one of them counts for the PC, except that a restart waits for the others too: while a second person is signed in, **Restart now** says so and needs a second click.
+- Signed in but no tray has asked for its status for 10 minutes: nobody can be asked. App updates install when the PC isn't in use. The deadline of 72 hours still runs, and the restart then comes with the operating system's own warning for the length of the countdown.
+- Closing the notification is no answer. It is shown again after 4 hours and when the countdown begins, and the tray menu has an entry for it all the time.
+
+**The prompt.** One for everything that waits, as on Android.
+
+| | Question | Countdown |
+| --- | --- | --- |
+| Windows 10 and 11 | Toast with **Install now** or **Restart now** and a choice for **Later** | A window on top with the time left and **Now** |
+| Windows 7 to 8.1 | A window with the same buttons (no toasts with buttons there) | The same window |
+| Linux desktops | Notification with buttons where the server supports them, else the tray menu entry | A critical notification, updated every minute |
+
+**Later** offers 1 hour, 4 hours and tomorrow at 08:00, only what ends before the countdown. No new question appears during a presentation, a full-screen program or a call, as far as the tray's activity report knows; the countdown does appear.
+
+**With business hours.** As on Android: the schedule is asked first, and its hold for a PC in use becomes the question. The schedule's own longest wait stays in force, and when it ends the countdown comes first. The schedule's `restart_warning_minutes` applies only where this setting doesn't.
+
+**Local socket** (`agent_local@1`, additive):
+
+- `Status.prompt`, absent while nothing waits: `{id, names, restart, deadline, snoozes_left, later: [{kind, until}], countdown_until, snoozed_until, needs_power, others_signed_in}`. Sent only to callers signed in at the desktop.
+- Operation `prompt_answer` with `id`, `answer` (`now` or `later`) and `later` (the `kind`), and `others_ok` for a restart while somebody else is signed in. The service works out the time from `kind`; the client never sends one. An `id` that no longer waits is refused with `gone`, so an old notification never accepts something new.
+- The caller's account comes from the connection. Service accounts, remote callers and people not signed in at the desktop are refused.
+- Older services answer `unsupported` and never send `prompt`; older trays ignore the field, which is the case "nobody can be asked" above. For that the tray says on `status` that it can show prompts (`prompts: true`).
+
+**Reports.** The same three events as Android (§56.4), with `by`, the account that answered, in `install_prompt_answered`. The app's setting stays `pending` with the reason.
+
+**Time.** The state is `mdm_core::install_prompts::State` in `install-prompts.json`, readable only by the service. A clock set back never makes a wait longer than was chosen. **Now** and the end of a countdown wake the service at once; it doesn't wait for the next round.
+
+**Code.** `agent/mdm-agent/src/install_prompts.rs`, a gate beside `schedule` that `applications.rs` and `restart_round` ask after `schedule::check`, using the shared `decide` and `later` unchanged. Battery level: `GetSystemPowerStatus` and `/sys/class/power_supply/*/capacity`. The tray's activity report is also wanted while this setting applies. The words in every language in `mdm-ui-core`. The tray: `ui/mdm-tray/src/poll.rs` (when to show it, the answer and what a refusal means), `toast.rs` and `win.rs` (toast, window), `linux.rs` (notification and its buttons), and the words in `ui/mdm-ui-core/src/prompt.rs`. The menu entry is a submenu with the same text and answers, so the question can be answered where neither a notification nor a dialog program works. A window's **Close** is what Enter presses, so nobody restarts by typing on, and a countdown that was closed isn't put back every minute.
+
+**Left out.** **Install and shut down**, **Install at next shutdown** and closing one app gently before its update; each can follow without changing what is above.
+
+**Tests.** The gate with `FakeSys`: every row of the table, somebody else signed in, no tray, an old `id`, a caller who isn't at the desktop, the clock set back, a restart of the service during a countdown. Lab: Windows 11 VM and an Ubuntu GNOME VM with the test app: asked while in use, quiet when idle, **Later**, **Now**, the deadline, a restart with one and with two people signed in, and nothing left once the setting is dropped.
+
+**Chosen by the owner.** What stands above: the same defaults as on Android, any signed-in person may answer for the PC, and a restart with nobody signed in doesn't wait.
 
 ## Build spec: messages to device users in native notifications
 

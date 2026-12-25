@@ -3,6 +3,7 @@
   "$id": "mdm:setting/mdm.removal_request@1",
   "title": "Removal requests",
   "description": "Lets people ask, from the MyDM tray icon or app, to take their device out of management. An admin approves or declines each request under Devices, Removal requests. Without this setting nobody can ask. Design docs/design/removal-requests.md.",
+  "x-user-groups": false,
   "x-category": "Agent",
   "x-platforms": [
     "windows",

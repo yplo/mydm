@@ -11,7 +11,7 @@ use crate::text;
 use chrono::{DateTime, Utc};
 use mdm_core::admin_access::GrantState;
 use mdm_core::device_sso::{SessionState, TrayStatus};
-use mdm_core::local::{AdminAccess, Status};
+use mdm_core::local::{AdminAccess, Status, UpdatePrompt};
 use mdm_core::removal::{RemovalStatus, RequestState};
 
 /// What choosing an entry does.
@@ -64,6 +64,12 @@ pub enum Action {
     RequestRemoval,
     /// Take the waiting request back.
     WithdrawRemoval,
+    /// The answer to `Status::prompt` (its `id`): go ahead, or `later` (the kind of one of its
+    /// choices; contract §56.6).
+    AnswerPrompt {
+        id: String,
+        later: Option<String>,
+    },
 }
 
 /// A themed icon name (freedesktop names, for Linux menus).
@@ -89,12 +95,13 @@ pub fn picture(e: &Entry) -> Option<&'static str> {
             Action::OpenApps(_) => Some("store"),
             Action::TroubleshootConnection => Some("support"),
             Action::BlockedApp(_) => Some("noncompliant"),
-            Action::Hide | Action::SetLanguage(_) => None,
+            Action::Hide | Action::SetLanguage(_) | Action::AnswerPrompt { .. } => None,
         },
         Entry::Submenu { icon, .. } => match *icon {
             "preferences-system" => Some("settings"),
             "action-unavailable" => Some("noncompliant"),
             "help-about" => Some("info"),
+            "system-software-update" => Some("update"),
             _ => None,
         },
         _ => None,
@@ -181,6 +188,37 @@ fn work_apps(s: &TrayStatus) -> Vec<Entry> {
     }
 }
 
+/// The question before updates and restarts, there for as long as something waits: what it says
+/// and its answers, so it can be answered without any notification.
+fn update_prompt(p: &UpdatePrompt, now: DateTime<Utc>) -> Entry {
+    let v = crate::prompt::view(p, now);
+    let mut entries: Vec<Entry> = v
+        .body
+        .lines()
+        .map(|l| Entry::Label(l.to_string()))
+        .collect();
+    let answer = |label: String, later: Option<String>| Entry::Item {
+        label,
+        enabled: true,
+        icon: "",
+        action: Action::AnswerPrompt {
+            id: p.id.clone(),
+            later,
+        },
+        default: false,
+    };
+    if v.now.is_some() || !v.later.is_empty() {
+        entries.push(Entry::Separator);
+    }
+    entries.extend(v.now.map(|l| answer(l, None)));
+    entries.extend(v.later.into_iter().map(|(kind, l)| answer(l, Some(kind))));
+    Entry::Submenu {
+        label: crate::prompt::menu_label(p, now),
+        icon: "system-software-update",
+        entries,
+    }
+}
+
 /// Removal from management: ask, wait for the answer, or the time left before the device leaves.
 fn removal(r: &RemovalStatus) -> Vec<Entry> {
     let item = |label: String, action: Action| Entry::Item {
@@ -220,6 +258,9 @@ pub fn build_with(
     let mut m = vec![Entry::Label(head)];
     if let Some(s) = status.filter(|s| s.enrolled) {
         m.push(Entry::Label(text::sync_line(s, now)));
+        if let Some(p) = &s.prompt {
+            m.push(update_prompt(p, now));
+        }
         if let Some(n) = &s.startup_pin {
             m.push(Entry::Item {
                 label: if n.pin {
@@ -568,6 +609,66 @@ mod tests {
         let m = menu(Some(r));
         assert!(m.contains(&"This device leaves management in 2 minutes".to_string()));
         assert!(!m.contains(&"Withdraw removal request".to_string()));
+    }
+
+    #[test]
+    fn waiting_updates_can_be_answered_from_the_menu() {
+        let _g = crate::text::tests::LANG_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        i18n::set_language("en");
+        let now = Utc::now();
+        let mut s = Status {
+            enrolled: true,
+            ..Default::default()
+        };
+        let asked = |s: &Status| {
+            build(Some(s), None, now).into_iter().find_map(|e| match e {
+                Entry::Submenu {
+                    label,
+                    icon: "system-software-update",
+                    entries,
+                } => Some((label, entries)),
+                _ => None,
+            })
+        };
+        assert_eq!(asked(&s), None);
+        s.prompt = Some(UpdatePrompt {
+            id: "a".into(),
+            names: vec!["Zoom".into()],
+            snoozes_left: 1,
+            later: vec![mdm_core::local::LaterChoice {
+                kind: "one_hour".into(),
+                until: now + chrono::Duration::hours(1),
+            }],
+            ..Default::default()
+        });
+        let (label, entries) = asked(&s).expect("the question");
+        assert_eq!(label, "Updates are ready");
+        assert_eq!(
+            labels(&entries)[..],
+            [
+                "Zoom",
+                "Installing closes these apps if they are open.",
+                "You can put it off 1 more time.",
+                "-",
+                "Install now",
+                "In 1 hour",
+            ]
+        );
+        assert!(matches!(
+            &entries[5],
+            Entry::Item { action: Action::AnswerPrompt { id, later: Some(l) }, .. }
+                if id == "a" && l == "one_hour"
+        ));
+        // Only waiting for the charger: nothing to choose.
+        s.prompt = Some(UpdatePrompt {
+            restart: true,
+            needs_power: Some(30),
+            ..Default::default()
+        });
+        let (_, entries) = asked(&s).expect("the reason");
+        assert!(entries.iter().all(|e| matches!(e, Entry::Label(_))));
     }
 
     #[test]

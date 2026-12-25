@@ -5,11 +5,12 @@
 // rollout per group (PLAN.md, "Upstream updates: quarantine, then automatic or manual approval").
 import { DurationInput, formatDuration } from "./duration";
 import { useEffect, useRef, useState } from "react";
-import { Ban, ClipboardList, CircleAlert, FileCode2, Gavel, Trash2, Hourglass, ListFilter, Plus, RefreshCw, Rss, Save, Send, ShieldCheck, Undo2, Users, Zap } from "lucide-react";
+import { ArrowDown, ArrowUp, Ban, ClipboardList, CircleAlert, FileCode2, Gavel, Trash2, Hourglass, ListFilter, Plus, RefreshCw, Rss, Save, Send, ShieldCheck, Undo2, Users, Zap } from "lucide-react";
 import { api } from "./api";
 import { AppIcon } from "./appIcon";
+import { ModeChoice } from "./policyAppRow";
 import { fail, Msg, useLoad, type Flash } from "./pages";
-import { Empty, InnerLink, Note, ObjLink, Section, Stat, Status } from "./ui";
+import { Empty, InnerLink, Note, ObjLink, platformLabel, Section, Stat, Status } from "./ui";
 import { t, tj, tn } from "./i18n";
 import { formChanges } from "./changes";
 import { SaveBar } from "./saveBar";
@@ -35,6 +36,9 @@ export interface Feed {
   visibility?: "public" | "private" | null;
   /** The feed publishes a list staging reads whole (an index or catalog), so it can be refreshed. */
   refreshable?: boolean;
+  platform?: string;
+  /** Place among the platform's feeds when several have the same app; none for Linux and FreeBSD. */
+  order?: number | null;
   /** What staging read of that list, and a refresh queued or running. */
   index?: FeedIndex | null;
 }
@@ -145,12 +149,21 @@ interface Upstream {
   listed: boolean;
   review: string[];
   convert_error?: string;
-  resolved?: { script?: string; dropped?: string[]; installer?: { url?: string; embedded?: string; installer_type?: string; checksum?: { algorithm: string } } };
+  resolved?: { script?: string; dropped?: string[]; installer?: { url?: string; embedded?: string; nested?: string; installer_type?: string; checksum?: { algorithm: string }; archive?: ArchivePlan } };
   setting?: Record<string, unknown>;
   approved_by?: string;
   approval_rule?: string;
   /** Newest malware scan result per scanner. */
   scans?: ScanResult[];
+}
+
+/** A zip file or single program, as staging read it. */
+export interface ArchivePlan {
+  kind: "zip" | "program";
+  root?: string | null;
+  commands?: { path: string; name: string }[];
+  shortcuts?: { path: string; name: string; args?: string }[];
+  programs?: { path: string; signer?: string | null }[];
 }
 
 export interface ScanResult {
@@ -232,9 +245,12 @@ interface Preset {
 /** f-droid.org's repository signing key, as F-Droid publishes it (f-droid.org/docs, the F-Droid client). */
 export const FDROID_FINGERPRINT = "43238D512C1E5EB2D6569F4A3AFBF5523418B82E0A3ED1552770ABB9A9C9CCAB";
 
+/** Whether a version's policy value is a zip file or a single program (it has no installer). */
+export const isArchive = (value?: Record<string, unknown>) => typeof value?.folder === "string" && typeof value?.kind === "string";
+
 /** The setting type a tracked app's versions go into policies as. */
-export const settingTypeOf = (kind: string) =>
-  ({ fdroid: "android.applications@1", alpine: "linux.apk_package@1", freebsd: "freebsd.pkg_package@1" })[kind] ?? "desktop.applications@1"; // i18n-ignore
+export const settingTypeOf = (kind: string, value?: Record<string, unknown>) =>
+  isArchive(value) ? "windows.archive_app@1" : ({ fdroid: "android.applications@1", alpine: "linux.apk_package@1", freebsd: "freebsd.pkg_package@1" })[kind] ?? "desktop.applications@1"; // i18n-ignore
 
 /** Feeds whose packages only go into policies to install: no app store and no upgrade-only setting. */
 export const installOnlyKind = (kind?: string) => kind === "alpine" || kind === "freebsd";
@@ -262,6 +278,54 @@ const STATUS_LABEL: Record<string, string> = {
   withdrawn: t("Withdrawn upstream"),
   needs_review: t("Needs review"),
 };
+
+/** Which feed goes first when several of one platform have the same app. Saved at once, like Pause. */
+function FeedOrder({ feeds, reload, onMsg }: { feeds: Feed[]; reload: () => void; onMsg: (m: Flash) => void }) {
+  const [busy, setBusy] = useState(false);
+  const save = async (platform: string, ids: string[]) => {
+    setBusy(true);
+    try {
+      await api.put("/app-feeds/order", { platform, feeds: ids });
+      reload();
+    } catch (e) {
+      onMsg(fail(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const lists = ["windows", "android"]
+    .map((p) => ({ platform: p, list: feeds.filter((f) => f.platform === p && f.order).sort((a, b) => a.order! - b.order!) }))
+    .filter((x) => x.list.length > 1);
+  if (!lists.length) return null;
+  const swap = (l: Feed[], i: number) => l.map((f, n) => (n === i ? l[i + 1] : n === i + 1 ? l[i] : f).id);
+  return (
+    <fieldset>
+      <legend>{t("Order of feeds")}</legend>
+      <p className="hint">{t("When several feeds surely have the same app, MyDM suggests the package of the feed that comes first. Apps you track already stay with their feed.")}</p>
+      {lists.map(({ platform, list }) => (
+        <div key={platform}>
+          <strong>{platformLabel(platform)}</strong>
+          <ol>
+            {list.map((f, i) => (
+              <li key={f.id}>
+                <span className="row">
+                  <button className="icon-only" disabled={busy || i === 0} aria-label={t("Move {name} up", { name: f.name })} onClick={() => save(platform, swap(list, i - 1))}>
+                    <ArrowUp size={16} aria-hidden="true" />
+                  </button>
+                  <button className="icon-only" disabled={busy || i === list.length - 1} aria-label={t("Move {name} down", { name: f.name })} onClick={() => save(platform, swap(list, i))}>
+                    <ArrowDown size={16} aria-hidden="true" />
+                  </button>
+                  <span>{f.name}</span>
+                  {!f.enabled && <span className="muted">{t("Paused")}</span>}
+                </span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      ))}
+    </fieldset>
+  );
+}
 
 /** Settings > App feeds: where apps and their new versions come from, each with how many apps it
  * provides and a Refresh that reads its list again in the background. */
@@ -455,6 +519,7 @@ export function Feeds({ feeds, reload, go }: { feeds: Feed[] | null; reload: () 
           </tbody>
         </table>
       )}
+      {feeds && <FeedOrder feeds={feeds} reload={reload} onMsg={setMsg} />}
       {presets && presets.length > 0 && (
         <>
           <label className="field">
@@ -925,6 +990,7 @@ function VersionRow({ sid, v, needs, onDone, kind }: { sid: string; v: Upstream;
               {v.resolved.installer.checksum && `, ${v.resolved.installer.checksum.algorithm} checked`}
             </div>
           )}
+          {v.resolved?.installer?.archive && <ArchiveLines a={v.resolved.installer.archive} />}
         </td>
         <td className="nowrap">
           {(v.resolved?.script || v.setting) && (
@@ -966,7 +1032,7 @@ function VersionRow({ sid, v, needs, onDone, kind }: { sid: string; v: Upstream;
             {v.setting && (
               <>
                 <p className="small-text">
-                  {tj("Policy value ({type}):", { type: <span className="mono">{settingTypeOf(kind)}</span> })}
+                  {tj("Policy value ({type}):", { type: <span className="mono">{settingTypeOf(kind, v.setting)}</span> })}
                 </p>
                 <JsonToggle value={v.setting} name="setting" pageKey="appUpdateSetting" />
               </>
@@ -992,6 +1058,29 @@ function VersionRow({ sid, v, needs, onDone, kind }: { sid: string; v: Upstream;
           </td>
         </tr>
       )}
+    </>
+  );
+}
+
+/** What an app without an installer puts on a PC: its commands, Start menu entries and who signed its programs. */
+function ArchiveLines({ a }: { a: ArchivePlan }) {
+  const signer = (path: string) => a.programs?.find((p) => p.path === path)?.signer;
+  const signed = (path: string) => {
+    const s = signer(path);
+    return s ? t("signed by {signer}", { signer: s }) : t("not signed");
+  };
+  return (
+    <>
+      {(a.commands ?? []).map((c) => (
+        <div key={`c-${c.name}`} className="small-text muted">
+          {t("Command {name}", { name: c.name })} ({signed(c.path)})
+        </div>
+      ))}
+      {(a.shortcuts ?? []).map((s) => (
+        <div key={`s-${s.name}`} className="small-text muted">
+          {t("Start menu entry {name}", { name: s.name })} ({signed(s.path)})
+        </div>
+      ))}
     </>
   );
 }
@@ -1087,7 +1176,7 @@ export function AppUpdateDetail({ id, embedded, go }: { id: string; embedded?: b
   const [d, err, reload] = useLoad<{ source: Source; versions: Upstream[]; groups: GroupState[]; rollouts: Rollout[]; installed?: { version: string; devices: number }[] }>(`/app-updates/sources/${id}`);
   const [deps, reloadDeps] = useDependencies(id);
   const [msg, setMsg] = useState<Flash>(null);
-  const [edit, setEdit] = useState<Partial<Source> & { display_name?: string; version_source?: string; abis?: string[] } | null>(null);
+  const [edit, setEdit] = useState<Partial<Source> & { display_name?: string; version_source?: string; installer?: string; abis?: string[] } | null>(null);
   const done = (m: Flash) => {
     setMsg(m);
     reload();
@@ -1096,7 +1185,7 @@ export function AppUpdateDetail({ id, embedded, go }: { id: string; embedded?: b
   if (err) return <Note tone="bad">{err}</Note>;
   if (!d) return null;
   const s = d.source;
-  const base = { ...s, display_name: (s.prefs.display_name as string) ?? "", version_source: (s.prefs.version_source as string) ?? "", abis: (s.prefs.abis as string[] | undefined) ?? ABIS };
+  const base = { ...s, display_name: (s.prefs.display_name as string) ?? "", version_source: (s.prefs.version_source as string) ?? "", installer: s.prefs.installer === "exe" ? "exe" : "", abis: (s.prefs.abis as string[] | undefined) ?? ABIS };
   const e = edit ?? base;
   const changes = formChanges<typeof e>(base, e, {
     approval: {
@@ -1114,12 +1203,13 @@ export function AppUpdateDetail({ id, embedded, go }: { id: string; embedded?: b
       label: t("Installed version comes from (EXE)"),
       text: (v) => (v === "display" ? t("The source's Apps-and-features version") : v === "file" ? t("The installer file's version") : v === "upstream" ? t("The package version") : t("Best guess")),
     },
+    installer: { label: t("Installer type, where the package has both"), text: (v) => (v === "exe" ? "EXE" : "MSI") }, // i18n-ignore
     include_prerelease: t("Include pre-release versions"),
     sync_details: { label: t("Take the icon and description from the feed (untick to keep your own)"), text: (v) => (v === false ? t("No") : t("Yes")) },
   });
   const save = async (resume = false) => {
     const prefs: Record<string, unknown> = { ...s.prefs };
-    for (const k of ["display_name", "version_source"] as const) {
+    for (const k of ["display_name", "version_source", "installer"] as const) {
       if (e[k]) prefs[k] = e[k];
       else delete prefs[k];
     }
@@ -1207,7 +1297,7 @@ export function AppUpdateDetail({ id, embedded, go }: { id: string; embedded?: b
           </button>
         </Note>
       )}
-      <AddToPolicy sourceId={s.id} name={s.name} packageId={s.package_id} onDone={done} installOnly={installOnlyKind(s.feed_kind)} go={go} />
+      <AddToPolicy sourceId={s.id} name={s.name} packageId={s.package_id} onDone={done} installOnly={installOnlyKind(s.feed_kind) || isArchive(d.versions.find((v) => v.setting)?.setting)} go={go} />
       {deps && <NeedsSection id={id} name={s.name} d={deps} onDone={done} />}
       <Section title={t("Rules")} icon={ShieldCheck}>
         <div className="row">
@@ -1254,6 +1344,16 @@ export function AppUpdateDetail({ id, embedded, go }: { id: string; embedded?: b
             </select>
           </label>
         </div>
+        {s.feed_kind.startsWith("winget") && (
+          <label className="field">
+            <span className="label">{t("Installer type, where the package has both")}</span>
+            <select value={e.installer} onChange={(x) => setEdit({ ...e, installer: x.target.value })}>
+              <option value="">MSI</option> {/* i18n-ignore */}
+              <option value="exe">EXE</option> {/* i18n-ignore */}
+            </select>
+            <span className="hint">{t("Choose the type your devices already have: the other type is installed beside it, and the app is then listed twice. Versions not approved yet are fetched again; approved ones stay as they are.")}</span>
+          </label>
+        )}
         {s.feed_kind === "fdroid" && (
           <div className="row">
             <label className="field">
@@ -2170,15 +2270,7 @@ function AddToPolicy({ sourceId, name, packageId, onDone, installOnly, go }: { s
             ))}
           </select>
         </label>
-        <label className="field">
-          <span className="label">{t("On devices")}</span>
-          <select value={mode} onChange={(e) => setMode(e.target.value)}>
-            {!installOnly && <option value="upgrade">{t("Upgrade where installed: only devices that already have it, never installed fresh")}</option>}
-            <option value="install">{t("Install everywhere: every device in the groups")}</option>
-            {!installOnly && <option value="store">{t("Offer in the app store: users install it themselves")}</option>}
-            {guest && <option value="vm">{t("Virtual machines only: installed where the hypervisor matches")}</option>}
-          </select>
-        </label>
+        <ModeChoice modes={installOnly ? ["install"] : guest ? ["upgrade", "install", "store", "vm"] : ["upgrade", "install", "store"]} value={mode} onChange={setMode} />
       </div>
       <button className="primary" disabled={!policy} onClick={add}>
         <Plus size={16} aria-hidden="true" /> {t("Add the newest approved version")}

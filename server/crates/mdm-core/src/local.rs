@@ -123,6 +123,19 @@ pub struct Request {
     /// pages through `store_list`; older services ignore it and send the list anyway).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub brief: bool,
+    /// `status`: this client shows `Status::prompt` and passes on the answer (the tray; contract
+    /// §56.6). The service then counts on it to ask the person. Older services ignore it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub prompts: bool,
+    /// `prompt_answer`: `now` or `later` (with `id` = the prompt's).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<String>,
+    /// `prompt_answer` with `later`: the `kind` of one of `UpdatePrompt::later`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub later: Option<String>,
+    /// `prompt_answer`: the person was told that others are signed in too and restarts anyway.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub others_ok: bool,
     /// `status`: this client shows `Status::messages` as notifications and answers
     /// `message_shown` (the tray; contract §60, added 22 Dec 2026). The service then counts on it
     /// to show messages from IT. Older services ignore it; one-shot clients leave it out.
@@ -191,6 +204,10 @@ impl Request {
             package: None,
             desktop: None,
             brief: false,
+            prompts: false,
+            answer: None,
+            later: None,
+            others_ok: false,
             notifies: false,
             recover: false,
             factor_id: None,
@@ -326,6 +343,10 @@ pub enum Op {
     SsoSignin,
     /// **Sign out of work apps**: ends the caller's SSO session and revokes its certificates.
     SsoSignout,
+    /// The person's answer to `Status::prompt` (`id`, `answer`, `later`, `others_ok`; contract
+    /// §56.6). Answered empty. Errors: `gone` (that question is no longer open), `others`
+    /// (somebody else is signed in: ask again with `others_ok`), `refused`.
+    PromptAnswer,
     /// The tray showed one of `Status::messages` (`id`) to its person (contract §60, added
     /// 22 Dec 2026). Answered empty, also for an id the service no longer holds; older services
     /// answer `unsupported`.
@@ -756,6 +777,10 @@ pub struct Status {
     /// agents leave it out and the tray hides **Troubleshoot connection…**).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network_check: Option<NetworkCheckStatus>,
+    /// What waits for the person's answer (contract §56.6), only for clients that say they show
+    /// it and people signed in at the computer. Older services leave it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<UpdatePrompt>,
     /// Removal requests: whether one can be sent, the newest one, and a running notice (absent
     /// while the policy doesn't allow them, and from older agents).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -780,6 +805,47 @@ pub struct NetworkCheckStatus {
     pub running: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last: Option<crate::netcheck::Report>,
+}
+
+/// Updates or a restart that wait for the person (contract §56.6). At most one of
+/// `countdown_until`, `needs_power` and `snoozed_until` is set; with none of them the person is
+/// asked now.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdatePrompt {
+    /// Another one once the prompt is about something else.
+    pub id: String,
+    /// The apps to update.
+    #[serde(default)]
+    pub names: Vec<String>,
+    #[serde(default)]
+    pub restart: bool,
+    /// When it happens anyway.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deadline: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub snoozes_left: u32,
+    /// What **Later** offers now; empty: there is no **Later**.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub later: Vec<LaterChoice>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snoozed_until: Option<DateTime<Utc>>,
+    /// The last warning: it goes ahead then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub countdown_until: Option<DateTime<Utc>>,
+    /// The restart waits for the charger or this much battery, in percent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs_power: Option<u32>,
+    /// Somebody else is signed in too: **Restart now** needs `others_ok`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub others_signed_in: bool,
+}
+
+/// One choice of **Later**: `one_hour`, `four_hours` or `tomorrow` (a client shows the time of one
+/// it doesn't know).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LaterChoice {
+    pub kind: String,
+    pub until: DateTime<Utc>,
 }
 
 /// Helpdesk details from `mdm.helpdesk@1`. Every field is off (absent) unless the admin set it.
@@ -878,6 +944,91 @@ pub struct SettingStatus {
     pub state: SettingState,
     #[serde(default)]
     pub detail: Option<String>,
+    /// What the setting is about, in the person's words: the app's or certificate's name
+    /// ([`setting_subject`]; added 25 Dec 2026, absent from older agents).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// For a setting that is about one app: what the policy wants of it and what is here (added
+    /// 25 Dec 2026, absent from older agents and for other settings).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<SettingApp>,
+}
+
+/// One app a setting is about ([`SettingStatus::app`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SettingApp {
+    pub want: AppWant,
+    /// The version the policy names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// The version found at the last check, `Some("")` when installed with no version known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installed_version: Option<String>,
+    /// The policy's version is to replace the installed one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub upgrade: bool,
+    /// The catalogue app (`mdm.app_id`): several settings can be about the same app.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_id: Option<String>,
+}
+
+/// What the policy wants of an app.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppWant {
+    /// Installed and kept installed.
+    Required,
+    /// Offered in the App Store.
+    Available,
+    /// Upgraded where it is installed, never installed fresh.
+    Upgraded,
+    /// Removed and kept off.
+    Removed,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+/// The name of what a setting is about, for lists of settings: the app it installs or the
+/// certificates it trusts. Only for types whose name the device shows anyway; `None` for every
+/// other type, so nothing else of a setting's value reaches the user's apps.
+pub fn setting_subject(setting_type: &str, value: &serde_json::Value) -> Option<String> {
+    let name = |v: &serde_json::Value| {
+        let s: String = v
+            .get("name")?
+            .as_str()?
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(80)
+            .collect();
+        let s = s.trim().to_string();
+        (!s.is_empty()).then_some(s)
+    };
+    match setting_type.split('@').next().unwrap_or(setting_type) {
+        "desktop.applications"
+        | "desktop.store_app"
+        | "desktop.app_upgrade"
+        | "desktop.web_app"
+        | "desktop.runtime"
+        | "desktop.driver_package"
+        | "linux.apk_package"
+        | "freebsd.pkg_package"
+        | "windows.vm_guest_app" => name(value),
+        "desktop.ca_certificates" => {
+            let names: Vec<String> = value
+                .get("certificates")?
+                .as_array()?
+                .iter()
+                .filter_map(name)
+                .collect();
+            match names.len() {
+                0 => None,
+                1..=3 => Some(names.join(", ")),
+                n => Some(format!("{}, +{}", names[..2].join(", "), n - 2)),
+            }
+        }
+        _ => None,
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -995,6 +1146,7 @@ pub fn setting_title(setting_type: &str) -> String {
         "desktop.temporary_admin" => "Temporary admin rights",
         "desktop.branding" => "Branding images",
         "desktop.app_control" => "App allow and block lists",
+        "desktop.usb_control" => "USB devices",
         "desktop.compliance_profile" => "Compliance checks",
         "desktop.signin_factor" => "Second factor at sign-in",
         "desktop.device_sso" => "Work apps",
@@ -1012,6 +1164,7 @@ pub fn setting_title(setting_type: &str) -> String {
         "linux.k3s_app" => "Apps on Kubernetes",
         "linux.kiosk" => "Kiosk",
         "linux.vm_guest_tools" => "Virtual machine guest tools",
+        "windows.archive_app" => "Apps without an installer",
         "windows.vm_guest_app" => "Virtual machine guest tools",
         "desktop.serial_console" => "Serial console",
         "windows.kiosk" => "Kiosk",
@@ -1031,8 +1184,10 @@ pub fn setting_title(setting_type: &str) -> String {
         "mdm.server_access" => "Reaching MyDM",
         "mdm.network_recovery" => "Network troubleshooter",
         "mdm.update_schedule" => "Business hours and update timing",
+        "mdm.install_prompts" => "Asking before updates and restarts",
         "windows.admin_templates" => "Administrative Templates",
         "windows.driver_updates" => "Driver updates",
+        "linux.firmware_updates" => "Firmware updates",
         "desktop.driver_package" => "Driver packages",
         "windows.pinned_apps" => "Pinned apps",
         "windows.remove_apps" => "Removed apps",
@@ -1107,12 +1262,50 @@ mod tests {
     }
 
     #[test]
+    fn settings_are_named_after_their_app_or_certificate() {
+        use serde_json::json;
+        let app = json!({"name": "ArtCraft\n Pro ", "install_args": ["/KEY=secret"]});
+        assert_eq!(
+            setting_subject("desktop.applications@1", &app).as_deref(),
+            Some("ArtCraft Pro")
+        );
+        assert_eq!(
+            setting_subject("desktop.applications@1", &json!({"name": " "})),
+            None
+        );
+        // Other types never hand out their value, whatever fields they have.
+        assert_eq!(
+            setting_subject("desktop.credential_rotation@1", &json!({"name": "admin"})),
+            None
+        );
+        let certs = |n: usize| {
+            let c: Vec<_> = (1..=n)
+                .map(|i| json!({"name": format!("CA {i}")}))
+                .collect();
+            setting_subject("desktop.ca_certificates@1", &json!({ "certificates": c }))
+        };
+        assert_eq!(certs(0), None);
+        assert_eq!(certs(2).as_deref(), Some("CA 1, CA 2"));
+        assert_eq!(certs(5).as_deref(), Some("CA 1, CA 2, +3"));
+        // An answer from an older agent has no name.
+        let s: SettingStatus =
+            serde_json::from_value(json!({"type": "a@1", "id": "x", "state": "compliant"}))
+                .unwrap();
+        assert_eq!((s.name, s.app), (None, None));
+        // A want from a newer agent is unknown, not an error.
+        let a: SettingApp = serde_json::from_value(json!({"want": "borrowed"})).unwrap();
+        assert_eq!(a.want, AppWant::Unknown);
+    }
+
+    #[test]
     fn compliance_rolls_up() {
         let s = |state| SettingStatus {
             setting_type: "desktop.firewall@1".into(),
             id: "default".into(),
             state,
             detail: None,
+            name: None,
+            app: None,
         };
         assert_eq!(compliance_of(false, &[], true), Compliance::NotEnrolled);
         assert_eq!(compliance_of(true, &[], false), Compliance::Pending);

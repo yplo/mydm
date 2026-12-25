@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // Shared by the build scripts of MyDM's Windows programs (mydm-agent, mydm-tray, mydmctl,
-// mdm-keytool) through `include!`: embeds the MyDM icon (`ui/assets/mydm.ico`, drawn by
-// make-icon.py), the application manifest and version information into one binary, with MSVC
+// mdm-keytool) through `include!`: embeds the MyDM icon (flat for Windows 10 and 11, glossy
+// `mydm.ico` in the Windows 7 to 8.1 build; both drawn by ui/assets/make-icon.py), the application manifest and version information into one binary, with MSVC
 // (rc.exe) and MinGW cross-builds (windres) alike. Other targets: nothing.
 
 /// What one binary gets: its manifest file (relative to the crate) and the version strings.
@@ -19,7 +19,12 @@ struct WinResources<'a> {
 
 #[allow(dead_code)]
 fn embed_windows_resources(r: &WinResources) -> Option<winresource::WindowsResource> {
-    let icon = format!("{}/mydm.ico", r.assets);
+    let older = std::env::var("CARGO_CFG_TARGET_VENDOR").as_deref() == Ok("win7");
+    let icon = format!(
+        "{}/{}",
+        r.assets,
+        if older { "mydm.ico" } else { "mydm-dark.ico" }
+    );
     println!("cargo:rerun-if-changed={}", r.manifest);
     println!("cargo:rerun-if-changed={icon}");
     println!("cargo:rerun-if-env-changed=MDM_AGENT_VERSION");

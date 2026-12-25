@@ -28,9 +28,11 @@ pub mod app_discovery;
 pub mod app_family;
 pub mod app_force;
 pub mod app_icons;
+pub mod app_removal;
 pub mod app_templates;
 pub mod app_updates;
 pub mod apps;
+pub mod archive_apps;
 pub mod backups;
 mod bans;
 pub mod baselines;
@@ -57,6 +59,8 @@ pub mod drivers;
 pub mod effective;
 pub mod end_users;
 pub mod evidence;
+pub mod feed_order;
+pub mod firmware;
 mod games;
 mod handlers;
 pub mod impersonate;
@@ -100,6 +104,7 @@ pub mod setting_support;
 pub mod settings;
 pub mod setup;
 pub mod sharper_icons;
+pub mod short_model;
 pub mod signin_factors;
 pub mod signin_page;
 pub mod signin_tokens;
@@ -117,6 +122,8 @@ pub mod training;
 pub mod update_approvals;
 pub mod updates;
 pub mod upgrade;
+pub mod usb_control;
+pub mod user_groups;
 pub mod user_sync;
 pub mod user_sync_apps;
 pub mod vault;
@@ -182,6 +189,8 @@ pub struct AppState {
     pub feed_seal_key: Option<(String, [u8; 32])>,
     /// Roots driver files must be signed under (Microsoft's; tests use their own).
     pub driver_roots: mdm_feeds::authenticode::Roots,
+    /// Who may sign uploaded firmware: the Linux Vendor Firmware Service.
+    pub firmware_roots: mdm_feeds::authenticode::Roots,
     /// Quiet answers, rate limits and bans (`mdm_http::guard`).
     pub shield: Arc<mdm_http::guard::Shield>,
     /// Application templates instead of the embedded ones (tests).
@@ -223,6 +232,7 @@ impl AppState {
             settings: Default::default(),
             feed_seal_key: None,
             driver_roots: mdm_feeds::authenticode::Roots::microsoft(),
+            firmware_roots: mdm_feeds::lvfs::roots(),
             shield: Arc::new(mdm_http::guard::Shield::new(pool_for_shield, tenant_id)),
             app_templates: None,
             wizard: Default::default(),
@@ -237,6 +247,10 @@ impl AppState {
     }
 
     /// Trust these roots for driver files instead of Microsoft's (tests).
+    pub fn with_firmware_roots(mut self, roots: mdm_feeds::authenticode::Roots) -> Self {
+        self.firmware_roots = roots;
+        self
+    }
     pub fn with_driver_roots(mut self, roots: mdm_feeds::authenticode::Roots) -> Self {
         self.driver_roots = roots;
         self
@@ -504,6 +518,28 @@ fn v1(state: AppState) -> Router<AppState> {
         )
         .route("/end-users", get(end_users::list).post(end_users::create))
         .route("/end-users/import", post(end_users::import))
+        .route("/end-users/{id}/user-groups", get(user_groups::of_user))
+        .route(
+            "/user-groups",
+            get(user_groups::list).post(user_groups::create),
+        )
+        .route(
+            "/user-groups/{id}",
+            get(user_groups::get)
+                .patch(user_groups::patch)
+                .delete(user_groups::delete),
+        )
+        .route("/user-groups/{id}/members", put(user_groups::put_members))
+        .route("/user-groups/{id}/mappings", put(user_groups::put_mappings))
+        .route(
+            "/user-groups/{id}/policies",
+            get(user_groups::get_policies).put(user_groups::put_policies),
+        )
+        .route(
+            "/user-groups/{id}/effective-policy",
+            get(user_groups::effective),
+        )
+        .route("/identity-groups", get(user_groups::identity_groups))
         .route(
             "/end-users/{id}/password",
             get(end_users::password_state)
@@ -802,6 +838,17 @@ fn v1(state: AppState) -> Router<AppState> {
             "/app-control/requests/{rid}/deny",
             post(app_control::deny_request),
         )
+        // USB control on Windows and Linux (contract §59).
+        .route("/usb/events", get(usb_control::events))
+        .route("/usb/models", get(usb_control::models))
+        .route("/usb/requests", get(usb_control::requests))
+        .route(
+            "/usb/requests/{rid}/approve",
+            post(usb_control::approve_request),
+        )
+        .route("/usb/requests/{rid}/deny", post(usb_control::deny_request))
+        .route("/devices/{id}/usb/allow", post(usb_control::allow))
+        .route("/devices/{id}/usb/suspend", post(usb_control::suspend))
         .route("/devices/{id}/app-control", get(app_control::device_view))
         .route(
             "/devices/{id}/app-control/training",
@@ -963,6 +1010,10 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/app-feeds/{id}/refresh", post(app_discovery::refresh_feed))
         .route("/feed-packages", get(app_discovery::all_feed_packages))
         .route("/app-feeds/presets", get(app_discovery::feed_presets))
+        .route(
+            "/app-feeds/order",
+            axum::routing::put(feed_order::set_order),
+        )
         .route("/app-updates/suggest", get(app_discovery::suggest))
         .route(
             "/app-updates/sources",
@@ -1042,6 +1093,10 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/syslog", get(syslog::get))
         .route("/syslog/test", post(syslog::test))
         .route("/syslog/resend", post(syslog::resend))
+        .route("/firmware", get(firmware::list))
+        .route("/firmware/approve", post(firmware::approve))
+        .route("/firmware/files", post(firmware::add_file))
+        .route("/firmware/{release_id}", get(firmware::get))
         .route("/drivers", get(drivers::list))
         .route("/drivers/lookups", get(drivers::lookups))
         .route("/drivers/packages", get(driver_packages::list))
@@ -1096,6 +1151,10 @@ fn v1(state: AppState) -> Router<AppState> {
             "/apps/desktop",
             post(apps::upload_desktop_package).layer(DefaultBodyLimit::disable()),
         )
+        .route(
+            "/apps/archive",
+            post(archive_apps::upload).layer(DefaultBodyLimit::disable()),
+        )
         .route("/apps/play", get(play::list).post(play::add))
         .route("/apps/{id}", get(apps::get_app).patch(apps::edit_app))
         .route("/apps/{id}/icon", get(apps::app_icon))
@@ -1106,6 +1165,10 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/apps/{id}/family", put(app_family::set))
         .route("/app-updates/matches", get(app_family::matches))
         .route("/apps/{id}/add-to-policy", post(apps::add_to_policy))
+        .route(
+            "/apps/{id}/waiting-policies/{policy_id}",
+            delete(apps::cancel_waiting),
+        )
         .route(
             "/apps/{id}/block",
             post(app_block::block_app).delete(app_block::unblock_app),
@@ -1194,6 +1257,10 @@ fn v1(state: AppState) -> Router<AppState> {
             post(app_discovery::add_to_policy),
         )
         .route("/installed-apps/matches", post(installed_match::matches))
+        .route(
+            "/installed-apps/remove",
+            post(app_removal::remove_installed),
+        )
         .route(
             "/installed-apps/lookups",
             post(app_discovery::request_lookup),

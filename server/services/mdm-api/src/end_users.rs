@@ -232,6 +232,11 @@ pub async fn patch(
         d,
     )
     .await?;
+    if disabled != cur.disabled_at.is_some() {
+        // Disabled people are in no user group: their devices' policies change.
+        let theirs = mdm_db::user_groups::devices_of_user(&mut tx, st.tenant_id, id).await?;
+        mdm_db::user_groups::nudge(&mut tx, st.tenant_id, &theirs).await?;
+    }
     tx.commit().await?;
     Ok(Json(u))
 }
@@ -251,6 +256,7 @@ pub async fn delete(State(st): State<AppState>, Path(id): Path<Uuid>) -> ApiResu
         json!({"devices_unassigned": devices}),
     )
     .await?;
+    mdm_db::user_groups::nudge(&mut tx, st.tenant_id, &devices).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

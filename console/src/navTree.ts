@@ -4,7 +4,7 @@
 // The navigation tree (owner, 7 Dec 2026; docs/WEB-ADMIN.md "Pages"): a few areas in the sidebar, each
 // opening to its pages, and pages that used to have tabs opening to their parts. Every node is an
 // address. A new page gets a node in the area it belongs to, never an area of its own.
-import { AppWindow, Boxes, LayoutDashboard, ListX, ClipboardCheck, CloudCog, Cog, Contact, Cpu, Disc3, Eye, FileCheck, FileSliders, FileUp, FileWarning, Gamepad2, Globe, GraduationCap, HardDrive, Hourglass, Inbox, KeyRound, LayoutTemplate, Library, MapPinned, ListChecks, MonitorSmartphone, Network, Package, PackageCheck, PackageSearch, QrCode, RefreshCw, ScrollText, Settings as SettingsIcon, ShieldBan, ShieldCheck, ShieldOff, SquareTerminal, Tag, UserCog, Users, VolumeX, type LucideIcon, TrendingUp } from "lucide-react";
+import { Usb, AppWindow, Boxes, LayoutDashboard, ListX, ClipboardCheck, CloudCog, Cog, Contact, Cpu, Disc3, Eye, FileCheck, FileSliders, FileUp, FileWarning, Gamepad2, Globe, GraduationCap, HardDrive, Hourglass, Inbox, KeyRound, LayoutTemplate, Library, MapPinned, ListChecks, MonitorSmartphone, Network, Package, PackageCheck, PackageSearch, QrCode, RefreshCw, ScrollText, Settings as SettingsIcon, ShieldBan, ShieldCheck, ShieldOff, SquareTerminal, Tag, UserCog, Users, VolumeX, type LucideIcon, TrendingUp } from "lucide-react";
 import { t } from "./i18n";
 import { TREE } from "./settingsTree";
 
@@ -65,6 +65,7 @@ export const NAV: NavNode[] = [
     icon: Users,
     children: [
       { route: "end-users", label: t("Device users"), icon: Contact, perm: "user.view", details: ["end-user"], subtitle: t("The people who use your devices. Devices enroll without a user; create users here or import them, then assign their devices.") },
+      { route: "user-groups", label: t("User groups"), icon: Users, perm: "user.view", subtitle: t("Policies that follow people to all their devices. Fill a group by hand or from the identity provider's groups.") },
       { route: "admin-rights", label: t("Admin rights"), icon: UserCog, perm: "device.view", subtitle: t("Users' requests for temporary local administrator rights on Windows and Linux: approve, deny or end them early.") },
       { route: "user-sync", label: t("Settings sync"), icon: CloudCog, perm: "user_sync.view", subtitle: t("People's settings synced end-to-end encrypted between their devices: storage, limits, linked accounts and the apps whose settings can sync.") },
     ],
@@ -135,6 +136,7 @@ export const NAV: NavNode[] = [
           part("compliance/import", t("Import"), FileUp),
         ],
       },
+      { route: "usb", label: t("USB devices"), icon: Usb, perm: "usb.view", subtitle: t("USB devices plugged into Windows and Linux PCs, blocks, and people's requests to use a blocked device.") },
       { route: "ransomware", label: t("Ransomware"), icon: FileWarning, perm: "ransomware.view", subtitle: t("Programs that devices stopped or reported because they destroyed many files.") },
       { route: "security-tools", label: t("Security tools"), icon: ShieldCheck, perm: "device.view", subtitle: t("Anti-malware, EDR, SIEM, vulnerability and network access agents on your devices, and how fresh their signatures are.") },
       { route: "audit", label: t("Audit log"), icon: ScrollText, perm: "audit.view", subtitle: t("Every change, who made it and when, in a hash chain that shows tampering.") },
@@ -183,11 +185,11 @@ export function pageInfo(path: NavNode[]): { title: string; icon: LucideIcon; su
   return { title: last.label, icon: last.icon, subtitle, trail: path.slice(0, -1).map((n) => n.label) };
 }
 
-/** What a page is kept alive by: pages with a tree of their own (a device, Settings, Groups) stay
+/** What a page is kept alive by: pages with a tree of their own (a device, Settings, Groups, User groups) stay
  * mounted while their section changes, so nothing is loaded again and a search stays. */
 export function pageKey(route: string): string {
   const [page, id] = route.split("/");
-  if (page === "settings" || page === "groups") return page;
+  if (page === "settings" || page === "groups" || page === "user-groups") return page;
   return page === "device" ? `${page}/${id}` : route;
 }
 

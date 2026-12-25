@@ -130,7 +130,25 @@
 
         <activity
             android:name=".ui.StoreActivity"
+            android:label="@string/store_launcher_name"
+            android:icon="@mipmap/ic_store"
+            android:taskAffinity="${applicationId}.store"
             android:exported="false" />
+
+        <!-- The store's own launcher icon, switched on once enrolled (ui/StoreLauncher). The name is
+             absolute and never changes: Android keeps the switch by this name. -->
+        <activity-alias
+            android:name="net.yplo.mydm.agent.ui.StoreLauncher"
+            android:targetActivity=".ui.StoreActivity"
+            android:label="@string/store_launcher_name"
+            android:icon="@mipmap/ic_store"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
 
         <!-- Android's question before an install in a work profile, opened by the agent's notification. -->
         <activity
@@ -189,6 +207,8 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+                <!-- With two launcher icons, getLaunchIntentForPackage still opens this one. -->
+                <category android:name="android.intent.category.INFO" />
             </intent-filter>
         </activity>
 

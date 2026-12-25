@@ -342,6 +342,8 @@ MODULES = OrderedDict(
         ("ui/mdm-store", ["ui/mdm-store/*.cpp", "ui/mdm-store/*.ps1"]),
         ("agent/mdm-agent", ["agent/mdm-agent/src/**/*.rs"]),
         ("agent/pam-mydm", ["agent/pam-mydm/src/**/*.rs"]),
+        ("agent/mdm-ebpf", ["agent/mdm-ebpf/src/**/*.rs", "agent/mdm-ebpf/*.sh"]),
+        ("agent/mdm-ebpf-common", ["agent/mdm-ebpf-common/src/**/*.rs"]),
         ("agent/packaging", ["agent/packaging/*.sh", "agent/packaging/*.py", "agent/packaging/*.ps1", "agent/packaging/*.Containerfile", "agent/packaging/*.wxs"]),
         ("android/core", ["android/core/src/main/java/**/*.java"]),
         ("android/app", ["android/app/src/main/java/**/*.java"]),

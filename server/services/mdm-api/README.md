@@ -68,9 +68,11 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `app_family.rs` | One app, several platforms (docs/design/app-lifecycle-and-internal-app-store.md, "One app, several platforms"): which catalog apps and feed packages are the same app, so Firefox from winget, Debian and F-Droid is one entry. |
 | `app_force.rs` | Force an Android app's install now (docs/contracts/v1.md §45.2, "force now"). |
 | `app_icons.rs` | Icons of installed apps (docs/design/console-look-and-feel-icons-and-layout.md, "Build spec: icons of installed apps"): reads what devices sent and draws it again, and gives the console the icon for an entry of an app list. |
+| `app_removal.rs` | Remove an installed app through a policy (docs/design/remove-installed-apps.md): from an app devices report to a setting that uninstalls it and keeps it uninstalled, in the policy's next version. |
 | `app_templates.rs` | Application templates (PLAN.md, "Application templates (pre-approved app bundles)"): ready-made sets of free apps (`schema/app-templates`, embedded) that an admin applies to a device group. |
 | `app_updates.rs` | Upstream app updates on the server: feeds, tracked apps, approval and rollout (PLAN.md, "Upstream updates: quarantine, then automatic or manual approval"). |
 | `apps.rs` | Content uploads, the Android app catalog, agent releases and QR provisioning (PLAN.md "Offline content", "App lifecycle and internal app store", "Android kiosk mode and QR provisioning"). |
+| `archive_apps.rs` | Apps from zip files and single programs on the server (`windows.archive_app@1`, docs/design/archive-apps-and-script-packages.md): a setting is compared with its stored file before it is published, and a file uploaded by hand gets a setting … |
 | `backups.rs` | Nightly encrypted backups (docs/design/backup-upgrade-and-rollback.md, "First build"): at `backup.hour_utc`, and on request (`POST /api/v1/backups/run`), `pg_dump` the database, check the dump restores into a scratch database (weekly, or … |
 | `bans.rs` | Banned client addresses (PLAN.md, "Quiet answers to unrecognised traffic"): the list on the Settings page and unbanning. |
 | `baselines.rs` | Microsoft security baselines and compliance by framework (PLAN.md, "Compliance configuration", Microsoft security baselines). |
@@ -97,6 +99,8 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `effective.rs` | Effective policy of a device or a device group (docs/design/policy-model.md, "Effective policy"): the group's signed manifest merged for one platform exactly as the agents merge it (`mdm_core::policy::merge`), with every kept setting … |
 | `end_users.rs` | `/api/v1/end-users`: device users, the people who use managed devices (PLAN.md, "Device users"). |
 | `evidence.rs` | Signed compliance evidence reports (docs/design/compliance-configuration.md, "Signed evidence reports"; contract §30). |
+| `feed_order.rs` | The order of feeds (docs/design/app-lifecycle-and-internal-app-store.md, "Order of feeds"): which feed goes first when several of one platform have the same app, winget first by default. |
+| `firmware.rs` | `/api/v1/firmware`: firmware of Linux devices (docs/design/linux-firmware-updates-fwupd.md). |
 | `games.rs` | Games devices report (docs/design/games-inventory.md): the fleet's list and the devices that have one. |
 | `handlers.rs` | Core admin handlers: device groups, enrollment tokens and one-liners, and the device list and detail (paging, filters, search, retired devices hidden on request). |
 | `impersonate.rs` | Signing in as another console account (docs/design/role-based-access-control-for-admins.md, "Build spec: signing in as another account"; security path): an Owner or Admin uses the console with another account's role and device groups for a … |
@@ -142,6 +146,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `settings.rs` | `/api/v1/settings`: global server settings, including the console's own sign-in settings (PLAN.md, Configurable settings -> Global server settings page). |
 | `setup.rs` | Setup at the first start of a new installation (owner, 4 Dec 2026), run by `mdm-api` after its migrations, each step once per tenant (`mdm_db::setup`): |
 | `sharper_icons.rs` | Sharper app icons (docs/design/console-look-and-feel-icons-and-layout.md, "Build spec: sharper icons"): an app whose own icon is small shows the largest real one the server has for the same app: from its packages, or from the same app on … |
+| `short_model.rs` | Short maker and model names for device naming (docs/design/device-naming-rules.md, "Short makers and models"): `ASUSTeK COMPUTER INC.` is `ASUS`, `ROG Flow Z13 GZ302EA_GZ302EA` is `Z13`. |
 | `signin_factors.rs` | A device user's sign-in factors in the console (contract §35; docs/design/ identity-sso-and-sign-in-security.md, "Registering and removing factors", "Admin reset"): |
 | `signin_page.rs` | The sign-in broker's web page `/s/<code>` (docs/design/identity-sso-and-sign-in-security.md, "One web sign-in for every device flow (the sign-in broker)"; contract §34). |
 | `signin_tokens.rs` | Hardware OTP tokens for second factors at the OS sign-in (contract §35.8; docs/design/identity-sso-and-sign-in-security.md, "Add a hardware HOTP or TOTP token"). |
@@ -164,6 +169,8 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `update_approvals.rs` | `/api/v1/update-approvals`: which Windows updates and app versions go to which groups, required or optional, through WSUS or the agent (PLAN.md, "App and update management in the console"). |
 | `updates.rs` | Windows update deferral at publish (docs/contracts/v1.md §17): every approved update in a `windows.updates@1` install list gets `approved_at`, kept from the policy's previous version when the same update was approved there, so republishing … |
 | `upgrade.rs` | The upgrade wizard's API (docs/design/key-setup-and-upgrade-wizards.md, "Part 2: the upgrade wizard"): which version this server ran before, the upgrade checks it fails, and the sections of `docs/UPGRADING.md` between the two versions. |
+| `usb_control.rs` | USB control on Windows and Linux in the admin API (docs/contracts/v1.md §59, docs/design/usb-device-control.md "Build spec: USB control on Windows and Linux"). |
+| `user_groups.rs` | `/api/v1/user-groups` (docs/design/user-groups.md): groups of device users, their members and mappings, and the rules of the policies attached to them. |
 | `user_sync.rs` | `/api/v1/user-sync`: settings sync as admins see it (docs/design/user-settings-sync.md, "Policy, server, API and RBAC"; contract docs/contracts/v1.md §36). |
 | `user_sync_apps.rs` | `/api/v1/user-sync/apps`: settings sync app definitions (docs/design/user-settings-sync.md, "Adding apps: definitions uploaded by admins"; contract docs/contracts/v1.md §36). |
 | `vault.rs` | Admin side of the credential vault (PLAN.md, "Credential vault: rotating device admin accounts"): list managed accounts and their versions (no secrets), view one version with a fresh second factor and a stated reason, and ask for a … |
@@ -228,6 +235,14 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/devices/{id}` | GET/PATCH | `handlers` | `device.command` (not GET); `device.view` |
 | `/api/v1/end-users` | GET/POST | `end_users` | `user.view` (GET), `user.manage` (others) |
 | `/api/v1/end-users/import` | POST | `end_users` | `user.manage` |
+| `/api/v1/end-users/{id}/user-groups` | GET | `user_groups` | `user.view` |
+| `/api/v1/user-groups` | GET/POST | `user_groups` | `user.view` (GET), `user.manage` (others) |
+| `/api/v1/user-groups/{id}` | GET/PATCH/DELETE | `user_groups` | `user.view` (GET), `user.manage` (others) |
+| `/api/v1/user-groups/{id}/members` | PUT | `user_groups` | `user.manage` |
+| `/api/v1/user-groups/{id}/mappings` | PUT | `user_groups` | `user.manage` |
+| `/api/v1/user-groups/{id}/policies` | GET/PUT | `user_groups` | `group.view` (GET), `group.assign` (others) |
+| `/api/v1/user-groups/{id}/effective-policy` | GET | `user_groups` | `group.view` |
+| `/api/v1/identity-groups` | GET | `user_groups` | `user.view` |
 | `/api/v1/end-users/{id}/password` | GET/POST/DELETE | `end_users` | `user.view` (GET), `user.manage` (others) |
 | `/api/v1/devices/{id}/user-signin` | GET | `end_users` | `device.view` |
 | `/api/v1/end-users/{id}/signin-factors` | GET | `signin_factors` | `user.view` |
@@ -347,6 +362,13 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/store-requests/{id}/deny` | POST | `store_requests` | `app.feed.manage` |
 | `/api/v1/app-control/requests/{rid}/approve` | POST | `app_control` | `app_control.exception` |
 | `/api/v1/app-control/requests/{rid}/deny` | POST | `app_control` | `app_control.exception` |
+| `/api/v1/usb/events` | GET | `usb_control` | `usb.view` (GET) |
+| `/api/v1/usb/models` | GET | `usb_control` | `usb.view` (GET) |
+| `/api/v1/usb/requests` | GET | `usb_control` | `usb.view` (GET) |
+| `/api/v1/usb/requests/{rid}/approve` | POST | `usb_control` | `usb.manage` |
+| `/api/v1/usb/requests/{rid}/deny` | POST | `usb_control` | `usb.manage` |
+| `/api/v1/devices/{id}/usb/allow` | POST | `usb_control` | `usb.manage` |
+| `/api/v1/devices/{id}/usb/suspend` | POST | `usb_control` | `usb.manage` |
 | `/api/v1/devices/{id}/app-control` | GET | `app_control` | `app_control.view` (GET) |
 | `/api/v1/devices/{id}/app-control/training` | POST/DELETE | `app_control` | `app_control.train` |
 | `/api/v1/devices/{id}/app-control/suspend` | POST | `app_control` | `app_control.train` |
@@ -416,6 +438,7 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/app-feeds/{id}/refresh` | POST | `app_discovery` | `app.feed.manage` |
 | `/api/v1/feed-packages` | GET | `app_discovery` | `app.view` |
 | `/api/v1/app-feeds/presets` | GET | `app_discovery` | `app.view` |
+| `/api/v1/app-feeds/order` | PUT | `feed_order` | `app.feed.manage` |
 | `/api/v1/app-updates/suggest` | GET | `app_discovery` | `app.view` |
 | `/api/v1/app-updates/sources` | GET/POST | `app_updates` | `app.view` (GET), `app.feed.manage` (others) |
 | `/api/v1/app-updates/sources/{id}` | GET/PATCH/DELETE | `app_updates` | `app.view` (GET), `app.feed.manage` (others) |
@@ -451,6 +474,10 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/syslog` | GET | `syslog` | `setting.view` |
 | `/api/v1/syslog/test` | POST | `syslog` | `setting.edit_security` |
 | `/api/v1/syslog/resend` | POST | `syslog` | `setting.edit_security` |
+| `/api/v1/firmware` | GET | `firmware` | `app.view` |
+| `/api/v1/firmware/approve` | POST | `firmware` | `app.update.approve` |
+| `/api/v1/firmware/files` | POST | `firmware` | `app.update.approve` |
+| `/api/v1/firmware/{release_id}` | GET | `firmware` | `app.view` |
 | `/api/v1/drivers` | GET | `drivers` | `app.view` |
 | `/api/v1/drivers/lookups` | GET | `drivers` | `app.view` |
 | `/api/v1/drivers/packages` | GET | `driver_packages` | `app.view` |
@@ -475,6 +502,7 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/app-updates/versions/decide` | POST | `app_updates` | `app.update.approve` |
 | `/api/v1/apps/android` | POST | `apps` | `app.upload` |
 | `/api/v1/apps/desktop` | POST | `apps` | `app.upload` |
+| `/api/v1/apps/archive` | POST | `archive_apps` | `app.upload` |
 | `/api/v1/apps/play` | GET/POST | `play` | `app.view` (GET), `app.upload` (others) |
 | `/api/v1/apps/{id}` | GET/PATCH | `apps` | `app.view` (GET), `app.upload` (others) |
 | `/api/v1/apps/{id}/icon` | GET | `apps` | `app.view` |
@@ -485,6 +513,7 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/apps/{id}/family` | PUT | `app_family` | `app.upload` |
 | `/api/v1/app-updates/matches` | GET | `app_family` | `app.view` |
 | `/api/v1/apps/{id}/add-to-policy` | POST | `apps` | `policy.publish` |
+| `/api/v1/apps/{id}/waiting-policies/{policy_id}` | DELETE | `apps` | `policy.publish` |
 | `/api/v1/apps/{id}/block` | POST/DELETE | `app_block` | `policy.publish` |
 | `/api/v1/apps/{id}/force-install` | GET/POST | `app_force` | `app.view` (GET); `policy.publish` |
 | `/api/v1/apps/{id}/force-install/end` | POST | `app_force` | `policy.publish` |
@@ -523,6 +552,7 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/device-groups/{id}/app-templates` | GET | `app_templates` | `group.view` |
 | `/api/v1/app-updates/sources/{id}/add-to-policy` | POST | `app_discovery` | `policy.publish` |
 | `/api/v1/installed-apps/matches` | POST | `installed_match` | `app.view` |
+| `/api/v1/installed-apps/remove` | POST | `app_removal` | `policy.publish` |
 | `/api/v1/installed-apps/lookups` | POST | `app_discovery` | `app.view` (GET), `app.feed.manage` (others) |
 | `/api/v1/installed-apps/lookups/{id}` | GET/DELETE | `app_discovery` | `app.view` (GET), `app.feed.manage` (others) |
 | `/api/v1/services` | GET | `services` | `device.view` |

@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-3.0-only
+# Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+# The agent's BPF LSM programs (docs/design/linux-enforcement-with-ebpf.md): their own workspace,
+# built with nightly Rust and bpf-linker by build.sh; the agent embeds the object.
+[workspace]
+
+[package]
+name = "mdm-ebpf"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+aya-ebpf = "0.3"
+mdm-ebpf-common = { path = "../mdm-ebpf-common", package = "mdm-ebpf-common" }
+
+[[bin]]
+name = "mdm-ebpf"
+path = "src/main.rs"
+
+[profile.release]
+panic = "abort"
+debug = 2
+
+[profile.dev]
+panic = "abort"

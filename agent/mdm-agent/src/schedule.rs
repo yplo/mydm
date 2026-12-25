@@ -129,6 +129,32 @@ impl Gate {
         )
     }
 
+    /// For an item a person is asked about (`crate::install_prompts`): a device in use or on
+    /// battery doesn't hold it, since they are asked instead. `true`: the longest wait is over.
+    pub fn check_asked(&self, kind: Kind, item: &str) -> (Decision, bool) {
+        match self.check(kind, item, false) {
+            Decision::Go => (Decision::Go, false),
+            Decision::Deadline => (Decision::Go, true),
+            Decision::Hold { .. } => {
+                let busy = Activity {
+                    fullscreen: self.activity.fullscreen,
+                    call: self.activity.call,
+                    ..Activity::default()
+                };
+                let d = mdm_core::update_schedule::decide(
+                    self.schedule.as_ref(),
+                    kind,
+                    false,
+                    None,
+                    self.now,
+                    self.local_minute,
+                    &busy,
+                );
+                (d, false)
+            }
+        }
+    }
+
     /// Whether anything is held, for the schedule's own report.
     pub fn held(&self) -> Vec<String> {
         let h = self.holds.lock().unwrap_or_else(|e| e.into_inner());
@@ -177,6 +203,15 @@ pub fn check(kind: Kind, item: &str, security: bool) -> Decision {
         Some(g) => g.check(kind, item, security),
         None => Decision::Go,
     })
+}
+
+/// Runs `f` with the current gate, or with one that holds nothing.
+pub fn with_current<T>(f: impl FnOnce(&Gate) -> T) -> T {
+    let gate = CURRENT.with(|c| c.borrow().clone());
+    match gate {
+        Some(g) => f(&g),
+        None => f(&Gate::open()),
+    }
 }
 
 // --- Activity ---------------------------------------------------------------------------------
@@ -235,7 +270,7 @@ pub fn activity(sys: &dyn Sys) -> Activity {
 /// hold one. No graphical session: nothing known.
 pub fn linux_sessions(sys: &dyn Sys, now_secs: i64) -> Activity {
     let mut a = Activity::default();
-    let sessions = graphical_sessions(sys);
+    let sessions = graphical_sessions(sys, true);
     for p in &sessions {
         // Not idle: in use now. Idle: since the hint (microseconds since the epoch), which
         // trails the last input by the desktop's idle delay, so the hold errs towards waiting.
@@ -266,7 +301,12 @@ pub fn linux_sessions(sys: &dyn Sys, now_secs: i64) -> Activity {
 
 /// The people signed in to a desktop at this machine now (uid and name).
 pub fn graphical_users(sys: &dyn Sys) -> Vec<(u32, String)> {
-    users_of(&graphical_sessions(sys))
+    users_of(&graphical_sessions(sys, true))
+}
+
+/// The people with a desktop session at this machine, also one in the background.
+pub fn desktop_users(sys: &dyn Sys) -> Vec<(u32, String)> {
+    users_of(&graphical_sessions(sys, false))
 }
 
 fn users_of(sessions: &[BTreeMap<String, String>]) -> Vec<(u32, String)> {
@@ -283,8 +323,9 @@ fn users_of(sessions: &[BTreeMap<String, String>]) -> Vec<(u32, String)> {
     users
 }
 
-/// logind's active local graphical sessions of people, each with its properties.
-fn graphical_sessions(sys: &dyn Sys) -> Vec<BTreeMap<String, String>> {
+/// logind's local graphical sessions of people, each with its properties; `active`: only those in
+/// the foreground.
+fn graphical_sessions(sys: &dyn Sys, active: bool) -> Vec<BTreeMap<String, String>> {
     let mut out = Vec::new();
     let Ok(list) = sys.run("loginctl", &["list-sessions", "--no-legend"]) else {
         return out;
@@ -332,7 +373,7 @@ fn graphical_sessions(sys: &dyn Sys) -> Vec<BTreeMap<String, String>> {
         );
         if !graphical
             || p.get("Remote") == Some(&"yes")
-            || p.get("Active") != Some(&"yes")
+            || (active && p.get("Active") != Some(&"yes"))
             || p.get("Class") != Some(&"user")
         {
             continue;
@@ -528,7 +569,8 @@ pub fn restart_pending(sys: &dyn Sys) -> bool {
         .iter()
         .any(|k| sys.reg_key_exists(k).unwrap_or(false)),
         mdm_core::Platform::Linux => {
-            sys.path_exists(Path::new("/run/reboot-required"))
+            crate::fwupd::restart_waits(sys)
+                || sys.path_exists(Path::new("/run/reboot-required"))
                 || sys.path_exists(Path::new("/var/run/reboot-required"))
                 // RHEL family: exit code 1 means a restart is needed.
                 || sys
@@ -545,6 +587,17 @@ pub fn restart_pending(sys: &dyn Sys) -> bool {
 /// `when_allowed`, or a `reboot` command asked for it) and the schedule allows it. Returns what
 /// happened, for the log.
 pub fn restart_round(dir: &Path, sys: &dyn Sys, gate: &Gate) -> Option<String> {
+    restart_round_asking(dir, sys, gate, None)
+}
+
+/// [`restart_round`], asking the person first where `mdm.install_prompts@1` applies and somebody
+/// is signed in.
+pub fn restart_round_asking(
+    dir: &Path,
+    sys: &dyn Sys,
+    gate: &Gate,
+    prompts: Option<&crate::install_prompts::Gate>,
+) -> Option<String> {
     let mut s = restart_state(dir);
     let boot = sys.boot_time();
     // Restarted since the agent started a restart, or since a restart was asked for: done.
@@ -572,15 +625,22 @@ pub fn restart_round(dir: &Path, sys: &dyn Sys, gate: &Gate) -> Option<String> {
     {
         return None;
     }
-    let d = gate.check(Kind::Restart, "", false);
-    if !d.goes() {
-        return d.detail();
-    }
-    let warn = gate
-        .schedule
-        .as_ref()
-        .map(|x| x.restart_warning_minutes)
-        .unwrap_or(1);
+    let warn = match prompts.filter(|p| p.asks_restart()) {
+        Some(p) => match p.restart(gate) {
+            crate::install_prompts::RestartNow::Go(minutes) => minutes,
+            crate::install_prompts::RestartNow::Wait(why) => return Some(why),
+        },
+        None => {
+            let d = gate.check(Kind::Restart, "", false);
+            if !d.goes() {
+                return d.detail();
+            }
+            gate.schedule
+                .as_ref()
+                .map(|x| x.restart_warning_minutes)
+                .unwrap_or(1)
+        }
+    };
     let msg = "MyDM: restarting to finish updates. Save your work.";
     let r = if sys.platform() == mdm_core::Platform::Windows {
         sys.run(

@@ -187,6 +187,14 @@ case "$fv" in *.*.*.*) ;; *.*.*) fv="$fv.0" ;; *.*) fv="$fv.0.0" ;; *) fv="$fv.0
 for id in AgentExe TrayExe SyncExe CredProvDll; do
   msibuild "$stage/agent.msi" -q "UPDATE \`File\` SET \`Version\` = '$fv' WHERE \`File\` = '$id'"
 done
+# The App Store's files (MyDM.Store.exe and the Windows App SDK) had the same fault: they carry
+# versions of their own that wixl doesn't record, so every other update deleted the store and the
+# tray opened its fallback window (26.12.24, 25 Dec 2026). Every other file gets the highest
+# version there is: the package's copy then always counts as newer than the installed one, also
+# when a release goes back to an older Windows App SDK.
+msibuild "$stage/agent.msi" -q "UPDATE \`File\` SET \`Version\` = '65535.65535.65535.65535' WHERE \`Version\` IS NULL"
+bad=$(msiinfo export "$stage/agent.msi" File | awk -F'\t' 'NR > 3 && $5 == "" { print $3 }')
+[ -z "$bad" ] || { echo "files without a version in the MSI (an update would delete them): $bad" >&2; exit 1; }
 init=$(msiinfo export "$stage/agent.msi" InstallExecuteSequence | awk -F'\t' '$1 == "InstallInitialize" { print $3 }')
 msibuild "$stage/agent.msi" -q "UPDATE \`InstallExecuteSequence\` SET \`Sequence\` = $((init + 1)) WHERE \`Action\` = 'RemoveExistingProducts'"
 got=$(msiinfo export "$stage/agent.msi" File | awk -F'\t' '$1 == "AgentExe" { print $5 }')

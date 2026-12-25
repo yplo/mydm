@@ -122,6 +122,12 @@ pub fn collect(sys: &dyn Sys) -> BTreeMap<String, Value> {
             serde_json::to_value(d).unwrap_or_default(),
         );
     }
+    if let Some(f) = crate::fwupd::section(sys) {
+        out.insert(
+            crate::fwupd::SECTION.into(),
+            serde_json::to_value(f).unwrap_or_default(),
+        );
+    }
     out.insert("security".into(), security(sys));
     // Windows services and MyDM's own protections (contract §26.3).
     if let Some(s) = crate::plugins::services::inventory(sys) {
@@ -158,6 +164,13 @@ pub fn collect(sys: &dyn Sys) -> BTreeMap<String, Value> {
         mdm_core::virtualization::SECTION.into(),
         serde_json::to_value(crate::virtualization::report(sys)).unwrap_or_default(),
     );
+    if sys.platform() == mdm_core::Platform::Linux && cfg!(target_os = "linux") {
+        out.insert(
+            mdm_core::inventory::KERNEL_SECURITY_SECTION.into(),
+            serde_json::to_value(crate::ebpf::inventory(crate::ebpf::controls()))
+                .unwrap_or_default(),
+        );
+    }
     if let Some(image) = crate::image::collect(sys) {
         out.insert(crate::image::SECTION.into(), image);
     }
@@ -200,7 +213,10 @@ pub const NEWER_SECTIONS: &[&str] = &[
     mdm_core::provenance::SECTION,
     mdm_core::device_setup::SECTION,
     mdm_core::virtualization::SECTION,
+    mdm_core::usb_control::SECTION,
+    mdm_core::inventory::KERNEL_SECURITY_SECTION,
     mdm_core::games::SECTION,
+    mdm_core::fwupd::SECTION,
 ];
 
 /// Windows Update hasn't made one yet.
@@ -847,6 +863,7 @@ pub const CAPABILITIES: &[&str] = &[
     mdm_core::app_control::CAP_ALLOW,
     mdm_core::app_control::CAP_SUSPEND,
     mdm_core::ransomware::CAPABILITY,
+    mdm_core::usb_control::CAP_USB_CONTROL,
     mdm_core::device_name::CAPABILITY,
 ];
 /// BitLocker key protector types (Get-BitLockerVolume) in the words of

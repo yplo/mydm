@@ -18,12 +18,18 @@ server/crates/mdm-feeds/tests/fixtures/authenticode/*.cer -text
 server/crates/mdm-feeds/tests/fixtures/wsus-catalog/*.cab -text
 server/crates/mdm-feeds/tests/fixtures/wsus-catalog/*.cer -text
 schema/drivers/roots/*.cer -text
+schema/firmware/roots/*.cer -text
 # signed Alpine repository fixtures (apk v2 and v3): signatures cover the exact bytes
 server/crates/mdm-feeds/tests/fixtures/alpine/** -text
 server/crates/mdm-netboot/assets/bcd-onecpu binary
 *.bmp binary
 # signed boot image checksum lists: signatures cover the exact bytes
 server/crates/mdm-feeds/tests/fixtures/boot-images/** -text
+# signed firmware list fixtures: signatures cover the exact bytes
+server/crates/mdm-feeds/tests/fixtures/lvfs/*.jcat binary
+server/crates/mdm-feeds/tests/fixtures/lvfs/*.zst binary
+server/crates/mdm-feeds/tests/fixtures/lvfs/*.cer binary
+server/crates/mdm-feeds/tests/fixtures/lvfs/dock.* -text
 # signed FreeBSD repository fixtures: signatures and key fingerprints cover the exact bytes
 server/crates/mdm-feeds/tests/fixtures/freebsd/*.pub -text
 *.pkg binary

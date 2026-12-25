@@ -101,7 +101,7 @@ function appCard(a) {
   li.appendChild(iconFor(a));
   const info = el("div", "info");
   info.appendChild(el("p", "name", a.name));
-  const meta = [a.publisher, a.kind === "driver" ? t("Driver update") : null].filter(Boolean).join(" · ");
+  const meta = [a.publisher, a.kind === "driver" ? t("Driver update") : a.kind === "firmware" ? t("Firmware update") : null].filter(Boolean).join(" · ");
   if (meta || a.category) {
     const m = el("p", "meta", meta);
     if (a.category) {

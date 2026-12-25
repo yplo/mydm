@@ -583,6 +583,19 @@ tr.row-link a:focus-visible {
 .device-hero p {
   margin: 2px 0 0;
 }
+.device-hero .device-hero-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin-top: 6px;
+}
+.device-hero-links > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .device-hero-badges {
   display: flex;
   gap: 6px;
@@ -1128,6 +1141,23 @@ h3 .platforms {
   padding: 12px 14px;
   margin-bottom: 12px;
   background: var(--surface-2);
+}
+.policy-app-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+.mode-hint {
+  display: block;
+}
+.policy-app-row > .mode-hint {
+  flex-basis: 100%;
+}
+.policy-app-name {
+  flex: 1 1 12rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .setting-head {
   display: flex;

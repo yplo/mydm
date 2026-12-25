@@ -3,6 +3,7 @@
   "$id": "mdm:setting/desktop.user_signin@1",
   "title": "Sign in with a MyDM account (Windows and Linux)",
   "description": "People sign in on the Windows sign-in screen or the Linux sign-in screen with their MyDM username and password (set under Device users). The server checks them, makes the person the device's assigned user and the agent creates a local account for them with the same password. Nothing runs before that: there is no desktop until the account exists. While the server is reachable, a password changed in MyDM or on the device is kept the same on both; offline, the device checks its local password as usual.",
+  "x-user-groups": false,
   "x-category": "Security",
   "x-platforms": [
     "windows",

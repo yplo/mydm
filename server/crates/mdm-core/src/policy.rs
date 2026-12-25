@@ -351,6 +351,11 @@ pub enum CommandType {
     /// Linux: set up the missing dependencies in `params.recipes` once, where the device's policy
     /// asks for an approval (`mdm_core::device_setup`; docs/contracts/v1.md §48).
     DeviceSetup,
+    /// Windows, Linux: allow one USB device on this device until `params.until` (an approved
+    /// request; `mdm_core::usb_control::AllowParams`, docs/contracts/v1.md §59.6).
+    UsbControlAllow,
+    /// Windows, Linux: USB control's enforcement becomes audit for `params.minutes` (0 ends it).
+    UsbControlSuspend,
     /// Windows, Linux, FreeBSD: change the computer's own host name (`params`:
     /// `mdm_core::device_name::SetHostname`; docs/contracts/v1.md §65).
     SetHostname,
@@ -386,6 +391,8 @@ impl CommandType {
             CommandType::RansomwareAction => "ransomware_action",
             CommandType::PauseWorkApps => "pause_work_apps",
             CommandType::DeviceSetup => "device_setup",
+            CommandType::UsbControlAllow => "usb_control_allow",
+            CommandType::UsbControlSuspend => "usb_control_suspend",
             CommandType::SetHostname => "set_hostname",
             CommandType::Unknown => "unknown",
         }

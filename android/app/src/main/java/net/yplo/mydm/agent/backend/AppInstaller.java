@@ -211,7 +211,7 @@ public final class AppInstaller {
                 } catch (SyncEngine.Busy e) {
                     return new PolicyBackend.Result("pending", DownloadTurn.DETAIL);
                 } catch (Exception e) {
-                    return new PolicyBackend.Result("failed", e.getMessage());
+                    return new PolicyBackend.Result("failed", net.yplo.mydm.core.DeviceAddress.shownIn(e.getMessage()));
                 }
             }
             default:
@@ -290,7 +290,7 @@ public final class AppInstaller {
             KioskInstallBar.drop(pkg);
             throw e; // its turn comes later: nobody needs to hear of it
         } catch (Exception e) {
-            InstallNotifications.finished(ctx, pkg, title, false, e.getMessage(), asked);
+            InstallNotifications.finished(ctx, pkg, title, false, net.yplo.mydm.core.DeviceAddress.shownIn(e.getMessage()), asked);
             throw e;
         }
     }

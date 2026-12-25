@@ -554,17 +554,19 @@ pub async fn list_devices(
     // A caller limited to device groups sees only theirs (auth middleware checks a named group).
     let groups = crate::rbac::scope();
     let policy = one_of("policy", q.policy.as_deref(), devices::POLICY_HOLD)?;
-    let policy_sha256 = match (policy, q.device_group_id, q.platform) {
-        (None, ..) => None,
-        (Some(_), Some(group), Some(platform)) => {
-            crate::effective::expected_sha(&st, group, platform).await?
-        }
+    let (policy_sha256, own) = match (policy, q.device_group_id, q.platform) {
+        (None, ..) => (None, BTreeMap::new()),
+        (Some(_), Some(group), Some(platform)) => (
+            crate::effective::expected_sha(&st, group, platform).await?,
+            crate::effective::expected_by_person(&st, group, platform).await?,
+        ),
         _ => {
             return Err(ApiError::BadRequest(
                 "policy needs device_group_id and platform".into(),
             ))
         }
     };
+    let (own_ids, own_shas): (Vec<Uuid>, Vec<String>) = own.into_iter().unzip();
     let filter = devices::DeviceFilter {
         platform: q.platform.map(Platform::as_str),
         status: q.status.map(DeviceStatus::as_str),
@@ -592,6 +594,7 @@ pub async fn list_devices(
         replacement_waiting,
         policy,
         policy_sha256: policy_sha256.as_deref(),
+        policy_own: (&own_ids, &own_shas),
     };
     let items = devices::list(&st.pool, st.tenant_id, &filter).await?;
     let counts = if q.counts {
@@ -904,6 +907,25 @@ pub async fn patch_device(
         });
     }
     let before = load_device(&st, id).await?;
+    // Another person's user groups bring other policies (docs/design/user-groups.md).
+    let (mut gained, mut lost) = (vec![], vec![]);
+    if b.primary_user_id
+        .is_some_and(|u| u != before.primary_user_id)
+    {
+        if let Some(Some(u)) = b.primary_user_id {
+            gained = crate::user_groups::check_new_owner(&st, u).await?;
+        }
+        if let Some(u) = before.primary_user_id {
+            lost = mdm_db::user_groups::of_user(&st.pool, st.tenant_id, u).await?;
+        }
+        let kept: Vec<_> = gained
+            .iter()
+            .filter(|g| lost.contains(g))
+            .cloned()
+            .collect();
+        gained.retain(|g| !kept.contains(g));
+        lost.retain(|g| !kept.contains(g));
+    }
     let mut tx = st.pool.begin().await?;
     let mut d = None;
     if let Some(tag) = &b.asset_tag {
@@ -927,6 +949,9 @@ pub async fn patch_device(
         }
         d = devices::set_primary_user(&mut tx, st.tenant_id, id, user).await?;
         if before.primary_user_id != user {
+            let names = |g: &[mdm_db::user_groups::GroupRef]| -> Vec<String> {
+                g.iter().map(|g| g.name.clone()).collect()
+            };
             audit::append(
                 &mut tx,
                 st.tenant_id,
@@ -937,9 +962,11 @@ pub async fn patch_device(
                     "device.unassign_user"
                 },
                 &format!("device:{id}"),
-                json!({"primary_user_id": user, "previous": before.primary_user_id}),
+                json!({"primary_user_id": user, "previous": before.primary_user_id,
+                       "user_groups_gained": names(&gained), "user_groups_lost": names(&lost)}),
             )
             .await?;
+            mdm_db::user_groups::nudge(&mut tx, st.tenant_id, &[id]).await?;
         }
     }
     let d = d.ok_or(ApiError::NotFound)?;

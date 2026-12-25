@@ -1,0 +1,148 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/linux.firmware_updates@1",
+  "title": "Firmware updates (Linux)",
+  "description": "Installs the firmware approved for this group through fwupd, the firmware service of most Linux distributions, or offers it in the App Store when approved as optional. The server writes the list into each group's managed policy \"Drivers: <group>\"; approve firmware on the Driver updates page instead of editing it. A device installs only firmware made for its own parts, only over an older version, and from the copy MyDM keeps. fwupd checks the maker's signature itself. Firmware can't be taken back by removing the setting: approve an older version for that.",
+  "x-user-groups": false,
+  "x-category": "Updates",
+  "x-platforms": [
+    "linux"
+  ],
+  "x-impact": "System firmware is written at the next restart, which waits for the user like other updates and takes several minutes. Nothing is written on a low battery. Where an encrypted drive opens through the TPM, the next start may ask for its passphrase or recovery key once; without either, system firmware is not installed. A failed installation is not tried again until it is approved again.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android"
+  },
+  "type": "object",
+  "properties": {
+    "only_approved": {
+      "type": "boolean",
+      "default": true,
+      "title": "Only firmware approved here",
+      "description": "Turns off the device's own firmware sources (fwupd remotes) while the setting applies, so its software center offers nothing that wasn't approved here. They come back when the setting is removed.",
+      "x-stricter": {
+        "order": "on"
+      }
+    },
+    "min_battery_percent": {
+      "type": "integer",
+      "minimum": 10,
+      "maximum": 100,
+      "default": 30,
+      "title": "Battery needed (percent)",
+      "description": "Without mains power, firmware is installed only when the battery has at least this charge. Some firmware needs mains power in any case.",
+      "x-stricter": {
+        "order": "higher"
+      }
+    },
+    "firmware": {
+      "type": "array",
+      "maxItems": 500,
+      "title": "Approved firmware",
+      "description": "Written by the server from the approvals on the Driver updates page.",
+      "items": {
+        "type": "object",
+        "required": [
+          "release_id",
+          "guids",
+          "version",
+          "version_format",
+          "action",
+          "sha256",
+          "size"
+        ],
+        "properties": {
+          "release_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "title": "Release"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Name"
+          },
+          "vendor": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Maker"
+          },
+          "needs_guids": {
+            "type": "array",
+            "maxItems": 20,
+            "title": "Parts the PC must also have",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+            }
+          },
+          "guids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 200,
+            "title": "Parts it is for",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+            }
+          },
+          "version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "title": "Version"
+          },
+          "version_format": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40,
+            "title": "How the version is written",
+            "description": "fwupd's name of the format, for comparing versions."
+          },
+          "from_versions": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "title": "Go back only from these versions"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "install",
+              "optional",
+              "downgrade"
+            ],
+            "title": "Action",
+            "x-enum-descriptions": {
+              "install": "Install where it fits and is newer",
+              "optional": "Offer it in the App Store where it fits; installed when the user asks",
+              "downgrade": "Go back to this version from the versions named"
+            }
+          },
+          "approval": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "title": "Approval",
+            "description": "Which approval it comes from. A new one allows one more attempt after a failure."
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Firmware file (SHA-256 in the content store)"
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 1,
+            "title": "Size"
+          }
+        }
+      }
+    }
+  }
+}

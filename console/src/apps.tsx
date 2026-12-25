@@ -12,6 +12,7 @@ import { Fragment, useEffect, useState } from "react";
 import { AppWindow, ChevronDown, ChevronRight, CircleSlash, CloudDownload, FileSliders, Info, Link2, ListChecks, Pencil, Plus, Save, Send, ShieldBan, ShieldCheck, X } from "lucide-react";
 import { api } from "./api";
 import { AppIcon, InstalledIcon } from "./appIcon";
+import { ModeChoice } from "./policyAppRow";
 import { AgentPackagesPage } from "./agentPackages";
 import { ApkUpload, DesktopPackages, fail, InstalledApps, LinkPanel, Msg, useLoad, type Flash, type InstalledApp } from "./pages";
 import { Empty, Note, PlatformIcon, platformLabel, Section, Status } from "./ui";
@@ -19,6 +20,7 @@ import { mayOpen } from "./navTree";
 import { t, tj, tn } from "./i18n";
 import { appCategoryKey, appCategoryLabel, categoryCounts } from "./packageCategories";
 import { usePaged } from "./readable";
+import { ArchiveUpload } from "./archiveUpload";
 import { AppUpdateDetail, AppUpdatesTab, installOnlyKind, type Source } from "./appUpdates";
 import { StoreRequests } from "./storeRequests";
 import { AppTemplates } from "./appTemplates";
@@ -33,6 +35,7 @@ import { PackageName, packageText } from "./feedPackage";
 import { groupApps, type Family } from "./appFamilies";
 import { OtherPlatforms, UntrackDialog } from "./trackedApps";
 import { isGuestTools } from "./virtualMachines";
+import { RemoveAppButton } from "./removeApp";
 
 type Go = (r: string) => void;
 
@@ -58,7 +61,19 @@ export interface CatalogApp {
   sources?: Source[];
   policies?: PolicyRef[];
   /** Policies it goes into once a version is approved. */
-  waiting_policies?: { policy_id: string; policy_name: string; status: string }[];
+  waiting_policies?: {
+    source_id: string;
+    policy_id: string;
+    policy_name: string;
+    mode?: string;
+    /** `waiting`, or `failed` with the reason in `error`. */
+    status: string;
+    error?: string | null;
+    /** The newest version nobody decided on yet. */
+    version?: string | null;
+    version_status?: string | null;
+    ready_at?: string | null;
+  }[];
   blocked?: AppBlock[];
   /** The same app on other platforms and feeds has the same key. */
   family?: Family | null;
@@ -112,6 +127,28 @@ export function AppsPage({ args, go, can }: { args: string[]; go: Go; can: (perm
     default:
       return <Catalog go={go} />;
   }
+}
+
+function waitingNames(apps: CatalogApp[]): string[] {
+  return [...new Set(apps.flatMap((a) => a.waiting_policies ?? []).filter((w) => w.status === "waiting").map((w) => w.policy_name))];
+}
+
+/** An app's policies in the catalog: "No policy" only when it doesn't wait for one either. */
+function PolicyCell({ apps, go }: { apps: CatalogApp[]; go: Go }) {
+  const list = [...new Map(apps.flatMap((a) => a.policies ?? []).map((p) => [p.id, p])).values()];
+  return (
+    <>
+      {(list.length > 0 || waitingNames(apps).length === 0) && <PolicyLinks list={list} go={go} />}
+      <WaitingPolicies apps={apps} />
+    </>
+  );
+}
+
+/** The policies an app, or the packages shown as one app, go into once a version is approved. */
+function WaitingPolicies({ apps }: { apps: CatalogApp[] }) {
+  const names = waitingNames(apps);
+  if (!names.length) return null;
+  return <div className="muted small-text">{t("Waiting for an approved version: {policies}", { policies: names.join(", ") })}</div>;
 }
 
 /** Links to the policies that use an app. */
@@ -240,10 +277,7 @@ function Catalog({ go }: { go: Go }) {
           </span>
         </td>
         <td>
-          <PolicyLinks list={a.policies} go={go} />
-          {(a.waiting_policies?.length ?? 0) > 0 && (
-            <div className="muted small-text">{t("Waiting for an approved version: {policies}", { policies: a.waiting_policies!.map((w) => w.policy_name).join(", ") })}</div>
-          )}
+          <PolicyCell apps={[a]} go={go} />
         </td>
         <td onClick={(e) => e.stopPropagation()}>
           <div className="row">
@@ -346,7 +380,7 @@ function Catalog({ go }: { go: Go }) {
                           ))}
                         </td>
                         <td>
-                          <PolicyLinks list={[...new Map(g.members.flatMap((m) => m.policies ?? []).map((p) => [p.id, p])).values()]} go={go} />
+                          <PolicyCell apps={g.members} go={go} />
                         </td>
                         <td onClick={(e) => e.stopPropagation()}>
                           <div className="row">
@@ -504,6 +538,7 @@ function SeenOnDevices({ q, platform, go, onAdded }: { q: string; platform: stri
                         <button disabled={busy === key(a)} onClick={() => void block(a)} title={t("Stop this app from running on devices")}>
                           <ShieldBan size={16} aria-hidden="true" /> {t("Block")}
                         </button>
+                        <RemoveAppButton app={a} />
                       </div>
                     </td>
                   </tr>
@@ -540,6 +575,7 @@ function AddApps({ go }: { go: Go }) {
       <AppTemplates onApplied={() => undefined} />
       <ApkUpload onDone={() => undefined} />
       <DesktopPackages />
+      <ArchiveUpload />
     </>
   );
 }
@@ -611,15 +647,7 @@ export function AddToPolicyDialog({ app, go, onClose, onDone }: { app: CatalogAp
           </select>
         </label>
         {!installOnly && (
-          <label className="field">
-            <span className="label">{t("On devices")}</span>
-            <select value={mode} onChange={(e) => setMode(e.target.value)}>
-              <option value="upgrade">{t("Upgrade where installed: only devices that already have it, never installed fresh")}</option>
-              <option value="install">{t("Install everywhere: every device in the groups")}</option>
-              <option value="store">{t("Offer in the app store: users install it themselves")}</option>
-              {guest && <option value="vm">{t("Virtual machines only: installed where the hypervisor matches")}</option>}
-            </select>
-          </label>
+          <ModeChoice modes={guest ? ["upgrade", "install", "store", "vm"] : ["upgrade", "install", "store"]} value={mode} onChange={setMode} />
         )}
         <div className="row">
           <button className="primary" disabled={!policy || busy} onClick={add}>

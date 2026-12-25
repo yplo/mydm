@@ -60,13 +60,9 @@ Status words: **review** = done and tested, waiting for the owner's review and a
 
 Every branch below is on GitLab and not on main yet (checked 24 Dec 2026); most have their own folder beside the main checkout (never switch the branch of `F:\Development\mydm`). Merge order matters: see section 7. What each one still needs is in the branch's own `TODO.md` and design.
 
-- [ ] `feature/device-naming` (on top of `feature/rename-device`): devices named by themselves, on by default, templates in policies (security path: owner approved 24 Dec 2026); tests and the merge into 26.12.24 left
-- [ ] `feature/rename-device`: renaming devices, and their host name on Windows, Linux and FreeBSD (security path: owner approved 24 Dec 2026); lab runs on the three platforms passed, merge into 26.12.24 left
 - [ ] `feature/app-workload-updates`: updates of containers and Helm apps
 - [ ] `feature/desktop-erase`: erasing Windows and Linux devices (security path: the owner's review)
-- [ ] `feature/feed-search`: faster app feed search with progress per feed, and matching the same app across winget, Chocolatey and installed apps (owner approved the search functions, 24 Dec 2026). Measured through the API on 701,099 packages (24 Dec 2026, shared lab server before, this branch after): "firefox" 5.5 s to 0.04 s, all packages 1.2 s to 0.15 s, type-ahead 0.84 s to 0.05 s, two letters 1.9 s to 0.58 s. Left: the merge
-- [ ] `feature/linux-ebpf`: app control on Linux through eBPF (security path: the owner's review)
-- [ ] `feature/usb-control`: USB control on desktops (security path: the owner's review)
+- [ ] Follow-ups of a policy's waiting apps (merged 25 Dec 2026): replacing the EXE copy of an app with its MSI (spec first, on the uninstall work of `feature/remove-installed-apps`); Track and Link to package in a device's software list, and the folder and signature of unknown apps (`feature/device-app-links`)
 
 Security reviews the owner still owes on code already on main (flagged in commits, not yet recorded as reviewed): the credential vault (secret storage), the compliance engine, and network boot (enrollment path, unauthenticated `/boot/v1`).
 
@@ -78,7 +74,7 @@ Security reviews the owner still owes on code already on main (flagged in commit
 | User sign-in and kiosks | on main | Linux multi-app kiosk (needs a MyDM launcher), `remove_on_unassign`; kiosk fields the agent doesn't act on yet (`docs/KIOSK.md` "What is not done yet"): `idle_reset_minutes`, the Windows restrictions one by one (only `removable_storage`), the Linux restrictions other than removable media and SysRq, a MyDM-made Windows kiosk account without automatic sign-in, a fallback shell on Windows Home |
 | Agent UI and temporary admin: deferred hardening | on main | A report of admin changes made during a grant (agent side), per-caller socket rate limits |
 | Built-in WSUS endpoint (phase 14) | on main | Removing updates without an uninstall behaviour through the agent with DISM, optional updates on a real client, published apps (publishing certificate), MS-WSUSSS, `mdm-updates` as its own service |
-| Releases on GitHub | `v26.12.24` (24 Dec 2026) | **The release MSIs are unsigned**: signing through Azure Artifact Signing or SignPath is on main; the owner opens an account with one of them and adds its variables and secret (docs/design/key-inventory-and-rotation.md "Signing the Windows agent"). Until then the setting **Allow an unsigned Windows agent** lets enrollment go on. Not yet tried: the host updater `deploy/mdm-host-update.sh` against a real image digest |
+| Releases on GitHub | `v26.12.26` (26 Dec 2026) | **The release MSIs are unsigned**: signing through Azure Artifact Signing or SignPath is on main; the owner opens an account with one of them and adds its variables and secret (docs/design/key-inventory-and-rotation.md "Signing the Windows agent"). Until then the setting **Allow an unsigned Windows agent** lets enrollment go on. Not yet tried: the host updater `deploy/mdm-host-update.sh` against a real image digest |
 | Windows GitLab runner (job `store-windows`) | working since 3 Dec 2026 | Check that the next main pipeline's `agent-packages-windows` MSIs contain the `store` folder; the owner updates GitLab Runner on the VM from 18.10.0 to 19.0.x; set `WINDOWS_RUNNER` to `0` if the runner goes offline for long |
 | About lines and licence rows | on main | Android status screen screenshots in `docs/ANDROID-MANAGEMENT.md` still show the old rows (retake with `android/scripts/screenshots.sh`); no guide shows the About entries yet |
 | Webhooks and the events outbox (phase 8) | paused | Resume when the open branches are merged |
@@ -109,7 +105,7 @@ The spike of the Android Management API was taken off this phase by the owner (1
 
 ### Phase 1 — Core platform (weeks 4–8)
 
-- [ ] `mdm` container services. Left: `mdm-gateway`, `mdm-pki`, `mdm-signer` and `mdm-worker` as their own services (libraries inside api and device today), Unix sockets with per-service users. A database role per service is built on `feature/service-db-roles` (docs/design/database-roles-per-service.md; security path: owner's review due before the merge)
+- [ ] `mdm` container services. Left: `mdm-gateway`, `mdm-pki`, `mdm-signer` and `mdm-worker` as their own services (libraries inside api and device today), Unix sockets with per-service users. A database role per service is on main since 22 Dec 2026 (docs/design/database-roles-per-service.md; security path: owner's review due before the merge)
 - [x] Tenant-ready data model with row-level security
 - [x] Built-in PKI with root CA rotation
   - [x] The next root CA made in the browser, and CA files as PEM, CER, DER and P12 (merged 21 Dec 2026 with the owner's approval; browser lab 33/33)
@@ -164,6 +160,7 @@ The spike of the Android Management API was taken off this phase by the owner (1
 - [x] QR provisioning and enrollment by token or sign-in. A link that requires signing in: emulator 22/22 with Keycloak (22 Dec 2026, `android/scripts/byod-signin-emulator-test.py` against `server/deploy/lab-byod-signin-run.sh`; it found that a new work profile has no browser, so the app turns on the built-in one, and that the setup screen lost the link when made again)
 - [x] Modes: fully managed, BYOD work profile, company-owned work profile
 - [ ] Configuration, with company Wi-Fi (WPA-Enterprise, certificates from the network CA) and time settings (merged 21 Dec 2026; emulator 22/22, RADIUS lab 16/16). Left: joining a real company network with a phone, Android 8 to 11 (no emulator run), pinning mode
+- [x] Command results over MQTT have the same consequences as over HTTPS: a finished unenroll or wipe retires the device, admin rights, password resets and script runs are closed (`fix/mqtt-acks`, 23 Dec 2026; none of our agents reports over MQTT today; security path: the broker's database rights)
 - [x] MQTT in a foreground service, HTTPS polling, backoff and network-change retry
 - [x] Remote actions: people asking for their device to be removed (`feature/removal-requests`, contract §51)
 - [x] Offline unlock screen with lockout and audit upload
@@ -217,10 +214,16 @@ The spike of the Android Management API was taken off this phase by the owner (1
 - [x] Fleet dashboard
 - [x] Fleet dashboard trend over time
 - [x] Failing-rule report
-- [ ] `usb-control`: event logging, class rules, VID:PID and serial allow/block lists, audit mode, exception requests through the shared notification / dialog / tray and approval flow (Windows installation restrictions, Linux kernel USB authorization)
+- [ ] `usb-control`: event logging, class rules, VID:PID and serial allow/block lists, audit mode, exception requests through the shared notification / dialog / tray and approval flow (Windows installation restrictions, Linux kernel USB authorization). Built 21 Dec 2026 on `feature/usb-control` (`desktop.usb_control@1`, contract §59, migration `20261227000100`, guide `docs/USB-CONTROL.md`; spec approved by the owner 21 Dec 2026). Done: Rust build and tests, Linux lab runs (`server/deploy/lab-usb-test.py`, Ubuntu and Rocky under QEMU, 23 Dec 2026). Windows 11 under QEMU with emulated sticks (owner's choice): 22/22 on 24 Dec 2026, after removing every stick the agent kept out before the rescan (Windows keeps a refused install per instance ID). Main merged in 24 Dec 2026, workspace clippy and tests pass. Left: owner's security review, merge. Later: the bundled `usb.ids` names, webhook events `usb.blocked`/`usb.connected`, "Allow this device" into a policy draft from an event
 - [x] App control on Windows and Linux
 - [ ] Windows endpoint security platform (WESP): tamper protection for the agent, once Microsoft admits apps that aren't antivirus products ([spec and trial](docs/design/windows-endpoint-security-platform.md); check Microsoft's developer page at each release)
 - [ ] Linux eBPF (Aya): kernel detection; BPF LSM execution control and USB write blocking; per-app network rules and connection inventory; activity monitoring; agent self-protection; fanotify, mount and nftables fallbacks
+  - [x] Foundation, exec control and USB write blocking built on `feature/linux-ebpf` (22 Dec 2026; docs/design/linux-enforcement-with-ebpf.md "As built")
+  - [x] Owner chose: eBPF where available, Linux APIs (fanotify, udev) where not (22 Dec 2026); `auto` does that, `ebpf_only` added
+  - [x] Build the BPF object in both CIs for the x86_64 and aarch64 Linux packages (jobs `ebpf-object` on GitLab, `ebpf` on GitHub)
+  - [x] Lab runs (`server/deploy/lab-ebpf-test.py`, QEMU, 23 Dec 2026): Ubuntu with `ebpf_boot` 12/12 and Rocky 12/12: the listed program refused in the kernel, other programs run, a read-only stick refuses writes even after root's `blockdev --setrw`, everything back when the setting is dropped. The fanotify and udev fallbacks passed in the USB and app control lab runs
+  - [ ] Owner's security review, then merge
+  - [ ] Later specs: per-app network rules and connection inventory, activity monitoring, agent self-protection
 - [ ] Exit test: a CIS Level 1 profile in audit mode scores both VMs, enforce mode raises the score, a blocked USB stick is refused and logged, and an unlisted program is blocked on Ubuntu with eBPF and with the fanotify fallback.
 
 ### Phase 7 — Updates, app feeds, mirrors and desktop UIs (weeks 30–34)
@@ -230,7 +233,7 @@ The spike of the Android Management API was taken off this phase by the owner (1
 - [ ] **Spike:** download a Microsoft 365 Apps build from the Office content delivery network in Rust on Linux; otherwise fall back to an agent job on one managed Windows PC
 - [ ] Optional, for sites that already run WSUS: `wsus-publisher` agent plugin on the WSUS host (local publishing of MSI/MSP/EXE apps and the agent MSI, signed with the code-signing CA; target groups and approvals mirrored from rings); `windows_update_source` setting; agent writes Windows Update policy values; results merged with agent reports; fallback to agent install
 - [ ] `mdm-updates`: catalog parsing, supersedence, approvals per ring, .msu download on staging; agent offline scan and install; cached update pruning and component store cleanup
-- [ ] Chocolatey and NuGet-format feeds. Left: packages that need scripts (wait for `desktop.script_package@1`)
+- [ ] Chocolatey and NuGet-format feeds. Left: packages with scripts ([design](docs/design/archive-apps-and-script-packages.md), part 2)
 - [x] winget source
 - [x] App dependencies, Windows and Linux
 - [ ] Microsoft apps: Microsoft 365 Apps through the Office Deployment Tool from a local source; Edge, Office MSI, .NET and Visual C++ from Microsoft Update metadata
@@ -241,7 +244,7 @@ The spike of the Android Management API was taken off this phase by the owner (1
 - [x] Driver updates
 - [x] Driver updates: **Add by hand**
 - [x] Driver lookups recognise a catalog outage
-- [ ] Linux firmware updates through fwupd (owner, 8 Dec 2026: "Add to plan to support fwupdmgr"; sketch in `docs/design/linux-firmware-updates-fwupd.md`): spec and setting schema approved by the owner, inventory section `firmware`, LVFS metadata and downloads on staging, approval per group, agent install with `fwupdmgr local-install`, console and `mydmctl`, run on real hardware
+- [x] Linux firmware updates through fwupd (owner, 8 Dec 2026: "Add to plan to support fwupdmgr"; build spec with the setting's schema in [`docs/design/linux-firmware-updates-fwupd.md`](docs/design/linux-firmware-updates-fwupd.md#build-spec), 24 Dec 2026; building approved by the owner that day). Written on `feature/linux-firmware`. Lab run with fwupd's emulated test device passed on Ubuntu, Rocky and openSUSE (`server/deploy/lab-fwupd-test.py`, 24 Dec 2026; emulated only, owner); merge approved by the owner 25 Dec 2026. Later: rollout in stages, the ML-DSA signature
 - [ ] Exit test: on the isolated network a Windows VM installs an approved cumulative update, a second Windows VM gets the same update and a catalog MSI through a lab WSUS server driven by the MDM, an Ubuntu VM patches from the mirror, a converted Chocolatey app installs with no trace of Chocolatey, a winget app and Microsoft 365 Apps install offline, and a user installs an app from the portal on GNOME, KDE and Windows.
 
 ### Phase 8 — Integrations, mesh, ACME and time service (weeks 35–37)
@@ -389,7 +392,7 @@ Requests from the owner that have a short description but no phase yet. Each get
 - [ ] **Screenshots for every feature and complete user guides** (owner, 6 Dec 2026). The pictures, guides, demo data and the tables per operating system are on main; left:
   - [ ] Waiting devices and pairing codes (owner, 6 Dec 2026: "also add emulators to the pre-existing devices list, i.e. android emulator devices, windows emulator devices, linux emulator devices so that a user can simply link the pairing code and launch into the demo"; design in `docs/design/first-run-setup-recovery-and-system-status-in-the-web-admin.md` "Demo devices waiting for an emulator or VM"): pre-staged device slots (name, group, user, policies) with a one-time pairing code that an agent enters (or shows) to enroll into the slot; demo mode adds *Android emulator*, *Windows VM* and *Linux VM*. Spec in [`waiting-devices-and-pairing-codes.md`](docs/design/waiting-devices-and-pairing-codes.md), revised 22 Dec 2026 (no agent or contract change), waiting for the owner's approval. Security path (enrollment): owner's review before merge; then a lab run with the emulator and one VM. **Built 22 Dec 2026 on `feature/waiting-devices`; the owner's approval of the spec and security review, and the lab run (emulator and one VM from a demo server), are left.**
   - [x] Sections per OS release in the guides (owner, 6 Dec 2026): `docs/NETBOOT.md`, `docs/WINDOWS-LINUX.md` ("By system release") and `docs/APP-STORE.md` ("What users see"), 22 Dec 2026
-  - [ ] Console pictures that still show the old navigation, because they need a lab machine or data a demo server lacks (`feature/console-tree`, 7 Dec 2026, recaptured the others): `console-netboot-*`, `console-kiosk-device`, `console-kiosk-offline-code`, `console-enroll-qr` (an uploaded Android agent), `console-device-rpm-app`, `console-app-updates-rpm-tracked`, `console-device-user-signin-password`, `console-user-sync`, `console-store-requests`, `console-installed-apps-link`, `console-admx-policy` (imported templates), `console-branding`, `console-branding-industries`, `console-settings-approval`, `console-account` (a local account), `console-end-user` (a server image with the SSO routes) and `console-drivers` (with the Driver updates form change).
+  - [ ] Console pictures that still show the old navigation, because they need a lab machine or data a demo server lacks (`feature/console-tree`, 7 Dec 2026, recaptured the others): `console-netboot-*`, `console-kiosk-device`, `console-kiosk-offline-code`, `console-enroll-qr` (an uploaded Android agent), `console-device-rpm-app`, `console-app-updates-rpm-tracked`, `console-device-user-signin-password`, `console-user-sync`, `console-store-requests`, `console-installed-apps-link`, `console-admx-policy` (imported templates), `console-branding`, `console-branding-industries`, `console-settings-approval`, `console-account` (a local account) and `console-drivers` (with the Driver updates form change).
   - [ ] Found while capturing the Linux trays: (1) on Rocky 9 GNOME (AppIndicator extension 49) the first menu rows once showed language names instead of the status, until the tray was restarted; the tray sends two `LayoutUpdated` signals within a millisecond at start (status, then admin rights: `ui/mdm-tray/src/linux.rs` `handle.update`), cause not confirmed; (2) on Cinnamon a left-click on the icon does nothing, only a right-click opens the menu. The KDE Plasma wallpaper is set since 22 Dec 2026 (`feature/kde-wallpaper`); a run on a Plasma VM is left.
   - [ ] Device-side follow-ups: Android store and unlock shots once `android/scripts/ui.sh` reads the screen again.
 - [ ] **Server sizing** (owner, 1 Dec 2026): runtime switching of features through the supervisor and the sizing step of first-run setup (`docs/design/server-sizing-and-feature-recommendations.md`).
@@ -415,7 +418,7 @@ What is still missing from features that are otherwise built and on `main`.
 ### Lab runs not done yet
 
 - [ ] Tell Windows Update when its server changed (found 24 Dec 2026, `server/deploy/lab-win-wsusname-test.py`): `windows.update_source@1` writes the policy values, but a running Windows Update service keeps the address it read at its start (still the old one after 10 minutes of scans; a restart of the PC is enough). Restarting `wuauserv` from the agent could interrupt an install, so design when it may.
-- [ ] One DNS name (owner, 24 Dec 2026: "Do not mislead with a dns name that is not resolvable"): install commands, QR codes and network installs still name `mydm-device.<console name>`, because agents check the certificate for it. Let them carry the console's address and have the script or the agent find the device name (enrollment path: security review); the MyDM connection policy shows the name too. And a console check that the address given to Windows Update answers.
+- [ ] One DNS name, later parts (owner, 24 Dec 2026: "Do not mislead with a dns name that is not resolvable"; install commands, network installs, the personal phones' link and error messages name the console since `feature/one-dns-name`, merged 25 Dec 2026 with the owner's approval): a console check that the address given to Windows Update answers; install commands that outlive a new agent package (the command would name its script by hash, and the server keep the scripts of tokens still valid).
 - [ ] Force now for an Android app on the emulator (contract §45.2)
 - [ ] An Android device through a reverse proxy on 443 (`docs/REVERSE-PROXY.md`)
 - [ ] Virtual machine guests: Hyper-V (needs the Hyper-V feature on the PC) and Windows with RedHat.VirtIO
@@ -460,9 +463,13 @@ What is still missing from features that are otherwise built and on `main`.
 
 ### Apps, feeds and updates
 
+- [ ] Remove installed apps through a policy (branch `feature/remove-installed-apps`, [design](docs/design/remove-installed-apps.md)): merged 25 Dec 2026 with the owner's yes; lab runs Windows 11 17/17, Ubuntu 24.04 10/10 (`server/deploy/lab-remove-apps-test.py`); left: Rocky and the Android emulator
+- [ ] Remove Windows programs without a silent uninstaller (part 2 of the same design): waiting for the owner's approval of the spec
 - [ ] App dependencies: `apk` packages (Alpine) with their set; F-Droid has none
 - [ ] Authenticode signer continuity
-- [ ] Script packages (`desktop.script_package@1`)
+- [x] Apps from zip files and single programs (`windows.archive_app@1`), branch `feature/archive-apps` ([design](docs/design/archive-apps-and-script-packages.md)): lab run on Windows 11 18/18, merge approved by the owner 25 Dec 2026
+- [ ] Script packages (`desktop.script_package@1`, part 2 of the same design), once an app is found that needs one
+- [ ] Apps without an installer in the App Store: a store setting type of their own
 - [ ] Malware scan: VirusTotal upload (`scan.virustotal_upload`; sends files outside), measure clamd's memory in the lab
 - [ ] Pass-through downloads: Windows update files once staging downloads them
 - [ ] Application templates: Edge and Microsoft 365 Apps catalogue entries if wanted, admin-made templates (later, as decided)
@@ -475,7 +482,7 @@ What is still missing from features that are otherwise built and on `main`.
 ### Business hours and update timing
 
 - [ ] Android agent self-update, when it exists: ask the gate (kind `agent`)
-- [ ] Install prompts with snoozes ([Progress and notifications on devices](docs/design/progress-and-notifications-on-devices.md)) respect the same schedule. Done on Android (contract §56); left: Windows and Linux, with the rules of `mdm_core::install_prompts`
+- [x] Install prompts with snoozes ([Progress and notifications on devices](docs/design/progress-and-notifications-on-devices.md)) respect the same schedule. On Android (contract §56), and on Windows and Linux with the rules of `mdm_core::install_prompts` ([build spec](docs/design/progress-and-notifications-on-devices.md#build-spec-install-prompts-on-windows-and-linux) approved 23 Dec 2026; `feature/desktop-prompts-tray`: lab runs on Windows 11 and Ubuntu GNOME 30/30 each, merge approved by the owner 25 Dec 2026)
 
 ### App control
 
@@ -483,9 +490,10 @@ What is still missing from features that are otherwise built and on `main`.
 
 ### Icons and branding
 
+- [ ] Small icons drawn for their size on the other screens (owner, 25 Dec 2026; done for the Windows agent and App Store and the Linux tray icon, `docs/design/icon-styles.md` "Small sizes"): the console's browser tab, the Linux launcher and tray menu, and Android.
 - [ ] Status icons in the tray's notification icon and toasts, the WinUI 3 store's buttons and Android menus in the icon sets
 - [ ] App Store window icon on GNOME and KDE: MyDM (or branded) icon in the window and dock (owner, 3 Dec 2026; the Windows app has it)
-- [ ] Windows 7 sign-in backgrounds per screen shape (`background1024x768.jpg` etc.)
+- [ ] Windows 7 sign-in backgrounds per screen shape (`background1024x768.jpg` etc.): written on `feature/small-followups` (24 Dec 2026; the picture script checked by hand; built and tested 25 Dec 2026); left: a look at the sign-in screen of the Windows 7 VM at 1024x768 and 1440x900, since the sizes Windows looks for come from community lists
 
 ### Identity, single sign-on and sign-in security
 
@@ -493,7 +501,7 @@ Design: [`docs/design/identity-sso-and-sign-in-security.md`](docs/design/identit
 
 - [ ] Lab run against a test Entra tenant (app roles, overage with more than 200 groups)
 - [ ] Graph connector with a certificate instead of the client secret
-- [ ] Sign-in broker: the page in an Android Custom Tab during provisioning; MQTT nudge when a request is decided (the agent polls every 3 s); console column for a device user's `idp_groups` (done: merged 11 Dec 2026, MR !34); IdP group to device group mapping (`identity_group_mappings`); a lab run on the Ubuntu and Windows 11 VMs with a real IdP; `bind_user` from the tray
+- [ ] Sign-in broker: the page in an Android Custom Tab during provisioning; MQTT nudge when a request is decided (the agent polls every 3 s); console column for a device user's `idp_groups` (done: merged 11 Dec 2026, MR !34); IdP group to user group mapping (built with [User groups](docs/design/user-groups.md)); a lab run on the Ubuntu and Windows 11 VMs with a real IdP; `bind_user` from the tray
 - [ ] Sign-in factors by hand on Windows: "Other user" tile, a wrong password after a right code, Remote Desktop with NLA, the setting dropped while the sign-in screen shows, the PIN tile hidden with `require_factor`
 - [ ] Sign-in factors: a phone app scanning the QR and the capture exclusion checked; GDM
 - [ ] Remote password reset: the graphical sign-in screens (the VM runs changed the password through `NetUserChangePassword` and `su`) and the end of an unused temporary password after its 24 hours on a real device
@@ -514,11 +522,14 @@ Design: [`docs/design/identity-sso-and-sign-in-security.md`](docs/design/identit
 
 ### Policies
 
+- [ ] Assign an admin's policy to every device group, future ones included. Only the built-in **MyDM roots** and **MyDM connection** do that now, so a policy such as an organization's own root CA has to be assigned to each new group by hand (found 24 Dec 2026 on the owner's server).
 - [ ] DISA STIG templates: lab run on Windows 11 and Rocky 9 and 10 (Credential Guard's UEFI lock: use a throwaway VM or a snapshot); later Windows Server and Ubuntu
 - [ ] NIST and PCI DSS templates: lab run on Windows 11, Ubuntu, Rocky and the emulator (control numbers checked against published sources on 7 Dec 2026, see `schema/templates/frameworks/map.mjs`)
-- [ ] `desktop.signin_factor@1` lists FreeBSD in `x-platforms` but its agent plugin runs on Windows and Linux only, so FreeBSD devices report it `unsupported` (found 7 Dec 2026; `docs/os-support.json` has it right; needs `pam_mydm` on OpenPAM). `mdm.script@1`, `mdm.signed_time@1` and `mdm.content_sources@1` run on FreeBSD since `feature/freebsd-next` (lab-run 13 Dec 2026), and `scripts/os-support.py --check` compares the schemas too. `android.web_app@1` likewise: the Android agent doesn't have it yet
+- [ ] `desktop.signin_factor@1` lists FreeBSD in `x-platforms` but its agent plugin runs on Windows and Linux only, so FreeBSD devices report it `unsupported` (found 7 Dec 2026; `docs/os-support.json` has it right; needs `pam_mydm` on OpenPAM). `mdm.script@1`, `mdm.signed_time@1` and `mdm.content_sources@1` run on FreeBSD since `feature/freebsd-next` (lab-run 13 Dec 2026), and `scripts/os-support.py --check` compares the schemas too.
 - [ ] Effective policy fleet view: which devices hold which effective policy (by merged hash): merged for device groups 12 Dec 2026 (MR !38); user-group assignments still to come, once they exist
-- [ ] Policies targeted at a user's devices (needs its own spec: user groups in the manifest merge)
+- [x] Policies targeted at a user's devices ([User groups](docs/design/user-groups.md)): `feature/user-groups` (server, console, `mydmctl`); lab runs on Windows 11 and Ubuntu 13/13 each, merge approved by the owner 25 Dec 2026
+- [ ] User groups: a lab run on the Android emulator
+- [ ] User groups: a daily check of people's groups at the directory (Microsoft Graph first), so leaving a group counts before the next sign-in
 
 ### Signing
 
@@ -534,7 +545,7 @@ Design: [`docs/design/identity-sso-and-sign-in-security.md`](docs/design/identit
 - [x] Agent packages page lists packages the index offers but nobody downloaded yet, **Update agents** sends a signed release to a group or every group, signed releases and the release key's public half can be added in the console (branch `feature/agent-packages-list`, merged 7 Dec 2026 with the owner's approval of the release key form; console only)
 - [x] Replaced agent packages from the publisher removed by the nightly cleanup (merged 22 Dec 2026; no migration; `mdm_db::agent_retention`, docs/UPDATES.md "Replaced packages are removed"). With `feature/service-db-roles`, the role of `mdm-api` needs `DELETE` on `agent_releases` and `UPDATE` on `agent_source_packages`
 - [x] Agents report their version and sync in full at the first round after an update (owner, 17 Dec 2026: "Report and sync any new policies or functionality that the agent brings")
-- [ ] Demo mode makes no release key, so a demo server can't send agent updates until one is made by hand
+- [x] Demo mode makes a release key too, so a demo server's agent updates only need signing (built on `feature/demo-release-key`, 23 Dec 2026, no migration; security path: keys, demo mode only, merge approved by the owner 25 Dec 2026)
 - [ ] A real run of the host updater and of the release workflow
 - [ ] Tray by default: lab run on the Windows 11 VM and a Linux desktop VM. No tray yet on FreeBSD desktops and with the static Linux agent (Bazzite and other image-based desktops): it needs a package key that older servers accept in the index
 - [ ] Agent variants: the MSIs stay unsigned until the owner sets up a code-signing provider (AGENTS.md §5); the Android app is signed since 26.12.18. Not lab-run: the FreeBSD i686 package. The first release with the new names still has to be checked
@@ -544,15 +555,15 @@ Design: [`docs/design/identity-sso-and-sign-in-security.md`](docs/design/identit
 
 - [ ] Mandatory mTLS
 - [ ] Two-admin approval of key operations and other four-eyes approvals
-- [ ] Per-service DB roles (`mdm-api`, `mdm-device`, `mdm-broker` each their own login; staging already has `mdm_staging`)
-- [ ] Partitioning
+- [x] Per-service DB roles (merged 22 Dec 2026)
+- [x] Partitioning of the large history tables by month (migration `20261219000100`)
 
 ### Web console
 
-- [ ] Numbers without a link yet, because no list shows exactly those: Driver updates
+- [ ] Driver updates: the number under **Devices** opens the list of those PCs (done on `feature/small-followups`, 25 Dec 2026); left: the Linux and FreeBSD packages there still show only a number, since the server has no list for them
 - [ ] Four-eyes approvals
 - [ ] Compliance dashboards beyond the Compliance page
-- [ ] Location map
+- [x] Location map (on main, 23 Dec 2026)
 
 ### Translations
 

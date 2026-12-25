@@ -5,6 +5,7 @@
 //! never touch the OS directly, so their logic runs in unit tests against [`FakeSys`] on any
 //! platform, and the real [`OsSys`] stays small.
 
+use mdm_core::archive_app::Written;
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -283,6 +284,51 @@ pub trait Sys: Send + Sync {
         ))
     }
 
+    /// Check the package's hash and unpack it into `dest`, which it makes
+    /// ([`crate::archive::unpack`]); nothing else reads or writes the package in between.
+    fn unpack(
+        &self,
+        _from: &crate::archive::Package,
+        _dest: &Path,
+    ) -> Result<Vec<Written>, String> {
+        Err("this device can't unpack archives".into())
+    }
+    /// Rename a file or folder. Windows does this even while a program runs from it, so success
+    /// says nothing about that: ask [`Sys::runs_from`].
+    fn move_path(&self, _from: &Path, _to: &Path) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    /// Whether a program or library in the folder is running or loaded, or a file in it is held
+    /// open so that nobody may write it.
+    fn runs_from(&self, _dir: &Path) -> bool {
+        false
+    }
+    /// Delete a folder with everything in it; a link in it goes, never what it points to.
+    fn remove_tree(&self, _dir: &Path) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    fn hard_link(&self, _file: &Path, _link: &Path) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    /// Make (or point elsewhere) a folder link, a junction on Windows.
+    fn set_dir_link(&self, _link: &Path, _target: &Path) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    /// Where a folder link points; `None` when there is none.
+    fn dir_link(&self, _link: &Path) -> Option<PathBuf> {
+        None
+    }
+    /// Remove a folder link, never what it points to.
+    fn remove_dir_link(&self, _link: &Path) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    /// A file's size and time of its last change, to tell whether it needs a closer look.
+    fn stamp(&self, _file: &Path) -> Option<(u64, i64)> {
+        None
+    }
+    fn sha256_file(&self, _file: &Path) -> io::Result<String> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
     /// A file people can write, for a service that may read everything: only a regular file of at
     /// most `max` bytes that is really below `root`, whatever links lie on the way.
     fn read_bounded(&self, _root: &Path, file: &Path, max: u64) -> io::Result<Option<Vec<u8>>> {
@@ -307,6 +353,15 @@ pub trait Sys: Send + Sync {
     /// `/sys/class/power_supply` through the file calls instead (crate::schedule).
     fn on_battery(&self) -> Option<bool> {
         None
+    }
+    /// Windows: charge of the battery in percent (`None`: no battery, or not known). Linux reads
+    /// `/sys/class/power_supply` instead (crate::install_prompts).
+    fn battery_percent(&self) -> Option<u32> {
+        None
+    }
+    /// Windows: the sessions somebody is signed in to, also locked, switched away or remote ones.
+    fn desktop_sessions(&self) -> Vec<u32> {
+        vec![]
     }
     fn path_exists(&self, path: &Path) -> bool {
         self.exists(path)
@@ -499,6 +554,19 @@ impl Sys for OsSys {
             .collect()
     }
     #[cfg(windows)]
+    fn desktop_sessions(&self) -> Vec<u32> {
+        crate::script_exec::signed_in_sessions()
+    }
+    #[cfg(windows)]
+    fn battery_percent(&self) -> Option<u32> {
+        use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+        let mut s: SYSTEM_POWER_STATUS = unsafe { std::mem::zeroed() };
+        // SAFETY: a plain out-parameter of the right size.
+        let ok = unsafe { GetSystemPowerStatus(&mut s) } != 0;
+        // 255: unknown, which also covers a PC without a battery.
+        (ok && s.BatteryLifePercent <= 100).then_some(u32::from(s.BatteryLifePercent))
+    }
+    #[cfg(windows)]
     fn on_battery(&self) -> Option<bool> {
         use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
         let mut s: SYSTEM_POWER_STATUS = unsafe { std::mem::zeroed() };
@@ -647,6 +715,47 @@ impl Sys for OsSys {
             return Err(io::ErrorKind::InvalidData.into());
         }
         Ok(Some(b))
+    }
+    fn unpack(&self, from: &crate::archive::Package, dest: &Path) -> Result<Vec<Written>, String> {
+        crate::archive::unpack(from, &self.at(dest))
+    }
+    fn move_path(&self, from: &Path, to: &Path) -> io::Result<()> {
+        let to = self.at(to);
+        if let Some(d) = to.parent() {
+            std::fs::create_dir_all(d)?;
+        }
+        std::fs::rename(self.at(from), to)
+    }
+    #[cfg(windows)]
+    fn runs_from(&self, dir: &Path) -> bool {
+        crate::archive::runs_from(&self.at(dir))
+    }
+    fn remove_tree(&self, dir: &Path) -> io::Result<()> {
+        match std::fs::remove_dir_all(self.at(dir)) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            r => r,
+        }
+    }
+    fn hard_link(&self, file: &Path, link: &Path) -> io::Result<()> {
+        std::fs::hard_link(self.at(file), self.at(link))
+    }
+    fn set_dir_link(&self, link: &Path, target: &Path) -> io::Result<()> {
+        crate::archive::set_dir_link(&self.at(link), &self.at(target))
+    }
+    fn dir_link(&self, link: &Path) -> Option<PathBuf> {
+        std::fs::read_link(self.at(link)).ok()
+    }
+    fn remove_dir_link(&self, link: &Path) -> io::Result<()> {
+        crate::archive::remove_dir_link(&self.at(link))
+    }
+    fn stamp(&self, file: &Path) -> Option<(u64, i64)> {
+        let m = std::fs::metadata(self.at(file)).ok()?;
+        let t = m.modified().ok()?;
+        let t = t.duration_since(std::time::UNIX_EPOCH).ok()?;
+        Some((m.len(), i64::try_from(t.as_micros()).ok()?))
+    }
+    fn sha256_file(&self, file: &Path) -> io::Result<String> {
+        crate::archive::sha256(&mut std::fs::File::open(self.at(file))?)
     }
     fn write(&self, path: &Path, data: &[u8], mode: u32) -> io::Result<()> {
         let p = self.at(path);
@@ -1025,11 +1134,45 @@ pub struct FakeSys {
     pub signed_in: Mutex<Vec<String>>,
     /// Desktop sessions by user ID.
     pub os_sessions: Mutex<BTreeMap<String, OsSession>>,
+    /// Windows: sessions somebody is signed in to.
+    pub desktops: Mutex<Vec<u32>>,
+    /// Windows: the battery's charge in percent.
+    pub charge: Mutex<Option<u32>>,
     /// Folders and files only root may read ([`Sys::open_to_everyone`] opens them).
     pub closed: Mutex<std::collections::BTreeSet<PathBuf>>,
+    /// Folder links and where they point.
+    pub dir_links: Mutex<BTreeMap<PathBuf, PathBuf>>,
+    /// Folders a program runs from: they can't be renamed or deleted.
+    pub busy: Mutex<Vec<PathBuf>>,
     /// The Windows domain the PC is in, and the computer name set for the next start.
     pub domain: Mutex<Option<String>>,
     pub computer_name: Mutex<Option<String>>,
+}
+
+impl FakeSys {
+    /// Files below `dir`, with the rest of their paths.
+    fn below(&self, dir: &Path) -> Vec<(PathBuf, String)> {
+        let dir = dir.to_string_lossy().into_owned();
+        self.files
+            .lock()
+            .unwrap()
+            .keys()
+            .filter_map(|p| {
+                let s = p.to_string_lossy();
+                let rest = s.strip_prefix(dir.as_str())?;
+                (rest.is_empty() || rest.starts_with(['\\', '/']))
+                    .then(|| (p.clone(), rest.to_string()))
+            })
+            .collect()
+    }
+    fn is_busy(&self, p: &Path) -> bool {
+        let p = p.to_string_lossy().into_owned();
+        self.busy
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|b| b.to_string_lossy().starts_with(p.as_str()))
+    }
 }
 
 impl FakeSys {
@@ -1054,7 +1197,11 @@ impl FakeSys {
             users: Default::default(),
             signed_in: Default::default(),
             os_sessions: Default::default(),
+            desktops: Default::default(),
+            charge: Default::default(),
             closed: Default::default(),
+            dir_links: Default::default(),
+            busy: Default::default(),
             domain: Default::default(),
             computer_name: Default::default(),
         }
@@ -1106,6 +1253,12 @@ impl FakeSys {
 }
 
 impl Sys for FakeSys {
+    fn desktop_sessions(&self) -> Vec<u32> {
+        self.desktops.lock().unwrap().clone()
+    }
+    fn battery_percent(&self) -> Option<u32> {
+        *self.charge.lock().unwrap()
+    }
     fn platform(&self) -> mdm_core::Platform {
         self.platform
     }
@@ -1127,6 +1280,93 @@ impl Sys for FakeSys {
     }
     fn open_to_everyone(&self, path: &Path) -> io::Result<bool> {
         Ok(self.closed.lock().unwrap().remove(path))
+    }
+    fn unpack(&self, from: &crate::archive::Package, dest: &Path) -> Result<Vec<Written>, String> {
+        let data = self
+            .files
+            .lock()
+            .unwrap()
+            .get(from.file)
+            .cloned()
+            .ok_or("no such file")?;
+        let made: crate::archive::Made = Default::default();
+        let out = crate::archive::unpack_from(from, std::io::Cursor::new(data), &mut |p| {
+            Ok(Box::new(crate::archive::Memory::new(p, &made)))
+        })?;
+        for (p, d) in made.lock().unwrap().iter() {
+            let at = format!("{}\\{}", dest.to_string_lossy(), p.replace('/', "\\"));
+            self.files.lock().unwrap().insert(at.into(), d.clone());
+        }
+        Ok(out)
+    }
+    fn move_path(&self, from: &Path, to: &Path) -> io::Result<()> {
+        // As on Windows: a running program doesn't stop its folder from being renamed.
+        if self.is_busy(to) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let all = self.below(from);
+        if all.is_empty() {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        let mut files = self.files.lock().unwrap();
+        for (p, rest) in all {
+            if let Some(d) = files.remove(&p) {
+                files.insert(format!("{}{rest}", to.to_string_lossy()).into(), d);
+            }
+        }
+        Ok(())
+    }
+    fn runs_from(&self, dir: &Path) -> bool {
+        self.is_busy(dir)
+    }
+    fn remove_tree(&self, dir: &Path) -> io::Result<()> {
+        // As on Windows: a running program stays, the files beside it go.
+        let busy = self.is_busy(dir);
+        let all = self.below(dir);
+        let mut files = self.files.lock().unwrap();
+        for (p, _) in all {
+            if !(busy && p.extension().is_some_and(|e| e == "exe")) {
+                files.remove(&p);
+            }
+        }
+        if busy {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(())
+    }
+    fn hard_link(&self, file: &Path, link: &Path) -> io::Result<()> {
+        let mut files = self.files.lock().unwrap();
+        let d = files.get(file).cloned().ok_or(io::ErrorKind::NotFound)?;
+        files.insert(link.to_path_buf(), d);
+        Ok(())
+    }
+    fn set_dir_link(&self, link: &Path, target: &Path) -> io::Result<()> {
+        self.dir_links
+            .lock()
+            .unwrap()
+            .insert(link.to_path_buf(), target.to_path_buf());
+        Ok(())
+    }
+    fn dir_link(&self, link: &Path) -> Option<PathBuf> {
+        self.dir_links.lock().unwrap().get(link).cloned()
+    }
+    fn remove_dir_link(&self, link: &Path) -> io::Result<()> {
+        self.dir_links.lock().unwrap().remove(link);
+        Ok(())
+    }
+    /// The time stands for the content, so a changed file always looks changed.
+    fn stamp(&self, file: &Path) -> Option<(u64, i64)> {
+        let files = self.files.lock().unwrap();
+        let d = files.get(file)?;
+        let sum = d
+            .iter()
+            .fold(7i64, |a, b| a.wrapping_mul(31) + i64::from(*b));
+        Some((d.len() as u64, sum))
+    }
+    fn sha256_file(&self, file: &Path) -> io::Result<String> {
+        let files = self.files.lock().unwrap();
+        let d = files.get(file).ok_or(io::ErrorKind::NotFound)?;
+        crate::archive::sha256(&mut d.as_slice())
     }
     fn write(&self, path: &Path, data: &[u8], _mode: u32) -> io::Result<()> {
         self.files

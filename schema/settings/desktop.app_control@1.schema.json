@@ -547,15 +547,17 @@
             "auto",
             "ebpf",
             "fanotify",
-            "packages_only"
+            "packages_only",
+            "ebpf_only"
           ],
           "default": "auto",
           "title": "Linux",
           "x-enum-descriptions": {
-            "auto": "Best available",
-            "ebpf": "eBPF (BPF LSM)",
+            "auto": "Best available: eBPF where the kernel runs it, else fanotify",
+            "ebpf": "eBPF (BPF LSM), with fanotify for programs not decided yet",
             "fanotify": "fanotify",
-            "packages_only": "Package pins only"
+            "packages_only": "Package pins only",
+            "ebpf_only": "eBPF only: a program not decided yet is refused until the agent decides it"
           }
         }
       }
@@ -578,6 +580,12 @@
           "type": "boolean",
           "default": false,
           "title": "Remove blocked packages"
+        },
+        "ebpf_boot": {
+          "type": "boolean",
+          "default": false,
+          "title": "Turn on BPF LSM at the next allowed restart",
+          "description": "Adds bpf to the kernel's lsm= list, keeping the modules already listed, so eBPF enforcement can run (Ubuntu needs this; the RHEL family has it on). The restart waits for business hours. Taken out again when no setting asks for it."
         }
       }
     },

@@ -79,6 +79,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `time.rs` | Signed server time for devices with a wrong clock (`timestamp@1`, docs/contracts/v1.md §33; docs/design/expired-certificates-and-reconnecting.md, "Wrong device clocks"). |
 | `tls.rs` | HTTPS with optional client certificates for the device API (ARCHITECTURE.md §7: "mTLS from here on"). |
 | `tsa.rs` | `POST /pki/tsa`: MyDM's RFC 3161 time-stamping authority for other tools (docs/design/code-signing.md; owner, 16 Dec 2026: "also allow local timestamping"). |
+| `usb_control.rs` | Device side of USB control on Windows and Linux (docs/contracts/v1.md §59.5): `POST /device/v1/usb/events` takes devices plugged in, blocks, would-blocks and uses allowed by an exception, plus users' requests to use a blocked device. |
 | `user_signin.rs` | Device users signing in on enrolled devices: `POST /device/v1/user-signin` and `POST /device/v1/user-password` (PLAN.md, "User sign-in on enrolled devices and kiosk hardening"; docs/contracts/v1.md §22, proposed; types in … |
 | `user_sync.rs` | User settings sync, the device side: `/device/v1/user-sync/*` (docs/contracts/v1.md §36.3, §36.4; docs/design/user-settings-sync.md, "Policy, server, API and RBAC"; types in `mdm_core::user_sync::wire`). |
 | `vault.rs` | Device side of the credential vault: `/device/v1/credentials/{escrow,applied,status}` (PLAN.md, "Credential vault: rotating device admin accounts"; docs/contracts/v1.md §13). |
@@ -129,6 +130,8 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/mdm/v1/install.sh` | GET | `lib` |
 | `/mdm/install.ps1` | GET | `lib` |
 | `/mdm/v1/install.ps1` | GET | `lib` |
+| `/mdm/v2/install.sh` | GET | `lib` |
+| `/mdm/v2/install.ps1` | GET | `lib` |
 | `/mdm/agent/android/{file}` | GET | `content` |
 | `/mdm/a/{prefix}` | GET | `content` |
 | `/mdm/byod` | GET | `byod` |
@@ -173,6 +176,7 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/device/v1/script-runs` | POST | `scripts` |
 | `/device/v1/app-control/observations` | POST | `app_control` |
 | `/device/v1/app-control/events` | POST | `app_control` |
+| `/device/v1/usb/events` | POST | `usb_control` |
 | `/device/v1/store/catalog` | GET | `store` |
 | `/device/v1/store/requests` | POST | `store` |
 | `/device/v1/user-signin` | POST | `user_signin` |

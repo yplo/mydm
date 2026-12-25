@@ -22,7 +22,7 @@ Build spec of one sentence in [Rust-first server, fewer services](rust-first-ser
 | --- | --- | --- |
 | `mdm-api` | the login of `MDM_DATABASE_URL`, as today | everything; it runs the migrations and sets up the other roles |
 | `mdm-device` | `mdm_device` | write the tables devices report to, add audit rows, read what it sends to devices; nothing on console accounts, sessions, API tokens, single sign-on and the other tables it never uses |
-| `mdm-broker` | `mdm_broker` | read devices, device certificates, certificate authorities and commands; write command results, last contact and audit rows |
+| `mdm-broker` | `mdm_broker` | read devices, device certificates, certificate authorities and commands; write last contact; add command results to the ingest queue, which `mdm-device` works off (it can't read the queue, change a command or write the audit log) |
 | `mdm-staging` in the same container | `mdm_staging` | as today, now without having to set a password |
 
 A role belongs to the whole PostgreSQL server, so its name starts with the database's: `mdm_device` for the usual database `mdm`, `lab_device` for a second installation in a database `lab` on the same server.

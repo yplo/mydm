@@ -152,8 +152,11 @@ async fn setup(pool: &PgPool) -> Lab {
             "root.cer",
         )]));
     let admin_app = mdm_api::router(state.clone());
-    let device =
-        mdm_device::router(mdm_device::AppState::new(mdm_db::roles::as_device(pool)).with_kek(kek));
+    let device = mdm_device::router(
+        mdm_device::AppState::new(mdm_db::roles::as_device(pool))
+            .with_kek(kek)
+            .with_content(store()),
+    );
     let root = SigningKey::from_bytes(&[9; 32]);
     let mut l = Lab {
         state,
@@ -205,11 +208,15 @@ struct Agent {
 }
 
 async fn enroll_windows(l: &Lab, group: &Value, serial: &str) -> Agent {
+    enroll_on(l, group, serial, "windows").await
+}
+
+async fn enroll_on(l: &Lab, group: &Value, serial: &str, platform: &str) -> Agent {
     let (s, tok) = admin(
         l,
         Method::POST,
         "/api/v1/enrollment-tokens",
-        Some(json!({"platform": "windows", "device_group_id": group["id"]})),
+        Some(json!({"platform": platform, "device_group_id": group["id"]})),
     )
     .await;
     assert_eq!(s, StatusCode::CREATED);
@@ -218,7 +225,7 @@ async fn enroll_windows(l: &Lab, group: &Value, serial: &str) -> Agent {
         Method::POST,
         "/device/v1/enroll",
         None,
-        Some(json!({"token": tok["token"], "platform": "windows", "serial": serial, "hostname": format!("pc-{serial}")})),
+        Some(json!({"token": tok["token"], "platform": platform, "serial": serial, "hostname": format!("pc-{serial}")})),
     )
     .await;
     assert_eq!(s, StatusCode::CREATED, "{v}");
@@ -286,6 +293,10 @@ async fn report_hardware_from(l: &Lab, a: &Agent, version: &str, origin: Option<
 }
 
 fn drivers_setting(r: &SyncResponse, a: &Agent) -> Option<Value> {
+    setting_on(r, a, Platform::Windows, "windows.driver_updates")
+}
+
+fn setting_on(r: &SyncResponse, a: &Agent, platform: Platform, name: &str) -> Option<Value> {
     let now = Utc::now();
     let gm: GroupManifest = a.trust.open(r.group_manifests.last()?, now).ok()?;
     let ps: Vec<PolicyVersion> = r
@@ -293,10 +304,10 @@ fn drivers_setting(r: &SyncResponse, a: &Agent) -> Option<Value> {
         .iter()
         .map(|e| a.trust.open(e, now).unwrap())
         .collect();
-    merge(&gm.policies, &ps, Platform::Windows)
+    merge(&gm.policies, &ps, platform)
         .settings
         .into_iter()
-        .find(|s| s.setting.type_name() == "windows.driver_updates")
+        .find(|s| s.setting.type_name() == name)
         .map(|s| s.setting.value)
 }
 
@@ -375,6 +386,8 @@ async fn approved_driver_reaches_the_group_once_kept(
         one["devices"][0]["hardware"]["driver"]["version"],
         "12.19.2.66"
     );
+    let name = one["devices"][0]["hostname"].as_str().unwrap_or_default();
+    assert!(name.starts_with("pc-"), "{one}");
 
     // Larger than the largest driver file allowed: refused.
     let (s, v) = admin(
@@ -866,4 +879,163 @@ async fn list_approval(l: &Lab) -> String {
     let (_, list) = admin(l, Method::GET, "/api/v1/drivers", None).await;
     let id = list["drivers"][0]["approvals"][0]["id"].as_str().unwrap();
     format!("/api/v1/update-approvals/{id}")
+}
+
+/// Firmware of Linux devices goes through the same managed policy
+/// (docs/design/linux-firmware-updates-fwupd.md): counted for devices whose fwupd answered,
+/// approved per group, delivered once the file is kept, and going back names its versions.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn approved_firmware_reaches_linux_devices(opts: PgPoolOptions, connect: PgConnectOptions) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let l = setup(&pool).await;
+    let (_, group) = admin(
+        &l,
+        Method::POST,
+        "/api/v1/device-groups",
+        Some(json!({"name": "Docks"})),
+    )
+    .await;
+    let mut a = enroll_on(&l, &group, "L1", "linux").await;
+    // An older agent: enrolled, never reports firmware.
+    let _old = enroll_on(&l, &group, "L2", "linux").await;
+    let guid = "2082b5e0-7a64-478a-b1b2-e3404fab6dad";
+    let (s, _, v) = call(
+        &l.device,
+        Method::POST,
+        "/device/v1/inventory",
+        Some(&a.credential),
+        Some(
+            json!({"sections": {"firmware": {"answered": true, "devices": [
+            {"name": "Dock", "guids": [guid], "version": "1.2.2", "version_format": "triplet",
+             "updatable": true}]}}}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!(
+        v["changed"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c == "firmware"),
+        "{v}"
+    );
+
+    let mut conn = pool.acquire().await.unwrap();
+    let mut ids = vec![];
+    for (version, day) in [("1.2.4", 2), ("1.2.1", 1)] {
+        let sha = upload(&pool, format!("dock firmware {version}").as_bytes()).await;
+        let r = mdm_db::firmware::NewRelease {
+            release_id: format!("com.example.dock:{version}:{}", &sha[..12]),
+            component_id: "com.example.dock".into(),
+            name: "Dock".into(),
+            guids: vec![guid.into()],
+            version: version.into(),
+            version_format: "triplet".into(),
+            released_at: chrono::DateTime::from_timestamp(1_700_000_000 + day * 86_400, 0),
+            url: Some(format!("https://fwupd.org/downloads/dock-{version}.cab")),
+            cab_digest: sha.clone(),
+            size: 19,
+            ..Default::default()
+        };
+        mdm_db::firmware::upsert(&mut conn, DEFAULT_TENANT_ID, &r, "lvfs")
+            .await
+            .unwrap();
+        ids.push((r.release_id, sha));
+    }
+    let (new, old) = (&ids[0], &ids[1]);
+    let (s, list) = admin(&l, Method::GET, "/api/v1/firmware?needed=true", None).await;
+    assert_eq!(s, StatusCode::OK, "{list}");
+    assert_eq!(list["devices"], json!({"linux": 2, "reporting": 1}));
+    assert_eq!(list["firmware"].as_array().unwrap().len(), 1, "{list}");
+    assert_eq!(list["firmware"][0]["release"]["version"], "1.2.4");
+    assert_eq!(list["firmware"][0]["devices_needing"], 1);
+
+    let approve = |body: Value| admin(&l, Method::POST, "/api/v1/firmware/approve", Some(body));
+    let (s, v) = approve(json!({"release_id": new.0, "group_id": group["id"]})).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let approval = v["id"].as_str().unwrap().to_string();
+    let setting =
+        |r: &SyncResponse, a: &Agent| setting_on(r, a, Platform::Linux, "linux.firmware_updates");
+    // Nothing until staging kept the file.
+    let r = sync(&l, &mut a).await;
+    assert!(setting(&r, &a).is_none());
+    let fetch = mdm_db::firmware::to_fetch(&pool, DEFAULT_TENANT_ID)
+        .await
+        .unwrap();
+    assert_eq!(fetch.len(), 1);
+    for (id, sha) in &ids {
+        mdm_db::firmware::set_file(&mut conn, DEFAULT_TENANT_ID, id, sha)
+            .await
+            .unwrap();
+    }
+    mdm_api::drivers::sync_all(&l.state, "system:test")
+        .await
+        .unwrap();
+    let r = sync(&l, &mut a).await;
+    let v = setting(&r, &a).expect("the firmware setting");
+    assert_eq!(v["only_approved"], true);
+    assert_eq!(v["firmware"][0]["sha256"], json!(new.1), "{v}");
+    assert_eq!(v["firmware"][0]["approval"], json!(approval));
+    // Not for Windows, and no Windows driver setting for want of drivers.
+    assert!(setting_on(&r, &a, Platform::Windows, "linux.firmware_updates").is_none());
+    // The device may download exactly what its policy names.
+    for (sha, want) in [(&new.1, StatusCode::OK), (&old.1, StatusCode::NOT_FOUND)] {
+        let (s, _, _) = call(
+            &l.device,
+            Method::GET,
+            &format!("/device/v1/content/{sha}"),
+            Some(&a.credential),
+            None,
+        )
+        .await;
+        assert_eq!(s, want);
+    }
+
+    // Going back: names the versions, newer ones only, and never against another approval.
+    let back = |from: Value| json!({"release_id": old.0, "group_id": group["id"], "action": "downgrade", "from_versions": from});
+    for (from, want) in [
+        (json!([]), StatusCode::BAD_REQUEST),
+        (json!(["1.2.0"]), StatusCode::BAD_REQUEST),
+        (json!(["1.2.4"]), StatusCode::CONFLICT),
+    ] {
+        let (s, v) = approve(back(from)).await;
+        assert_eq!(s, want, "{v}");
+    }
+    let (s, v) = admin(
+        &l,
+        Method::DELETE,
+        &format!("/api/v1/update-approvals/{approval}"),
+        None,
+    )
+    .await;
+    assert!(s.is_success(), "{v}");
+    let (s, v) = approve(back(json!(["1.2.4"]))).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let r = sync(&l, &mut a).await;
+    let v = setting(&r, &a).expect("the firmware setting");
+    assert_eq!(v["firmware"].as_array().unwrap().len(), 1, "{v}");
+    assert_eq!(v["firmware"][0]["action"], "downgrade");
+    assert_eq!(v["firmware"][0]["from_versions"], json!(["1.2.4"]));
+    let (s, one) = admin(
+        &l,
+        Method::GET,
+        &format!("/api/v1/firmware/{}", old.0),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{one}");
+    assert_eq!(one["devices"][0]["version"], "1.2.2");
+    // An unsigned file by hand is refused.
+    let (s, v) = admin(
+        &l,
+        Method::POST,
+        "/api/v1/firmware/files",
+        Some(json!({"sha256": old.1})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
 }

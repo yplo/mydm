@@ -17,8 +17,9 @@ pub fn render(size: u32, tone: Tone) -> Vec<u8> {
     };
     let s = size as f32;
     let c = s / 2.0;
-    let radius = s * 0.47;
-    let stroke = (s * 0.11).max(1.6);
+    let radius = s * 0.49;
+    // At least two whole pixels, or the mark is a blur at 16 (owner, 25 Dec 2026).
+    let stroke = (s * 0.125).max(2.0);
     let mut out = Vec::with_capacity((size * size * 4) as usize);
     for y in 0..size {
         for x in 0..size {
@@ -28,18 +29,18 @@ pub fn render(size: u32, tone: Tone) -> Vec<u8> {
             let (u, v) = (px / s, py / s);
             let d_mark = match tone {
                 Tone::Good => {
-                    seg(u, v, 0.29, 0.52, 0.44, 0.67).min(seg(u, v, 0.44, 0.67, 0.72, 0.36))
+                    seg(u, v, 0.27, 0.52, 0.43, 0.68).min(seg(u, v, 0.43, 0.68, 0.74, 0.34))
                 }
                 Tone::Attention => {
-                    seg(u, v, 0.5, 0.25, 0.5, 0.56).min(dist(u, v, 0.5, 0.74) - 0.01)
+                    seg(u, v, 0.5, 0.25, 0.5, 0.54).min(dist(u, v, 0.5, 0.77) - 0.015)
                 }
                 Tone::Busy => {
-                    dist(u, v, 0.3, 0.5)
+                    dist(u, v, 0.25, 0.5)
                         .min(dist(u, v, 0.5, 0.5))
-                        .min(dist(u, v, 0.7, 0.5))
-                        - 0.03
+                        .min(dist(u, v, 0.75, 0.5))
+                        - 0.02
                 }
-                Tone::Off => seg(u, v, 0.32, 0.5, 0.68, 0.5),
+                Tone::Off => seg(u, v, 0.28, 0.5, 0.72, 0.5),
             } * s;
             let mark = cover(d_mark - stroke / 2.0);
             // White mark over the disc.

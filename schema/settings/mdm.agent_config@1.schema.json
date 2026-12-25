@@ -3,6 +3,7 @@
   "$id": "mdm:setting/mdm.agent_config@1",
   "title": "Agent timing (all platforms)",
   "description": "Device-side numbers from the settings registry (PLAN.md, Configurable settings). Omitted values keep the agent default.",
+  "x-user-groups": false,
   "x-category": "Agent",
   "x-platforms": [
     "windows",

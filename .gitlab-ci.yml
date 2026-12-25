@@ -95,6 +95,16 @@ variables:
   - .cargo/git/db
   - server/target
 
+# The Kubernetes runner has no shared cache server, so a job never finds the cache an earlier pod
+# saved (25 Dec 2026: "Cache file does not exist" for the branch and for main). Uploading
+# server/target, about 20,000 files, then only costs time: in pipeline 2289 it ran the rust job
+# past its hour after every test had passed. The rust job keeps only cargo's downloads, which are
+# small, and builds the workspace cold (clippy, test build and tests take about 55 minutes).
+.cargo-registry-paths: &cargo-registry-paths
+  - .cargo/registry/index
+  - .cargo/registry/cache
+  - .cargo/git/db
+
 rust:
   stage: test
   image: docker.io/library/rust:1-bookworm
@@ -104,7 +114,9 @@ rust:
   cache:
     key: rust-test-$CI_COMMIT_REF_SLUG
     fallback_keys: [rust-test-$CI_DEFAULT_BRANCH]
-    paths: *cargo-paths
+    paths: *cargo-registry-paths
+  # A cold build of the whole workspace with its tests takes about 55 minutes on this runner.
+  timeout: 90m
   services:
     - name: docker.io/library/postgres:17
       alias: postgres
@@ -212,6 +224,32 @@ copyright:
     # FEATURES.md and OPERATING-SYSTEMS.md from docs/os-support.json, checked against the agents.
     - python3 scripts/os-support.py --check
     - python3 scripts/md-toc.py --check
+
+# The agent's BPF LSM programs (agent/mdm-ebpf, nightly Rust and bpf-linker): agent/dist/mdm-ebpf.o,
+# which agent-packages-linux embeds in the x86_64 and aarch64 agents (feature `ebpf`). Without it
+# those agents are built without eBPF and use fanotify and udev.
+ebpf-object:
+  stage: test
+  image: docker.io/library/rust:1-bookworm
+  rules:
+    - if: $CI_COMMIT_TAG
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes: *changes-agent
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes: [agent/mdm-ebpf/**/*, agent/mdm-ebpf-common/**/*]
+  cache:
+    key: ebpf-$CI_COMMIT_REF_SLUG
+    fallback_keys: [ebpf-$CI_DEFAULT_BRANCH]
+    paths: [.cargo-ebpf/, .ebpf-tools/]
+  variables:
+    CARGO_HOME: $CI_PROJECT_DIR/.cargo-ebpf
+    EBPF_TARGET: $CI_PROJECT_DIR/agent/mdm-ebpf/target
+    EBPF_TOOLS: $CI_PROJECT_DIR/.ebpf-tools
+  script:
+    - sh agent/mdm-ebpf/build-in-container.sh
+  artifacts:
+    paths: [agent/dist/mdm-ebpf.o]
+    expire_in: 4 weeks
 
 # Agent packages, one job per OS and architecture (x86_64, aarch64, i686), all cross-built on an
 # x86_64 runner. Release builds for other targets: their own cache per job, so they don't evict

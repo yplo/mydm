@@ -71,7 +71,8 @@ Your personal apps, photos and messages stay on the personal side, where your or
     return;
   }
   var q = new URLSearchParams();
-  q.set("s", s);
+  // d=1: the link names the console; the app needs the devices' name, which has no DNS record.
+  q.set("s", f.get("d") === "1" ? s.replace("://", "://mydm-device.") : s);
   q.set("t", t);
   if (f.get("p")) q.set("p", f.get("p"));
   // Only the MyDM app may receive the details (package), never another app claiming the scheme.

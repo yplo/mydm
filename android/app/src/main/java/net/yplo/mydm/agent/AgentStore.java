@@ -198,6 +198,7 @@ public final class AgentStore {
             s.remove("last_error");
             s.remove(REENROLL_SINCE);
         } else {
+            error = net.yplo.mydm.core.DeviceAddress.shownIn(error);
             s.put("last_error", error.length() > 300 ? error.substring(0, 300) : error);
         }
         if (settings != null) {

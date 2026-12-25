@@ -22,6 +22,8 @@ pub enum Kind {
     Inventory,
     Report,
     ComplianceResults,
+    /// Command results a device sent over MQTT, written by `mdm-broker` ([`push_acks`]).
+    Acks,
 }
 
 impl Kind {
@@ -30,12 +32,18 @@ impl Kind {
             Kind::Inventory => "inventory",
             Kind::Report => "report",
             Kind::ComplianceResults => "compliance_results",
+            Kind::Acks => "acks",
         }
     }
     pub fn parse(s: &str) -> Option<Kind> {
-        [Kind::Inventory, Kind::Report, Kind::ComplianceResults]
-            .into_iter()
-            .find(|k| k.as_str() == s)
+        [
+            Kind::Inventory,
+            Kind::Report,
+            Kind::ComplianceResults,
+            Kind::Acks,
+        ]
+        .into_iter()
+        .find(|k| k.as_str() == s)
     }
 }
 
@@ -67,6 +75,25 @@ pub async fn push(
     .bind(payload)
     .fetch_one(conn)
     .await
+}
+
+/// [`push`] for `mdm-broker`, whose login may add entries but not read any (so no `RETURNING`).
+pub async fn push_acks(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    device_id: Uuid,
+    payload: &Value,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO ingest_queue (tenant_id, device_id, kind, payload) VALUES ($1, $2, $3, $4)",
+    )
+    .bind(tenant_id)
+    .bind(device_id)
+    .bind(Kind::Acks.as_str())
+    .bind(payload)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 /// A tenant's entries that have not failed for good.
@@ -237,7 +264,7 @@ pub struct Failed {
     pub device_id: Uuid,
     pub hostname: Option<String>,
     pub serial: Option<String>,
-    /// `inventory`, `report` or `compliance_results`.
+    /// `inventory`, `report`, `compliance_results` or `acks`.
     pub kind: String,
     pub received_at: DateTime<Utc>,
     pub failed_at: DateTime<Utc>,

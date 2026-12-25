@@ -31,6 +31,8 @@ members = [
     # The Windows and Linux agent lives outside server/ but shares this lockfile and versions.
     "../agent/mdm-agent",
     "../agent/pam-mydm",
+    # What the agent and its BPF programs (agent/mdm-ebpf, its own workspace) agree on.
+    "../agent/mdm-ebpf-common",
     # User-session apps (PLAN.md, desktop UIs): shared client core and the tray.
     "../ui/mdm-ui-core",
     "../ui/mdm-tray",
@@ -67,6 +69,9 @@ mdm-saml = { path = "crates/mdm-saml" }
 mdm-pki = { path = "crates/mdm-pki" }
 mdm-ceremony = { path = "crates/mdm-ceremony" }
 mdm-ui-core = { path = "../ui/mdm-ui-core" }
+mdm-ebpf-common = { path = "../agent/mdm-ebpf-common" }
+# Loads the agent's BPF LSM programs (agent feature `ebpf`, Linux only).
+aya = "0.16"
 mdm-user-sync = { path = "../ui/mdm-user-sync" }
 mdm-feeds = { path = "crates/mdm-feeds" }
 mdm-api = { path = "services/mdm-api" }

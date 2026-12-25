@@ -309,12 +309,14 @@ pub async fn unapproved_allowed(
     tenant_id: Uuid,
     device_id: Uuid,
 ) -> sqlx::Result<bool> {
-    let envelopes: Vec<serde_json::Value> = sqlx::query_scalar(
+    let envelopes: Vec<serde_json::Value> = sqlx::query_scalar(&format!(
         "SELECT v.envelope FROM devices d
-           JOIN group_policy_assignments a ON a.tenant_id = d.tenant_id AND a.group_id = d.device_group_id
+           JOIN group_policy_assignments a ON a.tenant_id = d.tenant_id AND (a.group_id = d.device_group_id
+                OR a.group_id IN (SELECT x.group_id FROM ({}) x WHERE x.device_id = $2))
            JOIN policy_versions v ON v.tenant_id = a.tenant_id AND v.policy_id = a.policy_id AND v.version = a.version
           WHERE d.tenant_id = $1 AND d.id = $2",
-    )
+        crate::user_groups::device_groups_sql()
+    ))
     .bind(tenant_id)
     .bind(device_id)
     .fetch_all(pool)

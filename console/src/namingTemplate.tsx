@@ -45,6 +45,8 @@ export function presetLabel(id: string, name: string): string {
       return t("Initials and model, upper case");
     case "initials-model-lower":
       return t("Initials and model, lower case");
+    case "initials-maker-model-lower":
+      return t("Initials, maker and short model, lower case");
     case "model-serial-upper":
       return t("Model and serial number, upper case");
     case "model-serial-lower":
@@ -90,6 +92,10 @@ export function fieldLabel(f: string): string {
       return t("Model");
     case "manufacturer":
       return t("Manufacturer");
+    case "maker":
+      return t("Maker (short)");
+    case "shortmodel":
+      return t("Model (short)");
     case "serial":
       return t("Serial number");
     case "asset":
@@ -183,6 +189,7 @@ export function NamingTemplateField({ value, onChange, host = false }: { value: 
       <span className="label">
         {t("Template")}
         <small className="hint">{t("Text and placeholders. {serial:6} takes the last 6 characters of the serial number, {user:8} the first 8 of the name, {n:3} counts 001, 002.")}</small>
+        <small className="hint">{t("{initials|pc} uses pc when nothing is known, so that the device needn't wait for a user. {hostname:once} leaves out what the name says already: lyp-{hostname:once} doesn't become lyp-lyp-pc1.")}</small>
         <small className="hint">{t("Prefer initials: a full name shows everybody who sees the device who uses it. Choose your own short forms under Settings → Branding → Short names.")}</small>
       </span>
       <div className="field-body">

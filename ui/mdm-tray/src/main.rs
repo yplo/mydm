@@ -29,6 +29,12 @@ mod store_native;
 mod sync_runner;
 
 #[cfg(windows)]
+mod classic;
+#[cfg(windows)]
+mod crisp;
+#[cfg(windows)]
+mod info_icons;
+#[cfg(windows)]
 mod info_win;
 #[cfg(unix)]
 mod linux;

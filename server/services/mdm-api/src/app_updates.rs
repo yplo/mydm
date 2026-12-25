@@ -60,6 +60,8 @@ pub const ROLLOUT_TYPES: &[&str] = &[
     "freebsd.pkg_package@1",
     // Guest tools on virtual machines only (contract §49.4).
     "windows.vm_guest_app@1",
+    // Zip files and single programs (docs/design/archive-apps-and-script-packages.md).
+    "windows.archive_app@1",
 ];
 
 /// Length check with a minimum (trimmed text must not be empty when `min` is 1).
@@ -200,6 +202,12 @@ pub struct FeedView {
     refreshable: bool,
     /// The state of that list, once it was read.
     index: Option<mdm_db::feed_packages::IndexState>,
+    /// The platform its packages are for.
+    platform: &'static str,
+    /// Its place among the platform's feeds when several have the same app, from 1; left out for
+    /// Linux and FreeBSD feeds, which have no order.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    order: Option<u32>,
 }
 
 /// `GET /api/v1/app-feeds`: every feed, each with what its package list holds (`index`: how many
@@ -213,12 +221,15 @@ pub async fn list_feeds(State(st): State<AppState>) -> ApiResult<Json<Vec<FeedVi
             .map(|s| (s.feed_id, s))
             .collect();
     let feeds = db::feeds(&st.pool, st.tenant_id).await?;
+    let order = crate::feed_order::order_of(&feeds);
     Ok(Json(
         feeds
             .into_iter()
             .map(|f| FeedView {
                 refreshable: refreshable(&f),
                 index: states.get(&f.id).cloned(),
+                platform: FeedKind::parse(&f.kind).platform(),
+                order: order.get(&f.id).copied(),
                 feed: f,
             })
             .collect(),
@@ -546,6 +557,11 @@ fn check_prefs(p: &Value) -> ApiResult<()> {
             ));
         }
     }
+    if let Some(v) = p.get("installer") {
+        if !matches!(v.as_str(), Some("msi" | "exe")) {
+            return Err(ApiError::BadRequest("prefs.installer is msi or exe".into()));
+        }
+    }
     if p.get("abis").is_some() {
         mdm_feeds::fdroid::abis(p).map_err(ApiError::BadRequest)?;
     }
@@ -869,6 +885,10 @@ pub async fn update_source(
         }
     }
     let mut tx = st.pool.begin().await?;
+    // Another installer type: versions nobody decided on yet are fetched again as that type.
+    if let Some(p) = &b.prefs {
+        db::installer_changed(&mut tx, st.tenant_id, id, p["installer"].as_str()).await?;
+    }
     if !db::update_source(
         &mut tx,
         st.tenant_id,
@@ -1595,7 +1615,9 @@ pub async fn put_rule(
     }
     let mut tx = st.pool.begin().await?;
     if db::source(&st.pool, st.tenant_id, id).await?.is_none()
-        || !groups::exists(&mut tx, st.tenant_id, group_id).await?
+        || groups::kind(&mut tx, st.tenant_id, group_id)
+            .await?
+            .is_none()
     {
         return Err(ApiError::NotFound);
     }
@@ -2032,7 +2054,6 @@ struct Plan {
     /// group → policy → (base version, base settings, [(setting index, source, new value, version)]).
     changes: BTreeMap<Uuid, BTreeMap<Uuid, Change>>,
     /// group → its current assignments (policy, version, priority).
-    assignments: HashMap<Uuid, Vec<(Uuid, i64, i32)>>,
     /// Assigned policy versions by (policy, settings as JSON), so a group moves onto a version
     /// another group already runs instead of a new identical one.
     existing: HashMap<(Uuid, String), i64>,
@@ -2074,6 +2095,8 @@ pub fn merge_value(current: &Value, new: &Value, prev: Option<&Value>) -> Value 
         "msi_properties",
         "display_name",
         "display_name_match",
+        "commands",
+        "shortcuts",
     ] {
         let customised = match (current.get(k), prev.and_then(|p| p.get(k))) {
             (None, _) => false,
@@ -2089,6 +2112,12 @@ pub fn merge_value(current: &Value, new: &Value, prev: Option<&Value>) -> Value 
                     }
                 }
             }
+        }
+    }
+    // An archive's own folder moves with its version; the folder on the device never does.
+    if crate::archive_apps::is_archive(new) {
+        for k in ["kind", "root"] {
+            out[k] = new[k].clone();
         }
     }
     if !out["mdm"].is_object() {
@@ -2138,12 +2167,21 @@ async fn plan_rollout(
         .into_iter()
         .map(|r| ((r.source_id, r.group_id), r))
         .collect();
-    let names: HashMap<Uuid, String> = groups::list(&st.pool, st.tenant_id)
-        .await?
-        .into_iter()
-        .map(|g| (g.id, g.name))
-        .collect();
-    let assigned = db::assigned_policies(conn, st.tenant_id).await?;
+    let names = groups::names(&st.pool, st.tenant_id).await?;
+    let assigned = db::assigned_policies(&mut *conn, st.tenant_id).await?;
+    // A policy has one version in all user groups that have it, so its automatic rollouts follow
+    // the rule of one of them, the oldest (docs/design/user-groups.md).
+    let user_groups = mdm_db::user_groups::ids(&mut *conn, st.tenant_id).await?;
+    let mut leads: HashMap<Uuid, Uuid> = HashMap::new();
+    for a in assigned
+        .iter()
+        .filter(|a| user_groups.contains(&a.group_id))
+    {
+        leads
+            .entry(a.policy_id)
+            .and_modify(|g| *g = (*g).min(a.group_id))
+            .or_insert(a.group_id);
+    }
     // Trial, A/B and gradual deployment (`app_rollout.*`): which groups a version may reach on
     // its own yet. Rollouts an admin starts and pins are not gated.
     let gate = crate::deployments::Gate::load(st, mdm_db::deployments::APP)
@@ -2153,16 +2191,9 @@ async fn plan_rollout(
         without_components: BTreeSet::new(),
         states: vec![],
         changes: BTreeMap::new(),
-        assignments: HashMap::new(),
         existing: HashMap::new(),
     };
     let mut payloads: HashMap<(Uuid, i64), PolicyVersion> = HashMap::new();
-    for a in &assigned {
-        plan.assignments
-            .entry(a.group_id)
-            .or_default()
-            .push((a.policy_id, a.version, a.priority));
-    }
     for a in &assigned {
         if let std::collections::hash_map::Entry::Vacant(e) =
             payloads.entry((a.policy_id, a.version))
@@ -2246,7 +2277,8 @@ async fn plan_rollout(
                         .map(|c| version::compare(t, &c.version).is_gt())
                         .unwrap_or(true)
             };
-            let auto_move = mode == "automatic" && src.halted_reason.is_none();
+            let follows = leads.get(&a.policy_id).is_some_and(|g| *g != a.group_id);
+            let auto_move = mode == "automatic" && src.halted_reason.is_none() && !follows;
             let update_available = target.as_deref().is_some_and(|t| differs(t) && not_down(t));
             plan.states.push((
                 src.id,
@@ -2360,8 +2392,34 @@ async fn plan_rollout(
             if explicit.is_none() && !needs.holds(src, row, current.copied(), &may).is_empty() {
                 continue;
             }
+            // An installer can't take a zip's place in a policy, nor the other way round.
+            if !crate::archive_apps::fits(&s.setting_type, new) {
+                if explicit.is_some() {
+                    return Err(ApiError::Conflict(format!(
+                        "{t} of {} comes as {}, unlike the version in the policy: remove the app \
+                         from the policy and add it again",
+                        src.name,
+                        if crate::archive_apps::is_archive(new) {
+                            "a zip file or single program"
+                        } else {
+                            "an installer"
+                        }
+                    )));
+                }
+                continue;
+            }
             let mut merged = merge_value(&s.value, new, current.and_then(|c| c.setting.as_ref()));
             crate::app_dependencies::put(&mut merged, parts_for(row));
+            // Commands an admin chose may name a program the new version doesn't have.
+            if crate::archive_apps::is_archive(&merged) {
+                if let Some(e) = crate::archive_apps::problem(st, &merged).await {
+                    if explicit.is_some() {
+                        return Err(ApiError::Conflict(format!("{} {t}: {e}", src.name)));
+                    }
+                    tracing::warn!(app = %src.name, version = %t, "not rolled out: {e}");
+                    continue;
+                }
+            }
             let ch = plan
                 .changes
                 .entry(a.group_id)
@@ -2386,11 +2444,7 @@ pub(crate) async fn groups_without_components(
 ) -> ApiResult<Vec<(Uuid, String)>> {
     let mut conn = st.pool.acquire().await?;
     let plan = plan_rollout(st, &mut conn, Utc::now(), None).await?;
-    let names: HashMap<Uuid, String> = groups::list(&st.pool, st.tenant_id)
-        .await?
-        .into_iter()
-        .map(|g| (g.id, g.name))
-        .collect();
+    let names = groups::names(&st.pool, st.tenant_id).await?;
     let scope = crate::rbac::scope();
     Ok(plan
         .without_components
@@ -2420,7 +2474,13 @@ pub async fn rollout(
     // Groups on the same policy version with the same edits share one new policy version.
     let mut published: HashMap<(Uuid, i64, String), i64> = HashMap::new();
     for (group_id, per_policy) in &plan.changes {
-        let mut items = plan.assignments.get(group_id).cloned().unwrap_or_default();
+        // Read now: signing one user group may have moved a policy in another.
+        let mut items: Vec<(Uuid, i64, i32)> =
+            mdm_db::policies::assignments(&mut tx, st.tenant_id, *group_id)
+                .await?
+                .into_iter()
+                .map(|a| (a.policy_id, a.version, a.priority))
+                .collect();
         for (policy_id, ch) in per_policy {
             let key = (
                 *policy_id,

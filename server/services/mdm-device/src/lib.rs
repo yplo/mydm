@@ -48,6 +48,7 @@ mod sync;
 mod time;
 pub mod tls;
 mod tsa;
+mod usb_control;
 pub mod user_signin;
 pub mod user_sync;
 mod vault;
@@ -371,6 +372,8 @@ fn bootstrap() -> Router<AppState> {
         .route(LINUX_PATH_V1, get(linux_script).layer(public()))
         .route(WINDOWS_PATH, get(windows_script).layer(public()))
         .route(WINDOWS_PATH_V1, get(windows_script).layer(public()))
+        .route(LINUX_PATH_V2, get(linux_script_v2).layer(public()))
+        .route(WINDOWS_PATH_V2, get(windows_script_v2).layer(public()))
         .route("/mdm/agent/android/{file}", get(content::agent_apk))
         .route("/mdm/a/{prefix}", get(content::agent_apk_short))
         .route("/mdm/byod", get(byod::page).layer(public()))
@@ -392,32 +395,32 @@ async fn scripts(st: &AppState) -> ApiResult<mdm_core::install::Scripts> {
     Ok(mdm_db::apps::install_scripts(&st.pool, mdm_core::DEFAULT_TENANT_ID).await?)
 }
 
-async fn linux_script(State(st): State<AppState>) -> ApiResult<impl axum::response::IntoResponse> {
-    Ok((
-        [
-            (
-                axum::http::header::CONTENT_TYPE,
-                "text/x-shellscript; charset=utf-8",
-            ),
-            (axum::http::header::CACHE_CONTROL, "no-store"),
-        ],
-        scripts(&st).await?.linux,
-    ))
+type Script = ([(axum::http::HeaderName, &'static str); 2], String);
+
+fn script(kind: &'static str, body: String) -> Script {
+    use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
+    ([(CONTENT_TYPE, kind), (CACHE_CONTROL, "no-store")], body)
 }
 
-async fn windows_script(
-    State(st): State<AppState>,
-) -> ApiResult<impl axum::response::IntoResponse> {
-    Ok((
-        [
-            (
-                axum::http::header::CONTENT_TYPE,
-                "text/plain; charset=utf-8",
-            ),
-            (axum::http::header::CACHE_CONTROL, "no-store"),
-        ],
-        scripts(&st).await?.windows,
-    ))
+const SH: &str = "text/x-shellscript; charset=utf-8";
+const PS1: &str = "text/plain; charset=utf-8";
+
+async fn linux_script(State(st): State<AppState>) -> ApiResult<Script> {
+    Ok(script(SH, scripts(&st).await?.linux))
+}
+
+async fn windows_script(State(st): State<AppState>) -> ApiResult<Script> {
+    Ok(script(PS1, scripts(&st).await?.windows))
+}
+
+/// For commands that name the console where devices use `mydm-device.<console name>`.
+async fn linux_script_v2(State(st): State<AppState>) -> ApiResult<Script> {
+    Ok(script(SH, scripts(&st).await?.for_device_name().linux))
+}
+
+/// As `linux_script_v2`, for Windows.
+async fn windows_script_v2(State(st): State<AppState>) -> ApiResult<Script> {
+    Ok(script(PS1, scripts(&st).await?.for_device_name().windows))
 }
 
 fn v1(state: AppState) -> Router<AppState> {
@@ -493,6 +496,12 @@ fn v1(state: AppState) -> Router<AppState> {
             "/app-control/events",
             post(app_control::events)
                 .layer(axum::extract::DefaultBodyLimit::max(app_control::MAX_BODY)),
+        )
+        // USB control: devices plugged in, blocks and users' requests (contract §59.5).
+        .route(
+            "/usb/events",
+            post(usb_control::events)
+                .layer(axum::extract::DefaultBodyLimit::max(usb_control::MAX_BODY)),
         )
         // The app store's unapproved apps: catalogue search and requests (crate::store).
         .route("/store/catalog", get(store::catalog))

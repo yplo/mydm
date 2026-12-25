@@ -1,0 +1,19 @@
+<component type="firmware">
+  <id>com.example.dock.firmware</id>
+  <name>Dock</name>
+  <developer_name>Example</developer_name>
+  <provides><firmware type="flashed">2082b5e0-7a64-478a-b1b2-e3404fab6dad</firmware></provides>
+  <requires><id compare="ge" version="1.9.1">org.freedesktop.fwupd</id></requires>
+  <custom><value key="LVFS::VersionFormat">triplet</value></custom>
+  <releases>
+    <release version="1.2.4" timestamp="1700000000" urgency="critical">
+      <location>dock-1.2.4.cab</location>
+      <checksum type="sha256" filename="dock.bin" target="content">0000000000000000000000000000000000000000000000000000000000000000</checksum>
+      <description><p>Fixes the 1.2.4 thing.</p></description>
+      <artifacts><artifact type="binary">
+        <location>https://fwupd.org/downloads/dock-1.2.4.cab</location>
+        <checksum type="sha256">bdc5d732f6a59cb3d9554026be3ec14a5bebe46789d353ade5f83f46623abd20</checksum>
+        <size type="installed">11</size><size type="download">40</size>
+      </artifact></artifacts>
+    </release></releases>
+</component>

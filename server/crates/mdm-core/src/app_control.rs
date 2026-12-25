@@ -257,10 +257,17 @@ pub enum WindowsMechanism {
 #[serde(rename_all = "snake_case")]
 pub enum LinuxMechanism {
     #[default]
+    /// eBPF where the kernel runs it, as `ebpf`; fanotify elsewhere (owner, 22 Dec 2026).
+    /// Older agents use fanotify.
     Auto,
+    /// BPF LSM programs refuse what app control decided; fanotify decides files they haven't seen
+    /// (docs/design/linux-enforcement-with-ebpf.md).
     Ebpf,
     Fanotify,
     PackagesOnly,
+    /// BPF LSM alone: in allow-list mode a file not decided yet is refused until the agent has
+    /// decided it. Older agents read it as `Unknown` and use fanotify.
+    EbpfOnly,
     #[serde(other)]
     Unknown,
 }
@@ -279,6 +286,10 @@ pub struct LinuxOptions {
     /// A blocked package is removed as well as pinned.
     #[serde(default)]
     pub remove_blocked_packages: bool,
+    /// Add `bpf` to the kernel's `lsm=` list (kept order) so BPF LSM runs after the next allowed
+    /// restart; taken out again when no setting asks (docs/design/linux-enforcement-with-ebpf.md).
+    #[serde(default)]
+    pub ebpf_boot: bool,
 }
 
 impl Default for LinuxOptions {
@@ -287,6 +298,7 @@ impl Default for LinuxOptions {
             trust_distribution_packages: true,
             fail_closed: false,
             remove_blocked_packages: false,
+            ebpf_boot: false,
         }
     }
 }
@@ -1035,6 +1047,7 @@ pub struct Effective {
     pub trust_distribution_packages: bool,
     pub fail_closed: bool,
     pub remove_blocked_packages: bool,
+    pub ebpf_boot: bool,
     pub uninstall_blocked: bool,
     pub windows: WindowsMechanism,
     pub linux: LinuxMechanism,
@@ -1126,6 +1139,7 @@ impl Effective {
             e.trust_distribution_packages &= s.linux.trust_distribution_packages;
             e.fail_closed |= s.linux.fail_closed;
             e.remove_blocked_packages |= s.linux.remove_blocked_packages;
+            e.ebpf_boot |= s.linux.ebpf_boot;
             e.uninstall_blocked |= s.windows.uninstall_blocked;
             if s.enforcement.windows != WindowsMechanism::Auto {
                 e.windows = s.enforcement.windows;
@@ -1588,6 +1602,12 @@ pub struct BlockedItem {
     pub count: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request: Option<RequestStatus>,
+    /// `usb` for a USB device (contract §59.6); absent = a program.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// The USB device, for `kind` `usb`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<crate::usb_control::UsbDevice>,
 }
 
 /// The caller's recent blocks and how the policy wants users told about them.

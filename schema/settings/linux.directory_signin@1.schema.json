@@ -3,6 +3,7 @@
   "$id": "mdm:setting/linux.directory_signin@1",
   "title": "Sign in with directory accounts (Linux)",
   "description": "People sign in to Linux with their Microsoft Entra ID or OpenID Connect account. MyDM installs and sets up a maintained sign-in client (Himmelblau, authd or SSSD), switches NSS and PAM with the distribution's own tool, gives admin groups sudo rights and keeps directory accounts out of SSH unless allowed. Local accounts keep working first, also when the directory can't be reached.",
+  "x-user-groups": false,
   "x-category": "Security",
   "x-platforms": [
     "linux"

@@ -108,6 +108,7 @@ public final class StoreActivity extends AgentActivity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        StoreLauncher.dropForeignExtras(getIntent());
         setContent(R.layout.activity_store, true);
         ((MaterialToolbar) findViewById(R.id.toolbar)).setTitle(R.string.app_store);
         search = findViewById(R.id.search);
@@ -388,7 +389,7 @@ public final class StoreActivity extends AgentActivity {
                     }
                 }
             } catch (Exception e) {
-                err = String.valueOf(e.getMessage());
+                err = net.yplo.mydm.core.DeviceAddress.shownIn(String.valueOf(e.getMessage()));
             }
             String e2 = err;
             int t2 = total;
@@ -554,7 +555,7 @@ public final class StoreActivity extends AgentActivity {
                 new AppInstaller(this, dpm, AdminReceiver.component(this), http()).installAvailable(v);
                 store.queueEvent("app.install_requested", java.time.Instant.now(), new JSONObject().put("package", pkg));
             } catch (Exception e) {
-                err = e.getMessage();
+                err = net.yplo.mydm.core.DeviceAddress.shownIn(e.getMessage());
             }
             String e2 = err;
             runOnUiThread(() -> {
@@ -650,7 +651,7 @@ public final class StoreActivity extends AgentActivity {
                 SyncEngine.Response resp = http().post("/device/v1/store/requests", body);
                 if (resp.status / 100 != 2) err = errorOf(resp);
             } catch (Exception e) {
-                err = String.valueOf(e.getMessage());
+                err = net.yplo.mydm.core.DeviceAddress.shownIn(String.valueOf(e.getMessage()));
             }
             String e2 = err;
             runOnUiThread(() -> {

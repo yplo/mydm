@@ -1,46 +1,40 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
-// The certificate field of the CA certificate settings (x-editor "certificate"): choose a file or
+// The certificate field of the CA certificate settings (x-editor "certificate"): import a file or
 // paste it. The name is the certificate's own (docs/design/built-in-certificate-authority.md,
 // "Certificate names"): shown here from POST /certificates/inspect, filled in at publish.
-import { useEffect, useRef, useState } from "react";
-import { Upload } from "lucide-react";
-import { api, type JsonSchema } from "./api";
-import { fromFile, fromText, type Picked } from "./certificateFile";
+import { useEffect, useState } from "react";
+import type { JsonSchema } from "./api";
+import { type Found, fromText, type Picked } from "./certificateFile";
+import { CertificateImport } from "./certificateImport";
+import { type Inspected, inspect } from "./certificateInspect";
 import { fmtDate, t } from "./i18n";
 import { Note } from "./ui";
-
-interface Inspected {
-  name: string;
-  issuer: string;
-  sha256: string;
-  not_after: string | null;
-  is_ca: boolean;
-}
 
 export function CertificateField({
   schema,
   value,
   onChange,
+  onImport,
   required,
 }: {
   schema: JsonSchema;
   value: unknown;
   onChange: (v: string | undefined) => void;
+  /** An imported certificate, where the setting also says which store it goes to. */
+  onImport?: (f: Found) => void;
   required?: boolean;
 }) {
   const x509 = typeof value === "string" ? value : "";
   const [problem, setProblem] = useState<string | null>(null);
   const [read, setRead] = useState<{ of: string; cert?: Inspected; error?: string } | null>(null);
-  const file = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!x509) return;
     let gone = false;
     const timer = setTimeout(() => {
-      api
-        .post<Inspected>("/certificates/inspect", { x509 })
+      inspect(x509)
         .then((cert) => !gone && setRead({ of: x509, cert }))
         .catch((e: Error) => !gone && setRead({ of: x509, error: e.message }));
     }, 300);
@@ -52,7 +46,7 @@ export function CertificateField({
 
   const take = (p: Picked) => {
     if ("problem" in p) {
-      setProblem(p.problem === "several" ? t("This holds several certificates. Add them one at a time.") : t("There is no certificate in this."));
+      setProblem(p.problem === "several" ? t("This holds several certificates. Save them as a file and import it.") : t("There is no certificate in this."));
       return;
     }
     setProblem(null);
@@ -87,20 +81,14 @@ export function CertificateField({
           value={x509}
           onChange={(e) => take(fromText(e.target.value))}
         />
-        <button type="button" onClick={() => file.current?.click()}>
-          <Upload size={14} aria-hidden="true" /> {t("Choose a certificate file")}
-        </button>
-        <input
-          ref={file}
-          type="file"
-          hidden
-          accept=".pem,.crt,.cer,.der"
-          onChange={async (e) => {
-            const f = e.target.files?.[0];
-            e.target.value = "";
-            if (!f) return;
-            // A certificate is a few kB: don't read a large file picked by mistake.
-            take(f.size > 1 << 20 ? { problem: "none" } : fromFile(new Uint8Array(await f.arrayBuffer())));
+        <CertificateImport
+          have={[]}
+          room={1}
+          one
+          onAdd={([c]) => {
+            setProblem(null);
+            if (onImport) onImport(c);
+            else onChange(c.x509);
           }}
         />
         {problem && <Note tone="bad">{problem}</Note>}

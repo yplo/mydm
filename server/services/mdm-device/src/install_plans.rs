@@ -70,37 +70,45 @@ fn take(device: Uuid, limit: i64) -> Result<(), u64> {
     Ok(())
 }
 
-/// A group's merged policy for one platform: its hash and settings.
+/// The merged policy of a device for its platform: its hash and settings.
 pub struct Merged {
     sha256: String,
     pub settings: Vec<Setting>,
 }
 
-type CacheKey = (Uuid, Uuid, i64, Platform);
+/// Tenant, the groups with their manifest revisions, platform.
+type CacheKey = (Uuid, Vec<(Uuid, i64)>, Platform);
 static MERGED: Mutex<Option<HashMap<CacheKey, Arc<Merged>>>> = Mutex::new(None);
 
-/// The merged policy a device of `platform` in `group` should hold (contract §5.3), cached by
-/// the manifest revision (a new revision is a new key; published manifests never change).
-pub async fn merged_for(
+/// The merged policy a device should hold: every group whose policies it gets
+/// (`user_groups::policy_groups`), merged as the device itself does (contract §5.3).
+pub async fn merged_for_device(
     st: &AppState,
     tenant_id: Uuid,
-    group: Option<Uuid>,
+    device: &devices::Device,
+) -> ApiResult<Arc<Merged>> {
+    let groups = mdm_db::user_groups::policy_groups(&st.pool, tenant_id, device).await?;
+    let platform: Platform = device.platform.parse().unwrap_or(Platform::Unknown);
+    merged_for(st, tenant_id, &groups, platform).await
+}
+
+/// The merged policy of these groups for one platform, cached by their manifest revisions (a new
+/// revision is a new key; published manifests never change).
+async fn merged_for(
+    st: &AppState,
+    tenant_id: Uuid,
+    groups: &[Uuid],
     platform: Platform,
 ) -> ApiResult<Arc<Merged>> {
-    let empty = || {
-        let m = merge(&[], &[], platform);
-        Arc::new(Merged {
-            sha256: m.sha256().unwrap_or_default(),
-            settings: vec![],
-        })
-    };
-    let Some(group) = group else {
-        return Ok(empty());
-    };
-    let Some(row) = policies::latest_group_manifest(&st.pool, tenant_id, group).await? else {
-        return Ok(empty());
-    };
-    let key = (tenant_id, group, row.revision, platform);
+    let mut rows = Vec::new();
+    for g in groups {
+        rows.extend(policies::latest_group_manifest(&st.pool, tenant_id, *g).await?);
+    }
+    let key = (
+        tenant_id,
+        rows.iter().map(|r| (r.group_id, r.revision)).collect(),
+        platform,
+    );
     if let Some(m) = MERGED
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -110,21 +118,31 @@ pub async fn merged_for(
         return Ok(m);
     }
     let bad = |e: String| ApiError::Internal(anyhow::anyhow!("stored envelope: {e}"));
-    let env: Envelope = serde_json::from_value(row.envelope).map_err(|e| bad(e.to_string()))?;
-    let manifest: GroupManifest = env
-        .payload_bytes()
-        .and_then(|b| parse_payload(&b))
-        .map_err(|e| bad(e.to_string()))?;
+    let mut refs = Vec::new();
     let mut versions: Vec<PolicyVersion> = Vec::new();
-    for v in policies::assigned_envelopes(&st.pool, tenant_id, group).await? {
-        let env: Envelope = serde_json::from_value(v).map_err(|e| bad(e.to_string()))?;
-        versions.push(
-            env.payload_bytes()
+    for row in rows {
+        let env: Envelope = serde_json::from_value(row.envelope).map_err(|e| bad(e.to_string()))?;
+        let manifest: GroupManifest = env
+            .payload_bytes()
+            .and_then(|b| parse_payload(&b))
+            .map_err(|e| bad(e.to_string()))?;
+        refs.extend(manifest.policies);
+        for v in policies::assigned_envelopes(&st.pool, tenant_id, row.group_id).await? {
+            let env: Envelope = serde_json::from_value(v).map_err(|e| bad(e.to_string()))?;
+            let v: PolicyVersion = env
+                .payload_bytes()
                 .and_then(|b| parse_payload(&b))
-                .map_err(|e| bad(e.to_string()))?,
-        );
+                .map_err(|e| bad(e.to_string()))?;
+            // One version in two user groups counts once, as on the device.
+            if !versions
+                .iter()
+                .any(|h| h.policy_id == v.policy_id && h.version == v.version)
+            {
+                versions.push(v);
+            }
+        }
     }
-    let m = merge(&manifest.policies, &versions, platform);
+    let m = merge(&refs, &versions, platform);
     let merged = Arc::new(Merged {
         sha256: m.sha256().map_err(|e| ApiError::Internal(e.into()))?,
         settings: m.settings.into_iter().map(|s| s.setting).collect(),
@@ -187,17 +205,18 @@ impl Ctx<'_> {
                 }
                 Ok(Ok(()))
             }
-            Kind::OsUpdate | Kind::Driver => {
-                let kind = if item.kind == Kind::OsUpdate {
-                    "os_update"
-                } else {
-                    "driver"
+            Kind::OsUpdate | Kind::Driver | Kind::Firmware => {
+                let kind = match item.kind {
+                    Kind::OsUpdate => "os_update",
+                    Kind::Firmware => "firmware",
+                    _ => "driver",
                 };
                 let rows = db::approvals(&st.pool, tenant, kind, &item.id, self.group).await?;
                 if rows.is_empty() {
                     // A Linux or FreeBSD driver package comes only from an approval: without one
                     // it is held (docs/design/driver-updates-on-every-platform.md).
-                    if item.id.starts_with("pkg:") {
+                    // Firmware too.
+                    if item.id.starts_with("pkg:") || item.kind == Kind::Firmware {
                         return Ok(Err((HoldReason::NotApproved, None)));
                     }
                     // Listed in the policy by hand, without a shared approval.
@@ -304,11 +323,10 @@ pub async fn plan(
     let device = devices::get(&st.pool, dev.tenant_id, dev.id)
         .await?
         .ok_or(ApiError::Unauthorized)?;
-    let platform: Platform = device.platform.parse().unwrap_or(Platform::Unknown);
-    // A device without a group holds the manifest of the group kept for those (MyDM's roots).
+    // Approvals and rollouts go by the device's own group, or the one kept for devices without one.
     let policy_group =
         mdm_db::root_policy::policy_group(&st.pool, dev.tenant_id, device.device_group_id).await?;
-    let merged = merged_for(&st, dev.tenant_id, policy_group, platform).await?;
+    let merged = merged_for_device(&st, dev.tenant_id, &device).await?;
     let stale = merged.sha256 != req.merged_policy_sha256;
     let setting = InstallPlanSetting::from_settings(&merged.settings);
     let mut ctx = Ctx {

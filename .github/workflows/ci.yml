@@ -242,9 +242,27 @@ jobs:
       - run: python3 scripts/os-support.py --check
       - run: python3 scripts/md-toc.py --check
 
+  # The agent's BPF LSM programs (agent/mdm-ebpf): agent/dist/mdm-ebpf.o, which the Linux packages
+  # embed in the x86_64 and aarch64 agents (feature `ebpf`).
+  ebpf:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v4
+        with:
+          path: .ebpf-tools
+          key: ebpf-tools-${{ hashFiles('agent/mdm-ebpf/build-in-container.sh') }}
+      - name: BPF object (nightly Rust and bpf-linker, in rust:1-bookworm)
+        run: docker run --rm -v "$PWD:/src" -e EBPF_TOOLS=/src/.ebpf-tools -e EBPF_TARGET=/src/agent/mdm-ebpf/target docker.io/library/rust:1-bookworm sh /src/agent/mdm-ebpf/build-in-container.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mydm-ebpf-object
+          path: agent/dist/mdm-ebpf.o
+
   packages:
     if: github.event_name == 'push'
-    needs: [rust, agent-windows, agent-windows7]
+    needs: [rust, agent-windows, agent-windows7, ebpf]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -264,6 +282,10 @@ jobs:
         with:
           name: mydm-agent-windows-exe-${{ matrix.arch }}
           path: agent/dist/win-${{ matrix.arch }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: mydm-ebpf-object
+          path: agent/dist
       # There is no Windows 7 for Arm64.
       - uses: actions/download-artifact@v4
         if: matrix.arch != 'aarch64'

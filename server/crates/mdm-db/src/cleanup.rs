@@ -402,6 +402,7 @@ pub async fn content_by_category(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result
             UNION ALL SELECT download_sha256, 'update_catalogs', 3 FROM os_catalog_sync WHERE tenant_id = $1
             UNION ALL SELECT imported_sha256, 'update_catalogs', 3 FROM os_catalog_sync WHERE tenant_id = $1
             UNION ALL SELECT file_sha256, 'drivers', 4 FROM driver_updates WHERE tenant_id = $1
+            UNION ALL SELECT file_sha256, 'drivers', 4 FROM firmware_releases WHERE tenant_id = $1
             UNION ALL SELECT sha256, 'agent_packages', 5 FROM agent_releases WHERE tenant_id = $1
             UNION ALL SELECT sha256, 'agent_packages', 5 FROM agent_source_packages WHERE tenant_id = $1
             UNION ALL SELECT sha256, 'boot_images', 6 FROM boot_images WHERE tenant_id = $1
@@ -566,6 +567,24 @@ pub const HISTORY: &[HistoryRule] = &[
         table: "app_control_requests",
         setting: "history.request_days",
         // An approved request allows its program until `until`: it stays until then.
+        cond: "t.status <> 'pending' AND (t.until IS NULL OR t.until < now())
+               AND coalesce(t.until, t.decided_at, t.expires_at, t.requested_at) < $2",
+        child: None,
+        key: "id",
+        split: None,
+    },
+    HistoryRule {
+        table: "usb_events",
+        setting: "history.usb_event_days",
+        cond: "t.at < $2",
+        child: None,
+        key: "id",
+        split: None,
+    },
+    HistoryRule {
+        table: "usb_requests",
+        setting: "history.request_days",
+        // An approved request allows its device until `until`: it stays until then.
         cond: "t.status <> 'pending' AND (t.until IS NULL OR t.until < now())
                AND coalesce(t.until, t.decided_at, t.expires_at, t.requested_at) < $2",
         child: None,

@@ -30,6 +30,7 @@ function SourceLink({ s }: { s: EffSource }) {
         {" · "}
         {t("priority {n}", { n: s.priority })}
         {s.managed ? ` · ${t("group settings")}` : ""}
+        {s.user_group ? ` · ${t("user group {name}", { name: s.user_group.name })}` : ""}
         {s.latest_version && s.latest_version > s.version ? ` · ${t("latest is v{v}", { v: s.latest_version })}` : ""}
         {s.deleted ? ` · ${t("deleted")}` : ""}
       </span>
@@ -158,9 +159,9 @@ function DevicesHolding({ h, group, platform }: { h: Holding; group: string; pla
  * The Effective policy tab. `deviceId` for a device (its group's policies merged for its platform,
  * with what the device reported); otherwise `groupId`, with a platform switch.
  */
-export function EffectivePolicyView({ deviceId, groupId, canSetup = false }: { deviceId?: string; groupId?: string; canSetup?: boolean }) {
+export function EffectivePolicyView({ deviceId, groupId, userGroupId, canSetup = false }: { deviceId?: string; groupId?: string; userGroupId?: string; canSetup?: boolean }) {
   const [platform, setPlatform] = useState<string | null>(null);
-  const path = deviceId ? `/devices/${deviceId}/effective-policy` : `/device-groups/${groupId}/effective-policy${platform ? `?platform=${platform}` : ""}`;
+  const path = deviceId ? `/devices/${deviceId}/effective-policy` : userGroupId ? `/user-groups/${userGroupId}/effective-policy?platform=${platform ?? "windows"}` : `/device-groups/${groupId}/effective-policy${platform ? `?platform=${platform}` : ""}`;
   const [eff, err] = useLoad<EffectivePolicy>(path, [path]);
   const [types] = useLoad<{ items: SettingType[] }>("/setting-types");
   const [query, setQuery] = useState("");
@@ -196,6 +197,12 @@ export function EffectivePolicyView({ deviceId, groupId, canSetup = false }: { d
       <p className="hint">
         {t("The settings devices apply after merging every policy assigned to the group: when several policies set the same setting, the highest priority wins, and on equal priority the policy with the lowest ID. Each setting shows the policy and version it comes from and the values it overrode.")}
       </p>
+      {(eff.user_groups?.length ?? 0) > 0 &&
+        (eff.user_groups_supported === false ? (
+          <Note>{t("The device's user is in user groups ({names}), but this agent is older than 26.12.17 and gets only its device group's policies.", { names: eff.user_groups!.map((g) => g.name).join(", ") })}</Note>
+        ) : (
+          <p className="hint">{t("User groups of the device's user: {names}.", { names: eff.user_groups!.map((g) => g.name).join(", ") })}</p>
+        ))}
       {eff.revision === null ? (
         <Empty icon={FileSliders}>{eff.group_id === null ? t("This device is in no group, so no policy applies.") : t("No policies are assigned to this group yet.")}</Empty>
       ) : (
@@ -225,6 +232,7 @@ export function EffectivePolicyView({ deviceId, groupId, canSetup = false }: { d
                     <td>
                       <InnerLink href={`#/policy/${p.policy_id}`}>{sourceLabel(p)}</InnerLink>
                       {p.managed && <span className="muted small-text"> · {t("group settings")}</span>}
+                      {p.user_group && <span className="muted small-text"> · {t("user group {name}", { name: p.user_group.name })}</span>}
                       {p.latest_version && p.latest_version > p.version && <div className="muted small-text">{t("latest is v{v}", { v: p.latest_version })}</div>}
                     </td>
                     <td>{p.priority}</td>

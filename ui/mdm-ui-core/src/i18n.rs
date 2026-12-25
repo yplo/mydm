@@ -110,18 +110,61 @@ pub fn pick<'a>(wanted: impl IntoIterator<Item = &'a str>) -> Option<&'static st
     wanted.into_iter().find_map(matched)
 }
 
+/// The languages the person's Windows is shown in, most preferred first.
+#[cfg(windows)]
+fn display_languages() -> Vec<String> {
+    use windows_sys::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
+    let (mut count, mut len) = (0u32, 0u32);
+    let none = std::ptr::null_mut();
+    // SAFETY: the first call only asks for the length; the second writes at most `len`
+    // characters, names ended by a NUL each and one more at the end.
+    unsafe {
+        if GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, none, &mut len) == 0 {
+            return vec![];
+        }
+        let mut buf = vec![0u16; len as usize];
+        let to = buf.as_mut_ptr();
+        if GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, to, &mut len) == 0 {
+            return vec![];
+        }
+        String::from_utf16_lossy(&buf)
+            .split('\0')
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .collect()
+    }
+}
+
+/// The person's regional format (dates and numbers), which can differ from the language shown.
+#[cfg(windows)]
+fn region_format() -> Option<String> {
+    use windows_sys::Win32::Globalization::GetUserDefaultLocaleName;
+    let mut buf = [0u16; 85];
+    // SAFETY: buf is LOCALE_NAME_MAX_LENGTH wide; the call writes a NUL-terminated name.
+    let n = unsafe { GetUserDefaultLocaleName(buf.as_mut_ptr(), buf.len() as i32) };
+    (n > 1).then(|| String::from_utf16_lossy(&buf[..(n - 1) as usize]))
+}
+
+/// The display language decides the language; the regional format only its English (Windows in
+/// US English with Singapore's formats gets Singapore's spelling), or everything when Windows
+/// names no display language.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn prefer_region(mut shown: Vec<String>, region: Option<String>) -> Vec<String> {
+    let english = |t: &str| t.to_ascii_lowercase().split('-').next() == Some("en");
+    if let Some(r) = region {
+        if shown.first().is_none_or(|f| english(f) && english(&r)) {
+            shown.insert(0, r);
+        }
+    }
+    shown
+}
+
 /// The system's languages, most preferred first.
 pub fn system_languages() -> Vec<String> {
     let mut out = Vec::new();
     #[cfg(windows)]
     {
-        use windows_sys::Win32::Globalization::GetUserDefaultLocaleName;
-        let mut buf = [0u16; 85];
-        // SAFETY: buf is LOCALE_NAME_MAX_LENGTH wide; the call writes a NUL-terminated name.
-        let n = unsafe { GetUserDefaultLocaleName(buf.as_mut_ptr(), buf.len() as i32) };
-        if n > 1 {
-            out.push(String::from_utf16_lossy(&buf[..(n - 1) as usize]));
-        }
+        out.extend(prefer_region(display_languages(), region_format()));
     }
     for var in ["LC_ALL", "LC_MESSAGES", "LANG"] {
         if let Ok(v) = std::env::var(var) {
@@ -385,6 +428,30 @@ pub(crate) mod tests {
         out
     }
 
+    #[test]
+    fn the_display_language_wins_over_the_regional_format() {
+        let p = |shown: &[&str], region: Option<&str>| {
+            let l = prefer_region(
+                shown.iter().map(|s| s.to_string()).collect(),
+                region.map(String::from),
+            );
+            pick(l.iter().map(String::as_str)).unwrap_or("en")
+        };
+        assert_eq!(p(&["de-DE"], Some("en-SG")), "de");
+        assert_eq!(
+            p(&["en-US"], Some("de-DE")),
+            pick(["en-US"]).unwrap_or("en")
+        );
+        assert_eq!(p(&["en-US"], Some("en-SG")), "en-SG");
+        assert_eq!(
+            p(&["fr-FR", "ja-JP"], None),
+            "ja",
+            "the next language they read"
+        );
+        assert_eq!(p(&["fr-FR"], None), "en");
+        assert_eq!(p(&[], Some("ko-KR")), "ko");
+    }
+
     /// Every string the desktop apps show has a German translation, and the catalog holds nothing
     /// the apps no longer use.
     #[test]
@@ -394,10 +461,12 @@ pub(crate) mod tests {
             include_str!("../../mdm-tray/src/win.rs"),
             include_str!("../../mdm-tray/src/linux.rs"),
             include_str!("../../mdm-tray/src/poll.rs"),
+            include_str!("../../mdm-tray/src/toast.rs"),
             include_str!("../../mdm-tray/src/sso.rs"),
             include_str!("../../mdm-tray/src/main.rs"),
             include_str!("../../mdm-tray/src/screensaver.rs"),
             include_str!("menu.rs"),
+            include_str!("prompt.rs"),
             include_str!("factors.rs"),
             include_str!("../../mdm-tray/src/factors.rs"),
             include_str!("about.rs"),

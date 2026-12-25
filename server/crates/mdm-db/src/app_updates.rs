@@ -33,11 +33,14 @@ pub struct Feed {
     /// `public` or `private` as set by an admin; `None` = worked out from the feed (malware scan:
     /// what may be sent to VirusTotal).
     pub visibility: Option<String>,
+    /// Place in the admin's order of feeds of one platform, from 1; `None` = not placed.
+    #[serde(skip)]
+    pub position: Option<i32>,
 }
 
 const FEED_COLS: &str = "id, name, kind, url, options, credential_enc, credential_prev_enc,
     credential_enc IS NOT NULL AS has_credential, poll_minutes, trust_dates, enabled, created_by, created_at,
-    visibility";
+    visibility, \"position\"";
 
 pub struct NewFeed<'a> {
     pub name: &'a str,
@@ -122,6 +125,26 @@ pub async fn feeds(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Vec<Feed>> {
     .bind(tenant_id)
     .fetch_all(pool)
     .await
+}
+
+/// Set the order of feeds: of the feeds in `all` (one platform's), those in `first` get the places
+/// 1, 2, …; the others lose theirs.
+pub async fn set_feed_order(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    all: &[Uuid],
+    first: &[Uuid],
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE app_feeds SET \"position\" = array_position($3::uuid[], id)
+          WHERE tenant_id = $1 AND id = ANY($2)",
+    )
+    .bind(tenant_id)
+    .bind(all)
+    .bind(first)
+    .execute(conn)
+    .await?;
+    Ok(())
 }
 
 pub async fn feed(pool: &PgPool, tenant_id: Uuid, id: Uuid) -> sqlx::Result<Option<Feed>> {
@@ -348,6 +371,43 @@ pub async fn track_again(
         .await?;
     }
     Ok(id)
+}
+
+/// Before [`update_source`] stores a new `prefs.installer`: when it differs from the one kept,
+/// drop the package of every winget version still in quarantine or ready, so that none can be
+/// approved with the old installer, and make the app due so staging converts them again.
+/// Approved versions keep the file they were approved with.
+pub async fn installer_changed(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    id: Uuid,
+    installer: Option<&str>,
+) -> sqlx::Result<bool> {
+    let changed = sqlx::query(
+        "UPDATE app_sources s SET last_poll_at = NULL, next_poll_at = NULL
+           FROM app_feeds f
+          WHERE s.tenant_id = $1 AND s.id = $2 AND f.tenant_id = s.tenant_id AND f.id = s.feed_id
+            AND f.kind LIKE 'winget%' AND COALESCE(s.prefs->>'installer', 'msi') <> COALESCE($3, 'msi')",
+    )
+    .bind(tenant_id)
+    .bind(id)
+    .bind(installer)
+    .execute(&mut *conn)
+    .await?
+    .rows_affected()
+        == 1;
+    if changed {
+        sqlx::query(
+            "UPDATE app_upstream_versions
+                SET converted_at = NULL, convert_error = NULL, setting = NULL, sha256 = NULL, size = NULL
+              WHERE tenant_id = $1 AND source_id = $2 AND status IN ('quarantined', 'ready')",
+        )
+        .bind(tenant_id)
+        .bind(id)
+        .execute(conn)
+        .await?;
+    }
+    Ok(changed)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -772,7 +832,34 @@ pub async fn set_converted(
     Ok(r.rows_affected() == 1)
 }
 
-/// Versions still waiting on conversion (new, or a failed download to retry).
+/// What staging can read of a package. A version left in review without a setting by a staging
+/// that read less is read once more. 2: zip files and single programs.
+pub const READER: i64 = 2;
+
+/// Says that a version in review can be installed after all. It stays in review: only a person
+/// approves it.
+pub async fn readable_now(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    source_id: Uuid,
+    version: &str,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE app_upstream_versions
+            SET status_reason = 'MyDM can install this package now: check it and approve it'
+          WHERE tenant_id = $1 AND source_id = $2 AND version = $3 AND status = 'needs_review'
+            AND setting IS NOT NULL AND review = '[]'::jsonb",
+    )
+    .bind(tenant_id)
+    .bind(source_id)
+    .bind(version)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Versions still waiting on conversion (new, a failed download to retry, or one in review that
+/// an older staging couldn't read).
 pub async fn unconverted(
     pool: &PgPool,
     tenant_id: Uuid,
@@ -780,12 +867,19 @@ pub async fn unconverted(
 ) -> sqlx::Result<Vec<Upstream>> {
     sqlx::query_as(&format!(
         "SELECT {UP_COLS} FROM app_upstream_versions
-          WHERE tenant_id = $1 AND source_id = $2 AND status IN ('quarantined', 'ready')
-            AND (converted_at IS NULL OR (convert_error IS NOT NULL AND converted_at < now() - interval '1 hour'))
+          WHERE tenant_id = $1 AND source_id = $2
+            AND ((status IN ('quarantined', 'ready')
+                  AND (converted_at IS NULL
+                       OR (convert_error IS NOT NULL AND converted_at < now() - interval '1 hour')))
+              OR (status = 'needs_review' AND setting IS NULL
+                  AND ((jsonb_typeof(resolved) = 'object'
+                        AND coalesce((resolved->>'reader')::bigint, 1) < $3)
+                       OR (convert_error IS NOT NULL AND converted_at < now() - interval '1 hour'))))
           ORDER BY first_seen_at"
     ))
     .bind(tenant_id)
     .bind(source_id)
+    .bind(READER)
     .fetch_all(pool)
     .await
 }
@@ -1604,6 +1698,10 @@ pub struct PolicyAdd {
     pub error: Option<String>,
     pub requested_by: String,
     pub requested_at: DateTime<Utc>,
+    /// The newest version nobody decided on yet, its state, and when its quarantine ends.
+    pub version: Option<String>,
+    pub version_status: Option<String>,
+    pub ready_at: Option<DateTime<Utc>>,
 }
 
 /// Queue (or queue again) an add; a waiting or failed one for the same policy is replaced.
@@ -1632,7 +1730,8 @@ pub async fn queue_policy_add(
     Ok(())
 }
 
-/// Adds still waiting (`status = 'waiting'`), or every one of a tracked app when `source` is given.
+/// Adds not done yet (`waiting`, or `failed` with the reason in `error`), or every one of a tracked
+/// app when `source` is given.
 pub async fn policy_adds(
     pool: &PgPool,
     tenant_id: Uuid,
@@ -1640,16 +1739,41 @@ pub async fn policy_adds(
 ) -> sqlx::Result<Vec<PolicyAdd>> {
     sqlx::query_as(
         "SELECT a.source_id, a.policy_id, p.name AS policy_name, a.mode, a.status, a.error,
-                a.requested_by, a.requested_at
+                a.requested_by, a.requested_at, v.version, v.status AS version_status, v.ready_at
            FROM app_policy_adds a JOIN policies p ON p.tenant_id = a.tenant_id AND p.id = a.policy_id
+           LEFT JOIN LATERAL (
+                SELECT u.version, u.status, u.ready_at FROM app_upstream_versions u
+                 WHERE u.tenant_id = a.tenant_id AND u.source_id = a.source_id
+                   AND u.status IN ('quarantined', 'ready', 'needs_review')
+                 ORDER BY u.first_seen_at DESC, u.published_at DESC NULLS LAST LIMIT 1) v ON true
           WHERE a.tenant_id = $1 AND p.deleted_at IS NULL
-            AND (($2::uuid IS NULL AND a.status = 'waiting') OR a.source_id = $2)
+            AND (($2::uuid IS NULL AND a.status IN ('waiting', 'failed')) OR a.source_id = $2)
           ORDER BY a.requested_at",
     )
     .bind(tenant_id)
     .bind(source)
     .fetch_all(pool)
     .await
+}
+
+/// Take back an add that isn't done yet. False when there was none.
+pub async fn cancel_policy_add(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    app_id: Uuid,
+    policy_id: Uuid,
+) -> sqlx::Result<bool> {
+    let r = sqlx::query(
+        "DELETE FROM app_policy_adds a USING app_sources s
+          WHERE a.tenant_id = $1 AND a.policy_id = $3 AND a.status IN ('waiting', 'failed')
+            AND s.tenant_id = a.tenant_id AND s.id = a.source_id AND s.app_id = $2",
+    )
+    .bind(tenant_id)
+    .bind(app_id)
+    .bind(policy_id)
+    .execute(conn)
+    .await?;
+    Ok(r.rows_affected() > 0)
 }
 
 pub async fn mark_policy_add(

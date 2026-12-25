@@ -32,6 +32,8 @@ pub const TYPE: &str = "desktop.store_app";
 /// and are newer than its driver (PLAN.md, "Driver updates from Windows Update").
 pub const DRIVERS: &str = "windows.driver_updates";
 const DRIVER: &str = "driver:";
+/// Optional firmware (`linux.firmware_updates@1`), under `firmware:<release id>`.
+const FIRMWARE: &str = "firmware:";
 /// Longest setting id a request may name.
 const MAX_ID: usize = 200;
 
@@ -138,12 +140,27 @@ pub fn driver_offers(merged: &MergedPolicy) -> Vec<(String, Value)> {
     out
 }
 
-/// Every id the store offers: apps, then fitting optional drivers.
+/// Optional firmware that fits this PC: (store id, firmware, version it runs).
+fn firmware_offers(merged: &MergedPolicy) -> Vec<(String, mdm_core::fwupd::Item, String)> {
+    let Some(devices) = crate::fwupd::last_read() else {
+        return vec![];
+    };
+    merged
+        .settings
+        .iter()
+        .filter(|m| m.setting.type_name() == mdm_core::fwupd::TYPE_NAME)
+        .flat_map(|m| crate::plugins::firmware_updates::offers(&m.setting.value, &devices))
+        .map(|(i, from)| (format!("{FIRMWARE}{}", i.release_id), i, from))
+        .collect()
+}
+
+/// Every id the store offers: apps, then fitting optional drivers and firmware.
 fn offer_ids(merged: &MergedPolicy) -> Vec<String> {
     offered(merged)
         .into_iter()
         .map(|(i, _)| i.to_string())
         .chain(driver_offers(merged).into_iter().map(|(i, _)| i))
+        .chain(firmware_offers(merged).into_iter().map(|(i, _, _)| i))
         .collect()
 }
 
@@ -208,6 +225,25 @@ pub fn mark(dir: &Path, merged: &mut MergedPolicy) -> Vec<String> {
             }
             continue;
         }
+        if m.setting.type_name() == mdm_core::fwupd::TYPE_NAME {
+            for f in m
+                .setting
+                .value
+                .get_mut("firmware")
+                .and_then(Value::as_array_mut)
+                .into_iter()
+                .flatten()
+            {
+                let id = format!("{FIRMWARE}{}", f["release_id"].as_str().unwrap_or_default());
+                if f["action"] == "optional" && r.contains_key(&id) {
+                    if let Some(o) = f.as_object_mut() {
+                        o.insert("requested".into(), Value::Bool(true));
+                        marked.push(id);
+                    }
+                }
+            }
+            continue;
+        }
         if !is_offer(m.setting.type_name()) || !r.contains_key(&m.setting.id) {
             continue;
         }
@@ -242,9 +278,12 @@ pub fn settle(dir: &Path, merged: &MergedPolicy, reports: &[SettingReport], mark
         if !marked.contains(id) {
             return true;
         }
-        let (kind, sid) = match id.strip_prefix(DRIVER) {
-            Some(_) => (DRIVERS, None),
-            None => (TYPE, Some(id.as_str())),
+        let (kind, sid) = if id.starts_with(DRIVER) {
+            (DRIVERS, None)
+        } else if id.starts_with(FIRMWARE) {
+            (mdm_core::fwupd::TYPE_NAME, None)
+        } else {
+            (TYPE, Some(id.as_str()))
         };
         let pending = reports
             .iter()
@@ -266,7 +305,52 @@ pub fn settle(dir: &Path, merged: &MergedPolicy, reports: &[SettingReport], mark
 pub fn list(st: &State, merged: &MergedPolicy, requests: &Requests) -> Vec<StoreApp> {
     let mut apps = list_apps(st, merged, requests);
     apps.extend(list_drivers(st, merged, requests));
+    apps.extend(list_firmware(st, merged, requests));
     apps
+}
+
+/// Optional firmware that fits this PC, shown as an update of what the device runs.
+fn list_firmware(st: &State, merged: &MergedPolicy, requests: &Requests) -> Vec<StoreApp> {
+    let report = st.last_settings.iter().find(|x| {
+        x.setting_type.split('@').next() == Some(mdm_core::fwupd::TYPE_NAME)
+            && x.state == SettingState::Failed
+    });
+    firmware_offers(merged)
+        .into_iter()
+        .map(|(id, i, from)| {
+            let name: String = i
+                .name
+                .clone()
+                .unwrap_or_else(|| "Firmware update".into())
+                .chars()
+                .take(100)
+                .collect();
+            // The plugin's detail names a failed firmware by its name and version.
+            let why = report
+                .and_then(|x| x.detail.as_deref())
+                .filter(|t| t.contains(&format!("{name} {}:", i.version)));
+            let state = if requests.contains_key(&id) {
+                StoreState::Installing
+            } else if why.is_some() {
+                StoreState::Failed
+            } else {
+                StoreState::UpdateAvailable
+            };
+            StoreApp {
+                name,
+                publisher: i.vendor,
+                version: Some(i.version),
+                installed_version: Some(from),
+                progress: (state == StoreState::Installing)
+                    .then(|| crate::progress::get(&i.sha256).unwrap_or_default()),
+                detail: why.map(|t| t.chars().take(200).collect()),
+                state,
+                kind: Some("firmware".into()),
+                id,
+                ..Default::default()
+            }
+        })
+        .collect()
 }
 
 /// Optional drivers that fit this PC, shown as updates of the driver the device runs.
@@ -360,7 +444,11 @@ fn list_apps(st: &State, merged: &MergedPolicy, requests: &Requests) -> Vec<Stor
             } else {
                 match (&installed, &version) {
                     (None, _) => StoreState::Available,
-                    (Some(i), Some(w)) if !crate::plugins::applications::same_version(i, w) => {
+                    (Some(_), Some(w))
+                        if rec.is_some_and(|r| {
+                            crate::plugins::applications::upgrade_waiting(r, w)
+                        }) =>
+                    {
                         StoreState::UpdateAvailable
                     }
                     (Some(_), _) => StoreState::Installed,

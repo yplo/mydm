@@ -7,13 +7,13 @@
 // approved drivers only from the MDM's copy (a managed "Drivers: <group>" policy), never from
 // Microsoft.
 
-import { useEffect, useMemo, useState } from "react";
-import { Ban, Check, Cpu, HardDrive, Plus, RotateCcw, Search, Store, Trash2 } from "lucide-react";
+import { Fragment, useEffect, useMemo, useState } from "react";
+import { Ban, Check, ChevronDown, ChevronRight, Cpu, HardDrive, Plus, RotateCcw, Search, Store, Trash2 } from "lucide-react";
 import { api } from "./api";
 import { AddDriver } from "./driverAdd";
 import { BlockForm, BlockList, type Block, type BlockedDriver } from "./driverBlocks";
 import { formatBytes, usePaged } from "./readable";
-import { Empty, Note, Section, Stat, Status } from "./ui";
+import { Empty, InnerLink, Note, Section, Stat, Status } from "./ui";
 import { useLoad } from "./pages";
 import { can, type Me } from "./access";
 import { t, tn } from "./i18n";
@@ -70,6 +70,61 @@ interface Group {
   name: string;
 }
 
+/** A device the driver is an update for (`GET /drivers/{update_id}`). */
+interface NeedingDevice {
+  device_id: string;
+  hostname?: string | null;
+  device_group_id?: string | null;
+  hardware?: { name?: string | null; instance_id: string; driver?: { version?: string | null } | null } | null;
+}
+
+/** The devices behind a row's number, loaded when it is opened. */
+function NeedingDevices({ id, groupName }: { id: string; groupName: (id: string) => string }) {
+  const [devices, setDevices] = useState<NeedingDevice[] | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let current = true;
+    api
+      .get<{ devices: NeedingDevice[] }>(`/drivers/${id}`)
+      .then((x) => current && setDevices(x.devices))
+      .catch((x) => current && setError((x as Error).message));
+    return () => {
+      current = false;
+    };
+  }, [id]);
+  const { page, pager } = usePaged(devices ?? [], "driverDevices");
+  if (error) return <Note tone="bad">{error}</Note>;
+  if (!devices) return <p className="hint">{t("Loading…")}</p>;
+  if (devices.length === 0) return <p className="hint">{t("No device needs this driver any more.")}</p>;
+  return (
+    <>
+      <table>
+        <thead>
+          <tr>
+            <th>{t("Device")}</th>
+            <th>{t("Group")}</th>
+            <th>{t("Hardware")}</th>
+            <th>{t("Version in use")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {page.map((d) => (
+            <tr key={d.device_id}>
+              <td>
+                <InnerLink href={`#/device/${d.device_id}`}>{d.hostname || d.device_id.slice(0, 8)}</InnerLink>
+              </td>
+              <td>{d.device_group_id ? groupName(d.device_group_id) : "—"}</td>
+              <td>{d.hardware?.name ?? d.hardware?.instance_id ?? "—"}</td>
+              <td>{d.hardware?.driver?.version ?? "—"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {pager}
+    </>
+  );
+}
+
 /** What the MDM does with the driver now. */
 function state(r: Row): { value: string; label: string } {
   if (r.driver.signature_error) return { value: "failed", label: t("Signature check failed") };
@@ -94,6 +149,8 @@ export function DriverUpdates() {
   const [adding, setAdding] = useState(false);
   /** The Block form: open for a driver's row, or empty; undefined = closed. */
   const [blocking, setBlocking] = useState<BlockedDriver | null | undefined>(undefined);
+  /** The driver whose devices are shown below its row. */
+  const [open, setOpen] = useState("");
   const [me] = useLoad<Me>("/me");
   const load = () =>
     api
@@ -285,65 +342,82 @@ export function DriverUpdates() {
                 {page.map((r) => {
                   const s = state(r);
                   const d = r.driver;
+                  const shown = open === d.update_id && r.devices_needing > 0;
                   return (
-                    <tr key={d.update_id}>
-                      <td>
-                        <strong>{d.title}</strong>
-                        <div className="hint">
-                          {[d.driver_class, d.provider, d.company && d.company !== d.provider ? t("submitted by {company}", { company: d.company }) : null].filter(Boolean).join(" · ")}
-                        </div>
-                        {d.found_for === "manual" && <div className="hint">{t("Added by hand")}</div>}
-                        {d.products.length > 0 && <div className="hint">{d.products.join(", ")}</div>}
-                      </td>
-                      <td>
-                        {d.version ?? "—"}
-                        {d.version_date && <div className="hint">{d.version_date}</div>}
-                      </td>
-                      <td>
-                        {r.devices_needing}
-                        {r.devices_blocked > 0 && <div className="hint">{tn(r.devices_blocked, "{n} more with it blocked", "{n} more with it blocked")}</div>}
-                        {(r.devices_own_driver ?? 0) > 0 && <div className="hint">{tn(r.devices_own_driver ?? 0, "{n} more keeps a driver that isn't from Windows", "{n} more keep a driver that isn't from Windows")}</div>}
-                      </td>
-                      <td>{formatBytes(d.file_size ?? d.size ?? 0)}</td>
-                      <td>
-                        <Status value={s.value} label={s.label} />
-                        {r.approvals.map((a) => (
-                          <div key={a.id} className="hint">
-                            {a.action === "install"
-                              ? t("Install: {group}", { group: groupName(a.group_id) })
-                              : a.action === "optional"
-                                ? t("Offer: {group}", { group: groupName(a.group_id) })
-                                : t("Roll back: {group}", { group: groupName(a.group_id) })}
+                    <Fragment key={d.update_id}>
+                      <tr>
+                        <td>
+                          <strong>{d.title}</strong>
+                          <div className="hint">
+                            {[d.driver_class, d.provider, d.company && d.company !== d.provider ? t("submitted by {company}", { company: d.company }) : null].filter(Boolean).join(" · ")}
                           </div>
-                        ))}
-                        {d.fetch_error && <div className="hint">{d.fetch_error}</div>}
-                        {d.signature_error && <div className="hint">{d.signature_error}</div>}
-                        {d.signer && !d.signature_error && <div className="hint">{t("Signed by {signer}", { signer: d.signer })}</div>}
-                      </td>
-                      <td className="actions">
-                        <button disabled={busy || data.own_wsus || r.blocked} onClick={() => decide(r, "install")}>
-                          <Check size={16} aria-hidden="true" /> {t("Approve")}
-                        </button>
-                        <button disabled={busy || data.own_wsus || r.blocked} onClick={() => decide(r, "optional")} title={t("Users choose it in the App store")}>
-                          <Store size={16} aria-hidden="true" /> {t("Offer")}
-                        </button>
-                        {r.approvals.some((a) => a.action === "install" || a.action === "optional") && (
-                          <button disabled={busy} onClick={() => decide(r, "uninstall")}>
-                            <RotateCcw size={16} aria-hidden="true" /> {t("Roll back")}
+                          {d.found_for === "manual" && <div className="hint">{t("Added by hand")}</div>}
+                          {d.products.length > 0 && <div className="hint">{d.products.join(", ")}</div>}
+                        </td>
+                        <td>
+                          {d.version ?? "—"}
+                          {d.version_date && <div className="hint">{d.version_date}</div>}
+                        </td>
+                        <td>
+                          {r.devices_needing > 0 ? (
+                            <button type="button" className="small" aria-expanded={shown} title={t("Show these devices")} onClick={() => setOpen(shown ? "" : d.update_id)}>
+                              {shown ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
+                              {r.devices_needing}
+                            </button>
+                          ) : (
+                            r.devices_needing
+                          )}
+                          {r.devices_blocked > 0 && <div className="hint">{tn(r.devices_blocked, "{n} more with it blocked", "{n} more with it blocked")}</div>}
+                          {(r.devices_own_driver ?? 0) > 0 && <div className="hint">{tn(r.devices_own_driver ?? 0, "{n} more keeps a driver that isn't from Windows", "{n} more keep a driver that isn't from Windows")}</div>}
+                        </td>
+                        <td>{formatBytes(d.file_size ?? d.size ?? 0)}</td>
+                        <td>
+                          <Status value={s.value} label={s.label} />
+                          {r.approvals.map((a) => (
+                            <div key={a.id} className="hint">
+                              {a.action === "install"
+                                ? t("Install: {group}", { group: groupName(a.group_id) })
+                                : a.action === "optional"
+                                  ? t("Offer: {group}", { group: groupName(a.group_id) })
+                                  : t("Roll back: {group}", { group: groupName(a.group_id) })}
+                            </div>
+                          ))}
+                          {d.fetch_error && <div className="hint">{d.fetch_error}</div>}
+                          {d.signature_error && <div className="hint">{d.signature_error}</div>}
+                          {d.signer && !d.signature_error && <div className="hint">{t("Signed by {signer}", { signer: d.signer })}</div>}
+                        </td>
+                        <td className="actions">
+                          <button disabled={busy || data.own_wsus || r.blocked} onClick={() => decide(r, "install")}>
+                            <Check size={16} aria-hidden="true" /> {t("Approve")}
                           </button>
-                        )}
-                        {!r.blocked && can(me, "app.update.approve") && (
-                          <button disabled={busy} onClick={() => openBlock(d)}>
-                            <Ban size={16} aria-hidden="true" /> {t("Block")}
+                          <button disabled={busy || data.own_wsus || r.blocked} onClick={() => decide(r, "optional")} title={t("Users choose it in the App store")}>
+                            <Store size={16} aria-hidden="true" /> {t("Offer")}
                           </button>
-                        )}
-                        {d.found_for === "manual" && r.approvals.length === 0 && (
-                          <button className="danger" disabled={busy} onClick={() => remove(r)}>
-                            <Trash2 size={16} aria-hidden="true" /> {t("Remove")}
-                          </button>
-                        )}
-                      </td>
-                    </tr>
+                          {r.approvals.some((a) => a.action === "install" || a.action === "optional") && (
+                            <button disabled={busy} onClick={() => decide(r, "uninstall")}>
+                              <RotateCcw size={16} aria-hidden="true" /> {t("Roll back")}
+                            </button>
+                          )}
+                          {!r.blocked && can(me, "app.update.approve") && (
+                            <button disabled={busy} onClick={() => openBlock(d)}>
+                              <Ban size={16} aria-hidden="true" /> {t("Block")}
+                            </button>
+                          )}
+                          {d.found_for === "manual" && r.approvals.length === 0 && (
+                            <button className="danger" disabled={busy} onClick={() => remove(r)}>
+                              <Trash2 size={16} aria-hidden="true" /> {t("Remove")}
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                      {shown && (
+                        <tr>
+                          <td colSpan={6}>
+                            <NeedingDevices id={d.update_id} groupName={groupName} />
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
                   );
                 })}
               </tbody>

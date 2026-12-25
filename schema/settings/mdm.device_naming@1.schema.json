@@ -3,6 +3,7 @@
   "$id": "mdm:setting/mdm.device_naming@1",
   "title": "Device naming",
   "description": "Names devices by themselves from what MyDM knows about them, such as their user and model. Without this setting the default rule under Devices, Device naming applies. Design docs/design/device-naming-rules.md.",
+  "x-user-groups": false,
   "x-category": "Agent",
   "x-platforms": [
     "windows",
@@ -30,7 +31,7 @@
       "default": "{initials}-{model}",
       "x-editor": "naming_template",
       "title": "Template",
-      "description": "Text and placeholders: {user}, {initials}, {username}, {department}, {model}, {manufacturer}, {serial}, {asset}, {platform}, {group}, {hostname} and {n}. {serial:6} takes the last 6 characters of the serial number, {user:8} the first 8 of the name, {n:3} counts 001, 002. Spaces become hyphens. {upper} or {lower} at the start sets the case of the whole name."
+      "description": "Text and placeholders: {user}, {initials}, {username}, {department}, {model}, {manufacturer}, {maker} and {shortmodel} (short forms), {serial}, {asset}, {platform}, {group}, {hostname} and {n}. {serial:6} takes the last 6 characters of the serial number, {user:8} the first 8 of the name, {n:3} counts 001, 002. Spaces become hyphens. {upper} or {lower} at the start sets the case of the whole name. {initials|pc} uses pc when nothing is known, and {hostname:once} leaves out what the name says already."
     },
     "change_hostname": {
       "type": "boolean",

@@ -576,6 +576,22 @@
             "android": "✓"
           },
           "notes": "Same vault as the desktop setting; Android carries the providers it can reach (tokens and bookmarks in the agent's own store)"
+        },
+        {
+          "type": "desktop.usb_control@1",
+          "title": "USB device control",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "◐",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "✓",
+            "yocto": "✓",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Records and blocks USB devices by class, model or serial. Windows: device installation restrictions (Windows 7 to Windows 10 1909 without layered allow and block rules or serials); Linux: the kernel's USB authorization and a udev rule for read-only storage. Android uses `android.usb@1`"
         }
       ]
     },
@@ -1009,6 +1025,22 @@
           "notes": "MSI and silent EXE on Windows; .deb with apt, .rpm with dnf, yum or zypper. Yocto: only images with dpkg or rpm (not ipk). Alpine uses `linux.apk_package@1`"
         },
         {
+          "type": "windows.archive_app@1",
+          "title": "apps without an installer (zip files, single programs)",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "✓",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Unpacked by the agent into `C:\\Program Files\\MyDM Apps`; from Chocolatey, winget or your own upload"
+        },
+        {
           "type": "windows.vm_guest_app@1",
           "title": "virtual machine guest tools (Windows)",
           "support": {
@@ -1350,6 +1382,22 @@
           "notes": "Driver packages from your feeds for the hardware the device reports (modalias); a working driver from elsewhere is kept, Secure Boot needs a package marked signed; blocks are package holds"
         },
         {
+          "type": "linux.firmware_updates@1",
+          "title": "firmware updates (Linux)",
+          "support": {
+            "windows": "—",
+            "windows_legacy": "—",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Needs fwupd on the device. Managed by the server (`Drivers: <group>` policy); firmware of the Linux Vendor Firmware Service, approved per group. Tested on emulated devices only"
+        },
+        {
           "type": "mdm.update_schedule@1",
           "title": "business hours and update timing",
           "support": {
@@ -1385,17 +1433,17 @@
           "type": "mdm.install_prompts@1",
           "title": "asking before updates and restarts",
           "support": {
-            "windows": "—",
-            "windows_legacy": "—",
-            "debian": "—",
-            "rhel": "—",
-            "suse": "—",
+            "windows": "✓",
+            "windows_legacy": "✓",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
             "alpine": "—",
             "yocto": "—",
             "freebsd": "—",
             "android": "✓"
           },
-          "notes": "Asks the person before an update of an installed app and before a restart sent \"when allowed\": now, or later up to a few times, until a deadline with a countdown. Quiet when the phone isn't in use (apps only). No restarts on work-profile phones. Android only so far"
+          "notes": "Asks the person before an update of an installed app and before a restart sent \"when allowed\": now, or later up to a few times, until a deadline with a countdown. Quiet when the device isn't in use (apps only); a computer nobody is signed in to restarts without asking. No restarts on work-profile phones. Linux: desktops only"
         },
         {
           "type": "mdm.download_rules@1",
@@ -2164,9 +2212,36 @@
       ]
     },
     {
+      "section": "Remove installed apps",
+      "support": {
+        "windows": "✓",
+        "windows_legacy": "—",
+        "debian": "✓",
+        "rhel": "✓",
+        "suse": "✓",
+        "alpine": "—",
+        "yocto": "—",
+        "freebsd": "✓",
+        "android": "✓"
+      },
+      "types": [
+        "windows.remove_apps@1",
+        "desktop.applications@1",
+        "freebsd.pkg_package@1",
+        "android.applications@1"
+      ],
+      "guides": [
+        "docs/WEB-ADMIN.md"
+      ],
+      "images": [
+        "docs/images/console-remove-app-policy.png"
+      ]
+    },
+    {
       "section": "Desktop applications",
       "types": [
         "desktop.applications@1",
+        "windows.archive_app@1",
         "desktop.runtime@1",
         "linux.apk_package@1",
         "freebsd.pkg_package@1"
@@ -2255,7 +2330,8 @@
       "section": "Driver updates",
       "types": [
         "windows.driver_updates@1",
-        "desktop.driver_package@1"
+        "desktop.driver_package@1",
+        "linux.firmware_updates@1"
       ],
       "guides": [
         "docs/DRIVER-UPDATES.md"
@@ -2276,7 +2352,8 @@
         "mdm.install_prompts@1"
       ],
       "guides": [
-        "docs/ANDROID-MANAGEMENT.md"
+        "docs/ANDROID-MANAGEMENT.md",
+        "docs/WINDOWS-LINUX.md"
       ],
       "images": [
         "docs/images/android-install-prompt-notification.png"
@@ -2423,6 +2500,16 @@
       "images": [
         "docs/images/console-app-control-list.png"
       ]
+    },
+    {
+      "section": "USB device control",
+      "types": [
+        "desktop.usb_control@1"
+      ],
+      "guides": [
+        "docs/USB-CONTROL.md"
+      ],
+      "images": []
     },
     {
       "section": "Ransomware protection",

@@ -116,6 +116,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `ui/SigninActivity.java` | Sign in with a MyDM account (`android.user_signin@1`; PLAN.md, "User sign-in on enrolled devices and kiosk hardening"). |
 | `ui/StatusActivity.java` | The agent's home screen (PLAN.md, "Optional settings view and app store"): whether the device meets the organization's policy, when it last synced, each setting's state, and this device's details, with "Sync now" and "App store" when the … |
 | `ui/StoreActivity.java` | The app store (PLAN.md, "App lifecycle and internal app store": full-screen store): every app the merged policy makes AVAILABLE, installed or not, with a search box, state filters with counts, categories (`mdm.category`) and a list that … |
+| `ui/StoreLauncher.java` | "MyDM Store" in the phone's launcher: the manifest's activity alias `StoreLauncher` for `StoreActivity`. |
 | `ui/SyncActivity.java` | My settings (`android.user_sync@1`; docs/design/user-settings-sync.md, "Android"): the person's synced git logins, `gh`/`glab` tokens and environment variables, to view and copy. |
 | `ui/Ui.java` | Shared Material 3 building blocks for the agent's screens: cards, section headers, buttons, state chips and the status badge, all with Material Symbols icons. |
 | `ui/UnlockActivity.java` | Offline unlock screen (PLAN.md, "Offline unlock with a device-unique code"; contract unlock@1). |

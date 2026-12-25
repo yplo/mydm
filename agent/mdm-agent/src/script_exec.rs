@@ -719,6 +719,29 @@ mod imp {
         String::from_utf16_lossy(&p[..n])
     }
 
+    /// Every session somebody is signed in to, also a locked, switched away or disconnected one:
+    /// a restart ends their programs too (`crate::install_prompts`).
+    pub fn signed_in_sessions() -> Vec<u32> {
+        let mut info: *mut WTS_SESSION_INFOW = null_mut();
+        let mut count = 0u32;
+        if unsafe { WTSEnumerateSessionsW(null_mut(), 0, 1, &mut info, &mut count) } == 0 {
+            return vec![];
+        }
+        let list = unsafe { std::slice::from_raw_parts(info, count as usize) };
+        let out = list
+            .iter()
+            .filter(|s| {
+                let mut t: HANDLE = null_mut();
+                // No token: the services' session, or nobody signed in there.
+                let person = unsafe { WTSQueryUserToken(s.SessionId, &mut t) } != 0;
+                person.then(|| Owned(t)).is_some()
+            })
+            .map(|s| s.SessionId)
+            .collect();
+        unsafe { WTSFreeMemory(info as *mut c_void) };
+        out
+    }
+
     /// Active console and remote sessions with a person signed in.
     pub fn sessions() -> Vec<Session> {
         let mut out = vec![];
@@ -834,10 +857,10 @@ mod imp {
 }
 
 #[cfg(windows)]
-pub use imp::os_session;
-#[cfg(windows)]
 pub(crate) use imp::token_sid;
 pub use imp::{execute, hand_to, interpreter_path, sessions, user_runs_root};
+#[cfg(windows)]
+pub use imp::{os_session, signed_in_sessions};
 
 #[cfg(test)]
 mod tests {

@@ -506,6 +506,7 @@ mod tests {
 
     fn feed(url: &str, cred: bool, vis: Option<&str>) -> db::Feed {
         db::Feed {
+            position: None,
             id: uuid::Uuid::nil(),
             name: "f".into(),
             kind: "nuget_v2".into(),

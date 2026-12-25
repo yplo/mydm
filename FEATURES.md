@@ -53,6 +53,7 @@ What MyDM does today: everything below is built and on `main`. What is planned, 
   - [Icon styles](#icon-styles)
 - [Apps and updates](#apps-and-updates)
   - [App store and install progress](#app-store-and-install-progress)
+  - [Remove installed apps](#remove-installed-apps)
   - [Desktop applications](#desktop-applications)
   - [Web apps](#web-apps)
   - [Upstream app updates](#upstream-app-updates)
@@ -82,6 +83,7 @@ What MyDM does today: everything below is built and on `main`. What is planned, 
   - [Settings sync](#settings-sync)
   - [Temporary admin rights](#temporary-admin-rights)
   - [App allow and block lists](#app-allow-and-block-lists)
+  - [USB device control](#usb-device-control)
   - [Ransomware protection](#ransomware-protection)
   - [Windows service hardening](#windows-service-hardening)
   - [Access control and sign-in](#access-control-and-sign-in)
@@ -116,8 +118,8 @@ Each name links to its description below.
 | [Enrollment and provisioning](#enrollment-and-provisioning) | [One-line install for Windows and Linux](#one-line-install-for-windows-and-linux) · [Android enrollment](#android-enrollment) · [Removal requests](#removal-requests) · [Waiting devices](#waiting-devices) · [Agent self-update](#agent-self-update) · [Older Windows versions](#older-windows-versions) · [Unenroll keeping the hardening](#unenroll-keeping-the-hardening) · [Sign in with a MyDM account](#sign-in-with-a-mydm-account) · [Linux sign-in with directory accounts](#linux-sign-in-with-directory-accounts) · [Kiosks](#kiosks) |
 | [Network boot](#network-boot) | [Network boot installs](#network-boot-installs) · [Reinstall and recovery](#reinstall-and-recovery) · [Device names](#device-names) · [Replace device](#replace-device) · [Boot menu with IPv4 and IPv6](#boot-menu-with-ipv4-and-ipv6) |
 | [Policies and hardening](#policies-and-hardening) | [Policies and groups](#policies-and-groups) · [Windows and Linux settings](#windows-and-linux-settings) · [Android settings and commands](#android-settings-and-commands) · [Setting types by platform](#setting-types-by-platform) · [Policy templates](#policy-templates) · [CIS hardening templates](#cis-hardening-templates) · [Administrative Templates](#administrative-templates) · [Compare and merge policies](#compare-and-merge-policies) · [Effective policy](#effective-policy) · [Policy drafts](#policy-drafts) · [Stacked policies](#stacked-policies) · [Untrusted device template](#untrusted-device-template) · [Network troubleshooter](#network-troubleshooter) · [Install plans](#install-plans) · [Readiness report](#readiness-report) · [Automatic setup](#automatic-setup) · [Virtual machines](#virtual-machines) · [Branding images](#branding-images) · [Icon styles](#icon-styles) |
-| [Apps and updates](#apps-and-updates) | [App store and install progress](#app-store-and-install-progress) · [Desktop applications](#desktop-applications) · [Upstream app updates](#upstream-app-updates) · [Application templates](#application-templates) · [Package browser](#package-browser) · [F-Droid and Google Play apps](#f-droid-and-google-play-apps) · [Windows updates from the offline catalog](#windows-updates-from-the-offline-catalog) · [Built-in WSUS endpoint](#built-in-wsus-endpoint) · [Driver updates](#driver-updates) · [Business hours and update timing](#business-hours-and-update-timing) · [Ask before updates and restarts](#ask-before-updates-and-restarts) · [Roaming, metered networks and pauses](#roaming-metered-networks-and-pauses) · [Nightly cleanup](#nightly-cleanup) · [Storage budget](#storage-budget) |
-| [Security](#security) | [Signing and key rotation](#signing-and-key-rotation) · [Certificates and mutual TLS](#certificates-and-mutual-tls) · [Wrong device clocks](#wrong-device-clocks) · [Devices out of contact](#devices-out-of-contact) · [Credential vault](#credential-vault) · [Remote password reset](#remote-password-reset) · [BitLocker recovery keys](#bitlocker-recovery-keys) · [Disk encryption and startup PIN](#disk-encryption-and-startup-pin) · [Offline codes and break-glass codes](#offline-codes-and-break-glass-codes) · [Settings sync](#settings-sync) · [Temporary admin rights](#temporary-admin-rights) · [App allow and block lists](#app-allow-and-block-lists) · [Ransomware protection](#ransomware-protection) · [Windows service hardening](#windows-service-hardening) · [Access control and sign-in](#access-control-and-sign-in) · [Audit log](#audit-log) · [Quiet to strangers and bans](#quiet-to-strangers-and-bans) · [Log forwarding](#log-forwarding) |
+| [Apps and updates](#apps-and-updates) | [App store and install progress](#app-store-and-install-progress) · [Remove installed apps](#remove-installed-apps) · [Desktop applications](#desktop-applications) · [Upstream app updates](#upstream-app-updates) · [Application templates](#application-templates) · [Package browser](#package-browser) · [F-Droid and Google Play apps](#f-droid-and-google-play-apps) · [Windows updates from the offline catalog](#windows-updates-from-the-offline-catalog) · [Built-in WSUS endpoint](#built-in-wsus-endpoint) · [Driver updates](#driver-updates) · [Business hours and update timing](#business-hours-and-update-timing) · [Ask before updates and restarts](#ask-before-updates-and-restarts) · [Roaming, metered networks and pauses](#roaming-metered-networks-and-pauses) · [Nightly cleanup](#nightly-cleanup) · [Storage budget](#storage-budget) |
+| [Security](#security) | [Signing and key rotation](#signing-and-key-rotation) · [Certificates and mutual TLS](#certificates-and-mutual-tls) · [Wrong device clocks](#wrong-device-clocks) · [Devices out of contact](#devices-out-of-contact) · [Credential vault](#credential-vault) · [Remote password reset](#remote-password-reset) · [BitLocker recovery keys](#bitlocker-recovery-keys) · [Disk encryption and startup PIN](#disk-encryption-and-startup-pin) · [Offline codes and break-glass codes](#offline-codes-and-break-glass-codes) · [Settings sync](#settings-sync) · [Temporary admin rights](#temporary-admin-rights) · [App allow and block lists](#app-allow-and-block-lists) · [USB device control](#usb-device-control) · [Ransomware protection](#ransomware-protection) · [Windows service hardening](#windows-service-hardening) · [Access control and sign-in](#access-control-and-sign-in) · [Audit log](#audit-log) · [Quiet to strangers and bans](#quiet-to-strangers-and-bans) · [Log forwarding](#log-forwarding) |
 | [Inventory and compliance](#inventory-and-compliance) | [Device inventory](#device-inventory) · [Security tools inventory](#security-tools-inventory) · [Container inventory](#container-inventory) · [Games inventory](#games-inventory) · [Compliance profiles](#compliance-profiles) |
 | [Admin tools](#admin-tools) | [Web console](#web-console) · [Admin command line](#admin-command-line) · [Scripts and commands](#scripts-and-commands) · [Settings page](#settings-page) · [System status page](#system-status-page) · [Device users](#device-users) · [Desktop tray app](#desktop-tray-app) |
 
@@ -661,6 +663,20 @@ A full-screen company app store on every device (WinUI 3 on Windows, a web store
 ![App store and install progress](docs/images/windows-11-store.png)
 <!-- os:app-store-and-install-progress:end -->
 
+### Remove installed apps
+
+**Remove via policy** at any installed app, in the list of installed apps and on a device's page, also for apps that aren't in your catalog: choose the policy, see which devices it reaches, and its devices uninstall the app and keep it uninstalled. On Windows it covers programs with a silent uninstaller, on Linux and FreeBSD packages, on Android everything but system apps. MyDM's own agent can't be removed this way. Guide: [Remove an installed app through a policy](docs/WEB-ADMIN.md#remove-an-installed-app-through-a-policy).
+
+<!-- os:remove-installed-apps:begin -->
+| Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
+| :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| ✓ | — | ✓ | ✓ | ✓ | — | — | ✓ | ✓ |
+
+**Guide:** [The web admin console](docs/WEB-ADMIN.md) · **Setting types:** `windows.remove_apps@1`, `desktop.applications@1`, `freebsd.pkg_package@1`, `android.applications@1`
+
+![Remove installed apps](docs/images/console-remove-app-policy.png)
+<!-- os:remove-installed-apps:end -->
+
 ### Desktop applications
 
 Required applications on Windows and Linux (MSI, silent EXE, .deb, .rpm) from the server's content store; import detects NSIS, Inno Setup and WiX installers, installs for all users and can remove added desktop shortcuts. Upgrade-only settings update apps where an older version is installed.
@@ -670,7 +686,7 @@ Required applications on Windows and Linux (MSI, silent EXE, .deb, .rpm) from th
 | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ◐ | ✓ | — |
 
-**Guide:** [App store management](docs/APP-STORE.md) · **Setting types:** `desktop.applications@1`, `desktop.runtime@1`, `linux.apk_package@1`, `freebsd.pkg_package@1`
+**Guide:** [App store management](docs/APP-STORE.md) · **Setting types:** `desktop.applications@1`, `windows.archive_app@1`, `desktop.runtime@1`, `linux.apk_package@1`, `freebsd.pkg_package@1`
 
 ![Desktop applications](docs/images/console-apps.png)
 <!-- os:desktop-applications:end -->
@@ -691,7 +707,7 @@ Web sites installed on devices as apps, with their own name, icon and window, a 
 
 ### Upstream app updates
 
-Upstream app updates from Chocolatey, NuGet, winget, apt and yum/dnf repositories and F-Droid with a quarantine delay, manual or automatic approval (also from past approvals) and staged rollout per group, which can be paused, resumed or rolled back; apps found installed on PCs are linked to feed packages; an "Apps & updates" page lists every version with filters; feeds can go through a proxy. One Apps page follows the admin's order (feeds, add apps, catalog, add to policy, assign to groups); the catalog lists only the apps, with filters, the policies that use each one, **Add to policy** and **Block** (app control's block list, published to the policies that use it); each policy shows its apps with pause, resume, urgent push and remove, and its device groups. An app's name, category, publisher and description are edited once on its page and reach every policy that uses it, with the package's size and version filled from the file. The same app from several feeds and platforms is one entry in the catalog, tracked on every platform or only the ones you pick, and **Untrack** stops following it without touching devices or policies ([guide](docs/APP-STORE.md#one-app-on-several-platforms)).
+Upstream app updates from Chocolatey, NuGet, winget, apt and yum/dnf repositories and F-Droid with a quarantine delay, manual or automatic approval (also from past approvals) and staged rollout per group, which can be paused, resumed or rolled back; apps found installed on PCs are linked to feed packages; an "Apps & updates" page lists every version with filters; feeds can go through a proxy. One Apps page follows the admin's order (feeds, add apps, catalog, add to policy, assign to groups); the catalog lists only the apps, with filters, the policies that use each one, **Add to policy** and **Block** (app control's block list, published to the policies that use it); each policy shows its apps with pause, resume, urgent push and remove, and its device groups. An app's name, category, publisher and description are edited once on its page and reach every policy that uses it, with the package's size and version filled from the file. Windows apps that come as a zip file or a single program are unpacked by the agent itself, without running anything from the package ([guide](docs/APP-STORE.md#apps-without-an-installer)). The same app from several feeds and platforms is one entry in the catalog, tracked on every platform or only the ones you pick, and **Untrack** stops following it without touching devices or policies ([guide](docs/APP-STORE.md#one-app-on-several-platforms)).
 
 Apps bring what they need: MyDM reads from the feed what every version depends on (Visual C++ and .NET runtimes on Windows, libraries on Linux) and devices install what they lack together with the app, Linux devices in one step without any repository. A dependency that is new in a version holds automatic approval until it is approved, one that is gone stops being brought, and versions from before work as they did; the app's page shows it all under **What it needs** ([guide](docs/APP-STORE.md#what-an-app-needs)).
 
@@ -779,14 +795,14 @@ Windows Update itself uses MyDM as its update server and installs only the appro
 
 ### Driver updates
 
-Driver updates for the hardware Windows devices report, found on staging in the Microsoft Update Catalog and approved or rolled back per group on the **Driver updates** page. MyDM downloads only approved drivers, within a size cap (20 GB by default), and devices install them from MyDM where the driver fits their hardware and is newer: they never contact Microsoft for drivers. Drivers can be blocked per group or everywhere (one driver, a class or maker such as NVIDIA graphics drivers, or all), and the drivers' dates decide which one is newer, however different the version numbers of the maker and Windows Update are. A working driver that didn't come from Windows, such as one from NVIDIA's own installer, is never replaced ([how it decides](docs/DRIVER-UPDATES.md#which-drivers-get-replaced)). If the catalog's pages change, lookups stop with a warning on the page, approved drivers keep reaching devices, and drivers can be added by hand from a downloaded .cab, whose name, version and hardware IDs MyDM reads from the package. A driver can also be **offered** instead of required: it then shows in the tray's App store on PCs it fits, and installs when the user picks it. Tested on a Windows 11 lab VM: a display driver found, installed from MyDM and rolled back. The server keeps a driver file only when it is signed by Microsoft, checked in Rust against Microsoft's pinned root certificates. Linux and FreeBSD devices report their PCI and USB hardware too, and get driver packages from your own apt, dnf and FreeBSD feeds: packages that declare the hardware they serve, or that you link to it by hand, approved, rolled back or blocked (held) per group, each platform on its own ([guide](docs/DRIVER-UPDATES.md#linux-and-freebsd)).
+Driver updates for the hardware Windows devices report, found on staging in the Microsoft Update Catalog and approved or rolled back per group on the **Driver updates** page. MyDM downloads only approved drivers, within a size cap (20 GB by default), and devices install them from MyDM where the driver fits their hardware and is newer: they never contact Microsoft for drivers. Drivers can be blocked per group or everywhere (one driver, a class or maker such as NVIDIA graphics drivers, or all), and the drivers' dates decide which one is newer, however different the version numbers of the maker and Windows Update are. A working driver that didn't come from Windows, such as one from NVIDIA's own installer, is never replaced ([how it decides](docs/DRIVER-UPDATES.md#which-drivers-get-replaced)). If the catalog's pages change, lookups stop with a warning on the page, approved drivers keep reaching devices, and drivers can be added by hand from a downloaded .cab, whose name, version and hardware IDs MyDM reads from the package. A driver can also be **offered** instead of required: it then shows in the tray's App store on PCs it fits, and installs when the user picks it. Tested on a Windows 11 lab VM: a display driver found, installed from MyDM and rolled back. The server keeps a driver file only when it is signed by Microsoft, checked in Rust against Microsoft's pinned root certificates. Linux and FreeBSD devices report their PCI and USB hardware too, and get driver packages from your own apt, dnf and FreeBSD feeds: packages that declare the hardware they serve, or that you link to it by hand, approved, rolled back or blocked (held) per group, each platform on its own ([guide](docs/DRIVER-UPDATES.md#linux-and-freebsd)). Linux PCs with `fwupd` also get **firmware updates** for docks, disks, mainboards and other parts: signed releases of the Linux Vendor Firmware Service, matched on your server so nobody outside learns your hardware, approved per group, and written only with enough power and when an encrypted drive can still be opened ([guide](docs/DRIVER-UPDATES.md#firmware-of-linux-devices)).
 
 <!-- os:driver-updates:begin -->
 | Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
 | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
 | ✓ | — | ✓ | ✓ | ✓ | — | — | ✓ | — |
 
-**Guide:** [Driver updates](docs/DRIVER-UPDATES.md) · **Setting types:** `windows.driver_updates@1`, `desktop.driver_package@1`
+**Guide:** [Driver updates](docs/DRIVER-UPDATES.md) · **Setting types:** `windows.driver_updates@1`, `desktop.driver_package@1`, `linux.firmware_updates@1`
 
 ![Driver updates](docs/images/console-drivers.png)
 <!-- os:driver-updates:end -->
@@ -805,14 +821,14 @@ Per policy, and so per device group, admins choose when devices may install app,
 
 ### Ask before updates and restarts
 
-The phone asks before an update closes an app somebody may be using, and before a restart: now, or later up to a few times, until a deadline with a last countdown. When nobody uses the phone, updates install quietly; a restart never happens unasked before the deadline. Business hours come first, critical apps don't ask, and the device's timeline shows each question and answer. Android only so far. Design: [docs/design/progress-and-notifications-on-devices.md](docs/design/progress-and-notifications-on-devices.md#build-spec-install-prompts-on-android); contract §56.
+The device asks before an update closes an app somebody may be using, and before a restart: now, or later up to a few times, until a deadline with a last countdown. When nobody uses the device, updates install quietly; a restart never happens unasked before the deadline while somebody is signed in. Business hours come first, critical apps don't ask, and the device's timeline shows each question and answer. On Windows and Linux the tray icon asks (on desktops, not on servers or kiosks). Design: [docs/design/progress-and-notifications-on-devices.md](docs/design/progress-and-notifications-on-devices.md#build-spec-install-prompts-on-android); contract §56.
 
 <!-- os:ask-before-updates-and-restarts:begin -->
 | Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
 | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
-| — | — | — | — | — | — | — | — | ✓ |
+| ✓ | ✓ | ✓ | ✓ | ✓ | — | — | — | ✓ |
 
-**Guide:** [Managing Android devices](docs/ANDROID-MANAGEMENT.md) · **Setting types:** `mdm.install_prompts@1`
+**Guide:** [Managing Android devices](docs/ANDROID-MANAGEMENT.md), [Windows and Linux devices](docs/WINDOWS-LINUX.md) · **Setting types:** `mdm.install_prompts@1`
 
 ![Ask before updates and restarts](docs/images/android-install-prompt-notification.png)
 <!-- os:ask-before-updates-and-restarts:end -->
@@ -1012,6 +1028,18 @@ Allow and block lists for Windows, Linux and Android, built from the apps device
 
 ![App allow and block lists](docs/images/console-app-control-list.png)
 <!-- os:app-allow-and-block-lists:end -->
+
+### USB device control
+
+Records the USB devices plugged into Windows and Linux PCs and blocks them by kind (storage, phones and cameras, wireless and network adapters, printers, audio, video, smart card readers), by maker or model, or down to one stick's serial number, with read-only storage as a third choice. Keyboards, mice and hubs always keep working unless a rule names them; a stick that also claims to be a keyboard loses only its storage. Start in monitor or audit mode, then enforce. People see why a device was blocked and can request approval for a while; an admin approves it for that one stick on that PC, allows a device by its IDs or suspends blocking on a PC for up to 7 days. Windows uses its own device installation restrictions, Linux the kernel's USB authorization. Guide: [USB device control](docs/USB-CONTROL.md).
+
+<!-- os:usb-device-control:begin -->
+| Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
+| :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| ✓ | ◐ | ✓ | ✓ | ✓ | ✓ | ✓ | — | — |
+
+**Guide:** [USB device control on Windows and Linux](docs/USB-CONTROL.md) · **Setting types:** `desktop.usb_control@1`
+<!-- os:usb-device-control:end -->
 
 ### Ransomware protection
 
@@ -1232,6 +1260,8 @@ Runs on the server: works the same for devices of every operating system.
 ### Device users
 
 The people who use your devices, created or imported from CSV after enrollment and assigned to one or more devices; shown, filtered and searched on the device list.
+
+**User groups** hold policies that follow people: every device of a person in the group gets them beside its device group's, and loses them when the person leaves the group or the device goes to somebody else. Groups are filled by hand or from the identity provider's groups. Needs agent 26.12.17 or newer; settings about the device itself, such as disk encryption, stay with device groups ([guide](docs/WEB-ADMIN.md#user-groups)).
 
 <!-- os:device-users:begin -->
 Runs on the server: works the same for devices of every operating system.

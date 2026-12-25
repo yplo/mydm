@@ -24,14 +24,13 @@
 use crate::{certs, AppState, AuthedDevice};
 use axum::{extract::State, http::request::Parts, Json};
 use chrono::{Duration, Utc};
-use mdm_core::policy::{merge, GroupManifest, PolicyVersion};
 use mdm_core::user_signin::{
     account_name, valid_username, AccountType, LocalAccount, PasswordChangeRequest, Setting,
     SignedInUser, SigninRequest, SigninResponse, SigninResult, Who, MAX_PASSWORD, SETTING_ANDROID,
     SETTING_DESKTOP,
 };
 use mdm_core::Platform;
-use mdm_db::{audit, devices, passwords, policies, user_signin as db};
+use mdm_db::{audit, devices, passwords, user_signin as db};
 use mdm_http::{ApiError, ApiResult};
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -138,32 +137,12 @@ pub(crate) async fn merged_settings(
     tenant_id: Uuid,
     device: &devices::Device,
 ) -> ApiResult<Vec<mdm_core::policy::Setting>> {
-    // A device without a group gets the group kept for those (MyDM's roots and what admins add).
-    let Some(group) =
-        mdm_db::root_policy::policy_group(&st.pool, tenant_id, device.device_group_id).await?
-    else {
-        return Ok(vec![]);
-    };
-    let platform: Platform = device.platform.parse().unwrap_or(Platform::Unknown);
-    let Some(gm) = policies::latest_group_manifest(&st.pool, tenant_id, group).await? else {
-        return Ok(vec![]);
-    };
-    let decode = |v: Value| -> anyhow::Result<Vec<u8>> {
-        let env: mdm_core::envelope::Envelope = serde_json::from_value(v)?;
-        Ok(env.payload_bytes()?)
-    };
-    let manifest: GroupManifest =
-        serde_json::from_slice(&decode(gm.envelope).map_err(ApiError::Internal)?)
-            .map_err(|e| ApiError::Internal(e.into()))?;
-    let mut versions: Vec<PolicyVersion> = vec![];
-    for env in policies::assigned_envelopes(&st.pool, tenant_id, group).await? {
-        versions.push(
-            serde_json::from_slice(&decode(env).map_err(ApiError::Internal)?)
-                .map_err(|e| ApiError::Internal(e.into()))?,
-        );
-    }
-    let merged = merge(&manifest.policies, &versions, platform);
-    Ok(merged.settings.into_iter().map(|s| s.setting).collect())
+    Ok(
+        crate::install_plans::merged_for_device(st, tenant_id, device)
+            .await?
+            .settings
+            .clone(),
+    )
 }
 
 fn result(r: SigninResult) -> Json<SigninResponse> {

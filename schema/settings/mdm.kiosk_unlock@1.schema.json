@@ -3,6 +3,7 @@
   "$id": "mdm:setting/mdm.kiosk_unlock@1",
   "title": "Offline unlock (Android)",
   "description": "Offline unlock (unlock@1) and the optional local admin PIN. Not available in AMAPI mode, where Android Device Policy owns the device.",
+  "x-user-groups": false,
   "x-category": "Security",
   "x-platforms": [
     "android"

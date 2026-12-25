@@ -44,6 +44,8 @@ The server carries it out: `naming.rs` reads the setting from each group's lates
 | `{department}` | Device user's department | Finance |
 | `{model}` | Model | Pixel 9 |
 | `{manufacturer}` | Maker | Google |
+| `{maker}` | Short form of the maker | Dell |
+| `{shortmodel}` | Short form of the model | 7440 |
 | `{serial}` | Serial number | 7F3K2A91 |
 | `{asset}` | Asset tag | A-1042 |
 | `{platform}` | Windows, Linux, FreeBSD or Android | Android |
@@ -56,6 +58,12 @@ The server carries it out: `naming.rs` reads the setting from each group's lates
 **Initials before names** (owner, 24 Dec 2026: "Prefer initials over name for privacy reasons"): others see a computer's name on the network, so the default and the first suggestions have initials, and the ones with a full name come last and say so.
 
 **Short forms** (owner, 24 Dec 2026: "Also provide shortform of organisation or division/team names for use"): the setting `branding.short_names` (`Human Resources = HR, Example Pte Ltd = EX`) wins; otherwise the first letters of the words, without small words and company forms (`Pte Ltd`, `GmbH`), or the first three letters of a single word. Abbreviations stay whole, and a short form made this way has at most 6 letters.
+
+**Short makers and models** (owner, 24 Dec 2026: "Machine name should be -asus-z13 and -minisforum-um780 or equivalent"; `mdm-api/src/short_model.rs`): a short form in `branding.short_names` wins. Otherwise a maker is the name people know (`ASUSTeK COMPUTER INC.` is `ASUS`, `Micro Computer (HK) Tech Limited` is `Minisforum`), else its first word that isn't a company form. A model is its first word of three or more letters and digits with a digit in it (`Z13`, `7440`), else the text up to its first number (`Pixel 9`), else all of it without *series*. What firmware says when nobody filled it in (`To Be Filled By O.E.M.`) counts as missing. A PC that reports only `Venus series` can't be told from others of that series, so an admin gives it a short form.
+
+**A text for what is unknown:** `{initials|lyp}` uses `lyp` when nothing is known. It follows the case of its placeholder, isn't cut by its length, and may be shortened in a host name like any text. When the value becomes known, the name follows.
+
+**No repeated beginning:** with `:once` a value that begins with all the text before it, whatever its letter case and the signs between words, loses that beginning: `lyp-{hostname:once}` is `lyp-pc1` for `LYP-PC1`. A value that is only that text stands alone. It is asked for in the template, so names from existing templates stay as they are. Nothing repeats a counter.
 
 **ASCII only** (owner, 24 Dec 2026: "Also avoid non ascii characters"): accents go (`Zoë` is `Zoe`), a few letters are written out (`ß` is `ss`), and the rest is left out. A user's name with nothing left gives way to the username; when that has nothing either, the part counts as missing. Non-ASCII characters in the template itself are refused.
 
@@ -78,6 +86,7 @@ The server carries it out: `naming.rs` reads the setting from each group's lates
 | Asset tag | `{asset}` |
 | Initials and model, upper case | `{upper}{initials}-{model}` |
 | Initials and model, lower case | `{lower}{initials}-{model}` |
+| Initials, maker and short model, lower case | `{lower}{initials}-{maker}-{shortmodel}` |
 | Model and serial number, upper case | `{upper}{model}-{serial:6}` |
 | Model and serial number, lower case | `{lower}{model}-{serial:6}` |
 | User and model | `{user}-{model}` |

@@ -8,6 +8,8 @@
 -->
 <resources>
     <string name="app_name" translatable="false">MyDM Agent</string>
+    <!-- Short: launchers cut "MyDM App Store" to "MyDM App …". -->
+    <string name="store_launcher_name" translatable="false">MyDM Store</string>
     <string name="brand" translatable="false">MyDM</string>
     <string name="channel_name">Device management</string>
 

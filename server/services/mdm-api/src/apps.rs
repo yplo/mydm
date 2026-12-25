@@ -41,7 +41,7 @@ pub(crate) fn content_err(e: mdm_content::ContentError) -> ApiError {
 }
 
 /// Stream a request body into the store and register it for the tenant.
-async fn ingest(
+pub(crate) async fn ingest(
     st: &AppState,
     headers: &HeaderMap,
     body: Body,
@@ -492,7 +492,7 @@ pub struct AppView {
     approved: Vec<Value>,
     /// Allow lists an admin took it off.
     approval_removed: Vec<Value>,
-    /// Policies it is added to once a version is approved.
+    /// Policies it is added to once a version is approved, and those adding it failed for.
     waiting_policies: Vec<mdm_db::app_updates::PolicyAdd>,
     /// The same app on other platforms or from other feeds shares this.
     family: Option<crate::app_family::Family>,
@@ -1246,19 +1246,25 @@ fn fragment_value(v: &str) -> String {
 }
 
 /// The personal phone enrollment link (contract §31): the token and server ride in the fragment,
-/// which browsers never send, so they can't land in a web server or proxy log.
+/// which browsers never send, so they can't land in a web server or proxy log. For a device address
+/// `mydm-device.<console name>` the link names the console and carries `d=1`; the page puts the
+/// label back before it opens the app, so every version of the app understands it.
 pub(crate) fn byod_link(
     bootstrap_url: &str,
     server_url: &str,
     token: &str,
     pin: Option<&str>,
 ) -> String {
+    let console = mdm_core::device_address::console_address(server_url);
     let mut link = format!(
         "{}/mdm/byod#s={}&t={}",
         bootstrap_url.trim_end_matches('/'),
-        fragment_value(server_url),
+        fragment_value(console.as_deref().unwrap_or(server_url)),
         fragment_value(token)
     );
+    if console.is_some() {
+        link.push_str("&d=1");
+    }
     if let Some(p) = pin {
         link.push_str("&p=");
         link.push_str(&fragment_value(p));
@@ -1588,6 +1594,18 @@ mod byod_tests {
             "http://mdm.lan:8081/mdm/byod#s=https%3A%2F%2Fmdm.lan%3A8443&t=mdmenr_ab-c&p=q%2B%2F%3D"
         );
         assert!(!l.split('#').next().unwrap().contains("mdmenr"));
+        // The devices' name needs no DNS record, so the link names the console; the page knows.
+        let l = super::byod_link(
+            "https://mdm.example.org",
+            "https://mydm-device.mdm.example.org",
+            "t",
+            None,
+        );
+        assert_eq!(
+            l,
+            "https://mdm.example.org/mdm/byod#s=https%3A%2F%2Fmdm.example.org&t=t&d=1"
+        );
+        assert!(include_str!("../../mdm-device/src/byod.html").contains("://mydm-device."));
     }
 }
 
@@ -1827,7 +1845,7 @@ async fn has_approved(st: &AppState, source_id: Uuid) -> ApiResult<bool> {
 pub async fn add_waiting(st: &AppState) -> ApiResult<usize> {
     let mut added = 0;
     for w in mdm_db::app_updates::policy_adds(&st.pool, st.tenant_id, None).await? {
-        if !has_approved(st, w.source_id).await? {
+        if w.status != "waiting" || !has_approved(st, w.source_id).await? {
             continue;
         }
         let res = crate::app_discovery::add_app_setting(
@@ -1875,6 +1893,29 @@ pub async fn add_waiting(st: &AppState) -> ApiResult<usize> {
         }
     }
     Ok(added)
+}
+
+/// `DELETE /api/v1/apps/{id}/waiting-policies/{policy_id}`: the app no longer waits to go into the
+/// policy. `404` when it doesn't wait there (it may have gone in meanwhile).
+pub async fn cancel_waiting(
+    State(st): State<AppState>,
+    Path((id, policy_id)): Path<(Uuid, Uuid)>,
+) -> ApiResult<StatusCode> {
+    let mut tx = st.pool.begin().await?;
+    if !mdm_db::app_updates::cancel_policy_add(&mut tx, st.tenant_id, id, policy_id).await? {
+        return Err(ApiError::NotFound);
+    }
+    audit::append(
+        &mut tx,
+        st.tenant_id,
+        &crate::rbac::actor(),
+        "app.add_to_policy_cancelled",
+        &format!("app:{id}"),
+        json!({"policy_id": policy_id}),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]

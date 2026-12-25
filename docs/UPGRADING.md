@@ -9,6 +9,7 @@ image to the one that carries the agent packages, see
 **Contents**
 
 - [Next release (not released yet)](#next-release-not-released-yet)
+- [26.12.26](#261226)
 - [26.12.24](#261224)
 - [26.12.22](#261222)
 - [26.12.21](#261221)
@@ -22,6 +23,119 @@ image to the one that carries the agent packages, see
 ## Next release (not released yet)
 
 Nothing yet.
+
+## 26.12.26
+
+- **The App Store on Windows survives agent updates.** Updating the Windows agent could delete the App Store app (`C:\Program Files\MyDM\store\MyDM.Store.exe` and its files). **MyDM App Store** and the MyDM window then opened in their older look, made for Windows 7 to 8.1. The MyDM window also has an **Open App Store** button now. No migration, variable, secret or port.
+  - **Runs by itself:** the update to this release puts the missing files back, and later updates keep them.
+  - **By hand:** nothing.
+  - **Rolling back:** the older package can delete the store app again. The older window then opens instead.
+- **A clearer MyDM window** ([guide](WINDOWS-LINUX.md)). The **Settings** tab shows app and certificate names instead of internal ids, problems first with their reason, and apps as pending upgrade, required and available. For this the agent tells the signed-in person's window each app's name, the version the policy wants, the installed version and the app's catalogue ID. No migration, variable, secret or port.
+  - **Changed:** on Windows 10 (1809 and later) and 11 the MyDM window and the App Store have a new look, after Microsoft's WinUI 3 Gallery: navigation on the left, light, dark and high contrast. On Windows 7 and 8 the MyDM window has the App Store's header.
+  - **Changed:** the App Store no longer offers **Update** for an app that updated itself past the policy's version; it shows as installed. Where MyDM installed the newer version and the policy goes back, it still does.
+  - **Changed:** on Windows the window, the tray and the App Store follow the language Windows is shown in, no longer the regional format. A language picked in the tray's **Language** menu stays.
+  - **Runs by itself:** with the agent's update.
+  - **By hand:** nothing.
+  - **Rolling back:** the older window opens again.
+
+- **Smaller Windows agent.** The App Store app no longer brings along Microsoft's language files for about 75 languages MyDM isn't translated into, nor parts of the Windows App SDK it never uses. Its folder shrinks from about 58 to 46 MB. People with another display language see MyDM in English, as before. No migration, variable, secret or port.
+  - **Runs by itself:** the update removes the files earlier versions left.
+  - **By hand:** nothing.
+  - **Rolling back:** the older package puts them back.
+
+- **Kernel parameters go back when a policy stops naming them.** Until now a parameter of the Linux or FreeBSD kernel parameters setting kept its value while the setting still named others.
+  - **Runs by itself:** for parameters that a policy stops naming after the agent's update, they go back to what they were before MyDM. One dropped earlier goes back at the first round after the update; a file in `/etc/sysctl.d` always wins.
+  - **By hand:** nothing.
+  - **Rolling back:** nothing changes.
+
+- **User groups** ([guide](WEB-ADMIN.md#user-groups)). Policies can follow a person to all their devices. Migration `20261227000300` adds the columns `device_groups.kind` and `.description` and the tables `user_group_members` and `identity_group_mappings`. New settings `identity.helpdesk_assigns_group_users` (off) and `identity.groups_max_age_days` (0). No variable, secret or port.
+  - **Runs by itself:** the migration. Nothing changes until you make a user group and attach a policy.
+  - **By hand:** nothing. Once user groups carry policies, Helpdesk can't assign devices to the people in them, since that changes the device's policies; an Owner can allow it under **Settings, Device users**.
+  - **Older agents:** devices with an agent before 26.12.17 get only their device group's policies, because they couldn't let go of a person's policies again. Their page says so, and they stay compliant.
+  - **Rolling back:** the older release shows user groups as device groups without devices, and devices drop the policies they got through them at their next sync. It also adds MyDM's own policies to them; after the next upgrade the server takes those off again. Don't enroll devices into those groups while the older release runs.
+
+- **Apps without an installer** ([guide](APP-STORE.md#apps-without-an-installer)). Zip files and single programs from Chocolatey, winget or your own upload install on Windows with the new setting type `windows.archive_app@1`. No migration, variable, secret or port.
+  - *By itself:* staging reads the tracked versions once more that waited in review because they had no installer. They stay in review and say that MyDM can install them now. Agents get the feature with their update; older ones report the setting as not supported and stay compliant.
+  - *By hand:* nothing. Approve such versions if you want them, and add the app to a policy.
+  - *Rolling back:* an older server refuses to publish policies with the new setting type; take the apps out of them first (tick **Uninstall when this setting is removed** to remove them from PCs).
+
+- **Firmware updates on Linux** ([guide](DRIVER-UPDATES.md#firmware-of-linux-devices)). Firmware for docks, disks, mainboards and other parts of Linux PCs, approved per group on the **Driver updates** page. Migration `20261227000400` adds the tables `firmware_lookups`, `firmware_releases` and `firmware_catalog_status` and lets update approvals name firmware.
+  - **Runs by itself:** the migration. Once an updated agent reports firmware, staging reads the Linux Vendor Firmware Service's list once a day. Nothing is installed until you approve it. Tested on fwupd's emulated device only, not on real hardware: try each update on one PC you can spare first.
+  - **By hand:** let the staging service reach `cdn.fwupd.org`, `fwupd.org` and `r2.fwupd.org` over HTTPS if a firewall limits it. Turn off **Look up driver updates** to stop the lookups.
+  - **Older agents:** they report no firmware and aren't counted.
+  - **Rolling back:** take firmware approvals back first. The older release leaves them alone, but shows them without a name.
+
+- **Asking before updates and restarts on Windows and Linux** ([guide](WINDOWS-LINUX.md#ask-before-updates-and-restarts), contract §56.6). `mdm.install_prompts@1` now also works on computers with a desktop. No migration, variable, secret or port.
+  - **Runs by itself:** nothing changes until a policy sends the setting to Windows or Linux. A published policy that has it for Android keeps going to Android only.
+  - **By hand:** to use it on computers, add their platforms to the setting and publish. Update the agents first.
+  - **Older agents:** report it as not supported, which counts as compliant, and install and restart as before.
+  - **Rolling back:** take Windows and Linux out of the setting's platforms before you go back to an older server.
+
+- **Demo servers have a release key** ([guide](UPDATES.md)). Demo mode makes the key that signs agent updates with its other demo keys. Real installations are not affected.
+  - **Runs by itself:** on new demo servers. Existing ones keep the keys they have.
+  - **By hand:** nothing. An existing demo server needs a release key made as before.
+  - **Rolling back:** nothing changes.
+
+- **Command results over MQTT.** A device that reports an unenroll or a wipe over MQTT is now retired as it is over HTTPS. MyDM's own agents report over HTTPS and were never affected.
+  - **Runs by itself:** migration `20261227000500` allows one more kind of entry in `ingest_queue`; the MQTT service's database login loses the rights to change commands and write the audit log, and may add entries to that queue instead.
+  - **By hand:** nothing.
+  - **Rolling back:** results that came over MQTT and were not worked off yet are tried again and then listed as failed; the older release records new ones itself.
+
+- **CA certificates from a file** ([guide](WINDOWS-LINUX.md#managing)). CA certificates can be imported from PEM, CRT, CER, DER, P12 and PFX files, also with a whole chain. The file is opened in the browser; its password and private key are never sent. No migration, setting, variable, secret or port.
+  - **Runs by itself:** nothing.
+  - **By hand:** nothing.
+  - **Rolling back:** certificates imported this way stay; the older console only can't import from a file.
+
+- **Remove an installed app through a policy** ([guide](WEB-ADMIN.md#remove-an-installed-app-through-a-policy)). New button in the lists of installed apps, `POST /api/v1/installed-apps/remove` and `mydmctl apps remove-installed`.
+  - **Runs by itself:** nothing is removed until an admin does it. A policy can no longer uninstall MyDM's own agent (**Remove apps** with a name such as `MyDM*`, or its Linux package); unenroll the device instead.
+  - **By hand:** nothing.
+  - **Older agents:** carry out the removals too, since the settings behind them are not new. Windows 7, 8 and 8.1 report **Remove apps** as `unsupported`.
+  - **Rolling back:** published removals stay in their policies and keep working.
+
+- **App Store in every app launcher** ([guide](APP-STORE.md#what-users-see)). **MyDM App Store** is in the applications menu on Linux desktops and, as **MyDM Store**, in the launcher on Android (work apps on a phone with a work profile), as it already was in the Windows Start menu. No migration, variable, secret or port.
+  - **Runs by itself:** the entry appears once the device has the new agent. Where a policy turns **Show the app store** off, the entry is removed, on Windows too.
+  - **By hand:** nothing. On a shared Android home screen, the new icon is in the app list, not on the home screen.
+  - **Rolling back:** the older Linux and Android agents have no such entry. On Windows, an entry removed by policy comes back with the older MSI and stays.
+
+- **Shorter automatic device names** ([guide](WEB-ADMIN.md#name-devices-by-themselves)). Naming templates have the new placeholders `{maker}` and `{shortmodel}` (*asus-z13*), a text for what is unknown (`{initials|pc}`) and `{hostname:once}`, which leaves out what the name says already. No migration, variable, secret or port.
+  - **Runs by itself:** nothing is renamed. Existing rules and templates give the same names as before.
+  - **By hand:** nothing. To use them, change the template under **Devices → Device naming** or in the policy.
+  - **Rolling back:** the older release can't read a template with the new parts. Devices keep their names, and new ones under that rule aren't named. Put the old template back first.
+
+- **Install commands and messages name only an address that resolves** ([guide](REVERSE-PROXY.md#with-one-dns-name)). For servers whose devices use `mydm-device.<console name>`: the install commands and the enrollment link for personal phones show the console's address, and so do error messages on devices. No migration, variable, secret or port.
+  - **Runs by itself:** new commands fetch a script of their own (`/mdm/v2/install.sh`, `/mdm/v2/install.ps1`), which gives the agent the devices' name, so older agent packages enroll too. Enrollment links and printed QR codes made before the upgrade keep working, and so do install commands, as long as the server offers the same agent packages. Without `MDM_BOOTSTRAP_URL`, devices now fetch the install script and the Android app from the console's address.
+  - **By hand:** make new install commands once the server offers new agent packages, as after every agent update: a command carries the hash of its script, the script the hashes of the packages it may install, and a command never runs a script it doesn't know. If your proxy's console host doesn't pass `/mdm/` on to the device port, add that (it is in the guide) or set `MDM_BOOTSTRAP_URL`.
+  - **Rolling back:** make new install commands and enrollment links again: the older release doesn't know the new ones.
+
+- **Apps of a policy in one list** ([guide](WEB-ADMIN.md#apps)). A policy's page lists apps that wait for their first approved version with the others, and shows a tracked app's setting as one short row. No migration, variable, secret or port.
+  - **Runs by itself:** published policies don't change; only the page looks different. Apps that couldn't be added to a policy earlier show up as **Not added**, with the reason.
+  - **By hand:** nothing. Take a **Not added** app off the list with its bin, or add it again.
+  - **Rolling back:** nothing to do.
+
+- **MSI or EXE for winget apps** ([guide](APP-STORE.md#msi-or-exe)). Tracked apps keep taking the MSI until you choose the EXE on the app's page.
+  - **Rolling back:** the older release ignores the choice and takes the MSI for new versions; approved versions stay.
+
+- **winget goes before Chocolatey** ([guide](APP-STORE.md#order-of-feeds)). **Changed default:** where both surely have the same app, installed apps now suggest the winget package, and **Track app** on the Chocolatey package ticks the winget one instead. **Add to policy** offers the winget one first.
+  - **Runs by itself:** the migration `20261227000200_feed_order`. Apps you track already stay with their feed, versions, approvals and policies.
+  - **By hand:** nothing. To prefer another feed, change **Settings → App feeds → Order of feeds**.
+  - **Rolling back:** the older release ignores the order.
+
+- **Blocked rpm driver packages on dnf 4** ([guide](DRIVER-UPDATES.md)). A block of a driver package holds it with `dnf versionlock`, which on Rocky, RHEL and other dnf 4 systems needs the plugin `python3-dnf-plugin-versionlock`. Automatic setup of what settings need has a new recipe, `dnf-versionlock`, for it.
+  - **Runs by itself:** devices whose block failed for lack of the plugin say so with the recipe's name, and stop trying every round to undo a hold that never was.
+  - **By hand:** where `mdm.device_setup@1` reports only, install the plugin on those devices or allow the recipe. Debian, Ubuntu, SUSE, FreeBSD and dnf 5 need nothing.
+  - **Rolling back:** the older agent fails the block again where the plugin is missing; an installed plugin stays.
+
+- **USB device control on Windows and Linux** ([guide](USB-CONTROL.md), contract §59). New setting type `desktop.usb_control@1`, device route `POST /device/v1/usb/events`, admin routes under `/api/v1/usb` and `/api/v1/devices/{id}/usb`, permissions `usb.view` (every built-in role) and `usb.manage` (Owner, Admin, Helpdesk), settings `usb_control.request_expiry_hours` and `history.usb_event_days`. Migration `20261227000100` adds the tables `usb_events` and `usb_requests`. No variable, secret or port.
+  - **Runs by itself:** the migration; nothing changes on devices until a policy carries the setting. The Linux agent's package rewrites its systemd unit with an `ExecStopPost` line (`mydm-agent usb-release`), so ports take new devices again when the agent stops; Yocto images get it with the next build of `meta-mydm`.
+  - **By hand:** custom roles get `usb.view` and `usb.manage` only if you add them. A Windows Administrative Templates setting that already writes `DeviceInstall\Restrictions` conflicts with the new setting (it reports `failed` and names the values): use one of the two.
+  - **Older agents:** report the setting as not supported, which counts as compliant, and never call the new route.
+  - **Rolling back:** take the setting out of your policies first and let devices sync (Windows' device installation restrictions and the Linux port settings are put back); the older release leaves the two tables unused.
+
+- **eBPF enforcement on Linux** ([design](design/linux-enforcement-with-ebpf.md)). The Linux agent (x86_64 and aarch64 packages) carries BPF LSM programs: `desktop.app_control@1` `enforcement.linux` gains `ebpf_only`, and `auto` (the default) and `ebpf` now use eBPF where the kernel runs it, with fanotify for programs not decided yet and fanotify alone elsewhere; new option `linux.ebpf_boot`; new inventory section `kernel_security`. No migration, variable, secret or port.
+  - **Runs by itself:** the agent loads its programs at start and keeps them only when a self-test shows they run; then read-only USB disks also refuse writes in the kernel. App control lists in enforce mode with `auto` start using eBPF on such kernels (the Red Hat family by default) with no change to what is allowed or blocked; set `fanotify` to keep the old mechanism.
+  - **By hand:** on Ubuntu, BPF LSM is off until `bpf` is in the kernel's `lsm=` list: turn on `linux.ebpf_boot` (the agent adds it and restarts at an allowed time) or add it yourself. The Red Hat family has it on.
+  - **Older agents:** read `ebpf_only` as unknown and use fanotify; they ignore `ebpf_boot`; the server stores no `kernel_security` for them ("not reported").
+  - **Rolling back:** set `enforcement.linux` back to `auto` or `fanotify` and turn `ebpf_boot` off before installing the older agent (the agent takes `bpf` out of the boot configuration again, effective at the next restart); an older agent unloads nothing because it never loaded anything, and its programs go with the process.
 
 ## 26.12.24
 

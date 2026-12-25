@@ -1212,6 +1212,23 @@ pub(crate) fn own_setting_type(feed_kind: &str) -> Option<&'static str> {
     }
 }
 
+/// The setting type of a version that `desktop.applications@1` can't carry: by its feed, or
+/// because it has no installer.
+pub(crate) fn version_setting_type(feed_kind: &str, value: &Value) -> Option<&'static str> {
+    if crate::archive_apps::is_archive(value) {
+        return Some(mdm_core::archive_app::SETTING_TYPE);
+    }
+    own_setting_type(feed_kind)
+}
+
+/// The platforms a version's value installs on.
+pub(crate) fn platforms_of(value: &Value) -> Vec<mdm_core::platform::Platform> {
+    if crate::archive_apps::is_archive(value) {
+        return vec![mdm_core::platform::Platform::Windows];
+    }
+    platforms_for_format(value.get("format").and_then(Value::as_str))
+}
+
 pub(crate) fn platforms_for_format(format: Option<&str>) -> Vec<mdm_core::platform::Platform> {
     use mdm_core::platform::Platform;
     match format.map(str::to_ascii_lowercase).as_deref() {
@@ -1262,20 +1279,6 @@ pub(crate) async fn add_app_setting(
     let src = app_updates::source(&st.pool, st.tenant_id, id)
         .await?
         .ok_or(ApiError::NotFound)?;
-    let own = own_setting_type(&src.feed_kind);
-    let setting_type = match mode {
-        "upgrade" | "store" | "vm" if own.is_some() => {
-            return Err(ApiError::BadRequest(
-                "Alpine and FreeBSD packages can only be added to install (mode install)".into(),
-            ))
-        }
-        "install" => own.unwrap_or("desktop.applications@1"),
-        "upgrade" => "desktop.app_upgrade@1",
-        "store" => "desktop.store_app@1",
-        "runtime" if runtime.is_some() => mdm_core::runtimes::SETTING_TYPE,
-        "vm" => "windows.vm_guest_app@1",
-        _ => return Err(ApiError::BadRequest(MODES.into())),
-    };
     let mut approved: Vec<app_updates::Upstream> =
         app_updates::upstream_versions(&st.pool, st.tenant_id, id)
             .await?
@@ -1287,6 +1290,22 @@ pub(crate) async fn add_app_setting(
         ApiError::Conflict("no version of this app is approved yet: approve one first".into())
     })?;
     let mut value = newest.setting.clone().unwrap_or_default();
+    let own = version_setting_type(&src.feed_kind, &value);
+    let setting_type = match mode {
+        "upgrade" | "store" | "vm" | "runtime" if own.is_some() => {
+            return Err(ApiError::BadRequest(
+                "Alpine and FreeBSD packages, zip files and single programs can only be added to \
+                 install (mode install)"
+                    .into(),
+            ))
+        }
+        "install" => own.unwrap_or("desktop.applications@1"),
+        "upgrade" => "desktop.app_upgrade@1",
+        "store" => "desktop.store_app@1",
+        "runtime" if runtime.is_some() => mdm_core::runtimes::SETTING_TYPE,
+        "vm" => "windows.vm_guest_app@1",
+        _ => return Err(ApiError::BadRequest(MODES.into())),
+    };
     let o = value
         .as_object_mut()
         .ok_or_else(|| ApiError::Internal(anyhow::anyhow!("setting is not an object")))?;
@@ -1383,7 +1402,13 @@ pub(crate) async fn add_app_setting(
             "this policy already has this app: change its setting there".into(),
         ));
     }
-    let platforms = platforms_for_format(value.get("format").and_then(Value::as_str));
+    let platforms = platforms_of(&value);
+    // Installed and removed in turns otherwise (docs/design/remove-installed-apps.md).
+    if let Some(id) = crate::app_removal::removed_by(&settings, &platforms, &value) {
+        return Err(ApiError::Conflict(format!(
+            "this policy removes this app (setting {id}): take that out first"
+        )));
+    }
     settings.push(mdm_core::policy::Setting {
         setting_type: setting_type.into(),
         id: setting_id.clone(),

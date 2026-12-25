@@ -25,6 +25,7 @@ import net.yplo.mydm.agent.sync.ResetTokenVault;
 import net.yplo.mydm.agent.sync.SyncJobService;
 import net.yplo.mydm.agent.ui.Notifications;
 import net.yplo.mydm.agent.ui.KioskInstallBar;
+import net.yplo.mydm.agent.ui.StoreLauncher;
 import net.yplo.mydm.core.ManagedBookmarks;
 import net.yplo.mydm.core.UsbAccess;
 import net.yplo.mydm.core.DiskEncryption;
@@ -705,6 +706,12 @@ public final class DpcBackend implements PolicyBackend {
         } catch (RuntimeException e) {
             android.util.Log.w("mydm", "pausing work apps: " + e);
         }
+        // The store's own icon in the launcher, unless the admin turned the store off.
+        try {
+            StoreLauncher.follow(ctx, settings);
+        } catch (RuntimeException e) {
+            android.util.Log.w("mydm", "app store launcher icon: " + e);
+        }
         // Undo what the agent set earlier but no setting asks for now.
         try {
             JSONObject had = bs.optJSONObject("restrictions");
@@ -1299,6 +1306,7 @@ public final class DpcBackend implements PolicyBackend {
             }
         }
         store.clear();
+        StoreLauncher.show(ctx, false); // nothing to offer on a phone that is no longer managed
         if (isDeviceOwner()) dpm.clearDeviceOwnerApp(ctx.getPackageName());
         else if (isProfileOwner()) dpm.clearProfileOwner(admin);
     }

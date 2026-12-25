@@ -62,6 +62,8 @@ export interface PackageMatch {
   source_id?: string | null;
   app_id?: string | null;
   blocked?: string | null;
+  /** The feed's place in the order of feeds of its platform, from 1; none for Linux and FreeBSD. */
+  feed_order?: number | null;
 }
 
 /** Can still be tracked. */
@@ -70,11 +72,43 @@ export function open(m: PackageMatch): boolean {
 }
 
 /**
+ * The package to track instead of the one asked about: surely the same app, not tracked yet, from a
+ * feed that goes before the asked one. None where a feed of that platform already has the app tracked,
+ * and none for Linux, whose feeds are each for their own distribution.
+ */
+export function instead(list: PackageMatch[]): PackageMatch | undefined {
+  const asked = list.find((m) => m.match === "asked");
+  if (!asked?.feed_order || !open(asked)) return undefined;
+  const sure = list.filter((m) => m.platform === asked.platform && (m.match === "known" || m.match === "maker"));
+  if (sure.some((m) => m.source_id)) return undefined;
+  return first(sure.filter((m) => open(m) && (m.feed_order ?? Infinity) < asked.feed_order!));
+}
+
+/**
+ * The package to offer for a policy instead of the one clicked: surely the same app from a feed that
+ * goes first. Unlike `instead`, a copy that is tracked already counts, and goes before the others: it may
+ * have approved versions. A clicked package that is tracked stays the choice.
+ */
+export function insteadInPolicy(list: PackageMatch[]): PackageMatch | undefined {
+  const asked = list.find((m) => m.match === "asked");
+  if (!asked?.feed_order || !open(asked)) return undefined;
+  const before = list.filter((m) => m.platform === asked.platform && (m.match === "known" || m.match === "maker") && !m.blocked && (m.feed_order ?? Infinity) < asked.feed_order!);
+  const tracked = before.filter((m) => m.app_id);
+  return first(tracked.length ? tracked : before);
+}
+
+/** The one whose feed goes first; the server's own order among equals. */
+function first(list: PackageMatch[]): PackageMatch | undefined {
+  return [...list].sort((a, b) => (a.feed_order ?? 0) - (b.feed_order ?? 0))[0];
+}
+
+/**
  * What "All platforms" ticks: the package asked about, and one package for every other place the app
  * comes from. Linux feeds are each for their own distribution, so one of each feed (Alpine has firefox
  * and firefox-esr); Windows and Android need one, and none where one is tracked. A package known to be
  * the app (or of the same name and maker) goes before a likely one, that before one that only shares
- * the name, and winget before other Windows feeds. Without the
+ * the name; among equals the order of feeds decides (winget first unless an admin changed it). A
+ * package asked about gives way as `instead` says. Without the
  * name-only ones the choice would do nothing for most apps, since MyDM knows only some by their
  * packages; the dialog marks them, and nothing is tracked before the admin confirms.
  */
@@ -88,14 +122,13 @@ export function allPlatforms(list: PackageMatch[]): PackageMatch[] {
   for (const all of places.values()) {
     const asked = all.find((m) => m.match === "asked");
     if (asked) {
-      if (open(asked)) picked.add(asked);
+      if (open(asked)) picked.add(instead(list) ?? asked);
       continue;
     }
     const tiers = [all.filter((m) => m.match === "known" || m.match === "maker"), all.filter((m) => m.match === "likely"), all];
     const same = tiers.find((l) => l.length) ?? all;
     if (same.some((m) => m.source_id)) continue;
-    const free = same.filter(open);
-    const best = free.find((m) => m.feed_kind.startsWith("winget")) ?? free[0];
+    const best = first(same.filter(open));
     if (best) picked.add(best);
   }
   return list.filter((m) => picked.has(m));

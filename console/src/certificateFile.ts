@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
-// A certificate field's text and files as settings hold them: base64 DER on one line. Only a
-// certificate is ever taken out of a PEM file, so a private key beside it never leaves this tab.
+// A certificate field's text, and what an import takes from a file: base64 DER on one line. Only
+// CA certificates are ever taken; a private key beside them never leaves this tab.
+import type { CertInfo } from "./caFiles";
 
 export type Picked = { x509: string } | { problem: "several" | "none" };
 
@@ -15,13 +16,34 @@ export function fromText(text: string): Picked {
   return { x509: found[0][1].replace(/\s+/g, "") };
 }
 
-/** A chosen file: PEM, or the DER bytes of a CER or DER file. */
-export function fromFile(bytes: Uint8Array): Picked {
-  const text = new TextDecoder().decode(bytes);
-  if (text.includes("-----BEGIN ")) return fromText(text);
-  // A certificate is an ASN.1 SEQUENCE; anything else is some other file.
-  if (bytes[0] !== 0x30) return { problem: "none" };
-  let raw = "";
-  for (const b of bytes) raw += String.fromCharCode(b);
-  return { x509: btoa(raw) };
+/** A certificate of an imported file, and what becomes of it. */
+export interface Found {
+  x509: string;
+  sha256: string;
+  subject: string;
+  store: "root" | "intermediate";
+  /** Why it is left out: a server's or person's own certificate, or one the list has already. */
+  skip?: "not_ca" | "have";
+}
+
+/** An entry of a certificate list with an imported certificate in it: its store goes with the
+ * certificate, or an intermediate would stay in the root store, the default. */
+export function withImported<T extends object>(entry: T, field: string, f: Pick<Found, "x509" | "store">): T & { store: Found["store"] } {
+  return { ...entry, [field]: f.x509, store: f.store };
+}
+
+/** Sorts what a file holds: roots, intermediates (also cross-signed ones), and what is left out. */
+export function foundIn(certs: CertInfo[], have: string[]): Found[] {
+  const there = new Set(have.map((x) => x.replace(/\s+/g, "")));
+  const seen = new Set<string>();
+  const out: Found[] = [];
+  for (const c of certs) {
+    if (seen.has(c.sha256)) continue;
+    seen.add(c.sha256);
+    const p = fromText(c.certificate_pem);
+    if (!("x509" in p)) continue;
+    const skip = !c.is_ca ? "not_ca" : there.has(p.x509) ? "have" : undefined;
+    out.push({ x509: p.x509, sha256: c.sha256, subject: c.subject, store: c.is_root ? "root" : "intermediate", ...(skip ? { skip } : {}) });
+  }
+  return out;
 }

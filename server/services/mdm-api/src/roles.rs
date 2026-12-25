@@ -172,6 +172,16 @@ pub const PERMISSIONS: &[(&str, &str, &str)] = &[
         "App control",
         "Approve and deny requests for blocked apps",
     ),
+    (
+        "usb.view",
+        "USB control",
+        "See USB devices plugged in, blocks and requests",
+    ),
+    (
+        "usb.manage",
+        "USB control",
+        "Allow USB devices, suspend USB blocking and decide requests",
+    ),
     ("script.view", "Scripts", "See scripts and their runs"),
     ("script.view_output", "Scripts", "Read what scripts wrote"),
     ("script.edit", "Scripts", "Write scripts"),

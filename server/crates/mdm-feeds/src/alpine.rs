@@ -856,6 +856,8 @@ pub fn resolve(index: &Index, id: &str, version: &str) -> Result<Resolved> {
             format: Format::Alpine,
             url: Some(join(&index.dir, &path)),
             embedded: None,
+            nested: None,
+            archive: None,
             // The file is checked against the index by verify_package, not by one digest.
             checksum: None,
             architecture: Some(p.arch.clone()),

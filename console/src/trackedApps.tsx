@@ -10,7 +10,7 @@ import { fail, Msg, useLoad, type Flash } from "./pages";
 import { InnerLink, PlatformIcon, platformLabel, Note, Section, Status } from "./ui";
 import { t, tn } from "./i18n";
 import { PackageName } from "./feedPackage";
-import { allPlatforms, byPlatform, open, type PackageMatch } from "./appFamilies";
+import { allPlatforms, byPlatform, instead, open, type PackageMatch } from "./appFamilies";
 import { pickKey } from "./packagePicks";
 import type { CatalogApp } from "./apps";
 import { AppGroupPicker } from "./appGroupPicker";
@@ -38,7 +38,8 @@ function Dialog({ title, onClose, children }: { title: string; onClose: () => vo
 
 /** Choose on which platforms, and from which feeds, to track an app. */
 export function TrackDialog({ name, matches, onTrack, onClose }: { name: string; matches: PackageMatch[]; onTrack: (list: PackageMatch[]) => Promise<void>; onClose: () => void }) {
-  const [ticked, setTicked] = useState<Set<string>>(() => new Set(matches.filter((m) => m.match === "asked" && open(m)).map(pickKey)));
+  const better = instead(matches);
+  const [ticked, setTicked] = useState<Set<string>>(() => new Set((better ? [better] : matches.filter((m) => m.match === "asked" && open(m))).map(pickKey)));
   const [busy, setBusy] = useState(false);
   const all = allPlatforms(matches);
   const allOn = all.length > 0 && all.every((m) => ticked.has(pickKey(m)));
@@ -56,6 +57,7 @@ export function TrackDialog({ name, matches, onTrack, onClose }: { name: string;
       <label className="check">
         <input type="checkbox" disabled={all.length === 0} checked={allOn} onChange={(e) => set(all, e.target.checked)} /> <strong>{t("All platforms")}</strong>
       </label>
+      {better && <Note>{t("{feed} has this app too and comes first in your order of feeds, so its package is ticked. Tick the other one instead if you want that.", { feed: better.feed_name })}</Note>}
       {byPlatform(matches).map(([platform, list]) => (
         <fieldset key={platform}>
           <legend>
@@ -87,6 +89,31 @@ export function TrackDialog({ name, matches, onTrack, onClose }: { name: string;
           }}
         >
           <Plus size={16} aria-hidden="true" /> {tn(chosen.length, "Track {n} package", "Track {n} packages")}
+        </button>
+        <button onClick={onClose}>{t("Cancel")}</button>
+      </div>
+    </Dialog>
+  );
+}
+
+/** Add to policy on a package that a feed going first has too: which of the two to add. */
+export function PolicyFeedDialog({ name, better, asked, onChoose, onClose }: { name: string; better: PackageMatch; asked: PackageMatch; onChoose: (m: PackageMatch) => void; onClose: () => void }) {
+  const [chosen, setChosen] = useState(better);
+  return (
+    <Dialog title={t("Add {name} to a policy", { name })} onClose={onClose}>
+      <p className="hint">{t("{feed} has this app too and comes first in your order of feeds, so its package is chosen. You can take the package you clicked instead.", { feed: better.feed_name })}</p>
+      {[better, asked].map((m) => (
+        <label key={pickKey(m)} className="check">
+          <input type="radio" name="policy-feed" checked={chosen === m} onChange={() => setChosen(m)} />{" "}
+          <span>
+            {m.feed_name} · <span className="mono">{m.package_id}</span> <span className="muted">{m.version}</span>{" "}
+            {m.source_id && <Status value="active" label={t("In the catalog")} />}
+          </span>
+        </label>
+      ))}
+      <div className="row">
+        <button className="primary" onClick={() => onChoose(chosen)}>
+          {t("Continue")}
         </button>
         <button onClick={onClose}>{t("Cancel")}</button>
       </div>

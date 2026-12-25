@@ -19,6 +19,7 @@
 pub mod adb;
 pub mod alpine;
 pub mod apt;
+pub mod archive;
 pub mod authenticode;
 pub mod boot_images;
 pub mod cache;
@@ -31,6 +32,7 @@ pub mod fetch;
 pub mod freebsd;
 pub mod hold;
 pub mod jar;
+pub mod lvfs;
 pub mod matching;
 pub mod modalias;
 pub mod msucatalog;
@@ -254,6 +256,9 @@ pub enum Format {
     Alpine,
     /// A FreeBSD package (FreeBSD feeds), for `freebsd.pkg_package@1`.
     Freebsd,
+    /// A zip file or single program without an installer, for `windows.archive_app@1`
+    /// ([`InstallerPlan::archive`]).
+    Archive,
     /// A format a newer staging wrote that this one doesn't know (must-ignore): never installed,
     /// always reviewed.
     #[serde(other)]
@@ -292,6 +297,12 @@ pub struct InstallerPlan {
     pub url: Option<String>,
     /// …or a file inside the `.nupkg` (Chocolatey embedded installer), as its zip path.
     pub embedded: Option<String>,
+    /// The downloaded file is a zip holding the installer at this path (winget `zip` with a
+    /// nested installer); `checksum` is the zip's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nested: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive: Option<archive::ArchivePlan>,
     pub checksum: Option<Checksum>,
     pub architecture: Option<String>,
     pub scope: Option<String>,

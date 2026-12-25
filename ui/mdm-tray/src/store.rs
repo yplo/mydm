@@ -94,6 +94,17 @@ fn server(cmds: Option<Sender<Cmd>>) -> Result<Arc<Server>> {
 
 /// Open the store: the WinUI 3 app where it can run, else the web store.
 pub fn open(cmds: Sender<Cmd>) -> Result<()> {
+    open_with(Some(cmds))
+}
+
+/// The same from the information window (its **Open App Store** button), which has no channel to
+/// the tray's loop.
+#[cfg(windows)]
+pub fn open_from_window() -> Result<()> {
+    open_with(None)
+}
+
+fn open_with(cmds: Option<Sender<Cmd>>) -> Result<()> {
     #[cfg(windows)]
     if let Some(app) = winui_app() {
         std::process::Command::new(&app)
@@ -111,7 +122,7 @@ pub fn open(cmds: Sender<Cmd>) -> Result<()> {
         });
         return Ok(());
     }
-    open_web(Some(cmds))
+    open_web(cmds)
 }
 
 /// Windows without the WinUI 3 store gets the native window, unless `MDM_STORE_WEB` asks for the

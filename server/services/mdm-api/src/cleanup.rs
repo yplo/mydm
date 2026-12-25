@@ -66,6 +66,8 @@ pub struct Plan {
     pub revoke: Vec<Revoke>,
     pub retire: Vec<db::OldVersion>,
     pub drivers: Vec<mdm_db::drivers::Unneeded>,
+    /// Firmware files no group has approved any more.
+    pub firmware: Vec<mdm_db::firmware::Unneeded>,
     pub files: Vec<db::Blob>,
     pub file_bytes: i64,
     pub delete_files: bool,
@@ -394,11 +396,13 @@ pub async fn plan(st: &AppState, now: DateTime<Utc>) -> ApiResult<Plan> {
         }
     }
     let drivers = mdm_db::drivers::unneeded_files(&st.pool, st.tenant_id, grace).await?;
+    let firmware = mdm_db::firmware::unneeded_files(&st.pool, st.tenant_id, grace).await?;
     // Versions about to be retired no longer keep their installer, nor unneeded drivers their file.
     let retiring: BTreeSet<&str> = retire
         .iter()
         .filter_map(|v| v.sha256.as_deref())
         .chain(drivers.iter().map(|d| d.file_sha256.as_str()))
+        .chain(firmware.iter().map(|d| d.file_sha256.as_str()))
         .collect();
     let still_used: BTreeSet<String> = used
         .iter()
@@ -418,6 +422,7 @@ pub async fn plan(st: &AppState, now: DateTime<Utc>) -> ApiResult<Plan> {
         revoke,
         retire,
         drivers,
+        firmware,
         files,
         delete_files: s.bool("cleanup.delete_files"),
         history: vec![],
@@ -490,6 +495,22 @@ pub async fn run(st: &AppState, actor: &str, now: DateTime<Utc>) -> ApiResult<Va
                 "driver.file_released",
                 &format!("driver:{}", d.update_id),
                 json!({"title": d.title, "sha256": d.file_sha256, "size": d.file_size, "reason": "no longer approved for any group", "cleanup_run": run_id}),
+            )
+            .await?;
+            released += 1;
+        }
+        tx.commit().await?;
+    }
+    for f in &p.firmware {
+        let mut tx = st.pool.begin().await?;
+        if mdm_db::firmware::release_file(&mut tx, st.tenant_id, &f.release_id).await? {
+            audit::append(
+                &mut tx,
+                st.tenant_id,
+                actor,
+                "firmware.file_released",
+                &format!("firmware:{}", f.release_id),
+                json!({"name": f.name, "version": f.version, "sha256": f.file_sha256, "size": f.size, "reason": "no longer approved for any group", "cleanup_run": run_id}),
             )
             .await?;
             released += 1;

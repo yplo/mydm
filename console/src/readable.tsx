@@ -12,6 +12,7 @@ import { InstalledIcon, keyPlatform } from "./appIcon";
 import { fmtDateTime, fmtNumber, t, tn } from "./i18n";
 import { PAGE_SIZES, Pager } from "./pager";
 import { Empty, Status, nice } from "./ui";
+import { RemoveAppButton } from "./removeApp";
 import { machineLabel } from "./virtualMachines";
 
 type Obj = Record<string, unknown>;
@@ -536,6 +537,7 @@ function Software({ data }: { data: unknown }) {
           ...(data.some((a) => a.origin) ? [{ key: "origin", label: t("Installed by"), render: (a: Obj) => originCell(a.origin) }] : []),
           { key: "app_key" },
           ...extra.map((key) => ({ key })),
+          { key: "actions", label: "", render: (a: Obj) => <RemoveAppButton app={{ platform: keyPlatform(String(a.app_key ?? "")), app_key: String(a.app_key ?? ""), name: String(a.name ?? ""), source: typeof a.source === "string" ? a.source : null }} /> },
         ]}
       />
     </>

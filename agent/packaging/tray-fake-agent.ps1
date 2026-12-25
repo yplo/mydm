@@ -17,6 +17,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $started = Get-Date
 $installAt = $null
+$asked = $false
 $total = 48600000
 
 function Now { (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') }
@@ -66,15 +67,31 @@ function Answer($line) {
             if ($req.id -eq 'mydm-lab-app' -and $null -eq $script:installAt) { $script:installAt = Get-Date; $r.install = [ordered]@{ queued = $true } }
             else { $r.error = [ordered]@{ code = 'not_offered'; message = "this app isn't offered on this device" } }
         }
+        'store_list' {
+            $apps = @((App-State), [ordered]@{ id = '7zip'; name = '7-Zip'; publisher = 'Igor Pavlov'; category = 'Tools'; version = '26.6.0'; installed_version = '26.6.0'; state = 'installed' },
+                [ordered]@{ id = 'npp'; name = 'Notepad++'; category = 'Editors'; version = '8.9'; installed_version = '8.8'; state = 'update_available' })
+            $r.store = [ordered]@{ apps = $apps; total = 3; counts = [ordered]@{ all = 3; installed = 1; available = 1; updates = 1 }; categories = @(); unapproved_allowed = $true }
+        }
+        'store_catalog' {
+            $item = [ordered]@{ feed_id = 'lab'; package_id = 'WinMerge'; name = 'WinMerge'; publisher = 'Thingamahoochie Software'; version = '2.16.44'; source = 'winget'; description = 'Compares files and folders.' }
+            if ($script:asked) { $item.request = [ordered]@{ state = 'pending' } }
+            $r.catalog = [ordered]@{ items = @($item); total = 1 }
+        }
+        'store_request' { $script:asked = $true; $r.request = [ordered]@{ state = 'pending' } }
         'admin_status' { $r.admin = [ordered]@{ available = $false; unavailable_reason = 'not offered in this lab run' } }
         default { $r.error = [ordered]@{ code = 'unsupported'; message = 'unknown operation' } }
     }
     return ($r | ConvertTo-Json -Compress -Depth 10)
 }
 
+function Listen { New-Object System.IO.Pipes.NamedPipeServerStream($Pipe, [System.IO.Pipes.PipeDirection]::InOut, 4) }
+$next = Listen
 while ($true) {
-    $server = New-Object System.IO.Pipes.NamedPipeServerStream($Pipe, [System.IO.Pipes.PipeDirection]::InOut, 4)
+    $server = $next
     $server.WaitForConnection()
+    # As the agent does: the next instance exists before this one ends, or a client that calls again
+    # at once finds no pipe.
+    $next = Listen
     $reader = New-Object System.IO.StreamReader($server)
     $writer = New-Object System.IO.StreamWriter($server)
     $writer.AutoFlush = $true

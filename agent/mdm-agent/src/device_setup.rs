@@ -117,7 +117,7 @@ fn serves(r: &Recipe, merged: &MergedPolicy) -> bool {
     merged
         .settings
         .iter()
-        .any(|s| r.serves.contains(&s.setting.type_name()))
+        .any(|s| r.serves.contains(&s.setting.type_name()) && r.wanted_by(&s.setting.value))
 }
 
 /// Whether the dependency would change anything on this device.
@@ -252,10 +252,14 @@ fn prepare_with(
             }
         }
         let words = e.detail.clone().unwrap_or_default();
-        if matches!(
-            e.state,
-            State::WaitingApproval | State::WaitingTime | State::WaitingRestart
-        ) {
+        // A recipe only some values need (`when`) holds none of the type's other settings: the
+        // plugin asks `open_of` for the values that need it.
+        if r.when.is_empty()
+            && matches!(
+                e.state,
+                State::WaitingApproval | State::WaitingTime | State::WaitingRestart
+            )
+        {
             for t in r.serves {
                 gate.held.insert((*t).into(), words.clone());
             }

@@ -53,7 +53,8 @@ example the Material Symbols icons (android/app/NOTICE-material-symbols.txt, Apa
 the kiosk launcher forked from AOSP Launcher3 (android/launcher3/upstream/ and
 android/launcher3-icons/upstream/, Apache-2.0, android/launcher3/NOTICE.txt),
 the empty Start layout from Win11Debloat (agent/mdm-agent/assets/, MIT), the publishers'
-signing keys in schema/feeds/keys/, Microsoft's root certificates in schema/drivers/roots/
+signing keys in schema/feeds/keys/, Microsoft's root certificates in schema/drivers/roots/,
+the Linux Vendor Firmware Service's root certificates in schema/firmware/roots/
 and the test fixtures copied from upstream sources under server/crates/*/tests/fixtures/.
 These terms do not apply to them. Libraries MyDM depends on are covered by their own
 licences, listed by their package managers (Cargo, npm, Gradle).

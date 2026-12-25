@@ -10,8 +10,12 @@ from shapes (no artwork copied from anywhere). Needs Pillow.
     python ui/assets/make-icon.py
 
 Writes:
-- mydm.ico: every MyDM Windows program (agent, tray, App Store, mydmctl, mdm-keytool), 16 to 256 px:
-  the mark's own glossy shape, without a background box;
+- mydm.ico: MyDM's programs built for Windows 7 to 8.1, 16 to 256 px: the mark's own glossy shape,
+  without a background box;
+- mydm-dark.ico, mydm-light.ico: the flat version for Windows 10 and 11 (`flat_mark`). The dark-mode one
+  is also the icon of the program files, which can't follow the mode;
+- mydm-48.png, mydm-128.png: the glossy mark for Linux (`make-icon.py program` draws only the
+  program icons);
 - mydm-tile.bmp: the "Sign in with your work account" tile (mdm-credprov), 192 px, 24-bit;
 - mydm-account-{48,192,448}.png and mydm-account-admin-*.png: pictures of the accounts the
   sign-in makes (mdm-agent signin.rs), a person, and for administrators a person with a shield;
@@ -248,15 +252,15 @@ def mydm_mark_solid(g):
     """The MyDM mark as solid shapes for the program icon, which has no tile (owner, 5 Dec 2026):
     a monitor on its stand and a phone, each with a screen."""
     g.paint("case")
-    g.rrect(1, 4, 20, 18.5, 2.4, fill=WHITE)
-    g.rrect(3, 6, 18, 16.5, 1, fill=part("screen"))
+    g.rrect(1, 3, 21, 20.5, 2.4, fill=WHITE)
+    g.rrect(3, 5, 19, 18.5, 1, fill=part("screen"))
     g.paint("stand")
-    g.poly([(8.5, 18.4), (12.5, 18.4), (13.5, 23), (7.5, 23)])
-    g.rrect(4.5, 22.5, 16.5, 25.2, 1.2, fill=WHITE)
+    g.poly([(9, 20.4), (13, 20.4), (14, 26), (8, 26)])
+    g.rrect(4.5, 25.4, 17.5, 28.8, 1.3, fill=WHITE)
     g.paint("phone")
-    g.rrect(21.5, 11, 30, 27.5, 2.2, fill=WHITE)
-    g.rrect(23, 13, 28.5, 24, 0.8, fill=part("pscreen"))
-    g.circle(25.75, 25.8, 0.8, fill=g.accent)
+    g.rrect(20, 9.5, 31, 29, 2.4, fill=WHITE)
+    g.rrect(21.7, 11.8, 29.3, 25, 0.9, fill=part("pscreen"))
+    g.circle(25.5, 27, 0.9, fill=g.accent)
 
 
 def person(g):
@@ -2053,12 +2057,182 @@ def pack_folder(folder, out, name):
     print("wrote", out, n, "bytes,", len(pictures), "icons")
 
 
-def main():
-    # The program icon: the mark's own shape, glossy, without a background box.
+# The small program icons, on whole pixels: monitor, neck, foot, phone (left, top, right, bottom),
+# the frames of monitor and phone, then the phone's screen: its margin at the top and bottom, and
+# its button (width, height, distance from the bottom).
+SMALL = {
+    16: ((0, 1, 10, 10), (4, 10, 6, 12), (2, 12, 8, 14), (11, 5, 16, 14), 1, 1, 1, 2, None),
+    20: ((0, 1, 13, 13), (5, 13, 8, 15), (3, 15, 10, 17), (14, 6, 20, 17), 2, 1, 1, 2, (2, 1, 1.5)),
+    24: ((0, 2, 15, 15), (6, 15, 9, 18), (3, 18, 12, 21), (16, 7, 24, 21), 2, 2, 2, 3, (2, 1, 2)),
+    32: ((0, 2, 21, 20), (8, 20, 13, 24), (4, 24, 17, 28), (22, 8, 32, 28), 3, 2, 3, 5, (2, 2, 4)),
+}
+
+
+def small_mark(n):
+    """The program icon at 16 to 32 pixels (owner, 25 Dec 2026: keep the colours, exaggerate them
+    slightly): the large icon's monitor and phone with straight edges on whole pixels, a firmer
+    outline, a deeper blue and a larger phone, so that both stand out on light and dark."""
+    monitor, neck, foot, phone, frame, pframe, ptop, pbottom, button = SMALL[n]
+    k = 16  # drawn this much larger, then averaged: smooth corners
+    img = Image.new("RGBA", (n * k, n * k), (0, 0, 0, 0))
+    screen = ("#cdeaff", "#4c9cf0", "#2a7ae0")
+
+    def box(b, r, colours, inset=0.0):
+        x0, y0, x1, y1 = (round(v * k) for v in (b[0] + inset, b[1] + inset, b[2] - inset, b[3] - inset))
+        stops = [hexrgb(c) for c in colours]
+        layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        d = ImageDraw.Draw(layer)
+        for y in range(y0, y1):
+            f = (y - y0) / max(1, y1 - y0 - 1) * (len(stops) - 1)
+            i = min(int(f), len(stops) - 2)
+            d.line((x0, y, x1 - 1, y), fill=mix(stops[i], stops[i + 1], f - i))
+        shape = Image.new("L", img.size, 0)
+        ImageDraw.Draw(shape).rounded_rectangle((x0, y0, x1 - 1, y1 - 1), max(0, r - inset) * k, fill=255)
+        layer.putalpha(shape)
+        img.alpha_composite(layer)
+
+    line = 0.45 * (1 if n <= 16 else 1.25 if n <= 24 else 1.7)
+    r = n / 16 * 1.15
+
+    def part(b, r, colours, edge="#4c5b6e"):
+        box(b, r, (edge, edge))
+        box(b, r, colours, line)
+
+    if n > 16:
+        part(neck, 0, ("#93a1b1", "#eef2f6"))
+        part(monitor, r, ("#ffffff", "#c2ccd8"))
+    else:
+        box(neck, 0, ("#93a1b1", "#93a1b1"))
+        box(monitor, r, ("#c3cdd8", "#98a6b6"))
+    part(foot, r * 0.6, ("#eef2f6", "#93a1b1"))
+    box(monitor, r * 1.3, screen, frame)
+    if n > 16:  # The glass shine over the upper part of the screen.
+        x0, y0, x1, y1 = (v * k for v in (monitor[0] + frame, monitor[1] + frame, monitor[2] - frame, monitor[3] - frame))
+        shine = Image.new("RGBA", img.size, (255, 255, 255, 0))
+        ImageDraw.Draw(shine).polygon(
+            [(x0, y0), (x1, y0), (x1, y0 + (y1 - y0) * 0.35), (x0, y0 + (y1 - y0) * 0.62)], fill=(255, 255, 255, 60))
+        img.alpha_composite(shine)
+    box(phone, r, ("#6f7d8f", "#4a5666"))
+    box(phone, r, ("#4a5666", "#1a212b"), line * 0.8)
+    box((phone[0] + pframe, phone[1] + ptop, phone[2] - pframe, phone[3] - pbottom), 0.3, screen)
+    if button:
+        w, h, up = button
+        middle = (phone[0] + phone[2]) // 2
+        box((middle - w / 2, phone[3] - up, middle + w / 2, phone[3] - up + h), 0.5, ("#ffffff", "#dfe8f2"))
+    return img.resize((n, n), Image.BOX)
+
+
+# The icon for Windows 10 and 11 (owner, 25 Dec 2026: the glossy one looks out of place there): the
+# same picture as filled shapes with soft gradients. `light` is for light mode, `dark` for dark mode
+# and for the places that can't follow the mode. Colours from top to bottom.
+FLAT_SIZES = [16, 20, 24, 30, 32, 36, 40, 42, 48, 60, 64, 72, 96, 128, 256]
+FLAT = {
+    "light": dict(stand=("#2e7fd6", "#0a3f94"), body=("#4a6485", "#1e2e45"), glass=("#9be4ff", "#45a6f7"),
+                  button="#93a5bc"),
+    "dark": dict(stand=("#b7c8db", "#8198b4"), body=("#d9e4ef", "#8fa6c1"), glass=("#2c9bf5", "#0a4fb8"),
+                 button="#7c92ad"),
+}
+FLAT_SCREEN = ("#4fc3ff", "#1a86ea", "#0a4fb8")
+
+
+def soft_gradient(size, stops, slant):
+    """`stops` from the top (left) to the bottom (right); `slant` 0 = straight down."""
+    small = Image.new("RGB", (64, 64))
+    px = small.load()
+    for y in range(64):
+        for x in range(64):
+            t = (y + slant * x) / (63 * (1 + slant)) * (len(stops) - 1)
+            i = min(int(t), len(stops) - 2)
+            px[x, y] = tuple(round(a + (b - a) * (t - i)) for a, b in zip(stops[i], stops[i + 1]))
+    return small.resize(size, Image.BICUBIC)
+
+
+def flat_mark(mode, n):
+    """The flat MyDM icon at n pixels: drawn for each size, with its straight edges on whole pixels."""
+    c = FLAT[mode]
+    k = max(8, 1024 // n)
+    side, u = n * k, n / 32
+    img = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+
+    def q(v):
+        return round(v * u)
+
+    def mask(x0, y0, x1, y1, r):
+        m = Image.new("L", (side, side), 0)
+        ImageDraw.Draw(m).rounded_rectangle(
+            [round(x0 * k), round(y0 * k), round(x1 * k) - 1, round(y1 * k) - 1], round(r * k), fill=255)
+        return m
+
+    def shape(x0, y0, x1, y1, r, stops, slant=0.0):
+        w, h = round((x1 - x0) * k), round((y1 - y0) * k)
+        fill = Image.new("RGB", (side, side))
+        fill.paste(soft_gradient((w, h), [hexrgb(s) for s in stops], slant), (round(x0 * k), round(y0 * k)))
+        fill = fill.convert("RGBA")
+        fill.putalpha(mask(x0, y0, x1, y1, r))
+        img.alpha_composite(fill)
+
+    sx1, sy0, sy1 = q(27.5), q(2.5), q(23)
+    middle = round(sx1 / 2)
+    neck, foot, base, thick = max(1, q(2.4)), max(3, q(4.7)), q(28.5), max(1, q(2.1))
+    shape(middle - neck, sy1 - 1, middle + neck, base - thick + 1, 0, (c["stand"][1], c["stand"][1]))
+    shape(middle - foot, base - thick, middle + foot, base, min(thick / 2, 1.2 * u), c["stand"])
+    corner = max(1.5, 2.6 * u)
+    shape(0, sy0, sx1, sy1, corner, FLAT_SCREEN, 0.6)
+    if n >= 32:  # One soft band of light on the screen, no gloss.
+        band = Image.new("L", (side, side), 0)
+        ImageDraw.Draw(band).polygon(
+            [(0, sy0 * k), (sx1 * 0.62 * k, sy0 * k), (sx1 * 0.2 * k, sy1 * k), (0, sy1 * k)], fill=34)
+        white = Image.new("RGBA", (side, side), WHITE)
+        white.putalpha(ImageChops.multiply(band, mask(0, sy0, sx1, sy1, corner)))
+        img.alpha_composite(white)
+    # The phone, with a clear gap round it.
+    width = max(5, q(11))
+    x0, y0, x1, y1 = n - width, q(11), n, n - (1 if n >= 20 else 0)
+    corner, gap = max(1.2, 2.4 * u), max(1, q(1.3))
+    around = mask(x0 - gap, y0 - gap, n + gap, n + gap, corner + gap)
+    img.putalpha(ImageChops.multiply(img.getchannel("A"), ImageChops.invert(around)))
+    shape(x0, y0, x1, y1, corner, c["body"], 0.3)
+    edge = max(1, q(1.35))
+    below = edge if n < 32 else q(3.1)
+    shape(x0 + edge, y0 + edge, x1 - edge, y1 - below, max(0.5, corner - edge), c["glass"], 0.6)
+    if n >= 32:
+        half, h, y = max(1, q(1.9)), max(0.5, 0.45 * u), y1 - below / 2
+        shape((x0 + x1) / 2 - half, y - h, (x0 + x1) / 2 + half, y + h, h, (c["button"], c["button"]))
+    return img.resize((n, n), Image.BOX)
+
+
+def flat_icons():
+    """mydm-light.ico and mydm-dark.ico."""
+    for mode in FLAT:
+        out = os.path.join(HERE, f"mydm-{mode}.ico")
+        flat_mark(mode, 256).save(out, format="ICO", sizes=[(s, s) for s in FLAT_SIZES],
+                                  append_images=[flat_mark(mode, s) for s in FLAT_SIZES[:-1]])
+        print("wrote", out, os.path.getsize(out), "bytes")
+
+
+def program_icon():
+    """mydm.ico and mydm-{48,128}.png: the mark's own shape, glossy, without a background box. It
+    fills the picture from edge to edge (owner, 25 Dec 2026: bigger), since Windows shows it as
+    small as 16 pixels. Sizes up to 32 are drawn by hand (small_mark), larger ones scaled."""
     mark = shape_only((hexrgb("#62a8ff"), hexrgb("#1a56c8")), mydm_mark_solid, glossy=True, kind="mydm")
+    x0, y0, x1, y1 = mark.getchannel("A").point(lambda a: 255 if a > 200 else 0).getbbox()
+    side = max(x1 - x0, y1 - y0)
+    left, top = (x0 + x1 - side) // 2, (y0 + y1 - side) // 2
+    mark = mark.crop((left, top, left + side, top + side))
+
+    def at(n):
+        return small_mark(n) if n in SMALL else mark.resize((n, n), Image.LANCZOS)
+
     out = os.path.join(HERE, "mydm.ico")
-    mark.resize((256, 256), Image.LANCZOS).save(out, format="ICO", sizes=[(s, s) for s in SIZES])
+    at(256).save(out, format="ICO", sizes=[(s, s) for s in SIZES], append_images=[at(s) for s in SIZES[:-1]])
     print("wrote", out, os.path.getsize(out), "bytes")
+    for n in (48, 128):
+        at(n).save(os.path.join(HERE, f"mydm-{n}.png"), optimize=True)
+
+
+def main():
+    program_icon()
+    flat_icons()
 
     save_rgb(tile("#62a8ff", "#1a56c8", mydm_mark, full_bleed=True),
              os.path.join(HERE, "mydm-tile.bmp"), 192, "BMP")
@@ -2090,5 +2264,8 @@ if __name__ == "__main__":
     import sys
     if len(sys.argv) >= 4 and sys.argv[1] == "pack":
         pack_folder(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else "custom")
+    elif sys.argv[1:] == ["program"]:
+        program_icon()
+        flat_icons()
     else:
         main()

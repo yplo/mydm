@@ -113,12 +113,14 @@ async fn serve() -> anyhow::Result<()> {
     let mut state = AppState::new(pool, mdm_core::DEFAULT_TENANT_ID, &admin_tokens);
     // One-line enrollment: MDM_PUBLIC_URL is the HTTPS address devices enroll with
     // (e.g. https://mdm.corp.lan); MDM_BOOTSTRAP_URL is where they fetch
-    // /mdm/install.sh and .ps1 (default: MDM_PUBLIC_URL; http:// on the LAN is fine);
+    // /mdm/install.sh and .ps1 (default: MDM_PUBLIC_URL, or the console's address when that is
+    // mydm-device.<console name>, which needs no DNS record; http:// on the LAN is fine);
     // MDM_CA_SHA256 is the root CA hash the agent pins.
     // Empty values count as unset (compose passes empty strings for optional settings).
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
     if let Some(url) = env("MDM_PUBLIC_URL") {
-        let boot = env("MDM_BOOTSTRAP_URL").unwrap_or_else(|| url.clone());
+        let boot =
+            env("MDM_BOOTSTRAP_URL").unwrap_or_else(|| mdm_core::device_address::shown(&url));
         let ca = env("MDM_CA_SHA256");
         state = state
             .with_install(&boot, &url, ca.as_deref())

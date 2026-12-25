@@ -36,6 +36,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `info.rs` | The tray's information window as data (owner, 5 Dec 2026): tabs **Status**, **Settings**, **Settings sync** and **About**, built once here so every front end shows the same thing (the native Windows window, the WinUI 3 window through … |
 | `lib.rs` | Client core shared by the MyDM user apps (tray now; the company portal apps later): connects to the agent service's local socket and speaks `agent_local@1` (`mdm_core::local`), plus the plain-language text every front end shows (PLAN.md, … |
 | `menu.rs` | The tray menu as data, built once here so every desktop shows the same entries in the same order: Windows (notification area), KDE Plasma, GNOME (AppIndicator), Xfce and the others that host a StatusNotifierItem. |
+| `prompt.rs` | What the tray says before updates close an app or the computer restarts, and when it says it again (docs/design/progress-and-notifications-on-devices.md, "Build spec: install prompts on Windows and Linux"; contract §56.6). |
 | `store.rs` | Text of the full-screen app store (PLAN.md, "Optional settings view and app store (Windows and Linux)"; `mdm_core::store`). |
 | `text.rs` | What the user apps say, the same on every desktop: headlines, states, times. |
 <!-- modules:end -->

@@ -9,11 +9,12 @@ use crate::poll::{self, Cmd, Event};
 use crate::{icon, Options};
 use anyhow::{bail, Result};
 use mdm_core::app_control::{BlockedItem, BlockedList};
-use mdm_core::local::{AdminAccess, Status};
+use mdm_core::local::{AdminAccess, Status, UpdatePrompt};
 use mdm_ui_core::i18n::{tr, trf};
 use mdm_ui_core::menu::{Action, Entry};
 use mdm_ui_core::text::{self, Tone};
 use std::ffi::c_void;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Mutex, OnceLock};
 use windows_sys::Win32::Foundation::*;
@@ -173,6 +174,28 @@ pub fn run(opts: Options) -> Result<()> {
                     app().balloons.lock().unwrap().push((title, body, false));
                     unsafe { PostMessageW(h as HWND, WM_BALLOON, 0, 0) };
                 }
+            }
+            Event::Prompt(p) => {
+                // A window still open about an earlier state closes itself.
+                let turn = PROMPT_TURN.fetch_add(1, Ordering::SeqCst) + 1;
+                let v = mdm_ui_core::prompt::view(&p, chrono::Utc::now());
+                let id = p.id.clone();
+                // The countdown is a window on top; Windows 7 to 8.1 has no toasts with buttons.
+                if v.countdown
+                    || !crate::toast::prompt(&v, move |later| {
+                        answer_prompt(id.clone(), later, false)
+                    })
+                {
+                    crate::toast::prompt_gone();
+                    std::thread::spawn(move || unsafe { prompt_window(*p, turn) });
+                }
+            }
+            Event::PromptGone => {
+                PROMPT_TURN.fetch_add(1, Ordering::SeqCst);
+                crate::toast::prompt_gone();
+            }
+            Event::PromptOthers(id) => {
+                std::thread::spawn(move || unsafe { prompt_others(id) });
             }
             Event::BlockDialog(item, list) => {
                 app().block_dialogs.lock().unwrap().push((*item, *list));
@@ -556,6 +579,7 @@ unsafe fn command(hwnd: HWND, a: &Action) {
         Action::WithdrawRemoval => {
             let _ = app().cmds.lock().unwrap().send(Cmd::WithdrawRemoval);
         }
+        Action::AnswerPrompt { id, later } => answer_prompt(id.clone(), later.clone(), false),
         Action::EndAdmin => {
             let _ = app().cmds.lock().unwrap().send(Cmd::AdminEnd);
         }
@@ -687,6 +711,182 @@ unsafe fn block_dialog(hwnd: HWND, item: &BlockedItem, list: &BlockedList) {
             minutes: Some(minutes),
             reason,
         });
+    }
+}
+
+// ---- The question before updates and restarts (contract §56.6) ----
+
+/// Counts up whenever another question is shown or the shown one is gone; a window from an
+/// earlier turn closes itself.
+static PROMPT_TURN: AtomicU32 = AtomicU32::new(0);
+
+/// Buttons of the prompt window: go ahead, then one per choice of **Later**.
+const ID_PROMPT_NOW: i32 = 200;
+const ID_PROMPT_LATER: i32 = 201;
+
+fn answer_prompt(id: String, later: Option<String>, others_ok: bool) {
+    let _ = app().cmds.lock().unwrap().send(Cmd::AnswerPrompt {
+        id,
+        later,
+        others_ok,
+    });
+}
+
+struct PromptWindow {
+    prompt: UpdatePrompt,
+    turn: u32,
+    /// The text on screen, kept while the window reads it.
+    text: Vec<u16>,
+}
+
+impl PromptWindow {
+    fn text(p: &UpdatePrompt) -> Vec<u16> {
+        let now = chrono::Utc::now();
+        let mut body = mdm_ui_core::prompt::view(p, now).body;
+        if let Some(l) = mdm_ui_core::prompt::time_left(p, now) {
+            body.push_str("\n\n");
+            body.push_str(&l);
+        }
+        wide(&body)
+    }
+}
+
+unsafe extern "system" fn prompt_callback(
+    hwnd: HWND,
+    msg: u32,
+    _wp: WPARAM,
+    _lp: LPARAM,
+    data: isize,
+) -> i32 {
+    use windows_sys::Win32::UI::Controls::*;
+    let st = &mut *(data as *mut PromptWindow);
+    if msg == TDN_CREATED as u32 {
+        // On top, but without taking the keyboard from what the person is typing in.
+        SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        );
+    } else if msg == TDN_TIMER as u32 {
+        if PROMPT_TURN.load(Ordering::SeqCst) != st.turn {
+            SendMessageW(hwnd, TDM_CLICK_BUTTON as u32, IDCLOSE as usize, 0);
+            return 0;
+        }
+        let text = PromptWindow::text(&st.prompt);
+        if text != st.text {
+            st.text = text;
+            SendMessageW(
+                hwnd,
+                TDM_UPDATE_ELEMENT_TEXT as u32,
+                TDE_CONTENT as usize,
+                st.text.as_ptr() as isize,
+            );
+        }
+    }
+    0
+}
+
+/// The question as a window on top: the countdown with the time left, and on Windows 7 to 8.1
+/// every question. Closing it is no answer, and **Close** is what Enter presses, so nobody
+/// restarts by typing on. Runs on its own thread.
+unsafe fn prompt_window(p: UpdatePrompt, turn: u32) {
+    use windows_sys::Win32::UI::Controls::*;
+    let v = mdm_ui_core::prompt::view(&p, chrono::Utc::now());
+    let lib = LoadLibraryExW(
+        wide("comctl32.dll").as_ptr(),
+        std::ptr::null_mut(),
+        LOAD_LIBRARY_SEARCH_SYSTEM32,
+    );
+    let f = if lib.is_null() {
+        None
+    } else {
+        GetProcAddress(lib, c"TaskDialogIndirect".as_ptr() as *const u8)
+    };
+    let Some(f) = f else {
+        // Still in the menu, with its answers.
+        app()
+            .balloons
+            .lock()
+            .unwrap()
+            .push((v.title, v.body, v.countdown));
+        PostMessageW(*app().hwnd.lock().unwrap() as HWND, WM_BALLOON, 0, 0);
+        return;
+    };
+    let f: TaskDialogIndirectFn = std::mem::transmute(f);
+    let title = wide("MyDM"); // product name
+    let head = wide(&v.title);
+    let mut labels: Vec<(i32, Vec<u16>)> = vec![];
+    if let Some(l) = &v.now {
+        labels.push((ID_PROMPT_NOW, wide(l)));
+    }
+    for (i, (_, l)) in v.later.iter().enumerate() {
+        labels.push((ID_PROMPT_LATER + i as i32, wide(l)));
+    }
+    let buttons: Vec<TASKDIALOG_BUTTON> = labels
+        .iter()
+        .map(|(id, l)| TASKDIALOG_BUTTON {
+            nButtonID: *id,
+            pszButtonText: l.as_ptr(),
+        })
+        .collect();
+    let mut st = PromptWindow {
+        text: PromptWindow::text(&p),
+        prompt: p,
+        turn,
+    };
+    let mut cfg: TASKDIALOGCONFIG = std::mem::zeroed();
+    cfg.cbSize = std::mem::size_of::<TASKDIALOGCONFIG>() as u32;
+    cfg.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_SIZE_TO_CONTENT | TDF_CALLBACK_TIMER;
+    if !buttons.is_empty() {
+        cfg.dwFlags |= TDF_USE_COMMAND_LINKS;
+    }
+    cfg.dwCommonButtons = TDCBF_CLOSE_BUTTON;
+    cfg.nDefaultButton = IDCLOSE;
+    cfg.pszWindowTitle = title.as_ptr();
+    cfg.Anonymous1.pszMainIcon = if v.countdown {
+        TD_WARNING_ICON
+    } else {
+        TD_INFORMATION_ICON
+    };
+    cfg.pszMainInstruction = head.as_ptr();
+    cfg.pszContent = st.text.as_ptr();
+    cfg.cButtons = buttons.len() as u32;
+    cfg.pButtons = buttons.as_ptr();
+    cfg.pfCallback = Some(prompt_callback);
+    cfg.lpCallbackData = &mut st as *mut PromptWindow as isize;
+    let mut pressed = 0;
+    f(
+        &cfg,
+        &mut pressed,
+        std::ptr::null_mut(),
+        std::ptr::null_mut(),
+    );
+    let id = st.prompt.id;
+    if pressed == ID_PROMPT_NOW {
+        answer_prompt(id, None, false);
+    } else if let Some((kind, _)) = pressed
+        .checked_sub(ID_PROMPT_LATER)
+        .and_then(|i| v.later.get(usize::try_from(i).ok()?))
+    {
+        answer_prompt(id, Some(kind.clone()), false);
+    }
+}
+
+/// Restarting ends somebody else's session: ask once more, with **No** as the default.
+unsafe fn prompt_others(id: String) {
+    let (head, body) = mdm_ui_core::prompt::others_question();
+    let yes = MessageBoxW(
+        std::ptr::null_mut(),
+        wide(&format!("{head}\n\n{body}")).as_ptr(),
+        wide("MyDM").as_ptr(), // product name
+        MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND,
+    );
+    if yes == IDYES {
+        answer_prompt(id, None, true);
     }
 }
 

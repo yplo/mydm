@@ -225,7 +225,25 @@ try:
         # Block: held; lifted: released.
         block = api("/drivers/blocks", {"platform": PLAT, "package": PKG, "group_id": group["id"], "reason": "lab run"})
         wait("the hold in the policy", lambda: any(x["value"].get("action") == "hold" for x in (in_policy() or [])), minutes=3)
-        print("  ", sync(), flush=True)
+        out = sync()
+        print("  ", out, flush=True)
+        if FMT == "rpm" and vm("test -e /etc/dnf/plugins/versionlock.conf -o -e /usr/bin/dnf5 && echo yes || echo no") == "no":
+            # dnf 4 without its versionlock plugin: the block says which recipe it needs, then
+            # automatic setup adds the plugin for it.
+            ok("dnf-versionlock" in out and not held(), "without dnf's versionlock plugin the block names the recipe it needs")
+            setup = next((p["id"] for p in api("/policies") if p["name"] == "driver packages lab setup"), None) \
+                or api("/policies", {"name": "driver packages lab setup"})["id"]
+            v = api(f"/policies/{setup}/versions", {"settings": [{"type": "mdm.device_setup@1", "value": {"mode": "auto"}}]})
+            current = [{"policy_id": a["policy_id"], "version": a["version"], "priority": a["priority"]}
+                       for a in api(f"/device-groups/{group['id']}/policies").get("assignments", [])
+                       if a["priority"] > -1000 and a["policy_id"] != setup]
+            api(f"/device-groups/{group['id']}/policies",
+                {"assignments": current + [{"policy_id": setup, "version": v["version"], "priority": 10}]}, "PUT")
+            print("  ", sync(), flush=True)
+            if not held():
+                print("  ", sync(), flush=True)
+            ok(vm("test -e /etc/dnf/plugins/versionlock.conf && echo yes || echo no") == "yes",
+               "automatic setup installed python3-dnf-plugin-versionlock for the block")
         ok(held(), f"blocked, {PKG} is held by the package manager")
         api(f"/drivers/blocks/{block['id']}", method="DELETE")
         wait("the hold to leave the policy", lambda: not any(x["value"].get("action") == "hold" for x in (in_policy() or [])), minutes=3)

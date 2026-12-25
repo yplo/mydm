@@ -1,0 +1,149 @@
+# User groups: policies that follow a person
+
+**Status:** the owner approved building it on 24 Dec 2026. Steps 1 and 2 are on branch `feature/user-groups`; tests, lab runs and the owner's security review are open. Step 3 is not built. Security path: who a device belongs to, and which groups the identity provider names, then decide which policies the device gets.
+
+It fills in "Groups to policies" of [OIDC user enrollment and group-based policies](oidc-user-enrollment-and-group-based-policies.md) and the "Later" item of [Device users](device-users.md).
+
+<!-- toc:begin -->
+**Contents**
+
+- [Goal](#goal)
+- [What is already there](#what-is-already-there)
+- [How it works](#how-it-works)
+  - [Data](#data)
+  - [Which groups a device is in](#which-groups-a-device-is-in)
+  - [Rules for user groups](#rules-for-user-groups)
+  - [When something changes](#when-something-changes)
+  - [Who may do it](#who-may-do-it)
+- [Console and command line](#console-and-command-line)
+- [Rolling back the server](#rolling-back-the-server)
+- [As built](#as-built)
+- [Not covered](#not-covered)
+- [Tests](#tests)
+- [Build steps](#build-steps)
+- [Decisions for the owner](#decisions-for-the-owner)
+<!-- toc:end -->
+
+## Goal
+
+An admin gives the group "Accounting" its apps, web apps and settings once. Every device whose device user is in Accounting gets them, whatever device group it is in, and loses them when the person leaves Accounting or the device goes to somebody else. The members come from the identity provider's groups, or are picked by hand.
+
+## What is already there
+
+- Every agent merges **several** group manifests by priority (contract §5.3). The server sends one today, for the device's own group.
+- The signed group list (`group_membership@1`, contract §7, since 26.12.17) tells a device which groups it is in now, so it drops the policies of a group it left.
+- `devices.primary_user_id` names the device user, and `end_users.idp_groups` holds the groups from that person's last sign-in through the sign-in broker.
+
+So **no contract change and no agent change** is needed: a user group's policies travel as one more ordinary group manifest.
+
+## How it works
+
+```mermaid
+flowchart LR
+  I[Identity provider groups] -->|mapping| U[User group]
+  H[Members picked by hand] --> U
+  U --> P[Device user]
+  P -->|owns| D[Device]
+  G[Device group] --> D
+  U -->|policies| M[Merge on the device, highest priority wins]
+  G -->|policies| M
+```
+
+### Data
+
+One migration, only adding:
+
+- `device_groups.kind`: `device` (default) or `user`. A user group is a row there, so manifests, assignments, signing, history and rollback work as they are, and no second set of tables is needed.
+- `user_group_members` (`group_id`, `end_user_id`, who added them and when): members picked by hand.
+- `identity_group_mappings` (`provider_id`, `claim_value`, `group_id`): which group of the identity provider fills which user group. A group nobody mapped is ignored, so an identity provider can never make a group in MyDM.
+
+Membership is **worked out when it is needed** (picked by hand, or mapped from `idp_groups`) and never stored a second time. Disabled people are in no group.
+
+### Which groups a device is in
+
+`mdm_db::root_policy::policy_group` answers with one group today. A new `policy_groups(device)` answers with the list: the device's own group first, then the user groups of its device user. Everything that asks today moves to it in the same change, or the parts disagree about what a device may have: sync, install plans, `effective.rs`, `content::may_download`, `wsus::device_for_client`, `user_signin::merged_setting` and the agent update rollout. A test compares all of them for one device in three groups.
+
+No user groups for:
+
+- devices without a device user, and kiosks or shared devices, which have none;
+- **agents older than 26.12.17**: they don't read the group list, so they would keep a person's policies for ever after the person changed. The console says so on the device's page, and compliance doesn't count it against the device.
+
+### Rules for user groups
+
+- **What they can't carry:** the policies MyDM keeps itself (roots, MyDM connection, group settings, drivers, default agent policies) stay with the device group. So do setting types that are about the machine and not its user: disk encryption, agent protection and settings, update sources, server access, removal requests, kiosk, sign-in, local administrators and device naming (the server names devices by their device group). The schema says so (`x-user-groups: false`), and publishing refuses them with the reason.
+- **One version per policy:** a policy is attached to device groups or to user groups, not to both, and in user groups always at one version. The merge would otherwise mix two versions of the same policy. To use one policy in both, stack a second one on it ([Policy stacking](policy-stacking.md)).
+- **Priority** decides as always. The console proposes 200 for user groups and 100 for device groups, so the person's setting wins; a hardening policy that must win gets a higher number. The device's **Effective policy** names the group each setting came from.
+- **App versions:** the update engine treats a user group as a group of its own, with its own pin and delay. An app named by both a device group and a user group follows the winning setting.
+
+### When something changes
+
+| Change | What happens |
+| --- | --- |
+| The person signs in again through the broker | `idp_groups` is replaced, the person's devices are nudged |
+| Members or a mapping are changed in the console | The devices concerned are nudged |
+| The device gets another device user, or none | That device is nudged; the old person's policies go in the same round |
+| The person is disabled or deleted | As for no device user |
+| A user group is deleted | Refused while policies are attached, like a device group |
+
+Settings that go are undone as for any setting dropped from a policy, and apps are uninstalled only where **Uninstall when this setting is removed** is on. The page that changes members shows before saving how many devices gain and lose policies.
+
+**Leaving a group at the identity provider** is seen at the person's next sign-in and not before, since MyDM only learns groups then. For Microsoft Entra ID and others with a directory API, a daily check can follow (step 3). Until then the console shows the age of a person's groups, and the setting `identity.groups_max_age_days` (default 0, never) can make mapped memberships lapse when no sign-in confirmed them. Members picked by hand never lapse.
+
+### Who may do it
+
+- Members and mappings: `user.manage`. Attaching policies: `group.assign`, as for device groups.
+- **Changing who owns a device can now change its policies.** Helpdesk may assign devices today, so a Helpdesk account could give a device to a person whose group has laxer rules. Assigning a device to somebody whose user groups carry policies therefore also needs `group.assign`, unless an Owner allows it for Helpdesk with the setting `identity.helpdesk_assigns_group_users` (off by default). The error names the groups.
+- Admins limited to some device groups can't edit user groups or their policies, since those reach devices outside their groups.
+- Audited: `user_group.create`, `.update`, `.delete`, `.members`, `.mapping`; `device.assign_user` also names the groups gained and lost.
+
+## Console and command line
+
+- **Device users → Groups:** list, members, mappings (with the group values seen at sign-ins to pick from), policies, and the devices reached.
+- A policy's **Groups** tab lists device groups and user groups apart. The device's page lists the user groups it gets policies from.
+- `mydmctl user-groups` with `list`, `show`, `create`, `members`, `map`, `delete`.
+- API: `/api/v1/user-groups`, additive. `/api/v1/device-groups` leaves user groups out, so scripts written for it don't find groups they don't expect.
+
+## Rolling back the server
+
+The previous release ignores `kind` and shows user groups as ordinary device groups without devices. It signs lists with the device's own group only, so devices drop the user groups' policies until the server is updated again. This goes into the upgrade notes.
+
+## As built
+
+Where the code differs from the text above, or fills in what it left open:
+
+- `mdm_db::user_groups::device_groups_sql` is the one query for "which user groups does this device get policies from". `policy_groups` reads it, and so do the queries that go from devices to assignments: compliance by framework, a branch site's content, the App Store's unapproved apps and app inventory for app control.
+- `identity_group_mappings` has no `provider_id`: a tenant has one identity provider.
+- The rules for user groups are checked where assignments are signed (`mdm_api::user_groups::sign`), so app rollouts and force installs pass them too. Attaching a version to one user group signs the other user groups that hold the policy at that version, in one transaction.
+- **App updates:** since a policy has one version in all user groups, automatic rollouts to it follow the rule (pin, delay) of the oldest user group that has it. A policy only one user group has keeps its own rule.
+- **Members and mappings of a group that carries policies** need `group.assign` as well, unless the Owner setting allows Helpdesk. Adding a person to such a group hands out its policies just as giving them a device does.
+- **Effective policy of a device group** counts a device as in sync when it holds what it should hold itself, its person's user groups included.
+- Certificates for company Wi-Fi are kept while a user group's policy asks for them.
+- A person's page doesn't show the age of their groups yet; the user group's page does.
+
+## Not covered
+
+- Settings that differ per person on a shared device. A policy still applies to the whole device.
+- Access rules of the mesh network and USB exceptions per user group; both can use the same groups later.
+- Groups inside groups.
+
+## Tests
+
+- Database: membership by hand, by mapping, both, a disabled person, two providers with the same group value, another tenant's groups.
+- Flow test with a real agent core: a device in one device group and two user groups; priority both ways; the person leaves a group; the device changes hands; an agent of 26.12.16 gets no user group.
+- Content: a file named only by a user group's policy can be downloaded by its devices and by no others.
+- Permissions: Helpdesk assignment refused and allowed; a scoped admin refused.
+- Lab: Windows 11 and Ubuntu with Keycloak groups through the sign-in broker, and the API 35 emulator with a person set by hand.
+
+## Build steps
+
+1. `kind`, members by hand, `policy_groups` everywhere, rules at publish, console and command line.
+2. Mapping of identity provider groups, age and lapse.
+3. A daily check of groups through Microsoft Graph, as its own change.
+
+## Decisions for the owner
+
+1. **Policies through user groups in this way.** Recommended: yes, since every supported agent can already do it.
+2. **Only on agents from 26.12.17.** Recommended: yes; older ones can't let go of a person's policies.
+3. **Machine settings stay with device groups.** Recommended: yes, with the list above.
+4. **Helpdesk assigning devices to people in groups with policies.** Recommended: refused until an Owner turns it on.
+5. **Groups from the identity provider that nobody confirmed for a while.** Recommended: keep them, show their age, and let an admin set a limit.

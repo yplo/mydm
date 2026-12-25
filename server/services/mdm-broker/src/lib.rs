@@ -206,7 +206,7 @@ pub async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                         Packet::Publish(p) => {
                             if p.topic == ident.dev_topic("ack") {
                                 if let Ok(m) = serde_json::from_slice::<AckMsg>(&p.payload) {
-                                    record_acks(&pool, &ident, &m.results).await?;
+                                    queue_acks(&pool, &ident, m.results).await?;
                                 }
                             } else if p.topic == ident.dev_topic("status") {
                                 touch(&pool, ident.device_id).await?;
@@ -244,39 +244,39 @@ async fn touch(pool: &PgPool, id: Uuid) -> sqlx::Result<()> {
     mdm_db::devices::touch(&mut c, id).await
 }
 
-async fn record_acks(
+/// The longest `detail` of a result that is passed on, in characters.
+const MAX_DETAIL: usize = 2000;
+
+/// Hand a device's command results to `mdm-device` through the ingest queue. What follows from a
+/// result (an unenrolled device is retired and its certificates revoked, a refused admin right or a
+/// password reset is closed) is done there, once for both ways a result can come; this service's
+/// login has no rights for it. Results for commands that aren't this device's, or that are closed,
+/// are left out, so nobody can fill the queue with them.
+async fn queue_acks(
     pool: &PgPool,
     ident: &Identity,
-    results: &[mdm_core::api::CommandResult],
+    mut results: Vec<mdm_core::api::CommandResult>,
 ) -> anyhow::Result<()> {
-    let mut tx = pool.begin().await?;
-    for r in results.iter().take(500) {
-        if matches!(r.status, CommandStatus::Pending | CommandStatus::Unknown) {
-            continue;
-        }
-        let at = r.at.unwrap_or_else(chrono::Utc::now);
-        if mdm_db::commands::record_result(
-            &mut tx,
-            ident.device_id,
-            r.command_id,
-            r.status.as_str(),
-            r.detail.as_deref(),
-            at,
-        )
+    results.truncate(500);
+    results.retain(|r| !matches!(r.status, CommandStatus::Pending | CommandStatus::Unknown));
+    let ids: Vec<Uuid> = results.iter().map(|r| r.command_id).collect();
+    let mut open: HashSet<Uuid> = mdm_db::commands::awaiting_result(pool, ident.device_id, &ids)
         .await?
-        {
-            mdm_db::audit::append(
-                &mut tx,
-                ident.tenant_id,
-                &format!("device:{}", ident.device_id),
-                "device.command_result",
-                &format!("command:{}", r.command_id),
-                serde_json::json!({"status": r.status, "detail": r.detail, "via": "mqtt"}),
-            )
-            .await?;
+        .into_iter()
+        .collect();
+    // The first result of a command counts.
+    results.retain(|r| open.remove(&r.command_id));
+    if results.is_empty() {
+        return Ok(());
+    }
+    for r in &mut results {
+        if let Some(d) = &mut r.detail {
+            // PostgreSQL's `jsonb` refuses NUL.
+            *d = d.chars().filter(|c| *c != '\0').take(MAX_DETAIL).collect();
         }
     }
-    tx.commit().await?;
+    let payload = serde_json::to_value(mdm_core::api::AckRequest { results })?;
+    mdm_db::ingest::push_acks(pool, ident.tenant_id, ident.device_id, &payload).await?;
     Ok(())
 }
 
@@ -292,6 +292,12 @@ enum Push {
         tenant_id: Uuid,
         group_id: Uuid,
         revision: i64,
+    },
+    /// The policies of these devices may have changed without their group's manifest changing: a
+    /// user group, its members or a device's user (docs/design/user-groups.md).
+    DevicePolicy {
+        tenant_id: Uuid,
+        device_ids: Vec<Uuid>,
     },
     /// A person's synced settings changed (docs/contracts/v1.md §36.4): nudge their other
     /// devices on their own `msg` topic; the device pulls and decrypts.
@@ -358,6 +364,22 @@ pub async fn forward(pool: PgPool, reg: Registry) -> anyhow::Result<()> {
             }) => {
                 let body =
                     serde_json::json!({"v": 1, "kind": "user_sync", "cursor": cursor}).to_string();
+                let reg = reg.read().await;
+                for d in device_ids {
+                    if let Some(s) = reg.get(&d).filter(|s| s.tenant_id == tenant_id) {
+                        let _ = s.tx.try_send(Publish::new(
+                            format!("mdm/v1/{tenant_id}/dev/{d}/msg"),
+                            QoS::AtLeastOnce,
+                            body.clone(),
+                        ));
+                    }
+                }
+            }
+            Ok(Push::DevicePolicy {
+                tenant_id,
+                device_ids,
+            }) => {
+                let body = serde_json::json!({"v": 1, "kind": "policy"}).to_string();
                 let reg = reg.read().await;
                 for d in device_ids {
                     if let Some(s) = reg.get(&d).filter(|s| s.tenant_id == tenant_id) {

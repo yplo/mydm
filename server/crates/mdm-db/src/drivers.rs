@@ -135,6 +135,23 @@ pub async fn fleet_hardware(
         .collect())
 }
 
+/// The names of `devices` (the driver page's list); a device that never sent one is left out.
+pub async fn device_names(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    devices: &[Uuid],
+) -> sqlx::Result<BTreeMap<Uuid, String>> {
+    let rows: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT id, hostname FROM devices
+          WHERE tenant_id = $1 AND id = ANY($2) AND hostname IS NOT NULL",
+    )
+    .bind(tenant_id)
+    .bind(devices)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().collect())
+}
+
 /// The hardware IDs to search, with how many devices report each.
 pub fn lookup_ids(fleet: &[DeviceHardware]) -> BTreeMap<String, usize> {
     let mut ids = BTreeMap::new();

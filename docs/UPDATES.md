@@ -109,6 +109,8 @@ What runs by itself: at its start the server checks the bundled index against th
 
 ![Agent packages and Update agents](images/console-agent-packages.png)
 
+A demo server (`MDM_DEMO=1`) has made its release key already: sign on the server itself with `podman exec <container> mdm-keytool release-sign --key /var/lib/mdm/demo-offline-keys/release-1.json …`. A real server never holds this key.
+
 The first time, you also need a release key: make it offline with `mydmctl keytool release-key-new --version 1 --out release-1.json`, paste the line it prints (the public half) under **Settings → Signing keys → Register release key**, then download the draft key manifest, sign it offline, upload it and **Activate** the key. The console refuses the key file itself, which holds the private half.
 
 ## Rollout of agent releases

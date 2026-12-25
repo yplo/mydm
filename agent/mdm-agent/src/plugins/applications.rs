@@ -116,6 +116,9 @@ pub(super) fn probe(
 
 /// The version installed now of an app this agent installed earlier (crate::app_origin).
 pub(crate) fn installed_version(sys: &dyn Sys, o: &Installed) -> Option<String> {
+    if o.format == "archive" {
+        return super::archive_apps::installed(sys, o.product_code.as_deref()?);
+    }
     // An MSI that registered no product (Mozilla's runs its EXE installer) is found by the
     // installed name its install added, after its product code.
     let msi = o.format == "msi" && o.product_code.is_some();
@@ -221,6 +224,14 @@ pub(super) fn parse(v: &Value) -> Result<App, String> {
             && p.chars()
                 .all(|c| c.is_ascii_alphanumeric() || "+._-".contains(c))
     };
+    // Taking away the agent ends the device's management: unenrolling does that, never a policy.
+    if !a.install
+        && a.package_name
+            .as_deref()
+            .is_some_and(|p| p.starts_with("mydm-agent"))
+    {
+        return Err("MyDM's own agent can't be removed by a policy; unenroll the device".into());
+    }
     match a.format.as_str() {
         "msi" if !a.product_code.as_deref().is_some_and(guid) => {
             Err("MSI needs its product code".into())
@@ -564,23 +575,53 @@ fn has(sys: &dyn Sys, prog: &str) -> bool {
     sys.run(prog, &["--version"]).is_ok_and(|o| o.ok())
 }
 
-/// The update schedule's answer for updating an installed app (crate::schedule): `Some` report
-/// (pending, with the reason) while it is held.
+/// The update schedule's answer for updating something an app needs, a runtime or k3s
+/// (crate::schedule): `Some` report (pending, with the reason) while it is held. Nobody is asked
+/// about these: the question is about the apps a person works in.
 pub(super) fn held(id: &str, from: &str, to: Option<&str>, rec: Value) -> Option<Applied> {
     let item = format!("{id}:{}", to.unwrap_or(from));
-    let d = crate::schedule::check(mdm_core::update_schedule::Kind::App, &item, false);
-    if d.goes() {
-        return None;
+    match crate::schedule::check(mdm_core::update_schedule::Kind::App, &item, false) {
+        d if d.goes() => None,
+        d => Some(waits(from, to, d.detail().unwrap_or_default(), rec)),
     }
-    Some(Applied {
+}
+
+/// [`held`] for an app itself. With `mdm.install_prompts@1` the person is asked too
+/// (crate::install_prompts): `value` names the app and says whether the policy calls it critical.
+fn held_app(id: &str, value: &Value, from: &str, to: Option<&str>, rec: Value) -> Option<Applied> {
+    let item = format!("{id}:{}", to.unwrap_or(from));
+    let why = crate::install_prompts::held_app(&item, &shown_name(value, id), critical(value))?;
+    Some(waits(from, to, why, rec))
+}
+
+fn waits(from: &str, to: Option<&str>, why: String, rec: Value) -> Applied {
+    Applied {
         state: SettingState::Pending,
         detail: Some(format!(
-            "update from {from} to {}: {}",
+            "update from {from} to {}: {why}",
             to.unwrap_or("the new version"),
-            d.detail().unwrap_or_default()
         )),
         record: Some(rec),
-    })
+    }
+}
+
+/// The app's name as the person knows it.
+fn shown_name(value: &Value, id: &str) -> String {
+    ["name", "display_name", "package_name"]
+        .iter()
+        .filter_map(|k| value[*k].as_str())
+        .chain(value["detect"]["display_names"][0].as_str())
+        .map(str::trim)
+        .find(|n| !n.is_empty())
+        .unwrap_or(id)
+        .chars()
+        .take(100)
+        .collect()
+}
+
+/// Critical apps and **Force now** ask nobody.
+fn critical(value: &Value) -> bool {
+    value.pointer("/mdm/critical") == Some(&Value::Bool(true))
 }
 
 /// The components' records of the round before, kept until [`with_components`] looks again.
@@ -592,7 +633,7 @@ fn keep_components(rec: &mut Value, prev: Option<&Value>) {
 
 /// Installs what the app needs and isn't there: whether anything changed and a note about a
 /// restart, or what the setting reports while the app waits for it.
-fn with_components(
+pub(super) fn with_components(
     sys: &dyn Sys,
     id: &str,
     value: &Value,
@@ -980,7 +1021,7 @@ impl Plugin for Applications {
             }
         }
         if let (Some(from), false) = (&from, a.requested) {
-            if let Some(r) = held(id, from, a.version.as_deref(), rec.clone()) {
+            if let Some(r) = held_app(id, value, from, a.version.as_deref(), rec.clone()) {
                 return r;
             }
         }
@@ -1211,6 +1252,18 @@ impl Plugin for VmGuestApp {
     }
 }
 
+/// Whether the app of an applied-setting record waits for `target`, as the App Store and the MyDM
+/// window both say it. A newer copy waits only where MyDM installed that very version, so the
+/// policy went back: an app that updated itself isn't taken back, and one whose version nobody
+/// knows is left alone.
+pub(crate) fn upgrade_waiting(record: &Value, target: &str) -> bool {
+    let installed = record["installed_version"].as_str().unwrap_or_default();
+    let ours = record["origin"]["version"].as_str() == Some(installed);
+    !installed.is_empty()
+        && !same_version(installed, target)
+        && (ours || version_older(installed, target))
+}
+
 /// Whether `installed` is older than `target`: numeric parts compared as numbers ("24.08" =
 /// "24.8.0" < "24.9"), other parts as text, a Debian/rpm epoch ignored.
 pub(crate) fn version_older(installed: &str, target: &str) -> bool {
@@ -1321,7 +1374,7 @@ impl Plugin for AppUpgrade {
                 record: Some(rec),
             };
         }
-        if let Some(r) = held(id, &installed, Some(&target), rec.clone()) {
+        if let Some(r) = held_app(id, value, &installed, Some(&target), rec.clone()) {
             return r;
         }
         if let Err(waits) = with_components(sys, id, value, prev, &mut rec) {
@@ -1878,6 +1931,17 @@ mod tests {
     }
 
     #[test]
+    fn the_agent_itself_is_never_removed() {
+        let sys = FakeSys::new(Platform::Linux);
+        for p in ["mydm-agent", "mydm-agent-desktop"] {
+            let v = json!({"name": "x", "action": "remove", "format": "deb", "package_name": p});
+            let r = Applications.apply(&sys, "x", &v, None);
+            assert_eq!(r.state, SettingState::Failed, "{p}");
+        }
+        assert!(!sys.ran().iter().any(|c| c.contains("remove")));
+    }
+
+    #[test]
     fn remove_action_uninstalls_an_msi() {
         let sys = FakeSys::new(Platform::Windows);
         let key = format!(r"{UNINSTALL32}\{CODE}");
@@ -1907,6 +1971,16 @@ mod tests {
         assert!(version_older("1.2.3", "1.2.10"));
         assert!(version_older("1:2.0-1", "2.1"));
         assert!(!version_older("8.7.1", "8.7.1"));
+        let waits = |v: &str, ours: Option<&str>| {
+            let r = json!({"installed_version": v, "origin": ours.map(|o| json!({"version": o}))});
+            upgrade_waiting(&r, "146.0")
+        };
+        assert!(waits("145.0.2", None));
+        // Updated itself, the same release, and a version nobody knows.
+        assert!(!waits("147.0", None) && !waits("147.0", Some("146.0")));
+        assert!(!waits("146.0-1.el9", None) && !waits("", None));
+        // MyDM installed 147.0 and the policy went back.
+        assert!(waits("147.0", Some("147.0")));
     }
 
     #[test]

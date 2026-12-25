@@ -13,7 +13,6 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
 use mdm_core::device_setup::{recipe, SetupReport, State as Rs, SECTION};
-use mdm_core::platform::Platform;
 use mdm_core::policy::CommandType;
 use mdm_db::{audit, devices};
 use mdm_http::{ApiError, ApiResult};
@@ -66,8 +65,7 @@ pub async fn approve(
     let report = data
         .map(|v| SetupReport::from_value(&v))
         .ok_or_else(|| ApiError::Conflict("this device's agent can't set up packages".into()))?;
-    let platform: Platform = d.platform.parse().unwrap_or(Platform::Unknown);
-    let settings = effective::group_settings(&st, d.device_group_id, platform).await?;
+    let settings = effective::device_settings(&st, &d).await?;
     let setup = readiness::setup_of(&settings);
 
     let mut ids = req.recipes;

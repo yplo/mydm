@@ -611,6 +611,8 @@ fn agents_without_the_plugin_stay_compliant() {
             id: s.id.clone(),
             state: s.state,
             detail: None,
+            name: None,
+            app: None,
         })
         .collect();
     assert_eq!(

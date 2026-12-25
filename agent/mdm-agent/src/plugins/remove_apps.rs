@@ -99,7 +99,8 @@ if ($programs.Count -gt 0) {
     foreach ($r in $roots) {
       foreach ($k in @(Get-ChildItem -Path $r.path -ErrorAction SilentlyContinue)) {
         $p = Get-ItemProperty -Path $k.PSPath
-        if ($p.DisplayName -and $p.SystemComponent -ne 1 -and (Test-Like $p.DisplayName $programs)) {
+        # MyDM's own programs are never removed: unenrolling does that.
+        if ($p.DisplayName -and $p.SystemComponent -ne 1 -and $p.DisplayName -notlike 'MyDM *' -and (Test-Like $p.DisplayName $programs)) {
           [pscustomobject]@{ name = [string]$p.DisplayName; key = $k.PSChildName; sid = $r.sid; msi = ($p.WindowsInstaller -eq 1);
             quiet = [string]$p.QuietUninstallString; uninstall = [string]$p.UninstallString }
         }
@@ -417,6 +418,7 @@ mod tests {
         assert!(s.contains("$programs = @('Microsoft OneDrive')"));
         assert!(s.contains("'Microsoft.WindowsStore'"));
         assert!(s.contains("$runOp = 'remove'"));
+        assert!(s.contains("$p.DisplayName -notlike 'MyDM *'"));
 
         // Nothing left to do: compliant, and the first "before" is kept.
         sys.answer(

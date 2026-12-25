@@ -119,6 +119,25 @@ pub async fn list(
     .await
 }
 
+/// Which of these commands a result from the device can still change something for: its own open
+/// ones, and those an admin cancelled, which the device may have run before that.
+pub async fn awaiting_result(
+    pool: &PgPool,
+    device_id: Uuid,
+    ids: &[Uuid],
+) -> sqlx::Result<Vec<Uuid>> {
+    sqlx::query_scalar(
+        "SELECT id FROM device_commands
+          WHERE device_id = $1 AND id = ANY($2)
+            AND (status IN ('queued', 'pending')
+                 OR (status = 'expired' AND result_detail = 'cancelled'))",
+    )
+    .bind(device_id)
+    .bind(ids)
+    .fetch_all(pool)
+    .await
+}
+
 /// Record a device's result. Only the device's own commands are touched, a
 /// final status is never overwritten, and repeating an ack is harmless.
 /// Returns whether a row changed.

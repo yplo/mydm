@@ -223,8 +223,6 @@ the taskbar and Start, pictures, ...), every app the policy describes and every 
 with a switch. The person can only switch off what the policy turns on; what the policy leaves
 out isn't listed.
 
-![The Settings sync tab with a switch for each kind of data and each browser](images/windows-info-sync-choices.png)
-
 - A switch applies to **all the person's devices**: the choice itself syncs (encrypted like
   everything else).
 - With **Only on this PC** ticked, the next switch applies to this device only, for example to

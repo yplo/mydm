@@ -236,6 +236,12 @@ struct Signed {
 }
 
 fn parse_signed(block: &[u8]) -> Result<Signed> {
+    parse_signed_data(block, false)
+}
+
+/// `detached`: the signed bytes are elsewhere, and the signer may sign them directly, without
+/// attributes (then `signed_attrs` is empty).
+fn parse_signed_data(block: &[u8], detached: bool) -> Result<Signed> {
     let (ci, _) = tlv(block)?;
     let ci = children(expect(Some(&ci), 0x30, "ContentInfo")?.content)?;
     if expect(ci.first(), 0x06, "content type")?.content != OID_SIGNED_DATA {
@@ -252,6 +258,8 @@ fn parse_signed(block: &[u8]) -> Result<Signed> {
             // SpcIndirectDataContent is a SEQUENCE; a TSTInfo travels in an OCTET STRING.
             inner.content.to_vec()
         }
+        None if detached => vec![],
+        _ if detached => return Err(bad("the signature carries content of its own")),
         _ => return Err(bad("the signature carries no signed content")),
     };
     let mut certs = Vec::new();
@@ -276,14 +284,22 @@ fn parse_signed(block: &[u8]) -> Result<Signed> {
     let signer_issuer = expect(ias.first(), 0x30, "issuer")?.whole.to_vec();
     let signer_serial = expect(ias.get(1), 0x02, "serial number")?.content.to_vec();
     let digest = Alg::from_oid(&oid_of(expect(si.get(2), 0x30, "digest algorithm")?)?)?;
-    let attrs = expect(si.get(3), 0xa0, "signed attributes")?;
-    // The signature covers the attributes encoded as a SET, not as [0].
-    let mut signed_attrs = attrs.whole.to_vec();
-    signed_attrs[0] = 0x31;
-    let sig_alg = oid_of(expect(si.get(4), 0x30, "signature algorithm")?)?;
-    let signature = expect(si.get(5), 0x04, "signature")?.content.to_vec();
+    let direct = detached && si.get(3).is_some_and(|t| t.tag == 0x30);
+    let signed_attrs = if direct {
+        vec![]
+    } else {
+        // The signature covers the attributes encoded as a SET, not as [0].
+        let mut a = expect(si.get(3), 0xa0, "signed attributes")?.whole.to_vec();
+        a[0] = 0x31;
+        a
+    };
+    let next = if direct { 3 } else { 4 };
+    let sig_alg = oid_of(expect(si.get(next), 0x30, "signature algorithm")?)?;
+    let signature = expect(si.get(next + 1), 0x04, "signature")?
+        .content
+        .to_vec();
     let unsigned_attrs = si
-        .get(6)
+        .get(next + 2)
         .filter(|t| t.tag == 0xa1)
         .map(|t| t.content.to_vec());
     Ok(Signed {
@@ -420,12 +436,22 @@ fn chain<'a>(
 
 /// Verify the signer's signature over its signed attributes and their message digest.
 fn check_signer(s: &Signed, leaf: &Cert) -> Result<()> {
-    let (set, _) = tlv(&s.signed_attrs)?;
-    let md = attribute(set.content, OID_MESSAGE_DIGEST)?
-        .ok_or_else(|| bad("the signer's attributes carry no message digest"))?;
-    if md.tag != 0x04 || md.content != s.digest.digest(&s.content).as_slice() {
-        return Err(SigError::Changed);
-    }
+    check_signer_of(s, leaf, &s.content)
+}
+
+/// [`check_signer`] over `content`; without signed attributes the signature covers it directly.
+fn check_signer_of(s: &Signed, leaf: &Cert, content: &[u8]) -> Result<()> {
+    let covered = if s.signed_attrs.is_empty() {
+        content
+    } else {
+        let (set, _) = tlv(&s.signed_attrs)?;
+        let md = attribute(set.content, OID_MESSAGE_DIGEST)?
+            .ok_or_else(|| bad("the signer's attributes carry no message digest"))?;
+        if md.tag != 0x04 || md.content != s.digest.digest(content).as_slice() {
+            return Err(SigError::Changed);
+        }
+        &s.signed_attrs
+    };
     let sig_alg = Alg::from_rsa_oid(&s.sig_alg).or_else(|_| {
         // rsaEncryption (…1.1) with the digest from the digest algorithm field.
         if s.sig_alg.as_slice() == [OID_RSA_PREFIX, &[1]].concat().as_slice() {
@@ -435,11 +461,7 @@ fn check_signer(s: &Signed, leaf: &Cert) -> Result<()> {
         }
     })?;
     rsa_key(leaf)?
-        .verify(
-            sig_alg.scheme(),
-            &sig_alg.digest(&s.signed_attrs),
-            &s.signature,
-        )
+        .verify(sig_alg.scheme(), &sig_alg.digest(covered), &s.signature)
         .map_err(|_| SigError::Changed)
 }
 
@@ -494,6 +516,37 @@ fn timestamp(s: &Signed, roots: &[Cert]) -> Result<Option<i64>> {
         }
     }
     Ok(Some(Utc.from_utc_datetime(&secs).timestamp()))
+}
+
+/// Check a detached PKCS#7 signature (DER) of `content` against `roots` at `now`: digest, signer,
+/// chain, and every certificate valid now. SHA-1 is refused.
+pub fn verify_detached(
+    signature: &[u8],
+    content: &[u8],
+    roots: &Roots,
+    now: DateTime<Utc>,
+) -> Result<Verified> {
+    let s = parse_signed_data(signature, true)?;
+    if s.digest == Alg::Sha1 || Alg::from_rsa_oid(&s.sig_alg) == Ok(Alg::Sha1) {
+        return Err(SigError::Sha1Only);
+    }
+    let certs: Vec<Cert> = s.certs.iter().filter_map(|d| parse_cert(d).ok()).collect();
+    let roots: Vec<Cert> = roots
+        .0
+        .iter()
+        .map(|d| parse_cert(d))
+        .collect::<Result<_>>()?;
+    let (path, root) = chain(&s, &certs, &roots)?;
+    check_signer_of(&s, path[0], content)?;
+    for c in path.iter().copied().chain(std::iter::once(root)) {
+        if !valid_at(c, now.timestamp()) {
+            return Err(SigError::Expired(name(c)));
+        }
+    }
+    Ok(Verified {
+        signer: name(path[0]),
+        signed_at: None,
+    })
 }
 
 // ---------- cabinets ----------

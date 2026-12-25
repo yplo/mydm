@@ -25,6 +25,7 @@ use super::{Config, Runtime, Support};
 use crate::sys::Sys;
 use chrono::Utc;
 use mdm_core::app_control::{DesktopSetting, LinuxMechanism, Mode, ProgramIdentity, RuleKind};
+use mdm_core::app_control::{Effective, Reason};
 use sha2::Digest;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Read;
@@ -81,8 +82,30 @@ pub fn support(sys: &dyn Sys, s: &DesktopSetting) -> Support {
         Mode::Audit => "fanotify (audit)",
         _ => "fanotify (training)",
     };
-    if want == LinuxMechanism::Ebpf {
-        return Support::Yes(format!("{how}; eBPF enforcement isn't in this agent yet"));
+    if matches!(
+        want,
+        LinuxMechanism::Auto | LinuxMechanism::Ebpf | LinuxMechanism::EbpfOnly
+    ) {
+        // Never `failed` for want of eBPF: fanotify does the work (the spec's fallback).
+        if !crate::ebpf::running() {
+            // Auto falls back quietly, as before eBPF; a setting that asked for eBPF says why it isn't used.
+            return Support::Yes(if want == LinuxMechanism::Auto {
+                how.into()
+            } else {
+                format!("{how}; eBPF isn't running on this device")
+            });
+        }
+        if s.mode == Mode::Enforce {
+            return Support::Yes(
+                if want == LinuxMechanism::EbpfOnly
+                    && s.list_kind == mdm_core::app_control::ListKind::Allow
+                {
+                    "eBPF (BPF LSM) only".into()
+                } else {
+                    "eBPF (BPF LSM) with fanotify".into()
+                },
+            );
+        }
     }
     Support::Yes(how.into())
 }
@@ -97,7 +120,9 @@ pub fn configure(rt: &Arc<Runtime>, sys: &dyn Sys, cfg: &Config) -> Vec<String> 
     let real = sys.platform() == mdm_core::Platform::Linux && cfg!(not(test)) && is_root();
     let mut w = WATCHER.lock().unwrap_or_else(|e| e.into_inner());
     let want = cfg.active() && cfg.eff.linux != LinuxMechanism::PackagesOnly && fanotify_ok(sys);
-    let perm = cfg.blocking();
+    let kernel = exec_mode(cfg, crate::ebpf::running());
+    // eBPF alone decides in the kernel; fanotify then only tells the agent which files to decide.
+    let perm = cfg.blocking() && kernel != crate::ebpf::ExecMode::AllowListStrict;
     match (&*w, want && real) {
         (Some(cur), true) if cur.perm == perm => {
             cur.remark();
@@ -121,7 +146,58 @@ pub fn configure(rt: &Arc<Runtime>, sys: &dyn Sys, cfg: &Config) -> Vec<String> 
         }
         (None, false) => {}
     }
+    drop(w);
+    if real {
+        kernel_verdicts(cfg, kernel);
+    }
+    if sys.platform() == mdm_core::Platform::Linux {
+        let lsms = sys
+            .read_string(Path::new("/sys/kernel/security/lsm"))
+            .ok()
+            .flatten()
+            .map(|t| crate::ebpf::parse_lsms(&t));
+        if let Some(p) = crate::ebpf::boot::apply(sys, &rt.dir, cfg.eff.ebpf_boot, lsms.as_deref())
+        {
+            problems.push(p);
+        }
+    }
     problems
+}
+
+/// How the kernel's exec program runs for this configuration.
+pub fn exec_mode(cfg: &Config, ebpf_running: bool) -> crate::ebpf::ExecMode {
+    use crate::ebpf::ExecMode;
+    let ebpf = matches!(
+        cfg.eff.linux,
+        // `auto`: eBPF wherever it runs (owner, 22 Dec 2026), fanotify elsewhere.
+        LinuxMechanism::Auto | LinuxMechanism::Ebpf | LinuxMechanism::EbpfOnly
+    );
+    if !(ebpf_running && ebpf && cfg.blocking()) {
+        return ExecMode::Off;
+    }
+    match (cfg.eff.allow_list, cfg.eff.linux) {
+        (false, _) => ExecMode::BlockList,
+        (true, LinuxMechanism::EbpfOnly) => ExecMode::AllowListStrict,
+        (true, _) => ExecMode::AllowListShared,
+    }
+}
+
+/// The policy as the kernel last got it, so verdicts are decided again only when it changes.
+static KERNEL: Mutex<Option<(crate::ebpf::ExecMode, Effective)>> = Mutex::new(None);
+
+fn kernel_verdicts(cfg: &Config, mode: crate::ebpf::ExecMode) {
+    let mut last = KERNEL.lock().unwrap_or_else(|e| e.into_inner());
+    let now = (mode, cfg.eff.clone());
+    if last.as_ref() == Some(&now) {
+        return;
+    }
+    let resolver = Resolver::new();
+    let judge = |path: &str| -> Option<bool> {
+        let file = std::fs::File::open(path).ok()?;
+        Some(cfg.kernel_verdict(&resolver.identify(&file, path)))
+    };
+    crate::ebpf::set_exec(mode, &judge);
+    *last = Some(now);
 }
 
 pub(crate) fn is_root() -> bool {
@@ -1318,6 +1394,13 @@ fn handle(
     let (uid, name) = user_of(job.pid);
     let facts = run_facts(job.pid, &path, &file);
     let c = rt.check_with(&p, Some(&facts), uid, name, "fanotify", Utc::now());
+    // The kernel remembers only what the policy alone decides (docs/design/linux-enforcement-with-ebpf.md).
+    if c.reason != Reason::Exception {
+        let allow = rt.config().kernel_verdict(&p);
+        if allow != c.block {
+            crate::ebpf::record_exec(&file, &path, allow);
+        }
+    }
     if perm {
         let mut pend = pending.lock().unwrap_or_else(|e| e.into_inner());
         if pend.remove(&job.fd).is_some() {
@@ -1477,6 +1560,17 @@ mod tests {
             ..Default::default()
         };
         assert!(matches!(support(&sys, &s), Support::Yes(d) if d == "fanotify (enforce)"));
+        let asked = mdm_core::app_control::DesktopSetting {
+            mode: Mode::Enforce,
+            enforcement: mdm_core::app_control::Enforcement {
+                linux: LinuxMechanism::Ebpf,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(
+            matches!(support(&sys, &asked), Support::Yes(d) if d.contains("eBPF isn't running"))
+        );
         sys.put("/proc/sys/kernel/osrelease", "4.18.0-553.el8\n");
         let allow = mdm_core::app_control::DesktopSetting {
             mode: Mode::Enforce,

@@ -70,7 +70,7 @@ export const TREE: TreeGroup[] = [
     label: t("Devices"),
     nodes: [
       all("devices", t("Enrollment and check-in"), cat("enrollment", t("Enrollment and devices")), cat("android_groups", t("Android groups by mode")), cat("agent_timing", t("Agent timing"))),
-      all("people", t("Device users"), cat("user_signin", t("Device user sign-in")), cat("user_sync", t("Settings sync"))),
+      all("people", t("Device users"), cat("user_signin", t("Device user sign-in")), cat("user_groups", t("User groups")), cat("user_sync", t("Settings sync"))),
       all("elevated", t("Admin rights and scripts"), cat("admin_access", t("Temporary admin rights")), cat("scripts", t("Scripts"))),
       one(page("company-admin", t("Company administrator and sign-in"), "policy.view")),
       one(page("sites", t("Sites"), "site.view")),

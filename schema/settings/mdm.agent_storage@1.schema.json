@@ -3,6 +3,7 @@
   "$id": "mdm:setting/mdm.agent_storage@1",
   "title": "Agent logs and storage budget",
   "description": "How much the MyDM agent logs and how much disk space it may use for its logs and downloaded installers (docs/design/storage-limits-and-logging-controls.md). Omitted values keep the agent's defaults.",
+  "x-user-groups": false,
   "x-category": "Agent",
   "x-platforms": [
     "windows",

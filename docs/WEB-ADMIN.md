@@ -23,6 +23,7 @@ public admin API (`/api/v1`), so anything it does can also be scripted.
   - [Serial number and hardware name](#serial-number-and-hardware-name)
   - [Tell the person, or lock, after a long time without contact](#tell-the-person-or-lock-after-a-long-time-without-contact)
   - [Device users](#device-users)
+  - [User groups](#user-groups)
   - [Compliance](#compliance)
   - [Security tools](#security-tools)
   - [Admin rights](#admin-rights)
@@ -374,7 +375,7 @@ The navigation on the left is a tree of six areas, and shows only what your role
 | Area | Pages |
 | --- | --- |
 | **Devices** | All devices, Groups, Enrollment, Network boot (Machines, Hardware, Enrollment codes, Boot profiles, Boot images), Scripts |
-| **People** | Device users, Admin rights, Settings sync |
+| **People** | Device users, User groups, Admin rights, Settings sync |
 | **Policies** | All policies, Admin Templates |
 | **Apps** | Catalog, Feeds, Updates, Installed, Games, Web apps, App control (Lists, Training, Events, Requests, Quiet reporting), Agent packages, Driver updates |
 | **Security** | Compliance (Profiles, By framework, Services, Evidence, Actions, Import), Security tools, Audit log |
@@ -603,6 +604,7 @@ To name some devices differently, give their group a policy with the setting **D
 | Asset tag | `{asset}` | A-1042 |
 | Initials and model, upper case | `{upper}{initials}-{model}` | ML-PIXEL-9 |
 | Initials and model, lower case | `{lower}{initials}-{model}` | ml-pixel-9 |
+| Initials, maker and short model, lower case | `{lower}{initials}-{maker}-{shortmodel}` | ml-dell-7440 |
 | Model and serial number, upper case | `{upper}{model}-{serial:6}` | LATITUDE-7440-3K2A91 |
 | Model and serial number, lower case | `{lower}{model}-{serial:6}` | latitude-7440-3k2a91 |
 | User and model | `{user}-{model}` | Mei-Lin-Pixel-9 |
@@ -622,6 +624,15 @@ To name some devices differently, give their group a policy with the setting **D
 - `{org}`, `{dept}` and `{team}` are short forms of your organization, the user's department and the device group:
   *Human Resources* becomes *HR*, *Finance* becomes *FIN*. Choose your own under
   **Settings → Branding → Short names**, such as `Human Resources = PEOPLE, Example Pte Ltd = EX`.
+- `{maker}` and `{shortmodel}` are short forms of the maker and model: *ASUSTeK COMPUTER INC.* becomes *ASUS*,
+  *ROG Flow Z13 GZ302EA_GZ302EA* becomes *Z13*, *Pixel 9* stays. Some PCs report a name that says little, such as
+  *Venus series*. Give that one a short form under **Short names** too, such as `Venus series = UM780`. Leave out commas
+  in the long name: *VMware, Inc.* is `VMware Inc.` there.
+- **A text for what is unknown:** `{initials|pc}` uses *pc* when the device has no user, so the device needn't wait for
+  one. Once it has a user, its name follows. It works with every placeholder except `{n}`, and comes last:
+  `{user:8:lower|pc}`.
+- **No repeated beginning:** `{hostname:once}` leaves out what the name says already. `{lower}{initials}-{hostname:once}`
+  makes *ml-pc1* of a computer called *PC1* and also of one called *ML-PC1*. Without `:once` the second is *ml-ml-pc1*.
 - **Letters** makes the whole name upper or lower case (`{upper}` or `{lower}` at the start of the template). For one
   placeholder write `{model:upper}` or `{user:8:lower}`.
 - Names have only plain letters and digits (ASCII), hyphens, dots and underscores. *Zoë* becomes *Zoe*, and other
@@ -693,7 +704,9 @@ ID, notes), or **Import from a CSV file** whose first row names the columns (`us
 required; `name`, `email`, `department`, `employee_id` and `notes` are optional, commas or
 semicolons). Users already here are left unchanged, and rows that aren't valid are listed with the
 reason. Open a user to see their devices, **Assign a device** (search, or pick one that nobody has),
-**Unassign** one, edit the details, disable or delete them. Deleting a user leaves their devices
+**Unassign** one, edit the details, disable or delete them. The list also links to each device's
+group, and a device's page links back: its user and its group are under its name, whichever part of the
+page is open. Names stay plain text for an account that may not open them. Deleting a user leaves their devices
 enrolled and unassigned. When the same hardware enrolls again, the new record keeps its user.
 Owner, Admin and Helpdesk can change users; every role can see them. A person who signed in
 through your identity provider (work account at enrollment or on the sign-in screen, or the single
@@ -747,6 +760,26 @@ The **Containers** section of Windows and Linux devices shows:
 while it restarts: the lists are the ones it gave last. The agent only reads all this and never starts or
 stops anything, and it never reports environment variables, Helm values or Kubernetes secrets. Devices
 whose agent is older show Docker and Podman only, or no section at all.
+
+### User groups
+
+**People → User groups** holds policies that follow people. Every device whose device user is in the group gets the group's policies beside those of its own device group, whatever device group that is. When the person leaves the group, or the device goes to somebody else, the device drops them at its next sync.
+
+![The Sales group: its people, the identity provider's group that fills it, the devices it reaches and its policies](images/console-user-groups.png)
+
+1. Name a group and press **Create**.
+2. **Add a person** by name, or enter a **group of the identity provider** (for Microsoft Entra ID its object ID). The box suggests groups MyDM saw at people's sign-ins. Before saving, the console says how many people join or leave and how many devices get or lose the group's policies.
+3. Under **Assignments**, add policies and press **Save and sign**. A policy's own page offers the same under **User groups**.
+
+What to know:
+
+- **Priority decides**, as between any two policies. New assignments start at 200 here and at 10 for device groups, so the person's setting wins. Give a hardening policy that must win a higher number. A device's **Effective policy** names the user group a setting came from.
+- **A policy goes to device groups or to user groups, not to both**, and has the same version in every user group. To use one in both, stack a second policy on it.
+- **Settings about the device itself** can't come through a user group: disk encryption, agent settings, update servers, kiosks, sign-in and administrator accounts, and drivers. The console says which setting is in the way.
+- **Agents before 26.12.17** get only their device group's policies. The device's page says so.
+- **MyDM learns a person's groups when they sign in.** Somebody taken out of a group at the identity provider keeps its policies until their next sign-in. **Settings → Device users → Groups from the identity provider count for** sets a limit in days, after which groups that no sign-in confirmed stop counting. People added by hand stay.
+- **Helpdesk** can't assign a device to a person whose user groups carry policies, because that changes what the device gets. An Owner can allow it under **Settings → Device users**. Admins limited to some device groups can't use user groups.
+- A group with policies can't be deleted: take the policies off first. Disabled people are in no group.
 
 ### Compliance
 
@@ -1421,7 +1454,19 @@ Everything about apps is on one page, in the order you use it:
    devices. This publishes a new signed version of the policy.
 5. **The policy's page**: assign the policy to device groups (**Device groups** section). The
    policy's **Apps in this policy** section lists its apps with **Configure rollout**, **Pause** or
-   **Resume**, **Urgent push** and **Remove**.
+   **Resume**, **Urgent push** and **Remove**. **State** says whether an app is in the published version or only in the next one.
+   An app added before any of its versions was approved is listed there too, from whichever feed it
+   comes: its state says when its quarantine ends and whether it then needs your approval. **Review**
+   opens its page, **Approve early** approves it now (it asks for a reason), and the bin takes it off
+   the list. Once approved it goes into a new version of the policy by itself; then move the device
+   groups to that version. **Not added** means that this failed, with the reason: fix it and use **Add
+   to policy** again.
+
+   Under **Settings in the next version** a tracked app is one short row: its version, what happens on
+   devices (**Install everywhere**, **Upgrade where installed**, **Offer in the app store** or **Remove
+   from devices**), a line saying what that means for devices with and without the app, and a bin. The rest of the setting is behind **Advanced**; the app's details and
+   approval are on its own page. **Remove from devices** isn't offered for EXE packages, which the agent
+   can't uninstall. Apps you don't track keep the full form.
 
 ![From a feed to a policy, step by step](images/console-apps-flow.gif)
 
@@ -1526,6 +1571,41 @@ to some groups) and are audited; on an offline server, type the package ID.
 
 ![Linking an installed app to a feed package](images/console-installed-apps-link.png)
 
+#### Remove an installed app through a policy
+
+**Remove via policy** uninstalls an app from the devices of a policy and keeps it uninstalled. The
+button is in **Apps → Installed**, in the catalog's **Seen on devices, not in the catalog**, and in the
+software list of a device's page. The app needn't be in your catalog or come from a feed.
+
+1. Press **Remove via policy** at the app and choose the policy.
+2. Check what it reaches: the devices with that policy that have the app now, and on Windows the
+   installed name it looks for. **Also other versions** replaces the version in the name by any text, so
+   *WinMerge 2.16.60 x64* also finds *WinMerge 2.16.40 x64*. Each app found that way is listed.
+3. **Apply it now to** gives the policy's groups the new version right away. Untick it to publish the
+   version only, and move the groups later on the policy's page.
+4. Press **Remove app**. Devices uninstall it at their next sync, and again if someone puts it back.
+
+![Remove an installed app: the policy, the devices that have it and the group that gets it now](images/console-remove-app-policy.png)
+
+| Devices | How the app is removed | Not removed |
+| --- | --- | --- |
+| Windows 10 and later | Windows Installer, or the quiet uninstaller the program registered | Programs without a quiet uninstaller, such as VLC and Google Chrome: the device reports *no silent uninstaller* |
+| Linux | `apt-get`, `dnf`, `yum` or `zypper`; packages that need the app go with it | Parts of the system, see below |
+| FreeBSD | `pkg delete` | Parts of the system, see below |
+| Android | Uninstalled and blocked | Apps that belong to the system |
+
+On Linux and FreeBSD, MyDM takes a package for an app when it has a program in the desktop's menu, when
+MyDM knows it, or when it is in your catalog. It takes everything else for a part of the system and
+refuses to remove it. To remove a command-line tool, link it to its package
+first, with **Link to package** on **Apps → Installed**; that puts it in the catalog.
+
+If the policy installs or updates the app today, that entry is taken out of it. If another policy of the
+same group does, MyDM refuses and names that policy, because devices would install and remove the app in
+turns. MyDM's own agent is never removed this way; [unenroll the device](#devices) for that. To stop
+removing an app, delete its entry (**Remove apps**, or the app's entry with **Uninstall and keep it
+uninstalled**) from the policy. That doesn't install the app again. Publishing needs `policy.publish`,
+applying it to groups also `group.assign`.
+
 **Games** lists the games that Steam, Epic Games, GOG, the Xbox app and Android have installed, which the
 list of installed apps often doesn't have. It is off at first: turn on **Report installed games** under
 **Settings → Enrollment and check-in → Agent timing**, for everyone or for one device group. Devices then
@@ -1566,7 +1646,8 @@ icon set chosen in the **MyDM agent** setting.
 **Add to a policy** on a tracked app's page puts its newest approved version into a policy: **Upgrade
 where installed** (only devices that already have the app get new versions; it is never installed
 fresh, never downgraded and never removed), **Install everywhere** (every device in the groups that
-have the policy) or **Offer in the app store**. Approved versions then reach each group by its
+have the policy) or **Offer in the app store** (nothing happens automatically: people install the app, and later each
+of its updates, from the App Store). Approved versions then reach each group by its
 rollout rules. Agents older than the upgrade setting report it unsupported and stay compliant.
 
 **Pause and roll back.** On a tracked app's page, **Pause rollout** stops automatic approval and
@@ -1884,7 +1965,7 @@ This walkthrough takes three apps from two kinds of source to the app store on d
    ![Approved versions](images/console-store-09-approved.png)
 
 5. **Offer it in the app store.** On the catalog row or the app's page, click **Add to policy**,
-   pick the policy and **Offer in the app store: users install it themselves**, then **Add**. This writes a `desktop.store_app@1` setting into a new signed version of the
+   pick the policy and **Offer in the app store**, then **Add**. This writes a `desktop.store_app@1` setting into a new signed version of the
    policy; later approved versions replace it by the group's rollout rules.
 
    ![Adding an app to a policy](images/console-store-10-offer.png)

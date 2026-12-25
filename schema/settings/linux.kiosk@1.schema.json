@@ -3,6 +3,7 @@
   "$id": "mdm:setting/linux.kiosk@1",
   "title": "Kiosk (Linux)",
   "description": "Turns a Linux PC into a kiosk running one app or a few. The apps are set here, with the package to install where they need one. The kiosk session is the cage Wayland compositor (installed by the agent where missing) running only the app, or the MyDM launcher with the listed apps. Works with GDM, LightDM and SDDM; each restriction is undone when the setting is dropped.",
+  "x-user-groups": false,
   "x-category": "Device",
   "x-platforms": [
     "linux"

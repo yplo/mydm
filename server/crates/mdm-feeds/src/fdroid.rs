@@ -623,6 +623,8 @@ pub fn resolve(
                 format: Format::Apk,
                 url: Some(join(base, &apk.file)),
                 embedded: None,
+                nested: None,
+                archive: None,
                 checksum: Some(Checksum {
                     algorithm: "sha256".into(),
                     hex: apk.sha256.clone(),

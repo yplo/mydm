@@ -21,6 +21,8 @@ mdm-edge.workspace = true
 mdm-feeds.workspace = true
 mdm-http.workspace = true
 mdm-pkginfo.workspace = true
+# Who signed the programs of an archive app.
+mdm-codesign.workspace = true
 mdm-apk.workspace = true
 rand.workspace = true
 rcgen.workspace = true

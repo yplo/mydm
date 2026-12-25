@@ -70,6 +70,7 @@ impl Role {
             "user.view",
             "user_sync.view",
             "app_control.view",
+            "usb.view",
             "script.view",
             "site.view",
             "sso.apps.view",
@@ -127,9 +128,11 @@ impl Role {
                 "user_sync.manage",
                 "user_sync.manage_apps",
                 "app_control.view",
+                "usb.view",
                 "app_control.manage",
                 "app_control.train",
                 "app_control.exception",
+                "usb.manage",
                 "script.view",
                 "script.view_output",
                 "script.edit",
@@ -150,6 +153,7 @@ impl Role {
                 "app.view",
                 "setting.view",
                 "app_control.view",
+                "usb.view",
                 "app_control.manage",
                 "app_control.train",
                 "script.view",
@@ -167,6 +171,7 @@ impl Role {
                 "content.upload",
                 "setting.view",
                 "app_control.view",
+                "usb.view",
             ],
             Role::Helpdesk => &[
                 "device.view",
@@ -190,8 +195,10 @@ impl Role {
                 "boot.view",
                 "boot.approve",
                 "app_control.view",
+                "usb.view",
                 "app_control.train",
                 "app_control.exception",
+                "usb.manage",
                 "script.view",
                 "script.run",
                 "sso.apps.view",
@@ -211,6 +218,7 @@ impl Role {
                 "audit.view",
                 "boot.view",
                 "app_control.view",
+                "usb.view",
                 "script.view",
                 "sso.apps.view",
             ],
@@ -517,6 +525,11 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         | "/api/v1/devices/{id}/app-control/suspend" => "app_control.train",
         "/api/v1/app-control/requests/{rid}/approve"
         | "/api/v1/app-control/requests/{rid}/deny" => "app_control.exception",
+        "/api/v1/usb/events" | "/api/v1/usb/models" | "/api/v1/usb/requests" if get => "usb.view",
+        "/api/v1/usb/requests/{rid}/approve"
+        | "/api/v1/usb/requests/{rid}/deny"
+        | "/api/v1/devices/{id}/usb/allow"
+        | "/api/v1/devices/{id}/usb/suspend" => "usb.manage",
         "/api/v1/scripts" | "/api/v1/scripts/{id}" => {
             if get {
                 "script.view"
@@ -570,9 +583,9 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         "/api/v1/policies/{id}/refresh-dependents"
         | "/api/v1/policy-templates/{id}/refresh-dependents" => "policy.edit",
         // Publishes the policy's next version with a tracked app in it.
-        "/api/v1/app-updates/sources/{id}/add-to-policy" | "/api/v1/apps/{id}/add-to-policy" => {
-            "policy.publish"
-        }
+        "/api/v1/app-updates/sources/{id}/add-to-policy"
+        | "/api/v1/apps/{id}/add-to-policy"
+        | "/api/v1/apps/{id}/waiting-policies/{policy_id}" => "policy.publish",
         // Puts the app on a block list, publishes it and the policies that use it (the handler
         // also checks group.assign before it moves groups).
         "/api/v1/apps/{id}/block" => "policy.publish",
@@ -726,7 +739,7 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         | "/api/v1/app-updates/matches"
         | "/api/v1/app-updates/outdated"
         | "/api/v1/app-feeds/presets" => "app.view",
-        "/api/v1/app-feeds/{id}/refresh" => "app.feed.manage",
+        "/api/v1/app-feeds/{id}/refresh" | "/api/v1/app-feeds/order" => "app.feed.manage",
         "/api/v1/app-feeds" | "/api/v1/app-feeds/{id}" => {
             if get {
                 "app.view"
@@ -764,6 +777,9 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
             }
         }
         "/api/v1/update-approvals/{id}" => "app.update.approve",
+        // Firmware of Linux devices: as drivers.
+        "/api/v1/firmware" | "/api/v1/firmware/{release_id}" => "app.view",
+        "/api/v1/firmware/approve" | "/api/v1/firmware/files" => "app.update.approve",
         // Driver updates: read like apps, approve like other update approvals.
         "/api/v1/drivers" | "/api/v1/drivers/lookups" | "/api/v1/drivers/packages" => "app.view",
         // Linux and FreeBSD driver packages (docs/design/driver-updates-on-every-platform.md).
@@ -865,6 +881,9 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
                 "app.feed.manage"
             }
         }
+        // Publishes a policy that uninstalls the app (the handler also checks group.assign and the
+        // caller's device-group scope before it moves groups).
+        "/api/v1/installed-apps/remove" => "policy.publish",
         // Matches are read-only, though a POST (the body names the apps).
         "/api/v1/installed-apps/matches" => "app.view",
         "/api/v1/app-updates/blocklist" => {
@@ -888,7 +907,7 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         // Windows services across the fleet (contract §26.4).
         "/api/v1/services" | "/api/v1/services/{name}/devices" => "device.view",
         "/api/v1/service-catalog" => "policy.view",
-        "/api/v1/apps/android" | "/api/v1/apps/desktop" => "app.upload",
+        "/api/v1/apps/android" | "/api/v1/apps/desktop" | "/api/v1/apps/archive" => "app.upload",
         // Agent and server updates (PLAN.md, "Agent and server updates from the console").
         "/api/v1/agent-updates" => "app.view",
         "/api/v1/deployments" => "app.view",
@@ -978,6 +997,25 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
             }
         }
         "/api/v1/end-users/import" => "user.manage",
+        // User groups (docs/design/user-groups.md): the handlers also refuse callers limited to
+        // device groups, and changes of who is in a group with policies without group.assign.
+        "/api/v1/user-groups" | "/api/v1/user-groups/{id}" => {
+            if get {
+                "user.view"
+            } else {
+                "user.manage"
+            }
+        }
+        "/api/v1/user-groups/{id}/members" | "/api/v1/user-groups/{id}/mappings" => "user.manage",
+        "/api/v1/user-groups/{id}/policies" => {
+            if get {
+                "group.view"
+            } else {
+                "group.assign"
+            }
+        }
+        "/api/v1/user-groups/{id}/effective-policy" => "group.view",
+        "/api/v1/identity-groups" | "/api/v1/end-users/{id}/user-groups" => "user.view",
         "/api/v1/end-users/{id}/password" => {
             if get {
                 "user.view"

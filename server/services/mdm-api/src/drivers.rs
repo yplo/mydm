@@ -433,6 +433,8 @@ pub struct NeedingHardware {
 #[derive(Serialize)]
 pub struct NeedingDevice {
     device_id: Uuid,
+    /// The device's name; null when it never sent one.
+    hostname: Option<String>,
     device_group_id: Option<Uuid>,
     hardware: Option<NeedingHardware>,
 }
@@ -458,6 +460,12 @@ pub async fn get(
     let fleet = db::fleet_hardware(&st.pool, st.tenant_id, groups.as_deref()).await?;
     let blocks = db::blocks(&st.pool, st.tenant_id).await?;
     let (_, needing) = split_blocked(&fleet, &blocks, &d);
+    let ids: Vec<Uuid> = fleet
+        .iter()
+        .map(|h| h.device_id)
+        .filter(|id| needing.contains(id))
+        .collect();
+    let mut names = db::device_names(&st.pool, st.tenant_id, &ids).await?;
     let devices = fleet
         .iter()
         .filter(|h| needing.contains(&h.device_id))
@@ -468,6 +476,7 @@ pub async fn get(
                 .find(|x| db::is_update(x, &d, d.version.as_deref().unwrap_or_default()));
             NeedingDevice {
                 device_id: h.device_id,
+                hostname: names.remove(&h.device_id),
                 device_group_id: h.device_group_id,
                 hardware: hit.map(|x| NeedingHardware {
                     name: x.name.clone(),
@@ -1025,10 +1034,14 @@ pub async fn sync_group(st: &AppState, group_id: Uuid, actor: &str) -> ApiResult
     // Linux and FreeBSD driver packages (docs/design/driver-updates-on-every-platform.md), kept
     // in the stored value beside Windows' list so a change to either makes a new version.
     let packages = crate::driver_packages::group_settings(st, group_id, &all_blocks).await?;
+    // Firmware of Linux devices (docs/design/linux-firmware-updates-fwupd.md), kept there too.
+    let firmware = crate::firmware::group_setting(st, group_id).await?;
     let mut conn = st.pool.acquire().await?;
     let existing = db::managed_policy(&mut conn, st.tenant_id, group_id).await?;
     drop(conn);
-    let empty = value["drivers"].as_array().is_none_or(|a| a.is_empty()) && packages.is_empty();
+    let empty = value["drivers"].as_array().is_none_or(|a| a.is_empty())
+        && packages.is_empty()
+        && firmware.is_none();
     if existing.is_none() && empty && all_blocks.is_empty() {
         return Ok(false);
     }
@@ -1038,6 +1051,9 @@ pub async fn sync_group(st: &AppState, group_id: Uuid, actor: &str) -> ApiResult
     }
     if !packages.is_empty() {
         value["packages"] = json!(packages);
+    }
+    if let Some(f) = firmware {
+        value["firmware"] = f;
     }
     if st.signer.is_none() {
         return Err(ApiError::Unavailable(
@@ -1108,7 +1124,15 @@ fn settings_of(value: &Value) -> ApiResult<Vec<Setting>> {
         .and_then(|o| o.remove("packages"))
         .and_then(|p| p.as_array().cloned())
         .unwrap_or_default();
+    let firmware = win.as_object_mut().and_then(|o| o.remove("firmware"));
     let mut out = vec![json!({"type": SETTING_TYPE, "value": win})];
+    if let Some(f) = firmware {
+        out.push(json!({
+            "type": mdm_core::fwupd::SETTING_TYPE,
+            "platforms": ["linux"],
+            "value": f,
+        }));
+    }
     let mut ids = std::collections::BTreeSet::new();
     for p in packages {
         let platform = if p["format"] == "pkg" {

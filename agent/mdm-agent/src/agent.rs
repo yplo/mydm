@@ -440,6 +440,10 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
     if let Err(e) = crate::app_control::sync(&client, &store.dir).await {
         out.problems.push(format!("app control reports: {e:#}"));
     }
+    // USB control: devices plugged in, blocks, users' requests and their decisions (§59).
+    if let Err(e) = crate::usb_control::sync(&client, &store.dir).await {
+        out.problems.push(format!("USB reports: {e:#}"));
+    }
     // Ransomware protection: programs stopped or reported since the last round (contract §47).
     if let Err(e) = crate::ransomware::sync(&client, &store.dir).await {
         out.problems.push(format!("ransomware reports: {e:#}"));
@@ -480,6 +484,7 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
         let mut m = m.clone();
         // Driver offers and downloads depend on this PC's hardware: read it once per process.
         crate::drivers::ensure_read(sys, &m);
+        crate::fwupd::ensure_read(sys, &m);
         let marked = crate::appstore::mark(&store.dir, &mut m);
         plugins::applications::components::mark(sys, &mut m, &st.applied);
         plugins::applications::package_set::mark(sys, &mut m);
@@ -498,6 +503,13 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
         });
         // Business hours and activity holds for the plugins that install updates.
         let gate = std::sync::Arc::new(crate::schedule::Gate::load(&store.dir, sys, &m));
+        // Asking the person before an update closes an app or the computer restarts (contract §56).
+        let prompts = std::sync::Arc::new(crate::install_prompts::Gate::load(
+            &store.dir,
+            sys,
+            &m,
+            Utc::now(),
+        ));
         // Install plans: ask about new versions before installing them (contract §38).
         let plan = std::sync::Arc::new(
             crate::install_plan::Gate::prepare(&client, &st, &store.dir, &m).await,
@@ -506,6 +518,7 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
         {
             let _current = crate::schedule::enter(gate.clone());
             let _plan = crate::install_plan::enter(plan.clone());
+            let _prompts = crate::install_prompts::enter(prompts.clone());
             // What the settings need first (contract §48), then the settings.
             let setup = crate::device_setup::prepare(&store.dir, sys, &m, now);
             let setup_changed = setup.changed;
@@ -521,9 +534,13 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
         }
         plan.settle(&out.settings);
         schedule_report(&mut out.settings, &gate);
-        if let Some(r) = crate::schedule::restart_round(&store.dir, sys, &gate) {
+        if let Some(r) =
+            crate::schedule::restart_round_asking(&store.dir, sys, &gate, Some(&prompts))
+        {
             tracing::info!(restart = %r, "update schedule");
         }
+        prompts.finish();
+        prompts.report(&mut out.settings);
         round_gate = Some(gate);
         // MyDM's own service: recovery, service SID, state folder (contract §26.2).
         let p = crate::protection::setting(&m);
@@ -533,6 +550,11 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
             p.service_lock,
             p.report_only,
             now.timestamp(),
+        ));
+        // "MyDM App Store" in the Start or app menu, unless the admin turned the store off.
+        out.problems.extend(crate::store_launcher::apply(
+            sys,
+            crate::local::ui_options(&m).show_app_store,
         ));
         // What this agent installed for which catalog app: app control's origin rules.
         let before = crate::app_origin::deviations(&store.dir);
@@ -548,6 +570,9 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
         // App control: the lists of every held setting together, pins, the program watcher.
         out.problems
             .extend(crate::app_control::configure(&store.dir, sys, &m));
+        // USB control: the winning setting, standing enforcement, every device present (§59).
+        out.problems
+            .extend(crate::usb_control::configure(&store.dir, sys, &m));
         out.problems.extend(crate::ransomware::configure(
             &store.dir, sys, &m, &st.server,
         ));
@@ -634,6 +659,7 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
     }
     // Offline codes used or refused since the last report (contract §27).
     let offline_events = crate::kiosk_unlock::pending_events(&store.dir);
+    let prompt_events = crate::install_prompts::pending_events(&store.dir);
     let report = ComplianceReport {
         observed_at: Some(now),
         merged_policy_sha256: st.merged_sha256.clone(),
@@ -648,9 +674,11 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
             })
             .chain(update_events)
             .chain(offline_events.iter().cloned())
+            .chain(prompt_events.iter().cloned())
             .collect(),
     };
     client.post("/device/v1/reports", &report).await?.ok()?;
+    crate::install_prompts::events_sent(&store.dir, &prompt_events);
     if let Err(e) = crate::kiosk_unlock::events_sent(&store.dir, offline_events.len()) {
         out.problems.push(format!("offline code events: {e:#}"));
     }
@@ -726,6 +754,10 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
         if let Some(s) = crate::device_setup::section(&store.dir, sys) {
             all.insert(mdm_core::device_setup::SECTION.into(), s);
         }
+        crate::usb_control::take_inventory_due();
+        if let Some(s) = crate::usb_control::inventory(&store.dir) {
+            all.insert(mdm_core::usb_control::SECTION.into(), s);
+        }
         crate::inventory::add_games(&mut all, sys, st.report_games, &st.inventory_hashes);
         let mut inv = crate::inventory::changed(all, &st.inventory_hashes);
         let mut resp = client.post("/device/v1/inventory", &inv).await?;
@@ -766,6 +798,56 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
                 },
                 // Not worth failing the round: the next inventory carries it anyway.
                 Err(e) => tracing::warn!(error = %format!("{e:#}"), "local accounts report"),
+            }
+        }
+    }
+    // A USB device came or went: the section `usb` goes alone, so the console's list of
+    // devices plugged in follows within a round (contract §59.4).
+    if crate::usb_control::take_inventory_due() {
+        if let Some(v) = crate::usb_control::inventory(&store.dir) {
+            let mut one = std::collections::BTreeMap::new();
+            one.insert(mdm_core::usb_control::SECTION.to_string(), v);
+            let inv = crate::inventory::changed(one, &st.inventory_hashes);
+            if !inv.sections.is_empty() {
+                match client
+                    .post("/device/v1/inventory", &inv)
+                    .await
+                    .and_then(|r| r.ok())
+                {
+                    Ok(resp) => match resp.json::<InventoryReportResponse>() {
+                        Ok(r) => st.inventory_hashes = r.hashes,
+                        Err(e) => tracing::warn!(error = %format!("{e:#}"), "USB inventory"),
+                    },
+                    // An older server refuses the section (400): the full inventory drops it.
+                    Err(e) => tracing::warn!(error = %format!("{e:#}"), "USB inventory"),
+                }
+            }
+        }
+    }
+
+    // How eBPF enforcement runs (BPF LSM on after a restart, programs refused by the verifier):
+    // the section goes alone when it changed, so the console doesn't wait for the next inventory
+    // (up to 6 hours). Unchanged, `changed` sends nothing.
+    if sys.platform() == mdm_core::Platform::Linux && cfg!(target_os = "linux") {
+        let mut one = std::collections::BTreeMap::new();
+        one.insert(
+            mdm_core::inventory::KERNEL_SECURITY_SECTION.to_string(),
+            serde_json::to_value(crate::ebpf::inventory(crate::ebpf::controls()))
+                .unwrap_or_default(),
+        );
+        let inv = crate::inventory::changed(one, &st.inventory_hashes);
+        if !inv.sections.is_empty() {
+            match client
+                .post("/device/v1/inventory", &inv)
+                .await
+                .and_then(|r| r.ok())
+            {
+                Ok(resp) => match resp.json::<InventoryReportResponse>() {
+                    Ok(r) => st.inventory_hashes = r.hashes,
+                    Err(e) => tracing::warn!(error = %format!("{e:#}"), "kernel security report"),
+                },
+                // An older server refuses the section (400): the full inventory drops it.
+                Err(e) => tracing::warn!(error = %format!("{e:#}"), "kernel security report"),
             }
         }
     }
@@ -896,6 +978,17 @@ async fn recover(
     Ok(out)
 }
 
+/// Whether a `reboot` sent with `when: allowed` has something to wait for: business hours, or the
+/// person's answer (Windows and Linux).
+fn waits_for_leave(st: &State, sys: &dyn Sys) -> bool {
+    let merged = held_merged(st, sys.platform());
+    crate::schedule::schedule(&merged).is_some()
+        || (matches!(
+            sys.platform(),
+            mdm_core::Platform::Windows | mdm_core::Platform::Linux
+        ) && crate::install_prompts::setting(&merged).is_some())
+}
+
 /// `mdm.update_schedule@1`'s report says what it holds back right now.
 fn schedule_report(reports: &mut [mdm_core::api::SettingReport], gate: &crate::schedule::Gate) {
     let held = gate.held();
@@ -999,10 +1092,7 @@ fn run_command(
         CommandType::Lock => run("tsdiscon.exe", &["console"]),
         // `when: allowed` with a schedule on the device: restart when business hours and activity
         // allow it, or at the deferral limit (docs/design/business-hours-and-activity-aware-updates.md).
-        CommandType::Reboot
-            if param("when") == "allowed"
-                && crate::schedule::schedule(&held_merged(st, sys.platform())).is_some() =>
-        {
+        CommandType::Reboot if param("when") == "allowed" && waits_for_leave(st, sys) => {
             crate::schedule::request_restart(dir, Utc::now());
             (
                 CommandStatus::Done,
@@ -1085,6 +1175,12 @@ fn run_command(
             crate::app_control::allow_command(dir, &c.params, Utc::now())
         }
         CommandType::RansomwareAction => crate::ransomware::command(dir, sys, &c.params),
+        CommandType::UsbControlAllow => {
+            crate::usb_control::allow_command(dir, sys, &c.params, Utc::now())
+        }
+        CommandType::UsbControlSuspend => {
+            crate::usb_control::suspend_command(dir, sys, &c.params, Utc::now())
+        }
         CommandType::AppControlSuspend => {
             crate::app_control::suspend_command(dir, &c.params, Utc::now())
         }
@@ -1256,7 +1352,9 @@ fn unenroll_steps(
         .into_iter()
         .chain(crate::device_setup::remove_all(dir, sys, keep))
         .chain(crate::app_control::teardown_all(sys))
+        .chain(crate::usb_control::teardown_all(dir, sys))
         .chain(crate::ransomware::teardown_all(sys))
+        .chain(crate::store_launcher::forget(sys))
         .collect();
     Ok((kept, errors))
 }
@@ -1361,12 +1459,19 @@ pub fn enforce_offline(
         safe_apply_minutes: agent_config::numbers(Some(&merged)).safe_apply_minutes,
     });
     let gate = std::sync::Arc::new(crate::schedule::Gate::load(&store.dir, sys, &merged));
+    let prompts = std::sync::Arc::new(crate::install_prompts::Gate::load(
+        &store.dir,
+        sys,
+        &merged,
+        Utc::now(),
+    ));
     // Install plans offline: `require` holds new versions, `prefer` installs them (contract §38).
     let plan = std::sync::Arc::new(crate::install_plan::Gate::offline(&store.dir, &merged));
     crate::app_control::before_installs(&store.dir, sys, &merged);
     let mut reports = {
         let _current = crate::schedule::enter(gate.clone());
         let _plan = crate::install_plan::enter(plan.clone());
+        let _prompts = crate::install_prompts::enter(prompts.clone());
         let now = crate::clock::now();
         let setup = crate::device_setup::prepare(&store.dir, sys, &merged, now);
         let setup_changed = setup.changed;
@@ -1383,9 +1488,11 @@ pub fn enforce_offline(
     };
     plan.settle(&reports);
     schedule_report(&mut reports, &gate);
-    if let Some(r) = crate::schedule::restart_round(&store.dir, sys, &gate) {
+    if let Some(r) = crate::schedule::restart_round_asking(&store.dir, sys, &gate, Some(&prompts)) {
         tracing::info!(restart = %r, "update schedule");
     }
+    prompts.finish();
+    prompts.report(&mut reports);
     gate.save();
     let p = crate::protection::setting(&merged);
     for problem in crate::protection::baseline(
@@ -1397,6 +1504,11 @@ pub fn enforce_offline(
     ) {
         tracing::warn!(%problem, "agent protection");
     }
+    if let Some(p) =
+        crate::store_launcher::apply(sys, crate::local::ui_options(&merged).show_app_store)
+    {
+        tracing::warn!(problem = %p, "app store menu entry");
+    }
     for p in crate::app_origin::update(&store.dir, sys, &st.applied) {
         tracing::warn!(problem = %p, "install origins");
     }
@@ -1405,6 +1517,9 @@ pub fn enforce_offline(
     }
     for p in crate::app_control::configure(&store.dir, sys, &merged) {
         tracing::warn!(problem = %p, "app control");
+    }
+    for p in crate::usb_control::configure(&store.dir, sys, &merged) {
+        tracing::warn!(problem = %p, "USB control");
     }
     for p in crate::ransomware::configure(&store.dir, sys, &merged, &st.server) {
         tracing::warn!(problem = %p, "ransomware protection");
@@ -1438,6 +1553,20 @@ pub async fn run(store: &Store, sys: &dyn Sys) -> Result<()> {
     // Scripts: triggers (once, startup, sign-in, schedule) and the run queue.
     tokio::spawn(crate::scripts::watch(store.dir.clone(), nudge.clone()));
     crate::ransomware::on_incident(&store.dir, nudge.clone());
+    crate::usb_control::on_block(nudge.clone());
+    // BPF LSM programs: loaded and proven at start, checked again daily (docs/design/
+    // linux-enforcement-with-ebpf.md); without them fanotify and udev do the work.
+    if sys.platform() == mdm_core::Platform::Linux {
+        tokio::spawn(async {
+            loop {
+                let ks = tokio::task::spawn_blocking(crate::ebpf::start).await;
+                if let Ok(ks) = ks {
+                    tracing::info!(bpf_lsm = ?ks.bpf_lsm, detail = ?ks.detail, "kernel security");
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(24 * 3600)).await;
+            }
+        });
+    }
     {
         let local = local.clone();
         tokio::spawn(async move {
@@ -1471,6 +1600,10 @@ pub async fn run(store: &Store, sys: &dyn Sys) -> Result<()> {
                     }
                     // Second-factor lockouts and bypasses count the same way (contract §35).
                     crate::signin_factors::tick(&d);
+                    // A snooze or countdown ended, or nobody uses the computer any more.
+                    if crate::install_prompts::tick(&d, &crate::sys::OsSys::new(), Utc::now()) {
+                        n.notify_one();
+                    }
                     // Messages from IT no tray showed (contract §60).
                     crate::user_messages::tick(&d, &crate::sys::OsSys::new(), Utc::now());
                     crate::removal::tick(&d);

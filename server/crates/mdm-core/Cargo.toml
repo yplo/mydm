@@ -34,9 +34,13 @@ url.workspace = true
 uuid.workspace = true
 x25519-dalek.workspace = true
 zeroize.workspace = true
+# Reading apps that come as zip files (archive_app), for the agent, the API and staging.
+zip = { workspace = true, optional = true }
 
 [features]
 # XCCDF/OVAL rule import (server side only; agents don't need it).
 scap = ["dep:roxmltree"]
 # A software security key (fido::soft) for tests of the agent and the server.
 soft-fido = []
+# Listing and unpacking zip files (archive_app).
+archive = ["dep:zip"]

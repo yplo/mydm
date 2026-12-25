@@ -1,0 +1,424 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/desktop.usb_control@1",
+  "title": "USB devices (Windows, Linux)",
+  "description": "Records the USB devices people plug in and, in enforce mode, blocks them by type, vendor, product or serial number, or makes USB storage read-only. Keyboards, mice and hubs are always allowed unless a rule names them, so a policy can't lock people out.",
+  "x-category": "Security",
+  "x-platforms": [
+    "windows",
+    "linux"
+  ],
+  "x-impact": "In enforce mode a blocked device doesn't work: Windows doesn't install it, Linux doesn't let a driver use it. Read-only storage can be read but not written. Users are told as chosen and may ask for approval. Monitor and audit block nothing. On Windows blocks hold while the agent is stopped; on Linux new devices work again while the agent is stopped unless 'Keep new devices out' is on. Dropping the setting undoes every block.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android"
+  },
+  "x-merge": [],
+  "type": "object",
+  "properties": {
+    "mode": {
+      "type": "string",
+      "enum": [
+        "monitor",
+        "audit",
+        "enforce"
+      ],
+      "default": "monitor",
+      "title": "Mode",
+      "x-enum-descriptions": {
+        "monitor": "Record devices plugged in and out",
+        "audit": "Also record what would be blocked",
+        "enforce": "Block"
+      },
+      "x-stricter": {
+        "order": [
+          "monitor",
+          "audit",
+          "enforce"
+        ]
+      }
+    },
+    "default": {
+      "type": "string",
+      "enum": [
+        "allow",
+        "block"
+      ],
+      "title": "Devices no rule names",
+      "description": "Block = only the allow rules let devices in. Keyboards, mice and hubs stay allowed.",
+      "x-enum-descriptions": {
+        "allow": "Allowed",
+        "block": "Blocked"
+      },
+      "x-stricter": {
+        "order": [
+          "allow",
+          "block"
+        ]
+      },
+      "default": "allow"
+    },
+    "storage": {
+      "type": "string",
+      "enum": [
+        "allow",
+        "read_only",
+        "block"
+      ],
+      "default": "allow",
+      "title": "USB storage",
+      "description": "USB sticks and drives no rule names.",
+      "x-enum-descriptions": {
+        "allow": "Allowed",
+        "read_only": "Read only",
+        "block": "Blocked"
+      },
+      "x-stricter": {
+        "order": [
+          "allow",
+          "read_only",
+          "block"
+        ]
+      }
+    },
+    "classes": {
+      "type": "object",
+      "title": "Device types",
+      "description": "Types not set here follow 'Devices no rule names'.",
+      "properties": {
+        "phone_camera": {
+          "type": "string",
+          "enum": [
+            "allow",
+            "block"
+          ],
+          "title": "Phones and cameras (MTP, PTP)",
+          "x-enum-descriptions": {
+            "allow": "Allowed",
+            "block": "Blocked"
+          },
+          "x-stricter": {
+            "order": [
+              "allow",
+              "block"
+            ]
+          }
+        },
+        "wireless": {
+          "type": "string",
+          "enum": [
+            "allow",
+            "block"
+          ],
+          "title": "Bluetooth and wireless adapters",
+          "x-enum-descriptions": {
+            "allow": "Allowed",
+            "block": "Blocked"
+          },
+          "x-stricter": {
+            "order": [
+              "allow",
+              "block"
+            ]
+          }
+        },
+        "network": {
+          "type": "string",
+          "enum": [
+            "allow",
+            "block"
+          ],
+          "title": "Network adapters",
+          "x-enum-descriptions": {
+            "allow": "Allowed",
+            "block": "Blocked"
+          },
+          "x-stricter": {
+            "order": [
+              "allow",
+              "block"
+            ]
+          }
+        },
+        "printer": {
+          "type": "string",
+          "enum": [
+            "allow",
+            "block"
+          ],
+          "title": "Printers",
+          "x-enum-descriptions": {
+            "allow": "Allowed",
+            "block": "Blocked"
+          },
+          "x-stricter": {
+            "order": [
+              "allow",
+              "block"
+            ]
+          }
+        },
+        "audio": {
+          "type": "string",
+          "enum": [
+            "allow",
+            "block"
+          ],
+          "title": "Audio devices",
+          "x-enum-descriptions": {
+            "allow": "Allowed",
+            "block": "Blocked"
+          },
+          "x-stricter": {
+            "order": [
+              "allow",
+              "block"
+            ]
+          }
+        },
+        "video": {
+          "type": "string",
+          "enum": [
+            "allow",
+            "block"
+          ],
+          "title": "Webcams and video",
+          "x-enum-descriptions": {
+            "allow": "Allowed",
+            "block": "Blocked"
+          },
+          "x-stricter": {
+            "order": [
+              "allow",
+              "block"
+            ]
+          }
+        },
+        "smart_card": {
+          "type": "string",
+          "enum": [
+            "allow",
+            "block"
+          ],
+          "title": "Smart card readers",
+          "x-enum-descriptions": {
+            "allow": "Allowed",
+            "block": "Blocked"
+          },
+          "x-stricter": {
+            "order": [
+              "allow",
+              "block"
+            ]
+          }
+        },
+        "other": {
+          "type": "string",
+          "enum": [
+            "allow",
+            "block"
+          ],
+          "title": "Everything else",
+          "x-enum-descriptions": {
+            "allow": "Allowed",
+            "block": "Blocked"
+          },
+          "x-stricter": {
+            "order": [
+              "allow",
+              "block"
+            ]
+          }
+        }
+      }
+    },
+    "rules": {
+      "type": "array",
+      "maxItems": 2000,
+      "title": "Device rules",
+      "description": "Rules by ID win over the device types. The most specific rule wins: serial number, then product, then vendor; an allow rule wins a tie.",
+      "x-key": [
+        "id"
+      ],
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "action",
+          "match"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "title": "Rule ID"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "allow",
+              "block",
+              "read_only"
+            ],
+            "title": "Action",
+            "x-enum-descriptions": {
+              "allow": "Allow",
+              "block": "Block",
+              "read_only": "Read only (storage)"
+            }
+          },
+          "match": {
+            "type": "object",
+            "required": [
+              "vendor_id"
+            ],
+            "title": "Device",
+            "properties": {
+              "vendor_id": {
+                "type": "string",
+                "pattern": "^[0-9A-Fa-f]{4}$",
+                "minLength": 4,
+                "maxLength": 4,
+                "title": "Vendor ID",
+                "description": "Four hex digits, e.g. 0781."
+              },
+              "product_id": {
+                "type": "string",
+                "pattern": "^[0-9A-Fa-f]{4}$",
+                "minLength": 4,
+                "maxLength": 4,
+                "title": "Product ID",
+                "description": "Empty = every product of the vendor."
+              },
+              "serial": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 126,
+                "title": "Serial number",
+                "description": "One device only. Needs a product ID."
+              }
+            }
+          },
+          "until": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Until",
+            "description": "The rule stops counting then; at most 90 days ahead."
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Note"
+          }
+        }
+      }
+    },
+    "strict_input": {
+      "type": "boolean",
+      "default": false,
+      "title": "Block new keyboards and mice",
+      "description": "Input devices that weren't plugged in when the setting first applied are blocked until allowed, against devices that pretend to be keyboards.",
+      "x-stricter": {
+        "order": "on"
+      }
+    },
+    "apply_to_connected": {
+      "type": "boolean",
+      "default": true,
+      "title": "Also block devices already plugged in",
+      "x-stricter": {
+        "order": "on"
+      }
+    },
+    "report_serials": {
+      "type": "boolean",
+      "default": true,
+      "title": "Send serial numbers"
+    },
+    "notify": {
+      "type": "object",
+      "title": "Messages",
+      "properties": {
+        "user_style": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 3,
+          "default": [
+            "notification",
+            "tray"
+          ],
+          "title": "Tell the user with",
+          "items": {
+            "type": "string",
+            "enum": [
+              "notification",
+              "dialog",
+              "tray"
+            ],
+            "x-enum-descriptions": {
+              "notification": "A notification",
+              "dialog": "A dialog box with Request approval",
+              "tray": "The Blocked list in the tray"
+            }
+          },
+          "description": "Empty = users are not told."
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 500,
+          "title": "Message to users"
+        },
+        "include_user": {
+          "type": "boolean",
+          "default": true,
+          "title": "Name the signed-in user in events"
+        },
+        "min_interval_minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1440,
+          "default": 10,
+          "title": "Collapse repeats within",
+          "x-unit": "minutes"
+        },
+        "admin_on_block": {
+          "type": "boolean",
+          "default": true,
+          "title": "Send blocks to admins at once"
+        }
+      }
+    },
+    "exceptions_allowed": {
+      "type": "boolean",
+      "default": true,
+      "title": "Users may request approval"
+    },
+    "request_durations_minutes": {
+      "type": "array",
+      "maxItems": 8,
+      "default": [
+        60,
+        480,
+        1440,
+        10080
+      ],
+      "title": "Durations users may ask for",
+      "items": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 129600,
+        "x-unit": "minutes"
+      }
+    },
+    "fail_closed": {
+      "type": "boolean",
+      "default": false,
+      "title": "Keep new devices out while the agent is stopped (Linux)",
+      "description": "Off: if the agent stops, new USB devices work again, so nobody is left without a keyboard. On: they stay out until the agent runs again.",
+      "x-stricter": {
+        "order": "on"
+      }
+    }
+  }
+}

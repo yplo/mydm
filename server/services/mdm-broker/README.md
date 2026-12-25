@@ -4,6 +4,8 @@ MQTT 3.1.1 over TLS for devices (`MDM_BROKER_LISTEN`, default `127.0.0.1:8883`).
 
 The server is our own, built on the `rumqttc` packet codec. A device logs in with its client certificate (the same identity as the device API), and topic ACLs limit it to `mdm/v1/{tenant}/dev/{id}/cmd|msg` and its groups' `…/grp/{group}/notify` for subscribing, and its own `ack` and `status` for publishing. Never add a wildcard grant.
 
+Command results a device publishes on `ack` are not recorded here: the broker puts those for the device's own open commands into the ingest queue, and `mdm-device` applies them as it does results sent over HTTPS (`sync::apply_acks`). None of MyDM's own agents uses the topic yet; they report over HTTPS.
+
 <!-- toc:begin -->
 **Contents**
 

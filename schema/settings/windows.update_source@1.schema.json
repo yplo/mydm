@@ -3,6 +3,7 @@
   "$id": "mdm:setting/windows.update_source@1",
   "title": "Windows Update from the MDM (WSUS channel)",
   "description": "Points Windows Update at the MDM's built-in WSUS endpoint, the same way Group Policy would point it at a WSUS server. Windows Update then finds, downloads and installs the updates approved in this group's \"Windows updates\" setting from the MDM, and reports the results back. Nothing else is offered, and with \"Block Microsoft's servers\" on, Windows Update never contacts Microsoft. The agent keeps scanning offline as a check and installs approved updates itself if they are still missing. Removing the setting puts Windows Update's previous settings back.",
+  "x-user-groups": false,
   "x-category": "Updates",
   "x-platforms": [
     "windows"

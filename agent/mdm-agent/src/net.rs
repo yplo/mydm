@@ -529,6 +529,13 @@ impl Resp {
     }
 }
 
+/// No answer from `base`, for people: the address they can look up, without the request's own URL
+/// (`mdm_core::device_address`).
+fn unreachable(e: reqwest::Error, base: &str) -> anyhow::Error {
+    let base = mdm_core::device_address::shown(base);
+    anyhow::Error::new(e.without_url()).context(format!("cannot reach {base}"))
+}
+
 impl Client {
     pub fn new(base: &str, tls: Option<Tls>, bearer: Option<String>) -> Result<Self> {
         let base = base.trim_end_matches('/').to_string();
@@ -608,10 +615,7 @@ impl Client {
     }
 
     async fn answer(&self, r: reqwest::RequestBuilder) -> Result<Resp> {
-        let resp = r
-            .send()
-            .await
-            .with_context(|| format!("cannot reach {}", self.base))?;
+        let resp = r.send().await.map_err(|e| unreachable(e, &self.base))?;
         let status = resp.status();
         let h = resp.headers();
         let etag = h
@@ -656,10 +660,7 @@ impl Client {
         if let Some(t) = &self.bearer {
             r = r.bearer_auth(t);
         }
-        let mut resp = r
-            .send()
-            .await
-            .with_context(|| format!("cannot reach {}", self.base))?;
+        let mut resp = r.send().await.map_err(|e| unreachable(e, &self.base))?;
         let status = resp.status();
         let retry_after = retry_after(resp.headers());
         if !status.is_success() {
@@ -719,10 +720,7 @@ impl Client {
         if let Some(t) = &self.bearer {
             r = r.bearer_auth(t);
         }
-        let mut resp = r
-            .send()
-            .await
-            .with_context(|| format!("cannot reach {}", self.base))?;
+        let mut resp = r.send().await.map_err(|e| unreachable(e, &self.base))?;
         let status = resp.status();
         let retry_after = retry_after(resp.headers());
         if !status.is_success() {
@@ -802,7 +800,10 @@ pub async fn fetch_pinned_root(base: &str, pin: &str) -> Result<String> {
     let pin = pin.trim().to_ascii_lowercase().replace(':', "");
     let chain = seen.lock().unwrap().clone();
     if chain.is_empty() {
-        bail!("cannot reach {base} over TLS");
+        bail!(
+            "cannot reach {} over TLS",
+            mdm_core::device_address::shown(base)
+        );
     }
     for der in &chain {
         if sha256_hex(der) == pin {

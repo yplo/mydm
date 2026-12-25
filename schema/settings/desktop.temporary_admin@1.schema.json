@@ -3,6 +3,7 @@
   "$id": "mdm:setting/desktop.temporary_admin@1",
   "title": "Temporary admin rights (Windows and Linux)",
   "description": "Signed-in users can ask for local administrator rights for a limited time, from the MyDM tray app or with `mydm-agent admin request`. An admin approves or denies the request in the console (Admin rights page), or the accounts and groups listed here get the rights at once. The agent adds the account to the local Administrators group (Linux: a sudo rule for the account) and takes it out again when the time runs out, also when the device is offline. Every request, decision, grant and removal is in the audit log.",
+  "x-user-groups": false,
   "x-category": "Security",
   "x-platforms": [
     "windows",

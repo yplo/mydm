@@ -542,6 +542,60 @@ async fn a_rule_names_new_devices(opts: PgPoolOptions, connect: PgConnectOptions
     assert_eq!(s, StatusCode::BAD_REQUEST, "an off rule can't be applied");
 }
 
+/// A device without a user gets the fallback, and what its own name says already isn't repeated.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn devices_without_a_user_are_named_too(opts: PgPoolOptions, connect: PgConnectOptions) {
+    let l = lab(opts, connect).await;
+    let (old, _) = enroll(&l, "windows", "SER-5000", "LYP-Old").await;
+    rule(&l, "{lower}{initials|lyp}-{hostname:once}", true).await;
+    let (_, p) = admin(
+        &l.api,
+        Method::POST,
+        "/api/v1/naming-rules/preview",
+        Some(json!({"template": "{lower}{initials|lyp}-{hostname:once}"})),
+    )
+    .await;
+    assert_eq!(p["items"][0]["name"], "lyp-old", "{p}");
+    assert_eq!(p["items"][0]["missing"], json!([]), "{p}");
+    let (pc, cred) = enroll(&l, "windows", "SER-5001", "LYP-QuietLakeMF1").await;
+    assert_eq!(round(&l).await, 1);
+    assert_eq!(shown(&l, &pc).await, "lyp-quietlakemf1");
+    assert_eq!(shown(&l, &old).await, "LYP-Old", "enrolled before the rule");
+
+    // Once it has a user the name follows.
+    let mei = user(&l, "mei.lin", "Mei Lin").await;
+    assign(&l, &pc, &mei).await;
+    assert_eq!(round(&l).await, 1);
+    assert_eq!(shown(&l, &pc).await, "ml-lyp-quietlakemf1");
+
+    // Short maker and model, with a short form an admin chose for a model.
+    let (s, v) = admin(
+        &l.api,
+        Method::PATCH,
+        "/api/v1/settings",
+        Some(json!({"values": {"branding.short_names": "Venus series = UM780"}})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let id = rule(&l, "{lower}{initials|lyp}-{maker}-{shortmodel}", true).await;
+    inventory(
+        &l,
+        &cred,
+        json!({"hardware": {"manufacturer": "Micro Computer (HK) Tech Limited", "model": "Venus series"}}),
+    )
+    .await;
+    assert_eq!(round(&l).await, 0, "a saved rule renames nothing");
+    let (s, v) = admin(
+        &l.api,
+        Method::POST,
+        &format!("/api/v1/naming-rules/{id}/apply"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!((s, &v["renamed"]), (StatusCode::OK, &json!(1)), "{v}");
+    assert_eq!(shown(&l, &pc).await, "ml-minisforum-um780");
+}
+
 #[sqlx::test(migrator = "mdm_db::MIGRATOR")]
 async fn policies_carry_naming_rules_and_change_host_names_once(
     opts: PgPoolOptions,

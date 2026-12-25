@@ -10,6 +10,7 @@ import { CredentialRequestsPage } from "./credentialRequests";
 import { UpgradeBanner } from "./upgradeWizard";
 import { CertHealthBanner } from "./certAuthorities";
 import { RansomwarePage, RansomwareWarning } from "./ransomware";
+import { UsbPage } from "./usbDevices";
 import { ImpersonationBanner } from "./impersonate";
 import { SessionTimeout } from "./sessionTimeout";
 import { StrictMode, useEffect, useRef, useState } from "react";
@@ -25,6 +26,7 @@ import { fillRegionFromBrowser } from "./region";
 import { SettingsPage } from "./settings";
 import { SecurityToolsPage } from "./security";
 import { EndUserDetail, EndUsers } from "./endUsers";
+import { UserGroups } from "./userGroups";
 import { UserSyncPage } from "./userSync";
 import { CompliancePage } from "./compliance";
 import { AdminRights } from "./adminAccess";
@@ -41,6 +43,7 @@ import { AdminTemplates } from "./admx";
 import { AppPage, AppsPage, AppUpdateRedirect, appsRedirect } from "./apps";
 import { DriverUpdates } from "./drivers";
 import { DriverPackages } from "./driverPackages";
+import { FirmwareUpdates } from "./firmwareUpdates";
 import { PolicyCompare } from "./policyCompare";
 import { DeviceDetail, Devices, Enrollment, Groups, Policies, PolicyEditor } from "./pages";
 import { applySavedTheme, LanguageSwitch, Note, PageHeader, ThemeSwitch } from "./ui";
@@ -188,7 +191,7 @@ function App() {
       );
       break;
     case "device":
-      body = <DeviceDetail id={arg} tab={route.split("/")[2]} canWipe={can(me, "device.wipe")} canAssign={can(me, "user.manage")} canSeeUsers={can(me, "user.view")} canResetFactors={can(me, "end_user.factors.manage")} canResetPasswords={can(me, "device.password_reset")} scriptPerms={scriptPerms(me)} canSeeSync={can(me, "user_sync.view")} canManageSync={can(me, "user_sync.manage")} canManageBoot={can(me, "boot.manage")} canLocate={can(me, "device.locate")} canLostMode={can(me, "device.lost_mode")} canSetup={can(me, "device.setup")} canReconnect={can(me, "device.reconnect")} canRename={can(me, "device.command")} canSeeRansomware={can(me, "ransomware.view")} canManageRansomware={can(me, "ransomware.manage")} go={go} />;
+      body = <DeviceDetail id={arg} tab={route.split("/")[2]} canWipe={can(me, "device.wipe")} canAssign={can(me, "user.manage")} canSeeUsers={can(me, "user.view")} canResetFactors={can(me, "end_user.factors.manage")} canResetPasswords={can(me, "device.password_reset")} scriptPerms={scriptPerms(me)} canSeeSync={can(me, "user_sync.view")} canManageSync={can(me, "user_sync.manage")} canManageBoot={can(me, "boot.manage")} canLocate={can(me, "device.locate")} canLostMode={can(me, "device.lost_mode")} canSetup={can(me, "device.setup")} canReconnect={can(me, "device.reconnect")} canRename={can(me, "device.command")} canSeeRansomware={can(me, "ransomware.view")} canManageRansomware={can(me, "ransomware.manage")} canSeeUsb={can(me, "usb.view")} canManageUsb={can(me, "usb.manage")} go={go} />;
       break;
     case "user-sync":
       body = <UserSyncPage query={route.split("?")[1]} canManage={can(me, "user_sync.manage")} canManageApps={can(me, "user_sync.manage_apps")} />;
@@ -198,6 +201,9 @@ function App() {
       break;
     case "end-user":
       body = <EndUserDetail id={arg} go={go} canManage={can(me, "user.manage")} canResetFactors={can(me, "end_user.factors.manage")} canSeeSso={can(me, "sso.apps.view")} canEndSso={can(me, "sso.sessions.manage")} canSeeSync={can(me, "user_sync.view")} canManageSync={can(me, "user_sync.manage")} />;
+      break;
+    case "user-groups":
+      body = <UserGroups id={arg} go={go} canManage={can(me, "user.manage")} canSeePolicies={can(me, "group.view")} />;
       break;
     case "groups":
       body = <Groups id={arg} go={go} />;
@@ -209,7 +215,7 @@ function App() {
       body = <PolicyCompare args={route.split("/").slice(1)} go={go} />;
       break;
     case "policy":
-      body = <PolicyEditor id={arg} canPublish={can(me, "policy.publish")} />;
+      body = <PolicyEditor id={arg} canPublish={can(me, "policy.publish")} canApprove={can(me, "app.update.approve")} />;
       break;
     case "templates":
       body = <AdminTemplates />;
@@ -245,10 +251,13 @@ function App() {
       body = <AppUpdateRedirect id={arg} />;
       break;
     case "drivers":
-      body = arg === "linux" || arg === "freebsd" ? <DriverPackages platform={arg} /> : <DriverUpdates />;
+      body = arg === "linux" || arg === "freebsd" ? <><DriverPackages platform={arg} />{arg === "linux" && <FirmwareUpdates />}</> : <DriverUpdates />;
       break;
     case "compliance":
       body = <CompliancePage part={arg} args={route.split("?")[0].split("/").slice(2)} query={route.split("?")[1]} go={go} can={(p) => can(me, p)} />;
+      break;
+    case "usb":
+      body = <UsbPage canManage={can(me, "usb.manage")} />;
       break;
     case "ransomware":
       body = <RansomwarePage canManage={can(me, "ransomware.manage")} />;

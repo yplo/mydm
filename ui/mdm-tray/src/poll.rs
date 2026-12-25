@@ -7,10 +7,10 @@
 
 use chrono::{DateTime, Utc};
 use mdm_core::app_control::{BlockedItem, BlockedList, UserStyle};
-use mdm_core::local::{AdminAccess, Compliance, Status, StoreState};
+use mdm_core::local::{AdminAccess, Compliance, Status, StoreState, UpdatePrompt};
 use mdm_core::removal::{RemovalStatus, RequestState};
 use mdm_ui_core::i18n::{tr, trf};
-use mdm_ui_core::{text, Client};
+use mdm_ui_core::{prompt, text, Client};
 use std::collections::BTreeSet;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
@@ -53,6 +53,13 @@ pub enum Cmd {
     /// Ask for the device's removal from management (the reason), or take the request back.
     RequestRemoval(String),
     WithdrawRemoval,
+    /// The answer to the question before updates and restarts (contract §56.6): go ahead, or
+    /// `later` (one of its kinds). `others_ok`: they were told that somebody else is signed in.
+    AnswerPrompt {
+        id: String,
+        later: Option<String>,
+        others_ok: bool,
+    },
     Quit,
 }
 
@@ -78,6 +85,12 @@ pub enum Event {
         title: String,
         body: String,
     },
+    /// Put the question before updates and restarts in front of the person (again).
+    Prompt(Box<UpdatePrompt>),
+    /// It is answered or no longer waits: take it off the screen.
+    PromptGone,
+    /// Restarting would end somebody else's session (the prompt's id): ask once more.
+    PromptOthers(String),
     /// App control: a program was just blocked and the policy wants a dialog box.
     #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
     BlockDialog(Box<BlockedItem>, Box<BlockedList>),
@@ -112,6 +125,9 @@ pub fn run(cmds: Receiver<Cmd>, emit: impl Fn(Event)) {
     let mut seen_blocks: BTreeSet<String> = BTreeSet::new();
     // Messages from IT already shown (ids), in case the service can't record it.
     let mut seen_messages: BTreeSet<String> = BTreeSet::new();
+    // The question before updates and restarts: when it was shown, and which one is on screen.
+    let mut prompts = prompt::Shown::default();
+    let mut prompt_open: Option<String> = None;
     loop {
         let mut now = fetch(&mut client);
         // Messages from IT: each shown once, then the service is told (contract §60). They are
@@ -131,6 +147,10 @@ pub fn run(cmds: Receiver<Cmd>, emit: impl Fn(Event)) {
             }
         }
         blocked_changes(last.as_ref(), now.as_ref(), &mut seen_blocks, first, &emit);
+        // An agent that can't be reached for a moment changes nothing about the question.
+        if let Some(s) = now.as_ref() {
+            prompt_changes(s.prompt.as_ref(), &mut prompts, &mut prompt_open, &emit);
+        }
         let admin_due = admin_at.is_none_or(|t| t.elapsed() >= ADMIN_EVERY)
             || admin
                 .as_ref()
@@ -361,6 +381,35 @@ pub fn run(cmds: Receiver<Cmd>, emit: impl Fn(Event)) {
                     }),
                 }
             }
+            Ok(Cmd::AnswerPrompt {
+                id,
+                later,
+                others_ok,
+            }) => {
+                let r = client
+                    .as_mut()
+                    .ok_or_else(|| anyhow::anyhow!("{}", tr("the MyDM agent isn't running")))
+                    .and_then(|c| c.prompt_answer(&id, later.as_deref(), others_ok));
+                let failed = match r {
+                    Ok(Ok(())) => None,
+                    Ok(Err(e)) if e.code == "others" => {
+                        emit(Event::PromptOthers(id));
+                        None
+                    }
+                    Ok(Err(e)) => prompt::refusal(&e),
+                    Err(e) => {
+                        client = None;
+                        Some(format!("{e:#}"))
+                    }
+                };
+                if let Some(body) = failed {
+                    emit(Event::Notify {
+                        title: "MyDM".into(), // product name
+                        body,
+                        warning: true,
+                    });
+                }
+            }
             Ok(Cmd::AdminEnd) => {
                 let r = client
                     .as_mut()
@@ -484,7 +533,43 @@ fn fetch(client: &mut Option<Client>) -> Option<Status> {
 
 /// Status has no PartialEq (wire type); its debug form is a full comparison.
 fn differs(a: &Option<Status>, b: &Option<Status>) -> bool {
-    format!("{a:?}") != format!("{b:?}")
+    steady(a) != steady(b)
+}
+
+/// The status without what moves with the clock alone ("in 1 hour" is a later time at every look),
+/// which would redraw the menu under the person's pointer every few seconds.
+fn steady(s: &Option<Status>) -> String {
+    let mut s = s.clone();
+    if let Some(p) = s.as_mut().and_then(|s| s.prompt.as_mut()) {
+        for l in &mut p.later {
+            if l.kind != "tomorrow" {
+                l.until = DateTime::UNIX_EPOCH;
+            }
+        }
+    }
+    format!("{s:?}")
+}
+
+/// The question before updates and restarts (contract §56.6): shown when it is due, and taken off
+/// the screen once it is put off, answered (also by somebody else signed in) or about something
+/// else.
+fn prompt_changes(
+    p: Option<&UpdatePrompt>,
+    shown: &mut prompt::Shown,
+    open: &mut Option<String>,
+    emit: &impl Fn(Event),
+) {
+    let asking = p.filter(|p| p.snoozed_until.is_none());
+    if open.is_some() && open.as_deref() != asking.map(|p| p.id.as_str()) {
+        *open = None;
+        emit(Event::PromptGone);
+    }
+    if shown.due(p, Utc::now()) {
+        if let Some(p) = p {
+            *open = Some(p.id.clone());
+            emit(Event::Prompt(Box::new(p.clone())));
+        }
+    }
 }
 
 /// What became of a removal request since the last look: declined, taken back by IT, or the
@@ -694,5 +779,64 @@ fn blocked_changes(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mdm_core::local::LaterChoice;
+    use std::cell::RefCell;
+
+    fn asked(id: &str) -> UpdatePrompt {
+        UpdatePrompt {
+            id: id.into(),
+            later: vec![LaterChoice {
+                kind: "one_hour".into(),
+                until: Utc::now(),
+            }],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_question_is_shown_once_and_taken_away() {
+        let seen = RefCell::new(vec![]);
+        let emit = |e: Event| {
+            seen.borrow_mut().push(match e {
+                Event::Prompt(p) => format!("ask {}", p.id),
+                Event::PromptGone => "gone".into(),
+                _ => "other".into(),
+            })
+        };
+        let (mut shown, mut open) = (prompt::Shown::default(), None);
+        let put_off = UpdatePrompt {
+            snoozed_until: Some(Utc::now()),
+            ..asked("a")
+        };
+        for p in [
+            Some(asked("a")),
+            Some(asked("a")),
+            Some(asked("b")),
+            Some(put_off),
+            None,
+        ] {
+            prompt_changes(p.as_ref(), &mut shown, &mut open, &emit);
+        }
+        assert_eq!(*seen.borrow(), ["ask a", "gone", "ask b", "gone"]);
+    }
+
+    #[test]
+    fn the_clock_alone_is_no_change() {
+        let at = |secs| {
+            let mut p = asked("a");
+            p.later[0].until += chrono::Duration::seconds(secs);
+            Some(Status {
+                prompt: Some(p),
+                ..Default::default()
+            })
+        };
+        assert!(!differs(&at(0), &at(5)));
+        assert!(differs(&at(0), &None));
     }
 }

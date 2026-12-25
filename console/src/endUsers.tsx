@@ -7,10 +7,11 @@ import { Fragment, useEffect, useState } from "react";
 import { SsoSessions } from "./ssoApps";
 import { EndUserSync } from "./userSync";
 import { Ban, CircleCheck, Contact, FileUp, KeyRound, Laptop, Link2, LogIn, RotateCcw, Save, Search, ShieldCheck, Trash2, Unlink, UserPlus, Users as UsersIcon } from "lucide-react";
-import { api, type Device, type EndUser } from "./api";
+import { api, type Device, type EndUser, type Group } from "./api";
 import { getAssertion } from "./webauthn";
 import { fail, Msg, useServerPage, useLoad, type Flash } from "./pages";
 import { InnerLink, PlatformIcon, Empty, nice, Note, ObjLink, Section, Status } from "./ui";
+import { GroupLink, groupsPath } from "./deviceLinks";
 import { usersFromCsv, type UserRow } from "./endUsersCsv";
 import { t, tn } from "./i18n";
 import { formChanges } from "./changes";
@@ -328,6 +329,7 @@ const rowOf = (u: EndUser): UserRow => ({ username: u.username, display_name: u.
 export function EndUserDetail({ id, go, canManage, canResetFactors = false, canSeeSso = false, canEndSso = false, canSeeSync = false, canManageSync = false }: { id: string; go: Go; canManage: boolean; canResetFactors?: boolean; canSeeSso?: boolean; canEndSso?: boolean; canSeeSync?: boolean; canManageSync?: boolean }) {
   const [u, err, reload] = useLoad<EndUser>(`/end-users/${id}`);
   const [devs, , reloadDevs] = useLoad<{ items: Device[] }>(`/devices?limit=200&hide_retired=true&primary_user_id=${id}`);
+  const [groups] = useLoad<Group[]>(groupsPath());
   const [form, setForm] = useState<UserRow | null>(null);
   const [msg, setMsg] = useState<Flash>(null);
   const [assigning, setAssigning] = useState(false);
@@ -396,6 +398,7 @@ export function EndUserDetail({ id, go, canManage, canResetFactors = false, canS
               <tr>
                 <th>{t("Device")}</th>
                 <th>{t("Serial / asset tag")}</th>
+                {groupsPath() && <th>{t("Group")}</th>}
                 <th>{t("Compliance")}</th>
                 <th />
               </tr>
@@ -413,6 +416,11 @@ export function EndUserDetail({ id, go, canManage, canResetFactors = false, canS
                     {d.serial ?? "—"}
                     {d.asset_tag && <div>{d.asset_tag}</div>}
                   </td>
+                  {groupsPath() && (
+                    <td>
+                      <GroupLink id={d.device_group_id} groups={groups} />
+                    </td>
+                  )}
                   <td>
                     <Status value={d.compliance} />
                   </td>

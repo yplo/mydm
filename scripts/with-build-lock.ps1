@@ -21,6 +21,14 @@
 # command, when a waiter takes its ticket, gets the lock, when its command ends, when it lets the
 # lock go and when it exits. A waiter that stays in the queue then shows which step it stopped at.
 # Writing that line may fail (another waiter writing at the same moment); a job never stops for it.
+#
+# Tests on Windows reach their PostgreSQL inside the Podman machine, and each new connection there
+# needs 512 KB of the machine's memory in one piece. When none is left, connections hang and tests
+# fail after 30 seconds with "pool timed out" or a 500. So before the command the script makes room
+# when there is little (it drops the machine's file cache and compacts its memory; nothing is
+# stopped), and after it says how many connections failed that way while the command ran. It does
+# this only while the machine runs, never starts it, and never fails a job over it.
+# MDM_BUILD_WSL names another WSL distribution; `none` turns it off.
 $lock = $env:MDM_BUILD_LOCK
 if (-not $lock) {
     $git = git -C $PSScriptRoot rev-parse --path-format=absolute --git-common-dir
@@ -75,6 +83,52 @@ try {
     $ticket.Dispose()
 }
 
+# Runs a shell script in the Podman machine and returns what it prints; nothing when the machine
+# isn't running or doesn't answer in time.
+$machine = if ($env:MDM_BUILD_WSL) { $env:MDM_BUILD_WSL } else { 'podman-machine-default' }
+function Invoke-Machine([string]$script, [int]$seconds) {
+    if ($machine -eq 'none') { return }
+    $run = {
+        param($arguments, $limit)
+        $start = [Diagnostics.ProcessStartInfo]::new('wsl.exe', $arguments)
+        $start.UseShellExecute = $false
+        $start.CreateNoWindow = $true
+        $start.RedirectStandardOutput = $true
+        $start.EnvironmentVariables['WSL_UTF8'] = '1'
+        $p = [Diagnostics.Process]::Start($start)
+        $text = $p.StandardOutput.ReadToEndAsync()
+        if (-not $p.WaitForExit($limit * 1000)) { $p.Kill(); return }
+        if ($p.ExitCode -eq 0 -and $text.Wait(2000)) { $text.Result }
+    }
+    try {
+        # `wsl -d` starts a stopped distribution, so look first.
+        $running = (& $run '--list --running --quiet' 10) -split '\r?\n' | ForEach-Object { $_.Trim() }
+        if ($running -notcontains $machine) { return }
+        $coded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($script))
+        & $run "-d $machine -u root -- sh -c `"echo $coded | base64 -d | sh`"" $seconds
+    } catch { }
+}
+
+# Free pieces of 512 KB, from /proc/buddyinfo (the columns after the zone are orders 0 to 10).
+$room = @'
+free() { awk '{ n += $12 + 2 * $13 + 4 * $14 + 8 * $15 } END { print n + 0 }' /proc/buddyinfo; }
+before=$(free)
+if [ "$before" -lt 256 ]; then
+  sync
+  echo 1 > /proc/sys/vm/drop_caches
+  echo 1 > /proc/sys/vm/compact_memory
+fi
+echo "$before $(free) $(date +%s)"
+'@ -replace "`r", ''
+$began = $null
+$made = "$(Invoke-Machine $room 60)".Trim() -split ' '
+if ($made.Count -eq 3) {
+    $began = $made[2]
+    if ($made[0] -ne $made[1]) {
+        Write-Output "Podman machine: made room for new connections ($($made[0]) free pieces of 512 KB, now $($made[1]))"
+    }
+}
+
 $code = 1
 Write-Step 'locked'
 try {
@@ -83,6 +137,16 @@ try {
     & $command @rest
     $code = $LASTEXITCODE
     Write-Step "ended with $code"
+    if ($began) {
+        $failed = "journalctl -k -o short-iso --since @$began 2>/dev/null | grep 'page allocation failure: order:7' | cut -c12-19 | tr '\n' ' '"
+        $times = "$(Invoke-Machine $failed 30)".Trim()
+        if ($times) {
+            $count = ($times -split ' ').Count
+            Write-Output "Podman machine: no 512 KB piece of memory left for a new connection while this ran, at $times"
+            Write-Output 'A test that failed at such a time with "pool timed out" or a 500 after 30 seconds lost its database connection: run it again before looking for a bug (docs/LAB-SETUP.md).'
+            Write-Step "lost connections into the Podman machine: $count"
+        }
+    }
 } finally {
     $handle.Dispose()
     Write-Step 'released'

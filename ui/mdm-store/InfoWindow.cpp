@@ -19,27 +19,6 @@ namespace MyDMStore
 {
     namespace
     {
-        std::wstring Str(JsonObject const& o, wchar_t const* key)
-        {
-            if (!o || !o.HasKey(key))
-                return {};
-            auto v = o.GetNamedValue(key);
-            return v.ValueType() == JsonValueType::String ? std::wstring(v.GetString()) : std::wstring();
-        }
-
-        JsonObject Obj(JsonObject const& o, wchar_t const* key)
-        {
-            if (!o || !o.HasKey(key) || o.GetNamedValue(key).ValueType() != JsonValueType::Object)
-                return nullptr;
-            return o.GetNamedObject(key);
-        }
-
-        bool Flag(JsonObject const& o, wchar_t const* key)
-        {
-            return o && o.HasKey(key) && o.GetNamedValue(key).ValueType() == JsonValueType::Boolean &&
-                   o.GetNamedBoolean(key);
-        }
-
         // A part id as the tray writes it: letters, digits and . _ - : only (it goes on a
         // command line).
         bool SafePart(std::wstring const& p)
@@ -52,46 +31,29 @@ namespace MyDMStore
             return true;
         }
 
-        JsonArray Arr(JsonObject const& o, wchar_t const* key)
+        // The caption a section is remembered by when the person folds it: without its count, which
+        // changes while apps are installed.
+        std::wstring Fold(std::wstring title)
         {
-            if (!o || !o.HasKey(key) || o.GetNamedValue(key).ValueType() != JsonValueType::Array)
-                return JsonArray();
-            return o.GetNamedArray(key);
+            auto at = title.rfind(L" (");
+            return at == std::wstring::npos ? title : title.substr(0, at);
         }
 
-        TextBlock Words(std::wstring const& text, double size = 14, bool dim = false)
+        FrameworkElement RowIcon(std::wstring const& name)
         {
-            TextBlock t;
-            t.Text(text);
-            t.FontSize(size);
-            t.TextWrapping(TextWrapping::Wrap);
-            if (dim)
-                t.Opacity(0.7);
-            return t;
+            auto i = Icon(name);
+            if (!i)
+                return nullptr;
+            i.Style(Look(L"MyIcon-off"));
+            i.VerticalAlignment(VerticalAlignment::Center);
+            return i;
         }
 
-        // The status tones of every MyDM app: green meets policy, amber needs attention, blue
-        // syncing, grey not managed.
-        Brush Tone(std::wstring const& tone)
+        ColumnDefinition Column(double share)
         {
-            Windows::UI::Color c{ 255, 0x70, 0x70, 0x70 };
-            if (tone == L"good")
-                c = { 255, 0x10, 0x7C, 0x10 };
-            else if (tone == L"attention")
-                c = { 255, 0xC1, 0x6B, 0x00 };
-            else if (tone == L"busy")
-                c = { 255, 0x00, 0x67, 0xC0 };
-            return SolidColorBrush(c);
-        }
-
-        FrameworkElement Dot(std::wstring const& tone)
-        {
-            Shapes::Ellipse e;
-            e.Width(10);
-            e.Height(10);
-            e.Fill(Tone(tone));
-            e.VerticalAlignment(VerticalAlignment::Center);
-            return e;
+            ColumnDefinition c;
+            c.Width(share > 0 ? GridLengthHelper::FromValueAndType(share, GridUnitType::Star) : GridLengthHelper::Auto());
+            return c;
         }
 
         // The tray prints errors on the same pipe before or after the JSON: take the object.
@@ -110,26 +72,18 @@ namespace MyDMStore
 
     InfoWindow::InfoWindow(std::wstring tab) : current(std::move(tab))
     {
-        window.Title(L"MyDM");
-        if (HICON icon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1)))
-            window.AppWindow().SetIcon(GetIconIdFromIcon(icon));
-        window.AppWindow().Resize({ 760, 620 });
-        MarkWindow(window, InfoKind);
-
-        nav.PaneDisplayMode(NavigationViewPaneDisplayMode::Top);
-        nav.IsBackButtonVisible(NavigationViewBackButtonVisible::Collapsed);
-        nav.IsSettingsVisible(false);
+        auto frame = MakeFrame(window, L"MyDM", InfoKind, 920, 700, 720);
+        nav = frame.nav;
         nav.SelectionChanged([this](auto&&, NavigationViewSelectionChangedEventArgs const& e) {
             if (auto item = e.SelectedItem().try_as<NavigationViewItem>())
             {
                 current = unbox_value<hstring>(item.Tag()).c_str();
                 ShowTab();
+                scroll.ChangeView(nullptr, 0.0, nullptr, true);
             }
         });
-        scroll.Padding(ThicknessHelper::FromLengths(28, 16, 28, 24));
         nav.Content(scroll);
-        window.Content(nav);
-        scroll.Content(Words(L"…", 14, true));
+        scroll.Content(Words(L"…", L"MyBodyDim"));
 
         refresh.Interval(std::chrono::seconds(10));
         refresh.Tick([this](auto&&, auto&&) { Load(); });
@@ -151,7 +105,7 @@ namespace MyDMStore
         if (!o)
         {
             if (!info)
-                scroll.Content(Words(L"…", 14, true));
+                scroll.Content(Words(L"…", L"MyBodyDim"));
             co_return;
         }
         // Redraw only when something changed, so a reload doesn't move the person's scroll.
@@ -180,6 +134,7 @@ namespace MyDMStore
         {
             shown = ids;
             nav.MenuItems().Clear();
+            nav.FooterMenuItems().Clear();
             for (auto const& v : tabs)
             {
                 if (v.ValueType() != JsonValueType::Object)
@@ -188,7 +143,10 @@ namespace MyDMStore
                 NavigationViewItem item;
                 item.Content(box_value(Str(t, L"title")));
                 item.Tag(box_value(hstring(Str(t, L"id"))));
-                nav.MenuItems().Append(item);
+                if (auto icon = Icon(Str(t, L"icon")))
+                    item.Icon(icon);
+                // About goes to the foot of the navigation, where Windows' apps have it.
+                (Str(t, L"id") == L"about" ? nav.FooterMenuItems() : nav.MenuItems()).Append(item);
                 if (Str(t, L"id") == current)
                     nav.SelectedItem(item);
             }
@@ -205,23 +163,16 @@ namespace MyDMStore
         if (!tab)
             return;
         StackPanel page;
-        page.Spacing(14);
-        page.MaxWidth(720);
-        page.HorizontalAlignment(HorizontalAlignment::Left);
+        page.Spacing(4);
+        // On the page, not the viewer: rows then scroll all the way to the window's edge.
+        page.Margin(ThicknessHelper::FromLengths(36, 24, 36, 36));
+        page.MaxWidth(1000);
 
-        auto head = Str(tab, L"headline");
-        if (!head.empty())
-        {
-            StackPanel line;
-            line.Orientation(Orientation::Horizontal);
-            line.Spacing(10);
-            if (!Str(tab, L"tone").empty())
-                line.Children().Append(Dot(Str(tab, L"tone")));
-            auto h = Words(head, 20);
-            h.FontWeight(Windows::UI::Text::FontWeight{ 600 });
-            line.Children().Append(h);
-            page.Children().Append(line);
-        }
+        auto title = Words(Str(tab, L"title"), L"MyTitle");
+        title.Margin(ThicknessHelper::FromLengths(0, 0, 0, 16));
+        Automation::AutomationProperties::SetHeadingLevel(title, Automation::Peers::AutomationHeadingLevel::Level1);
+        page.Children().Append(title);
+        page.Children().Append(Hero(tab));
 
         // The box that makes the next switch apply only to this PC (settings sync).
         auto scope = Str(tab, L"choice_scope");
@@ -230,128 +181,195 @@ namespace MyDMStore
             CheckBox box;
             box.Content(box_value(scope));
             box.IsChecked(here);
+            box.Margin(ThicknessHelper::FromLengths(0, 8, 0, 0));
             box.Checked([this](auto&&, auto&&) { here = true; });
             box.Unchecked([this](auto&&, auto&&) { here = false; });
             page.Children().Append(box);
         }
 
+        bool folds = current == L"settings";
         for (auto const& sv : Arr(tab, L"sections"))
         {
             if (sv.ValueType() != JsonValueType::Object)
                 continue;
             auto sec = sv.GetObject();
-            auto title = Str(sec, L"title");
-            if (!title.empty())
-            {
-                auto t = Words(title, 14);
-                t.FontWeight(Windows::UI::Text::FontWeight{ 600 });
-                t.Margin(ThicknessHelper::FromLengths(0, 8, 0, 0));
-                page.Children().Append(t);
-            }
-            Border card;
-            card.CornerRadius(CornerRadiusHelper::FromUniformRadius(8));
-            card.Padding(ThicknessHelper::FromLengths(16, 10, 16, 10));
-            card.Background(Application::Current().Resources().Lookup(box_value(L"CardBackgroundFillColorDefaultBrush")).as<Brush>());
-            Grid rows;
-            rows.ColumnSpacing(16);
-            rows.RowSpacing(8);
-            ColumnDefinition c0, c1, c2;
-            c0.Width(GridLengthHelper::FromValueAndType(2, GridUnitType::Star));
-            c1.Width(GridLengthHelper::FromValueAndType(3, GridUnitType::Star));
-            c2.Width(GridLengthHelper::Auto());
-            rows.ColumnDefinitions().Append(c0);
-            rows.ColumnDefinitions().Append(c1);
-            rows.ColumnDefinitions().Append(c2);
-            int r = 0;
+            StackPanel rows;
+            bool first = true;
             for (auto const& rv : Arr(sec, L"rows"))
             {
                 if (rv.ValueType() != JsonValueType::Object)
                     continue;
-                auto row = rv.GetObject();
-                RowDefinition rd;
-                rd.Height(GridLengthHelper::Auto());
-                rows.RowDefinitions().Append(rd);
-                auto label = Words(Str(row, L"label"), 14, true);
-                Grid::SetRow(label, r);
-                rows.Children().Append(label);
-                // Dot and text in a grid, so a long value wraps instead of running off.
-                Grid value;
-                value.ColumnSpacing(8);
-                ColumnDefinition d0, d1;
-                d0.Width(GridLengthHelper::Auto());
-                d1.Width(GridLengthHelper::FromValueAndType(1, GridUnitType::Star));
-                value.ColumnDefinitions().Append(d0);
-                value.ColumnDefinitions().Append(d1);
-                if (!Str(row, L"tone").empty())
-                {
-                    auto dot = Dot(Str(row, L"tone"));
-                    dot.VerticalAlignment(VerticalAlignment::Top);
-                    dot.Margin(ThicknessHelper::FromLengths(0, 6, 0, 0));
-                    value.Children().Append(dot);
-                }
-                auto text = Words(Str(row, L"value"));
-                text.IsTextSelectionEnabled(true);
-                Grid::SetColumn(text, 1);
-                value.Children().Append(text);
-                Grid::SetRow(value, r);
-                Grid::SetColumn(value, 1);
-                rows.Children().Append(value);
-                // A part of settings sync the person can switch on or off.
-                auto sw = Obj(row, L"switch");
-                auto part = Str(sw, L"part");
-                if (sw && SafePart(part))
-                {
-                    ToggleSwitch toggle;
-                    toggle.OnContent(box_value(L""));
-                    toggle.OffContent(box_value(L""));
-                    toggle.MinWidth(0);
-                    toggle.IsOn(Flag(sw, L"on"));
-                    toggle.VerticalAlignment(VerticalAlignment::Center);
-                    toggle.Toggled([this, part, toggle](auto&&, auto&&) {
-                        toggle.IsEnabled(false);
-                        std::wstring action = L"choose:" + part + (toggle.IsOn() ? L":on" : L":off") +
-                                              (here ? L":here" : L"");
-                        Act(action, L"");
-                    });
-                    Grid::SetRow(toggle, r);
-                    Grid::SetColumn(toggle, 2);
-                    rows.Children().Append(toggle);
-                }
-                r++;
-            }
-            card.Child(rows);
-            page.Children().Append(card);
-        }
-
-        auto buttons = Arr(tab, L"buttons");
-        if (buttons.Size() > 0)
-        {
-            StackPanel bar;
-            bar.Orientation(Orientation::Horizontal);
-            bar.Spacing(8);
-            bar.Margin(ThicknessHelper::FromLengths(0, 6, 0, 0));
-            bool first = true;
-            for (auto const& bv : buttons)
-            {
-                if (bv.ValueType() != JsonValueType::Object)
-                    continue;
-                auto b = bv.GetObject();
-                Button btn;
-                btn.Content(box_value(Str(b, L"label")));
-                if (first)
-                    btn.Style(Application::Current().Resources().Lookup(box_value(L"AccentButtonStyle")).as<Style>());
+                rows.Children().Append(Row(rv.GetObject(), first && !folds));
                 first = false;
-                auto action = Str(b, L"action");
-                auto link = Str(b, L"link");
-                btn.Click([this, action, link, btn](auto&&, auto&&) {
-                    btn.IsEnabled(false);
-                    Act(action, link);
-                });
-                bar.Children().Append(btn);
             }
-            page.Children().Append(bar);
+            auto name = Str(sec, L"title");
+            if (folds && !name.empty())
+            {
+                // Long lists fold away; what the person folded stays so while the window is open.
+                Expander e;
+                e.Header(Words(name, L"MyStrong"));
+                Automation::AutomationProperties::SetName(e, name);
+                e.HorizontalAlignment(HorizontalAlignment::Stretch);
+                e.HorizontalContentAlignment(HorizontalAlignment::Stretch);
+                e.Padding(ThicknessHelper::FromUniformLength(0));
+                e.Content(rows);
+                auto key = Fold(name);
+                e.IsExpanded(!folded.contains(key));
+                e.Expanding([this, key](auto&&, auto&&) { folded.erase(key); });
+                e.Collapsed([this, key](auto&&, auto&&) { folded.insert(key); });
+                page.Children().Append(e);
+                continue;
+            }
+            if (!name.empty())
+            {
+                auto t = Words(name, L"MyStrong");
+                t.Margin(ThicknessHelper::FromLengths(1, 20, 0, 4));
+                Automation::AutomationProperties::SetHeadingLevel(t, Automation::Peers::AutomationHeadingLevel::Level2);
+                page.Children().Append(t);
+            }
+            page.Children().Append(Card(rows, 0));
         }
         scroll.Content(page);
+    }
+
+    // The card at the top of a page: how things stand, and what the person can do about it.
+    UIElement InfoWindow::Hero(JsonObject const& tab)
+    {
+        StackPanel bar;
+        bar.Orientation(Orientation::Horizontal);
+        bar.Spacing(8);
+        bar.VerticalAlignment(VerticalAlignment::Center);
+        for (auto const& bv : Arr(tab, L"buttons"))
+        {
+            if (bv.ValueType() != JsonValueType::Object)
+                continue;
+            auto b = bv.GetObject();
+            Button btn;
+            btn.Content(box_value(Str(b, L"label")));
+            if (bar.Children().Size() == 0)
+                btn.Style(Look(L"AccentButtonStyle"));
+            auto action = Str(b, L"action");
+            auto link = Str(b, L"link");
+            btn.Click([this, action, link, btn](auto&&, auto&&) {
+                btn.IsEnabled(false);
+                Act(action, link);
+            });
+            bar.Children().Append(btn);
+        }
+        auto head = Str(tab, L"headline");
+        if (head.empty())
+            return bar;
+        auto tone = Str(tab, L"tone");
+        Grid g;
+        g.ColumnSpacing(16);
+        g.RowSpacing(16);
+        g.ColumnDefinitions().Append(Column(0));
+        g.ColumnDefinitions().Append(Column(1));
+        auto icon = Icon(tone == L"attention" ? L"warning" : tone == L"busy" ? L"sync" : tone == L"good" ? L"status" : L"info", 32);
+        icon.Style(Look(Toned(L"MyIcon", tone)));
+        g.Children().Append(icon);
+        auto h = Words(head, L"MySubtitle");
+        h.VerticalAlignment(VerticalAlignment::Center);
+        Grid::SetColumn(h, 1);
+        g.Children().Append(h);
+        if (bar.Children().Size() > 0)
+        {
+            // Under the headline: German and Malay buttons don't fit beside a long one.
+            for (int i = 0; i < 2; i++)
+            {
+                RowDefinition r;
+                r.Height(GridLengthHelper::Auto());
+                g.RowDefinitions().Append(r);
+            }
+            Grid::SetRow(bar, 1);
+            Grid::SetColumn(bar, 1);
+            g.Children().Append(bar);
+        }
+        return Card(g, 20);
+    }
+
+    // One line of a card: an app as the App Store shows it (picture, name, state under it), else
+    // the name and its value side by side.
+    UIElement InfoWindow::Row(JsonObject const& row, bool first)
+    {
+        Grid g;
+        g.ColumnSpacing(16);
+        g.MinHeight(48);
+        auto label = Str(row, L"label"), value = Str(row, L"value"), tone = Str(row, L"tone"), picture = Str(row, L"picture");
+        if (!picture.empty())
+        {
+            g.Padding(ThicknessHelper::FromLengths(16, 12, 16, 12));
+            g.ColumnDefinitions().Append(Column(0));
+            g.ColumnDefinitions().Append(Column(1));
+            g.Children().Append(pictures.Get(picture, label, 40));
+            StackPanel text;
+            text.VerticalAlignment(VerticalAlignment::Center);
+            text.Children().Append(Words(label, L"MyStrong"));
+            text.Children().Append(Words(value, Toned(L"MyState", tone)));
+            Grid::SetColumn(text, 1);
+            g.Children().Append(text);
+        }
+        else
+        {
+            g.Padding(ThicknessHelper::FromLengths(16, 8, 16, 8));
+            g.ColumnDefinitions().Append(Column(0));
+            g.ColumnDefinitions().Append(Column(2));
+            g.ColumnDefinitions().Append(Column(3));
+            g.ColumnDefinitions().Append(Column(0));
+            if (auto icon = RowIcon(Str(row, L"icon")))
+                g.Children().Append(icon);
+            auto name = Words(label);
+            name.VerticalAlignment(VerticalAlignment::Center);
+            Grid::SetColumn(name, 1);
+            g.Children().Append(name);
+            // Dot and text in a grid, so a long value wraps instead of running off.
+            Grid v;
+            v.VerticalAlignment(VerticalAlignment::Center);
+            v.ColumnSpacing(8);
+            v.ColumnDefinitions().Append(Column(0));
+            v.ColumnDefinitions().Append(Column(1));
+            if (!tone.empty())
+            {
+                FontIcon dot;
+                dot.Glyph(L"\u25CF");
+                dot.FontFamily(FontFamily(L"Segoe UI"));
+                dot.FontSize(12);
+                dot.Style(Look(Toned(L"MyIcon", tone)));
+                v.Children().Append(dot);
+            }
+            auto text = Words(value, L"MyBodyDim");
+            text.IsTextSelectionEnabled(true);
+            Grid::SetColumn(text, 1);
+            v.Children().Append(text);
+            Grid::SetColumn(v, 2);
+            g.Children().Append(v);
+            // A part of settings sync the person can switch on or off.
+            auto sw = Obj(row, L"switch");
+            auto part = Str(sw, L"part");
+            if (sw && SafePart(part))
+            {
+                ToggleSwitch toggle;
+                toggle.OnContent(box_value(L""));
+                toggle.OffContent(box_value(L""));
+                toggle.MinWidth(0);
+                toggle.IsOn(Flag(sw, L"on"));
+                toggle.VerticalAlignment(VerticalAlignment::Center);
+                Automation::AutomationProperties::SetName(toggle, label);
+                toggle.Toggled([this, part, toggle](auto&&, auto&&) {
+                    toggle.IsEnabled(false);
+                    std::wstring action = L"choose:" + part + (toggle.IsOn() ? L":on" : L":off") + (here ? L":here" : L"");
+                    Act(action, L"");
+                });
+                Grid::SetColumn(toggle, 3);
+                g.Children().Append(toggle);
+            }
+        }
+        if (first)
+            return g;
+        Border line;
+        line.Style(Look(L"MyDivider"));
+        line.Child(g);
+        return line;
     }
 
     fire_and_forget InfoWindow::Act(std::wstring action, std::wstring link)
@@ -361,6 +379,16 @@ namespace MyDMStore
             // Only web links (the About tab's project page).
             if (link.rfind(L"https://", 0) == 0)
                 ShellExecuteW(nullptr, L"open", link.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            ShowTab();
+            co_return;
+        }
+        if (action == L"open_store")
+        {
+            // The store is this program without `--info`; a second start brings an open one forward.
+            wchar_t exe[MAX_PATH];
+            DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+            if (n > 0 && n < MAX_PATH)
+                ShellExecuteW(nullptr, L"open", exe, nullptr, nullptr, SW_SHOWNORMAL);
             ShowTab();
             co_return;
         }

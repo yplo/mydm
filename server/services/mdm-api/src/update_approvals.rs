@@ -246,6 +246,12 @@ pub async fn revoke(State(st): State<AppState>, Path(id): Path<Uuid>) -> ApiResu
     )
     .await?;
     tx.commit().await?;
+    // Firmware leaves the group's policy at once: it can't be undone where it was written.
+    if a.item_kind == mdm_db::firmware::KIND {
+        if let Err(e) = crate::drivers::sync_all(&st, &actor).await {
+            tracing::warn!(error = ?e, "driver policies not brought up to date");
+        }
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

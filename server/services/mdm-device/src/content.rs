@@ -199,7 +199,7 @@ pub(crate) fn envelope_hashes(env: Value, out: &mut BTreeSet<String>) {
     }
 }
 
-/// Whether a device may download `sha256`: content named by the policies of its own group (the
+/// Whether a device may download `sha256`: content named by the policies of its groups (the
 /// ones the sync serves it, `sync.rs`), by its queued or delivered commands, by its unfinished
 /// script runs, or a current agent package. A device can't fetch another group's packages,
 /// images or script bodies by hash. Branch edges fetch any blob of their tenant (`edge.rs`).
@@ -214,14 +214,11 @@ pub(crate) async fn may_download(
         return Ok(true);
     }
     let mut envelopes = Vec::new();
-    // A device without a group gets the group kept for those (MyDM's roots and what admins add).
-    let group = match devices::get(&st.pool, tenant_id, device_id).await? {
-        Some(d) => {
-            mdm_db::root_policy::policy_group(&st.pool, tenant_id, d.device_group_id).await?
-        }
-        None => None,
+    let groups = match devices::get(&st.pool, tenant_id, device_id).await? {
+        Some(d) => mdm_db::user_groups::policy_groups(&st.pool, tenant_id, &d).await?,
+        None => vec![],
     };
-    if let Some(group_id) = group {
+    for group_id in groups {
         if policies::latest_group_manifest(&st.pool, tenant_id, group_id)
             .await?
             .is_some()

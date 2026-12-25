@@ -92,10 +92,11 @@ pub async fn is_ungrouped_group(
     .await
 }
 
-/// Live groups (not deleted) of the tenant: each carries the roots policy.
+/// Live device groups (not deleted) of the tenant: each carries the roots policy. User groups
+/// don't: their devices have it through their own group.
 pub async fn live_groups(conn: &mut PgConnection, tenant_id: Uuid) -> sqlx::Result<Vec<Uuid>> {
     sqlx::query_scalar(
-        "SELECT id FROM device_groups WHERE tenant_id = $1 AND deleted_at IS NULL ORDER BY id",
+        "SELECT id FROM device_groups WHERE tenant_id = $1 AND kind = 'device' AND deleted_at IS NULL ORDER BY id",
     )
     .bind(tenant_id)
     .fetch_all(conn)

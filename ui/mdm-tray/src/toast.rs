@@ -244,3 +244,156 @@ pub fn note(title: &str, body: &str, _warning: bool) -> bool {
         }
     }
 }
+
+/// Group and tag of the question before updates and restarts (contract §56.6).
+#[cfg(not(target_vendor = "win7"))]
+const PROMPT: &str = "prompt";
+
+/// Windows 7 to 8.1 build: no toasts; the caller shows its window.
+#[cfg(target_vendor = "win7")]
+pub fn prompt(
+    _v: &mdm_ui_core::prompt::View,
+    _answer: impl Fn(Option<String>) + Send + 'static,
+) -> bool {
+    false
+}
+
+/// Windows 7 to 8.1 build: no toast to take away.
+#[cfg(target_vendor = "win7")]
+pub fn prompt_gone() {}
+
+#[cfg(not(target_vendor = "win7"))]
+/// The question before updates and restarts, on screen until it is answered or closed: a button to
+/// go ahead and, where it can be put off, a list of times with **Later**. `answer` gets `None` for
+/// "go ahead" or the kind of the chosen time. Closing the toast is no answer. False when no toast
+/// could be shown.
+pub fn prompt(
+    v: &mdm_ui_core::prompt::View,
+    answer: impl Fn(Option<String>) + Send + 'static,
+) -> bool {
+    if !ready() {
+        return false;
+    }
+    match try_prompt(v, answer) {
+        Ok(()) => true,
+        Err(e) => {
+            eprintln!("toast: {e}");
+            false
+        }
+    }
+}
+
+#[cfg(not(target_vendor = "win7"))]
+/// The buttons are named in the toast itself (`now`, `later`), never by what is asked, so the
+/// answer goes to the question this toast was made for.
+fn prompt_xml(v: &mdm_ui_core::prompt::View) -> String {
+    let button = |label: &str, name: &str| {
+        format!(
+            r#"<action content="{}" arguments="{name}" activationType="background"/>"#,
+            esc(label)
+        )
+    };
+    let mut actions = String::new();
+    if let Some((first, _)) = v.later.first() {
+        let times: String = v
+            .later
+            .iter()
+            .map(|(kind, l)| format!(r#"<selection id="{}" content="{}"/>"#, esc(kind), esc(l)))
+            .collect();
+        actions.push_str(&format!(
+            r#"<input id="later" type="selection" defaultInput="{}">{times}</input>"#,
+            esc(first)
+        ));
+    }
+    if let Some(l) = &v.now {
+        actions.push_str(&button(l, "now"));
+    }
+    if !v.later.is_empty() {
+        actions.push_str(&button(&mdm_ui_core::i18n::tr("Later"), "later"));
+    }
+    if actions.is_empty() {
+        actions.push_str(r#"<action activationType="system" arguments="dismiss" content=""/>"#);
+    }
+    format!(
+        r#"<toast scenario="reminder"><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text></binding></visual><actions>{actions}</actions></toast>"#,
+        esc(&v.title),
+        esc(&v.body)
+    )
+}
+
+#[cfg(not(target_vendor = "win7"))]
+fn try_prompt(
+    v: &mdm_ui_core::prompt::View,
+    answer: impl Fn(Option<String>) + Send + 'static,
+) -> windows::core::Result<()> {
+    use windows::core::{IInspectable, Interface};
+    use windows::Foundation::{IReference, TypedEventHandler};
+    use windows::UI::Notifications::ToastActivatedEventArgs;
+    let doc = XmlDocument::new()?;
+    doc.LoadXml(&h(&prompt_xml(v)))?;
+    let t = ToastNotification::CreateToastNotification(&doc)?;
+    t.SetTag(&h(PROMPT))?;
+    t.SetGroup(&h(PROMPT))?;
+    t.SetExpiresOnReboot(true)?;
+    t.Activated(&TypedEventHandler::<ToastNotification, IInspectable>::new(
+        move |_, args| {
+            let args: ToastActivatedEventArgs = args.ok()?.cast()?;
+            match args.Arguments()?.to_string().as_str() {
+                "now" => answer(None),
+                "later" => {
+                    let kind = args.UserInput()?.Lookup(&h("later"))?;
+                    let kind: IReference<HSTRING> = kind.cast()?;
+                    answer(Some(kind.Value()?.to_string()));
+                }
+                // A click beside the buttons is no answer.
+                _ => {}
+            }
+            Ok(())
+        },
+    ))?;
+    ToastNotificationManager::CreateToastNotifierWithId(&h(APP_ID))?.Show(&t)?;
+    // Its answers reach this process only while the object lives.
+    *SHOWN_PROMPT.lock().unwrap_or_else(|e| e.into_inner()) = Some(t);
+    Ok(())
+}
+
+#[cfg(not(target_vendor = "win7"))]
+static SHOWN_PROMPT: std::sync::Mutex<Option<ToastNotification>> = std::sync::Mutex::new(None);
+
+#[cfg(not(target_vendor = "win7"))]
+/// The question no longer waits: take its toast away.
+pub fn prompt_gone() {
+    let shown = SHOWN_PROMPT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
+    if shown.is_some() && ready() {
+        let _ = ToastNotificationManager::History()
+            .and_then(|x| x.RemoveGroupedTagWithId(&h(PROMPT), &h(PROMPT), &h(APP_ID)));
+    }
+}
+
+#[cfg(all(test, not(target_vendor = "win7")))]
+mod tests {
+    use super::*;
+    use mdm_ui_core::prompt::View;
+
+    #[test]
+    fn the_question_has_its_answers_and_escapes_names() {
+        let mut v = View {
+            title: "Updates are ready".into(),
+            body: "A & <B>".into(),
+            now: Some("Install now".into()),
+            later: vec![("one_hour".into(), "In 1 hour".into())],
+            countdown: false,
+        };
+        let x = prompt_xml(&v);
+        assert!(x.contains("A &amp; &lt;B&gt;"));
+        assert!(x.contains(r#"defaultInput="one_hour""#));
+        assert!(x.contains(r#"arguments="now""#) && x.contains(r#"arguments="later""#));
+        v.now = None;
+        v.later.clear();
+        let x = prompt_xml(&v);
+        assert!(x.contains(r#"arguments="dismiss""#) && !x.contains("<input"));
+    }
+}

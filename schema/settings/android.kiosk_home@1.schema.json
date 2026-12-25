@@ -3,6 +3,7 @@
   "$id": "mdm:setting/android.kiosk_home@1",
   "title": "Kiosk home screen (Android)",
   "description": "How the home screen of a multi-app kiosk looks: its own wallpaper, how many apps fit in a row and a column, the size of the icons, and a bar that says when an app is being installed. Leave a field out to keep the launcher's own choice.",
+  "x-user-groups": false,
   "x-category": "Device",
   "x-platforms": [
     "android"

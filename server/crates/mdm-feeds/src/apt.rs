@@ -664,6 +664,8 @@ pub fn resolve(base: &str, index: &Index, id: &str, version: &str) -> Result<Res
             format: Format::Deb,
             url: Some(join(base, &p.filename)),
             embedded: None,
+            nested: None,
+            archive: None,
             checksum: p.sha256.clone().map(|hex| Checksum {
                 algorithm: "sha256".into(),
                 hex,

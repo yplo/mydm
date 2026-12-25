@@ -705,8 +705,7 @@ pub async fn device_readiness(
             return Err(ApiError::NotFound);
         }
     }
-    let platform: Platform = d.platform.parse().unwrap_or(Platform::Unknown);
-    let settings = effective::group_settings(&st, d.device_group_id, platform).await?;
+    let settings = effective::device_settings(&st, &d).await?;
     let server = server_checks(&st, &settings).await?;
     let (_, mut fleet) = load_fleet(&st, None, Some(device_id)).await?;
     add_setup(&st, &settings, &mut fleet).await?;

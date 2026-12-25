@@ -37,8 +37,7 @@ use axum::{
 };
 use base64::Engine;
 use chrono::{DateTime, Duration, Utc};
-use mdm_core::policy::{merge, GroupManifest, PolicyVersion};
-use mdm_db::{os_updates, policies, update_approvals, wsus};
+use mdm_db::{os_updates, update_approvals, wsus};
 use mdm_wsus::wusp::{self, Request};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -496,27 +495,17 @@ async fn policy_approvals(
     st: &AppState,
     dev: &wsus::ClientDevice,
 ) -> anyhow::Result<Option<Approvals>> {
-    let Some(group) = dev.device_group_id else {
+    let Some(device) = mdm_db::devices::get(&st.pool, dev.tenant_id, dev.device_id).await? else {
         return Ok(None);
     };
-    let Some(gm) = policies::latest_group_manifest(&st.pool, dev.tenant_id, group).await? else {
-        return Ok(None);
-    };
-    let decode = |v: Value| -> anyhow::Result<Vec<u8>> {
-        let env: mdm_core::envelope::Envelope = serde_json::from_value(v)?;
-        Ok(env.payload_bytes()?)
-    };
-    let manifest: GroupManifest = serde_json::from_slice(&decode(gm.envelope)?)?;
-    let mut versions: Vec<PolicyVersion> = vec![];
-    for env in policies::assigned_envelopes(&st.pool, dev.tenant_id, group).await? {
-        versions.push(serde_json::from_slice(&decode(env)?)?);
-    }
-    let merged = merge(&manifest.policies, &versions, mdm_core::Platform::Windows);
+    let merged = crate::install_plans::merged_for_device(st, dev.tenant_id, &device)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e:?}"))?;
     Ok(merged
         .settings
         .iter()
-        .find(|s| s.setting.setting_type == UPDATES_SETTING)
-        .and_then(|s| approvals_from(&s.setting.value, Utc::now())))
+        .find(|s| s.setting_type == UPDATES_SETTING)
+        .and_then(|s| approvals_from(&s.value, Utc::now())))
 }
 
 /// The catalog, read once per process.

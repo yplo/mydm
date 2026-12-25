@@ -3,6 +3,7 @@
   "$id": "mdm:setting/mdm.network_recovery@1",
   "title": "Network troubleshooter",
   "description": "What the agent does when it can't reach MyDM: diagnostics, then a ladder of recovery steps that relax settings for a while to get the device back in touch. Every step is optional and on by default; relaxations end on their own. docs/design/network-troubleshooter.md.",
+  "x-user-groups": false,
   "x-category": "Agent",
   "x-platforms": [
     "windows",

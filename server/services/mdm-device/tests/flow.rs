@@ -936,6 +936,26 @@ async fn one_line_enrollment(opts: PgPoolOptions, connect: PgConnectOptions) {
         };
         assert_eq!(&hash, expected.as_str().unwrap(), "{path}");
     }
+    // The scripts for commands that name the console instead of `mydm-device.<console name>`.
+    let served = mdm_db::apps::install_scripts(&pool, mdm_core::DEFAULT_TENANT_ID)
+        .await
+        .unwrap()
+        .for_device_name();
+    for (path, want) in [
+        ("/mdm/v2/install.sh", served.linux),
+        ("/mdm/v2/install.ps1", served.windows),
+    ] {
+        let resp = a
+            .device
+            .clone()
+            .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK, "{path}");
+        let body = resp.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(body, want.as_bytes(), "{path}");
+        assert!(want.contains("://mydm-device."), "{path}");
+    }
 
     // The token use records what the script detected.
     let (s, e) = enroll(

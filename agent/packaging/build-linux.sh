@@ -90,11 +90,29 @@ Name=MyDM
 GenericName=Device management
 Comment=This device's management status, settings and app store
 Exec=/usr/bin/mydm-tray --details
-Icon=preferences-system
+Icon=mydm
 Terminal=false
 Categories=Settings;System;
 Keywords=MDM;device;policy;compliance;apps;
 DESKTOP
+# "MyDM App Store" in the applications menu. The agent hides it where the policy turns the store off
+# (agent/mdm-agent/src/store_launcher.rs), by this file name.
+STOREENTRY=$(mktemp)
+cat > "$STOREENTRY" <<'DESKTOP'
+[Desktop Entry]
+Type=Application
+Name=MyDM App Store
+GenericName=App store
+Comment=Install the apps your organization offers
+Exec=/usr/bin/mydm-tray --store
+Icon=mydm
+Terminal=false
+StartupNotify=false
+Categories=System;
+Keywords=MDM;apps;software;install;store;
+DESKTOP
+# The icon as SVG, and as PNG for desktops without an SVG loader.
+APPICON="$SRC/ui/assets/mydm"
 
 build_arch() {
 ARCH=$1
@@ -120,7 +138,16 @@ if [ "$ARCH" != "$HOST" ]; then
   done
   eval "export CC_$(echo "$TARGET" | tr - _)=$(musl_cc "$ARCH")"
 fi
-cargo build --release --locked -p mdm-agent -p mdm-tray -p mdm-user-sync --target "$TARGET"
+# The BPF LSM programs (agent/mdm-ebpf/build.sh writes agent/dist/mdm-ebpf.o): only on 64-bit
+# kernels, where LSM programs run (docs/design/linux-enforcement-with-ebpf.md).
+FEATURES=
+EBPF_OBJECT=${MDM_EBPF_OBJECT:-$SRC/agent/dist/mdm-ebpf.o}
+if [ -f "$EBPF_OBJECT" ] && [ "$ARCH" != i686 ]; then
+  export MDM_EBPF_OBJECT="$EBPF_OBJECT"
+  FEATURES="--features mdm-agent/ebpf"
+fi
+# shellcheck disable=SC2086
+cargo build --release --locked -p mdm-agent -p mdm-tray -p mdm-user-sync --target "$TARGET" $FEATURES
 cargo build --release --locked -p pam-mydm --target "$GNU"
 PAM="$CARGO_TARGET_DIR/$GNU/release/libpam_mydm.so"
 BIN="$CARGO_TARGET_DIR/$TARGET/release/mdm-agent"
@@ -180,6 +207,9 @@ install -D -m 0755 "$TRAY" "$D/usr/bin/mydm-tray"
 install -D -m 0755 "$SYNC" "$D/usr/bin/mydm-sync"
 install -D -m 0644 "$AUTOSTART" "$D/etc/xdg/autostart/mydm-tray.desktop"
 install -D -m 0644 "$APPENTRY" "$D/usr/share/applications/mydm-tray.desktop"
+install -D -m 0644 "$STOREENTRY" "$D/usr/share/applications/mydm-store.desktop"
+install -D -m 0644 "$APPICON.svg" "$D/usr/share/icons/hicolor/scalable/apps/mydm.svg"
+for n in 48 128; do install -D -m 0644 "$APPICON-$n.png" "$D/usr/share/icons/hicolor/${n}x$n/apps/mydm.png"; done
 for f in $LEGAL; do install -D -m 0644 "$SRC/$f" "$D/usr/share/doc/mydm-agent-desktop/$f"; done
 mkdir -p "$D/DEBIAN"
 cat > "$D/DEBIAN/control" <<EOF
@@ -208,6 +238,8 @@ cp "$SYNC" "$R/SOURCES/mydm-sync"
 cp "$PAM" "$R/SOURCES/pam_mydm.so"
 cp "$AUTOSTART" "$R/SOURCES/mydm-tray.desktop"
 cp "$APPENTRY" "$R/SOURCES/mydm-tray-app.desktop"
+cp "$STOREENTRY" "$R/SOURCES/mydm-store.desktop"
+cp "$APPICON.svg" "$APPICON-48.png" "$APPICON-128.png" "$R/SOURCES/"
 for f in $LEGAL; do cp "$SRC/$f" "$R/SOURCES/$f"; done
 cat > "$R/SPECS/mydm-agent.spec" <<EOF
 Name: mydm-agent
@@ -239,6 +271,10 @@ install -D -m 0755 %{_sourcedir}/mydm-sync %{buildroot}/usr/bin/mydm-sync
 install -D -m 0644 %{_sourcedir}/pam_mydm.so %{buildroot}$RPMLIB/security/pam_mydm.so
 install -D -m 0644 %{_sourcedir}/mydm-tray.desktop %{buildroot}/etc/xdg/autostart/mydm-tray.desktop
 install -D -m 0644 %{_sourcedir}/mydm-tray-app.desktop %{buildroot}/usr/share/applications/mydm-tray.desktop
+install -D -m 0644 %{_sourcedir}/mydm-store.desktop %{buildroot}/usr/share/applications/mydm-store.desktop
+install -D -m 0644 %{_sourcedir}/mydm.svg %{buildroot}/usr/share/icons/hicolor/scalable/apps/mydm.svg
+install -D -m 0644 %{_sourcedir}/mydm-48.png %{buildroot}/usr/share/icons/hicolor/48x48/apps/mydm.png
+install -D -m 0644 %{_sourcedir}/mydm-128.png %{buildroot}/usr/share/icons/hicolor/128x128/apps/mydm.png
 for f in $LEGAL; do
   install -D -m 0644 %{_sourcedir}/\$f %{buildroot}/usr/share/licenses/mydm-agent/\$f
   install -D -m 0644 %{_sourcedir}/\$f %{buildroot}/usr/share/licenses/mydm-agent-desktop/\$f
@@ -257,6 +293,10 @@ $RPMLIB/security/pam_mydm.so
 %license /usr/share/licenses/mydm-agent-desktop/NOTICE
 %config(noreplace) /etc/xdg/autostart/mydm-tray.desktop
 /usr/share/applications/mydm-tray.desktop
+/usr/share/applications/mydm-store.desktop
+/usr/share/icons/hicolor/scalable/apps/mydm.svg
+/usr/share/icons/hicolor/48x48/apps/mydm.png
+/usr/share/icons/hicolor/128x128/apps/mydm.png
 %post
 if [ -d /run/systemd/system ]; then /usr/bin/mydm-agent install-service; fi
 %preun

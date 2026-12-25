@@ -2205,6 +2205,46 @@
     }
    }
   },
+  "/device/v1/usb/events": {
+   "post": {
+    "operationId": "usb_control.events",
+    "tags": [
+     "/device/v1/usb"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/core.usb_control.EventBatch"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/core.usb_control.EventAnswer"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/device/v1/user-password": {
    "post": {
     "operationId": "user_signin.change_password",
@@ -5011,6 +5051,7 @@
        "app_upgrade",
        "os_update",
        "driver",
+       "firmware",
        "android_app",
        "agent"
       ]
@@ -6549,6 +6590,302 @@
     "required": [
      "feed_id",
      "package_id"
+    ]
+   },
+   "core.usb_control.DeviceRequest": {
+    "description": "A user's request to use a blocked device.",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "device": {
+      "$ref": "#/components/schemas/core.usb_control.UsbDevice"
+     },
+     "reason": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "minutes": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "user": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "id",
+     "at",
+     "device",
+     "minutes"
+    ]
+   },
+   "core.usb_control.DeviceState": {
+    "description": "What the agent decided for a device (inventory `state`).",
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "allowed",
+       "partial",
+       "read_only",
+       "blocked"
+      ]
+     },
+     {
+      "type": "string"
+     }
+    ]
+   },
+   "core.usb_control.Event": {
+    "description": "One event (`POST /device/v1/usb/events`).",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Made by the device; the server ignores a repeated id."
+     },
+     "at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "kind": {
+      "$ref": "#/components/schemas/core.usb_control.EventKind"
+     },
+     "device": {
+      "$ref": "#/components/schemas/core.usb_control.UsbDevice"
+     },
+     "user": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "rule": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "reason": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/core.usb_control.Reason"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "mechanism": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "`device_install_policy`, `disk_read_only`, `usb_authorized`, `udev_read_only`, `ebpf`."
+     },
+     "count": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Repeats of the same device and kind within a minute."
+     }
+    },
+    "required": [
+     "id",
+     "at",
+     "kind",
+     "device"
+    ]
+   },
+   "core.usb_control.EventAnswer": {
+    "description": "The server's answer: decisions on earlier requests (same shape as app control's).",
+    "type": "object",
+    "properties": {
+     "accepted": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "decisions": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/core.app_control.RequestDecision"
+      }
+     }
+    },
+    "required": [
+     "accepted"
+    ]
+   },
+   "core.usb_control.EventBatch": {
+    "type": "object",
+    "properties": {
+     "v": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "events": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/core.usb_control.Event"
+      }
+     },
+     "requests": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/core.usb_control.DeviceRequest"
+      }
+     }
+    }
+   },
+   "core.usb_control.EventKind": {
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "connected",
+       "disconnected",
+       "blocked",
+       "would_block",
+       "allowed_by_exception"
+      ]
+     },
+     {
+      "type": "string"
+     }
+    ]
+   },
+   "core.usb_control.Interface": {
+    "description": "One interface of a device.",
+    "type": "object",
+    "properties": {
+     "number": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Interface number (`bInterfaceNumber`)."
+     },
+     "class": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "subclass": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "protocol": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "authorized": {
+      "type": [
+       "boolean",
+       "null"
+      ],
+      "description": "Linux: the kernel lets a driver bind to it."
+     }
+    },
+    "required": [
+     "class"
+    ]
+   },
+   "core.usb_control.Reason": {
+    "description": "Why a device was decided the way it was.",
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "exception",
+       "rule",
+       "input",
+       "strict_input",
+       "storage",
+       "class",
+       "default"
+      ]
+     },
+     {
+      "type": "string"
+     }
+    ]
+   },
+   "core.usb_control.UsbDevice": {
+    "description": "A device as the inventory section `usb` and the events carry it (§58.2 plus §59 fields).",
+    "type": "object",
+    "properties": {
+     "vendor_id": {
+      "type": "string"
+     },
+     "product_id": {
+      "type": "string"
+     },
+     "class": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "`bDeviceClass` (0 = per interface)."
+     },
+     "manufacturer": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "product": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "serial": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "interfaces": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/core.usb_control.Interface"
+      }
+     },
+     "port": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Where it is plugged in (Linux `1-2.3`, Windows the location path)."
+     },
+     "state": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/core.usb_control.DeviceState"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "rule": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The rule that decided."
+     }
+    },
+    "required": [
+     "vendor_id",
+     "product_id"
     ]
    },
    "core.user_signin.AccountType": {

@@ -26,6 +26,7 @@ pub mod agent_source;
 pub mod boot_images;
 pub mod drivers;
 pub mod feed_search;
+pub mod firmware;
 pub mod os_catalog;
 pub mod package_sets;
 pub mod pass_through;
@@ -36,13 +37,14 @@ pub mod web_app_icons;
 
 use anyhow::Context;
 use chrono::{DateTime, Utc};
+use mdm_core::archive_app;
 use mdm_db::app_updates as db;
 use mdm_feeds::{
-    choco, fetch, winget, FeedClient, FeedConfig, FeedError, FeedKind, Format, Resolved,
+    archive, choco, fetch, winget, FeedClient, FeedConfig, FeedError, FeedKind, Format, Resolved,
 };
 use serde_json::{json, Value};
 use sqlx::PgPool;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, LazyLock, Mutex};
 use uuid::Uuid;
 
@@ -1001,9 +1003,14 @@ impl Staging {
                 },
             )
             .await??;
-            drop(nupkg);
             icon_bytes = icon;
-            let file = match (embedded, r.installer.clone()) {
+            // A package that carries its programs is the archive itself.
+            let itself = r
+                .installer
+                .as_ref()
+                .is_some_and(|p| p.archive.is_some() && p.url.is_none() && p.embedded.is_none());
+            let nupkg = (itself && downloadable(&r)).then_some(nupkg);
+            let file = match (embedded.or(nupkg), r.installer.clone()) {
                 (Some(e), _) => Some(e),
                 (None, Some(p)) if downloadable(&r) => match &p.url {
                     Some(url) => Some(
@@ -1123,19 +1130,55 @@ impl Staging {
                 .await?;
             relax_lab_http(&mut r, &client.cfg.url);
             let bytes = match r.installer.clone() {
-                Some(p) if downloadable(&r) => Some(
-                    self.download_checked(
-                        client,
-                        p.url.as_deref().context("no URL")?,
-                        p.checksum.as_ref(),
-                    )
-                    .await?,
-                ),
+                Some(p) if downloadable(&r) => {
+                    let file = self
+                        .download_checked(
+                            client,
+                            p.url.as_deref().context("no URL")?,
+                            p.checksum.as_ref(),
+                        )
+                        .await?;
+                    match p.nested {
+                        // The installer in the zip; the checksum above covered the whole zip.
+                        Some(name) => {
+                            let (max, to) = (self.max_bytes, self.store.tmp_path()?);
+                            let got = tokio::task::spawn_blocking(move || {
+                                archive::take_file(file.path(), &name, max, to)
+                            })
+                            .await?;
+                            match got {
+                                Ok(f) => Some(f),
+                                Err(e) if is_transient(&e) => return Err(e.into()),
+                                Err(e) => {
+                                    r.review.push(format!("installer inside the zip: {e}"));
+                                    None
+                                }
+                            }
+                        }
+                        None => Some(file),
+                    }
+                }
                 _ => None,
             };
             (r, bytes)
         };
         let mut resolved = resolved;
+        if let (Some(f), Some(plan)) = (
+            &bytes,
+            resolved.installer.as_ref().and_then(|p| p.archive.clone()),
+        ) {
+            let (path, tmp) = (f.path().to_path_buf(), self.store.tmp_path()?);
+            let read =
+                tokio::task::spawn_blocking(move || read_archive(&path, &tmp, &plan)).await?;
+            match (read, resolved.installer.as_mut()) {
+                (Ok((plan, dropped)), Some(i)) => {
+                    i.archive = Some(plan);
+                    resolved.dropped.extend(dropped);
+                }
+                (Err(e), _) => resolved.review.push(format!("archive: {e}")),
+                _ => {}
+            }
+        }
         if let Some(prev) = self.previous_approved(src, version).await? {
             resolved.review.extend(changed_since(&prev, &resolved));
         }
@@ -1405,7 +1448,7 @@ impl Staging {
             let upstream_url = plan
                 .url
                 .clone()
-                .filter(|_| plan.embedded.is_none() && !known);
+                .filter(|_| plan.embedded.is_none() && plan.nested.is_none() && !known);
             let pass_through = upstream_url.is_some() && self.pass_through_active(None).await?;
             let stored = self
                 .store
@@ -1452,8 +1495,13 @@ impl Staging {
                     // Checked against the index when downloaded (convert).
                     Format::Alpine => "alpine",
                     Format::Freebsd => "pkg",
+                    // Read whole in convert (read_archive).
+                    Format::Archive => "zip",
                 };
-                let checked = matches!(plan.format, Format::Alpine | Format::Freebsd);
+                let checked = matches!(
+                    plan.format,
+                    Format::Alpine | Format::Freebsd | Format::Archive
+                );
                 if !checked && info.as_ref().map(|i| i.format) != Some(expect) {
                     resolved.review.push(format!(
                         "downloaded file is not an {}",
@@ -1532,7 +1580,11 @@ impl Staging {
             self.tenant_id,
             src.id,
             version,
-            &serde_json::to_value(&resolved)?,
+            &{
+                let mut v = serde_json::to_value(&resolved)?;
+                v["reader"] = json!(db::READER);
+                v
+            },
             &json!(resolved.review),
             setting.as_ref(),
             blob.as_ref().map(|b| b.0.as_str()),
@@ -1546,6 +1598,7 @@ impl Staging {
                 src.package_id
             );
         }
+        db::readable_now(&mut tx, self.tenant_id, src.id, version).await?;
         if let Some((hash, results, reject)) = &scanned {
             for r in results {
                 mdm_db::scans::insert(
@@ -2024,6 +2077,25 @@ pub fn build_setting(
                 v["mdm"]["abi"] = json!(abi);
             }
         }
+        Format::Archive => match plan.archive.as_ref() {
+            // `windows.archive_app@1`: the plan is what read_archive found in the file.
+            Some(a) => {
+                let root = a.root.clone().unwrap_or_default();
+                v["kind"] = json!(a.kind);
+                v["root"] = json!(root);
+                v["folder"] = json!(archive_app::folder_name(&r.id));
+                v["version"] = json!(r.version);
+                v["commands"] = json!(a.commands);
+                v["shortcuts"] = json!(a.shortcuts);
+                if let Some(p) = &r.publisher {
+                    v["publisher"] = json!(p.chars().take(100).collect::<String>());
+                }
+                if let Err(e) = archive_app::Spec::parse(&v) {
+                    notes.push(format!("archive: {e}"));
+                }
+            }
+            None => notes.push("the archive's programs are unknown".into()),
+        },
         // APKs go through build_android_setting; never here.
         Format::Apk => notes.push("an APK is not a desktop package".into()),
         Format::Unknown => notes.push("installer format unknown to this server".into()),
@@ -2064,6 +2136,32 @@ pub fn changed_since(prev: &(String, Resolved), now: &Resolved) -> Vec<String> {
                 ));
             }
         }
+        if let (Some(x), Some(y)) = (&a.archive, &b.archive) {
+            for c in
+                archive_app::changes_in((&x.commands, &x.shortcuts), (&y.commands, &y.shortcuts))
+            {
+                notes.push(format!("{c} (approved version {pv})"));
+            }
+            // Folder names often carry the version, so programs are matched by their name.
+            let who = |p: &archive::ArchivePlan| -> BTreeMap<String, Option<String>> {
+                p.programs
+                    .iter()
+                    .map(|p| (archive::stem(&p.path).to_lowercase(), p.signer.clone()))
+                    .collect()
+            };
+            let now = who(y);
+            for (name, before) in who(x) {
+                match (before, now.get(&name)) {
+                    (Some(s), Some(n)) if n.as_ref() != Some(&s) => notes.push(format!(
+                        "{name} was signed by {s} in approved version {pv}, now {}",
+                        n.as_ref()
+                            .map(|n| format!("by {n}"))
+                            .unwrap_or_else(|| "it isn't signed".into())
+                    )),
+                    _ => {}
+                }
+            }
+        }
         if a.installer_type != b.installer_type {
             notes.push(format!(
                 "installer type changed from {} to {} since approved version {pv}",
@@ -2083,6 +2181,73 @@ pub fn changed_since(prev: &(String, Resolved), now: &Resolved) -> Vec<String> {
     }
     notes
 }
+
+/// Compares an archive with what the feed says about it: the plan with paths below its root and
+/// the signers of the programs people start, and what was left out. `tmp` takes one program at a
+/// time for its signature.
+fn read_archive(
+    file: &std::path::Path,
+    tmp: &std::path::Path,
+    plan: &archive::ArchivePlan,
+) -> Result<(archive::ArchivePlan, Vec<String>), String> {
+    let signer = |p: &std::path::Path| {
+        mdm_codesign::check(p)
+            .ok()
+            .map(|f| f.signer)
+            .filter(|s| !s.is_empty())
+    };
+    let mut out = plan.clone();
+    if plan.kind == archive_app::Kind::Program {
+        let mut head = [0u8; 2];
+        use std::io::Read;
+        std::fs::File::open(file)
+            .and_then(|mut f| f.read_exact(&mut head))
+            .map_err(|e| e.to_string())?;
+        if &head != b"MZ" {
+            return Err("the downloaded file isn't a Windows program".into());
+        }
+        out.programs = plan
+            .commands
+            .iter()
+            .take(1)
+            .map(|c| archive::Program {
+                path: c.path.clone(),
+                signer: signer(file),
+            })
+            .collect();
+        return Ok((out, vec![]));
+    }
+    let files = archive::files(file)?;
+    let s = archive::settle(plan, &files)?;
+    let programs: BTreeSet<&String> = s
+        .commands
+        .iter()
+        .map(|c| &c.path)
+        .chain(s.shortcuts.iter().map(|s| &s.path))
+        .collect();
+    out.programs = vec![];
+    for p in programs {
+        let whole = if s.root.is_empty() {
+            p.clone()
+        } else {
+            format!("{}/{p}", s.root)
+        };
+        let one = archive::take_file(file, &whole, PROGRAM_MAX, tmp.to_path_buf());
+        out.programs.push(archive::Program {
+            path: p.clone(),
+            signer: one.ok().and_then(|f| signer(f.path())),
+        });
+    }
+    out.root = Some(s.root);
+    out.commands = s.commands;
+    out.shortcuts = s.shortcuts;
+    out.every_program = false;
+    out.hidden = vec![];
+    Ok((out, s.dropped))
+}
+
+/// Largest program whose signature is read.
+const PROGRAM_MAX: u64 = 1 << 30;
 
 /// Fetch the installer even when the version needs review (so an admin can approve it), but
 /// never over plain HTTP and never when the package itself doesn't match. (The client refuses

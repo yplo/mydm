@@ -3,6 +3,7 @@
   "$id": "mdm:setting/mdm.contact_loss@1",
   "title": "Long time without contact",
   "description": "What a device does when it has not reached the server for a long time: it tells the person, and a fully managed Android phone can also lock. It never wipes or releases itself. Contract docs/contracts/v1.md §57.",
+  "x-user-groups": false,
   "x-category": "Agent",
   "x-platforms": [
     "windows",

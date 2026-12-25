@@ -39,6 +39,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `app_control.rs` | Application allow and block lists (PLAN.md, "Application allow and block lists (app control)"). |
 | `app_icon.rs` | Icons of installed apps (docs/contracts/v1.md, "Icons of installed apps"): the limits the agents and the server share. |
 | `arch.rs` | Which processor architectures an app package runs on (PLAN.md, "App catalog": packages for another CPU). |
+| `archive_app.rs` | `windows.archive_app@1` (docs/design/archive-apps-and-script-packages.md): apps that come as a zip file or a single program. |
 | `backoff.rs` | Shared backoff for every agent (docs/design/scalability-device-side-decisions-queues-and-server-pools.md, "Everything is queued"; docs/contracts/v1.md §37). |
 | `canonical.rs` | RFC 8785 JSON Canonicalization Scheme (docs/contracts/v1.md §2). |
 | `company_admin.rs` | The local administrator named after the company, and sign-in with a MyDM username, in each platform's default policy (docs/design/company-admin-and-default-sign-in.md). |
@@ -65,6 +66,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `fido/soft.rs` | A software security key for tests (feature `soft-fido`): the key side of CTAPHID, CTAP2 (getInfo, makeCredential, getAssertion, clientPIN with PIN protocols 1 and 2) and U2F, held in memory. |
 | `fido/u2f.rs` | U2F (CTAP1) for keys without CTAP2: register and authenticate APDUs over CTAPHID_MSG. |
 | `firmware.rs` | What a PC's firmware (SMBIOS) says about the machine: which texts are placeholders its maker left in, which serial number identifies it, and the name people know it by. |
+| `fwupd.rs` | Firmware updates on Linux through fwupd (docs/design/linux-firmware-updates-fwupd.md): the inventory section `firmware`, how fwupd writes and compares versions, and the one rule by which agent and server decide whether an approved firmware … |
 | `games.rs` | Inventory section `games` (docs/design/games-inventory.md): games installed through launchers and stores, which the app list often doesn't have. |
 | `hardware.rs` | Hardware components from the `hardware` inventory section (PLAN.md, "Device inventory and change history": component tracking; `docs/contracts/v1.md` §44.1). |
 | `icon_pack.rs` | Icon packages (`.mdmicons`; owner, 5 Dec 2026: icons are bundled into one file per set before distribution). |
@@ -113,6 +115,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `unlock.rs` | Offline unlock codes `unlock@1` (docs/contracts/v1.md §10; PLAN.md, "Android kiosk mode and QR provisioning" → offline unlock). |
 | `update_schedule.rs` | `mdm.update_schedule@1`: business hours, maintenance windows, activity holds and the deferral limits that decide whether an update or a restart may happen now (docs/design/business-hours-and-activity-aware-updates.md). |
 | `updates.rs` | Agent and server updates (PLAN.md, "Agent and server updates from the console"). |
+| `usb_control.rs` | USB control on Windows and Linux (docs/design/usb-device-control.md, "Build spec: USB control on Windows and Linux"; contract §59). |
 | `user_signin.rs` | User sign-in on enrolled devices (PLAN.md, "User sign-in on enrolled devices and kiosk hardening"; docs/contracts/v1.md §22, proposed). |
 | `user_sync/app_def.rs` | App definitions `user_sync_app@1` and their guard rails (docs/design/user-settings-sync.md, "Adding apps: definitions uploaded by admins"; JSON Schema `schema/user-sync/app.schema.json`). |
 | `user_sync/crypto.rs` | `user_sync@1` encryption: the vault header, its key slots and sealed items (docs/design/user-settings-sync.md, "Cryptography"; docs/contracts/v1.md §36). |

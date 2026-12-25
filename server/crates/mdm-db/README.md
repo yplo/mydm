@@ -65,6 +65,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `end_users.rs` | Device users: the people who use managed devices, as opposed to console accounts (`users.rs`). |
 | `envelope_signatures.rs` | Signatures added to envelopes after they were stored (dual signing, docs/contracts/v1.md §29): insert-only, keyed by payload type, payload SHA-256 and key, attached when an envelope is served. |
 | `feed_packages.rs` | Package lists of feeds, for the console's package browser and name suggestions (PLAN.md, "Upstream updates", package browser and offline search cache): the full index of apt and F-Droid repositories (checked against their signature), and … |
+| `firmware.rs` | Firmware of Linux devices (docs/design/linux-firmware-updates-fwupd.md): the parts the fleet reports (`firmware_lookups`), the releases of the Linux Vendor Firmware Service for them with their file once approved (`firmware_releases`), and … |
 | `games.rs` | Games across the fleet, read from the inventory section `games` (docs/design/games-inventory.md). |
 | `group_membership.rs` | The counter of signed group lists (`group_membership@1`, docs/contracts/v1.md §7). |
 | `groups.rs` | Device groups (PLAN.md, "Groups and targeting"): create, list, check, and `archive`, which deletes a group by marking it deleted and renaming it so its history is kept. |
@@ -118,6 +119,8 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `tokens.rs` | One-time, expiring enrollment tokens tied to a device group (PLAN.md, Security design). |
 | `trace_learning.rs` | App versions an allow list learns from install traces (docs/design/app-provenance-tracing.md, "Learnt traces in policy"): the traces of the list's catalog apps, and what became of each version. |
 | `update_approvals.rs` | Approvals with delivery (required or optional, WSUS or agent) for Windows updates and app versions (PLAN.md, "App and update management in the console"). |
+| `usb_control.rs` | USB control on Windows and Linux (docs/contracts/v1.md §59): what devices report about USB devices (`usb_events`) and users' requests to use a blocked device (`usb_requests`). |
+| `user_groups.rs` | User groups (docs/design/user-groups.md): groups of device users whose policies go to the devices those people have. |
 | `user_signin.rs` | Device users signing in on enrolled devices (PLAN.md, "User sign-in on enrolled devices and kiosk hardening"): MyDM passwords of device users, lockout, the attempt history per device and the local accounts the sign-in created. |
 | `user_sync.rs` | User settings sync storage (docs/design/user-settings-sync.md, "Policy, server, API and RBAC"; contract docs/contracts/v1.md §36): which OS accounts are linked to which device user, each person's vault header, their encrypted items with a … |
 | `users.rs` | Local console accounts, their second factors and pending sign-ins (PLAN.md, "Console sign-in: local accounts and second factors"). |

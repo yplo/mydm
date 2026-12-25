@@ -4,6 +4,7 @@
 //! Templates of device naming rules (docs/design/device-naming-rules.md): parsing, filling in what
 //! is known about a device, and fitting the result into a name for MyDM or a host name.
 
+use crate::short_model;
 use mdm_core::device_name::{check_host, MAX_NAME};
 use mdm_core::platform::Platform;
 use serde::Serialize;
@@ -74,6 +75,11 @@ pub const PRESETS: &[Preset] = &[
         "initials-model-lower",
         "Initials and model, lower case",
         "{lower}{initials}-{model}",
+    ),
+    preset(
+        "initials-maker-model-lower",
+        "Initials, maker and short model, lower case",
+        "{lower}{initials}-{maker}-{shortmodel}",
     ),
     preset(
         "model-serial-upper",
@@ -168,6 +174,8 @@ pub const FIELDS: &[&str] = &[
     "group",
     "model",
     "manufacturer",
+    "maker",
+    "shortmodel",
     "serial",
     "asset",
     "platform",
@@ -178,7 +186,19 @@ pub const FIELDS: &[&str] = &[
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Piece {
     Literal(String),
-    Field(&'static str, Option<usize>, Case),
+    Field(Field),
+}
+
+/// A placeholder: `{user:8:once:lower|text}`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Field {
+    name: &'static str,
+    len: Option<usize>,
+    case: Case,
+    /// Leave out what the name says already: `lyp-{hostname:once}` stays `lyp-pc1` for `LYP-pc1`.
+    once: bool,
+    /// Used when nothing is known for the placeholder.
+    fallback: Option<String>,
 }
 
 /// Upper or lower case: `{upper}` and `{lower}` count for everything after them, `{model:upper}` for
@@ -271,20 +291,30 @@ impl Template {
                 rest = &rest[open + end + 1..];
                 continue;
             }
-            let (inner_len, case) = match inner.rsplit_once(':') {
-                Some((before, c)) if Case::read(c).is_some() => (before, Case::read(c)),
-                _ => (inner, None),
+            let (mut spec, fallback) = match inner.split_once('|') {
+                Some((spec, text)) => (spec, Some(text.trim())),
+                None => (inner, None),
             };
+            let mut case = None;
+            let mut once = false;
+            while let Some((before, last)) = spec.rsplit_once(':') {
+                match Case::read(last) {
+                    Some(c) if case.is_none() => case = Some(c),
+                    None if last == "once" && !once => once = true,
+                    _ => break,
+                }
+                spec = before;
+            }
             let case = case.unwrap_or(all);
-            let (name, len) = match inner_len.split_once(':') {
+            let (name, len) = match spec.split_once(':') {
                 Some((n, l)) => (n, Some(l)),
-                None => (inner_len, None),
+                None => (spec, None),
             };
-            let name = FIELDS
+            let name = *FIELDS
                 .iter()
                 .find(|f| **f == name)
                 .ok_or_else(|| format!("`{{{inner}}}` is not a placeholder"))?;
-            let max = if *name == "n" { 6 } else { 32 };
+            let max = if name == "n" { 6 } else { 32 };
             let len = len
                 .map(|l| {
                     l.parse::<usize>()
@@ -293,10 +323,27 @@ impl Template {
                         .ok_or_else(|| format!("the length in `{{{inner}}}` must be 1 to {max}"))
                 })
                 .transpose()?;
-            if *name == "n" && out.iter().any(|p| matches!(p, Piece::Field("n", ..))) {
+            if name == "n" && (once || fallback.is_some()) {
+                return Err("`{n}` takes only a length and a case".into());
+            }
+            if name == "n" && out.iter().any(is_number) {
                 return Err("`{n}` can be used once".into());
             }
-            out.push(Piece::Field(name, len, case));
+            if let Some(text) = fallback {
+                plain(text)?;
+                if text.contains('{') || !text.chars().any(|c| c.is_ascii_alphanumeric()) {
+                    return Err(format!(
+                        "the text after `|` in `{{{inner}}}` needs a letter or digit and can't have a placeholder"
+                    ));
+                }
+            }
+            out.push(Piece::Field(Field {
+                name,
+                len,
+                case,
+                once,
+                fallback: fallback.map(|t| case.apply(t)),
+            }));
             rest = &rest[open + end + 1..];
         }
         if !rest.is_empty() {
@@ -310,24 +357,14 @@ impl Template {
         // Literals become part of a name, so they follow the rules of one.
         for p in &out {
             if let Piece::Literal(l) = p {
-                if let Some(c) = l.chars().find(|c| !c.is_ascii() && !c.is_control()) {
-                    return Err(format!(
-                        "names have only plain letters and digits (ASCII), so the template can't contain `{}`",
-                        c.escape_debug()
-                    ));
-                }
-                if !l.trim().is_empty() {
-                    mdm_core::device_name::clean(l)?;
-                } else if l.chars().any(char::is_control) {
-                    return Err("a naming template can't contain control characters".into());
-                }
+                plain(l)?;
             }
         }
         Ok(Template(out))
     }
 
     pub fn numbered(&self) -> bool {
-        self.0.iter().any(|p| matches!(p, Piece::Field("n", ..)))
+        self.0.iter().any(is_number)
     }
 
     /// Refuse a template that can't make a name that fits: its own text, serial numbers and counters
@@ -339,9 +376,11 @@ impl Template {
             .iter()
             .map(|p| match p {
                 Piece::Literal(l) => l.clone(),
-                Piece::Field("serial" | "asset", Some(n), _) => "9".repeat(*n),
-                Piece::Field("n", len, _) => "9".repeat(len.unwrap_or(1)),
-                Piece::Field(..) => "x".into(),
+                Piece::Field(f) => match (f.name, f.len) {
+                    ("serial" | "asset", Some(n)) => "9".repeat(n),
+                    ("n", len) => "9".repeat(len.unwrap_or(1)),
+                    _ => "x".into(),
+                },
             })
             .collect();
         let n = dashed(&least).chars().count();
@@ -361,17 +400,18 @@ impl Template {
 
     /// Fill in the template; `Err` names the placeholders nothing is known for. `n` stays as
     /// `{n}` until [`Filled::with_number`].
-    pub fn fill(&self, f: &Facts) -> Result<Filled, Vec<&'static str>> {
-        let mut parts = vec![];
+    pub fn fill(&self, facts: &Facts) -> Result<Filled, Vec<&'static str>> {
+        let mut parts: Vec<Part> = vec![];
         let mut missing = vec![];
         for p in &self.0 {
-            let (field, len, case) = match p {
+            let f = match p {
                 Piece::Literal(l) => {
                     parts.push(Part::Literal(l.clone()));
                     continue;
                 }
-                Piece::Field(field, len, case) => (*field, *len, *case),
+                Piece::Field(f) => f,
             };
+            let (field, len) = (f.name, f.len);
             if field == "n" {
                 parts.push(Part::Id(match len {
                     Some(l) => format!("{{n:{l}}}"),
@@ -379,17 +419,33 @@ impl Template {
                 }));
                 continue;
             }
-            let value = f
+            let value = facts
                 .get(field)
                 .map(|v| tidy(&ascii(&v)))
                 .filter(|v| !v.is_empty());
-            let Some(value) = value else {
-                if !missing.contains(&field) {
+            let Some(mut value) = value else {
+                if let Some(text) = &f.fallback {
+                    parts.push(Part::Text(text.clone()));
+                } else if !missing.contains(&field) {
                     missing.push(field);
                 }
                 continue;
             };
-            let chars: Vec<char> = case.apply(&value).chars().collect();
+            if f.once {
+                match unrepeated(&parts, &value) {
+                    // The value is all the name said so far: it stands alone.
+                    Some("") => parts.clear(),
+                    Some(rest) => {
+                        let word = rest.trim_start_matches(|c: char| !c.is_ascii_alphanumeric());
+                        if word.len() < rest.len() {
+                            parts.push(Part::Literal("-".into()));
+                        }
+                        value = word.to_string();
+                    }
+                    None => {}
+                }
+            }
+            let chars: Vec<char> = f.case.apply(&value).chars().collect();
             let take = len.unwrap_or(chars.len()).min(chars.len());
             parts.push(if matches!(field, "serial" | "asset") {
                 // The end of a serial number tells devices of one batch apart.
@@ -406,7 +462,82 @@ impl Template {
     }
 }
 
+fn is_number(p: &Piece) -> bool {
+    matches!(p, Piece::Field(f) if f.name == "n")
+}
+
+/// Refuse template text that a name can't have.
+fn plain(text: &str) -> Result<(), String> {
+    if let Some(c) = text.chars().find(|c| !c.is_ascii() && !c.is_control()) {
+        return Err(format!(
+            "names have only plain letters and digits (ASCII), so the template can't contain `{}`",
+            c.escape_debug()
+        ));
+    }
+    if !text.trim().is_empty() {
+        mdm_core::device_name::clean(text)?;
+    } else if text.chars().any(char::is_control) {
+        return Err("a naming template can't contain control characters".into());
+    }
+    Ok(())
+}
+
+/// What is left of `value` after the text it repeats from `parts`, whatever the letter case and the
+/// signs between words; `None` when it doesn't begin with that text.
+fn unrepeated<'a>(parts: &[Part], value: &'a str) -> Option<&'a str> {
+    // A counter isn't chosen yet, so nothing can repeat it.
+    if parts
+        .iter()
+        .any(|p| matches!(p, Part::Id(s) if s.starts_with("{n")))
+    {
+        return None;
+    }
+    let before = dashed_words(&Filled(parts.to_vec()).key());
+    let before = before.trim_start_matches('-');
+    if before.is_empty() {
+        return None;
+    }
+    if dashed_words(value).trim_matches('-') == before.trim_end_matches('-') {
+        return Some("");
+    }
+    let start = value.find(|c: char| c.is_ascii_alphanumeric())?;
+    // The shortest beginning of the value that reads like the text before it, with every sign
+    // after it when that text ends in one.
+    let end = (start..=value.len())
+        .filter(|i| value.is_char_boundary(*i))
+        .find(|i| dashed_words(&value[start..*i]) == before)?;
+    let rest = &value[end..];
+    Some(if before.ends_with('-') {
+        rest.trim_start_matches(|c: char| !c.is_ascii_alphanumeric())
+    } else {
+        rest
+    })
+}
+
+/// Lower case, with one hyphen for each run of other signs.
+fn dashed_words(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+        } else if !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    out
+}
+
 impl Facts {
+    /// The admin's short form of a maker or model. Entries of the setting end at a comma, so
+    /// `VMware, Inc.` is listed there as `VMware Inc.`.
+    fn chosen(&self, name: &str) -> Option<String> {
+        let name = name.trim().to_lowercase();
+        self.short
+            .get(&name)
+            .or_else(|| self.short.get(&name.replace(',', "")))
+            .cloned()
+    }
+
     /// The admin's short form of a name, or one made from it.
     fn short_form(&self, name: Option<&str>) -> Option<String> {
         let name = name?.trim();
@@ -432,6 +563,15 @@ impl Facts {
             "department" => self.department.clone(),
             "model" => self.model.clone(),
             "manufacturer" => self.manufacturer.clone(),
+            "maker" => {
+                let m = self.manufacturer.as_deref()?;
+                self.chosen(m).or_else(|| short_model::maker(m))
+            }
+            "shortmodel" => {
+                let m = self.model.as_deref()?;
+                self.chosen(m)
+                    .or_else(|| short_model::model(m, self.manufacturer.as_deref()))
+            }
             "serial" => self.serial.clone(),
             "asset" => self.asset.clone(),
             "platform" => Some(
@@ -979,6 +1119,132 @@ mod tests {
             "{upper:3}{user}",
         ] {
             assert!(Template::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_repeated_beginning_is_left_out() {
+        let at = |host: &str| Facts {
+            user: Some("Lim Yi Ping".into()),
+            hostname: Some(host.into()),
+            ..facts()
+        };
+        let t = "{lower}{initials}-{hostname:once}";
+        for (host, want) in [
+            ("LYP-QuietLakeMF1", "lyp-quietlakemf1"),
+            ("lyp-ubuntu-desk-pc", "lyp-ubuntu-desk-pc"),
+            ("LyP_pc.example.org", "lyp-pc"),
+            ("QuietLakeMobile", "lyp-quietlakemobile"),
+            ("LYPTON", "lyp-lypton"),
+            ("lyp-lyp-1", "lyp-lyp-1"),
+            ("LYP", "lyp"),
+        ] {
+            assert_eq!(name(t, &at(host)), want, "{host}");
+        }
+        // The name stays the same once the computer has it.
+        assert_eq!(name(t, &at("lyp-quietlakemobile")), "lyp-quietlakemobile");
+        assert_eq!(
+            host(t, &at("LYP-PC1"), Platform::Windows, 1).as_deref(),
+            Some("lyp-pc1")
+        );
+        // Text without a sign after it, a length, one case only, and a counter.
+        assert_eq!(name("PC{hostname:once}", &at("pc-7")), "PC-7");
+        assert_eq!(name("PC{hostname:once}", &at("mac")), "PCmac");
+        assert_eq!(
+            name("lyp-{hostname:4:once}", &at("LYP-QuietLake")),
+            "lyp-Quie"
+        );
+        assert_eq!(name("lyp-{hostname:once:upper}", &at("lyp-a")), "lyp-A");
+        assert_eq!(name("lyp-{hostname:upper:once}", &at("lyp-a")), "lyp-A");
+        let n = Template::parse("{n}-{hostname:once}").unwrap();
+        let n = n.fill(&at("n-1")).unwrap().with_number(7);
+        assert_eq!(n.name(1).unwrap(), "7-n-1");
+        // Without `once` nothing changes.
+        assert_eq!(
+            name("{lower}{initials}-{hostname}", &at("LYP-a")),
+            "lyp-lyp-a"
+        );
+        for bad in [
+            "{hostname:once:once}",
+            "{hostname:once:4}",
+            "{n:once}",
+            "{once}",
+        ] {
+            assert!(Template::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    /// What the owner's PCs report (owner, 24 Dec 2026: "-asus-z13 and -minisforum-um780").
+    #[test]
+    fn makers_and_models_are_short() {
+        let pc = |maker: &str, model: &str, short: &str| Facts {
+            user: Some("Lim Yi Ping".into()),
+            manufacturer: Some(maker.into()),
+            model: Some(model.into()),
+            short: Arc::new(short_names(short)),
+            ..Facts::default()
+        };
+        let t = "{lower}{initials|lyp}-{maker}-{shortmodel}";
+        let z13 = pc("ASUSTeK COMPUTER INC.", "ROG Flow Z13 GZ302EA_GZ302EA", "");
+        assert_eq!(name(t, &z13), "lyp-asus-z13");
+        let nobody = Facts { user: None, ..z13 };
+        assert_eq!(name(t, &nobody), "lyp-asus-z13");
+        let mini = "Micro Computer (HK) Tech Limited";
+        assert_eq!(
+            name(t, &pc(mini, "Venus series", "")),
+            "lyp-minisforum-venus"
+        );
+        // The firmware doesn't say which Venus it is, so an admin does.
+        let um780 = pc(mini, "Venus series", "Venus series = UM780");
+        assert_eq!(name(t, &um780), "lyp-minisforum-um780");
+        let vm = pc(
+            "VMware, Inc.",
+            "VMware20,1",
+            "VMware Inc. = VM, VMware201 = v20",
+        );
+        assert_eq!(name(t, &vm), "lyp-vm-v20");
+        assert_eq!(name("{manufacturer}", &vm), "VMware-Inc");
+        let t = Template::parse("{maker}{shortmodel}").unwrap();
+        assert_eq!(
+            t.fill(&pc("Default string", "To Be Filled By O.E.M.", "")),
+            Err(vec!["maker", "shortmodel"])
+        );
+    }
+
+    #[test]
+    fn a_fallback_stands_in_for_what_is_unknown() {
+        let f = Facts {
+            hostname: Some("QuietLakeMobile".into()),
+            ..Facts::default()
+        };
+        let t = "{lower}{initials|LYP}-{hostname:once}";
+        assert_eq!(name(t, &f), "lyp-quietlakemobile");
+        let vm = Facts {
+            hostname: Some("LYP-Build-VM".into()),
+            ..Facts::default()
+        };
+        assert_eq!(name(t, &vm), "lyp-build-vm");
+        assert_eq!(name(t, &facts()), "ml-pc-1", "a known value wins");
+        assert_eq!(
+            name("{user:3:upper|shared pc}-{hostname:5}", &f),
+            "SHARED-PC-Quiet"
+        );
+        assert_eq!(name("{asset| none}", &f), "none");
+        let t = Template::parse("{initials|x}-{model}").unwrap();
+        assert_eq!(t.fill(&f), Err(vec!["model"]));
+        for bad in [
+            "{user|}",
+            "{user| }",
+            "{user|-}",
+            "{user|é}",
+            "{user|a\nb}",
+            "{user|{model}}",
+            "{n|1}",
+            "{lower|x}{user}",
+            "{|x}",
+            "a|b",
+        ] {
+            assert!(Template::parse(bad).is_err(), "{bad:?}");
         }
     }
 

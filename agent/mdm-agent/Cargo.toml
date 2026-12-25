@@ -9,9 +9,11 @@ publish.workspace = true
 workspace = "../../server"
 
 [dependencies]
-mdm-core.workspace = true
+mdm-core = { workspace = true, features = ["archive"] }
 # Client of the local socket for `mdm-agent admin …` run by the signed-in user.
 mdm-ui-core.workspace = true
+# Map layout shared with the BPF programs (docs/design/linux-enforcement-with-ebpf.md).
+mdm-ebpf-common.workspace = true
 anyhow.workspace = true
 base64.workspace = true
 chrono.workspace = true
@@ -43,7 +45,12 @@ time.workspace = true
 [build-dependencies]
 winresource.workspace = true
 
+[features]
+# The BPF LSM programs of agent/mdm-ebpf, embedded from MDM_EBPF_OBJECT (Linux release builds).
+ebpf = ["dep:aya"]
+
 [target.'cfg(target_os = "linux")'.dependencies]
+aya = { workspace = true, optional = true }
 # App control: dpkg verifies installed files by MD5.
 md-5.workspace = true
 
@@ -57,6 +64,8 @@ windows-sys.workspace = true
 windows.workspace = true
 
 [dev-dependencies]
+# Packages for the archive app tests.
+zip.workspace = true
 # Software security keys (mdm_core::fido::soft) for the sign-in factor tests.
 mdm-core = { workspace = true, features = ["soft-fido"] }
 mdm-pkginfo.workspace = true

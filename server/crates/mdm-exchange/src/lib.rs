@@ -85,6 +85,7 @@ pub async fn make_work(
     have: Option<&str>,
 ) -> ApiResult<Option<Work>> {
     bundles::refresh_driver_lookups(&st.pool, st.tenant_id).await?;
+    bundles::refresh_firmware_lookups(&st.pool, st.tenant_id).await?;
     let actor = st.actor.clone();
     let mut tx = st.pool.begin().await?;
     let (number, acknowledged) = bundles::next_work_number(&mut tx, st.tenant_id, id)

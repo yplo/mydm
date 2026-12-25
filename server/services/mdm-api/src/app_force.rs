@@ -207,11 +207,7 @@ async fn change(
                 None => s.value["packageName"].as_str() == Some(package.as_str()),
             }
     };
-    let names: HashMap<Uuid, String> = groups::list(&st.pool, st.tenant_id)
-        .await?
-        .into_iter()
-        .map(|g| (g.id, g.name))
-        .collect();
+    let names = groups::names(&st.pool, st.tenant_id).await?;
     let me = actor();
 
     let mut tx = st.pool.begin().await?;

@@ -10,11 +10,13 @@
 //! version's folder (a later fix to a manifest counts as a new publication, which is the
 //! cautious reading), manifests from the raw file host.
 
+use crate::archive::ArchivePlan;
 use crate::{
     enc, join, Checksum, FeedClient, FeedError, FeedPackage, Format, InstallerPlan, Resolved,
     Result, UpstreamVersion,
 };
 use chrono::{DateTime, Utc};
+use mdm_core::archive_app::{Command, Kind};
 use serde_json::{json, Map, Value};
 
 /// Which installer to pick from a manifest.
@@ -27,6 +29,10 @@ pub struct Prefs {
     /// useful way, so off by default).
     #[serde(default)]
     pub allow_user_scope: bool,
+    /// `msi` or `exe`: the installer type to take where a package has both. Anything else, or
+    /// none, takes the MSI. A package with only the other type still gets that one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installer: Option<String>,
 }
 
 fn default_arch() -> Vec<String> {
@@ -38,6 +44,7 @@ impl Default for Prefs {
         Prefs {
             architectures: default_arch(),
             allow_user_scope: false,
+            installer: None,
         }
     }
 }
@@ -116,6 +123,8 @@ const INHERITED: &[&str] = &[
     "AppsAndFeaturesEntries",
     "Dependencies",
     "NestedInstallerType",
+    "NestedInstallerFiles",
+    "Commands",
     "InstallerLocale",
 ];
 
@@ -134,10 +143,74 @@ pub fn installers(manifest: &Value) -> Vec<Value> {
     out
 }
 
-/// The installer [`plan`] takes: the preferred processor first, then MSI before EXE, then machine
-/// scope before none given.
+/// The kind of installer that counts: of a zip, the one inside it.
+fn effective_type(i: &Value) -> (String, bool) {
+    let t = |k: &str| s(&i[k]).unwrap_or_default().to_ascii_lowercase();
+    match t("InstallerType").as_str() {
+        "zip" => (t("NestedInstallerType"), true),
+        other => (other.to_string(), false),
+    }
+}
+
+/// `zip` with a nested `portable`, or a `portable` program: no installer at all.
+fn archive_plan(i: &Value, zipped: bool, review: &mut Vec<String>) -> Option<ArchivePlan> {
+    let command = |alias: Option<String>, path: &str| Command {
+        name: alias
+            .map(|a| crate::archive::stem(&a).to_string())
+            .unwrap_or_else(|| crate::archive::stem(path).to_string()),
+        path: path.to_string(),
+    };
+    let named = s(&i["Commands"][0]);
+    let commands: Vec<Command> = if zipped {
+        nested_files(i)
+            .into_iter()
+            .map(|(path, alias)| command(alias, &path))
+            .collect()
+    } else {
+        let url = s(&i["InstallerUrl"]).unwrap_or_default();
+        let file = url
+            .split(['?', '#'])
+            .next()
+            .and_then(|u| u.rsplit('/').next())
+            .unwrap_or_default();
+        let name = named.unwrap_or_else(|| crate::archive::stem(file).to_string());
+        let name = crate::archive::stem(&name).to_string();
+        vec![Command {
+            path: format!("{name}.exe"),
+            name,
+        }]
+    };
+    if commands.is_empty() {
+        review.push("the manifest names no program inside the zip".into());
+        return None;
+    }
+    Some(ArchivePlan {
+        kind: if zipped { Kind::Zip } else { Kind::Program },
+        commands,
+        ..Default::default()
+    })
+}
+
+/// `NestedInstallerFiles`: (path in the zip with `/`, command name).
+fn nested_files(i: &Value) -> Vec<(String, Option<String>)> {
+    i["NestedInstallerFiles"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|f| {
+            let p = s(&f["RelativeFilePath"])?.replace('\\', "/");
+            let p = p.trim_start_matches("./").to_string();
+            Some((p, s(&f["PortableCommandAlias"])))
+        })
+        .collect()
+}
+
+/// The installer [`plan`] takes: the preferred processor first, then MSI before EXE (or the other
+/// way round where [`Prefs::installer`] asks for it), then machine scope before none given.
 fn choose<'a>(installers: &'a [Value], prefs: &Prefs) -> Option<&'a Value> {
     let scope_ok = |i: &Value| match s(&i["Scope"]).as_deref() {
+        // Without an installer the agent decides where it goes: Program Files, for everyone.
+        Some("user") if effective_type(i).0 == "portable" => true,
         Some("user") => prefs.allow_user_scope,
         _ => true,
     };
@@ -146,16 +219,17 @@ fn choose<'a>(installers: &'a [Value], prefs: &Prefs) -> Option<&'a Value> {
         None => 1,
         _ => 2,
     };
+    let exe_first = prefs.installer.as_deref() == Some("exe");
     let type_rank = |i: &Value| {
-        let t = s(&i["InstallerType"])
-            .unwrap_or_default()
-            .to_ascii_lowercase();
+        let (t, _) = effective_type(i);
         if matches!(t.as_str(), "msi" | "wix") {
-            0
+            i32::from(exe_first)
         } else if matches!(t.as_str(), "exe" | "inno" | "nullsoft" | "burn") {
-            1
-        } else {
+            i32::from(!exe_first)
+        } else if t == "portable" {
             2
+        } else {
+            3
         }
     };
     let mut best: Option<(usize, i32, i32, &Value)> = None;
@@ -199,12 +273,16 @@ pub fn plan(
         ));
         return None;
     };
-    let installer_type = s(&i["InstallerType"])
-        .unwrap_or_default()
-        .to_ascii_lowercase();
+    let (installer_type, zipped) = effective_type(i);
+    let mut nested = None;
+    let mut archive = None;
     let format = match installer_type.as_str() {
         "msi" | "wix" => Format::Msi,
         "exe" | "inno" | "nullsoft" | "burn" => Format::Exe,
+        "portable" => {
+            archive = Some(archive_plan(i, zipped, review)?);
+            Format::Archive
+        }
         other => {
             review.push(format!(
                 "installer type {} is not a single MSI or silent EXE",
@@ -213,6 +291,15 @@ pub fn plan(
             return None;
         }
     };
+    if zipped && format != Format::Archive {
+        match nested_files(i).as_slice() {
+            [(path, _)] => nested = Some(path.clone()),
+            files => {
+                review.push(format!("the zip holds {} installers, not one", files.len()));
+                return None;
+            }
+        }
+    }
     let sw = &i["InstallerSwitches"];
     let split = |v: Option<String>| -> Vec<String> {
         v.map(|x| x.split_whitespace().map(str::to_string).collect())
@@ -220,6 +307,7 @@ pub fn plan(
     };
     let custom = split(s(&sw["Custom"]));
     let (install_args, msi_properties) = match format {
+        Format::Archive => (vec![], vec![]),
         Format::Msi => {
             // The agent runs msiexec /qn itself; custom switches must be PROPERTY=value.
             let (props, other): (Vec<String>, Vec<String>) = custom.into_iter().partition(|c| {
@@ -296,10 +384,19 @@ pub fn plan(
         format,
         url,
         embedded: None,
+        nested,
         checksum,
         architecture: s(&i["Architecture"]),
-        scope: s(&i["Scope"]),
-        installer_type,
+        scope: match archive {
+            Some(_) => Some("machine".into()),
+            None => s(&i["Scope"]),
+        },
+        archive,
+        installer_type: if zipped {
+            format!("zip/{installer_type}")
+        } else {
+            installer_type
+        },
         install_args,
         msi_properties,
         product_code,
@@ -734,10 +831,32 @@ ManifestVersion: 1.6.0
         // Only arm64 wanted: that installer.
         let arm = Prefs {
             architectures: vec!["arm64".into()],
-            allow_user_scope: false,
+            ..Prefs::default()
         };
         let r = resolve_manifests("Microsoft.PowerToys", "0.86.0", &m, &locale, &arm);
         assert!(r.installer.unwrap().url.unwrap().contains("arm64"));
+    }
+
+    /// Notepad++ has an EXE and an MSI for x64, and only an EXE for x86.
+    #[test]
+    fn the_installer_type_can_be_chosen() {
+        let m = parse_yaml("Installers:\n- Architecture: x64\n  InstallerType: nullsoft\n  Scope: machine\n  InstallerUrl: https://x/n.x64.exe\n  InstallerSha256: AA\n- Architecture: x86\n  InstallerType: nullsoft\n  Scope: machine\n  InstallerUrl: https://x/n.exe\n  InstallerSha256: BB\n- Architecture: x64\n  InstallerType: wix\n  Scope: machine\n  ProductCode: '{A23B657D-838B-4C9B-8F9D-386E50C1A76B}'\n  InstallerUrl: https://x/n.x64.msi\n  InstallerSha256: CC\n").unwrap();
+        let url = |prefs: Value| {
+            let prefs: Prefs = serde_json::from_value(prefs).unwrap();
+            resolve_manifests("N.N", "1", &m, &Value::Null, &prefs)
+                .installer
+                .unwrap()
+                .url
+                .unwrap()
+        };
+        assert_eq!(url(json!({})), "https://x/n.x64.msi");
+        assert_eq!(url(json!({"installer": "msi"})), "https://x/n.x64.msi");
+        assert_eq!(url(json!({"installer": "exe"})), "https://x/n.x64.exe");
+        // The processor comes first: no x86 MSI, so its EXE although an MSI is asked for.
+        assert_eq!(
+            url(json!({"installer": "msi", "architectures": ["x86"]})),
+            "https://x/n.exe"
+        );
     }
 
     #[test]
@@ -755,6 +874,48 @@ ManifestVersion: 1.6.0
         let p = r.installer.unwrap();
         assert_eq!(p.format, Format::Msi);
         assert_eq!(p.msi_properties, vec!["ALLUSERS=1"]);
+    }
+
+    #[test]
+    fn zips_and_single_programs_convert() {
+        let one = |yaml: &str| {
+            let m = parse_yaml(yaml).unwrap();
+            resolve_manifests("A.B", "1", &m, &Value::Null, &Prefs::default())
+        };
+        // An installer inside a zip stays an installer.
+        let r = one("InstallerType: zip\nNestedInstallerType: inno\nNestedInstallerFiles:\n- RelativeFilePath: setup\\app.exe\nInstallers:\n- Architecture: x64\n  InstallerUrl: https://x/a.zip\n  InstallerSha256: AA\n");
+        assert!(r.review.is_empty(), "{:?}", r.review);
+        let p = r.installer.unwrap();
+        assert_eq!(p.format, Format::Exe);
+        assert_eq!(p.nested.as_deref(), Some("setup/app.exe"));
+        assert_eq!(p.installer_type, "zip/inno");
+        assert_eq!(p.install_args[0], "/VERYSILENT");
+        // Programs in a zip.
+        let r = one("InstallerType: zip\nNestedInstallerType: portable\nInstallers:\n- Architecture: x64\n  Scope: user\n  NestedInstallerFiles:\n  - RelativeFilePath: rg-15\\rg.exe\n  - RelativeFilePath: rg-15\\x64\\helper.exe\n    PortableCommandAlias: rgh.exe\n  InstallerUrl: https://x/a.zip\n  InstallerSha256: AA\n");
+        assert!(r.review.is_empty(), "{:?}", r.review);
+        let p = r.installer.unwrap();
+        assert_eq!(
+            (p.format, p.scope.as_deref()),
+            (Format::Archive, Some("machine"))
+        );
+        let a = p.archive.unwrap();
+        assert_eq!(a.kind, Kind::Zip);
+        let c: Vec<(&str, &str)> = a
+            .commands
+            .iter()
+            .map(|c| (c.path.as_str(), c.name.as_str()))
+            .collect();
+        assert_eq!(c, [("rg-15/rg.exe", "rg"), ("rg-15/x64/helper.exe", "rgh")]);
+        // One program.
+        let r = one("InstallerType: portable\nCommands:\n- jq\nInstallers:\n- Architecture: x64\n  InstallerUrl: https://x/jq-windows-amd64.exe\n  InstallerSha256: AA\n");
+        let a = r.installer.unwrap().archive.unwrap();
+        assert_eq!(a.kind, Kind::Program);
+        assert_eq!(a.commands[0].path, "jq.exe");
+        // MSIX in a zip, or nothing named, still needs a person.
+        let r = one("InstallerType: zip\nNestedInstallerType: msix\nInstallers:\n- Architecture: x64\n  InstallerUrl: https://x/a.zip\n  InstallerSha256: AA\n");
+        assert!(r.installer.is_none() && r.review[0].contains("msix"));
+        let r = one("InstallerType: zip\nNestedInstallerType: portable\nInstallers:\n- Architecture: x64\n  InstallerUrl: https://x/a.zip\n  InstallerSha256: AA\n");
+        assert!(r.installer.is_none() && r.review[0].contains("no program"));
     }
 
     #[test]

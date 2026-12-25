@@ -283,6 +283,12 @@ impl Config {
     pub fn blocking(&self) -> bool {
         self.mode == Mode::Enforce
     }
+    /// What the kernel's eBPF verdict map may remember for this file: the policy's answer alone,
+    /// never an exception (it ends) or what depends on the person or the start (quiet reporting,
+    /// developer builds). True = allow. (docs/design/linux-enforcement-with-ebpf.md)
+    pub fn kernel_verdict(&self, p: &ProgramIdentity) -> bool {
+        p.system || p.mydm || !self.eff.decide(&self.with_origin(p)).block
+    }
 }
 
 pub struct Runtime {
@@ -1375,6 +1381,8 @@ pub fn blocked_list(dir: &Path, caller: Option<&str>, sees_all: bool) -> Blocked
             request: r
                 .request_id
                 .and_then(|id| b.request_states.get(&id).cloned()),
+            kind: None,
+            device: None,
         })
         .collect();
     BlockedList {

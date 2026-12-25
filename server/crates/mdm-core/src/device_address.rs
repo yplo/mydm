@@ -36,9 +36,62 @@ pub fn shown(address: &str) -> String {
     }
 }
 
+/// `text` (an error message, for example) with the console's name wherever it names a
+/// `mydm-device.<console name>`. Only for showing, like [`shown`].
+pub fn shown_in(text: &str) -> String {
+    let in_host = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '.';
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find(in_host) {
+        let end = rest[start..]
+            .find(|c| !in_host(c))
+            .map_or(rest.len(), |i| start + i);
+        // A final dot ends the sentence, not the name.
+        let word = rest[start..end].trim_end_matches('.');
+        out.push_str(&rest[..start]);
+        out.push_str(dns_fallback(word).unwrap_or(word));
+        rest = &rest[start + word.len()..];
+        if word.is_empty() {
+            // Only dots: pass them on, or the loop would stay here.
+            out.push_str(&rest[..end - start]);
+            rest = &rest[end - start..];
+        }
+    }
+    out + rest
+}
+
+/// The console's address for a device address `mydm-device.<console name>`; `None` for any other.
+pub fn console_address(address: &str) -> Option<String> {
+    let s = shown(address);
+    (s != address).then_some(s)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{dns_fallback, shown};
+    use super::{dns_fallback, shown, shown_in};
+
+    #[test]
+    fn messages_name_what_resolves() {
+        for (text, want) in [
+            (
+                "cannot reach https://mydm-device.mdm.example.org:8443/x: dns error",
+                "cannot reach https://mdm.example.org:8443/x: dns error",
+            ),
+            (
+                "not valid for name \"MyDM-Device.mdm.example.org\"... yet, mydm-device.a.b.",
+                "not valid for name \"mdm.example.org\"... yet, a.b.",
+            ),
+            (
+                "Größe … mydm-device-sso.json é",
+                "Größe … mydm-device-sso.json é",
+            ),
+            ("mydm-device", "mydm-device"),
+            ("...", "..."),
+            ("", ""),
+        ] {
+            assert_eq!(shown_in(text), want);
+        }
+    }
 
     #[test]
     fn people_see_the_name_that_resolves() {

@@ -3,6 +3,7 @@
   "$id": "mdm:setting/mdm.offline_codes@1",
   "title": "Offline codes and break-glass codes",
   "description": "What an admin can do on a device with no network and no correct clock: one-time codes read out from the console for the challenge the device shows, and break-glass codes kept in the credential vault that need no challenge. Contract docs/contracts/v1.md §27.",
+  "x-user-groups": false,
   "x-category": "Security",
   "x-platforms": [
     "windows",

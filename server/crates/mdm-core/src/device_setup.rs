@@ -128,6 +128,9 @@ pub struct Recipe {
     /// A service of the package that somebody else may have switched on: then the package is in
     /// use and the agent never removes it.
     pub unit: Option<&'static str>,
+    /// Only for settings whose value has every one of these keys at these string values (empty:
+    /// any value of a setting it serves).
+    pub when: &'static [(&'static str, &'static str)],
 }
 
 impl Recipe {
@@ -139,6 +142,12 @@ impl Recipe {
             Family::Suse => self.suse,
             Family::Other => &[],
         }
+    }
+    /// Whether a value of a setting it serves needs it (its `when`).
+    pub fn wanted_by(&self, value: &Value) -> bool {
+        self.when
+            .iter()
+            .all(|(k, want)| value.get(*k).and_then(Value::as_str) == Some(*want))
     }
     /// Whether an installed package name is one of the recipe's, on any family.
     pub fn is_package(&self, name: &str) -> bool {
@@ -161,6 +170,7 @@ pub const RECIPES: &[Recipe] = &[
         suse: &["nftables"],
         restart: false,
         unit: Some("nftables.service"),
+        when: &[],
     },
     Recipe {
         id: "systemd-cryptsetup",
@@ -173,6 +183,7 @@ pub const RECIPES: &[Recipe] = &[
         suse: &[],
         restart: false,
         unit: None,
+        when: &[],
     },
     Recipe {
         id: "tpm2-tools",
@@ -184,6 +195,7 @@ pub const RECIPES: &[Recipe] = &[
         suse: &["tpm2.0-tools"],
         restart: false,
         unit: None,
+        when: &[],
     },
     // A virtual machine's guest tools (contract §49.3): they follow `linux.vm_guest_tools@1`
     // instead of this setting, and only where `virtualization::GUEST_TOOLS` says they belong.
@@ -197,6 +209,7 @@ pub const RECIPES: &[Recipe] = &[
         suse: &["qemu-guest-agent"],
         restart: false,
         unit: None,
+        when: &[],
     },
     Recipe {
         id: "open-vm-tools",
@@ -208,6 +221,7 @@ pub const RECIPES: &[Recipe] = &[
         suse: &["open-vm-tools"],
         restart: false,
         unit: None,
+        when: &[],
     },
     Recipe {
         id: "open-vm-tools-desktop",
@@ -219,6 +233,7 @@ pub const RECIPES: &[Recipe] = &[
         suse: &["open-vm-tools-desktop"],
         restart: false,
         unit: None,
+        when: &[],
     },
     Recipe {
         id: "hyperv-daemons",
@@ -234,6 +249,7 @@ pub const RECIPES: &[Recipe] = &[
         suse: &["hyper-v"],
         restart: false,
         unit: None,
+        when: &[],
     },
     Recipe {
         id: "linux-cloud-tools",
@@ -245,6 +261,7 @@ pub const RECIPES: &[Recipe] = &[
         suse: &[],
         restart: false,
         unit: None,
+        when: &[],
     },
     Recipe {
         id: "virtualbox-guest-utils",
@@ -256,6 +273,25 @@ pub const RECIPES: &[Recipe] = &[
         suse: &["virtualbox-guest-tools"],
         restart: false,
         unit: None,
+        when: &[],
+    },
+    // Holding an rpm driver package (a block) with dnf 4 needs its versionlock plugin; dnf 5 has
+    // the command built in and zypper locks by itself, so either counts as present.
+    Recipe {
+        id: "dnf-versionlock",
+        title: "dnf versionlock plugin",
+        serves: &["desktop.driver_package"],
+        files: &[
+            "/etc/dnf/plugins/versionlock.conf",
+            "/usr/bin/dnf5",
+            "/usr/bin/zypper",
+        ],
+        debian: &[],
+        rhel: &["python3-dnf-plugin-versionlock"],
+        suse: &[],
+        restart: false,
+        unit: None,
+        when: &[("format", "rpm"), ("action", "hold")],
     },
 ];
 
@@ -358,6 +394,19 @@ pub struct Approval {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn versionlock_is_wanted_only_by_rpm_holds() {
+        let r = recipe("dnf-versionlock").unwrap();
+        assert!(r.wanted_by(&json!({"format": "rpm", "action": "hold"})));
+        assert!(!r.wanted_by(&json!({"format": "rpm", "action": "install"})));
+        assert!(!r.wanted_by(&json!({"format": "deb", "action": "hold"})));
+        assert!(
+            !r.wanted_by(&json!({"format": "rpm"})),
+            "install is the default"
+        );
+        assert!(recipe("nftables").unwrap().wanted_by(&json!({})));
+    }
 
     #[test]
     fn defaults_and_unknown_values_never_install() {

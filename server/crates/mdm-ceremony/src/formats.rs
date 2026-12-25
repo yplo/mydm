@@ -389,6 +389,35 @@ mod tests {
         assert!(e.contains("4096"), "{e}");
     }
 
+    /// A server's P12 with its chain, AES and RC2/3DES: every certificate, in any order, and no key.
+    #[test]
+    fn reads_the_chain_of_a_p12() {
+        for n in ["chain.p12", "chain-legacy.p12"] {
+            let file = std::fs::read(format!("{}/tests/fixtures/{n}", env!("CARGO_MANIFEST_DIR")))
+                .unwrap();
+            let certs = certificates(&file, Some("fixture")).unwrap();
+            let mut got: Vec<_> = certs
+                .iter()
+                .map(|c| (c.subject.as_str(), c.is_ca, c.is_root))
+                .collect();
+            got.sort_unstable();
+            assert_eq!(
+                got,
+                [
+                    ("O=Example Corp, CN=Fixture Issuing CA", true, false),
+                    ("O=Example Corp, CN=Fixture Root CA", true, true),
+                    ("O=Example Corp, CN=server.example.org", false, false),
+                ],
+                "{n}"
+            );
+            assert!(!serde_json::to_string(&certs).unwrap().contains("PRIVATE"));
+            assert_eq!(
+                certificates(&file, None).unwrap_err().to_string(),
+                PASSWORD_NEEDED
+            );
+        }
+    }
+
     /// Our P12 opens in OpenSSL, where it is installed.
     #[test]
     fn openssl_reads_our_p12() {

@@ -74,6 +74,154 @@ async fn device(pool: &PgPool) -> (Uuid, Uuid, String) {
     (d.id, g.id, cred)
 }
 
+/// What mdm-device's worker does with the queue, under that service's own login.
+async fn work_off(pool: &PgPool) {
+    let device = mdm_db::roles::as_device(pool);
+    while mdm_device::ingest::round(&device).await.unwrap() == Some(true) {}
+}
+
+/// A signed-in MQTT connection of a device.
+async fn connected(pool: &PgPool, dev: Uuid, cred: &str) -> (DuplexStream, BytesMut) {
+    let reg: Registry = Arc::new(RwLock::new(HashMap::new()));
+    let (mut c, s) = tokio::io::duplex(1 << 16);
+    tokio::spawn(handle(s, None, mdm_db::roles::as_broker(pool), reg));
+    let mut conn = Connect::new(dev.to_string());
+    conn.login = Some(Login::new(dev.to_string(), cred));
+    send(&mut c, |b| conn.write(b)).await;
+    let mut buf = BytesMut::new();
+    assert!(
+        matches!(recv(&mut c, &mut buf).await.unwrap(), Packet::ConnAck(a) if a.code == rumqttc::ConnectReturnCode::Success)
+    );
+    (c, buf)
+}
+
+async fn command(pool: &PgPool, dev: Uuid, command_type: &str) -> Uuid {
+    let id = Uuid::now_v7();
+    let mut c = pool.acquire().await.unwrap();
+    mdm_db::commands::insert(
+        &mut c,
+        &mdm_db::commands::NewCommand {
+            id,
+            tenant_id: mdm_core::DEFAULT_TENANT_ID,
+            device_id: dev,
+            command_type,
+            params: &json!({}),
+            envelope: &json!({"format": "envelope@1", "type": "command"}),
+            kid: "k",
+            issued_at: chrono::Utc::now(),
+            expires_at: chrono::Utc::now() + chrono::Duration::hours(1),
+            created_by: "test",
+        },
+    )
+    .await
+    .unwrap();
+    id
+}
+
+/// Sends the results and waits until the broker has taken them.
+async fn acked(c: &mut DuplexStream, buf: &mut BytesMut, dev: Uuid, results: serde_json::Value) {
+    let t = mdm_core::DEFAULT_TENANT_ID;
+    let mut p = Publish::new(
+        format!("mdm/v1/{t}/dev/{dev}/ack"),
+        QoS::AtLeastOnce,
+        json!({"v": 1, "results": results}).to_string(),
+    );
+    p.pkid = 7;
+    send(c, |b| p.write(b)).await;
+    assert!(matches!(recv(c, buf).await.unwrap(), Packet::PubAck(a) if a.pkid == 7));
+}
+
+async fn queued(pool: &PgPool) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM ingest_queue")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+async fn status(pool: &PgPool, table: &str, id: Uuid) -> String {
+    sqlx::query_scalar(&format!("SELECT status FROM {table} WHERE id = $1"))
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// A result over MQTT has the same consequences as one over HTTPS: a finished unenroll retires the
+/// device and is audited. Results for closed commands and other devices' commands aren't queued.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn an_unenroll_reported_over_mqtt_retires_the_device(pool: PgPool) {
+    let (dev, _, cred) = device(&pool).await;
+    let (other, _, _) = device(&pool).await;
+    let theirs = command(&pool, other, "unenroll").await;
+    let failed = command(&pool, dev, "unenroll").await;
+    let (mut c, mut buf) = connected(&pool, dev, &cred).await;
+
+    // Another device's command, one nobody issued, and a result that isn't final.
+    let nothing = json!([
+        {"command_id": theirs, "status": "done"},
+        {"command_id": Uuid::now_v7(), "status": "done"},
+        {"command_id": failed, "status": "pending"},
+    ]);
+    acked(&mut c, &mut buf, dev, nothing).await;
+    assert_eq!(queued(&pool).await, 0);
+
+    // One that failed closes the command and leaves the device enrolled.
+    let detail = format!("no\u{0} {}", "x".repeat(3000));
+    let result = json!([{"command_id": failed, "status": "failed", "detail": detail}]);
+    acked(&mut c, &mut buf, dev, result.clone()).await;
+    assert_eq!(queued(&pool).await, 1);
+    work_off(&pool).await;
+    assert_eq!(queued(&pool).await, 0);
+    assert_eq!(status(&pool, "device_commands", failed).await, "failed");
+    assert_ne!(status(&pool, "devices", dev).await, "retired");
+    acked(&mut c, &mut buf, dev, result).await;
+    assert_eq!(queued(&pool).await, 0, "the command is closed");
+
+    let left = command(&pool, dev, "unenroll").await;
+    let result = json!([{"command_id": left, "status": "done"}]);
+    acked(&mut c, &mut buf, dev, result).await;
+    work_off(&pool).await;
+    assert_eq!(status(&pool, "device_commands", left).await, "done");
+    assert_eq!(status(&pool, "devices", dev).await, "retired");
+    assert_ne!(status(&pool, "devices", other).await, "retired");
+    let why: serde_json::Value =
+        sqlx::query_scalar("SELECT detail FROM audit_log WHERE action = 'device.retire'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(why["command"], json!(left));
+    let via: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT detail->>'via' FROM audit_log WHERE action = 'device.command_result' ORDER BY id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(via, vec![Some("mqtt".into()), Some("mqtt".into())]);
+}
+
+/// An unenroll whose approval an admin took back while the device was already carrying it out.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn a_cancelled_unenroll_that_ran_is_passed_on(pool: PgPool) {
+    let (dev, _, cred) = device(&pool).await;
+    let ran = command(&pool, dev, "unenroll").await;
+    let lapsed = command(&pool, dev, "unenroll").await;
+    sqlx::query(
+        "UPDATE device_commands SET status = 'expired',
+                result_detail = CASE WHEN id = $1 THEN 'cancelled' END",
+    )
+    .bind(ran)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (mut c, mut buf) = connected(&pool, dev, &cred).await;
+    let result = json!([{"command_id": lapsed, "status": "done"}]);
+    acked(&mut c, &mut buf, dev, result).await;
+    assert_eq!(queued(&pool).await, 0);
+    let result = json!([{"command_id": ran, "status": "done"}]);
+    acked(&mut c, &mut buf, dev, result).await;
+    assert_eq!(queued(&pool).await, 1);
+}
+
 #[sqlx::test(migrator = "mdm_db::MIGRATOR")]
 async fn acl_and_push(pool: PgPool) {
     let reg: Registry = Arc::new(RwLock::new(HashMap::new()));
@@ -195,7 +343,7 @@ async fn acl_and_push(pool: PgPool) {
         p => panic!("{p:?}"),
     }
 
-    // Acks over MQTT are recorded.
+    // Acks over MQTT are recorded, by mdm-device from the ingest queue.
     let mut ack = Publish::new(
         format!("mdm/v1/{t}/dev/{dev}/ack"),
         QoS::AtLeastOnce,
@@ -204,6 +352,7 @@ async fn acl_and_push(pool: PgPool) {
     ack.pkid = 5;
     send(&mut c, |b| ack.write(b)).await;
     assert!(matches!(recv(&mut c, &mut buf).await.unwrap(), Packet::PubAck(a) if a.pkid == 5));
+    work_off(&pool).await;
     let list = mdm_db::commands::list(&pool, t, dev, 5).await.unwrap();
     assert_eq!(list[0].status, "done");
 

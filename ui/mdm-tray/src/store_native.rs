@@ -8,10 +8,8 @@
 //! same words (`mdm_ui_core::store::strings`), so every language the store speaks works here.
 //! `MDM_STORE_WEB` forces the web store instead.
 //!
-//! It looks like its Windows (owner, 4 Dec 2026): **Aero** on Windows 7 (glass header with the
-//! title drawn glowing, as Explorer does; plain when desktop composition is off) and **Metro** on
-//! Windows 8, 8.1 and 10 (a flat accent-coloured header with a light title, a white body, flat
-//! accent buttons and thin borders).
+//! It looks like its Windows (owner, 4 Dec 2026), Aero on Windows 7 and Metro on Windows 8, 8.1 and
+//! 10: `classic`, shared with the older MyDM window.
 //!
 //! The text and paging rules below are plain functions, tested on every platform; the window
 //! itself is Windows only.
@@ -95,24 +93,6 @@ pub fn catalog_action(c: &CatalogApp) -> Option<String> {
     }
 }
 
-/// Which look a Windows build gets: Aero up to Windows 7 (7601), Metro from Windows 8 (9200).
-pub fn look_for_build(build: u32) -> Look {
-    if build != 0 && build < 9200 {
-        Look::Aero
-    } else {
-        Look::Metro
-    }
-}
-
-/// The store window's look (see the module docs).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Look {
-    /// Windows 7 (and Vista): glass header.
-    Aero,
-    /// Windows 8, 8.1 and 10 before 1809: flat accent header.
-    Metro,
-}
-
 /// "1–50 of 120" under the list.
 pub fn page_text(offset: u32, shown: usize, total: u32) -> String {
     if total == 0 {
@@ -130,15 +110,16 @@ pub use ui::{decode_icon_at, run};
 #[cfg(windows)]
 mod ui {
     use super::*;
+    use crate::classic::{
+        body_brush, control, draw_button, glass, header_h, hit_test, look, paint_header, set_glass,
+        Look, WM_DWMCOMPOSITIONCHANGED,
+    };
     use anyhow::Result;
     use mdm_core::local::{Op, Response};
     use mdm_core::store::{CatalogPage, PackageRef, StoreFilter, StorePage};
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
     use windows_sys::Win32::Foundation::*;
-    use windows_sys::Win32::Graphics::Dwm::{
-        DwmExtendFrameIntoClientArea, DwmIsCompositionEnabled,
-    };
     use windows_sys::Win32::Graphics::Gdi::*;
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::Controls::*;
@@ -181,227 +162,17 @@ mod ui {
             32
         }
     }
+    /// The room an icon takes in the list: Windows 7's rows are as high as this, and icons that
+    /// fill their picture would touch each other without it.
+    fn icon_cell() -> i32 {
+        if look() == Look::Metro {
+            icon_px()
+        } else {
+            icon_px() + 6
+        }
+    }
     /// Static text cut with an ellipsis at its end (winuser.h).
     const SS_ENDELLIPSIS: u32 = 0x4000;
-
-    /// `WM_DWMCOMPOSITIONCHANGED` (dwmapi.h).
-    const WM_DWMCOMPOSITIONCHANGED: u32 = 0x031E;
-    /// Windows 8's accent blue (`#2D89EF`) as a COLORREF (0x00BBGGRR).
-    const METRO_ACCENT: u32 = 0x00EF892D;
-    const METRO_PRESSED: u32 = 0x00B06A1E;
-    const METRO_DISABLED: u32 = 0x00CCCCCC;
-
-    fn look() -> Look {
-        static LOOK: OnceLock<Look> = OnceLock::new();
-        *LOOK.get_or_init(|| super::look_for_build(crate::store::windows_build()))
-    }
-
-    fn header_h() -> i32 {
-        match look() {
-            Look::Aero => 64,
-            Look::Metro => 84,
-        }
-    }
-
-    /// Glass behind the header when desktop composition is on (Aero only).
-    unsafe fn glass(h: HWND) -> bool {
-        if look() != Look::Aero {
-            return false;
-        }
-        let mut on: windows_sys::core::BOOL = 0;
-        if DwmIsCompositionEnabled(&mut on) < 0 || on == 0 {
-            return false;
-        }
-        let m = MARGINS {
-            cxLeftWidth: 0,
-            cxRightWidth: 0,
-            cyTopHeight: header_h(),
-            cyBottomHeight: 0,
-        };
-        DwmExtendFrameIntoClientArea(h, &m) >= 0
-    }
-
-    static GLASS: OnceLock<Mutex<bool>> = OnceLock::new();
-
-    fn set_glass(on: bool) {
-        *GLASS
-            .get_or_init(|| Mutex::new(false))
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = on;
-    }
-
-    fn has_glass() -> bool {
-        *GLASS
-            .get_or_init(|| Mutex::new(false))
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-    }
-
-    unsafe fn font(face: &str, height: i32, weight: i32) -> HFONT {
-        let f = wide(face);
-        CreateFontW(
-            -height,
-            0,
-            0,
-            0,
-            weight,
-            0,
-            0,
-            0,
-            DEFAULT_CHARSET as u32,
-            OUT_DEFAULT_PRECIS as u32,
-            CLIP_DEFAULT_PRECIS as u32,
-            CLEARTYPE_QUALITY as u32,
-            (DEFAULT_PITCH | FF_DONTCARE) as u32,
-            f.as_ptr(),
-        )
-    }
-
-    /// The header: the title on glass (Aero) or on the accent band (Metro).
-    unsafe fn paint_header(h: HWND, dc: HDC) {
-        let mut rc: RECT = std::mem::zeroed();
-        GetClientRect(h, &mut rc);
-        let band = RECT {
-            left: 0,
-            top: 0,
-            right: rc.right,
-            bottom: header_h(),
-        };
-        let title = wide(&tr("App Store"));
-        match look() {
-            Look::Metro => {
-                let b = CreateSolidBrush(METRO_ACCENT);
-                FillRect(dc, &band, b);
-                DeleteObject(b as _);
-                let f = font("Segoe UI Light", 40, FW_LIGHT as i32);
-                let old = SelectObject(dc, f as _);
-                SetBkMode(dc, TRANSPARENT as i32);
-                SetTextColor(dc, 0x00FFFFFF);
-                let mut r = RECT {
-                    left: 24,
-                    top: 0,
-                    right: rc.right - 24,
-                    bottom: header_h(),
-                };
-                DrawTextW(
-                    dc,
-                    title.as_ptr(),
-                    -1,
-                    &mut r,
-                    DT_SINGLELINE | DT_VCENTER | DT_LEFT,
-                );
-                SelectObject(dc, old);
-                DeleteObject(f as _);
-            }
-            Look::Aero if has_glass() => {
-                // Glass: paint the band black (transparent to DWM), then the title with the
-                // glow Explorer and Control Panel use, through a buffered paint.
-                let mut mem: HDC = std::ptr::null_mut();
-                let params = BP_PAINTPARAMS {
-                    cbSize: std::mem::size_of::<BP_PAINTPARAMS>() as u32,
-                    dwFlags: 0,
-                    prcExclude: std::ptr::null(),
-                    pBlendFunction: std::ptr::null(),
-                };
-                let buf = BeginBufferedPaint(dc, &band, BPBF_TOPDOWNDIB, &params, &mut mem);
-                if buf == 0 {
-                    return;
-                }
-                FillRect(mem, &band, GetStockObject(BLACK_BRUSH) as HBRUSH);
-                let class = wide("CompositedWindow::Window");
-                let theme = OpenThemeData(h, class.as_ptr());
-                let f = font("Segoe UI", 26, FW_NORMAL as i32);
-                let old = SelectObject(mem, f as _);
-                let opts = DTTOPTS {
-                    dwSize: std::mem::size_of::<DTTOPTS>() as u32,
-                    dwFlags: DTT_COMPOSITED | DTT_GLOWSIZE | DTT_TEXTCOLOR,
-                    crText: 0,
-                    iGlowSize: 12,
-                    ..std::mem::zeroed()
-                };
-                let mut r = RECT {
-                    left: 20,
-                    top: 0,
-                    right: rc.right - 20,
-                    bottom: header_h(),
-                };
-                DrawThemeTextEx(
-                    theme,
-                    mem,
-                    0,
-                    0,
-                    title.as_ptr(),
-                    -1,
-                    DT_SINGLELINE | DT_VCENTER | DT_LEFT,
-                    &mut r,
-                    &opts,
-                );
-                SelectObject(mem, old);
-                DeleteObject(f as _);
-                if theme != 0 {
-                    CloseThemeData(theme);
-                }
-                EndBufferedPaint(buf, 1);
-            }
-            Look::Aero => {
-                // No composition (basic theme, remote session): a plain header.
-                FillRect(dc, &band, (COLOR_BTNFACE + 1) as usize as HBRUSH);
-                let f = font("Segoe UI", 26, FW_NORMAL as i32);
-                let old = SelectObject(dc, f as _);
-                SetBkMode(dc, TRANSPARENT as i32);
-                SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
-                let mut r = RECT {
-                    left: 20,
-                    top: 0,
-                    right: rc.right - 20,
-                    bottom: header_h(),
-                };
-                DrawTextW(
-                    dc,
-                    title.as_ptr(),
-                    -1,
-                    &mut r,
-                    DT_SINGLELINE | DT_VCENTER | DT_LEFT,
-                );
-                SelectObject(dc, old);
-                DeleteObject(f as _);
-            }
-        }
-    }
-
-    /// Metro's flat accent buttons (owner-drawn).
-    unsafe fn draw_button(d: &DRAWITEMSTRUCT) {
-        let disabled = d.itemState & ODS_DISABLED != 0;
-        let pressed = d.itemState & ODS_SELECTED != 0;
-        let colour = if disabled {
-            METRO_DISABLED
-        } else if pressed {
-            METRO_PRESSED
-        } else {
-            METRO_ACCENT
-        };
-        let b = CreateSolidBrush(colour);
-        FillRect(d.hDC, &d.rcItem, b);
-        DeleteObject(b as _);
-        let n = GetWindowTextLengthW(d.hwndItem);
-        let mut text = vec![0u16; n as usize + 1];
-        GetWindowTextW(d.hwndItem, text.as_mut_ptr(), text.len() as i32);
-        SetBkMode(d.hDC, TRANSPARENT as i32);
-        SetTextColor(d.hDC, 0x00FFFFFF);
-        let mut r = d.rcItem;
-        DrawTextW(
-            d.hDC,
-            text.as_ptr(),
-            n,
-            &mut r,
-            DT_SINGLELINE | DT_VCENTER | DT_CENTER,
-        );
-        if d.itemState & ODS_FOCUS != 0 {
-            let mut f = d.rcItem;
-            InflateRect(&mut f, -3, -3);
-            DrawFocusRect(d.hDC, &f);
-        }
-    }
 
     /// What the window shows; written by the worker, read by the window thread.
     #[derive(Default)]
@@ -570,13 +341,21 @@ mod ui {
                 WICDecodeMetadataCacheOnDemand,
             )?;
             let frame = decoder.GetFrame(0)?;
+            let (mut w, mut h) = (0u32, 0u32);
+            frame.GetSize(&mut w, &mut h)?;
+            // Small pictures are made from the drawing itself (crate::crisp), read at 256 pixels
+            // at most; others, and ones that are small already, are only scaled.
+            let small = size <= 32 && w.min(h) > size as u32;
+            let (w, h) = if small {
+                let most = w.max(h).max(1);
+                let to = most.min(256);
+                let fit = |v: u32| ((v as u64 * to as u64 / most as u64) as u32).max(1);
+                (fit(w), fit(h))
+            } else {
+                (size as u32, size as u32)
+            };
             let scaler = factory.CreateBitmapScaler()?;
-            scaler.Initialize(
-                &frame,
-                size as u32,
-                size as u32,
-                WICBitmapInterpolationModeFant,
-            )?;
+            scaler.Initialize(&frame, w, h, WICBitmapInterpolationModeFant)?;
             let conv = factory.CreateFormatConverter()?;
             conv.Initialize(
                 &scaler,
@@ -586,8 +365,11 @@ mod ui {
                 0.0,
                 WICBitmapPaletteTypeCustom,
             )?;
-            let mut px = vec![0u8; (size * size * 4) as usize];
-            conv.CopyPixels(std::ptr::null(), (size * 4) as u32, &mut px)?;
+            let mut px = vec![0u8; (w * h * 4) as usize];
+            conv.CopyPixels(std::ptr::null(), w * 4, &mut px)?;
+            if small {
+                px = crate::crisp::small(&px, w as usize, h as usize, size as usize);
+            }
             Ok(px)
         }
     }
@@ -653,48 +435,6 @@ mod ui {
         let mut buf = vec![0u16; n as usize + 1];
         GetWindowTextW(h, buf.as_mut_ptr(), buf.len() as i32);
         String::from_utf16_lossy(&buf[..n as usize])
-    }
-
-    unsafe fn control(
-        parent: HWND,
-        class: &str,
-        text: &str,
-        style: u32,
-        ex: u32,
-        id: i32,
-        font: HFONT,
-    ) -> HWND {
-        let c = wide(class);
-        let t = wide(text);
-        let (mut style, mut ex) = (style, ex);
-        if look() == Look::Metro {
-            let kind = style & 0xF;
-            if class == "BUTTON"
-                && (kind == BS_PUSHBUTTON as u32 || kind == BS_DEFPUSHBUTTON as u32)
-            {
-                style = (style & !0xF) | BS_OWNERDRAW as u32;
-            }
-            if ex & WS_EX_CLIENTEDGE != 0 {
-                ex &= !WS_EX_CLIENTEDGE;
-                style |= WS_BORDER;
-            }
-        }
-        let h = CreateWindowExW(
-            ex,
-            c.as_ptr(),
-            t.as_ptr(),
-            WS_CHILD | WS_VISIBLE | style,
-            0,
-            0,
-            10,
-            10,
-            parent,
-            id as isize as HMENU,
-            GetModuleHandleW(std::ptr::null()),
-            std::ptr::null(),
-        );
-        SendMessageW(h, WM_SETFONT, font as WPARAM, 1);
-        h
     }
 
     unsafe fn combo_add(h: HWND, s: &str) {
@@ -815,12 +555,13 @@ mod ui {
         }
     }
 
-    /// A 32x32 BGRA picture as a bitmap (the caller deletes it).
+    /// A BGRA picture of `icon_px` as a bitmap of the image list's size, in the middle of its cell
+    /// (the caller deletes it).
     unsafe fn bitmap(px: &[u8]) -> HBITMAP {
         let mut bi: BITMAPINFO = std::mem::zeroed();
         bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
-        bi.bmiHeader.biWidth = icon_px();
-        bi.bmiHeader.biHeight = -icon_px();
+        bi.bmiHeader.biWidth = icon_cell();
+        bi.bmiHeader.biHeight = -icon_cell();
         bi.bmiHeader.biPlanes = 1;
         bi.bmiHeader.biBitCount = 32;
         let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
@@ -830,26 +571,21 @@ mod ui {
         if bmp.is_null() || bits.is_null() {
             return std::ptr::null_mut();
         }
-        std::ptr::copy_nonoverlapping(px.as_ptr(), bits as *mut u8, px.len());
+        let (size, cell) = (icon_px() as usize, icon_cell() as usize);
+        let edge = (cell - size) / 2;
+        for (y, row) in px.chunks_exact(size * 4).take(size).enumerate() {
+            let at = ((y + edge) * cell + edge) * 4;
+            std::ptr::copy_nonoverlapping(row.as_ptr(), (bits as *mut u8).add(at), row.len());
+        }
         bmp
     }
 
-    /// A 32x32 BGRA picture as an image list entry.
+    /// A BGRA picture as an image list entry.
     unsafe fn add_image(il: HIMAGELIST, px: &[u8]) -> i32 {
-        let mut bi: BITMAPINFO = std::mem::zeroed();
-        bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
-        bi.bmiHeader.biWidth = icon_px();
-        bi.bmiHeader.biHeight = -icon_px();
-        bi.bmiHeader.biPlanes = 1;
-        bi.bmiHeader.biBitCount = 32;
-        let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
-        let dc = GetDC(std::ptr::null_mut());
-        let bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
-        ReleaseDC(std::ptr::null_mut(), dc);
-        if bmp.is_null() || bits.is_null() {
+        let bmp = bitmap(px);
+        if bmp.is_null() {
             return 0;
         }
-        std::ptr::copy_nonoverlapping(px.as_ptr(), bits as *mut u8, px.len());
         let i = ImageList_Add(il, bmp, std::ptr::null_mut());
         DeleteObject(bmp as _);
         i.max(0)
@@ -860,11 +596,11 @@ mod ui {
         images: HIMAGELIST,
     }
 
-    static UI: OnceLock<Mutex<Option<(isize, isize)>>> = OnceLock::new();
+    static UI: Mutex<Option<(isize, isize)>> = Mutex::new(None);
 
     fn ui() -> Option<Ui> {
-        UI.get()
-            .and_then(|m| *m.lock().unwrap_or_else(|e| e.into_inner()))
+        UI.lock()
+            .unwrap_or_else(|e| e.into_inner())
             .map(|(l, i)| Ui {
                 list: l as HWND,
                 images: i as HIMAGELIST,
@@ -1248,7 +984,7 @@ mod ui {
                 );
                 let explorer = wide("Explorer");
                 SetWindowTheme(lv, explorer.as_ptr(), std::ptr::null());
-                let il = ImageList_Create(icon_px(), icon_px(), ILC_COLOR32, 16, 16);
+                let il = ImageList_Create(icon_cell(), icon_cell(), ILC_COLOR32, 16, 16);
                 // Slot 0, for apps without an icon of their own (unapproved catalogue apps): the
                 // store's general category icon (mdm_core::store_icons), else the MyDM icon.
                 // The set that suits this Windows until the agent names the policy's choice
@@ -1264,7 +1000,7 @@ mod ui {
                         add_image(il, &px);
                     }
                     Err(_) => {
-                        let app_icon = LoadIconW(GetModuleHandleW(std::ptr::null()), 1 as _);
+                        let app_icon = crate::classic::app_icon(icon_cell());
                         if !app_icon.is_null() {
                             ImageList_ReplaceIcon(il, -1, app_icon);
                         }
@@ -1288,7 +1024,9 @@ mod ui {
                 );
                 add_column(lv, 2, "", 170);
                 add_column(lv, 3, "", 180);
-                let _ = UI.set(Mutex::new(Some((lv as isize, il as isize))));
+                *UI.lock().unwrap_or_else(|e| e.into_inner()) = Some((lv as isize, il as isize));
+                // The tray may open the store again: a new window starts from the beginning.
+                *model() = Model::default();
                 control(h, "STATIC", "", 0, 0, ID_DETAIL, font);
                 control(
                     h,
@@ -1370,25 +1108,11 @@ mod ui {
             WM_PAINT => {
                 let mut ps: PAINTSTRUCT = std::mem::zeroed();
                 let dc = BeginPaint(h, &mut ps);
-                paint_header(h, dc);
+                paint_header(h, dc, &tr("App Store"));
                 EndPaint(h, &ps);
                 0
             }
-            WM_NCHITTEST => {
-                // The header moves the window like a title bar.
-                let r = DefWindowProcW(h, msg, wp, lp);
-                if r == HTCLIENT as isize {
-                    let mut pt = POINT {
-                        x: (lp & 0xFFFF) as i16 as i32,
-                        y: ((lp >> 16) & 0xFFFF) as i16 as i32,
-                    };
-                    ScreenToClient(h, &mut pt);
-                    if pt.y < header_h() {
-                        return HTCAPTION as isize;
-                    }
-                }
-                r
-            }
+            WM_NCHITTEST => hit_test(h, wp, lp),
             WM_CTLCOLORSTATIC if look() == Look::Metro => {
                 let dc = wp as HDC;
                 SetBkColor(dc, 0x00FFFFFF);
@@ -1588,19 +1312,15 @@ mod ui {
             BufferedPaintInit();
             let inst = GetModuleHandleW(std::ptr::null());
             let class = wide("MyDMStoreWindow");
-            let icon = LoadIconW(inst, 1 as _);
             let wc = WNDCLASSEXW {
                 cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
                 style: CS_HREDRAW | CS_VREDRAW,
                 lpfnWndProc: Some(wndproc),
                 hInstance: inst,
-                hIcon: icon,
-                hIconSm: icon,
+                hIcon: crate::classic::app_icon(GetSystemMetrics(SM_CXICON)),
+                hIconSm: crate::classic::app_icon(GetSystemMetrics(SM_CXSMICON)),
                 hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW),
-                hbrBackground: match look() {
-                    Look::Metro => GetStockObject(WHITE_BRUSH) as HBRUSH,
-                    Look::Aero => (COLOR_BTNFACE + 1) as usize as HBRUSH,
-                },
+                hbrBackground: body_brush(),
                 lpszClassName: class.as_ptr(),
                 ..std::mem::zeroed()
             };
@@ -1699,9 +1419,5 @@ mod tests {
         assert_eq!(app_status(&failed), "Failed: disk full");
         assert_eq!(page_text(50, 20, 70), "51–70 of 70");
         assert_eq!(page_text(0, 0, 0), "");
-        assert_eq!(look_for_build(7601), Look::Aero);
-        assert_eq!(look_for_build(9200), Look::Metro);
-        assert_eq!(look_for_build(9600), Look::Metro);
-        assert_eq!(look_for_build(0), Look::Metro);
     }
 }

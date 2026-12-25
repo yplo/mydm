@@ -1,0 +1,309 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/windows.archive_app@1",
+  "title": "App without an installer (Windows)",
+  "description": "Installs an app that comes as a zip file or a single program. The agent checks the package and unpacks it into C:\\Program Files\\MyDM Apps itself, so no installer and no script runs. Its programs can be started by name in a terminal and from the Start menu. One setting id per app.",
+  "x-category": "Apps",
+  "x-platforms": [
+    "windows"
+  ],
+  "x-impact": "The app is unpacked for everyone on the PC; people can run it but not change it. Its commands go at the end of the machine's PATH, which programs see after the next sign-in. An update never closes a running program: it keeps its files until it ends. Changed or missing files are put back. Agents too old for this setting report \"unsupported\".",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android; use android.applications@1"
+  },
+  "type": "object",
+  "required": [
+    "name",
+    "version",
+    "folder",
+    "kind"
+  ],
+  "properties": {
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "title": "Name",
+      "description": "Shown in reports and the console, e.g. \"7-Zip\".",
+      "x-from-app": true
+    },
+    "publisher": {
+      "type": "string",
+      "maxLength": 100,
+      "title": "Publisher",
+      "description": "Shown under Installed apps.",
+      "x-from-app": true
+    },
+    "action": {
+      "type": "string",
+      "enum": [
+        "install",
+        "remove"
+      ],
+      "default": "install",
+      "title": "Action",
+      "x-enum-descriptions": {
+        "install": "Install and keep installed (put back or update when needed)",
+        "remove": "Remove and keep it removed"
+      }
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "title": "Version",
+      "description": "The version of this package, e.g. 15.1.0. A device with another version is moved to it."
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "zip",
+        "program"
+      ],
+      "title": "Package",
+      "x-enum-descriptions": {
+        "zip": "Zip file",
+        "program": "A single program (.exe)"
+      }
+    },
+    "folder": {
+      "type": "string",
+      "pattern": "^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$",
+      "title": "Folder on the PC",
+      "description": "The app's folder under C:\\Program Files\\MyDM Apps: lowercase letters, digits and hyphens. Keep it once devices have the app."
+    },
+    "root": {
+      "type": "string",
+      "maxLength": 200,
+      "default": "",
+      "title": "Folder inside the zip",
+      "description": "The folder of the zip that holds the app, e.g. ripgrep-15.1.0-x86_64-pc-windows-msvc. Empty: the whole zip."
+    },
+    "commands": {
+      "type": "array",
+      "maxItems": 32,
+      "title": "Commands",
+      "description": "Programs people can start by name in a terminal.",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "name"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[^\\\\:*?\"<>|\\r\\n]+$",
+            "title": "Program",
+            "description": "Its path in the package, below the folder above, with /: bin/tool.exe. For a single program: the file name it gets."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "pattern": "^[^\\\\/:*?\"<>|\\r\\n]+$",
+            "title": "Command",
+            "description": "What people type, without .exe."
+          }
+        }
+      }
+    },
+    "shortcuts": {
+      "type": "array",
+      "maxItems": 16,
+      "title": "Start menu entries",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "name"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[^\\\\:*?\"<>|\\r\\n]+$",
+            "title": "Program",
+            "description": "Its path in the package, below the folder above, with /."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "^[^\\\\/:*?\"<>|\\r\\n]+$",
+            "title": "Name in the Start menu"
+          },
+          "args": {
+            "type": "string",
+            "maxLength": 500,
+            "pattern": "^[^\\r\\n]*$",
+            "title": "Arguments"
+          }
+        }
+      }
+    },
+    "uninstall_on_removal": {
+      "type": "boolean",
+      "default": false,
+      "title": "Uninstall when this setting is removed",
+      "description": "Off: dropping the setting from the policy leaves the application installed. On: the agent uninstalls what it installed."
+    },
+    "mdm": {
+      "type": "object",
+      "title": "Package",
+      "description": "The package in the MDM's content store.",
+      "required": [
+        "sha256"
+      ],
+      "properties": {
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Package SHA-256",
+          "description": "Filled in when you upload the package under Apps.",
+          "x-from-app": true
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0,
+          "title": "Size (bytes)",
+          "x-from-app": true
+        },
+        "architectures": {
+          "type": "array",
+          "maxItems": 3,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "x86_64",
+              "aarch64",
+              "i686"
+            ]
+          },
+          "title": "Processor architectures",
+          "description": "What the programs are built for. Devices with another processor skip the app and report it as not for this device (not a failure); Windows on Arm also runs x64 and x86 programs, and 64-bit Windows runs x86 ones. Empty: every processor. A feed fills it in; for your own upload, set it yourself.",
+          "x-enum-descriptions": {
+            "x86_64": "x64 (64-bit Intel and AMD)",
+            "aarch64": "Arm64",
+            "i686": "x86 (32-bit)"
+          },
+          "x-from-app": true
+        },
+        "components": {
+          "type": "array",
+          "maxItems": 64,
+          "x-from-app": true,
+          "title": "What it needs",
+          "description": "Packages installed before the app where the device lacks them (runtimes such as Visual C++ or .NET), in this order. Filled in from the tracked app's approved versions; never set it yourself. Older agents ignore it.",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "format",
+              "mdm"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "format": {
+                "type": "string",
+                "maxLength": 8
+              },
+              "version": {
+                "type": "string",
+                "maxLength": 128
+              },
+              "at_least": {
+                "type": "string",
+                "maxLength": 64,
+                "description": "The oldest installed version that will do; absent: any."
+              },
+              "product_code": {
+                "type": "string",
+                "maxLength": 38
+              },
+              "install_args": {
+                "type": "array",
+                "maxItems": 32,
+                "items": {
+                  "type": "string",
+                  "maxLength": 500
+                }
+              },
+              "msi_properties": {
+                "type": "array",
+                "maxItems": 32,
+                "items": {
+                  "type": "string",
+                  "maxLength": 500
+                }
+              },
+              "detect": {
+                "type": "object",
+                "description": "How the device recognises an installed copy.",
+                "properties": {
+                  "display_names": {
+                    "type": "array",
+                    "maxItems": 20,
+                    "items": {
+                      "type": "string",
+                      "maxLength": 200
+                    }
+                  },
+                  "match": {
+                    "type": "string",
+                    "enum": [
+                      "prefix",
+                      "exact"
+                    ]
+                  }
+                }
+              },
+              "mdm": {
+                "type": "object",
+                "required": [
+                  "sha256"
+                ],
+                "properties": {
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "size": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "architectures": {
+                    "type": "array",
+                    "maxItems": 3,
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "app_id": {
+                    "type": "string",
+                    "maxLength": 64
+                  }
+                }
+              }
+            }
+          }
+        },
+        "app_id": {
+          "type": "string",
+          "format": "uuid",
+          "title": "Tracked app",
+          "description": "The catalog app this setting follows. When the app is tracked on a feed (App updates), approved new versions replace the package here automatically or when you roll them out. Agents ignore it."
+        }
+      }
+    }
+  }
+}

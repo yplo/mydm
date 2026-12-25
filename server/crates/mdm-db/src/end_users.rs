@@ -83,6 +83,9 @@ pub async fn upsert_from_idp(
     .fetch_optional(&mut *conn)
     .await?;
     if let Some(id) = found {
+        // Other groups may bring other policies to all their devices (user_groups.rs).
+        let devices = crate::user_groups::devices_of_user(&mut *conn, tenant_id, id).await?;
+        crate::user_groups::nudge(&mut *conn, tenant_id, &devices).await?;
         return Ok((id, false));
     }
     let base = p.upn.or(p.email).unwrap_or(p.subject).to_string();

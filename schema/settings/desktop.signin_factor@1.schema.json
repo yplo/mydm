@@ -3,6 +3,7 @@
   "$id": "mdm:setting/desktop.signin_factor@1",
   "title": "Second factor at the sign-in (Windows, Linux, FreeBSD)",
   "description": "People who sign in to local accounts give a second factor after their password: a code from an authenticator app (TOTP), a hardware token (HOTP) or a security key. They add and remove their factors from the MyDM tray. The device checks the factor itself, so sign-in still works with no network. Recovery codes and an offline code from the helpdesk (Can't use your factor?) let a person in who lost theirs.",
+  "x-user-groups": false,
   "x-category": "Security",
   "x-platforms": [
     "windows",

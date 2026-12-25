@@ -92,7 +92,7 @@ Build the Java agent for all three Android modes with the full configuration set
 
 **Done when:** an emulator per mode enrolls, gets its policy, EAP-TLS profile and certificate (authentication checked with `eapol_test`), fixes drift, shows progress and an install prompt, and recovers after its clock is moved past certificate expiry.
 
-Progress: 8 of 11 work items done; see [`TODO.md`](TODO.md#phase-3--android-agent-and-configuration-weeks-1115).
+Progress: 9 of 12 work items done; see [`TODO.md`](TODO.md#phase-3--android-agent-and-configuration-weeks-1115).
 
 ### Phase 4 — Android kiosk, location and app distribution (weeks 16–19), then Android pilot (weeks 20–21)
 
@@ -135,7 +135,7 @@ Added 8 Dec 2026 (owner): firmware updates on Linux through fwupd (`fwupdmgr`), 
 
 **Done when:** on the isolated network a Windows VM installs an approved cumulative update, a second Windows VM gets the same update and a catalog MSI through a lab WSUS server driven by the MDM, an Ubuntu VM patches from the mirror, a converted Chocolatey app installs with no trace of Chocolatey, a winget app and Microsoft 365 Apps install offline, and a user installs an app from the portal on GNOME, KDE and Windows.
 
-Progress: 7 of 17 work items done; see [`TODO.md`](TODO.md#phase-7--updates-app-feeds-mirrors-and-desktop-uis-weeks-3034).
+Progress: 8 of 17 work items done; see [`TODO.md`](TODO.md#phase-7--updates-app-feeds-mirrors-and-desktop-uis-weeks-3034).
 
 ### Phase 8 — Integrations, mesh, ACME and time service (weeks 35–37)
 

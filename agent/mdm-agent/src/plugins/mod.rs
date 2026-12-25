@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub mod admin_templates;
 pub mod agent_config;
 pub mod applications;
+pub mod archive_apps;
 pub mod branding;
 pub mod ca_certificates;
 pub mod conf;
@@ -24,6 +25,7 @@ pub mod directory_signin;
 pub mod driver_packages;
 pub mod driver_updates;
 pub mod firewall;
+pub mod firmware_updates;
 pub mod freebsd;
 pub mod group_policy;
 pub mod k3s;
@@ -118,6 +120,7 @@ pub fn all() -> Vec<Box<dyn Plugin>> {
         Box::new(agent_config::RemovalRequests),
         Box::new(agent_config::DeviceNaming),
         Box::new(crate::schedule::UpdateSchedulePlugin),
+        Box::new(crate::install_prompts::InstallPromptsPlugin),
         Box::new(agent_config::ContentSources),
         Box::new(agent_config::AgentStorage),
         Box::new(server_access::ServerAccessPlugin),
@@ -142,6 +145,7 @@ pub fn all() -> Vec<Box<dyn Plugin>> {
         Box::new(k3s::K3s),
         Box::new(k3s::K3sApp),
         Box::new(applications::VmGuestApp),
+        Box::new(archive_apps::ArchiveApps),
         Box::new(driver_packages::DriverPackages),
         Box::new(time::Time),
         Box::new(network::Network),
@@ -154,6 +158,7 @@ pub fn all() -> Vec<Box<dyn Plugin>> {
         Box::new(windows_updates::WindowsUpdates),
         Box::new(update_source::UpdateSource),
         Box::new(driver_updates::DriverUpdates),
+        Box::new(firmware_updates::FirmwareUpdates),
         Box::new(remove_apps::RemoveApps),
         Box::new(pinned_apps::PinnedApps),
         Box::new(branding::Branding),
@@ -177,6 +182,7 @@ pub fn all() -> Vec<Box<dyn Plugin>> {
         Box::new(crate::admin_access::TemporaryAdmin),
         Box::new(crate::compliance_profile::ComplianceProfile),
         Box::new(crate::app_control::AppControl { dir: None }),
+        Box::new(crate::usb_control::UsbControl),
         Box::new(crate::ransomware::RansomwareProtection),
         Box::new(crate::scripts::ScriptPlugin),
     ]

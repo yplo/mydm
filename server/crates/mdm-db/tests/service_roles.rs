@@ -46,6 +46,10 @@ async fn the_broker_is_held_to_its_tables(pool: PgPool) {
     refused(&broker, "SELECT count(*) FROM signing_key_material").await;
     refused(&broker, "SELECT count(*) FROM admin_users").await;
     refused(&broker, "INSERT INTO issued_certs DEFAULT VALUES").await;
+    // Command results go to mdm-device through the ingest queue, which it can't read either.
+    refused(&broker, "UPDATE device_commands SET status = 'done'").await;
+    refused(&broker, "INSERT INTO audit_log DEFAULT VALUES").await;
+    refused(&broker, "SELECT payload FROM ingest_queue").await;
 }
 
 #[sqlx::test(migrator = "mdm_db::MIGRATOR")]

@@ -405,7 +405,7 @@ e.g. `msi-aarch64`, `deb-i686`.
 Linux comes in two packages (owner, 1 Dec 2026: the tray adds about 6.5 MB installed and 1.4 to 2.3 MB
 to a package, so servers shouldn't carry it): `mydm-agent` (the static agent binary, headless; runs
 `mydm-agent install-service` after install and `uninstall-service` on removal) and the desktop add-on
-`mydm-agent-desktop` (`mydm-tray`, its XDG autostart file and the applications menu entry; depends on
+`mydm-agent-desktop` (`mydm-tray`, its XDG autostart file and the applications menu entries **MyDM** and **MyDM App Store**; depends on
 `mydm-agent`; the .deb replaces older `mdm-agent` packages that still held those files). Package keys
 `<deb|rpm|suse>-desktop-<arch>`. `/mdm/install.sh` adds the add-on where it finds a graphical desktop
 (`graphical.target`, a display manager, or X/Wayland sessions; `--desktop yes|no` overrides), in the

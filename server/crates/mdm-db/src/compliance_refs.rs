@@ -206,6 +206,7 @@ pub async fn frameworks(
     tenant_id: Uuid,
     groups: Option<&[Uuid]>,
 ) -> sqlx::Result<Vec<FrameworkSummary>> {
+    let user_groups = crate::user_groups::device_groups_sql();
     sqlx::query_as(&format!(
         "WITH {LATEST},
          refs AS MATERIALIZED (
@@ -251,7 +252,9 @@ pub async fn frameworks(
               FROM compliance_rule_refs f
               JOIN group_policy_assignments a ON a.tenant_id = f.tenant_id
                    AND a.policy_id = f.policy_id AND a.version = f.policy_version
-              JOIN devices d ON d.device_group_id = a.group_id AND d.tenant_id = f.tenant_id
+              JOIN (SELECT tenant_id, id AS device_id, device_group_id AS group_id FROM devices
+                    UNION {user_groups}) x ON x.group_id = a.group_id AND x.tenant_id = f.tenant_id
+              JOIN devices d ON d.id = x.device_id
              WHERE f.tenant_id = $1 AND d.status <> 'retired'
                AND ($2::uuid[] IS NULL OR d.device_group_id = ANY($2))),
          silent AS (

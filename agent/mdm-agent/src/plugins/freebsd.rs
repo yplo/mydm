@@ -75,6 +75,20 @@ fn sysctl_live(sys: &dyn Sys, key: &str) -> Option<String> {
         .map(|o| o.stdout.trim().to_string())
 }
 
+/// Put back the values found before; the system's own files win over them.
+fn sysctl_put_back(sys: &dyn Sys, before: &Map<String, Value>) {
+    for (k, v) in before {
+        if let Some(v) = v.as_str().filter(|v| valid_name(k, true) && valid_value(v)) {
+            let _ = sys.run("sysctl", &[&format!("{k}={v}")]);
+        }
+    }
+    for f in ["/etc/sysctl.conf", "/etc/sysctl.conf.local"] {
+        if sys.exists(Path::new(f)) {
+            let _ = sys.run("sysctl", &["-q", "-f", f]);
+        }
+    }
+}
+
 impl Plugin for Sysctl {
     fn name(&self) -> &'static str {
         "freebsd.sysctl"
@@ -113,6 +127,8 @@ impl Plugin for Sysctl {
                 }
             }
         }
+        // Parameters an earlier version of the setting named and this one doesn't.
+        let dropped = conf::take_dropped(&mut before, &want);
         let record = Some(json!({"file": file, "before": before}));
         let content =
             std::iter::once("# Managed by the MyDM agent (freebsd.sysctl@1)\n".to_string())
@@ -122,10 +138,13 @@ impl Plugin for Sysctl {
             Ok(c) => c,
             Err(e) => return Applied::failed(e.to_string(), record),
         };
+        if !dropped.is_empty() {
+            sysctl_put_back(sys, &dropped);
+        }
         let differs = |k: &str, v: &str| !sysctl_live(sys, k).is_some_and(|l| l == v);
         let drift: Vec<&(String, String)> = want.iter().filter(|(k, v)| differs(k, v)).collect();
         if drift.is_empty() {
-            return Applied::ok(wrote, record);
+            return Applied::ok(wrote || !dropped.is_empty(), record);
         }
         let mut bad = vec![];
         for (k, v) in drift {
@@ -147,16 +166,8 @@ impl Plugin for Sysctl {
         if let Some(f) = record["file"].as_str() {
             sys.remove(Path::new(f)).map_err(|e| e.to_string())?;
         }
-        for (k, v) in record["before"].as_object().into_iter().flatten() {
-            if let Some(v) = v.as_str().filter(|v| valid_name(k, true) && valid_value(v)) {
-                let _ = sys.run("sysctl", &[&format!("{k}={v}")]);
-            }
-        }
-        // The system's own files win over the values found before.
-        for f in ["/etc/sysctl.conf", "/etc/sysctl.conf.local"] {
-            if sys.exists(Path::new(f)) {
-                let _ = sys.run("sysctl", &["-q", "-f", f]);
-            }
+        if let Some(before) = record["before"].as_object() {
+            sysctl_put_back(sys, before);
         }
         Ok(())
     }
@@ -1116,6 +1127,20 @@ mod tests {
         assert_eq!(rec["before"]["net.inet.ip.forwarding"], "1");
         let r = Sysctl.apply(&sys, "default", &v, Some(&rec));
         assert_eq!(r.state, SettingState::Compliant);
+        // One the setting no longer names goes back, and is forgotten.
+        let less = json!({"values": {"net.inet.ip.forwarding": 0}});
+        let r = Sysctl.apply(&sys, "default", &less, Some(&rec));
+        assert_eq!(
+            sys.ran().last().unwrap(),
+            "sysctl -n net.inet.ip.forwarding"
+        );
+        assert!(sys
+            .ran()
+            .contains(&"sysctl security.bsd.see_other_uids=1".to_string()));
+        assert_eq!(
+            r.record.unwrap()["before"],
+            json!({"net.inet.ip.forwarding": "1"})
+        );
         sys.put("/etc/sysctl.conf", "");
         Sysctl.remove(&sys, &rec).unwrap();
         assert!(sys.file(file).is_none());

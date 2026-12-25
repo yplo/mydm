@@ -4,15 +4,20 @@
 //! The information window on Windows (owner, 5 Dec 2026): tabs **Status**, **Settings**,
 //! **Settings sync** and **About** (`mdm_ui_core::info`), opened from the tray's
 //! **Device status…** and **About MyDM…**. Plain Win32 controls (a tab control over a two-column
-//! list with groups, buttons below), so it runs on Windows 7 to 11 alike. One window per tray;
+//! list with groups, buttons below) under the App Store's header (`classic`), so it runs on
+//! Windows 7 to 11 alike. One window per tray;
 //! opening it again brings it to the front on the asked tab. The content is read on a worker
 //! thread and refreshed every 15 seconds, and soon after **Sync now**. Rows with a switch (the
 //! parts of settings sync the person can turn on or off) show a check box; ticking one runs
 //! `mydm-sync choose` (`info::choose`), for all devices or, with **Only on this PC**, this one.
 
+use crate::classic::{
+    body_brush, control, draw_button, glass, header_h, hit_test, look, paint_header, set_glass,
+    Look, WM_DWMCOMPOSITIONCHANGED,
+};
 use crate::info;
 use mdm_ui_core::i18n::tr;
-use mdm_ui_core::info::{Info, Tab};
+use mdm_ui_core::info::{Info, Tab, ICONS};
 use std::cell::RefCell;
 use std::sync::Mutex;
 use windows_sys::Win32::Foundation::*;
@@ -47,6 +52,11 @@ struct State {
     tab: usize,
     font: HFONT,
     head_font: HFONT,
+    /// One picture per `mdm_ui_core::info::ICONS`, in that order.
+    icons: HIMAGELIST,
+    /// The tab page's own colour, behind the headline and the list.
+    page: COLORREF,
+    page_brush: HBRUSH,
     groups: bool,
     /// The switch of each list row, if it has one: (part, on).
     switches: Vec<Option<(String, bool)>>,
@@ -170,35 +180,6 @@ unsafe fn fonts() -> (HFONT, HFONT) {
     (body, CreateFontIndirectW(&lf))
 }
 
-unsafe fn control(
-    parent: HWND,
-    class: &str,
-    text: &str,
-    style: u32,
-    ex: u32,
-    id: i32,
-    font: HFONT,
-) -> HWND {
-    let c = wide(class);
-    let t = wide(text);
-    let h = CreateWindowExW(
-        ex,
-        c.as_ptr(),
-        t.as_ptr(),
-        WS_CHILD | WS_VISIBLE | style,
-        0,
-        0,
-        10,
-        10,
-        parent,
-        id as isize as HMENU,
-        GetModuleHandleW(std::ptr::null()),
-        std::ptr::null(),
-    );
-    SendMessageW(h, WM_SETFONT, font as WPARAM, 1);
-    h
-}
-
 unsafe fn open(tab: &str) -> anyhow::Result<()> {
     let icc = INITCOMMONCONTROLSEX {
         dwSize: std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32,
@@ -214,6 +195,9 @@ unsafe fn open(tab: &str) -> anyhow::Result<()> {
             tab: start,
             font,
             head_font,
+            icons: icons(),
+            page: GetSysColor(COLOR_WINDOW),
+            page_brush: std::ptr::null_mut(),
             groups: false,
             switches: vec![],
             filling: false,
@@ -221,31 +205,37 @@ unsafe fn open(tab: &str) -> anyhow::Result<()> {
     });
     let inst = GetModuleHandleW(std::ptr::null());
     let class = wide("MyDMInfoWindow");
-    let icon = LoadIconW(inst, 1 as _);
     let wc = WNDCLASSEXW {
         cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
         style: CS_HREDRAW | CS_VREDRAW,
         lpfnWndProc: Some(wndproc),
         hInstance: inst,
-        hIcon: icon,
-        hIconSm: icon,
+        hIcon: crate::classic::app_icon(GetSystemMetrics(SM_CXICON)),
+        hIconSm: crate::classic::app_icon(GetSystemMetrics(SM_CXSMICON)),
         hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW),
-        hbrBackground: (COLOR_BTNFACE + 1) as usize as HBRUSH,
+        hbrBackground: body_brush(),
         lpszClassName: class.as_ptr(),
         ..std::mem::zeroed()
     };
     RegisterClassExW(&wc);
     let title = wide("MyDM");
-    let (w, ht) = (scale(560), scale(560));
-    let x = (GetSystemMetrics(SM_CXSCREEN) - w) / 2;
-    let y = (GetSystemMetrics(SM_CYSCREEN) - ht) / 2;
+    // Never taller or wider than the room beside the taskbar (800 x 600 screens).
+    let mut room: RECT = std::mem::zeroed();
+    if SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut room as *mut _ as _, 0) == 0 {
+        room.right = GetSystemMetrics(SM_CXSCREEN);
+        room.bottom = GetSystemMetrics(SM_CYSCREEN);
+    }
+    let w = scale(620).min(room.right - room.left);
+    let ht = (scale(560) + header_h()).min(room.bottom - room.top);
+    let x = room.left + (room.right - room.left - w) / 2;
+    let y = room.top + (room.bottom - room.top - ht) / 2;
     let h = CreateWindowExW(
         WS_EX_CONTROLPARENT,
         class.as_ptr(),
         title.as_ptr(),
         WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-        x.max(0),
-        y.max(0),
+        x,
+        y,
         w,
         ht,
         std::ptr::null_mut(),
@@ -291,9 +281,105 @@ unsafe fn open(tab: &str) -> anyhow::Result<()> {
             if s.head_font != s.font {
                 DeleteObject(s.head_font as _);
             }
+            ImageList_Destroy(s.icons);
+            DeleteObject(s.page_brush as _);
         }
     });
     Ok(())
+}
+
+/// The icons in the system's link colour, which also fits the high contrast themes.
+unsafe fn icons() -> HIMAGELIST {
+    let size = scale(16);
+    let il = ImageList_Create(size, size, ILC_COLOR32, ICONS.len() as i32, 4);
+    let c = GetSysColor(COLOR_HOTLIGHT);
+    let rgb = (c as u8, (c >> 8) as u8, (c >> 16) as u8);
+    for name in ICONS {
+        let px = crate::info_icons::render(name, size as u32, rgb);
+        let (bmp, bits) = dib(size, size);
+        if bmp.is_null() {
+            continue;
+        }
+        std::ptr::copy_nonoverlapping(px.as_ptr(), bits, px.len());
+        ImageList_Add(il, bmp, std::ptr::null_mut());
+        DeleteObject(bmp as _);
+    }
+    il
+}
+
+/// A 32-bit bitmap, rows top to bottom, and its pixels (both null when Windows has no memory).
+unsafe fn dib(w: i32, h: i32) -> (HBITMAP, *mut u8) {
+    let mut bi: BITMAPINFO = std::mem::zeroed();
+    bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+    bi.bmiHeader.biWidth = w;
+    bi.bmiHeader.biHeight = -h;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+    let null = std::ptr::null_mut();
+    let bmp = CreateDIBSection(null, &bi, DIB_RGB_COLORS, &mut bits, null, 0);
+    if bits.is_null() {
+        return (null, std::ptr::null_mut());
+    }
+    (bmp, bits as *mut u8)
+}
+
+/// An icon's place in the image list (-2, no picture, for a name this window doesn't know).
+fn icon_index(name: Option<&str>) -> i32 {
+    ICONS
+        .iter()
+        .position(|i| Some(*i) == name)
+        .map_or(-2, |i| i as i32)
+}
+
+/// Ask the tab control what its page looks like and paint the headline and the list the same, so
+/// neither stands out as a white box. Themes differ: white on Windows 7, light grey on 11.
+unsafe fn page_colour(h: HWND) {
+    let t = item(h, ID_TABS);
+    let mut rc: RECT = std::mem::zeroed();
+    GetClientRect(t, &mut rc);
+    if rc.right < 8 || rc.bottom < 8 {
+        return;
+    }
+    let (bmp, bits) = dib(rc.right, rc.bottom);
+    if bmp.is_null() {
+        return;
+    }
+    let dc = CreateCompatibleDC(std::ptr::null_mut());
+    let old = SelectObject(dc, bmp as _);
+    // The control paints only its own parts: start from the window's colour.
+    let body = match look() {
+        Look::Metro => GetStockObject(WHITE_BRUSH) as HBRUSH,
+        Look::Aero => GetSysColorBrush(COLOR_BTNFACE),
+    };
+    FillRect(dc, &rc, body);
+    SendMessageW(t, WM_PRINTCLIENT, dc as WPARAM, PRF_CLIENT as LPARAM);
+    GdiFlush();
+    // A point inside the page, clear of the tabs and the border.
+    let at = ((rc.bottom - 6) * rc.right + rc.right / 2) as usize * 4;
+    let (b, g, r) = (*bits.add(at), *bits.add(at + 1), *bits.add(at + 2));
+    SelectObject(dc, old);
+    DeleteDC(dc);
+    DeleteObject(bmp as _);
+    let colour = r as COLORREF | (g as COLORREF) << 8 | (b as COLORREF) << 16;
+    let changed = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let Some(s) = s.as_mut() else { return false };
+        if s.page == colour && !s.page_brush.is_null() {
+            return false;
+        }
+        DeleteObject(s.page_brush as _);
+        s.page = colour;
+        s.page_brush = CreateSolidBrush(colour);
+        true
+    });
+    if changed {
+        let list = item(h, ID_LIST);
+        SendMessageW(list, LVM_SETBKCOLOR, 0, colour as LPARAM);
+        SendMessageW(list, LVM_SETTEXTBKCOLOR, 0, colour as LPARAM);
+        InvalidateRect(list, std::ptr::null(), 1);
+        InvalidateRect(item(h, ID_HEAD), std::ptr::null(), 1);
+    }
 }
 
 /// Put the tabs of the current content into the tab control.
@@ -306,7 +392,8 @@ unsafe fn tabs(h: HWND) {
         for (i, tab) in s.info.tabs.iter().enumerate() {
             let w = wide(&tab.title);
             let mut it: TCITEMW = std::mem::zeroed();
-            it.mask = TCIF_TEXT;
+            it.mask = TCIF_TEXT | TCIF_IMAGE;
+            it.iImage = icon_index(tab.icon.as_deref()).max(-1);
             it.pszText = w.as_ptr() as *mut u16;
             SendMessageW(t, TCM_INSERTITEMW, i, &it as *const _ as LPARAM);
         }
@@ -339,9 +426,27 @@ unsafe fn fill(h: HWND) {
     let head = wide(tab.headline.as_deref().unwrap_or(""));
     SetWindowTextW(item(h, ID_HEAD), head.as_ptr());
     let list = item(h, ID_LIST);
+    // Values are broken into lines for the list's width, so it needs its place first.
+    layout(h);
     SendMessageW(list, WM_SETREDRAW, 0, 0);
     SendMessageW(list, LVM_DELETEALLITEMS, 0, 0);
     SendMessageW(list, LVM_REMOVEALLGROUPS, 0, 0);
+    // Check boxes only where there are switches: they take room in front of every row.
+    let boxes = tab
+        .sections
+        .iter()
+        .flat_map(|s| &s.rows)
+        .any(|r| r.switch.is_some());
+    SendMessageW(
+        list,
+        LVM_SETEXTENDEDLISTVIEWSTYLE,
+        LVS_EX_CHECKBOXES as WPARAM,
+        if boxes {
+            LVS_EX_CHECKBOXES as LPARAM
+        } else {
+            0
+        },
+    );
     let titled = tab.sections.iter().any(|s| !s.title.is_empty());
     let groups = titled && SendMessageW(list, LVM_ENABLEGROUPVIEW, 1, 0) >= 0;
     if !titled {
@@ -356,6 +461,17 @@ unsafe fn fill(h: HWND) {
     });
     let mut switches: Vec<Option<(String, bool)>> = vec![];
     let mut row = 0i32;
+    // The room a value has beside the widest name (icon, check box and margins included).
+    let total = list_width(list) - GetSystemMetrics(SM_CXVSCROLL);
+    let widest = tab
+        .sections
+        .iter()
+        .flat_map(|s| &s.rows)
+        .map(|r| text_px(list, &r.label))
+        .max()
+        .unwrap_or(0);
+    let names = label_width(total, widest + scale(if boxes { 56 } else { 36 }), total);
+    let room = (total - names - scale(16)).max(scale(80));
     for (g, sec) in tab.sections.iter().enumerate() {
         let title = wide(&sec.title);
         if groups {
@@ -372,16 +488,18 @@ unsafe fn fill(h: HWND) {
             );
         } else if !sec.title.is_empty() {
             // No group view (comctl32 before version 6): the title as a row of its own.
-            add(list, row, &sec.title.to_uppercase(), "", None, None);
+            add(list, row, &sec.title.to_uppercase(), "", None, None, None);
             switches.push(None);
             row += 1;
         }
         for r in &sec.rows {
+            let lines = wrap(&r.value, |t| text_px(list, t) <= room);
             add(
                 list,
                 row,
                 &r.label,
-                &r.value,
+                lines.first().map_or("", String::as_str),
+                r.icon.as_deref(),
                 r.tone.as_deref(),
                 groups.then_some(g as i32),
             );
@@ -398,6 +516,13 @@ unsafe fn fill(h: HWND) {
             );
             switches.push(r.switch.as_ref().map(|w| (w.part.clone(), w.on)));
             row += 1;
+            // The rest of a long value goes on in the rows below: a list row holds one line.
+            for more in lines.iter().skip(1) {
+                let group = groups.then_some(g as i32);
+                add(list, row, "", more, None, r.tone.as_deref(), group);
+                switches.push(None);
+                row += 1;
+            }
         }
     }
     STATE.with(|s| {
@@ -441,12 +566,14 @@ unsafe fn add(
     row: i32,
     label: &str,
     value: &str,
+    icon: Option<&str>,
     tone: Option<&str>,
     group: Option<i32>,
 ) {
     let l = wide(label);
     let mut it: LVITEMW = std::mem::zeroed();
-    it.mask = LVIF_TEXT | LVIF_PARAM;
+    it.mask = LVIF_TEXT | LVIF_PARAM | LVIF_IMAGE;
+    it.iImage = icon_index(icon);
     it.iItem = row;
     it.pszText = l.as_ptr() as *mut u16;
     it.lParam = tone_code(tone);
@@ -467,6 +594,13 @@ unsafe fn add(
     );
 }
 
+/// The list's width with its scroll bar, if it shows one.
+unsafe fn list_width(list: HWND) -> i32 {
+    let mut r: RECT = std::mem::zeroed();
+    GetWindowRect(list, &mut r);
+    r.right - r.left
+}
+
 unsafe fn layout(h: HWND) {
     let mut rc: RECT = std::mem::zeroed();
     GetClientRect(h, &mut rc);
@@ -474,18 +608,19 @@ unsafe fn layout(h: HWND) {
     let btn_h = scale(26);
     let btn_w = scale(110);
     let bottom = rc.bottom - pad - btn_h;
+    let head = header_h() + pad;
     MoveWindow(
         item(h, ID_TABS),
         pad,
-        pad,
+        head,
         rc.right - 2 * pad,
-        bottom - 2 * pad,
+        bottom - pad - head,
         1,
     );
     // The tab control's page, where the headline and the list go.
     let mut page = RECT {
         left: pad,
-        top: pad,
+        top: head,
         right: rc.right - pad,
         bottom: bottom - pad,
     };
@@ -536,16 +671,55 @@ unsafe fn layout(h: HWND) {
         btn_h,
         1,
     );
-    let list = item(h, ID_LIST);
+    page_colour(h);
+    columns(item(h, ID_LIST));
+}
+
+/// Give the names as much room as they need: a policy can name a dozen apps, and a cut-off name
+/// says nothing.
+unsafe fn columns(list: HWND) {
     let mut lr: RECT = std::mem::zeroed();
     GetClientRect(list, &mut lr);
-    SendMessageW(list, LVM_SETCOLUMNWIDTH, 0, (lr.right * 2 / 5) as LPARAM);
-    SendMessageW(
-        list,
-        LVM_SETCOLUMNWIDTH,
-        1,
-        (lr.right - lr.right * 2 / 5) as LPARAM,
-    );
+    SendMessageW(list, WM_SETREDRAW, 0, 0);
+    // The list measures its own texts, check boxes and margins included.
+    let natural = [0usize, 1].map(|c| {
+        SendMessageW(list, LVM_SETCOLUMNWIDTH, c, LVSCW_AUTOSIZE as LPARAM);
+        SendMessageW(list, LVM_GETCOLUMNWIDTH, c, 0) as i32
+    });
+    let label = label_width(lr.right, natural[0], natural[1]);
+    SendMessageW(list, LVM_SETCOLUMNWIDTH, 0, label as LPARAM);
+    SendMessageW(list, LVM_SETCOLUMNWIDTH, 1, (lr.right - label) as LPARAM);
+    SendMessageW(list, WM_SETREDRAW, 1, 0);
+    InvalidateRect(list, std::ptr::null(), 1);
+}
+
+/// The first column's width: at least two fifths of the list, wider for long names, and beyond
+/// three fifths only where the values leave the room.
+fn label_width(total: i32, label: i32, value: i32) -> i32 {
+    let least = total * 2 / 5;
+    let most = (total - value).max(total * 3 / 5).max(least);
+    label.clamp(least, most)
+}
+
+/// A text's width in the list's font.
+unsafe fn text_px(list: HWND, text: &str) -> i32 {
+    let w = wide(text);
+    SendMessageW(list, LVM_GETSTRINGWIDTHW, 0, w.as_ptr() as LPARAM) as i32
+}
+
+/// A text as lines that fit, broken between words (a word too long for a line keeps its own).
+fn wrap(text: &str, fits: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut lines: Vec<String> = vec![];
+    for word in text.split_whitespace() {
+        match lines.last_mut() {
+            Some(l) if fits(&format!("{l} {word}")) => {
+                l.push(' ');
+                l.push_str(word);
+            }
+            _ => lines.push(word.to_string()),
+        }
+    }
+    lines
 }
 
 /// A button wide enough for its text.
@@ -582,6 +756,12 @@ unsafe fn button(h: HWND, i: usize) {
         "sync_now" => {
             std::thread::spawn(info::sync_now);
             SetTimer(h, TIMER_SOON, 3_000, None);
+        }
+        // As the tray menu's entry: the WinUI 3 store where it runs, else the native window.
+        "open_store" => {
+            if let Err(e) = crate::store::open_from_window() {
+                eprintln!("mdm-tray: {e:#}");
+            }
         }
         "apply_now" => {
             std::thread::spawn(|| {
@@ -661,8 +841,13 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 h,
                 "SysListView32",
                 "",
-                WS_TABSTOP | LVS_REPORT | LVS_NOCOLUMNHEADER | LVS_SINGLESEL | LVS_SHOWSELALWAYS,
-                WS_EX_CLIENTEDGE,
+                WS_TABSTOP
+                    | LVS_REPORT
+                    | LVS_NOCOLUMNHEADER
+                    | LVS_SINGLESEL
+                    | LVS_SHOWSELALWAYS
+                    | LVS_SHAREIMAGELISTS,
+                0,
                 ID_LIST,
                 font,
             );
@@ -670,9 +855,12 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 list,
                 LVM_SETEXTENDEDLISTVIEWSTYLE,
                 0,
-                (LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_INFOTIP | LVS_EX_CHECKBOXES)
+                (LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_INFOTIP | LVS_EX_LABELTIP)
                     as LPARAM,
             );
+            let il = STATE.with(|s| s.borrow().as_ref().map_or(0, |s| s.icons as LPARAM));
+            SendMessageW(list, LVM_SETIMAGELIST, LVSIL_SMALL as WPARAM, il);
+            SendMessageW(item(h, ID_TABS), TCM_SETIMAGELIST, 0, il);
             let explorer = wide("Explorer");
             SetWindowTheme(list, explorer.as_ptr(), std::ptr::null());
             for (i, w) in [(0usize, 200), (1, 280)] {
@@ -710,19 +898,59 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 ID_CLOSE,
                 font,
             );
+            // New controls go below older ones: with the tab control on top, its page would be
+            // painted over the headline and the list.
+            SetWindowPos(
+                item(h, ID_TABS),
+                HWND_BOTTOM,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+            set_glass(glass(h));
             tabs(h);
             fill(h);
             0
         }
+        WM_DWMCOMPOSITIONCHANGED => {
+            set_glass(glass(h));
+            InvalidateRect(h, std::ptr::null(), 1);
+            0
+        }
+        WM_PAINT => {
+            let mut ps: PAINTSTRUCT = std::mem::zeroed();
+            let dc = BeginPaint(h, &mut ps);
+            paint_header(h, dc, "MyDM");
+            EndPaint(h, &ps);
+            0
+        }
+        WM_NCHITTEST => hit_test(h, wp, lp),
+        WM_DRAWITEM => {
+            let d = &*(lp as *const DRAWITEMSTRUCT);
+            if d.CtlType == ODT_BUTTON {
+                draw_button(d);
+                return 1;
+            }
+            0
+        }
         WM_SIZE => {
-            layout(h);
+            if wp != SIZE_MINIMIZED as WPARAM {
+                let was = list_width(item(h, ID_LIST));
+                layout(h);
+                // Another width breaks the values into other lines.
+                if list_width(item(h, ID_LIST)) != was {
+                    fill(h);
+                }
+            }
             0
         }
         WM_GETMINMAXINFO => {
             let mm = &mut *(lp as *mut MINMAXINFO);
             mm.ptMinTrackSize = POINT {
                 x: scale(420),
-                y: scale(380),
+                y: scale(380) + header_h(),
             };
             0
         }
@@ -733,7 +961,26 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 SetTextColor(dc, c);
             }
             SetBkMode(dc, TRANSPARENT as i32);
-            GetSysColorBrush(COLOR_WINDOW) as LRESULT
+            let brush = STATE.with(|s| {
+                s.borrow()
+                    .as_ref()
+                    .map_or(std::ptr::null_mut(), |s| s.page_brush)
+            });
+            if brush.is_null() {
+                return GetSysColorBrush(COLOR_WINDOW) as LRESULT;
+            }
+            brush as LRESULT
+        }
+        // The check box below the tabs, on the white body.
+        WM_CTLCOLORSTATIC if look() == Look::Metro => {
+            SetBkColor(wp as HDC, 0x00FF_FFFF);
+            GetStockObject(WHITE_BRUSH) as LRESULT
+        }
+        // Another theme or contrast setting: the page may have another colour.
+        WM_THEMECHANGED | WM_SYSCOLORCHANGE => {
+            let r = DefWindowProcW(h, msg, wp, lp);
+            page_colour(h);
+            r
         }
         WM_NOTIFY => {
             let hdr = &*(lp as *const NMHDR);
@@ -795,6 +1042,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_INFO => {
             let data = *Box::from_raw(lp as *mut Info);
+            let before = current();
             let same_tabs = STATE.with(|s| {
                 let mut s = s.borrow_mut();
                 let Some(s) = s.as_mut() else { return true };
@@ -817,7 +1065,10 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             if !same_tabs {
                 tabs(h);
             }
-            fill(h);
+            // Filling the list again would scroll it back to the top.
+            if !same_tabs || before != current() {
+                fill(h);
+            }
             0
         }
         WM_SHOWTAB => {
@@ -846,6 +1097,26 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_get_the_room_they_need() {
+        // Short names keep the old split; long ones take what "OK" leaves.
+        assert_eq!(label_width(500, 90, 40), 200);
+        assert_eq!(label_width(500, 380, 40), 380);
+        assert_eq!(label_width(500, 900, 40), 460);
+        // Both long: three fifths for the name.
+        assert_eq!(label_width(500, 900, 900), 300);
+        assert_eq!(label_width(0, 90, 40), 0);
+    }
+
+    #[test]
+    fn long_reasons_go_on_in_more_rows() {
+        let w = |t: &str| wrap(t, |l| l.len() <= 12);
+        assert_eq!(w("the disk is full today"), ["the disk is", "full today"]);
+        assert_eq!(w("OK"), ["OK"]);
+        assert_eq!(w("averyveryverylongword x"), ["averyveryverylongword", "x"]);
+        assert!(w("").is_empty());
+    }
 
     #[test]
     fn tones_round_trip() {

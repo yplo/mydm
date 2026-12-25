@@ -7,6 +7,7 @@
 mod pass_through;
 mod sso;
 mod staging;
+mod user_groups;
 
 use crate::client::{ApiError, Client};
 use crate::config::{self, Config, Profile};
@@ -104,12 +105,18 @@ enum Cmd {
     /// Windows driver updates: list, add by hand, approve per group.
     #[command(subcommand, alias = "driver")]
     Drivers(DriversCmd),
+    /// Firmware of Linux devices: list, approve, go back.
+    #[command(subcommand)]
+    Firmware(FirmwareCmd),
     /// Network boot: images, install profiles, hardware, pairings, boot codes, sessions.
     #[command(subcommand)]
     Boot(BootCmd),
     /// Device users: the people devices are assigned to.
     #[command(subcommand, alias = "user")]
     Users(UsersCmd),
+    /// User groups: policies that follow people to all their devices.
+    #[command(subcommand, alias = "user-group")]
+    UserGroups(user_groups::UserGroupsCmd),
     /// Settings sync: who syncs, storage, limits, link codes, device links, app definitions
     /// (docs/design/user-settings-sync.md). Shows names and sizes only: the data is encrypted.
     #[command(subcommand)]
@@ -145,6 +152,9 @@ enum Cmd {
     /// App control: training, suggestions, the replay check, events and users' requests.
     #[command(subcommand)]
     AppControl(AppControlCmd),
+    /// USB control on Windows and Linux: devices plugged in, blocks, users' requests.
+    #[command(subcommand)]
+    Usb(UsbCmd),
     /// Global server settings (the console's Settings page).
     #[command(subcommand, alias = "setting")]
     Settings(SettingsCmd),
@@ -1117,6 +1127,9 @@ enum AppsCmd {
         #[arg(long)]
         remove_desktop_shortcuts: Option<bool>,
     },
+    /// Upload a zip file or a single .exe that needs no installer (lists its programs and returns
+    /// a windows.archive_app@1 setting to start from).
+    UploadArchive { file: PathBuf },
     /// Apps installed on devices (fleet-wide).
     Installed {
         #[arg(long, short = 'q')]
@@ -1131,6 +1144,28 @@ enum AppsCmd {
         /// Also say which tracked app, feed package or catalog app each one is.
         #[arg(long)]
         matches: bool,
+    },
+    /// Uninstall an installed app through a policy: its next version removes the app from the
+    /// devices that have the policy, and keeps it removed.
+    RemoveInstalled {
+        /// windows, linux, android or freebsd.
+        platform: String,
+        /// The app's key as `installed` lists it.
+        app_key: String,
+        /// Policy (name or ID).
+        policy: String,
+        /// Windows: also other versions, where the installed name holds the version.
+        #[arg(long)]
+        other_versions: bool,
+        /// Take the policy's own entries that install or offer the app out of it.
+        #[arg(long)]
+        replace: bool,
+        /// Give the groups that have the policy's newest version the new one now.
+        #[arg(long)]
+        move_groups: bool,
+        /// Only show what it would do.
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Put an app devices report into the catalog without a feed (see `installed --not-in-catalog`).
     AddFromDevice {
@@ -1155,6 +1190,18 @@ enum AppsCmd {
     Releases,
     /// App feeds (Chocolatey, NuGet, winget, apt), with how many apps each list holds.
     Feeds,
+    /// Which feed goes first when several have the same app: name the feeds of one platform in
+    /// order. Feeds you leave out come after them. Apps already tracked stay with their feed.
+    FeedOrder {
+        /// Feeds (names or IDs), first one first.
+        #[arg(required_unless_present = "reset", conflicts_with = "reset")]
+        feeds: Vec<String>,
+        /// Go back to MyDM's own order (winget first).
+        #[arg(long)]
+        reset: bool,
+        #[arg(long, default_value = "windows", value_parser = ["windows", "android"])]
+        platform: String,
+    },
     /// Read a feed's package list again in the background (`apps feeds` shows the progress).
     RefreshFeed {
         /// Feed (name or ID).
@@ -1182,6 +1229,13 @@ enum AppsCmd {
         /// No version approved yet: add it once one is, instead of refusing.
         #[arg(long)]
         when_approved: bool,
+    },
+    /// Take back an add that waits for its first approved version (or that failed).
+    CancelAdd {
+        /// Catalog app ID.
+        app: String,
+        /// Policy (name or ID).
+        policy: String,
     },
     /// Block a catalog app on its devices: it goes on a block list of its platform, and the
     /// policies that use the list get a new version.
@@ -1414,6 +1468,42 @@ enum UpdatesCmd {
         deadline: Option<String>,
     },
     /// Revoke an approval.
+    Revoke { approval_id: String },
+}
+
+#[derive(Subcommand)]
+enum FirmwareCmd {
+    /// Firmware for the parts your Linux devices report.
+    List {
+        /// Count devices of this group only (name or ID).
+        #[arg(long)]
+        group: Option<String>,
+        /// Only firmware that is an update for some device, or approved.
+        #[arg(long)]
+        needed: bool,
+    },
+    /// One release with the devices that have the part.
+    Show { release_id: String },
+    /// Add a firmware file (.cab) signed by the Linux Vendor Firmware Service by hand.
+    Add { file: PathBuf },
+    /// Approve firmware: install, optional (offered in the App store) or downgrade (go back).
+    Approve {
+        release_id: String,
+        /// Device group (name or ID).
+        #[arg(long, required_unless_present = "all_groups")]
+        group: Option<String>,
+        /// Approve for every group.
+        #[arg(long, conflicts_with = "group")]
+        all_groups: bool,
+        #[arg(long, default_value = "install", value_parser = ["install", "optional", "downgrade"])]
+        action: String,
+        /// With `--action downgrade`: a version to go back from (repeat for more).
+        #[arg(long = "from-version", required_if_eq("action", "downgrade"))]
+        from_versions: Vec<String>,
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Take an approval back (its ID from `firmware show`). Written firmware stays.
     Revoke { approval_id: String },
 }
 
@@ -2985,6 +3075,66 @@ enum AppControlCmd {
     },
 }
 
+#[derive(Subcommand)]
+enum UsbCmd {
+    /// Devices plugged in, blocks, would-blocks and uses allowed by an exception
+    /// (`--device`, `--kind`, `--usb-id vvvv:pppp`).
+    Events {
+        #[arg(long)]
+        device: Option<String>,
+        #[arg(long)]
+        kind: Option<String>,
+        #[arg(long)]
+        usb_id: Option<String>,
+    },
+    /// Every USB model seen in the last days, with devices and blocks.
+    Models {
+        #[arg(long, default_value_t = 30)]
+        days: u32,
+    },
+    /// Users' requests to use a blocked device (`--all` includes finished ones).
+    Requests {
+        #[arg(long)]
+        all: bool,
+    },
+    /// Approve a request for `--for` (default what the user asked for); `--any-serial` allows
+    /// every device of that model.
+    Approve {
+        id: String,
+        #[arg(long = "for")]
+        duration: Option<String>,
+        #[arg(long)]
+        any_serial: bool,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    Deny {
+        id: String,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    /// Allow a device on one computer for a while: `mydmctl usb allow <device> 0781:5581 --for 1d`
+    /// (`--serial` narrows it to one stick).
+    Allow {
+        device: String,
+        usb_id: String,
+        #[arg(long)]
+        serial: Option<String>,
+        #[arg(long = "for")]
+        duration: String,
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Stop blocking USB devices on a computer for a while (`--for 1h`; `--for 0` ends it).
+    Suspend {
+        device: String,
+        #[arg(long = "for")]
+        duration: String,
+        #[arg(long)]
+        reason: Option<String>,
+    },
+}
+
 /// `7d`, `12h`, `90m` or plain minutes.
 fn minutes_of(s: &str) -> Result<u32> {
     let s = s.trim();
@@ -3341,8 +3491,10 @@ pub async fn run(cli: Cli) -> Result<()> {
         Cmd::Games(c) => games(&ctx, c).await,
         Cmd::Updates(c) => updates(&ctx, c).await,
         Cmd::Drivers(c) => drivers(&ctx, c).await,
+        Cmd::Firmware(c) => firmware(&ctx, c).await,
         Cmd::Boot(c) => boot(&ctx, c).await,
         Cmd::Users(c) => users(&ctx, c).await,
+        Cmd::UserGroups(c) => user_groups::run(&ctx, c).await,
         Cmd::UserSync(c) => user_sync(&ctx, c).await,
         Cmd::Admins(c) => admins(&ctx, c).await,
         Cmd::Roles(c) => roles(&ctx, c).await,
@@ -3359,6 +3511,7 @@ pub async fn run(cli: Cli) -> Result<()> {
         Cmd::Scripts(c) => scripts(&ctx, c).await,
         Cmd::AppLists(c) => app_lists(&ctx, c).await,
         Cmd::AppControl(c) => app_control(&ctx, c).await,
+        Cmd::Usb(c) => usb(&ctx, c).await,
         Cmd::Settings(c) => settings(&ctx, c).await,
         Cmd::Compliance(c) => compliance(&ctx, c).await,
         Cmd::WebApps(c) => web_apps(&ctx, c).await,
@@ -6329,6 +6482,12 @@ async fn apps(ctx: &Ctx, cmd: AppsCmd) -> Result<()> {
                 .await?;
             ctx.out.object(&v);
         }
+        AppsCmd::UploadArchive { file } => {
+            let v = c
+                .upload("apps/archive", &[], &file, "application/octet-stream", &[])
+                .await?;
+            ctx.out.object(&v);
+        }
         AppsCmd::Installed {
             search,
             platform,
@@ -6375,6 +6534,26 @@ async fn apps(ctx: &Ctx, cmd: AppsCmd) -> Result<()> {
                     "catalog.name",
                 ],
             );
+        }
+        AppsCmd::RemoveInstalled {
+            platform,
+            app_key,
+            policy,
+            other_versions,
+            replace,
+            move_groups,
+            dry_run,
+        } => {
+            let pid = policy_id(&c, &policy).await?;
+            let v = c
+                .post(
+                    "installed-apps/remove",
+                    &json!({"platform": platform, "app_key": app_key, "policy_id": pid,
+                            "other_versions": other_versions, "replace": replace,
+                            "move_groups": move_groups, "dry_run": dry_run}),
+                )
+                .await?;
+            ctx.out.object(&v);
         }
         AppsCmd::AddFromDevice { platform, app_key } => {
             let v = c
@@ -6437,8 +6616,29 @@ async fn apps(ctx: &Ctx, cmd: AppsCmd) -> Result<()> {
             ctx.out.list(
                 &v,
                 None,
-                &["id", "name", "kind", "enabled", "apps", "refresh"],
+                &[
+                    "id", "name", "kind", "platform", "order", "enabled", "apps", "refresh",
+                ],
             );
+        }
+        AppsCmd::FeedOrder {
+            feeds,
+            reset: _,
+            platform,
+        } => {
+            let mut ids = Vec::with_capacity(feeds.len());
+            for f in &feeds {
+                ids.push(resolve(&c, f, "app-feeds", "name", "feed").await?);
+            }
+            let v = c
+                .call(
+                    Method::PUT,
+                    "app-feeds/order",
+                    &[],
+                    Some(&json!({"platform": platform, "feeds": ids})),
+                )
+                .await?;
+            ctx.out.list(&v, Some("feeds"), &["id", "name", "kind"]);
         }
         AppsCmd::RefreshFeed { feed } => {
             let id = resolve(&c, &feed, "app-feeds", "name", "feed").await?;
@@ -6481,6 +6681,16 @@ async fn apps(ctx: &Ctx, cmd: AppsCmd) -> Result<()> {
                 )
                 .await?;
             ctx.out.object(&v);
+        }
+        AppsCmd::CancelAdd { app, policy } => {
+            let pid = policy_id(&c, &policy).await?;
+            c.delete(&format!(
+                "apps/{}/waiting-policies/{}",
+                seg(&app),
+                seg(&pid)
+            ))
+            .await?;
+            eprintln!("{app} no longer waits for {policy}");
         }
         AppsCmd::Block { app, list } => {
             let v = c
@@ -6949,6 +7159,80 @@ async fn updates(ctx: &Ctx, cmd: UpdatesCmd) -> Result<()> {
 }
 
 // ---- driver updates --------------------------------------------------------------------------
+
+async fn firmware(ctx: &Ctx, cmd: FirmwareCmd) -> Result<()> {
+    let c = ctx.client()?;
+    match cmd {
+        FirmwareCmd::List { group, needed } => {
+            let group = match group {
+                Some(g) => Some(group_id(&c, &g).await?),
+                None => None,
+            };
+            let q = params(&[("group_id", group), ("needed", flag(needed))]);
+            let v = c.get("firmware", &q).await?;
+            ctx.out.list(
+                &v,
+                Some("firmware"),
+                &[
+                    "release.release_id",
+                    "release.name",
+                    "release.version",
+                    "release.urgency",
+                    "devices_needing",
+                    "devices_with_part",
+                ],
+            );
+        }
+        FirmwareCmd::Show { release_id } => {
+            let v = c
+                .get(&format!("firmware/{}", seg(&release_id)), &[])
+                .await?;
+            ctx.out.object(&v);
+        }
+        FirmwareCmd::Add { file } => {
+            let b = c
+                .upload(
+                    "content",
+                    &[],
+                    &file,
+                    "application/vnd.ms-cab-compressed",
+                    &[],
+                )
+                .await?;
+            let v = c
+                .post("firmware/files", &json!({"sha256": b["sha256"]}))
+                .await?;
+            ctx.out.object(&v);
+        }
+        FirmwareCmd::Approve {
+            release_id,
+            group,
+            all_groups: _,
+            action,
+            from_versions,
+            reason,
+        } => {
+            let group = match group {
+                Some(g) => Some(group_id(&c, &g).await?),
+                None => None,
+            };
+            let v = c
+                .post(
+                    "firmware/approve",
+                    &json!({"release_id": release_id, "group_id": group, "action": action,
+                            "from_versions": from_versions, "reason": reason}),
+                )
+                .await?;
+            ctx.out.object(&v);
+        }
+        FirmwareCmd::Revoke { approval_id } => {
+            c.delete(&format!("update-approvals/{}", seg(&approval_id)))
+                .await?;
+            println!("Approval taken back.");
+        }
+    }
+    Ok(())
+}
 
 async fn drivers(ctx: &Ctx, cmd: DriversCmd) -> Result<()> {
     let c = ctx.client()?;
@@ -8614,6 +8898,132 @@ async fn app_control(ctx: &Ctx, cmd: AppControlCmd) -> Result<()> {
             c.post(
                 &format!("devices/{}/app-control/suspend", seg(&device)),
                 &json!({"minutes": minutes_of(&duration)?}),
+            )
+            .await?
+        }
+    };
+    ctx.out.object(&v);
+    Ok(())
+}
+
+async fn usb(ctx: &Ctx, cmd: UsbCmd) -> Result<()> {
+    let c = ctx.client()?;
+    let v = match cmd {
+        UsbCmd::Events {
+            device,
+            kind,
+            usb_id,
+        } => {
+            let mut q = vec![];
+            if let Some(d) = device {
+                q.push(("device_id".to_string(), d));
+            }
+            if let Some(k) = kind {
+                q.push(("kind".to_string(), k));
+            }
+            if let Some(u) = usb_id {
+                q.push(("usb_id".to_string(), u));
+            }
+            let v = c.get("usb/events", &q).await?;
+            ctx.out.list(
+                &v,
+                Some("items"),
+                &[
+                    "at",
+                    "hostname",
+                    "kind",
+                    "usb_id",
+                    "serial",
+                    "count",
+                    "user_name",
+                    "rule",
+                ],
+            );
+            return Ok(());
+        }
+        UsbCmd::Models { days } => {
+            let v = c
+                .get("usb/models", &[("days".into(), days.to_string())])
+                .await?;
+            ctx.out.list(
+                &v,
+                Some("items"),
+                &[
+                    "usb_id",
+                    "name",
+                    "devices",
+                    "blocked",
+                    "would_block",
+                    "last_seen",
+                ],
+            );
+            return Ok(());
+        }
+        UsbCmd::Requests { all } => {
+            let v = c
+                .get("usb/requests", &[("open".into(), (!all).to_string())])
+                .await?;
+            ctx.out.list(
+                &v,
+                None,
+                &[
+                    "id",
+                    "hostname",
+                    "status",
+                    "usb_id",
+                    "serial",
+                    "minutes",
+                    "user_name",
+                    "reason",
+                ],
+            );
+            return Ok(());
+        }
+        UsbCmd::Approve {
+            id,
+            duration,
+            any_serial,
+            note,
+        } => {
+            let minutes = duration.as_deref().map(minutes_of).transpose()?;
+            c.post(
+                &format!("usb/requests/{}/approve", seg(&id)),
+                &json!({"minutes": minutes, "any_serial": any_serial, "note": note}),
+            )
+            .await?
+        }
+        UsbCmd::Deny { id, note } => {
+            c.post(
+                &format!("usb/requests/{}/deny", seg(&id)),
+                &json!({"note": note}),
+            )
+            .await?
+        }
+        UsbCmd::Allow {
+            device,
+            usb_id,
+            serial,
+            duration,
+            reason,
+        } => {
+            let (vendor, product) = usb_id
+                .split_once(':')
+                .ok_or_else(|| anyhow!("{usb_id:?}: write the IDs as vvvv:pppp"))?;
+            c.post(
+                &format!("devices/{}/usb/allow", seg(&device)),
+                &json!({"match": {"vendor_id": vendor, "product_id": product, "serial": serial},
+                        "minutes": minutes_of(&duration)?, "reason": reason}),
+            )
+            .await?
+        }
+        UsbCmd::Suspend {
+            device,
+            duration,
+            reason,
+        } => {
+            c.post(
+                &format!("devices/{}/usb/suspend", seg(&device)),
+                &json!({"minutes": minutes_of(&duration)?, "reason": reason}),
             )
             .await?
         }

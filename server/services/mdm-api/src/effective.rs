@@ -17,7 +17,9 @@ use chrono::{DateTime, Utc};
 use mdm_core::{
     envelope::{parse_payload, Envelope},
     platform::Platform,
-    policy::{merge, split_type, GroupManifest, MergedSetting, PolicyVersion, Scope, Setting},
+    policy::{
+        merge, split_type, GroupManifest, MergedSetting, PolicyRef, PolicyVersion, Scope, Setting,
+    },
 };
 use mdm_db::{commands, devices, groups, policies};
 use mdm_http::{ApiError, ApiResult};
@@ -35,17 +37,21 @@ pub struct EffectiveQuery {
 
 /// One assigned policy version as the manifest names it.
 struct Source {
+    /// The user group it comes through; `None`: the device's own group.
+    user_group: Option<mdm_db::user_groups::GroupRef>,
     version: PolicyVersion,
     priority: i32,
     published_by: String,
     published_at: DateTime<Utc>,
 }
 
-/// What a group's latest signed manifest assigns, read back from the stored envelopes.
+/// What the latest signed manifests of one or more groups assign, read back from the stored
+/// envelopes.
 struct Assigned {
+    /// Of the first group's manifest (a device's own group).
     revision: i64,
     issued_at: DateTime<Utc>,
-    manifest: GroupManifest,
+    refs: Vec<PolicyRef>,
     sources: Vec<Source>,
 }
 
@@ -57,11 +63,39 @@ fn payload<T: serde::de::DeserializeOwned>(env: Value) -> ApiResult<T> {
     parse_payload(&bytes).map_err(|e| ApiError::Internal(e.into()))
 }
 
+/// The assignments of all these groups together, as an agent in them merges them: a policy
+/// version in two of them counts once, at its highest priority.
+async fn assigned_of(st: &AppState, groups: &[Uuid]) -> ApiResult<Option<Assigned>> {
+    let mut out: Option<Assigned> = None;
+    for g in groups {
+        let Some(a) = assigned(st, *g).await? else {
+            continue;
+        };
+        let Some(all) = &mut out else {
+            out = Some(a);
+            continue;
+        };
+        all.refs.extend(a.refs);
+        for s in a.sources {
+            let same = |x: &&mut Source| {
+                x.version.policy_id == s.version.policy_id && x.version.version == s.version.version
+            };
+            match all.sources.iter_mut().find(same) {
+                Some(x) if x.priority < s.priority => *x = s,
+                Some(_) => {}
+                None => all.sources.push(s),
+            }
+        }
+    }
+    Ok(out)
+}
+
 async fn assigned(st: &AppState, group_id: Uuid) -> ApiResult<Option<Assigned>> {
     let Some(row) = policies::latest_group_manifest(&st.pool, st.tenant_id, group_id).await? else {
         return Ok(None);
     };
     let manifest: GroupManifest = payload(row.envelope)?;
+    let user_group = mdm_db::user_groups::name(&st.pool, st.tenant_id, group_id).await?;
     let mut conn = st.pool.acquire().await?;
     let mut sources = Vec::new();
     for r in &manifest.policies {
@@ -76,6 +110,7 @@ async fn assigned(st: &AppState, group_id: Uuid) -> ApiResult<Option<Assigned>> 
                 ))
             })?;
         sources.push(Source {
+            user_group: user_group.clone(),
             version: payload(v.envelope)?,
             priority: r.priority,
             published_by: v.published_by,
@@ -85,7 +120,7 @@ async fn assigned(st: &AppState, group_id: Uuid) -> ApiResult<Option<Assigned>> 
     Ok(Some(Assigned {
         revision: row.revision,
         issued_at: manifest.issued_at,
-        manifest,
+        refs: manifest.policies,
         sources,
     }))
 }
@@ -106,8 +141,36 @@ pub(crate) async fn group_settings(
         return Ok(vec![]);
     };
     let versions: Vec<PolicyVersion> = a.sources.iter().map(|s| s.version.clone()).collect();
-    let merged = merge(&a.manifest.policies, &versions, platform);
+    let merged = merge(&a.refs, &versions, platform);
     Ok(merged.settings.iter().map(|m| m.setting.clone()).collect())
+}
+
+/// The settings a device should hold: its own group's policies and those of its device user's
+/// user groups (`mdm_db::user_groups::policy_groups`).
+pub(crate) async fn device_settings(
+    st: &AppState,
+    device: &devices::Device,
+) -> ApiResult<Vec<Setting>> {
+    let platform: Platform = device.platform.parse().unwrap_or(Platform::Unknown);
+    let groups = mdm_db::user_groups::policy_groups(&st.pool, st.tenant_id, device).await?;
+    let Some(a) = assigned_of(st, &groups).await? else {
+        return Ok(vec![]);
+    };
+    let versions: Vec<PolicyVersion> = a.sources.iter().map(|s| s.version.clone()).collect();
+    let merged = merge(&a.refs, &versions, platform);
+    Ok(merged.settings.into_iter().map(|m| m.setting).collect())
+}
+
+/// What these groups' policies add up to on one platform.
+pub(crate) async fn explain_groups(
+    st: &AppState,
+    groups: &[Uuid],
+    platform: Platform,
+) -> ApiResult<Explained> {
+    match assigned_of(st, groups).await? {
+        Some(a) => Ok(explain(&a, platform, &policy_names(st).await?, None)?.0),
+        None => Ok(empty(platform)),
+    }
 }
 
 /// The setting of this type (its name, without the major) that a group's policies give each platform,
@@ -129,7 +192,7 @@ pub(crate) async fn group_setting(
     ]
     .into_iter()
     .filter_map(|p| {
-        merge(&a.manifest.policies, &versions, p)
+        merge(&a.refs, &versions, p)
             .settings
             .into_iter()
             .filter(|m| m.setting.type_name() == type_name)
@@ -162,6 +225,10 @@ pub struct SourceRef {
     pub version: i64,
     pub priority: i32,
     pub latest_version: Option<i64>,
+    /// The user group of the device's user it comes through (docs/design/user-groups.md); left out
+    /// for the device's own group.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user_group: Option<mdm_db::user_groups::GroupRef>,
     /// A policy MyDM keeps for the group (`Settings: <group>`, `Drivers: <group>`, MyDM roots).
     pub managed: bool,
     pub deleted: bool,
@@ -288,6 +355,10 @@ pub struct DeviceEffective {
     pub explained: Explained,
     pub group_id: Option<Uuid>,
     pub group_name: Option<String>,
+    /// The user groups its device user is in.
+    pub user_groups: Vec<mdm_db::user_groups::GroupRef>,
+    /// Whether it gets their policies: agents before 26.12.17 don't (they couldn't let go of them).
+    pub user_groups_supported: bool,
     pub device: DeviceSync,
 }
 
@@ -300,7 +371,7 @@ fn explain(
     report: Option<&Value>,
 ) -> ApiResult<(Explained, String)> {
     let versions: Vec<PolicyVersion> = a.sources.iter().map(|s| s.version.clone()).collect();
-    let merged = merge(&a.manifest.policies, &versions, platform);
+    let merged = merge(&a.refs, &versions, platform);
     let sha256 = merged.sha256().map_err(|e| ApiError::Internal(e.into()))?;
     let src = |policy_id: Uuid, version: i64, priority: i32| -> SourceRef {
         let p = names.get(&policy_id);
@@ -310,6 +381,11 @@ fn explain(
             version,
             priority,
             latest_version: p.and_then(|p| p.latest_version),
+            user_group: a
+                .sources
+                .iter()
+                .find(|s| s.version.policy_id == policy_id && s.version.version == version)
+                .and_then(|s| s.user_group.clone()),
             managed: p.is_some_and(|p| p.managed_group_id.is_some() || p.root_policy),
             deleted: p.is_some_and(|p| p.deleted_at.is_some()),
         }
@@ -505,6 +581,37 @@ pub async fn expected_sha(
     }
 }
 
+/// The devices of a group and platform that also get user groups' policies, with the hash of what
+/// each should hold instead of the group's own.
+pub async fn expected_by_person(
+    st: &AppState,
+    group_id: Uuid,
+    platform: Platform,
+) -> ApiResult<BTreeMap<Uuid, String>> {
+    let rows =
+        mdm_db::user_groups::by_device(&st.pool, st.tenant_id, group_id, platform.as_str()).await?;
+    let mut known: BTreeMap<Vec<Uuid>, Option<String>> = BTreeMap::new();
+    let mut out = BTreeMap::new();
+    for (device, theirs) in rows {
+        let sha = match known.get(&theirs) {
+            Some(s) => s.clone(),
+            None => {
+                let groups: Vec<Uuid> = std::iter::once(group_id).chain(theirs.clone()).collect();
+                let s = match assigned_of(st, &groups).await? {
+                    Some(a) => Some(explain(&a, platform, &BTreeMap::new(), None)?.1),
+                    None => None,
+                };
+                known.insert(theirs, s.clone());
+                s
+            }
+        };
+        if let Some(s) = sha {
+            out.insert(device, s);
+        }
+    }
+    Ok(out)
+}
+
 /// Devices listed per merged policy hash, at most this many each.
 const HOLDING_LIST_MAX: usize = 50;
 
@@ -529,11 +636,12 @@ async fn holding(
     .bind(platform.as_str())
     .fetch_all(&st.pool)
     .await?;
+    let own = expected_by_person(st, group_id, platform).await?;
     let names = rbac::grants("device.view");
     let (mut in_sync, mut behind, mut unreported) = (0, 0, 0);
     let mut by_hash: BTreeMap<Option<String>, Vec<HeldDevice>> = BTreeMap::new();
     for (id, hostname, sha, last_report_at) in rows {
-        match (&sha, expected) {
+        match (&sha, own.get(&id).map(String::as_str).or(expected)) {
             (None, _) => unreported += 1,
             (Some(h), Some(e)) if h == e => in_sync += 1,
             _ => behind += 1,
@@ -596,19 +704,18 @@ pub async fn device_effective(
         .await?
         .into_iter()
         .next();
-    // A device without a group gets the group kept for those (MyDM's roots).
-    let policy_group =
-        mdm_db::root_policy::policy_group(&st.pool, st.tenant_id, d.device_group_id).await?;
-    let (explained, expected) = match policy_group {
-        Some(g) => match assigned(&st, g).await? {
-            Some(a) => {
-                let names = policy_names(&st).await?;
-                let (v, sha) = explain(&a, platform, &names, report.as_ref().map(|r| &r.settings))?;
-                (v, Some(sha))
-            }
-            None => (empty(platform), None),
-        },
+    let groups = mdm_db::user_groups::policy_groups(&st.pool, st.tenant_id, &d).await?;
+    let (explained, expected) = match assigned_of(&st, &groups).await? {
+        Some(a) => {
+            let names = policy_names(&st).await?;
+            let (v, sha) = explain(&a, platform, &names, report.as_ref().map(|r| &r.settings))?;
+            (v, Some(sha))
+        }
         None => (empty(platform), None),
+    };
+    let user_groups = match d.primary_user_id {
+        Some(u) => mdm_db::user_groups::of_user(&st.pool, st.tenant_id, u).await?,
+        None => vec![],
     };
     let name = match d.device_group_id {
         Some(g) => group_name(&st, g).await?,
@@ -623,6 +730,8 @@ pub async fn device_effective(
         explained,
         group_id: d.device_group_id,
         group_name: name,
+        user_groups,
+        user_groups_supported: mdm_db::user_groups::agent_can(d.agent_version.as_deref()),
         device: DeviceSync {
             id: d.id,
             platform: d.platform,

@@ -105,6 +105,11 @@ enum Cmd {
         #[arg(long)]
         list: bool,
     },
+    /// Linux: after the service stops, USB ports go back to taking new devices unless the
+    /// policy asks to stay closed (`desktop.usb_control@1` `fail_closed`; run by systemd's
+    /// `ExecStopPost`).
+    #[command(hide = true)]
+    UsbRelease,
     /// Linux kiosk: the offline unlock console on tty6 (run by `mydm-kiosk-unlock.service`): shows
     /// the device ID and a challenge and takes the code IT reads back. Nothing else.
     #[command(hide = true)]
@@ -367,6 +372,11 @@ fn print_admin(a: &mdm_core::local::AdminAccess) {
     }
 }
 
+/// Messages name the address people can look up (`mdm_core::device_address`).
+fn people(text: impl AsRef<str>) -> String {
+    mdm_core::device_address::shown_in(text.as_ref())
+}
+
 fn main() -> ExitCode {
     // Started by Windows PE's winpeshl.ini without arguments (Windows PE 3.0 of Windows 7 drops
     // the arguments of a [LaunchApps] entry): run the network install's mdmpe.cmd beside us.
@@ -435,7 +445,7 @@ fn main() -> ExitCode {
         return match mdm_agent::service::run_as_service() {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
-                eprintln!("mydm-agent: {e:#}");
+                eprintln!("mydm-agent: {}", people(format!("{e:#}")));
                 ExitCode::FAILURE
             }
         };
@@ -444,7 +454,7 @@ fn main() -> ExitCode {
     match rt.block_on(main_inner()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("mydm-agent: {e:#}");
+            eprintln!("mydm-agent: {}", people(format!("{e:#}")));
             ExitCode::FAILURE
         }
     }
@@ -502,7 +512,10 @@ async fn main_inner() -> Result<()> {
             // First round right away so the policy applies before the service starts.
             match agent::round(&store, &sys, &plugins::all()).await {
                 Ok(r) => println!("first sync: {} settings", r.settings.len()),
-                Err(e) => println!("first sync failed ({e:#}); the service will retry"),
+                Err(e) => println!(
+                    "first sync failed ({}); the service will retry",
+                    people(format!("{e:#}"))
+                ),
             }
         }
         Cmd::Run => {
@@ -521,7 +534,10 @@ async fn main_inner() -> Result<()> {
             let r = match agent::round(&store, &sys, &plugins).await {
                 Ok(r) => r,
                 Err(e) => {
-                    println!("sync failed ({e:#}); enforcing the held policy offline");
+                    println!(
+                        "sync failed ({}); enforcing the held policy offline",
+                        people(format!("{e:#}"))
+                    );
                     for s in agent::enforce_offline(&store, &sys, &plugins)? {
                         println!(
                             "{} [{}]: {:?}{}",
@@ -530,7 +546,7 @@ async fn main_inner() -> Result<()> {
                             s.state,
                             s.detail
                                 .as_ref()
-                                .map(|d| format!(" ({d})"))
+                                .map(|d| format!(" ({})", people(d)))
                                 .unwrap_or_default()
                         );
                     }
@@ -549,16 +565,19 @@ async fn main_inner() -> Result<()> {
                     s.state,
                     s.detail
                         .as_ref()
-                        .map(|d| format!(" ({d})"))
+                        .map(|d| format!(" ({})", people(d)))
                         .unwrap_or_default()
                 );
             }
             for p in &r.problems {
-                println!("problem: {p}");
+                println!("problem: {}", people(p));
             }
             if r.unenrolled {
                 println!("unenrolled");
             }
+        }
+        Cmd::UsbRelease => {
+            mdm_agent::usb_control::release_on_stop(&store.dir, &sys)?;
         }
         Cmd::RestoreSettings { list } => {
             let _lock = store.lock()?;
@@ -767,7 +786,7 @@ async fn main_inner() -> Result<()> {
                         .unwrap_or_else(|| "never".into())
                 );
                 if let Some(e) = st.last_error {
-                    println!("last error:   {e}");
+                    println!("last error:   {}", people(e));
                 }
             }
         },

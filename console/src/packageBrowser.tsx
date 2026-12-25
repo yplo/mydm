@@ -16,8 +16,8 @@ import { Pager } from "./pager";
 import { JsonToggle, usePageSize } from "./readable";
 import { categoryLabel } from "./packageCategories";
 import { pickKey, togglePick, type Pick } from "./packagePicks";
-import { open, type PackageMatch } from "./appFamilies";
-import { TrackDialog } from "./trackedApps";
+import { insteadInPolicy, open, type PackageMatch } from "./appFamilies";
+import { PolicyFeedDialog, TrackDialog } from "./trackedApps";
 import { AddToPolicyDialog, type CatalogApp } from "./apps";
 import { WindowsCatalog } from "./osCatalog";
 import { SearchProgress, typingPause, useSearch, useStored, type SearchFor } from "./feedSearch";
@@ -811,6 +811,7 @@ export function PackageBrowser({ go }: { go: (r: string) => void }) {
   const [msg, setMsg] = useState<Flash>(null);
   const [adding, setAdding] = useState<string | null>(null);
   const [dialog, setDialog] = useState<CatalogApp | null>(null);
+  const [feedChoice, setFeedChoice] = useState<{ pick: Pick; name: string; asked: PackageMatch; better: PackageMatch } | null>(null);
   const [choose, setChoose] = useState<{ name: string; packages: PackageMatch[] } | null>(null);
   const [products, setProducts] = useState<Product[] | null | "none">(null);
   const top = useRef<HTMLDivElement>(null);
@@ -848,12 +849,13 @@ export function PackageBrowser({ go }: { go: (r: string) => void }) {
     const s = await api.get<{ source: { app_id: string } }>(`/app-updates/sources/${res.source_id}`);
     return s.source.app_id;
   };
+  const sameApp = (p: Pick) => api.get<{ name: string; packages: PackageMatch[] }>(`/app-updates/matches?${new URLSearchParams({ feed_id: p.feed_id, package_id: p.package_id })}`).catch(() => null);
   const addOne = async (p: Pick) => {
     setAdding(pickKey(p));
     setMsg(null);
     try {
       // The same app in other feeds: ask on which platforms. An older server has no such list.
-      const same = await api.get<{ name: string; packages: PackageMatch[] }>(`/app-updates/matches?${new URLSearchParams({ feed_id: p.feed_id, package_id: p.package_id })}`).catch(() => null);
+      const same = await sameApp(p);
       if (same && same.packages.some((m) => m.match !== "asked" && open(m))) {
         setChoose(same);
         return;
@@ -865,10 +867,20 @@ export function PackageBrowser({ go }: { go: (r: string) => void }) {
       setAdding(null);
     }
   };
-  const addToPolicy = async (p: Pick, appId?: string) => {
+  /** `sure`: the admin chose this package in the dialog, so it isn't asked again. */
+  const addToPolicy = async (p: Pick, appId?: string, sure = false) => {
     setAdding(pickKey(p));
     setMsg(null);
     try {
+      if (!appId && !sure) {
+        const same = await sameApp(p);
+        const asked = same?.packages.find((m) => m.match === "asked");
+        const better = same && insteadInPolicy(same.packages);
+        if (same && asked && better) {
+          setFeedChoice({ pick: p, name: same.name, asked, better });
+          return;
+        }
+      }
       const id = appId ?? (await trackOne(p));
       if (!id) return;
       const a = await api.get<{ app: CatalogApp; sources: CatalogApp["sources"]; policies: CatalogApp["policies"] }>(`/apps/${id}`);
@@ -982,6 +994,19 @@ export function PackageBrowser({ go }: { go: (r: string) => void }) {
       <TrackById feeds={feeds} go={go} />
       <ImportList feeds={feeds} onDone={reloadFeeds} />
       {dialog && <AddToPolicyDialog app={dialog} go={go} onClose={() => setDialog(null)} onDone={() => undefined} />}
+      {feedChoice && (
+        <PolicyFeedDialog
+          name={feedChoice.name}
+          better={feedChoice.better}
+          asked={feedChoice.asked}
+          onClose={() => setFeedChoice(null)}
+          onChoose={(m) => {
+            const { pick, asked } = feedChoice;
+            setFeedChoice(null);
+            void addToPolicy(m === asked ? pick : { ...pick, feed_id: m.feed_id, feed_name: m.feed_name, package_id: m.package_id, name: m.name }, m.app_id ?? undefined, true);
+          }}
+        />
+      )}
       {choose && (
         <TrackDialog
           name={choose.name}

@@ -143,6 +143,7 @@ pub async fn create(
         if !end_users::exists(&mut tx, st.tenant_id, u).await? {
             return Err(ApiError::BadRequest("no such device user".into()));
         }
+        crate::user_groups::check_new_owner(&st, u).await?;
     }
     let id = waiting_devices::create(
         &mut tx,

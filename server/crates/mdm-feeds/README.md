@@ -31,6 +31,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `adb.rs` | apk-tools v3 "ADB" containers: the `packages.adb` index and v3 `.apk` packages (PLAN.md, "Upstream updates", Alpine sources). |
 | `alpine.rs` | Alpine (apk) repositories as a feed (`FeedKind::Alpine`; PLAN.md, "Upstream updates", Alpine sources): Alpine's own `main` and `community` repositories, mirrors, and repositories made with `abuild` or `apk mkndx`, as an … |
 | `apt.rs` | APT repositories as a feed (`FeedKind::Apt`; PLAN.md, "Upstream updates", apt sources). |
+| `archive.rs` | Apps without an installer: zip files and single programs, for `windows.archive_app@1` (docs/design/archive-apps-and-script-packages.md, "Reading the feeds"). |
 | `authenticode.rs` | Authenticode signatures of cabinet files, for driver packages from the Microsoft Update Catalog (PLAN.md, "Driver updates from Windows Update"; spec approved by the owner on 2 Dec 2026). |
 | `boot_images.rs` | Linux installation media for network boot (`schema/boot-images/presets.json`; first-run design, "Boot images for network installs"): which ISO each bundled release is, where its signed checksum list is, and the distribution keys that sign … |
 | `cache.rs` | On-disk cache of feed index files (owner, 5 Dec 2026: cache the feeds for the local lab container, so a new database or a rebuilt image doesn't fetch every index again). |
@@ -44,6 +45,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `hold.rs` | Quarantine and rollout rules for upstream versions (PLAN.md, "Upstream updates: quarantine, then automatic or manual approval"). |
 | `jar.rs` | Signed JAR files (JAR signing as `jarsigner` and `apksigner` write it, the "v1 scheme"), for F-Droid's `entry.jar` ([`crate::fdroid`]). |
 | `lib.rs` | App feed clients for the staging role, and the rules that hold new upstream versions in quarantine before they may reach devices (PLAN.md, "Upstream updates: quarantine, then automatic or manual approval"). |
+| `lvfs.rs` | The Linux Vendor Firmware Service, where makers publish firmware for fwupd (docs/design/linux-firmware-updates-fwupd.md). |
 | `matching.rs` | Ranking feed packages against an app found on devices (PLAN.md, "Installed apps linked to feed packages"). |
 | `modalias.rs` | The hardware a Linux package's kernel modules declare (docs/design/driver-updates-on-every-platform.md): Debian and Ubuntu write `Modaliases: module(pattern, pattern), module2(pattern)` in the `Packages` index, rpm repositories `Provides: … |
 | `msucatalog.rs` | Microsoft Update Catalog (`catalog.update.microsoft.com`) reader for driver discovery on staging (PLAN.md, "Driver updates from Windows Update"). |

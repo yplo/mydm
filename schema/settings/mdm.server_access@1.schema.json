@@ -3,6 +3,7 @@
   "$id": "mdm:setting/mdm.server_access@1",
   "title": "Reaching MyDM",
   "description": "Keeps the device able to reach MyDM whatever other settings block: outbound firewall holes to MyDM's own addresses for the agent, optional hosts entries and routes. The server fills the endpoints and addresses at publish; it is carried by the built-in policy MyDM connection on every group. docs/design/server-access-policy.md.",
+  "x-user-groups": false,
   "x-category": "Agent",
   "x-platforms": [
     "windows",

@@ -586,6 +586,12 @@ async fn serve(staging: std::sync::Arc<Staging>) -> anyhow::Result<()> {
                     Ok(_) => {}
                     Err(e) => tracing::warn!(error = %format!("{e:#}"), "driver round failed"),
                 }
+                // Firmware of Linux devices: the signed list once a day, approved files.
+                match staging.firmware_round(chrono::Utc::now()).await {
+                    Ok(s) if s != Default::default() => tracing::info!(?s, "firmware round done"),
+                    Ok(_) => {}
+                    Err(e) => tracing::warn!(error = %format!("{e:#}"), "firmware round failed"),
+                }
             }
             _ = mdm_http::shutdown_signal() => return Ok(()),
         }

@@ -36,6 +36,7 @@ pub fn strings() -> Map<String, Value> {
             tr("Installed {installed}, offered {version}"),
         ),
         ("Driver update", tr("Driver update")),
+        ("Firmware update", tr("Firmware update")),
         ("No apps match.", tr("No apps match.")),
         (
             "Your organization hasn't offered any apps yet.",

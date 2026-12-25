@@ -17,7 +17,7 @@ use mdm_core::app_control::{AutoRule, RuleKind};
 use mdm_core::policy::Setting;
 use mdm_db::{app_control as lists, app_updates, audit, groups, policies, trace_learning as db};
 use mdm_http::{ApiError, ApiResult};
-use serde_json::{json, Value};
+use serde_json::json;
 use std::collections::{BTreeSet, HashMap};
 use uuid::Uuid;
 
@@ -41,13 +41,12 @@ fn install(src: &app_updates::Source, version: &app_updates::Upstream) -> Option
     value
         .as_object_mut()?
         .insert("action".into(), json!("install"));
-    let setting_type =
-        crate::app_discovery::own_setting_type(&src.feed_kind).unwrap_or("desktop.applications@1");
-    let format = value.get("format").and_then(Value::as_str);
+    let setting_type = crate::app_discovery::version_setting_type(&src.feed_kind, &value)
+        .unwrap_or("desktop.applications@1");
     Some(Setting {
         setting_type: setting_type.into(),
         id: format!("train-{}", src.app_id),
-        platforms: crate::app_discovery::platforms_for_format(format),
+        platforms: crate::app_discovery::platforms_of(&value),
         scope: Default::default(),
         value,
     })
@@ -201,6 +200,7 @@ async fn apps(
                     | "desktop.runtime@1"
                     | "linux.apk_package@1"
                     | "freebsd.pkg_package@1"
+                    | "windows.archive_app@1"
             )
         });
         elsewhere.extend(apps_of(&settings));

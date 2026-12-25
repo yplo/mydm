@@ -17,6 +17,7 @@ MyDM keeps the drivers of your Windows PCs up to date, and on Linux and FreeBSD 
 - [Settings](#settings)
 - [What the PC does](#what-the-pc-does)
 - [Linux and FreeBSD](#linux-and-freebsd)
+- [Firmware of Linux devices](#firmware-of-linux-devices)
 <!-- toc:end -->
 
 
@@ -57,7 +58,7 @@ Open **Apps → Driver updates**. The page shows:
 
 - how many Windows devices report their hardware, and how many hardware IDs were looked up;
 - the space taken by kept driver files, against the limit;
-- the drivers found, each with its class, provider, version, size, the devices it fits and its state: **Not approved**, **Approved, downloading**, **Approved, kept for devices**, **Offered in the App store**, **Rolled back**, **Download failed** or **Signature check failed**.
+- the drivers found, each with its class, provider, version, size, the devices it fits and its state: **Not approved**, **Approved, downloading**, **Approved, kept for devices**, **Offered in the App store**, **Rolled back**, **Download failed** or **Signature check failed**. Click the number under **Devices** to see those devices, with the hardware the driver is for and the version each uses now.
 
 Search by name, provider or hardware ID, and pick a group to see what is approved for it. **Only drivers some device needs** hides drivers no device in the fleet would install.
 
@@ -192,8 +193,43 @@ Each platform has its own part of the **Driver updates** page (**Windows**, **Li
 - **Approve** downloads the package once (it is tracked under Apps like any feed package) and the group's `Drivers: <group>` policy carries it once staging has it. **Roll back** removes it only where MyDM installed it. Taking a package out of the policy leaves it installed.
 - **Drivers from elsewhere are kept:** a working driver built by DKMS or akmod, or installed by a maker's installer, is never replaced. A driver of the distribution's kernel package or FreeBSD's base system can be.
 - **Secure Boot:** a PC with Secure Boot on can only load kernel modules signed with a key its firmware trusts, and MyDM never enrolls a key. Mark a package **Signed for Secure Boot** only when its modules are signed that way (ELRepo's packages carry a key you can enroll yourself, for example); otherwise those PCs show the driver as pending and install nothing.
-- **Block** holds the package on the devices (`apt-mark hold`, `dnf versionlock`, `zypper addlock`, `pkg lock`), so neither MyDM nor a normal upgrade changes it. MyDM never blacklists a kernel module, since that can stop a machine from starting.
+- **Block** holds the package on the devices (`apt-mark hold`, `dnf versionlock`, `zypper addlock`, `pkg lock`), so neither MyDM nor a normal upgrade changes it. On Rocky, RHEL and other systems with dnf 4 that needs dnf's versionlock plugin (`python3-dnf-plugin-versionlock`): install it, or allow **Automatic setup of what settings need**, whose recipe `dnf-versionlock` adds it for blocks only. MyDM never blacklists a kernel module, since that can stop a machine from starting.
 
 From the command line: `mydmctl drivers packages --platform linux`, `mydmctl drivers package-approve --feed <id> <package> <version> --group <group>`, `mydmctl drivers link --platform freebsd --feed <id> <package> <hardware-id>`, and `mydmctl drivers block --platform linux --package <package> --group <group>`.
 
 Agents older than this release don't report Linux or FreeBSD hardware: their devices aren't counted, and they report the setting `unsupported`.
+
+## Firmware of Linux devices
+
+The **Linux** part of the page also has a **Firmware** list: updates for the firmware inside docks, disks, mice, mainboards and other parts. They come from the [Linux Vendor Firmware Service](https://fwupd.org/) (LVFS), where the makers publish them, and the device installs them with `fwupd`, which most desktop distributions already have. MyDM doesn't install `fwupd`: a device without it reports the setting `unsupported`.
+
+![Firmware of Linux devices: one release approved for a group, one not approved yet](images/console-firmware-updates.png)
+
+```mermaid
+sequenceDiagram
+    participant D as Linux device (agent, fwupd)
+    participant S as MyDM server
+    participant St as Staging
+    participant L as LVFS
+    D->>S: inventory firmware (parts and versions)
+    St->>L: once a day, the whole signed list
+    St->>S: releases for the parts your devices have
+    Note over S: an admin approves one for a group
+    St->>L: download the approved .cab
+    S->>D: Drivers policy of the group
+    D->>D: check power and drive unlock, then fwupdmgr local-install
+    D->>S: installed, waiting for a restart, or failed with the reason
+```
+
+- **Nobody outside learns your hardware.** Staging fetches the whole list and matches it itself. The inventory leaves out serial numbers.
+- **Only signed firmware.** The list must carry the LVFS' signature, and each file must be the one the list names. A `.cab` you add by hand (**Add a .cab file**, for sites without internet) must carry the same signature.
+- **Approve** installs it on the group's devices that have the part and an older version, within their [business hours](WINDOWS-LINUX.md). **Offer** shows it in the App store instead, and it installs when the person picks it. The arrow beside an approval takes it back; firmware already written stays.
+- **Nothing is approved by itself**, not even firmware its maker calls critical: a bad firmware can make a device unusable. Try it on a small group first.
+- **Tested on emulated devices only:** MyDM's own tests use fwupd's emulated test device (a webcam), not real hardware. It can't show a mainboard (UEFI) update being applied at a restart, or how an encrypted drive unlocks after one. Start with one PC you can spare, above all for mainboard firmware, and have the drive's recovery key at hand.
+- **Before writing**, the device waits for mains power or enough battery (30%), and for other installations to finish.
+- **Encrypted drives:** new system firmware changes what a TPM checks, so a drive the TPM unlocks may ask for its passphrase once at the next start. People signed in at a terminal get a message first. If the drive has no passphrase or recovery key, the device doesn't install the firmware and says why.
+- **One attempt.** A failed update isn't repeated by itself. Approve the release again to give those devices one more try.
+- **Go back** puts devices on an older release. You name the versions to go back from, so other devices are left alone. Makers can forbid going back, and `fwupd` then refuses.
+- **The device's own sources are off** while a group has approved firmware, so its software center doesn't offer firmware nobody approved. They come back when the setting goes.
+
+Kept files count towards **Space for driver files**. From the command line: `mydmctl firmware list --needed`, `mydmctl firmware approve <release> --group <group>`, `mydmctl firmware show <release>` and `mydmctl firmware revoke <approval>`.

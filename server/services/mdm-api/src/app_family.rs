@@ -642,6 +642,10 @@ pub struct Match {
     pub app_id: Option<Uuid>,
     /// The blocklist pattern that keeps this package from being tracked.
     pub blocked: Option<String>,
+    /// The feed's place in the order of feeds of this platform, from 1; left out for Linux and
+    /// FreeBSD.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub feed_order: Option<u32>,
 }
 
 /// Answer of `GET /api/v1/app-updates/matches`.
@@ -718,6 +722,7 @@ pub async fn matches(
                 )
             })
             .collect();
+    let order = crate::feed_order::order_of(&app_updates::feeds(&st.pool, st.tenant_id).await?);
     let mut seen: BTreeSet<(Uuid, String)> = BTreeSet::new();
     let mut packages: Vec<Match> = vec![];
     let found: Vec<feed_packages::Candidate> =
@@ -758,6 +763,7 @@ pub async fn matches(
         let t = tracked.get(&at);
         packages.push(Match {
             platform: FeedKind::parse(&c.feed_kind).platform().to_string(),
+            feed_order: order.get(&c.feed_id).copied(),
             matched: match (first, sure) {
                 (true, _) => "asked",
                 (_, true) => "known",
@@ -777,12 +783,15 @@ pub async fn matches(
             publisher: c.publisher,
         });
     }
-    packages.sort_by_key(|m| match m.matched.as_str() {
-        "asked" => 0,
-        "known" => 1,
-        "maker" => 2,
-        "likely" => 3,
-        _ => 4,
+    packages.sort_by_key(|m| {
+        let sure = match m.matched.as_str() {
+            "asked" => 0,
+            "known" => 1,
+            "maker" => 2,
+            "likely" => 3,
+            _ => 4,
+        };
+        (sure, m.feed_order)
     });
     let packages = {
         let mut p = without_variants(packages);
@@ -836,6 +845,7 @@ mod tests {
             matched: matched.into(),
             source_id: None,
             app_id: None,
+            feed_order: None,
             blocked: None,
         };
         let left: Vec<String> = without_variants(vec![

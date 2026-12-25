@@ -140,7 +140,7 @@ MDM_DEMO=1 docker compose --env-file mdm.env up -d   # then sign in at http://<h
 
 | Step | What it does |
 | --- | --- |
-| Signing keys | The supervisor makes the trust root, key manifest v1, the policy, command and vault keys, the root CA and its intermediates with `mydmctl keytool`, keeping the offline halves in `demo-offline-keys/` on the data volume (never in the API service), then restarts the services with the CA pin. The log and the **About** page warn that the server runs on demo keys |
+| Signing keys | The supervisor makes the trust root, key manifest v1, the policy, command and vault keys, a release key for agent updates, the root CA and its intermediates with `mydmctl keytool`, keeping the offline halves in `demo-offline-keys/` on the data volume (never in the API service), then restarts the services with the CA pin. The log and the **About** page warn that the server runs on demo keys |
 | Internet check | Staging checks it can reach the internet, directly or through `MDM_PROXY`, then reads every feed preset |
 | Administrator | `demo` / `demo`, an Owner; two-step sign-in and the second administrator are off |
 | Device addresses and agents | `https://localhost:8443` by default (`MDM_DEMO_TLS_NAMES` for other names), staging connected, the publisher's agent index, and an enrollment command per demo group in `demo-offline-keys/enrollment-*.txt` |

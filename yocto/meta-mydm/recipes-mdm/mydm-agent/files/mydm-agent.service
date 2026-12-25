@@ -9,6 +9,7 @@ After=network-online.target
 Type=simple
 EnvironmentFile=-/etc/mydm/agent.conf
 ExecStart=/usr/bin/mydm-agent run
+ExecStopPost=/usr/bin/mydm-agent usb-release
 Restart=on-failure
 RestartSec=30
 UMask=0077

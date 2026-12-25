@@ -1,13 +1,15 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "mdm:setting/mdm.install_prompts@1",
-  "title": "Ask before updates and restarts (Android)",
+  "title": "Ask before updates and restarts (Android, Windows, Linux)",
   "description": "Asks the person before an update closes an app they may be using, and before a restart sent with \"when allowed\". They choose now or later, a few times, until the deadline. Business hours and maintenance windows still come first. Contract §56.",
   "x-category": "Updates",
   "x-platforms": [
-    "android"
+    "android",
+    "windows",
+    "linux"
   ],
-  "x-impact": "While somebody is using the phone, an app update waits for their answer instead of closing the app; when the phone has not been used for 10 minutes it installs quietly. A restart always waits for an answer or the deadline. First installs, critical apps and phones in a kiosk or in lost mode never ask. Without this setting updates install as soon as they are due, as before.",
+  "x-impact": "While somebody is using the device, an app update waits for their answer instead of closing the app; when it has not been used for 10 minutes it installs quietly. A restart waits for an answer or the deadline (on a computer only while somebody is signed in). First installs, critical apps and devices in a kiosk or in lost mode never ask. Without this setting updates install as soon as they are due, as before.",
   "x-amapi": {
     "field": null,
     "amapi_mode": "unsupported in AMAPI mode"
@@ -52,7 +54,7 @@
       "maximum": 100,
       "default": 30,
       "title": "Battery needed for a restart",
-      "description": "In percent. A phone on its charger restarts with any charge."
+      "description": "In percent. A device on its charger restarts with any charge."
     }
   }
 }

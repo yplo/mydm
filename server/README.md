@@ -57,7 +57,7 @@ DATABASE_URL=$MDM_DATABASE_URL cargo test --workspace
 | `MDM_PKI_URL` | api, device | Base of the issuer (`/pki/ca/<id>`) and CRL (`/pki/crl/<id>`) addresses in the certificates the intermediates issue (default `MDM_PUBLIC_URL`; neither set: no addresses) |
 | `MDM_CONSOLE_URL` | api, device | The console's address as browsers use it: WebAuthn origin; on `mdm-device` the base of the sign-in broker page `/s/<code>` (falls back to `MDM_PUBLIC_URL`) |
 | `MDM_SSO_DEVICE_URL` / `MDM_SSO_DEVICE_LISTEN` / `MDM_SSO_DEVICE_CERT` / `MDM_SSO_DEVICE_KEY` | api | Silent sign-in to web apps on managed devices (contract §41): the address browsers show their certificate to (`https://`, its own host name under the console's domain), the listener that serves it (e.g. `0.0.0.0:8444`; needs the URL), and optionally its certificate chain and PKCS#8 key (PEM; both or neither). Without files a 90-day certificate for the URL's host comes from the active server TLS CA. TLS must end at this listener. Unset: people on managed devices get the normal sign-in page |
-| `MDM_BOOTSTRAP_URL` | api | Where devices fetch `/mdm/install.*` (default `MDM_PUBLIC_URL`; `http://` on the LAN is fine) |
+| `MDM_BOOTSTRAP_URL` | api | Where devices fetch `/mdm/install.*` (default `MDM_PUBLIC_URL`, or the console's address when that is `mydm-device.<console name>`; `http://` on the LAN is fine) |
 | `MDM_CA_SHA256` | api | Root CA hash the agent pins, passed in the one-liners |
 | `MDM_WSUS_URL` | device | Base address of file links in the built-in WSUS endpoint's answers (e.g. `https://mdm.example:8443`); default: the `Host` the Windows Update client used, with `https://` when a trusted reverse proxy says so (`X-Forwarded-Proto`), else `http://` |
 | `MDM_BACKUP_WAL_DIR` | api | WAL archive folder (PostgreSQL's `archive_command` target): archived files move into each backup, plus a `pg_basebackup` every `backup.base_every_days`; enables `mdm-supervisor restore --at <time>` |
@@ -103,6 +103,7 @@ DATABASE_URL=$MDM_DATABASE_URL cargo test --workspace
 | `MDM_STAGING_TICK_SECS` | staging | How often `mdm-staging` looks for feeds due for a check (default 300; each feed has its own interval) |
 | `MDM_CLAMD` | staging | clamd address for the malware scan (`unix:/run/clamav/clamd.sock` or `tcp://host:3310`); locks the setting `scan.clamd` |
 | `MDM_VIRUSTOTAL_URL` | staging | VirusTotal's address (default `https://www.virustotal.com/`); a loopback `http://` mock in lab runs and tests |
+| `MDM_FIRMWARE_LIST_URL` | staging | Address of the Linux Vendor Firmware Service's list (default `https://cdn.fwupd.org/downloads/firmware.xml.zst`, its signature beside it with `.jcat`), e.g. a mirror; a loopback `http://` address for lab runs and tests. The list must carry the LVFS' signature wherever it comes from |
 | `MDM_DRIVER_CATALOG_URL` | staging | Microsoft Update Catalog address for driver lookups (default `https://www.catalog.update.microsoft.com`); a loopback `http://` catalog in lab runs and tests |
 | `MDM_WSUS_CATALOG_URL` | staging | Where staging downloads the Windows update catalog (default Microsoft's `https://catalog.s.download.windowsupdate.com/microsoftupdate/v6/wsusscan/wsusscn2.cab`), e.g. a mirror; a loopback `http://` address for lab runs and tests. The file must carry Microsoft's signature wherever it comes from |
 | `MDM_STAGING_STATE_DIR` / `MDM_STAGING_SETUP_FILE` / `MDM_STAGING_SYNC_SECS` / `MDM_STAGING_TRANSFER_DIR` | staging | Remote staging machine with its own database (docs/ADMIN-CLI.md "Remote staging: regular sync"): the folder of its state file with its private keys (default `/var/lib/mdm/staging`; without a state file there staging shares the server's database as before), the server's setup file used once at the first start, how often it exchanges bundles (default 600 s, at least 30), and a folder through which an air-gapped machine exchanges them on that timer |
@@ -169,7 +170,7 @@ Unversioned: `GET /api/versions`, `GET /healthz`.
 credential: `POST /checkin`, `POST /credential/rotate`, `POST /inventory`,
 `GET /inventory/hashes`, `GET /sync?km=&cursor=` (ETag/304), `POST /acks`,
 `POST /reports`, `GET /key-manifests?after=`, `GET /content/{sha256}`, `POST /certificate/renew` (CSR), `POST /credentials/escrow|applied|status` (credential vault and BitLocker recovery keys, docs/contracts/v1.md §13, §15), `POST /admin-access/report` (temporary admin rights: requests, grants, removals; answers pending requests with the decision, §18), `POST /app-control/observations` and `POST /app-control/events` (app control: what training saw, blocks, users' requests; the answer carries the decisions, §24). `POST /enroll` takes an optional `csr` and returns `certificate_chain` and `root_cas`. Unversioned: `GET /mdm/agent/android/{sha256}.apk` (agent releases only, for QR provisioning), `GET /device/discovery`,
-`GET /mdm/install.sh`, `GET /mdm/install.ps1` (plus `/mdm/v1/install.*`).
+`GET /mdm/install.sh`, `GET /mdm/install.ps1` (plus `/mdm/v1/install.*`, and `/mdm/v2/install.*` for commands that name the console where devices use `mydm-device.<console name>`).
 
 ## Versioning and fallback
 

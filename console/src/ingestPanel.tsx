@@ -52,6 +52,8 @@ export function ingestKind(kind: string): string {
       return t("Report");
     case "compliance_results":
       return t("Compliance results");
+    case "acks":
+      return t("Command results");
     default:
       return kind;
   }

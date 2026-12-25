@@ -91,6 +91,13 @@ fn requested(merged: &MergedPolicy, key: &str, item: &PlanItem) -> bool {
                         == Some(item.id.as_str())
                         && d["requested"] == true
                 }),
+            Kind::Firmware => s.value["firmware"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|f| {
+                    f["release_id"].as_str() == Some(item.id.as_str()) && f["requested"] == true
+                }),
             _ => s.value["mdm"]["requested"] == true,
         }
     })
@@ -198,8 +205,9 @@ impl Gate {
                 let person = requested(merged, key, item);
                 if let Outcome::Hold { detail, .. } = decide(setting, answer, item, person) {
                     match item.kind {
-                        Kind::OsUpdate | Kind::Driver => {
-                            self.held.insert((item.kind, item.id.clone()), detail);
+                        Kind::OsUpdate | Kind::Driver | Kind::Firmware => {
+                            self.held
+                                .insert((item.kind, item.id.to_ascii_lowercase()), detail);
                         }
                         _ => {
                             self.held_settings.insert(key.clone(), detail);

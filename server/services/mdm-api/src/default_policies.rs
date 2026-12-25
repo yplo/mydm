@@ -452,6 +452,8 @@ pub async fn sync_roots(st: &AppState) -> anyhow::Result<()> {
         tx.commit().await?;
     }
 
+    crate::user_groups::drop_kept_policies(st).await?;
+
     // 2. Every live group carries its latest version.
     let (latest, groups) = {
         let mut conn = st.pool.acquire().await?;

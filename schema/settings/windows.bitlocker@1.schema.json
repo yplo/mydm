@@ -3,6 +3,7 @@
   "$id": "mdm:setting/windows.bitlocker@1",
   "title": "BitLocker recovery keys (Windows)",
   "description": "The agent stores the recovery key of every BitLocker-encrypted drive encrypted in the MDM's credential vault, so the helpdesk can read it out when a PC asks for it at start-up. Admins find the key by the key ID the recovery screen shows, and read it in the console with a reason and a fresh second factor; every view is audit-logged. A new key is made on the PC and stored in the vault before Windows uses it, after it has been viewed (so each key works once), on request and after a rollback. This setting does not turn BitLocker on.",
+  "x-user-groups": false,
   "x-category": "Security",
   "x-platforms": [
     "windows"

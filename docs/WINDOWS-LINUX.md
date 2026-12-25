@@ -38,6 +38,7 @@ Linux), hand changes are put back, and enforcement continues offline.
   - [Guest tools on Windows](#guest-tools-on-windows)
   - [Serial console](#serial-console)
 - [Business hours and update timing](#business-hours-and-update-timing)
+  - [Ask before updates and restarts](#ask-before-updates-and-restarts)
 - [Managing](#managing)
   - [Messages from IT](#messages-from-it)
 <!-- toc:end -->
@@ -260,18 +261,23 @@ a new install command with `--reenroll` at the end (`-Reenroll` on Windows).
 **Device status…** and **About MyDM…** open the MyDM window, with tabs:
 
 - **Status**: whether the device meets policy, the last sync (and its error), the server, device
-  ID, policy revision and agent version, the helpdesk details, and **Sync now**.
+  ID, policy revision and agent version, the helpdesk details, **Sync now**, and
+  **Open App Store** unless the policy hides the store.
 - **Settings**: each setting the policy applies and its state (left out when the policy hides
-  the settings list).
+  the settings list). What needs attention comes first, with the reason where the policy shows
+  details. Then the apps, each once: **pending upgrade** (with both versions, and whether the app
+  is required), **required** and **available** in the App Store. The rest is grouped into updates,
+  security, certificates, network, accounts and this device.
 - **Settings sync**: shown where settings sync is offered. Whether it is on, locked on this device
   or not set up yet, the last sync, storage used, changes waiting for a decision, how many items
   of each kind are synced (Git logins, app settings, bookmarks…) and which apps the policy
   describes were found on this PC. Only names and counts, never a value.
 - **About**: version, copyright, licence and the link to the source code.
 
-On Windows it is a native window (Windows 7 to 11; Ctrl+Tab switches tabs); on Linux the tray
-opens it as a page in the browser, like the web App Store. The window on Windows shows the same
-tabs and rows.
+On Windows 10 (1809 and later) and 11 the window has its pages on the left, like the App Store, and
+follows Windows' light or dark mode. Windows 7 to 8.1 have an older window with the same tabs and
+rows in the look of that Windows (Ctrl+Tab switches tabs). On Linux the tray opens it as a page in
+the browser, like the web App Store.
 
 ![The MyDM window's Status tab on Ubuntu GNOME](images/linux-tray-info-status.png)
 
@@ -279,11 +285,9 @@ tabs and rows.
 
 ![The MyDM tray menu on Windows 11](images/windows-11-tray-menu.png)
 
-![Device status on Windows 11](images/windows-11-tray-details.png)
+![The MyDM window's Status page on Windows 11 (sample data)](images/windows-11-mydm-status.png)
 
-Step by step, from the tray icon to the window's tabs:
-
-![The tray menu, Device status, Settings and About on Windows 11, step by step](images/windows-11-tray.gif)
+![The Settings page: what needs attention, then the apps (sample data)](images/windows-11-mydm-settings.png)
 
 Where IT turned it on, the menu also shows **Signed in to work apps as …**, with **Open my work apps** and
 **Sign out of work apps** ([guide](WEB-ADMIN.md#signing-in-silently-on-managed-devices)).
@@ -302,7 +306,7 @@ the setting as unsupported and stay compliant, and keep showing `support_contact
 The tray menu is the same on every desktop: Windows, KDE Plasma, GNOME, Xfce and the others with a
 tray area. On GNOME the icon needs the AppIndicator extension (Ubuntu turns it on; the .rpm installs
 it where GNOME is installed, and the .deb suggests it). Without it the tray says once how to turn it
-on, and **MyDM** in the applications menu (Start menu on Windows) opens Device status on every
+on, **MyDM App Store** in the applications menu (Start menu on Windows) opens the store, and **MyDM** there opens Device status on every
 desktop. Device status opens as a page in an app window of the browser; where no browser can be
 started it is a dialog with **Sync now** (kdialog on KDE, zenity on GNOME and others). On Cinnamon
 the menu opens with a right-click on the icon.
@@ -358,17 +362,13 @@ shows **Update**. If an install fails, the app says why and offers **Try again**
 another processor are never listed. Apps you want on every device belong in an **Application**
 setting instead. `show_app_store: false` in `mdm.agent_ui@1` hides the store and its menu entry.
 
-![The App Store on Windows 11 with the apps of the demo policies](images/windows-11-store.png)
+![The App Store on Windows 11, with GIMP being installed (sample apps)](images/windows-11-store.png)
 
-![VLC installed from the store; the Installed filter](images/windows-11-store-installed.png)
-
-Installing an app, step by step:
-
-![Open App Store, search, Install, and the app is installed](images/windows-11-store-install.gif)
+![The Installed page of the store](images/windows-11-store-installed.png)
 
 Finding one by category or by what is installed:
 
-![The store's categories and the Installed filter, step by step](images/windows-11-store-browse.gif)
+![The store's categories and the Installed page, step by step](images/windows-11-store-browse.gif)
 
 **Which store opens.** On Windows 10 1809 and later the store is a WinUI 3 app installed with the
 agent (`store\MyDM.Store.exe`). On Linux, and on older Windows or when the MSI was built without
@@ -401,7 +401,8 @@ Rocky Linux is offered only the .rpm packages (here Firefox, the demo's only one
 
 By default the store lists only the apps you approved and offered. Turn on **Let people list
 unapproved apps** (`store_show_unapproved` in **Agent app on the device**, `mdm.agent_ui@1`) and the
-store gets a **Show unapproved apps** switch. It searches the packages your feeds hold (Chocolatey
+store gets an **Unapproved apps** page (a **Show unapproved apps** switch in the web store, the
+older Windows store and on Android). It searches the packages your feeds hold (Chocolatey
 and winget for Windows, apt and rpm repositories for Linux, F-Droid for Android), for the device's platform only and
 never anything on the blocklist. People can't install these; they pick **Request**, say why, and
 the request waits under **App store requests** under the console's **Apps → Updates**.
@@ -410,7 +411,7 @@ approval before you offer it with **Add to a policy**; **Deny** sends a note the
 open request for the same app is decided at once. Listing unapproved apps needs the connection to
 the server; agents older than this store ignore the setting.
 
-![Unapproved apps from the Chocolatey feed, one requested](images/windows-11-store-unapproved.png)
+![Unapproved apps from the Chocolatey feed on Windows 7, one requested](images/windows-7-store-requested.png)
 
 ![App store requests in the console](images/console-store-requests.png)
 
@@ -849,7 +850,7 @@ guide, "Branding images") or upload your own.
 | Part | Windows | Linux |
 | --- | --- | --- |
 | Desktop wallpaper | Desktop Wallpaper policy for every user (all editions), at the next sign-in or policy refresh; on Windows 7 a JPEG copy, since its policy shows PNG pictures as a black desktop | GNOME, Cinnamon and MATE (dconf); KDE Plasma at the next sign-in, set again at each sign-in when users can't change it (Plasma 5 always fills the screen; Plasma has no tile or span). When the setting goes, each person picks a wallpaper in Plasma again |
-| Lock screen | Windows 10 and 11: each user's lock screen, set by the MyDM tray at sign-in on every edition; Enterprise and Education also show it before anyone signs in after a restart (device policy). Windows 8 and 8.1: Enterprise only (Pro keeps its own lock screen, the setting says so). Windows 7 has no lock screen: the picture becomes the sign-in screen's background (made a JPEG under 256 KB; a PC vendor's own background is left alone) | GNOME, Cinnamon and MATE lock screen, LightDM greeter, KDE lock screen. Recent GNOME blurs the wallpaper instead |
+| Lock screen | Windows 10 and 11: each user's lock screen, set by the MyDM tray at sign-in on every edition; Enterprise and Education also show it before anyone signs in after a restart (device policy). Windows 8 and 8.1: Enterprise only (Pro keeps its own lock screen, the setting says so). Windows 7 has no lock screen: the picture becomes the sign-in screen's background (made a JPEG under 256 KB, with copies cut to 4:3, 5:4, 16:10 and upright screens so it isn't stretched there; a PC vendor's own background is left alone) | GNOME, Cinnamon and MATE lock screen, LightDM greeter, KDE lock screen. Recent GNOME blurs the wallpaper instead |
 | Screensaver | The MyDM screensaver shows the image full screen after the idle time, optionally asking for the password | Not available: use the lock screen and `desktop.screen_lock@1` |
 | Boot logo | Not possible: Windows shows the PC firmware's logo (reported as a note) | Plymouth splash with the logo, a background colour and the disk password prompt; the initramfs is rebuilt |
 | About this PC | Logo, organization and support details under Settings → System → About | Not available |
@@ -925,6 +926,23 @@ Add **Update schedule** (`mdm.update_schedule@1`) to a policy to choose when dev
 
 App installs a person asks for in the App Store and first installs are never held. Held items show as pending with the reason and when they go ahead at the latest, for example "held: business hours (ends in 2 h; goes ahead by … at the latest)". Agents older than this release report the setting unsupported and install as before.
 
+### Ask before updates and restarts
+
+With **Ask before updates and restarts** (`mdm.install_prompts@1`) for Windows or Linux, the MyDM tray icon asks before an update closes an app somebody may be using, and before a restart sent with **Restart when allowed** or started by the schedule above:
+
+- **While the computer is in use**, a notification says which apps are ready to update, with **Install now** (or **Restart now**) and times to put it off: 1 hour, 4 hours, or tomorrow at 08:00. Windows 7, 8 and 8.1 show a window instead. As long as something waits, the MyDM menu has the same question with the same answers.
+  ![The question on Windows 11: Install now, or Later with a time](images/windows-11-update-question.png)
+- **When nobody has used the computer for 10 minutes**, app updates install quietly. A restart doesn't, because open work would be lost: it waits for an answer or the deadline as long as anybody is signed in, also behind a locked screen. With nobody signed in, it restarts when the schedule allows.
+- **At the deadline** (default 72 hours after the first question) a countdown of 15 minutes shows the time left, then it happens.
+- **When somebody else is signed in too**, **Restart now** says so and asks once more.
+- **A laptop with a low battery** restarts once it is charging or has the level you set (default 30%).
+
+Closing the notification is no answer: it comes back after 4 hours and when the countdown begins. Nothing new is asked during a presentation, a full-screen program or a call. Any signed-in person may answer for the computer, and the device's timeline shows who did.
+
+First installs, apps installed from the App Store, apps marked **Critical**, **Force now**, Windows updates, drivers and the agent itself never ask; the restart they need does. What an app needs and shared runtimes follow the schedule only. Kiosks, servers without a desktop and FreeBSD never ask. Where the tray isn't running, updates install when the computer isn't in use, and the restart at the deadline comes with the system's own warning.
+
+A policy that already has this setting for Android isn't sent to computers by itself: add Windows and Linux to the setting's platforms and publish. Agents that don't know it report it as not supported, which counts as compliant, and install as before.
+
 ## Managing
 
 Add these settings to a policy (Policies page) and assign it to the device's group:
@@ -949,7 +967,7 @@ Add these settings to a policy (Policies page) and assign it to the device's gro
 | `mdm.disk_encryption@1` | BitLocker turned on, TPM or TPM + startup PIN | LUKS2 root: recovery key escrowed, TPM or TPM + PIN enrolled |
 | `desktop.temporary_admin@1` | Users ask for local admin rights for a while; approved in the console or automatically for listed accounts and groups; removed when the time is up | Same, as a sudo rule |
 | `desktop.firewall@1` | Windows Defender Firewall on, incoming connections blocked by default, allow and block rules | Same, in an nftables table of its own |
-| `desktop.ca_certificates@1` | Company CA certificates in the machine's trusted root or intermediate store. Choose the certificate file or paste it; its name is its common name (CN). Tick **Android** to put the trusted roots on phones too | Same, in the system trust store |
+| `desktop.ca_certificates@1` | Company CA certificates in the machine's trusted root or intermediate store. **Import from file** takes PEM, CRT, CER, DER, P12 and PFX files, also with several certificates: it shows what the file holds and adds its CA certificates as root or intermediate. A P12 file's password and private key never leave your browser. You can also paste a certificate. Its name is its common name (CN). Tick **Android** to put the trusted roots on phones too | Same, in the system trust store |
 | `desktop.network@1` | Wi-Fi profile for all users (open, WPA2, WPA3 personal); enterprise and wired 802.1X planned | Wi-Fi (open, WPA2/WPA3 personal and enterprise) and wired 802.1X (PEAP, EAP-TTLS) as NetworkManager connections |
 | `desktop.time@1` | Time servers (Windows Time service) and time zone | Time servers (chrony or systemd-timesyncd) and time zone |
 | `desktop.applications@1` | Install, update or remove an application from an MSI or a silent EXE | Same from a .deb or .rpm |

@@ -370,21 +370,25 @@ pub async fn touch(pool: &PgPool, tenant_id: Uuid, id: Uuid) -> sqlx::Result<()>
     Ok(())
 }
 
-/// The signed envelopes of the policy versions assigned to a site's groups (their payloads name
-/// the content the site's devices need).
+/// The signed envelopes of the policy versions assigned to a site's groups, and to the user groups
+/// of the people whose devices are in them (their payloads name the content the site needs).
 pub async fn site_envelopes(
     pool: &PgPool,
     tenant_id: Uuid,
     site_id: Uuid,
 ) -> sqlx::Result<Vec<Value>> {
-    sqlx::query_scalar(
+    sqlx::query_scalar(&format!(
         "SELECT DISTINCT ON (v.policy_id, v.version) v.envelope
-           FROM site_groups s
+           FROM (SELECT tenant_id, site_id, group_id FROM site_groups
+                 UNION SELECT s.tenant_id, s.site_id, x.group_id FROM site_groups s
+                   JOIN devices d ON d.device_group_id = s.group_id AND d.status <> 'retired'
+                   JOIN ({}) x ON x.device_id = d.id) s
            JOIN group_policy_assignments a ON a.tenant_id = s.tenant_id AND a.group_id = s.group_id
            JOIN policy_versions v ON v.tenant_id = a.tenant_id AND v.policy_id = a.policy_id
                                  AND v.version = a.version
           WHERE s.tenant_id = $1 AND s.site_id = $2",
-    )
+        crate::user_groups::device_groups_sql()
+    ))
     .bind(tenant_id)
     .bind(site_id)
     .fetch_all(pool)

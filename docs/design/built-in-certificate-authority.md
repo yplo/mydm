@@ -50,6 +50,12 @@ The Ed25519 keys that sign policies, commands and releases stay separate from th
 - **In `android.ca_certificate@1`** the hidden field is `GUID`, what phones know the certificate by. It is filled in when empty, always with the SHA-256 part. An id in use stays: an agent given a new id for the same certificate would remove the certificate until its next round. Only an id made this way for another certificate is renewed.
 - **A certificate that can't be read** is refused at publish when it has no name; with one it is left as it was.
 
+**Import from file** (owner, 24 Dec 2026: "add button to import from file der cer pem", "And p12 chain"; console `certificateImport.tsx`, `certificateFile.ts` `foundIn`): the CA certificate settings take PEM, CRT, CER, DER, P12 and PFX files.
+
+- **Read in the browser** by the ceremony module (`mdm_ceremony::formats::certificates`), which leaves private keys out. Neither the file, a P12 file's password nor its key is sent; the server only gets the CA certificates, first through `POST /api/v1/certificates/inspect`, then in the policy. RC2 and 3DES P12 files are read too.
+- **Shown before it is added:** each certificate with its name, expiry date and fingerprint. A certificate whose issuer is itself is added as root, every other CA certificate (also a cross-signed one) as intermediate. A certificate that isn't a CA's, such as the server's own in a P12 file, is left out and marked so, like one the list has already.
+- **A setting with one certificate** (`android.ca_certificate@1`, or an entry of the list) asks which one to use when the file holds several. Importing into an entry of the list sets its store too, in place of what was chosen before.
+
 **One setting for every platform** (owner, 24 Dec 2026; `mdm-api/src/cert_names.rs` `share`, console `settingPlatforms.ts` `editable`): `desktop.ca_certificates@1` can be ticked for Android too (`x-optional-platforms` in its schema: offered, never a default). At publish the server makes one `android.ca_certificate@1` per trusted root, with the id `shared-ca-<setting id>-<start of the SHA-256>`, so phones need no new agent.
 
 - **Intermediates stay off phones:** Android has no store for them, and there each would be trusted by itself.

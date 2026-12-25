@@ -15,12 +15,13 @@
 use crate::poll::{self, Cmd, Event};
 use crate::{icon, Options};
 use anyhow::{Context, Result};
+use futures_util::StreamExt;
 use ksni::menu::{StandardItem, SubMenu};
 use ksni::{MenuItem, OfflineReason, ToolTip, TrayMethods};
-use mdm_core::local::{AdminAccess, Status};
+use mdm_core::local::{AdminAccess, Status, UpdatePrompt};
 use mdm_ui_core::i18n::{tr, trf};
 use mdm_ui_core::menu::{self, Action, Entry};
-use mdm_ui_core::text;
+use mdm_ui_core::{prompt, text};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
@@ -132,6 +133,13 @@ impl MdmTray {
             }
             Action::WithdrawRemoval => {
                 let _ = self.cmds.send(Cmd::WithdrawRemoval);
+            }
+            Action::AnswerPrompt { id, later } => {
+                let _ = self.cmds.send(Cmd::AnswerPrompt {
+                    id: id.clone(),
+                    later: later.clone(),
+                    others_ok: false,
+                });
             }
             // ksni redraws the menu and tooltip after the callback returns.
             Action::SetLanguage(tag) => {
@@ -970,6 +978,15 @@ pub fn run(opts: Options) -> Result<()> {
         // Notifications on the session bus; without a notification service they're skipped.
         let bus = zbus::Connection::session().await.ok();
         let mut installs = Installs::default();
+        let mut asked = Asked::default();
+        // Buttons pressed on notifications, and notifications closed.
+        let mut signals = match bus.as_ref() {
+            Some(b) => note_signals(b).await,
+            None => None,
+        };
+        // The time left on a countdown.
+        let mut minute = tokio::time::interval(Duration::from_secs(60));
+        minute.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut first = true;
         let mut details = opts.details || opts.show_menu;
         let no_host_check = tokio::time::sleep(NO_HOST_AFTER);
@@ -1017,6 +1034,26 @@ pub fn run(opts: Options) -> Result<()> {
                             });
                         }
                     }
+                    Some(Event::Prompt(p)) => {
+                        if let Some(bus) = bus.as_ref() {
+                            asked.show(bus, *p).await;
+                            minute.reset();
+                        }
+                    }
+                    Some(Event::PromptGone) => {
+                        if let Some(bus) = bus.as_ref() {
+                            asked.close(bus).await;
+                        }
+                    }
+                    Some(Event::PromptOthers(id)) => {
+                        let on_note = match bus.as_ref() {
+                            Some(bus) => asked.ask_others(bus, &id).await,
+                            None => false,
+                        };
+                        if !on_note {
+                            others_window(cmd_tx_dialog.clone(), id);
+                        }
+                    }
                     Some(Event::BlockDialog(item, list)) => {
                         let (cmds, notes) = (cmd_tx_dialog.clone(), note_tx.clone());
                         block_dialog(cmds, notes, *item, *list);
@@ -1026,6 +1063,16 @@ pub fn run(opts: Options) -> Result<()> {
                 n = note_rx.recv() => {
                     if let (Some((title, body, warning)), Some(bus)) = (n, bus.as_ref()) {
                         notify(bus, &title, &body, warning).await;
+                    }
+                }
+                Some(s) = next_signal(&mut signals) => {
+                    if let Some(answer) = asked.signal(s) {
+                        let _ = cmd_tx_dialog.send(answer);
+                    }
+                }
+                _ = minute.tick(), if asked.counting() => {
+                    if let Some(bus) = bus.as_ref() {
+                        asked.again(bus).await;
                     }
                 }
                 _ = &mut no_host_check, if !told => {
@@ -1205,6 +1252,260 @@ impl Installs {
     }
 }
 
+/// What a notification server said about one of its notifications (by its id).
+enum NoteSignal {
+    Pressed(u32, String),
+    Closed(u32),
+}
+
+/// The notification server's signals; `zbus` takes them only from the owner of its bus name, so
+/// another program can't press a button.
+async fn note_signals(bus: &zbus::Connection) -> Option<zbus::proxy::SignalStream<'static>> {
+    let p = zbus::Proxy::new(
+        bus,
+        "org.freedesktop.Notifications",
+        "/org/freedesktop/Notifications",
+        "org.freedesktop.Notifications",
+    )
+    .await
+    .ok()?;
+    p.receive_all_signals().await.ok()
+}
+
+/// The next button or closing; waits for ever where there are no signals.
+async fn next_signal(
+    signals: &mut Option<zbus::proxy::SignalStream<'static>>,
+) -> Option<NoteSignal> {
+    let Some(s) = signals.as_mut() else {
+        return std::future::pending().await;
+    };
+    while let Some(m) = s.next().await {
+        let member = m.header().member().map(|n| n.to_string());
+        match member.as_deref() {
+            Some("ActionInvoked") => {
+                if let Ok((id, key)) = m.body().deserialize::<(u32, String)>() {
+                    return Some(NoteSignal::Pressed(id, key));
+                }
+            }
+            Some("NotificationClosed") => {
+                if let Ok((id, _)) = m.body().deserialize::<(u32, u32)>() {
+                    return Some(NoteSignal::Closed(id));
+                }
+            }
+            _ => {}
+        }
+    }
+    // The bus is gone: nothing comes any more.
+    *signals = None;
+    None
+}
+
+/// The question before updates and restarts (contract §56.6) as a notification with buttons, and
+/// the second one before a restart that ends somebody else's session.
+#[derive(Default)]
+struct Asked {
+    /// What is on screen, and its notification.
+    shown: Option<(UpdatePrompt, u32)>,
+    /// The question's id, and the notification that asks about the others.
+    others: Option<(String, u32)>,
+}
+
+impl Asked {
+    async fn show(&mut self, bus: &zbus::Connection, p: UpdatePrompt) {
+        let now = chrono::Utc::now();
+        let v = prompt::view(&p, now);
+        let mut body = v.body;
+        if let Some(l) = prompt::time_left(&p, now) {
+            body.push('\n');
+            body.push_str(&l);
+        }
+        let mut actions = vec![];
+        if let Some(l) = v.now {
+            actions.push(("now".to_string(), l));
+        }
+        actions.extend(
+            v.later
+                .into_iter()
+                .map(|(kind, l)| (format!("later:{kind}"), l)),
+        );
+        let replaces = self.shown.as_ref().map_or(0, |s| s.1);
+        let id = question(bus, replaces, &v.title, &body, &actions, v.countdown).await;
+        self.shown = id.map(|id| (p, id));
+    }
+
+    /// The countdown again with the time left now, in place.
+    async fn again(&mut self, bus: &zbus::Connection) {
+        if let Some(p) = self.shown.as_ref().map(|s| s.0.clone()) {
+            self.show(bus, p).await;
+        }
+    }
+
+    fn counting(&self) -> bool {
+        self.shown
+            .as_ref()
+            .is_some_and(|s| s.0.countdown_until.is_some())
+    }
+
+    async fn close(&mut self, bus: &zbus::Connection) {
+        for id in [
+            self.shown.take().map(|s| s.1),
+            self.others.take().map(|o| o.1),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            close_note(bus, id).await;
+        }
+    }
+
+    /// False when the server shows no buttons: the caller asks in a window.
+    async fn ask_others(&mut self, bus: &zbus::Connection, id: &str) -> bool {
+        if !capabilities(bus).await.iter().any(|c| c == "actions") {
+            return false;
+        }
+        let (title, body) = prompt::others_question();
+        let actions = [
+            ("now".to_string(), tr("Restart now")),
+            ("cancel".to_string(), tr("Cancel")),
+        ];
+        let note = question(bus, 0, &title, &body, &actions, true).await;
+        self.others = note.map(|n| (id.to_string(), n));
+        note.is_some()
+    }
+
+    /// What the person answered, if this was one of the two questions. Closing one is no answer,
+    /// and a closed countdown isn't put back every minute.
+    fn signal(&mut self, s: NoteSignal) -> Option<Cmd> {
+        let (note, key) = match s {
+            NoteSignal::Pressed(id, key) => (id, Some(key)),
+            NoteSignal::Closed(id) => (id, None),
+        };
+        if self.others.as_ref().is_some_and(|o| o.1 == note) {
+            let (id, _) = self.others.take()?;
+            return (key.as_deref() == Some("now")).then_some(Cmd::AnswerPrompt {
+                id,
+                later: None,
+                others_ok: true,
+            });
+        }
+        if self.shown.as_ref().is_none_or(|s| s.1 != note) {
+            return None;
+        }
+        let (p, _) = self.shown.take()?;
+        let later = match key.as_deref()? {
+            "now" => None,
+            k => Some(k.strip_prefix("later:")?.to_string()),
+        };
+        Some(Cmd::AnswerPrompt {
+            id: p.id,
+            later,
+            others_ok: false,
+        })
+    }
+}
+
+/// A notification that asks something and stays until it is answered or closed; a server without
+/// buttons gets the way to the menu instead. `last`: critical, shown over everything.
+async fn question(
+    bus: &zbus::Connection,
+    replaces: u32,
+    title: &str,
+    body: &str,
+    actions: &[(String, String)],
+    last: bool,
+) -> Option<u32> {
+    let can = capabilities(bus).await;
+    let buttons = can.iter().any(|c| c == "actions");
+    let mut body = body.to_string();
+    if !buttons && !actions.is_empty() {
+        body.push('\n');
+        body.push_str(&tr("Open the MyDM menu to answer."));
+    }
+    if can.iter().any(|c| c == "body-markup") {
+        body = body
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+    }
+    let keys: Vec<&str> = if buttons {
+        actions
+            .iter()
+            .flat_map(|(k, l)| [k.as_str(), l.as_str()])
+            .collect()
+    } else {
+        vec![]
+    };
+    let mut hints: HashMap<&str, zbus::zvariant::Value> = HashMap::new();
+    hints.insert(
+        "urgency",
+        zbus::zvariant::Value::U8(if last { 2 } else { 1 }),
+    );
+    hints.insert("category", zbus::zvariant::Value::from("x-mydm.question"));
+    hints.insert("desktop-entry", zbus::zvariant::Value::from("mydm-tray"));
+    bus.call_method(
+        Some("org.freedesktop.Notifications"),
+        "/org/freedesktop/Notifications",
+        Some("org.freedesktop.Notifications"),
+        "Notify",
+        &(
+            "MyDM", // product name
+            replaces,
+            "system-software-update",
+            title,
+            body.as_str(),
+            keys,
+            hints,
+            0i32, // never expires
+        ),
+    )
+    .await
+    .ok()?
+    .body()
+    .deserialize::<u32>()
+    .ok()
+}
+
+async fn close_note(bus: &zbus::Connection, id: u32) {
+    let _ = bus
+        .call_method(
+            Some("org.freedesktop.Notifications"),
+            "/org/freedesktop/Notifications",
+            Some("org.freedesktop.Notifications"),
+            "CloseNotification",
+            &(id,),
+        )
+        .await;
+}
+
+/// The question about others who are signed in, without notification buttons: kdialog or zenity,
+/// with **Cancel** for everything but a clear yes. Runs on its own thread.
+fn others_window(cmds: Sender<Cmd>, id: String) {
+    std::thread::spawn(move || {
+        let (title, body) = prompt::others_question();
+        let (yes, no) = (tr("Restart now"), tr("Cancel"));
+        let Some(tool) = dialog_tool() else { return };
+        let mut c = std::process::Command::new(tool);
+        if !utf8_locale() {
+            c.env("LC_ALL", "C.UTF-8");
+        }
+        if tool == "kdialog" {
+            c.args(["--title", &title, "--yes-label", &yes, "--no-label", &no]);
+            c.args(["--warningyesno", &body]);
+        } else {
+            c.args(["--question", "--no-markup", "--default-cancel"]);
+            c.args(["--title", &title, "--width", "460", "--text", &body]);
+            c.args(["--ok-label", &yes, "--cancel-label", &no]);
+        }
+        if c.status().is_ok_and(|s| s.success()) {
+            let _ = cmds.send(Cmd::AnswerPrompt {
+                id,
+                later: None,
+                others_ok: true,
+            });
+        }
+    });
+}
+
 /// A message from IT (contract §60): critical, so GNOME and Plasma keep it on screen until it is
 /// closed, resident, with an OK button. The body is escaped where the server reads markup, so
 /// nothing in a message becomes markup or a link. False when no notification server took it.
@@ -1347,4 +1648,54 @@ async fn notify(bus: &zbus::Connection, title: &str, body: &str, warning: bool) 
             &("MyDM", 0u32, icon, title, body, actions, hints, -1i32),
         )
         .await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn asked() -> Asked {
+        Asked {
+            shown: Some((
+                UpdatePrompt {
+                    id: "a".into(),
+                    ..Default::default()
+                },
+                7,
+            )),
+            others: None,
+        }
+    }
+
+    #[test]
+    fn buttons_answer_their_own_question() {
+        let mut a = asked();
+        let later = NoteSignal::Pressed(7, "later:one_hour".into());
+        assert!(matches!(
+            a.signal(later),
+            Some(Cmd::AnswerPrompt { id, later: Some(l), others_ok: false })
+                if id == "a" && l == "one_hour"
+        ));
+        assert!(a.shown.is_none());
+        let mut a = asked();
+        assert!(a.signal(NoteSignal::Pressed(8, "now".into())).is_none());
+        assert!(a.shown.is_some(), "another program's notification");
+        assert!(a.signal(NoteSignal::Closed(7)).is_none());
+        assert!(a.shown.is_none(), "closing is no answer");
+    }
+
+    #[test]
+    fn others_need_a_second_yes() {
+        let mut a = asked();
+        a.others = Some(("a".into(), 9));
+        assert!(a.signal(NoteSignal::Pressed(9, "cancel".into())).is_none());
+        a.others = Some(("a".into(), 9));
+        assert!(matches!(
+            a.signal(NoteSignal::Pressed(9, "now".into())),
+            Some(Cmd::AnswerPrompt {
+                others_ok: true,
+                ..
+            })
+        ));
+    }
 }
