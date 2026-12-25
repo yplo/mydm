@@ -72,7 +72,7 @@ pub struct Trend {
 
 /// The rate of devices that reported; `None` when none did.
 pub fn rate(compliant: i64, devices: i64) -> Option<f64> {
-    (devices > 0).then(|| compliant as f64 / devices as f64)
+    (devices > 0).then_some(compliant as f64 / devices as f64)
 }
 
 /// Devices that reported a state other than compliant or non-compliant.

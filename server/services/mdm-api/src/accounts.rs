@@ -1342,29 +1342,6 @@ pub async fn delete_factor(
     Ok(StatusCode::NO_CONTENT)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn passwords_need_ten_characters() {
-        assert!(check_password("123456789", MIN_PASSWORD).is_err());
-        assert!(check_password("1234567890", MIN_PASSWORD).is_ok());
-        // Characters, not bytes: ten accented letters pass.
-        assert!(check_password("éééééééééé", MIN_PASSWORD).is_ok());
-        assert!(check_password(&"x".repeat(257), MIN_PASSWORD).is_err());
-    }
-
-    #[test]
-    fn passwords() {
-        let h = hash_password("correct horse battery");
-        assert!(h.starts_with("a2id$$argon2id$"));
-        assert!(verify_password("correct horse battery", &h));
-        assert!(!verify_password("wrong", &h));
-        assert!(!verify_password("correct horse battery", "s1$abc"));
-    }
-}
-
 // ---- step-up: a fresh second factor for one sensitive action ----
 
 /// A second factor given with a sensitive request (viewing a vault password): `kind` is `totp`,
@@ -1528,4 +1505,27 @@ pub async fn check_step_up(st: &AppState, f: &SecondFactor, purpose: &str) -> Ap
         return Err(BAD);
     }
     Ok(f.kind.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn passwords_need_ten_characters() {
+        assert!(check_password("123456789", MIN_PASSWORD).is_err());
+        assert!(check_password("1234567890", MIN_PASSWORD).is_ok());
+        // Characters, not bytes: ten accented letters pass.
+        assert!(check_password("éééééééééé", MIN_PASSWORD).is_ok());
+        assert!(check_password(&"x".repeat(257), MIN_PASSWORD).is_err());
+    }
+
+    #[test]
+    fn passwords() {
+        let h = hash_password("correct horse battery");
+        assert!(h.starts_with("a2id$$argon2id$"));
+        assert!(verify_password("correct horse battery", &h));
+        assert!(!verify_password("wrong", &h));
+        assert!(!verify_password("correct horse battery", "s1$abc"));
+    }
 }

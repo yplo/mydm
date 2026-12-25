@@ -176,29 +176,6 @@ pub async fn put_preferences(
     }))
 }
 
-#[cfg(test)]
-mod locale_tests {
-    use super::valid_locale;
-
-    #[test]
-    fn locale_values() {
-        for ok in ["de", "en", "pt-BR", "zh-Hant-TW", "system", "gsw"] {
-            assert!(valid_locale(ok), "{ok}");
-        }
-        for bad in [
-            "",
-            "d",
-            "deutsch",
-            "de_DE",
-            "de-",
-            "<script>",
-            "de-toolongsubtag",
-        ] {
-            assert!(!valid_locale(bad), "{bad}");
-        }
-    }
-}
-
 #[derive(Deserialize)]
 pub struct NewToken {
     name: String,
@@ -354,4 +331,27 @@ pub async fn audit(
         items: entries,
         total,
     }))
+}
+
+#[cfg(test)]
+mod locale_tests {
+    use super::valid_locale;
+
+    #[test]
+    fn locale_values() {
+        for ok in ["de", "en", "pt-BR", "zh-Hant-TW", "system", "gsw"] {
+            assert!(valid_locale(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            "d",
+            "deutsch",
+            "de_DE",
+            "de-",
+            "<script>",
+            "de-toolongsubtag",
+        ] {
+            assert!(!valid_locale(bad), "{bad}");
+        }
+    }
 }

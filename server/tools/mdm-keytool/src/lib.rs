@@ -729,6 +729,173 @@ fn index_sign(args: &[String]) -> Result<()> {
     Ok(())
 }
 
+fn read_manifest(path: &str) -> Result<KeyManifest> {
+    let m: KeyManifest =
+        serde_json::from_slice(&std::fs::read(path)?).context("not a key manifest draft")?;
+    if m.format != KEY_MANIFEST_FORMAT {
+        bail!("unsupported manifest format {}", m.format);
+    }
+    if m.keys.iter().any(|k| k.role == KeyRole::TrustRoot) {
+        bail!("draft lists a trust root among signing keys");
+    }
+    Ok(m)
+}
+
+fn describe(m: &KeyManifest) -> String {
+    let mut s = format!(
+        "key manifest v{} for tenant {}\n trust roots:\n",
+        m.version, m.tenant_id
+    );
+    for r in &m.trust_roots {
+        s += &format!("  {} {:?}\n", r.kid, r.status);
+    }
+    s += " keys:\n";
+    for k in &m.keys {
+        s += &format!(
+            "  {} {:?} {:?} until {}\n",
+            k.kid, k.role, k.status, k.valid_until
+        );
+    }
+    s += &format!(" revoked: {:?}", m.revoked);
+    if !m.require_algs.is_empty() {
+        s += &format!(
+            "
+ requires signatures of: {:?} (agents refuse payloads without them)",
+            m.require_algs
+        );
+    }
+    s
+}
+
+fn manifest_sign(args: &[String]) -> Result<()> {
+    need(args, "--key")?;
+    let m = read_manifest(&need(args, "--in")?)?;
+    eprintln!("{}", describe(&m));
+    let env = sign_with_keys(args, PayloadType::KeyManifest, &m, |root| {
+        if !root.kid.starts_with("trust_root-") && !root.kid.starts_with("root-") {
+            eprintln!("note: {} doesn't look like a trust root", root.kid);
+        }
+        if !m.trust_roots.iter().any(|r| r.kid == root.kid) && m.version > 1 {
+            eprintln!(
+                "note: this manifest drops the signing root {} (final step of a root rotation)",
+                root.kid
+            );
+        }
+        Ok(())
+    })?;
+    std::fs::write(need(args, "--out")?, serde_json::to_vec_pretty(&env)?)?;
+    Ok(())
+}
+
+/// Offline root CA for the X.509 hierarchy (PLAN.md, "Built-in certificate authority"). Kept apart
+/// from the Ed25519 trust root: a leaked TLS key can't forge a policy, and the reverse.
+#[derive(Serialize, Deserialize)]
+struct RootCaFile {
+    certificate_pem: String,
+    sha256: String,
+    /// PKCS#8 private key, base64url. Keep this file offline.
+    key: String,
+}
+
+fn ca_root_new(args: &[String]) -> Result<()> {
+    let out = PathBuf::from(need(args, "--out")?);
+    if out.exists() {
+        bail!("{} exists; refusing to overwrite a root key", out.display());
+    }
+    let name = arg(args, "--name").unwrap_or_else(|| "MyDM Root CA".into());
+    let years: i64 = arg(args, "--years")
+        .unwrap_or_else(|| "15".into())
+        .parse()?;
+    // O of the root and, through the Organization setting, of its intermediates.
+    let (org, country) = (arg(args, "--organization"), arg(args, "--country"));
+    if country.is_some() && mdm_pki::country_code(country.as_deref()).is_none() {
+        anyhow::bail!("--country takes a two-letter code, e.g. SG");
+    }
+    let org = mdm_pki::Org {
+        name: org.as_deref(),
+        country: country.as_deref(),
+    };
+    let key_type = match arg(args, "--key-type") {
+        None => mdm_pki::KeyType::EcdsaP384,
+        Some(k) => mdm_pki::KeyType::parse(&k)
+            .ok_or_else(|| anyhow::anyhow!("--key-type is ecdsa-p384, rsa-4096 or ecdsa-p256"))?,
+    };
+    let (cert, key) = mdm_pki::new_root_for(&name, org, key_type, years)?;
+    let f = RootCaFile {
+        certificate_pem: mdm_pki::der_to_pem(&cert),
+        sha256: mdm_pki::sha256_hex(&cert),
+        key: b64(&key),
+    };
+    std::fs::write(&out, serde_json::to_vec_pretty(&f)?)?;
+    // Public half: register with POST /api/v1/pki/roots; the sha256 is the devices' pin.
+    println!(
+        "{}",
+        serde_json::json!({"certificate_pem": f.certificate_pem, "sha256": f.sha256})
+    );
+    Ok(())
+}
+
+/// The next root of a rotation, cross-signed by the one in `--key` (docs/design/root-ca-rotation.md).
+fn ca_root_next(args: &[String]) -> Result<()> {
+    let old: RootCaFile = serde_json::from_slice(&std::fs::read(need(args, "--key")?)?)?;
+    let out = PathBuf::from(need(args, "--out")?);
+    if out.exists() {
+        bail!("{} exists; refusing to overwrite a root key", out.display());
+    }
+    let years: i64 = arg(args, "--years")
+        .unwrap_or_else(|| "15".into())
+        .parse()?;
+    let next = mdm_pki::next_root(
+        &mdm_pki::pem_to_der(&old.certificate_pem)?,
+        &unb64(&old.key).context("bad key in root file")?,
+        years,
+    )?;
+    let f = RootCaFile {
+        certificate_pem: mdm_pki::der_to_pem(&next.cert),
+        sha256: mdm_pki::sha256_hex(&next.cert),
+        key: b64(&next.key),
+    };
+    std::fs::write(&out, serde_json::to_vec_pretty(&f)?)?;
+    // Public halves only: the body of POST /api/v1/pki/roots.
+    println!(
+        "{}",
+        serde_json::json!({
+            "certificate_pem": f.certificate_pem,
+            "cross_certificate_pem": mdm_pki::der_to_pem(&next.cross),
+            "sha256": f.sha256,
+        })
+    );
+    Ok(())
+}
+
+fn ca_sign_intermediate(args: &[String]) -> Result<()> {
+    let root: RootCaFile = serde_json::from_slice(&std::fs::read(need(args, "--key")?)?)?;
+    let key = unb64(&root.key).context("bad key in root file")?;
+    let cert = mdm_pki::pem_to_der(&root.certificate_pem)?;
+    let csr_text = std::fs::read_to_string(need(args, "--csr")?)?;
+    let csr = pem_body(&csr_text).context("CSR is not PEM")?;
+    let years: i64 = arg(args, "--years").unwrap_or_else(|| "5".into()).parse()?;
+    let signed = mdm_pki::sign_intermediate(&cert, &key, &csr, years)?;
+    let info = mdm_pki::inspect(&signed)?;
+    eprintln!(
+        "signed intermediate: {} (until {})",
+        info.subject, info.not_after
+    );
+    std::fs::write(need(args, "--out")?, mdm_pki::der_to_pem(&signed))?;
+    Ok(())
+}
+
+/// DER inside a PEM block of any label.
+fn pem_body(text: &str) -> Option<Vec<u8>> {
+    let body: String = text.lines().filter(|l| !l.starts_with("-----")).collect();
+    std_b64(&body)
+}
+
+fn std_b64(s: &str) -> Option<Vec<u8>> {
+    let s = s.trim().trim_end_matches('=');
+    unb64(&s.replace('+', "-").replace('/', "_"))
+}
+
 #[cfg(test)]
 mod tests {
     /// `kit-open` writes every key of a kit: the RSA root and roots made later too.
@@ -1002,171 +1169,4 @@ mod tests {
             Some("rpm-desktop-x86_64")
         );
     }
-}
-
-fn read_manifest(path: &str) -> Result<KeyManifest> {
-    let m: KeyManifest =
-        serde_json::from_slice(&std::fs::read(path)?).context("not a key manifest draft")?;
-    if m.format != KEY_MANIFEST_FORMAT {
-        bail!("unsupported manifest format {}", m.format);
-    }
-    if m.keys.iter().any(|k| k.role == KeyRole::TrustRoot) {
-        bail!("draft lists a trust root among signing keys");
-    }
-    Ok(m)
-}
-
-fn describe(m: &KeyManifest) -> String {
-    let mut s = format!(
-        "key manifest v{} for tenant {}\n trust roots:\n",
-        m.version, m.tenant_id
-    );
-    for r in &m.trust_roots {
-        s += &format!("  {} {:?}\n", r.kid, r.status);
-    }
-    s += " keys:\n";
-    for k in &m.keys {
-        s += &format!(
-            "  {} {:?} {:?} until {}\n",
-            k.kid, k.role, k.status, k.valid_until
-        );
-    }
-    s += &format!(" revoked: {:?}", m.revoked);
-    if !m.require_algs.is_empty() {
-        s += &format!(
-            "
- requires signatures of: {:?} (agents refuse payloads without them)",
-            m.require_algs
-        );
-    }
-    s
-}
-
-fn manifest_sign(args: &[String]) -> Result<()> {
-    need(args, "--key")?;
-    let m = read_manifest(&need(args, "--in")?)?;
-    eprintln!("{}", describe(&m));
-    let env = sign_with_keys(args, PayloadType::KeyManifest, &m, |root| {
-        if !root.kid.starts_with("trust_root-") && !root.kid.starts_with("root-") {
-            eprintln!("note: {} doesn't look like a trust root", root.kid);
-        }
-        if !m.trust_roots.iter().any(|r| r.kid == root.kid) && m.version > 1 {
-            eprintln!(
-                "note: this manifest drops the signing root {} (final step of a root rotation)",
-                root.kid
-            );
-        }
-        Ok(())
-    })?;
-    std::fs::write(need(args, "--out")?, serde_json::to_vec_pretty(&env)?)?;
-    Ok(())
-}
-
-/// Offline root CA for the X.509 hierarchy (PLAN.md, "Built-in certificate authority"). Kept apart
-/// from the Ed25519 trust root: a leaked TLS key can't forge a policy, and the reverse.
-#[derive(Serialize, Deserialize)]
-struct RootCaFile {
-    certificate_pem: String,
-    sha256: String,
-    /// PKCS#8 private key, base64url. Keep this file offline.
-    key: String,
-}
-
-fn ca_root_new(args: &[String]) -> Result<()> {
-    let out = PathBuf::from(need(args, "--out")?);
-    if out.exists() {
-        bail!("{} exists; refusing to overwrite a root key", out.display());
-    }
-    let name = arg(args, "--name").unwrap_or_else(|| "MyDM Root CA".into());
-    let years: i64 = arg(args, "--years")
-        .unwrap_or_else(|| "15".into())
-        .parse()?;
-    // O of the root and, through the Organization setting, of its intermediates.
-    let (org, country) = (arg(args, "--organization"), arg(args, "--country"));
-    if country.is_some() && mdm_pki::country_code(country.as_deref()).is_none() {
-        anyhow::bail!("--country takes a two-letter code, e.g. SG");
-    }
-    let org = mdm_pki::Org {
-        name: org.as_deref(),
-        country: country.as_deref(),
-    };
-    let key_type = match arg(args, "--key-type") {
-        None => mdm_pki::KeyType::EcdsaP384,
-        Some(k) => mdm_pki::KeyType::parse(&k)
-            .ok_or_else(|| anyhow::anyhow!("--key-type is ecdsa-p384, rsa-4096 or ecdsa-p256"))?,
-    };
-    let (cert, key) = mdm_pki::new_root_for(&name, org, key_type, years)?;
-    let f = RootCaFile {
-        certificate_pem: mdm_pki::der_to_pem(&cert),
-        sha256: mdm_pki::sha256_hex(&cert),
-        key: b64(&key),
-    };
-    std::fs::write(&out, serde_json::to_vec_pretty(&f)?)?;
-    // Public half: register with POST /api/v1/pki/roots; the sha256 is the devices' pin.
-    println!(
-        "{}",
-        serde_json::json!({"certificate_pem": f.certificate_pem, "sha256": f.sha256})
-    );
-    Ok(())
-}
-
-/// The next root of a rotation, cross-signed by the one in `--key` (docs/design/root-ca-rotation.md).
-fn ca_root_next(args: &[String]) -> Result<()> {
-    let old: RootCaFile = serde_json::from_slice(&std::fs::read(need(args, "--key")?)?)?;
-    let out = PathBuf::from(need(args, "--out")?);
-    if out.exists() {
-        bail!("{} exists; refusing to overwrite a root key", out.display());
-    }
-    let years: i64 = arg(args, "--years")
-        .unwrap_or_else(|| "15".into())
-        .parse()?;
-    let next = mdm_pki::next_root(
-        &mdm_pki::pem_to_der(&old.certificate_pem)?,
-        &unb64(&old.key).context("bad key in root file")?,
-        years,
-    )?;
-    let f = RootCaFile {
-        certificate_pem: mdm_pki::der_to_pem(&next.cert),
-        sha256: mdm_pki::sha256_hex(&next.cert),
-        key: b64(&next.key),
-    };
-    std::fs::write(&out, serde_json::to_vec_pretty(&f)?)?;
-    // Public halves only: the body of POST /api/v1/pki/roots.
-    println!(
-        "{}",
-        serde_json::json!({
-            "certificate_pem": f.certificate_pem,
-            "cross_certificate_pem": mdm_pki::der_to_pem(&next.cross),
-            "sha256": f.sha256,
-        })
-    );
-    Ok(())
-}
-
-fn ca_sign_intermediate(args: &[String]) -> Result<()> {
-    let root: RootCaFile = serde_json::from_slice(&std::fs::read(need(args, "--key")?)?)?;
-    let key = unb64(&root.key).context("bad key in root file")?;
-    let cert = mdm_pki::pem_to_der(&root.certificate_pem)?;
-    let csr_text = std::fs::read_to_string(need(args, "--csr")?)?;
-    let csr = pem_body(&csr_text).context("CSR is not PEM")?;
-    let years: i64 = arg(args, "--years").unwrap_or_else(|| "5".into()).parse()?;
-    let signed = mdm_pki::sign_intermediate(&cert, &key, &csr, years)?;
-    let info = mdm_pki::inspect(&signed)?;
-    eprintln!(
-        "signed intermediate: {} (until {})",
-        info.subject, info.not_after
-    );
-    std::fs::write(need(args, "--out")?, mdm_pki::der_to_pem(&signed))?;
-    Ok(())
-}
-
-/// DER inside a PEM block of any label.
-fn pem_body(text: &str) -> Option<Vec<u8>> {
-    let body: String = text.lines().filter(|l| !l.starts_with("-----")).collect();
-    std_b64(&body)
-}
-
-fn std_b64(s: &str) -> Option<Vec<u8>> {
-    let s = s.trim().trim_end_matches('=');
-    unb64(&s.replace('+', "-").replace('/', "_"))
 }

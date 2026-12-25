@@ -812,31 +812,6 @@ pub async fn load_health(st: &AppState) -> ApiResult<PkiHealth> {
     })
 }
 
-#[cfg(test)]
-mod health_tests {
-    use super::ca_state;
-    use chrono::{Duration, Utc};
-
-    #[test]
-    fn a_ca_is_ending_soon_within_the_warning_time() {
-        let now = Utc::now();
-        assert_eq!(ca_state(None, now, 180), ("no_certificate", None));
-        assert_eq!(ca_state(Some(now + Duration::days(400)), now, 180).0, "ok");
-        let (s, d) = ca_state(
-            Some(now + Duration::days(90) + Duration::hours(1)),
-            now,
-            180,
-        );
-        assert_eq!((s, d), ("ending_soon", Some(90)));
-        assert_eq!(
-            ca_state(Some(now + Duration::days(180)), now, 180).0,
-            "ending_soon"
-        );
-        let (s, d) = ca_state(Some(now - Duration::days(2) - Duration::hours(1)), now, 180);
-        assert_eq!((s, d), ("ended", Some(-2)));
-    }
-}
-
 #[derive(Deserialize, Default)]
 pub struct WithdrawIn {
     /// The CA's key may be in other hands: revoke it and every certificate it issued.
@@ -922,4 +897,29 @@ pub async fn withdraw_intermediate(
         server_trust::publish_now(&st).await;
     }
     Ok(Json(ended))
+}
+
+#[cfg(test)]
+mod health_tests {
+    use super::ca_state;
+    use chrono::{Duration, Utc};
+
+    #[test]
+    fn a_ca_is_ending_soon_within_the_warning_time() {
+        let now = Utc::now();
+        assert_eq!(ca_state(None, now, 180), ("no_certificate", None));
+        assert_eq!(ca_state(Some(now + Duration::days(400)), now, 180).0, "ok");
+        let (s, d) = ca_state(
+            Some(now + Duration::days(90) + Duration::hours(1)),
+            now,
+            180,
+        );
+        assert_eq!((s, d), ("ending_soon", Some(90)));
+        assert_eq!(
+            ca_state(Some(now + Duration::days(180)), now, 180).0,
+            "ending_soon"
+        );
+        let (s, d) = ca_state(Some(now - Duration::days(2) - Duration::hours(1)), now, 180);
+        assert_eq!((s, d), ("ended", Some(-2)));
+    }
 }
