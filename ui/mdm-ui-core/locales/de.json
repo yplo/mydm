@@ -414,6 +414,7 @@
   "The server can't be reached or doesn't allow it right now. Try again later, or contact your IT support.": "Der Server ist nicht erreichbar oder erlaubt es gerade nicht. Versuchen Sie es später erneut oder wenden Sie sich an Ihren IT-Support.",
   "The sign-in code expired. Get a new code to try again.": "Der Anmeldecode ist abgelaufen. Fordern Sie einen neuen Code an, um es erneut zu versuchen.",
   "The sign-in was turned down.": "Die Anmeldung wurde abgelehnt.",
+  "The App Store needs a web browser. Install one, or ask your IT department.": "Der App Store braucht einen Webbrowser. Installieren Sie einen oder fragen Sie Ihre IT-Abteilung.",
   "The store can't reach the MyDM agent.": "Der Store erreicht den MyDM-Agenten nicht.",
   "The two passwords don't match.": "Die beiden Passwörter stimmen nicht überein.",
   "The two PINs don't match.": "Die beiden PINs stimmen nicht überein.",
@@ -606,8 +607,10 @@
   "Accounts and sign-in": "Konten und Anmeldung",
   "This device": "Dieses Gerät",
   "Required": "Erforderlich",
+  "Installed by your organization": "Von Ihrer Organisation installiert",
   "Waiting to be installed": "Wartet auf die Installation",
   "Apps pending upgrade": "Apps mit ausstehendem Upgrade",
   "Required apps": "Erforderliche Apps",
-  "Available apps": "Verfügbare Apps"
+  "Available apps": "Verfügbare Apps",
+  "Helm app updates": "Updates für Helm-Apps"
 }

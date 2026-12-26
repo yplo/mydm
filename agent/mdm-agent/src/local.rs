@@ -951,7 +951,8 @@ impl Local {
         if !ui.show_app_store {
             return Err("the app store is turned off on this device");
         }
-        let apps = crate::appstore::list(&st, &merged, &crate::appstore::load(&self.dir));
+        let mut apps = crate::appstore::list(&st, &merged, &crate::appstore::load(&self.dir));
+        apps.extend(crate::appstore::list_required(&st, &merged, &self.dir));
         let mut p = mdm_core::store::page(
             apps,
             req.query.as_deref().unwrap_or_default(),
@@ -972,7 +973,7 @@ impl Local {
     /// for it, else the set's; added 5 Dec 2026, older agents answer nothing and clients use
     /// their bundled copy).
     fn store_icon(&self, id: &str, desktop: Option<&str>) -> Option<(String, Vec<u8>)> {
-        let (_, merged) = self.held().ok()?;
+        let (st, merged) = self.held().ok()?;
         let set = self.icon_set(&ui_options(&merged).store_icons, desktop);
         if let Some(kind) = id.strip_prefix("kind:") {
             let s = mdm_core::store_icons::KINDS
@@ -982,6 +983,7 @@ impl Local {
             return Some(crate::appstore::kind_icon(&self.dir, &merged, s, set));
         }
         crate::appstore::icon(&self.dir, &merged, id, set)
+            .or_else(|| crate::appstore::required_icon(&self.dir, &st, &merged, id, set))
     }
 
     /// The icon set for this device: on Linux `auto` follows the user's desktop as the tray
@@ -1025,6 +1027,7 @@ impl Local {
                 let offered: std::collections::HashSet<String> =
                     crate::appstore::list(&st, &merged, &Default::default())
                         .into_iter()
+                        .chain(crate::appstore::list_required(&st, &merged, &self.dir))
                         .filter_map(|a| a.app_id)
                         .collect();
                 match crate::appstore::catalog(

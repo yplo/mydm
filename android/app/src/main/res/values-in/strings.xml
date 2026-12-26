@@ -103,6 +103,8 @@
     <string name="unlock_passcode_removed">Kode sandi telah dihapus. Atur yang baru di Setelan.</string>
     <string name="unlock_passcode_no_token">Kode sandi belum dapat disetel ulang di perangkat ini (tidak ada token setel ulang yang aktif).</string>
     <string name="unlock_not_available">%s belum tersedia di versi agen ini.</string>
+    <string name="store_required">Dipasang oleh organisasi Anda</string>
+    <string name="store_required_waiting">Menunggu dipasang</string>
     <string name="store_intro">Aplikasi yang ditawarkan organisasi Anda untuk perangkat ini. Terpasang tanpa akun Google.</string>
     <string name="store_none">Saat ini tidak ada aplikasi yang ditawarkan untuk perangkat ini.</string>
     <string name="store_open">Buka</string>

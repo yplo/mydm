@@ -21,6 +21,7 @@
       "description": "On: the phone takes the time from the network, and the agent turns this on again when somebody turns it off. Off: the person sets it. Leave out to keep the phone's own. Needs Android 11."
     },
     "timezone": {
+      "x-pick": "time_zone",
       "type": "string",
       "pattern": "^[A-Za-z]+(/[A-Za-z0-9_+-]+){0,2}$",
       "title": "Time zone",

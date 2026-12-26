@@ -150,7 +150,7 @@ The Linux agent as a .deb package, with the tray in the desktop add-on.
 - **Security:** `desktop.ransomware_protection@1`, `mdm.script@1`, `desktop.password@1`, `desktop.screen_lock@1` (partly), `desktop.credential_rotation@1`, `desktop.temporary_admin@1`, `desktop.user_signin@1`, `desktop.signin_factor@1`, `desktop.device_sso@1`, `linux.directory_signin@1`, `desktop.compliance_profile@1`, `mdm.disk_encryption@1` (partly), `mdm.offline_codes@1`, `mdm.signed_time@1`, `mdm.contact_loss@1`, `desktop.user_sync@1`, `desktop.usb_control@1`
 - **Network:** `desktop.firewall@1`, `desktop.ca_certificates@1`, `desktop.network@1` (partly)
 - **Device:** `desktop.time@1`, `desktop.serial_console@1`, `desktop.branding@1` (partly), `linux.systemd_unit@1`, `linux.sysctl@1`, `linux.kiosk@1` (partly)
-- **Apps:** `desktop.applications@1`, `linux.vm_guest_tools@1`, `desktop.store_app@1`, `desktop.app_upgrade@1`, `desktop.web_app@1` (partly), `desktop.runtime@1` (partly), `linux.k3s@1`, `linux.k3s_app@1`, `desktop.app_control@1`
+- **Apps:** `desktop.applications@1`, `linux.vm_guest_tools@1`, `desktop.store_app@1`, `desktop.app_upgrade@1`, `desktop.web_app@1` (partly), `desktop.runtime@1` (partly), `linux.k3s@1`, `linux.k3s_app@1`, `linux.helm_release@1`, `desktop.app_control@1`
 - **Updates:** `desktop.driver_package@1`, `linux.firmware_updates@1`, `mdm.update_schedule@1`, `mdm.install_plan@1`, `mdm.install_prompts@1`
 - **Agent:** `mdm.agent_config@1`, `mdm.agent_storage@1`, `mdm.device_setup@1`, `mdm.agent_ui@1`, `mdm.helpdesk@1`, `mdm.device_naming@1`, `mdm.removal_request@1`, `mdm.content_sources@1`, `mdm.server_access@1`, `mdm.network_recovery@1`
 
@@ -188,7 +188,7 @@ The Linux agent as an .rpm package; image-based Fedora (Fedora Atomic, Bazzite) 
 - **Security:** `desktop.ransomware_protection@1`, `mdm.script@1`, `desktop.password@1`, `desktop.screen_lock@1` (partly), `desktop.credential_rotation@1`, `desktop.temporary_admin@1`, `desktop.user_signin@1`, `desktop.signin_factor@1`, `desktop.device_sso@1`, `linux.directory_signin@1`, `desktop.compliance_profile@1`, `mdm.disk_encryption@1` (partly), `mdm.offline_codes@1`, `mdm.signed_time@1`, `mdm.contact_loss@1`, `desktop.user_sync@1`, `desktop.usb_control@1`
 - **Network:** `desktop.firewall@1`, `desktop.ca_certificates@1`, `desktop.network@1` (partly)
 - **Device:** `desktop.time@1`, `desktop.serial_console@1`, `desktop.branding@1` (partly), `linux.systemd_unit@1`, `linux.sysctl@1`, `linux.kiosk@1` (partly)
-- **Apps:** `desktop.applications@1`, `linux.vm_guest_tools@1`, `desktop.store_app@1`, `desktop.app_upgrade@1`, `desktop.web_app@1` (partly), `desktop.runtime@1` (partly), `linux.k3s@1`, `linux.k3s_app@1`, `desktop.app_control@1`
+- **Apps:** `desktop.applications@1`, `linux.vm_guest_tools@1`, `desktop.store_app@1`, `desktop.app_upgrade@1`, `desktop.web_app@1` (partly), `desktop.runtime@1` (partly), `linux.k3s@1`, `linux.k3s_app@1`, `linux.helm_release@1`, `desktop.app_control@1`
 - **Updates:** `desktop.driver_package@1`, `linux.firmware_updates@1`, `mdm.update_schedule@1`, `mdm.install_plan@1`, `mdm.install_prompts@1`
 - **Agent:** `mdm.agent_config@1`, `mdm.agent_storage@1`, `mdm.device_setup@1`, `mdm.agent_ui@1`, `mdm.helpdesk@1`, `mdm.device_naming@1`, `mdm.removal_request@1`, `mdm.content_sources@1`, `mdm.server_access@1`, `mdm.network_recovery@1`
 
@@ -224,7 +224,7 @@ The Linux agent as an .rpm package built for zypper.
 - **Security:** `desktop.ransomware_protection@1`, `mdm.script@1`, `desktop.password@1`, `desktop.screen_lock@1` (partly), `desktop.credential_rotation@1`, `desktop.temporary_admin@1`, `desktop.user_signin@1`, `desktop.signin_factor@1`, `desktop.device_sso@1`, `linux.directory_signin@1`, `desktop.compliance_profile@1`, `mdm.disk_encryption@1` (partly), `mdm.offline_codes@1`, `mdm.signed_time@1`, `mdm.contact_loss@1`, `desktop.user_sync@1`, `desktop.usb_control@1`
 - **Network:** `desktop.firewall@1`, `desktop.ca_certificates@1`, `desktop.network@1` (partly)
 - **Device:** `desktop.time@1`, `desktop.serial_console@1`, `desktop.branding@1` (partly), `linux.systemd_unit@1`, `linux.sysctl@1`, `linux.kiosk@1` (partly)
-- **Apps:** `desktop.applications@1`, `linux.vm_guest_tools@1`, `desktop.store_app@1`, `desktop.app_upgrade@1`, `desktop.web_app@1` (partly), `linux.k3s@1` (partly), `linux.k3s_app@1` (partly), `desktop.app_control@1` (partly)
+- **Apps:** `desktop.applications@1`, `linux.vm_guest_tools@1`, `desktop.store_app@1`, `desktop.app_upgrade@1`, `desktop.web_app@1` (partly), `linux.k3s@1` (partly), `linux.k3s_app@1` (partly), `linux.helm_release@1` (partly), `desktop.app_control@1` (partly)
 - **Updates:** `desktop.driver_package@1`, `linux.firmware_updates@1`, `mdm.update_schedule@1`, `mdm.install_plan@1`, `mdm.install_prompts@1`
 - **Agent:** `mdm.agent_config@1`, `mdm.agent_storage@1`, `mdm.device_setup@1`, `mdm.agent_ui@1`, `mdm.helpdesk@1`, `mdm.device_naming@1`, `mdm.removal_request@1`, `mdm.content_sources@1`, `mdm.server_access@1`, `mdm.network_recovery@1`
 

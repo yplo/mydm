@@ -132,9 +132,11 @@ pub(crate) fn wanted_by_setting(merged: &MergedPolicy) -> Vec<(String, String, S
         .filter(|m| for_agent(m.setting.type_name()))
     {
         let mut out = vec![];
-        // The store shows each offer's icon (small, at most `MAX_ICON`), fetched ahead.
-        if crate::appstore::is_offer(m.setting.type_name())
+        // The store shows the icon of each app it lists (small, at most `MAX_ICON`), fetched ahead.
+        if crate::appstore::is_listed(m.setting.type_name())
+            && m.setting.value["action"] != "remove"
             && crate::cpu::fits_here(&m.setting.value)
+            && crate::virtualization::fits_here(m.setting.type_name(), &m.setting.value)
         {
             if let Some(f) = icon_file(&m.setting.value) {
                 out.push(f);
@@ -150,6 +152,9 @@ pub(crate) fn wanted_by_setting(merged: &MergedPolicy) -> Vec<(String, String, S
                 && !crate::runtimes::fits_here(&m.setting.value))
             // Guest tools of another hypervisor neither.
             || !crate::virtualization::fits_here(m.setting.type_name(), &m.setting.value)
+            // Charts and Helm only where a cluster is.
+            || (m.setting.type_name() == mdm_core::helm_release::TYPE_NAME
+                && !crate::plugins::helm_release::has_cluster())
             // Driver packages: only to install, and only where this device has hardware they serve.
             || (m.setting.type_name() == crate::plugins::driver_packages::NAME
                 && !crate::plugins::driver_packages::wanted_here(&m.setting.value));
@@ -182,7 +187,15 @@ pub(crate) fn wanted_by_setting(merged: &MergedPolicy) -> Vec<(String, String, S
                         out.push(f);
                     }
                 }
-                listed_files(&m.setting.value, &mut out);
+                if m.setting.type_name() == mdm_core::helm_release::TYPE_NAME {
+                    // Helm for this processor only: it is large.
+                    out.extend(
+                        crate::plugins::helm_release::wanted_program(&m.setting.value)
+                            .and_then(file_entry),
+                    );
+                } else {
+                    listed_files(&m.setting.value, &mut out);
+                }
             }
         }
         all.extend(out.into_iter().map(|(sha, name)| {

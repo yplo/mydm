@@ -65,6 +65,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `backend/RemovalManager.java` | Removal requests on Android (`mdm.removal_request@1`; docs/design/removal-requests.md): sends and takes back the person's request, keeps the server's answer for the status screen, and holds an approved unenroll until its notice has run out. |
 | `backend/SigninManager.java` | `android.user_signin@1` in offline mode (PLAN.md, "User sign-in on enrolled devices and kiosk hardening"). |
 | `backend/StorageJob.java` | The agent's storage job on Android, `mdm.agent_storage@1` (docs/design/storage-limits-and-logging-controls.md, "Agent storage job", "Android"). <p>Runs at the end of a round, at most once an hour. |
+| `backend/StoreAppIcons.java` | The icons policies name for their apps (`android.applications@1` `mdm.icon`, filled in by the server), so the store shows an app's own icon before it is installed (owner, 26 Dec 2026). |
 | `backend/StoreIconOverrides.java` | The admin's own icon pictures and icon package (owner, 5 Dec 2026; `mdm.agent_ui@1 store_icon_overrides` and `store_icon_pack`): each is downloaded by its SHA-256 from the content store during the sync (checked by `HttpClient#download`) … |
 | `backend/TimeSettings.java` | `android.time@1` (docs/design/certificates-and-wpa-enterprise-802-1x-radius.md, "Build spec"): automatic date and time, and a fixed time zone. |
 | `backend/UpdateGate.java` | Business hours and activity holds on Android (`mdm.update_schedule@1`; docs/design/business-hours-and-activity-aware-updates.md). |

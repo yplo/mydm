@@ -84,6 +84,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `os_updates.rs` | Windows update catalog (PLAN.md, "One place for apps and updates"): the updates of the imported wsusscn2.cab, their payload files and which content-store blob holds each file. |
 | `pacing.rs` | Download pacing per device group (docs/design/scalability-device-side-decisions-queues-and-server-pools.md, "Build spec: download pacing per group"): a group's own number of downloads at once. |
 | `package_icons.rs` | Icons read from app packages (docs/design/console-look-and-feel-icons-and-layout.md, "Build spec: app icons from packages"). |
+| `package_jobs.rs` | The queue of packages whose icon is to be read, and the icons in their sizes (docs/design/console-look-and-feel-icons-and-layout.md, "Build spec: icon queue, sizes and refresh"). |
 | `pass_through.rs` | Pass-through downloads (PLAN.md, "Pass-through downloads (proxy instead of storing)"): blobs that live upstream instead of in the content store (`content_blobs.location = 'upstream'`), whether pass-through is on (the setting, or switched … |
 | `password_resets.rs` | Remote password resets (docs/contracts/v1.md §40): who asked, who approved, and what the device made of it. |
 | `passwords.rs` | Argon2id password hashes with a scheme prefix (`a2id$<PHC string>`), so the parameters can be raised later and old hashes still verify. |

@@ -105,6 +105,11 @@ async fn signing(app: &Router) {
 }
 
 fn code(secret: &[u8], step_offset: i64) -> String {
+    // The server takes a code at most one step old. Close to the end of a step the code from the
+    // step before runs out on its way there, so wait for the next step.
+    while step_offset < 0 && chrono::Utc::now().timestamp() % 30 >= 25 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
     let step = chrono::Utc::now().timestamp() / 30 + step_offset;
     otp::hotp(secret, step as u64, 6)
 }

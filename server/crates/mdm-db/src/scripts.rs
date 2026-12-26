@@ -271,7 +271,7 @@ pub async fn version(
 }
 
 pub async fn versions(
-    pool: &PgPool,
+    ex: impl sqlx::PgExecutor<'_>,
     tenant_id: Uuid,
     script_id: Uuid,
 ) -> sqlx::Result<Vec<Version>> {
@@ -280,7 +280,7 @@ pub async fn versions(
     ))
     .bind(tenant_id)
     .bind(script_id)
-    .fetch_all(pool)
+    .fetch_all(ex)
     .await
 }
 

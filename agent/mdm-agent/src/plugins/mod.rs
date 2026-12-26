@@ -28,6 +28,7 @@ pub mod firewall;
 pub mod firmware_updates;
 pub mod freebsd;
 pub mod group_policy;
+pub mod helm_release;
 pub mod k3s;
 pub mod kiosk;
 pub mod network;
@@ -144,6 +145,7 @@ pub fn all() -> Vec<Box<dyn Plugin>> {
         Box::new(runtimes::Runtimes),
         Box::new(k3s::K3s),
         Box::new(k3s::K3sApp),
+        Box::new(helm_release::HelmRelease),
         Box::new(applications::VmGuestApp),
         Box::new(archive_apps::ArchiveApps),
         Box::new(driver_packages::DriverPackages),

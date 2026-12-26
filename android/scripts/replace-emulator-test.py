@@ -127,11 +127,7 @@ class Phone:
         with open(os.path.join(WORK, f"logcat-{self.name}.txt"), "a", encoding="utf-8") as f:
             f.write(self.adb("logcat", "-d"))
         self.adb("shell", "sync")
-        self.adb("emu", "kill")
-        try:
-            self.emu.wait(90)
-        except subprocess.TimeoutExpired:
-            subprocess.run(["taskkill", "/PID", str(self.emu.pid), "/T", "/F"], capture_output=True)
+        emu.end(self.emu, ADB, SERIAL, secs=90)
 
     def enroll(self, url, token, mode):
         self.adb("install", "-r", APK)

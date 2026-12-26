@@ -62,6 +62,7 @@ pub mod os_catalog;
 pub mod os_updates;
 pub mod pacing;
 pub mod package_icons;
+pub mod package_jobs;
 pub mod pass_through;
 pub mod password_resets;
 pub mod passwords;

@@ -60,8 +60,11 @@ Status words: **review** = done and tested, waiting for the owner's review and a
 
 Every branch below is on GitLab and not on main yet (checked 24 Dec 2026); most have their own folder beside the main checkout (never switch the branch of `F:\Development\mydm`). Merge order matters: see section 7. What each one still needs is in the branch's own `TODO.md` and design.
 
+- [ ] `feature/app-workload-updates`: Helm apps and containers under the app update rules ([design](docs/design/helm-and-container-updates.md), approved 20 Dec 2026; contract §61), on top of `feature/container-runtimes` (merges after it). Helm first (owner): tracking charts, `linux.helm_release@1`, Track and Manage on the device page, guide and the lab test `lab-linux-helm-test.py` are written; tests pass and the owner approved the security review of the code (23 Dec 2026); left: lab run, merge. Then images: the registry digest in the agent's image inventory, `linux.container_update@1`, the filter Form, the mark for copies that aren't the official one, and an offline image cache (planned; the owner asked 23 Dec 2026: staging downloads each approved image of a container app or Helm chart once into the content store and the agent loads it into the engine or cluster, so offline clusters update without a registry)
 - [ ] `feature/app-workload-updates`: updates of containers and Helm apps
+- [ ] `feature/process-diagrams`: diagrams of each page's process behind an info icon (the owner approved `GET /me/roles` on 26 Dec 2026)
 - [ ] `feature/desktop-erase`: erasing Windows and Linux devices (security path: the owner's review)
+- [ ] Follow-ups of the App Store listing the apps a policy installs (merged 26 Dec 2026, contract §25): look at it on Windows (WinUI) and on Android with a picture of each; the native Linux stores (`feature/linux-native-apps`) leave the button out for `required` too. Web apps from policies aren't listed on desktops
 - [ ] Follow-ups of a policy's waiting apps (merged 25 Dec 2026): replacing the EXE copy of an app with its MSI (spec first, on the uninstall work of `feature/remove-installed-apps`); Track and Link to package in a device's software list, and the folder and signature of unknown apps (`feature/device-app-links`)
 
 Security reviews the owner still owes on code already on main (flagged in commits, not yet recorded as reviewed): the credential vault (secret storage), the compliance engine, and network boot (enrollment path, unauthenticated `/boot/v1`).
@@ -74,7 +77,7 @@ Security reviews the owner still owes on code already on main (flagged in commit
 | User sign-in and kiosks | on main | Linux multi-app kiosk (needs a MyDM launcher), `remove_on_unassign`; kiosk fields the agent doesn't act on yet (`docs/KIOSK.md` "What is not done yet"): `idle_reset_minutes`, the Windows restrictions one by one (only `removable_storage`), the Linux restrictions other than removable media and SysRq, a MyDM-made Windows kiosk account without automatic sign-in, a fallback shell on Windows Home |
 | Agent UI and temporary admin: deferred hardening | on main | A report of admin changes made during a grant (agent side), per-caller socket rate limits |
 | Built-in WSUS endpoint (phase 14) | on main | Removing updates without an uninstall behaviour through the agent with DISM, optional updates on a real client, published apps (publishing certificate), MS-WSUSSS, `mdm-updates` as its own service |
-| Releases on GitHub | `v26.12.26` (26 Dec 2026) | **The release MSIs are unsigned**: signing through Azure Artifact Signing or SignPath is on main; the owner opens an account with one of them and adds its variables and secret (docs/design/key-inventory-and-rotation.md "Signing the Windows agent"). Until then the setting **Allow an unsigned Windows agent** lets enrollment go on. Not yet tried: the host updater `deploy/mdm-host-update.sh` against a real image digest |
+| Releases on GitHub | `v26.12.27` (27 Dec 2026) | **The release MSIs are unsigned**: signing through Azure Artifact Signing or SignPath is on main; the owner opens an account with one of them and adds its variables and secret (docs/design/key-inventory-and-rotation.md "Signing the Windows agent"). Until then the setting **Allow an unsigned Windows agent** lets enrollment go on. Not yet tried: the host updater `deploy/mdm-host-update.sh` against a real image digest |
 | Windows GitLab runner (job `store-windows`) | working since 3 Dec 2026 | Check that the next main pipeline's `agent-packages-windows` MSIs contain the `store` folder; the owner updates GitLab Runner on the VM from 18.10.0 to 19.0.x; set `WINDOWS_RUNNER` to `0` if the runner goes offline for long |
 | About lines and licence rows | on main | Android status screen screenshots in `docs/ANDROID-MANAGEMENT.md` still show the old rows (retake with `android/scripts/screenshots.sh`); no guide shows the About entries yet |
 | Webhooks and the events outbox (phase 8) | paused | Resume when the open branches are merged |
@@ -140,6 +143,7 @@ The spike of the Android Management API was taken off this phase by the owner (1
 - [x] OIDC sign-in; role-aware navigation
 - [x] Console look and feel, with app icons taken from packages (19 Dec 2026, branch `feature/package-icons`)
   - [x] Small icons replaced by a larger one of the same app (20 Dec 2026, branch `feature/sharper-icons`, "Build spec: sharper icons" in the same design)
+  - [ ] App icons in every size, read from a queue and refreshed (25 Dec 2026, branch `feature/app-store-icons`, "Build spec: icon queue, sizes and refresh" in the same design): built, the owner approved the signing step (26 Dec 2026); the merge and a try on a real PC and phone are left
   - [ ] App icons that agents report from installed apps (branch `feature/installed-app-icons`, 22 Dec 2026, migration `20261223000600`, contract §62): built; the owner's approval of the spec, the lab runs on Windows 11, Ubuntu and the emulator, and the merge are left ([design](docs/design/console-look-and-feel-icons-and-layout.md#build-spec-icons-of-installed-apps))
   - [ ] Owner to decide: approving or denying an App Store request by its ID (`POST /api/v1/store-requests/{id}/approve|deny`) still works for a caller limited to device groups on another group's request; the list follows the groups since `feature/dashboard-attention`. A decision tracks or refuses the package for every device, so limiting it changes what scoped App managers can do (security path: RBAC)
 - [x] Local accounts with second factors
@@ -179,6 +183,7 @@ The spike of the Android Management API was taken off this phase by the owner (1
 - [ ] Shared devices: secondary and ephemeral users on devices that support them, provisioned remotely
 - [x] Content store and signed bundle import and export (`mydmctl staging`)
 - [x] App catalog, with update all and update selected (20 Dec 2026, `feature/update-selected-apps`)
+- [x] One catalog row per app name, with its packages inside and a row menu (25 Dec 2026, `feature/catalogue-groups`)
 - [x] App store screen in every Android UI with install requests and approvals
 - [ ] Roaming and metered detection, download rules, user pause (contract §45; emulator 72/72, 18 Dec 2026). Left: roaming on a real phone, since the emulator's mobile data never comes up
   - [ ] Agent self-update held back by the metered limit, once Android has one
@@ -417,11 +422,12 @@ What is still missing from features that are otherwise built and on `main`.
 
 ### Lab runs not done yet
 
-- [ ] Tell Windows Update when its server changed (found 24 Dec 2026, `server/deploy/lab-win-wsusname-test.py`): `windows.update_source@1` writes the policy values, but a running Windows Update service keeps the address it read at its start (still the old one after 10 minutes of scans; a restart of the PC is enough). Restarting `wuauserv` from the agent could interrupt an install, so design when it may.
+- [x] Tell Windows Update when its server changed (built 24 Dec 2026 on `feature/wsus-notify`): the agent restarts Windows Update's service after a change, never while Windows installs updates. Lab run on Windows 11 29/29 (25 Dec 2026, `server/deploy/lab-win-wsusname-test.py`): new address without a restart of the PC, KB5127690 downloaded and installed over https, no service restart during the install.
 - [ ] One DNS name, later parts (owner, 24 Dec 2026: "Do not mislead with a dns name that is not resolvable"; install commands, network installs, the personal phones' link and error messages name the console since `feature/one-dns-name`, merged 25 Dec 2026 with the owner's approval): a console check that the address given to Windows Update answers; install commands that outlive a new agent package (the command would name its script by hash, and the server keep the scripts of tokens still valid).
 - [ ] Force now for an Android app on the emulator (contract §45.2)
 - [ ] An Android device through a reverse proxy on 443 (`docs/REVERSE-PROXY.md`)
-- [ ] Virtual machine guests: Hyper-V (needs the Hyper-V feature on the PC) and Windows with RedHat.VirtIO
+- [x] Virtual machine guests on Hyper-V: Ubuntu 24.04 and Rocky 10 36/36 (25 Dec 2026, `server/deploy/lab-hyperv-guest-test.py`)
+- [ ] Virtual machine guests: Windows with RedHat.VirtIO
 - [ ] TortoiseGit and RabbitVCS from the development templates on a lab VM
 - [ ] The MyDM Start menu icons with a full agent MSI on a VM (a test MSI passed, 16 Dec 2026)
 - [ ] Code signing: SmartScreen with a file downloaded from the internet, and a device cut off from the internet
@@ -553,6 +559,7 @@ Design: [`docs/design/identity-sso-and-sign-in-security.md`](docs/design/identit
 
 ### Server
 
+- [ ] Requests that hold a database connection or transaction while they ask the pool for another (AGENTS.md "One connection per request"): fixed 26 Dec 2026 for the console's reads and the device sync; the ones left are changes made one at a time by an admin (`app_discovery.rs` `add_app_setting`, `apps.rs` `add_to_policy`, `app_removal.rs`, `pki.rs`, `password_resets.rs`, `vault.rs`), background rounds, `plan_rollout`, and on the device API `vault.rs` escrow, `admin_access.rs` report, `sso.rs` factor and `boot.rs`. Consider a check in CI that finds new ones.
 - [ ] Mandatory mTLS
 - [ ] Two-admin approval of key operations and other four-eyes approvals
 - [x] Per-service DB roles (merged 22 Dec 2026)

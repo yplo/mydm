@@ -60,6 +60,9 @@ pub const ROLLOUT_TYPES: &[&str] = &[
     "freebsd.pkg_package@1",
     // Guest tools on virtual machines only (contract §49.4).
     "windows.vm_guest_app@1",
+    // Helm apps somebody installed (docs/design/helm-and-container-updates.md): only the chart
+    // moves, its values stay in the cluster.
+    "linux.helm_release@1",
     // Zip files and single programs (docs/design/archive-apps-and-script-packages.md).
     "windows.archive_app@1",
 ];
@@ -158,6 +161,12 @@ pub(crate) fn check_feed_options(kind: FeedKind, options: &Value) -> ApiResult<(
     if kind == FeedKind::Fdroid {
         mdm_feeds::fdroid::options(options).map_err(ApiError::BadRequest)?;
     }
+    if kind == FeedKind::Helm {
+        mdm_feeds::helm::options(options).map_err(ApiError::BadRequest)?;
+    }
+    if kind == FeedKind::Oci {
+        mdm_feeds::oci::options(options).map_err(ApiError::BadRequest)?;
+    }
     for k in ["api_url", "raw_url"] {
         if let Some(u) = options[k].as_str() {
             check_url(u, k)?;
@@ -252,7 +261,7 @@ pub async fn create_feed(
     check_len("name", &b.name, 1, 100)?;
     if FeedKind::parse(&b.kind) == FeedKind::Unknown {
         return Err(ApiError::BadRequest(
-            "kind is nuget_v2, nuget_v3, winget_github, winget_rest, apt, rpm, alpine, freebsd or fdroid".into(),
+            "kind is nuget_v2, nuget_v3, winget_github, winget_rest, apt, rpm, alpine, freebsd, fdroid, helm or oci".into(),
         ));
     }
     check_url(&b.url, "url")?;
@@ -506,7 +515,8 @@ impl NewSource {
             // The package's own line: a line held at an older release is never what is needed.
             variant: None,
             name: None,
-            approval: Some(of.approval.clone()),
+            // It follows the setting where `of` does.
+            approval: (!of.approval_follows).then(|| of.approval.clone()),
             quarantine_days: Some(of.quarantine_days),
             min_watch_hours: Some(of.min_watch_hours),
             include_prerelease: None,
@@ -520,11 +530,14 @@ impl NewSource {
     }
 }
 
+/// Given as an app's approval rule: it follows the setting `updates.approval`.
+const DEFAULT_APPROVAL: &str = "default";
+
 fn check_approval(a: &str) -> ApiResult<()> {
     match a {
         "manual" | "automatic" | "after_history" => Ok(()),
         _ => Err(ApiError::BadRequest(
-            "approval is manual, automatic or after_history".into(),
+            "approval is manual, automatic, after_history or default".into(),
         )),
     }
 }
@@ -578,6 +591,11 @@ fn check_prefs(p: &Value) -> ApiResult<()> {
                 "prefs.version_below is a version, such as 14.50".into(),
             ));
         }
+    }
+    // Container images: the tag or the pattern of tags the app follows.
+    if p.get("follow").is_some() {
+        mdm_feeds::oci::Follow::of(p)
+            .map_err(|e| ApiError::BadRequest(format!("prefs.follow: {e}")))?;
     }
     if let Some(n) = p.get("display_name") {
         if n.as_str().is_none_or(|s| s.len() > 200) {
@@ -638,22 +656,28 @@ fn catalog_key(feed: Uuid, package: &str, variant: &str) -> String {
 pub(crate) async fn track_source(st: &AppState, mut b: NewSource) -> ApiResult<db::Source> {
     // Defaults for new app sources come from the global settings (`updates.*`).
     let defaults = st.settings.get(&st.pool, st.tenant_id).await?;
-    b.approval
-        .get_or_insert_with(|| defaults.str("updates.approval"));
+    // Charts and images change what already runs: approved by hand unless the admin chooses
+    // otherwise for that app (owner, 20 Dec 2026), so a new one never follows the setting.
+    let workload = match db::feed(&st.pool, st.tenant_id, b.feed_id).await? {
+        Some(f) => matches!(FeedKind::parse(&f.kind), FeedKind::Helm | FeedKind::Oci),
+        None => false,
+    };
+    // Without a rule of its own the app follows the setting, now and when it changes.
+    let unset = b.approval.as_deref().is_none_or(|a| a == DEFAULT_APPROVAL);
+    let follows = unset && !workload;
+    if unset {
+        b.approval = Some(if workload {
+            "manual".into()
+        } else {
+            defaults.str("updates.approval")
+        });
+    }
     b.quarantine_days
         .get_or_insert(defaults.int("updates.quarantine_days") as i32);
     b.min_watch_hours
         .get_or_insert(defaults.int("updates.min_watch_hours") as i32);
     let pkg = b.package_id.trim();
     check_len("package_id", pkg, 1, 200)?;
-    if !pkg
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || "._+-".contains(c))
-    {
-        return Err(ApiError::BadRequest(
-            "package_id: letters, digits, . _ + - only".into(),
-        ));
-    }
     let variant = b.variant.clone().unwrap_or_default();
     if variant.len() > 40
         || !variant
@@ -673,6 +697,19 @@ pub(crate) async fn track_source(st: &AppState, mut b: NewSource) -> ApiResult<d
     let feed = db::feed(&st.pool, st.tenant_id, b.feed_id)
         .await?
         .ok_or_else(|| ApiError::BadRequest("no such feed".into()))?;
+    let ok = match FeedKind::parse(&feed.kind) {
+        // An image is named by its whole path on the registry.
+        FeedKind::Oci => mdm_core::image_ref::is_repository(pkg),
+        _ => pkg
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._+-".contains(c)),
+    };
+    if !ok {
+        return Err(ApiError::BadRequest(
+            "package_id: letters, digits, . _ + - only; for an image its path, such as gitlab/gitlab-runner"
+                .into(),
+        ));
+    }
     // The blocklist (PLAN.md, "Installed apps linked to feed packages"): never tracked.
     let blocks = mdm_db::app_discovery::blocklist(&st.pool, st.tenant_id).await?;
     if let Some(bl) = mdm_db::app_discovery::blocked_by(&blocks, feed.id, pkg) {
@@ -703,6 +740,7 @@ pub(crate) async fn track_source(st: &AppState, mut b: NewSource) -> ApiResult<d
         variant: &variant,
         app_id: app.id,
         approval: &approval,
+        approval_follows: follows,
         quarantine_days: b.quarantine_days.unwrap_or(7),
         min_watch_hours: b.min_watch_hours.unwrap_or(24),
         include_prerelease: b.include_prerelease.unwrap_or(false),
@@ -732,7 +770,7 @@ pub(crate) async fn track_source(st: &AppState, mut b: NewSource) -> ApiResult<d
         &audit_actor(),
         "app_source.create",
         &format!("app_source:{id}"),
-        json!({"feed": feed.name, "package_id": pkg, "variant": variant, "app_id": app.id, "approval": approval,
+        json!({"feed": feed.name, "package_id": pkg, "variant": variant, "app_id": app.id, "approval": approval, "approval_follows": follows,
                "quarantine_days": b.quarantine_days.unwrap_or(7), "history_min_approvals": b.history_min_approvals,
                "tracked_again": again.is_some(), "track_dependencies": follow}),
     )
@@ -749,6 +787,9 @@ pub struct PolicyRef {
     pub id: Uuid,
     pub name: String,
     pub version: i64,
+    /// The policy's draft takes the app out: devices keep it until the draft is published.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub removed_in_draft: bool,
 }
 
 /// Answer of `DELETE /api/v1/app-updates/sources/{id}`.
@@ -851,7 +892,17 @@ pub async fn update_source(
     Path(id): Path<Uuid>,
     Json(b): Json<SourcePatch>,
 ) -> ApiResult<Json<db::Source>> {
-    if let Some(a) = &b.approval {
+    let follows = b.approval.as_deref().map(|a| a == DEFAULT_APPROVAL);
+    let approval = match (follows, &b.approval) {
+        (Some(true), _) => Some(
+            st.settings
+                .get(&st.pool, st.tenant_id)
+                .await?
+                .str("updates.approval"),
+        ),
+        (_, a) => a.clone(),
+    };
+    if let Some(a) = &approval {
         check_approval(a)?;
     }
     check_hold(b.quarantine_days, b.min_watch_hours)?;
@@ -893,7 +944,7 @@ pub async fn update_source(
         &mut tx,
         st.tenant_id,
         id,
-        b.approval.as_deref(),
+        approval.as_deref(),
         b.quarantine_days,
         b.min_watch_hours,
         b.include_prerelease,
@@ -903,6 +954,9 @@ pub async fn update_source(
     .await?
     {
         return Err(ApiError::NotFound);
+    }
+    if let Some(f) = follows {
+        db::set_approval_follows(&mut tx, st.tenant_id, id, f).await?;
     }
     if let Some(n) = b.history_min_approvals {
         db::set_history_min(&mut tx, st.tenant_id, id, n).await?;
@@ -947,6 +1001,61 @@ pub async fn update_source(
     ))
 }
 
+/// Body of `POST /api/v1/app-updates/follow-approval`.
+#[derive(Deserialize)]
+pub struct FollowApproval {
+    /// The tracked apps to let follow the setting.
+    source_ids: Vec<Uuid>,
+}
+
+/// Answer of `POST /api/v1/app-updates/follow-approval`.
+#[derive(Serialize)]
+pub struct Following {
+    /// Apps that follow the setting now and didn't before.
+    pub changed: Vec<Uuid>,
+    /// The setting's present value: their rule now.
+    pub approval: String,
+}
+
+/// `POST /api/v1/app-updates/follow-approval`: let tracked apps follow the setting
+/// `updates.approval` instead of a rule of their own. Apps tracked before they
+/// could follow it all have their own, since nothing says which were chosen; an admin switches
+/// them over in one step.
+pub async fn follow_approval(
+    State(st): State<AppState>,
+    Json(b): Json<FollowApproval>,
+) -> ApiResult<Json<Following>> {
+    if crate::rbac::scope().is_some() {
+        return Err(ApiError::Forbidden {
+            code: "forbidden",
+            message: "tracked apps are for every group: not for a caller scoped to some groups",
+        });
+    }
+    if b.source_ids.is_empty() || b.source_ids.len() > 5000 {
+        return Err(ApiError::BadRequest("source_ids: 1 to 5000 apps".into()));
+    }
+    let approval = st
+        .settings
+        .get(&st.pool, st.tenant_id)
+        .await?
+        .str("updates.approval");
+    let mut tx = st.pool.begin().await?;
+    let changed = db::start_following(&mut tx, st.tenant_id, &b.source_ids, &approval).await?;
+    if !changed.is_empty() {
+        audit::append(
+            &mut tx,
+            st.tenant_id,
+            &audit_actor(),
+            "app_source.follow_approval",
+            "app_sources",
+            json!({"approval": approval, "sources": changed}),
+        )
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(Json(Following { changed, approval }))
+}
+
 /// One group that has the tracked app in an assigned policy.
 #[derive(Debug, Clone, Serialize)]
 pub struct GroupState {
@@ -975,11 +1084,25 @@ pub struct SourceVersion {
     scans: Vec<mdm_db::scans::Scan>,
 }
 
+/// A device that has a version installed.
+#[derive(Serialize)]
+pub struct InstalledOn {
+    device_id: String,
+    hostname: Option<String>,
+}
+
 #[derive(Serialize)]
 pub struct InstalledVersion {
     version: String,
     devices: i64,
+    /// The devices, by name, at most [`NAMED_DEVICES`]. Left out for callers who may not see
+    /// devices.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    on: Option<Vec<InstalledOn>>,
 }
+
+/// How many devices of one version an app's page names; the count is always of all.
+const NAMED_DEVICES: usize = 200;
 
 #[derive(Serialize)]
 pub struct SourceDetail {
@@ -991,6 +1114,8 @@ pub struct SourceDetail {
     rollouts: Vec<db::Rollout>,
     /// Devices per installed version, newest first.
     installed: Vec<InstalledVersion>,
+    /// The setting `updates.approval`: the rule of apps that follow it.
+    approval_default: String,
 }
 
 /// `GET /api/v1/app-updates/sources/{id}`: the tracked app, its versions, group states, rules
@@ -1029,6 +1154,7 @@ pub async fn get_source(
         .collect();
     let mut conn = st.pool.acquire().await?;
     let plan = plan_rollout(&st, &mut conn, Utc::now(), None).await?;
+    drop(conn);
     let groups = plan
         .states
         .into_iter()
@@ -1044,7 +1170,8 @@ pub async fn get_source(
     // Where it is installed, by version (from the inventory of linked installed apps; the
     // caller's device-group scope applies).
     let scope: Option<Vec<Uuid>> = crate::rbac::scope();
-    let mut installed: BTreeMap<String, i64> = BTreeMap::new();
+    // A device counts once per version, also when two entries of its app list are this app.
+    let mut installed: BTreeMap<String, BTreeMap<String, Option<String>>> = BTreeMap::new();
     for l in mdm_db::app_discovery::links_for_source(&st.pool, st.tenant_id, id).await? {
         for h in mdm_db::inventory::devices_with_app(
             &st.pool,
@@ -1055,17 +1182,41 @@ pub async fn get_source(
         .await?
         {
             if h["platform"] == l.platform.as_str() {
-                *installed
+                installed
                     .entry(h["version"].as_str().unwrap_or("").to_string())
-                    .or_default() += 1;
+                    .or_default()
+                    .insert(
+                        h["device_id"].as_str().unwrap_or("").to_string(),
+                        h["hostname"].as_str().map(str::to_string),
+                    );
             }
         }
     }
-    let mut installed: Vec<(String, i64)> = installed.into_iter().collect();
+    let named = crate::rbac::grants("device.view");
+    let mut installed: Vec<_> = installed.into_iter().collect();
     installed.sort_by(|a, b| version::compare(&b.0, &a.0));
     let installed = installed
         .into_iter()
-        .map(|(version, devices)| InstalledVersion { version, devices })
+        .map(|(version, found)| {
+            let devices = found.len() as i64;
+            let on = named.then(|| {
+                let mut on: Vec<InstalledOn> = found
+                    .into_iter()
+                    .map(|(device_id, hostname)| InstalledOn {
+                        device_id,
+                        hostname,
+                    })
+                    .collect();
+                on.sort_by_key(|d| d.hostname.as_deref().map(str::to_lowercase));
+                on.truncate(NAMED_DEVICES);
+                on
+            });
+            InstalledVersion {
+                version,
+                devices,
+                on,
+            }
+        })
         .collect();
     Ok(Json(SourceDetail {
         source: src,
@@ -1074,10 +1225,15 @@ pub async fn get_source(
         rules,
         rollouts,
         installed,
+        approval_default: st
+            .settings
+            .get(&st.pool, st.tenant_id)
+            .await?
+            .str("updates.approval"),
     }))
 }
 
-fn hold_of(src: &db::Source) -> Hold {
+pub(crate) fn hold_of(src: &db::Source) -> Hold {
     Hold {
         quarantine_days: src.quarantine_days.max(0) as u32,
         min_watch_hours: src.min_watch_hours.max(0) as u32,
@@ -1098,7 +1254,7 @@ pub struct Decision {
     with_dependencies: bool,
 }
 
-fn clean_reason(r: Option<String>) -> ApiResult<Option<String>> {
+pub(crate) fn clean_reason(r: Option<String>) -> ApiResult<Option<String>> {
     let reason = r.map(|r| r.trim().to_string()).filter(|r| !r.is_empty());
     if let Some(r) = &reason {
         check_len("reason", r, 1, 500)?;
@@ -1110,19 +1266,25 @@ fn clean_reason(r: Option<String>) -> ApiResult<Option<String>> {
 /// that needs review, can be approved by a person with a reason and `policy.publish`; a
 /// withdrawn or rejected one can't. Approving at all is for callers not scoped to some groups,
 /// since an approved version reaches every group that rolls out automatically.
-async fn approve_in(
+pub(crate) async fn approve_in(
     st: &AppState,
     tx: &mut sqlx::PgConnection,
     id: Uuid,
     ver: &str,
     reason: Option<&str>,
 ) -> ApiResult<()> {
-    if db::source(&st.pool, st.tenant_id, id).await?.is_none() {
-        return Err(ApiError::NotFound);
-    }
+    let src = db::source(&st.pool, st.tenant_id, id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
     let v = db::upstream(&mut *tx, st.tenant_id, id, ver)
         .await?
         .ok_or(ApiError::NotFound)?;
+    if FeedKind::parse(&src.feed_kind).tracks_only() {
+        return Err(ApiError::Conflict(
+            "MyDM only watches container images for new versions: there is nothing to approve yet"
+                .into(),
+        ));
+    }
     let status = Status::parse(&v.status);
     if crate::rbac::scope().is_some() {
         return Err(ApiError::Forbidden {
@@ -1767,6 +1929,16 @@ pub async fn run_engine(st: &AppState, now: DateTime<Utc>) -> ApiResult<EngineSu
         Ok(n) => sum.dependencies_tracked = n,
         Err(e) => tracing::warn!(error = %format!("{e:#}"), "dependencies not tracked"),
     }
+    // A change of the setting reaches the apps at once (settings.rs); this catches an app added
+    // by another process that still held the old value.
+    let approval = st
+        .settings
+        .get(&st.pool, st.tenant_id)
+        .await?
+        .str("updates.approval");
+    let mut conn = st.pool.acquire().await?;
+    db::follow_approval(&mut conn, st.tenant_id, &approval).await?;
+    drop(conn);
     let mut tx = st.pool.begin().await?;
     // One engine at a time (several mdm-api processes in a cluster).
     sqlx::query("SELECT pg_advisory_xact_lock(hashtext('mdm.app_updates'))")
@@ -1786,6 +1958,9 @@ pub async fn run_engine(st: &AppState, now: DateTime<Utc>) -> ApiResult<EngineSu
     let sources = needs.by_need();
     for src in &sources {
         let hold = hold_of(src);
+        // Images: versions go through the quarantine and no further.
+        let tracks_only = FeedKind::parse(&src.feed_kind).tracks_only();
+        let is_chart = FeedKind::parse(&src.feed_kind) == FeedKind::Helm;
         let mut halted = src.halted_reason.is_some();
         for v in all.iter().filter(|v| v.source_id == src.id) {
             let mut status = Status::parse(&v.status);
@@ -1845,7 +2020,7 @@ pub async fn run_engine(st: &AppState, now: DateTime<Utc>) -> ApiResult<EngineSu
                 }
                 Status::Quarantined if v.converted_at.is_some() && v.convert_error.is_none() => {
                     let review_empty = v.review.as_array().is_none_or(|a| a.is_empty());
-                    if !review_empty || v.setting.is_none() {
+                    if !review_empty || (v.setting.is_none() && !tracks_only) {
                         db::set_status(
                             &mut tx,
                             st.tenant_id,
@@ -1898,6 +2073,20 @@ pub async fn run_engine(st: &AppState, now: DateTime<Utc>) -> ApiResult<EngineSu
                     }
                 }
                 _ => {}
+            }
+            if tracks_only {
+                continue;
+            }
+            // A chart renames and drops values with a new major version, so the first version of
+            // each is approved by a person (docs/design/helm-and-container-updates.md).
+            if is_chart
+                && !all.iter().any(|x| {
+                    x.source_id == src.id
+                        && x.status == "approved"
+                        && !mdm_core::helm_release::new_major(&x.version, &v.version)
+                })
+            {
+                continue;
             }
             let by_history = if status == Status::Ready
                 && src.approval == "after_history"
@@ -2079,6 +2268,9 @@ pub(crate) fn payload_of(envelope: &Value) -> ApiResult<PolicyVersion> {
 /// product code, hash, size) always follow the new version; switches and the installed name
 /// follow it unless the admin changed them from what the previous version brought.
 pub fn merge_value(current: &Value, new: &Value, prev: Option<&Value>) -> Value {
+    if let Some(chart) = new.get("chart") {
+        return merge_chart(current, new, chart);
+    }
     let mut out = current.clone();
     for k in ["format", "version", "product_code", "package_name"] {
         match new.get(k) {
@@ -2144,6 +2336,34 @@ pub fn merge_value(current: &Value, new: &Value, prev: Option<&Value>) -> Value 
                 }
             }
         }
+    }
+    out
+}
+
+/// A Helm app's setting with another version of its chart (`linux.helm_release@1`). A setting for
+/// another chart stays as it is.
+fn merge_chart(current: &Value, new: &Value, chart: &Value) -> Value {
+    let mut out = current.clone();
+    if &out["chart"] != chart {
+        return out;
+    }
+    let text = |v: &Value| v["version"].as_str().unwrap_or_default().to_string();
+    // The engine never goes down by itself: an older version here is an admin's roll back.
+    let back = mdm_core::helm_release::compare(&text(new), &text(current))
+        == Some(std::cmp::Ordering::Less);
+    if let Some(o) = out.as_object_mut() {
+        if back {
+            o.insert("allow_downgrade".into(), json!(true));
+        } else if new["version"] != current["version"] {
+            o.remove("allow_downgrade");
+        }
+        o.insert("version".into(), new["version"].clone());
+    }
+    if !out["mdm"].is_object() {
+        out["mdm"] = json!({});
+    }
+    for k in ["sha256", "size", "app_id"] {
+        out["mdm"][k] = new["mdm"][k].clone();
     }
     out
 }
@@ -2273,9 +2493,18 @@ async fn plan_rollout(
             // Never move down on its own, unless a pin says so.
             let not_down = |t: &str| {
                 group_rule.pinned_version.is_some()
-                    || current
-                        .map(|c| version::compare(t, &c.version).is_gt())
-                        .unwrap_or(true)
+                    || match current {
+                        Some(c) => version::compare(t, &c.version).is_gt(),
+                        // A Helm app starts with the version that ran, which may be one MyDM
+                        // never had.
+                        None if s.setting_type == "linux.helm_release@1" => {
+                            mdm_core::helm_release::compare(
+                                t,
+                                s.value["version"].as_str().unwrap_or_default(),
+                            ) == Some(std::cmp::Ordering::Greater)
+                        }
+                        None => true,
+                    }
             };
             let follows = leads.get(&a.policy_id).is_some_and(|g| *g != a.group_id);
             let auto_move = mode == "automatic" && src.halted_reason.is_none() && !follows;
@@ -2409,6 +2638,7 @@ async fn plan_rollout(
                 continue;
             }
             let mut merged = merge_value(&s.value, new, current.and_then(|c| c.setting.as_ref()));
+            mdm_core::msi::for_all_users(&mut merged);
             crate::app_dependencies::put(&mut merged, parts_for(row));
             // Commands an admin chose may name a program the new version doesn't have.
             if crate::archive_apps::is_archive(&merged) {
@@ -2437,6 +2667,12 @@ async fn plan_rollout(
     Ok(plan)
 }
 
+/// Every group that has a tracked app in an assigned policy, with the app's source.
+pub(crate) async fn group_states(st: &AppState) -> ApiResult<Vec<(Uuid, GroupState)>> {
+    let mut conn = st.pool.acquire().await?;
+    Ok(plan_rollout(st, &mut conn, Utc::now(), None).await?.states)
+}
+
 /// Groups that have a tracked app without components it could have.
 pub(crate) async fn groups_without_components(
     st: &AppState,
@@ -2444,6 +2680,7 @@ pub(crate) async fn groups_without_components(
 ) -> ApiResult<Vec<(Uuid, String)>> {
     let mut conn = st.pool.acquire().await?;
     let plan = plan_rollout(st, &mut conn, Utc::now(), None).await?;
+    drop(conn);
     let names = groups::names(&st.pool, st.tenant_id).await?;
     let scope = crate::rbac::scope();
     Ok(plan

@@ -1,0 +1,171 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/linux.helm_release@1",
+  "title": "Helm app updates",
+  "description": "Updates a Helm app that is already on the device's Kubernetes to the approved chart version and keeps the settings it was installed with. Make it with Manage on the device's Containers section. One setting id per app. The app's own values never appear here: they stay in the cluster.",
+  "x-category": "Apps",
+  "x-platforms": [
+    "linux"
+  ],
+  "x-impact": "The app is updated in place with its settings kept; its pods restart. When it isn't ready in time, the version before comes back. Nothing is installed where the app isn't, and dropping the setting leaves the app running as it is.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android"
+  },
+  "type": "object",
+  "required": [
+    "namespace",
+    "name",
+    "chart",
+    "version"
+  ],
+  "properties": {
+    "cluster": {
+      "type": "string",
+      "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+      "title": "Cluster",
+      "description": "As the device's Containers section names it, e.g. k3s. Empty: the device's only one."
+    },
+    "namespace": {
+      "type": "string",
+      "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+      "title": "Namespace",
+      "description": "Where the app is installed."
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9]([a-z0-9.-]{0,51}[a-z0-9])?$",
+      "title": "App name",
+      "description": "The name it was installed under, e.g. gitlab-runner."
+    },
+    "chart": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$",
+      "title": "Chart",
+      "description": "The app must have been installed from a chart of this name."
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^v?[0-9]+(\\.[0-9]+){0,2}([-+][0-9A-Za-z.+-]{1,100})?$",
+      "title": "Chart version",
+      "description": "The approved version. Rollouts move it."
+    },
+    "mdm": {
+      "type": "object",
+      "title": "Chart file",
+      "description": "The approved chart in the content store. Filled in by rollouts.",
+      "properties": {
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "SHA-256",
+          "x-from-app": true
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0,
+          "title": "Size in bytes",
+          "x-from-app": true
+        },
+        "app_id": {
+          "type": "string",
+          "format": "uuid",
+          "title": "Catalog app",
+          "description": "The tracked chart this comes from; rollouts of new approved versions replace the chart fields."
+        }
+      }
+    },
+    "timeout_minutes": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 120,
+      "default": 10,
+      "x-unit": "minutes",
+      "title": "Time to become ready",
+      "description": "The app goes back to the version before when it isn't ready by then."
+    },
+    "wait_for_pods": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,252}(=[A-Za-z0-9][A-Za-z0-9._-]{0,62})?$",
+      "title": "Wait while pods with this label run",
+      "description": "For example job.runner.gitlab.com/pod, so an update doesn't cut off GitLab jobs."
+    },
+    "wait_hours": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 336,
+      "default": 24,
+      "x-unit": "hours",
+      "title": "Wait at most",
+      "description": "Then the update goes ahead although such pods run."
+    },
+    "allow_downgrade": {
+      "type": "boolean",
+      "default": false,
+      "title": "Go back to an older version",
+      "description": "Set by a rollback. Off: an app with a newer version is left alone."
+    },
+    "attempt": {
+      "type": "integer",
+      "minimum": 0,
+      "default": 0,
+      "title": "Attempt",
+      "description": "Count this up to try an update again that failed."
+    },
+    "use_device_helm": {
+      "type": "boolean",
+      "default": false,
+      "title": "Use the device's own Helm",
+      "description": "Off: the setting is published once MyDM's staging has downloaded Helm, and devices use that one. On: devices use the Helm they have (3.14 or newer), for sites whose staging can't reach get.helm.sh."
+    },
+    "helm": {
+      "type": "object",
+      "title": "Helm program",
+      "description": "Filled in when the policy is published, so devices need no Helm of their own. Without it, the Helm on the device is used (3.14 or newer).",
+      "properties": {
+        "version": {
+          "type": "string",
+          "maxLength": 40,
+          "title": "Version"
+        },
+        "files": {
+          "type": "array",
+          "maxItems": 4,
+          "title": "Files",
+          "items": {
+            "type": "object",
+            "required": [
+              "arch",
+              "sha256"
+            ],
+            "properties": {
+              "arch": {
+                "type": "string",
+                "enum": [
+                  "x86_64",
+                  "aarch64"
+                ],
+                "title": "Processor",
+                "x-enum-descriptions": {
+                  "x86_64": "64-bit Intel and AMD",
+                  "aarch64": "64-bit Arm"
+                }
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "SHA-256"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 1,
+                "title": "Size in bytes"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "x-merge": []
+}

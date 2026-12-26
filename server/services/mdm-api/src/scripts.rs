@@ -316,7 +316,7 @@ pub async fn get(
     let s = db::get(&mut conn, st.tenant_id, id)
         .await?
         .ok_or(ApiError::NotFound)?;
-    let versions = db::versions(&st.pool, st.tenant_id, id).await?;
+    let versions = db::versions(&mut *conn, st.tenant_id, id).await?;
     Ok(Json(ScriptDetail {
         script: s,
         versions,
@@ -1180,6 +1180,7 @@ pub async fn get_run(
     let r = db::run(&mut conn, st.tenant_id, run_id)
         .await?
         .ok_or(ApiError::NotFound)?;
+    drop(conn);
     if let Some(groups) = crate::rbac::scope() {
         let dev = devices::get(&st.pool, st.tenant_id, r.device_id).await?;
         if !dev
@@ -1191,6 +1192,7 @@ pub async fn get_run(
     }
     let (mut stdout, mut stderr, mut output) = (None, None, None);
     if grants("script.view_output") {
+        let mut conn = st.pool.acquire().await?;
         if let Some((sealed, so, se)) = db::output(&mut conn, st.tenant_id, run_id).await? {
             let open = |v: Option<String>| -> ApiResult<Option<String>> {
                 match (sealed, v) {

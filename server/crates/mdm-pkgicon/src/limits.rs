@@ -17,6 +17,11 @@ pub const MEMORY: usize = 768 << 20;
 /// stops long before and keeps what it found.
 pub const WORK: Duration = Duration::from_secs(60);
 pub const ALL: Duration = Duration::from_secs(900);
+/// [`ALL`] for a package that gets `patience` times the usual time to work: storage gets less more.
+pub fn all(patience: u32) -> Duration {
+    ALL * patience.min(4)
+}
+
 /// The stack a package is read on.
 pub const STACK: usize = 16 << 20;
 
@@ -149,20 +154,23 @@ impl<R: Seek> Seek for Waits<R> {
     }
 }
 
-/// Read the package at `path`, write its icon to the standard output and end the process. The
-/// program must use [`Capped`] as its allocator.
-pub fn read_one(path: std::ffi::OsString) -> ! {
-    apart(move || {
-        std::fs::File::open(path)
+/// Read the package at `path`, write its icon in every size ([`crate::pack`]) to the standard output
+/// and end the process. It gets `memory` bytes and `patience` times the usual time. The program must
+/// use [`Capped`] as its allocator.
+pub fn read_one(path: std::ffi::OsString, memory: usize, patience: u32) -> ! {
+    crate::inside::be_patient(patience);
+    apart(memory, patience, move || {
+        let sizes = std::fs::File::open(path)
             .map_err(crate::Error::from)
-            .and_then(|f| crate::icon_from(Waits(f)))
+            .and_then(|f| crate::pictures_from(Waits(f)))?;
+        Ok((!sizes.is_empty()).then(|| crate::pack(&sizes)))
     })
 }
 
 /// The same for a picture a device sent, from the standard input
 /// ([`crate::raster::reported`]).
 pub fn read_picture(max_px: u32, max_bytes: u64) -> ! {
-    apart(move || {
+    apart(MEMORY, 1, move || {
         let mut b = Vec::new();
         Waits(io::stdin().lock())
             .take(max_bytes + 1)
@@ -175,12 +183,16 @@ pub fn read_picture(max_px: u32, max_bytes: u64) -> ! {
 }
 
 /// Do `find` within the limits, write what it finds to the standard output and end the process.
-fn apart(find: impl FnOnce() -> Result<Option<Vec<u8>>, crate::Error> + Send + 'static) -> ! {
-    Capped::limit(MEMORY);
+fn apart(
+    memory: usize,
+    patience: u32,
+    find: impl FnOnce() -> Result<Option<Vec<u8>>, crate::Error> + Send + 'static,
+) -> ! {
+    Capped::limit(memory);
     now();
-    std::thread::spawn(|| loop {
+    std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_millis(500));
-        if worked() > WORK || Duration::from_millis(now()) > ALL {
+        if worked() > WORK * patience || Duration::from_millis(now()) > all(patience) {
             std::process::exit(TOO_LONG);
         }
     });

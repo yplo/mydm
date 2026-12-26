@@ -358,7 +358,7 @@ pub async fn get(State(st): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<
     let mut conn = st.pool.acquire().await?;
     Ok(Json(GroupDetail {
         group,
-        members: db::members(&st.pool, st.tenant_id, id).await?,
+        members: db::members(&mut *conn, st.tenant_id, id).await?,
         devices: db::devices(&mut conn, st.tenant_id, id).await?,
     }))
 }
@@ -570,7 +570,8 @@ pub async fn get_policies(
 ) -> ApiResult<Json<policy::GroupPolicies>> {
     unscoped()?;
     load(&st, id).await?;
-    Ok(Json(policy::policies_of(&st, id).await?))
+    let mut conn = st.pool.acquire().await?;
+    Ok(Json(policy::policies_of(&st, &mut conn, id).await?))
 }
 
 /// `PUT /api/v1/user-groups/{id}/policies`: replace the attached policies and sign them. A policy

@@ -60,10 +60,10 @@ The first piece of the settings registry is the **Settings** page in the web con
 | Signing and keys | `signing.policy_key_days` 730, `signing.command_key_days` 365 (30–3650), `devices.cert_days` 365 (30–1095) | Owner |
 | Enrollment and devices | `enrollment.token_hours` 24 (1–720), `enrollment.token_max_uses` 1 (1–10000), `commands.expiry_days` 7 (1–90), `devices.poll_secs` 300 (60–3600), `content.max_upload_mb` 4096 (env `MDM_CONTENT_MAX_MB`) | Owner or Admin (`setting.edit`) |
 | Branding | `branding.product_name` "MyDM", `branding.organization`, `branding.accent_color` (#rrggbb, empty = theme), `branding.sign_in_message` | Owner or Admin; public (sign-in page) |
-| Helpdesk | `helpdesk.name`, `email`, `phone`, `url`, `hours` | Owner or Admin; public. Shown on the console sign-in page now; the tray and Android status screens get it from the tray thread's `agent_ui` work (default for `support_contact`) |
+| Helpdesk | `helpdesk.name`, `email`, `phone`, `url`, `hours` | Owner or Admin; public. Shown on the console sign-in page. Devices show the contact of the setting `mdm.helpdesk@1` in their policy (tray menu, Device status, Android's Help card); demo mode fills in both |
 | Language | `locale.default` "en" (BCP 47 tag) | Owner or Admin; public. Read by the multi-language work |
 | Internet access | `network.proxy_url` (http/https, no credentials in the URL), `network.no_proxy`, `network.proxy_username`, `network.proxy_password` (secret) | Owner. Read by `mdm-staging` for feeds in the upstream app updates work |
-| App updates | `updates.approval` manual/automatic, `updates.quarantine_days` 7 (0–90), `updates.min_watch_hours` 24 (0–720): defaults for new app sources | Owner or Admin. Read by the upstream app updates work |
+| App updates | `updates.approval` manual/automatic/after_history: the rule of every tracked app that has none of its own; `updates.quarantine_days` 7 (0–90), `updates.min_watch_hours` 24 (0–720): defaults for new app sources | Owner or Admin. Read by the upstream app updates work |
 
 **Rules**
 

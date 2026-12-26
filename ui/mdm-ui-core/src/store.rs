@@ -29,6 +29,11 @@ pub fn strings() -> Map<String, Value> {
         ("Try again", tr("Try again")),
         ("Update available", tr("Update available")),
         ("Not installed", tr("Not installed")),
+        (
+            "Installed by your organization",
+            tr("Installed by your organization"),
+        ),
+        ("Waiting to be installed", tr("Waiting to be installed")),
         ("Failed: {reason}", tr("Failed: {reason}")),
         ("Version {version}", tr("Version {version}")),
         (

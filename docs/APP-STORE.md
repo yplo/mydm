@@ -70,6 +70,8 @@ flowchart LR
   Q --> A{"Approved?<br/>by hand or<br/>automatically"}
   A -->|"pulled upstream,<br/>rejected"| X["Never offered"]
   A -->|"yes"| P["Add to a policy:<br/>signed version"]
+  T -->|"added to a policy<br/>before approval"| W["Listed in the policy<br/>as pending"]
+  W -->|"version approved"| P
   P --> R["Rollout per group:<br/>delay, stages, pins"]
   R --> S["Device store:<br/>user installs"]
   R --> U["Later versions<br/>replace it in the policy"]
@@ -394,16 +396,22 @@ lists every package by platform:
 - Packages marked **Same name only** share the name but may be another app. Only **All platforms** ticks them
   for you, and the dialog then says how many to check. Untick the ones that are another app.
 
-![Track Firefox on all platforms or only some](images/console-apps-track-platforms.png)
+![Track Inkscape on all platforms or only some](images/console-apps-track-platforms.png)
 
 The catalog then shows the app once, with its platforms and feeds; open the row for each of them.
 Each platform keeps its own versions, approvals, policies and blocks. Apps you tracked before are
 grouped by themselves.
 
-Windows apps are grouped by themselves only when MyDM knows the app, or when the name and the maker
-are the same. When only the name is the same, they stay separate entries, and each app's page lists the
-others under **On other platforms**, marked **Probably the same app** when the feeds have both in the same
-version. **It is the same app** groups them. **Group automatically** undoes it.
+The row of an app has **Add to policy** and a **…** menu with the rest (**Block**, **Untrack**). When the
+app has several packages, **Add to policy** first asks which one goes into the policy, and **Block** and
+**Untrack** cover all of them. Open the row to do any of it for one package, and to see its feed and
+its approved version.
+
+Windows apps with the same name are one entry, also when winget and Chocolatey name different makers
+(Chocolatey often names who packs an app). The opened row then says so and shows each maker. If one of
+them is another app, choose **Show separately** in its menu. The app's page lists such apps under **On
+other platforms**, marked **Probably the same app** when the feeds have both in the same version;
+**It is the same app** confirms it. **Group automatically** undoes either choice.
 
 ![Firefox as one app in the catalog, opened to show each platform](images/console-apps-catalog-platforms.png)
 
@@ -600,7 +608,7 @@ file's SHA-256. A **public** feed may also send the package's public download ad
 VirusTotal doesn't know the file yet. Marking a feed public that looks private needs an Owner.
 ClamAV needs 1.5 to 3 GB of memory for its signatures (see **Server sizing** on the Settings page).
 
-**Scanning again with newer signatures:** under **Apps → Updates**, in **All versions**, tick the
+**Scanning again with newer signatures:** under **Apps → Catalog → Waiting for approval**, tick the
 versions to check (or click **Select older scans**: versions never scanned, scanned with older ClamAV
 signatures than the newest on the page, or looked up on VirusTotal more than a day ago) and click
 **Rescan**. Staging scans the stored packages again within a few minutes; every result is kept. A
@@ -619,6 +627,29 @@ the static agent (such as Bazzite), have no tray and no store. When a user picks
 the agent downloads it from the MDM, checks its SHA-256 and installs it silently. The device shows
 how far it got with a progress bar in the system's own notifications: a progress toast on Windows,
 the job view on KDE Plasma, and a notification updated in place on GNOME, Xfce and Android.
+
+Apps the policy installs by itself (**Install everywhere**) are in the store too, marked **Installed by your
+organization**, so people find every app they get from you in one place. They have no button: nobody
+has to ask for them, and nobody can remove them there. Until such an app is on the device it says **Waiting
+to be installed**. Apps set to **Upgrade where installed** are listed on devices that have them. An app
+whose new version still waits in quarantine or for approval stays listed with the version the policy
+has. Each shows its own icon from the start, also while it waits or when the install failed; one that has
+none in the catalog shows the icon for its kind. What the store says about an app the policy
+installs (`appstore.rs` `list_required`):
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> available: policy with the app arrives
+  available --> installing: agent downloads and installs it
+  installing --> installed: done
+  installing --> failed: did not work, the reason is shown
+  failed --> installing: agent tries again by itself
+  installed --> update_available: policy has another version
+  update_available --> installing: agent updates it
+  installed --> [*]: app leaves the policy
+  note right of available: shown as Waiting to be installed
+```
 
 Apps built for another processor are not shown. Each app in a policy carries the processor
 architectures its package is built for, which the MDM reads from the package when the policy is
@@ -686,7 +717,7 @@ Apps without an icon of their own show their category's icon: MyDM brings twenty
 The store opens from **Open App Store** in the tray menu (the menu never lists apps) and shows every
 app you offer, installed or not, with search, **All / Installed / Available / Updates** and
 categories. Where a policy allows it, people can also list **unapproved apps** from your feeds and
-request one; the requests wait under **App store requests** under **Apps → Updates**. Details:
+request one; the requests wait under **Apps → Catalog → App Store requests**. Details:
 [Windows and Linux: App store](WINDOWS-LINUX.md#app-store),
 [Android: Apps](ANDROID-MANAGEMENT.md#apps).
 

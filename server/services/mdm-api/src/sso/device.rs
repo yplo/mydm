@@ -275,8 +275,11 @@ pub async fn end_any(st: &AppState, id: Uuid, reason: &str, actor: &str) -> ApiR
 /// Back-channel logout for browser sessions ended by the device API or with a device session.
 async fn notify_pending(st: &AppState) -> ApiResult<()> {
     for (sid, uid, apps) in db::take_pending_logouts(&st.pool, st.tenant_id).await? {
+        let Some(p) = super::db::person(&st.pool, st.tenant_id, uid).await? else {
+            continue;
+        };
         for app in apps {
-            if let Err(e) = super::provider::backchannel(st, sid, uid, app).await {
+            if let Err(e) = super::provider::backchannel(st, sid, p.sso_subject, app).await {
                 tracing::warn!(error = %e, app_id = %app, "back-channel logout failed");
             }
         }

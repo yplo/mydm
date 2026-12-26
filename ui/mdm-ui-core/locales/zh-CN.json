@@ -403,6 +403,7 @@
   "The server can't be reached or doesn't allow it right now. Try again later, or contact your IT support.": "无法连接服务器,或服务器目前不允许。请稍后再试,或联系 IT 支持。",
   "The sign-in code expired. Get a new code to try again.": "登录代码已过期。请获取新代码后重试。",
   "The sign-in was turned down.": "登录已被拒绝。",
+  "The App Store needs a web browser. Install one, or ask your IT department.": "应用商店需要网页浏览器。请安装一个，或联系您的 IT 部门。",
   "The store can't reach the MyDM agent.": "商店无法连接到 MyDM 代理。",
   "The two passwords don't match.": "两次输入的密码不一致。",
   "The two PINs don't match.": "两次输入的 PIN 不一致。",
@@ -593,8 +594,10 @@
   "Accounts and sign-in": "账户和登录",
   "This device": "此设备",
   "Required": "必需",
+  "Installed by your organization": "由您的组织安装",
   "Waiting to be installed": "等待安装",
   "Apps pending upgrade": "等待升级的应用",
   "Required apps": "必需的应用",
-  "Available apps": "可用的应用"
+  "Available apps": "可用的应用",
+  "Helm app updates": "Helm 应用更新"
 }

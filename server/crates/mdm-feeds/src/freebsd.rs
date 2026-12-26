@@ -636,6 +636,8 @@ pub fn resolve(index: &Index, id: &str, version: &str) -> Result<Resolved> {
     // `*` (every processor) maps to no architecture at all, like noarch.
     let architecture = p.abi.rsplit(':').next().filter(|a| *a != "*");
     Ok(Resolved {
+        image: None,
+        chart: None,
         id: p.name.clone(),
         version: p.version.clone(),
         name: Some(p.name.clone()),

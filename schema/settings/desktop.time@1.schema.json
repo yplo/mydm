@@ -28,12 +28,14 @@
       "description": "Host names or addresses of NTP servers, e.g. ntp.example.com or 10.0.0.1. Leave out to keep the device's own."
     },
     "timezone": {
+      "x-pick": "time_zone",
       "type": "string",
       "pattern": "^[A-Za-z]+(/[A-Za-z0-9_+-]+){0,2}$|^UTC$",
       "title": "Time zone (Linux)",
       "description": "IANA name, e.g. Europe/Berlin or Asia/Singapore. Leave out to keep the device's own."
     },
     "windows_timezone": {
+      "x-pick": "windows_time_zone",
       "type": "string",
       "pattern": "^[A-Za-z0-9 ().+-]{1,64}$",
       "title": "Time zone (Windows)",

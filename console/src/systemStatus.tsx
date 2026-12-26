@@ -7,7 +7,7 @@
 // the admin API is down) and carries on by itself once the server runs again.
 
 import { useEffect, useState } from "react";
-import { t } from "./i18n";
+import { fmtTime, t } from "./i18n";
 
 export interface SystemStatus {
   v: number;
@@ -107,7 +107,7 @@ export function ServerStatusOverlay() {
               .reverse()
               .map((l, i) => (
                 <li key={i}>
-                  {new Date(l.at * 1000).toLocaleTimeString()} {l.text}
+                  {fmtTime(l.at * 1000)} {l.text}
                 </li>
               ))}
           </ul>

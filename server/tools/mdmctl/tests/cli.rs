@@ -789,6 +789,19 @@ async fn manages_web_apps(opts: PgPoolOptions, connect: PgConnectOptions) {
         server: api,
         config: config.clone(),
     };
+    // An uploaded package waits to be read for its icon, and can be read next.
+    let deb = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../crates/mdm-pkgicon/tests/fixtures/icon.deb"
+    );
+    lab.admin(&["apps", "upload-desktop", deb]).await.ok();
+    let wait = lab.admin(&["-o", "json", "apps", "waiting"]).await.json();
+    assert_eq!(wait["total"], 1, "{wait}");
+    let package = wait["items"][0]["package"].as_str().unwrap();
+    let t = lab.admin(&["apps", "waiting"]).await;
+    assert!(t.stdout.contains(&package[..12]) && t.stdout.contains("queued"));
+    let asked = ["-o", "json", "apps", "read-now", &package[..12]];
+    assert_eq!(lab.admin(&asked).await.json()["asked"], true);
     let w = lab
         .admin(&[
             "-o",
@@ -956,6 +969,31 @@ async fn manages_app_feeds(opts: PgPoolOptions, connect: PgConnectOptions) {
         (Some(false), Some("known:firefox")),
         "{g}"
     );
+    // Several apps at once (docs/design/several-apps-at-once.md): the policy takes the app once a
+    // version is approved, and gives it back; the rule changes; nothing is left to deploy.
+    lab.admin(&["policies", "create", "Tablets"]).await.ok();
+    let run = async |args: &[&str]| {
+        lab.admin(&[&["-o", "json", "apps"], args].concat())
+            .await
+            .json()
+    };
+    let r = run(&["add-many", "Tablets", app, "--when-approved"]).await;
+    assert_eq!(r["results"][0]["status"], "waiting", "{r}");
+    let r = run(&[
+        "remove-from-policies",
+        app,
+        "--policy",
+        "Tablets",
+        "--dry-run",
+    ])
+    .await;
+    assert_eq!(r["policies"][0]["policy_name"], "Tablets", "{r}");
+    let r = run(&["remove-from-policies", app]).await;
+    assert!(r["policies"][0]["error"].is_null(), "{r}");
+    let r = run(&["approval-rule", "after-quarantine", app]).await;
+    assert_eq!(r["results"][0]["status"], "changed", "{r}");
+    let r = run(&["urgent-many", app, "--dry-run"]).await;
+    assert_ne!(r["results"][0]["status"], "deployed", "{r}");
     lab.admin(&["apps", "untrack", source]).await.ok();
     let l = lab.admin(&["-o", "json", "apps", "sources"]).await.json();
     assert_eq!(l.as_array().map(Vec::len), Some(0), "{l}");

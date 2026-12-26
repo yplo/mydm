@@ -8,6 +8,7 @@ is in [`docs/UPGRADING.md`](docs/UPGRADING.md); the full list of features is in
 <!-- toc:begin -->
 **Contents**
 
+- [26.12.27](#261227)
 - [26.12.26](#261226)
 - [26.12.24](#261224)
 - [26.12.22](#261222)
@@ -17,6 +18,100 @@ is in [`docs/UPGRADING.md`](docs/UPGRADING.md); the full list of features is in
 - [26.12.16](#261216)
 - [26.12.15](#261215)
 <!-- toc:end -->
+
+## 26.12.27
+
+The web admin no longer stops for up to 30 seconds when you open a policy. The App Store on devices
+lists every app of a policy, policies show the apps that still wait for approval, and several apps can
+be managed at once. Helm apps on Linux clusters can be updated, and apps show sharper icons.
+
+**If you run 26.12.26:** upgrade soon if you have about nine device groups or more. In that release,
+opening a policy or changing its apps could stop the web admin for up to 30 seconds, and a change made
+in that moment wasn't saved. Devices weren't affected.
+
+Upgrading from 26.12.26 runs by itself, with two database migrations. Afterwards the server reads the
+packages of all apps once more for larger icons, and publishes new versions of assigned policies with
+nothing but the icons changed; turn off **Send new icons to devices** under **Settings → App icons** to
+keep publishing by hand only. Make new install commands under **Enrollment**: commands copied before
+stop working once the server offers the new agent packages, as after every agent update. The details
+are in [`docs/UPGRADING.md`](https://github.com/yplo/mydm/blob/main/docs/UPGRADING.md#261227).
+
+**If you use the host updater** (`mdm-host-update.sh`), put this release's script on the container host
+before you approve the update. The old one didn't notice a failed database backup: it went on with the
+upgrade and reported "done" with an empty or half-finished file. The upgrade notes show how to check the
+backups you have.
+
+**Known problem:** an app tracked from F-Droid can't be added to a policy from the catalog; the console
+shows an error. This isn't new in this release. Until it is fixed, add the setting **Managed app
+(Android)** to the policy, choose what **Install** should do, and fill in the package name and, under
+**Package details**, the version code, the APK SHA-256 and the signer SHA-256. All four are in the
+version's policy value on the app's page, once the version is approved (`packageName`, `versionCode`,
+`sha256`, `signingCertSha256`). If there is no signer in it, leave that field empty. An app added this
+way doesn't move to new versions by itself: when you approve one, change the version code and the
+SHA-256 together. With only the SHA-256 changed, phones that have the app keep the old version.
+
+**Known problem:** a Google Play app can't be added to a policy from the catalog either: it is refused with
+"the app has no uploaded version". This isn't new in this release. Until it is fixed, add the setting
+**App from Google Play (Android)** to the policy, fill in the package name (as in the app's Google Play
+address) and choose what **Install** should do.
+
+**Server and console**
+
+- **The web admin no longer stops for up to 30 seconds** with "The server isn't working properly".
+  Opening a policy or changing its apps on a server with about nine device groups could use up the
+  web admin's database connections. This fault came with 26.12.26; devices were not affected.
+- **Several apps at once:** tick apps in the catalog to add them to a policy, remove them, set how new
+  versions are approved, or deploy the newest versions urgently. **Catalog** and **Updates** are one
+  page now, and an app's page starts with its settings and names the devices of each version.
+- **A policy shows its pending apps at once:** an app is listed as soon as you add it, with what it waits
+  for and when its quarantine ends. Devices still get only approved versions.
+- **Apps follow the server's approval setting** unless they have a rule of their own. Apps you already
+  have keep the rule they have; one step under **Settings → App updates** lets them follow the setting.
+- **Unpublished removals are shown:** a policy and the catalog say when an app was taken out but the draft
+  isn't published yet. A version MyDM publishes by itself no longer makes your draft outdated.
+- **Helm apps updated with their settings kept:** Helm chart repositories are a new kind of app feed, and
+  Helm apps you installed yourself on a Linux cluster can be updated from a policy.
+  ([guide](https://github.com/yplo/mydm/blob/main/docs/CONTAINER-HOSTS.md#updating-helm-apps-you-installed-yourself))
+- **Each app once in the catalog:** an app tracked from winget and Chocolatey is one entry, with its
+  packages and versions inside, also when the feeds name different makers. Rows are shorter:
+  **Add to policy**, and a menu with **Block** and **Untrack**.
+- **Sharp app icons:** icons are taken from packages in every size up to 512 pixels, kept in the
+  database and refreshed every 30 days, and new ones reach the App Stores by themselves. Packages
+  are read in the background; those over 256 MB wait until the server is quiet, and **Apps** shows
+  which wait and why. Installers of any size get their name and version read.
+- **Deleting a person works again** when they have signed in to web apps, or have or had a second sign-in
+  factor or a hardware token. It failed with an internal error. Factors still in use must be reset first.
+- **The host updater stops when the database backup fails,** before it changes anything.
+- **Pick from a list instead of typing:** fields that take the name of a device group, a device, an
+  account, an app or a time zone offer a list with a search box.
+- **Fix it opens the right place:** each check under **After the upgrade** that needs attention leads
+  to the section that solves it, or shows the steps where only you can do it.
+- **Diagrams of how things work:** an info icon beside a page's title shows the page's process, which
+  steps you can do and which roles can do the others. Every console account can now read which roles
+  exist and what each allows, so keep confidential words out of a custom role's name.
+- **Add to policy compares its choices** in a table: what each does when the app is missing, older, newer
+  or removed by someone.
+- **CA certificates are checked** before a policy makes devices trust them: one that isn't a CA's, or
+  that isn't self-signed in the trusted root store, is refused.
+
+**App Store on devices**
+
+- **Every app of a policy is listed,** also those that install by themselves: as **Installed by your
+  organization** or **Waiting to be installed**, on Windows, Linux and Android.
+
+**Windows**
+
+- **MSI apps from feeds install for all users.** Some went into the system account's own profile, where
+  nobody could open them, or stopped with error 1603. Policies already published stay as they are;
+  the upgrade notes say how to repair an app that is affected.
+- **Windows Update follows a changed update server** without a restart of the PC.
+
+**Linux**
+
+- **The App Store and the MyDM window open without a web browser** on desktops that have none. This was
+  a known issue of 26.12.26.
+- **Hyper-V guest services** start in the round that installs them, and on Ubuntu no longer bring a
+  second kernel with them.
 
 ## 26.12.26
 

@@ -13,6 +13,7 @@ import { fail, Msg, useLoad, type Flash } from "./pages";
 import { formatBytes } from "./readable";
 import { InnerLink, LinkStat, Empty, Note, Section, Stat, Status } from "./ui";
 import { fmtDateTime, t, tn } from "./i18n";
+import { DeviceAccountPicker } from "./knownPicker";
 
 export type SyncSummary = {
   end_user_id: string;
@@ -473,7 +474,7 @@ export function DeviceSyncLinks({ deviceId, canManage }: { deviceId: string; can
       )}
       {canManage && (
         <div className="row">
-          <input value={account} onChange={(e) => setAccount(e.target.value)} placeholder={t("Account on the device")} aria-label={t("Account on the device")} maxLength={256} />
+          <DeviceAccountPicker deviceId={deviceId} label={t("Account on the device")} placeholder={t("Account on the device")} value={account} onChange={setAccount} />
           <button disabled={!account.trim()} onClick={() => setPicking(true)}>
             <Link2 aria-hidden="true" /> {t("Link to a person")}
           </button>

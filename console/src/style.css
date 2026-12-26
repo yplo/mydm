@@ -655,8 +655,47 @@ tr.click:hover {
   gap: 10px;
 }
 /* An app on one platform, under its row in the catalog. */
-tr.app-member > td:first-child {
-  padding-left: 40px;
+tr.app-member > td:first-child:not(:has(> input)),
+tr.app-member > td:has(> input) + td {
+  padding-left: 92px;
+}
+/* The names of the catalog line up whether or not a row opens. */
+.entry-toggle,
+button.entry-toggle {
+  flex: none;
+  width: 30px;
+  margin: 0;
+}
+.app-entry > div {
+  min-width: 0;
+}
+/* One button and the menu with the rest, on one line. */
+.row-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  white-space: nowrap;
+}
+.row-menu {
+  position: fixed;
+  z-index: 60;
+  min-width: 180px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.25);
+}
+.row-menu button {
+  display: flex;
+  width: 100%;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+.row-menu button:hover,
+.row-menu button:focus-visible {
+  background: var(--hover);
 }
 .row-icon {
   display: inline-grid;
@@ -964,6 +1003,20 @@ pre {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* The second factor an action asks for: what it needs above, the factor and buttons in rows below. */
+.step-up {
+  flex-wrap: wrap;
+  align-items: center;
+}
+.step-up > :is(.field, .note, p, div) {
+  flex: 1 1 100%;
+  min-width: 0;
+  margin: 0;
+}
+/* What an upgrade left to do, at the top of the part that fixes it (fixSections.tsx). */
+.fix-section {
+  border-color: var(--accent);
+}
 .note-ok {
   background: var(--ok-soft);
 }
@@ -1150,6 +1203,38 @@ h3 .platforms {
 }
 .mode-hint {
   display: block;
+}
+/* The modes compared: the chosen one's column is tinted. */
+.modal:has(.mode-table) {
+  width: min(760px, calc(100vw - 32px));
+}
+.mode-table {
+  margin: 12px 0 8px;
+  font-size: 13px;
+  line-height: 1.35;
+  table-layout: fixed;
+}
+.mode-table th:first-child {
+  width: 22%;
+}
+.mode-table th,
+.mode-table td {
+  padding: 6px 8px;
+  vertical-align: top;
+}
+.mode-table th {
+  text-transform: none;
+  letter-spacing: 0;
+}
+.mode-table .chosen {
+  background: var(--hover);
+}
+.mode-table thead .chosen {
+  color: var(--text);
+  box-shadow: inset 0 -2px var(--accent);
+}
+.table-scroll:has(.mode-table) + .hint {
+  margin-bottom: 0;
 }
 .policy-app-row > .mode-hint {
   flex-basis: 100%;
@@ -3464,6 +3549,102 @@ td.history-changed {
 .api-fields .mono { word-break: normal; overflow-wrap: anywhere; }
 .api-fields td:first-child .mono { white-space: nowrap; }
 
+/* ---- searchable lists (picker.tsx) ---- */
+.pick {
+  position: relative;
+  width: 100%;
+  max-width: 520px;
+  min-width: 0;
+}
+.pick-box {
+  position: relative;
+}
+.pick-box > input {
+  width: 100%;
+  margin: 4px 0;
+  padding-right: 52px;
+  text-overflow: ellipsis;
+}
+.pick-box > .pick-arrow {
+  position: absolute;
+  right: 9px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+}
+.pick-box.disabled > .pick-arrow {
+  opacity: 0.5;
+}
+.pick-box > .pick-clear {
+  position: absolute;
+  right: 27px;
+  top: 50%;
+  transform: translateY(-50%);
+  margin: 0;
+  padding: 4px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  line-height: 0;
+}
+.pick-list {
+  position: fixed;
+  right: auto;
+  margin: 0;
+  color: var(--text);
+  font-weight: 400;
+}
+.pick-list li {
+  align-items: flex-start;
+}
+.pick-list li.disabled {
+  cursor: default;
+}
+.pick-list .platform-icon {
+  flex: none;
+}
+.pick-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pick-text > small {
+  margin-left: 8px;
+}
+.pick-tick {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+}
+.pick-tick.on {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+.pick-chips {
+  margin: 2px 0 4px;
+}
+.pick-chips .chip {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.pick-chips .chip-gone {
+  border-color: var(--bad);
+  color: var(--bad);
+}
+.row > .pick {
+  flex: 1 1 240px;
+  width: auto;
+}
+td > .pick {
+  min-width: 160px;
+}
+
 /* ---- narrow screens ----
    Last in the file, so these win over the pages' own rules. Three steps: side lists fold (1100 px: the
    policy editor and Settings), the navigation becomes a drawer and forms one column (860 px), and tables
@@ -3762,6 +3943,7 @@ table.too-wide > tbody > tr > td:last-child:has(button) {
   }
   .searchbox,
   .suggest,
+  .pick,
   input.table-search {
     max-width: none;
   }
@@ -4211,3 +4393,352 @@ td.feed-address {
 .map-spot.chosen circle, .map-spot:focus-visible circle { stroke: var(--text); }
 .map-scale path { fill: none; stroke: var(--text-2); }
 .map-chosen { white-space: pre-line; }
+
+/* On a phone the comparison shows the chosen mode only, a line per case; the choices above it say
+   what sets them apart. */
+@media (max-width: 700px) {
+  .modal:has(.mode-table) {
+    width: 100%;
+  }
+  .mode-table.mode-table > tbody > tr {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    padding: 0;
+  }
+  .mode-table.mode-table.mode-table > tbody > tr > * {
+    padding: 8px;
+  }
+  .mode-table.mode-table > tbody > tr > th {
+    width: auto;
+    border-bottom: 0;
+  }
+  .mode-table.mode-table > tbody > tr > td:not(.chosen),
+  .mode-table.mode-table > tbody > tr > td.chosen::before,
+  .mode-table:not(:has(.chosen)) {
+    display: none;
+  }
+}
+
+/* How a part of the console works (processView.tsx): the info icon and the dialog with the diagram. The
+   three kinds of step differ in border and words too, not only in colour. */
+.page-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.process-button {
+  border: 0;
+  background: none;
+  color: var(--accent);
+}
+.process-modal {
+  width: min(1080px, calc(100vw - 32px));
+}
+.process-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+.process-legend li {
+  padding: 3px 10px;
+  border-radius: 6px;
+  border: 1.5px solid;
+}
+.process-legend .can {
+  color: var(--ok);
+  background: var(--ok-soft);
+}
+.process-legend .cannot {
+  color: var(--bad);
+  background: var(--bad-soft);
+  border-style: dashed;
+}
+.process-legend .auto {
+  color: var(--text-2);
+  background: var(--neutral-soft);
+  border-color: var(--line-strong);
+  border-radius: 999px;
+}
+.process-chart {
+  overflow: auto;
+  text-align: center;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.process-chart svg {
+  max-width: 100%;
+  height: auto;
+}
+@media (max-width: 700px) {
+  /* Shrunk to a phone's width the words would be unreadable: the chart keeps its size and moves under the finger. */
+  .process-chart {
+    max-height: 60vh;
+  }
+  .process-chart svg {
+    max-width: none;
+  }
+}
+.process-chart .node.can :is(rect, path) {
+  fill: var(--ok-soft) !important;
+  stroke: var(--ok) !important;
+  stroke-width: 1.5px !important;
+}
+.process-chart .node.cannot :is(rect, path) {
+  fill: var(--bad-soft) !important;
+  stroke: var(--bad) !important;
+  stroke-width: 1.5px !important;
+  stroke-dasharray: 5 4;
+}
+.process-chart .node.auto :is(rect, path) {
+  fill: var(--neutral-soft) !important;
+  stroke: var(--line-strong) !important;
+}
+.process-chart .node.fork :is(polygon, path) {
+  fill: var(--accent-soft) !important;
+  stroke: var(--accent) !important;
+}
+.process-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.process-step {
+  display: flex;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.process-step p {
+  margin: 2px 0 0;
+}
+.process-mark {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  color: var(--text-2);
+  background: var(--neutral-soft);
+}
+.process-step.can .process-mark {
+  color: var(--ok);
+  background: var(--ok-soft);
+}
+.process-step.cannot .process-mark {
+  color: var(--bad);
+  background: var(--bad-soft);
+}
+/* The catalog's views (apps.tsx): all apps, and what waits for a person. */
+.view-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 14px;
+}
+.view-strip a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  text-decoration: none;
+}
+.view-strip a:hover {
+  border-color: var(--accent);
+}
+.view-strip a.sel {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+.view-count {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.view-count.some {
+  color: var(--warn);
+  font-weight: 600;
+}
+.view-strip a.sel .view-count {
+  color: inherit;
+}
+.app-catalog .version-cell {
+  display: grid;
+  gap: 3px;
+  justify-items: start;
+}
+/* Long policy names take three lines at most (the rest is in the tooltip), and never push the buttons
+   out of the table. */
+.app-catalog .chips {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  margin: 0;
+}
+.app-catalog .chip {
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-size: 0.92em;
+  line-height: 1.3;
+}
+.app-catalog .chip > svg {
+  flex: none;
+}
+.app-catalog .chip-text {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+@media (min-width: 701px) {
+  .app-catalog :is(th, td) {
+    padding-inline: 8px;
+  }
+  .app-catalog td .status {
+    white-space: normal;
+    border-radius: 10px;
+  }
+  .app-catalog td .status svg {
+    flex: none;
+  }
+  .app-catalog .chips {
+    min-width: 130px;
+  }
+  .app-catalog .row-actions {
+    white-space: normal;
+  }
+  .app-catalog .row-actions > button:first-child {
+    width: 158px;
+    justify-content: center;
+  }
+  /* Where the table still scrolls sideways, the buttons stay in view. */
+  .app-catalog :is(th, td):last-child:not([colspan]) {
+    position: sticky;
+    right: 0;
+    background: var(--surface);
+  }
+  .app-catalog thead th:last-child:not([colspan]) {
+    background: var(--surface-2);
+  }
+  .app-catalog tr.click:hover > td:last-child {
+    background: linear-gradient(var(--hover), var(--hover)), var(--surface);
+  }
+}
+/* The dialogs for the ticked apps (bulkDialogs.tsx). */
+.modal-wide {
+  width: min(820px, calc(100vw - 32px));
+}
+.bulk-list {
+  max-height: 38vh;
+  overflow: auto;
+  margin: 10px 0;
+}
+.bulk-package + .bulk-package {
+  margin-top: 6px;
+}
+.bulk-package select {
+  flex: 1 1 0;
+  width: 0;
+  min-width: 150px;
+  max-width: 100%;
+}
+.bulk-platforms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+
+/* Sections that open and close (Section with fold) */
+.fold-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  margin: -4px -6px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+.fold-button:hover {
+  background: none;
+  color: var(--accent);
+}
+.fold-button > svg {
+  flex: none;
+  color: var(--accent);
+}
+.fold-button > .fold-arrow {
+  color: var(--muted);
+}
+.fold-arrow {
+  transition: transform 0.12s;
+}
+.fold-button[aria-expanded="true"] .fold-arrow {
+  transform: rotate(90deg);
+}
+.folded > .section-head {
+  margin-bottom: 0;
+}
+.fold-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: end;
+}
+.fold-summary.warn-text {
+  color: var(--warn);
+}
+@media (prefers-reduced-motion: reduce) {
+  .fold-arrow {
+    transition: none;
+  }
+}
+@media (max-width: 760px) {
+  /* A number with its unit shrinks to the width of the phone. */
+  .row > .field {
+    min-width: 0;
+  }
+  td.nowrap[data-cell="value"][data-label=""] {
+    white-space: normal;
+  }
+}
+
+.bulk-left {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+
+/* All devices: the "Only devices ..." ticks use the whole width before they wrap. */
+.device-ticks {
+  max-width: none;
+  margin-bottom: 10px;
+}
+/* Upgrade notes: room between the notes, less between the lines of one. */
+.note-list > li {
+  margin: 0 0 10px;
+}
+.note-list .note-list > li {
+  margin: 4px 0;
+}

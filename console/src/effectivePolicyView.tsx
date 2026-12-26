@@ -13,7 +13,7 @@ import { devicesHref } from "./deviceFilters";
 import { ExportButtons } from "./exportButtons";
 import { InstallPlanSection } from "./installPlanView";
 import { DeviceReadinessSection } from "./readinessView";
-import { fmtDateTime, t, tn } from "./i18n";
+import { fmtDate, fmtDateTime, t, tn } from "./i18n";
 import { Err, useLoad } from "./pages";
 import { flatten } from "./policyMerge";
 import { saveSheets } from "./sheet";
@@ -363,7 +363,7 @@ export function SettingHistoryView({ row }: { row: EffRow }) {
                   {v.version === s.version && <span className="tag">{t("in effect")}</span>}
                   {v.version > s.version && <span className="muted small-text"> {t("not assigned")}</span>}
                   <div className="muted small-text">
-                    {v.published_at ? new Date(v.published_at).toLocaleDateString() : ""} {v.published_by ?? ""}
+                    {v.published_at ? fmtDate(v.published_at) : ""} {v.published_by ?? ""}
                   </div>
                 </th>
               ))}

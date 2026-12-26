@@ -1078,6 +1078,7 @@ fn split_args(
             | Format::Rpm
             | Format::Alpine
             | Format::Freebsd
+            | Format::Chart
             | Format::Unknown => args.push(w),
         }
     }
@@ -1105,6 +1106,8 @@ pub fn convert<R>(pkg: &Package<R>, arch64: bool) -> Resolved {
         })
         .collect();
     let mut r = Resolved {
+        image: None,
+        chart: None,
         id: n.id.clone(),
         version: n.version.clone(),
         name: n.title.clone().or_else(|| Some(n.id.clone())),

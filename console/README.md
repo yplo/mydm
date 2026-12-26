@@ -61,10 +61,17 @@ Navigation shows only what the signed-in role may use (`GET /api/v1/me`); the se
   **Copy JSON**). Field labels and formatting (sizes, dates, yes/no, wire enums) are chosen by field name
   in `labelFor` / `scalarText`; add a label there when a new field needs a better one than its wire name.
   `Inventory` renders a device's inventory by section.
+- **Fields that name something the server knows** (a device group, a device, an account, an app, a time zone)
+  are never typed: use `KnownPicker` / `KnownMultiPicker` (`src/knownPicker.tsx`) with a source, or `Picker` /
+  `MultiPicker` (`src/picker.tsx`) with your own choices. In a generated form, put `x-pick` on the schema's
+  property. They keep a saved value that is gone from the list and say so, and fall back to a text box when the
+  role can't read the list.
 - **Paged lists** all use the one `Pager` (`src/pager.tsx`: Previous, Next, page numbers, rows per page; never
   build another). `usePaged(rows, list)` (`src/readable.tsx`) pages rows the page already holds;
   `useServerPage(path, list)` (`src/pages.tsx`) reads one page at a time from an endpoint that takes `limit`
   and `offset` and answers `{items, total}`. Use one of them on every list that can grow.
+- **Rows with several actions** show the main one as a button and the rest in a `RowMenu` (`src/rowMenu.tsx`),
+  so that a row keeps one line of buttons.
 - **Ticked rows** of a paged list are kept with `pickRows` and shown in the `SelectionBar` (`src/selection.tsx`):
   the selection survives a page change, and every action covers all of it, never only the rows on screen.
 - **Unsaved changes** show in the `SaveBar` (`src/saveBar.tsx`): it goes into the `SaveDock` at the end of
@@ -73,6 +80,10 @@ Navigation shows only what the signed-in role may use (`GET /api/v1/me`); the se
   form (name each field; mark a secret `secret: true` so its value never shows), `policyChanges` for policy
   settings (labels, units and choices from the schema). A form that is always open uses it instead of a
   Save button of its own; one that is opened and closed again keeps **Save** and **Cancel**.
+- **Process diagrams:** the info icon beside a page's title (`ProcessButton` in `src/processView.tsx`) shows the
+  page's process from `src/processes*.ts` as a Mermaid flowchart, with what the signed-in person can and can't
+  do. A new page gets a process or joins one's `routes`; `src/processes.test.ts` fails when a page has none or
+  a step's permissions differ from the API's ([design](../docs/design/process-diagrams.md)).
 - **Translations:** wrap new text in `t()` / `tn()` from `src/i18n.ts` (English text is the key).
   Until `feature/i18n` lands, `src/i18n.ts` on main is an English-only stand-in with the same functions.
 - **Themes:** light and dark, following the system unless the user picks one (switch at the bottom

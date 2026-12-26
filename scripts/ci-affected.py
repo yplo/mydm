@@ -42,6 +42,7 @@ GLOBAL = (
 # schema/ folders and the packages that embed or test them (the rest of schema/ runs everything).
 SCHEMA = {
     "settings": ["mdm-core", "mdm-api", "mdm-device"],
+    "helm": ["mdm-core"],
     "templates": ["mdm-api", "mdm-admx"],
     "app-families": ["mdm-api"],
     "app-icons": ["mdm-core"],

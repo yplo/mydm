@@ -13,7 +13,7 @@ import { fail, Msg, useServerPage, useLoad, type Flash } from "./pages";
 import { InnerLink, PlatformIcon, Empty, nice, Note, ObjLink, Section, Status } from "./ui";
 import { GroupLink, groupsPath } from "./deviceLinks";
 import { usersFromCsv, type UserRow } from "./endUsersCsv";
-import { t, tn } from "./i18n";
+import { fmtDateTime, t, tn } from "./i18n";
 import { formChanges } from "./changes";
 import { SaveBar } from "./saveBar";
 
@@ -485,13 +485,13 @@ export function EndUserDetail({ id, go, canManage, canResetFactors = false, canS
                 <dt>{t("Identity provider groups")}</dt>
                 <dd>
                   <IdpGroups groups={u.idp_groups} />
-                  {u.groups_synced_at && <div className="muted small-text">{t("As of the sign-in on {when}", { when: new Date(u.groups_synced_at).toLocaleString() })}</div>}
+                  {u.groups_synced_at && <div className="muted small-text">{t("As of the sign-in on {when}", { when: fmtDateTime(u.groups_synced_at) })}</div>}
                 </dd>
               </>
             )}
           </dl>
         )}
-        <p className="muted small-text">{t("Added {when} by {who} ({source}).", { when: new Date(u.created_at).toLocaleString(), who: u.created_by, source: nice(u.source) })}</p>
+        <p className="muted small-text">{t("Added {when} by {who} ({source}).", { when: fmtDateTime(u.created_at), who: u.created_by, source: nice(u.source) })}</p>
       </Section>
     </>
   );
@@ -529,11 +529,11 @@ function SigninPassword({ id, canManage }: { id: string; canManage: boolean }) {
           <dt>{t("Password")}</dt>
           <dd>{s.has_password ? (s.must_change ? t("Set; one-time, to be changed at the first sign-in") : t("Set")) : t("None: this person can't sign in on devices")}</dd>
           <dt>{t("Set on")}</dt>
-          <dd>{s.password_set_at ? new Date(s.password_set_at).toLocaleString() : "—"}</dd>
+          <dd>{fmtDateTime(s.password_set_at)}</dd>
           {s.locked_until && (
             <>
               <dt>{t("Locked until")}</dt>
-              <dd>{new Date(s.locked_until).toLocaleString()}</dd>
+              <dd>{fmtDateTime(s.locked_until)}</dd>
             </>
           )}
         </dl>
@@ -698,10 +698,10 @@ function FactorTable({ factors, onRemove }: { factors: Factor[]; onRemove?: (id:
             <td>{f.label || "—"}</td>
             <td>
               <Status value={f.status} />
-              {f.removed_at && <div className="muted small-text">{t("{when} by {who}: {why}", { when: new Date(f.removed_at).toLocaleString(), who: f.removed_by ?? "—", why: f.removed_reason ?? "—" })}</div>}
+              {f.removed_at && <div className="muted small-text">{t("{when} by {who}: {why}", { when: fmtDateTime(f.removed_at), who: f.removed_by ?? "—", why: f.removed_reason ?? "—" })}</div>}
             </td>
-            <td>{new Date(f.created_at).toLocaleString()}</td>
-            <td>{f.last_used_at ? new Date(f.last_used_at).toLocaleString() : "—"}</td>
+            <td>{fmtDateTime(f.created_at)}</td>
+            <td>{fmtDateTime(f.last_used_at)}</td>
             {onRemove && (
               <td>
                 {f.status === "active" && (
@@ -753,7 +753,7 @@ function SigninFactors({ id, canReset }: { id: string; canReset: boolean }) {
             {d.grace_from && (
               <>
                 <dt>{t("Time to register a new factor since")}</dt>
-                <dd>{new Date(d.grace_from).toLocaleString()}</dd>
+                <dd>{fmtDateTime(d.grace_from)}</dd>
               </>
             )}
             <dt>{t("Accounts covered")}</dt>
@@ -875,7 +875,7 @@ export function DeviceSignin({ deviceId }: { deviceId: string }) {
                 </td>
                 <td className="mono">{a.account_name}</td>
                 <td>{nice(a.account_type)}</td>
-                <td>{new Date(a.created_at).toLocaleString()}</td>
+                <td>{fmtDateTime(a.created_at)}</td>
               </tr>
             ))}
           </tbody>
@@ -893,7 +893,7 @@ export function DeviceSignin({ deviceId }: { deviceId: string }) {
           <tbody>
             {d.events.map((e, i) => (
               <tr key={i}>
-                <td>{new Date(e.created_at).toLocaleString()}</td>
+                <td>{fmtDateTime(e.created_at)}</td>
                 <td>{e.username}</td>
                 <td>
                   <Status value={e.result} />

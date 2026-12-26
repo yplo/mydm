@@ -42,6 +42,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `fdroid.rs` | F-Droid repositories as a feed (`FeedKind::Fdroid`; PLAN.md, "App catalog import from Google Play and F-Droid"): Android apps from f-droid.org or any repository made with `fdroidserver`, read from its index v2. |
 | `fetch.rs` | Downloads for staging: size-capped, hashed while they stream, checked against the checksum the feed or manifest published. |
 | `freebsd.rs` | FreeBSD pkg repositories as a feed (`FeedKind::Freebsd`; docs/design/freebsd-agent.md, "pkg repositories as app feeds"): FreeBSD's own `quarterly` and `latest` package sets, mirrors, and repositories made with `pkg repo` or poudriere, for … |
+| `helm.rs` | Helm chart repositories as a feed (`FeedKind::Helm`; docs/design/helm-and-container-updates.md, "Finding updates"): the `index.yaml` of a chart repository, or charts kept in a container registry (`options.oci`), whose tags are the chart's … |
 | `hold.rs` | Quarantine and rollout rules for upstream versions (PLAN.md, "Upstream updates: quarantine, then automatic or manual approval"). |
 | `jar.rs` | Signed JAR files (JAR signing as `jarsigner` and `apksigner` write it, the "v1 scheme"), for F-Droid's `entry.jar` ([`crate::fdroid`]). |
 | `lib.rs` | App feed clients for the staging role, and the rules that hold new upstream versions in quarantine before they may reach devices (PLAN.md, "Upstream updates: quarantine, then automatic or manual approval"). |
@@ -52,6 +53,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `net.rs` | Network rules for staging's feed traffic (PLAN.md, "Upstream updates", Security). |
 | `nuget_v2.rs` | NuGet v2 OData feeds: the Chocolatey community repository and company Chocolatey feeds (Nexus, ProGet, Artifactory). |
 | `nuget_v3.rs` | NuGet v3 feeds (`index.json`): Azure Artifacts, GitHub Packages, BaGet, nuget.org. |
+| `oci.rs` | Container registries as a feed (`FeedKind::Oci`; docs/design/helm-and-container-updates.md, "Finding updates"): Docker Hub, `ghcr.io`, `quay.io`, GitLab and private registries over the OCI distribution API. |
 | `presets.rs` | Ready-made feeds (`schema/feeds/presets.json`): Chocolatey, winget, Debian and Ubuntu releases with their updates and security suites, Rocky, Alma, EPEL and Fedora, Alpine, vendor repositories (Microsoft, Docker, Google) and F-Droid, each … |
 | `progress.rs` | Download progress of a feed refresh (docs/design/app-lifecycle-and-internal-app-store.md, "Feed refresh"): staging runs an index or catalog read inside [`scope`] and reads the counter while it runs, so the console can show how far a … |
 | `resume.rs` | Downloads of one large file that is fetched again and again (the Windows update catalog, about 700 MB): skipped while the server says it hasn't changed, and resumed where they stopped after a broken connection or a restart (docs/design/ … |

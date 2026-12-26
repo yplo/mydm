@@ -153,7 +153,7 @@ export function AppProvenanceSection({ appId }: { appId: string }) {
   const [limit, setLimit] = useState(20);
   const [d, err] = useLoad<{ items: Chain[]; more: boolean }>(`/apps/${appId}/provenance?limit=${limit}`);
   return (
-    <Section title={t("From policy to program")} icon={Route}>
+    <Section title={t("From policy to program")} icon={Route} fold={{ id: "app-provenance", closed: true, summary: d && (d.items.length ? tn(d.items.length, "{n} device", "{n} devices") + (d.more ? "+" : "") : t("Not reported by any device yet")) }}>
       <p className="hint">{t("How this app got onto each device: the feed, the policy that installed it, the installer and the programs it wrote.")}</p>
       {err && <Note tone="bad">{err}</Note>}
       {d && d.items.length === 0 && <p className="muted">{t("Not reported by any device yet")}</p>}
@@ -176,7 +176,7 @@ export function AppProvenanceSection({ appId }: { appId: string }) {
 export function UsualOriginSection({ appId }: { appId: string }) {
   const [d, err] = useLoad<UsualOrigin>(`/apps/${appId}/usual-origin`);
   return (
-    <Section title={t("Usual origin")} icon={Route}>
+    <Section title={t("Usual origin")} icon={Route} fold={{ id: "app-origin", closed: true, attention: !!d?.enough && d.differing_total > 0, summary: d && (!d.enough ? t("Not enough reports yet") : d.differing_total ? tn(d.differing_total, "{n} install differs", "{n} installs differ") : t("No install differs.")) }}>
       <p className="hint">{t("Where this app comes from on most devices, and the installs that differ. Only for information: nothing is blocked.")}</p>
       {err && <Note tone="bad">{err}</Note>}
       {d && !d.enough && <p className="muted">{t("At least three devices must report where the app came from before anything counts as usual. Reported so far: {n}.", { n: d.installs })}</p>}

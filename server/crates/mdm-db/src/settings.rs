@@ -129,6 +129,10 @@ pub enum KindView {
     },
     Text {
         max: usize,
+        /// Names something the server knows (`pick_of`): the console offers a list instead of a
+        /// text field. The value stays text.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pick: Option<&'static str>,
     },
     Multiline {
         max: usize,
@@ -138,6 +142,19 @@ pub enum KindView {
     Color,
     Language,
     Secret,
+}
+
+/// What a text setting names, so the console can offer a list of it (`console/src/pickSources.ts`):
+/// `device_group` (the group's name; its ID works too), `device_group_id` or `time_zone` (IANA).
+fn pick_of(key: &str) -> Option<&'static str> {
+    match key {
+        "agent_updates.trial_group"
+        | "app_rollout.trial_group"
+        | "os_update_rollout.trial_group" => Some("device_group"),
+        "locale.time_zone" => Some("time_zone"),
+        k if k.starts_with("enrollment.android_group.") => Some("device_group_id"),
+        _ => None,
+    }
 }
 
 /// A setting as the registry describes it.
@@ -183,13 +200,13 @@ pub const CATEGORIES: &[Category] = &[
     Category { id: "enrollment", title: "Enrollment and devices", description: "Defaults for new enrollment tokens and commands, how often devices check in, and upload limits.", icon: "smartphone" },
     Category { id: "android_groups", title: "Android groups by mode", description: "The device group an Android phone joins by its management mode when its QR code or link names no group.", icon: "smartphone" },
     Category { id: "branding", title: "Branding", description: "Name, colour and sign-in message of the console.", icon: "palette" },
-    Category { id: "helpdesk", title: "Helpdesk", description: "Who users contact for help. Shown on the console sign-in page, and offered to the tray and Android status screens.", icon: "life-buoy" },
+    Category { id: "helpdesk", title: "Helpdesk", description: "Who users contact for help. Shown on the console sign-in page. Devices show the contact from the setting Helpdesk details in their policy.", icon: "life-buoy" },
     Category { id: "language", title: "Language", description: "Default language for the console and device screens.", icon: "languages" },
     Category { id: "network", title: "Internet access", description: "Outbound proxy for the parts of the server that may reach the internet (staging feeds, optional AMAPI). Devices never use it.", icon: "globe" },
     Category { id: "server_access", title: "Devices: reaching MyDM", description: "The built-in policy MyDM connection on every device group keeps the agent able to reach MyDM through any firewall other policies set: outbound only, only to MyDM's own addresses. Here you choose where those addresses come from, and add hosts entries or routes where the network needs them.", icon: "shield" },
     Category { id: "agent_timing", title: "Devices: agent timing", description: "How often agents check in, retry and put changed settings back, and the offline unlock limits. Set here for every device; a device group can have its own values below. Delivered to devices in a signed policy (Settings: <group>).", icon: "timer" },
     Category { id: "approvals", title: "Changes and approvals", description: "How changes to these settings are made.", icon: "shield-check" },
-    Category { id: "updates", title: "App updates", description: "Defaults for new app sources that follow Chocolatey, NuGet or winget feeds.", icon: "refresh-cw" },
+    Category { id: "updates", title: "App updates", description: "Rules for apps tracked from feeds. The approval rule reaches every app that follows it; the other values are given to apps when they are added.", icon: "refresh-cw" },
     Category { id: "windows_update", title: "Windows Update server", description: "Where Windows PCs get Windows updates: MyDM's built-in WSUS function, your own WSUS server, or as each PC is set up. The choice reaches every device group in its Settings policy; a policy with its own Windows Update from the MDM setting wins for its groups.", icon: "server" },
     Category { id: "os_catalog", title: "Windows update catalog", description: "Microsoft's offline catalog of Windows updates (wsusscn2.cab, about 700 MB): how often staging downloads it and MyDM imports it. It needs the staging service; without it, upload the file instead, below.", icon: "database" },
     Category { id: "drivers", title: "Driver updates", description: "Driver updates for Windows devices: staging looks up the hardware devices report in the Microsoft Update Catalog, and keeps a copy of approved drivers for devices to install. Devices never contact Microsoft for drivers.", icon: "cpu" },
@@ -201,6 +218,7 @@ pub const CATEGORIES: &[Category] = &[
     Category { id: "app_control", title: "App control", description: "Application allow and block lists: how long training data and events are kept, when switching to enforce warns, and how long users' approval requests wait.", icon: "shield-ban" },
     Category { id: "scan", title: "Malware scan", description: "Staging scans every package it converts with ClamAV (a clamd you run) and/or VirusTotal before a version can be approved. Private feeds (with a credential or on an intranet address) only ever send VirusTotal the file's hash.", icon: "shield-ban" },
     Category { id: "web_apps", title: "Web apps", description: "Web sites installed on devices as apps (Apps, Web apps): which addresses they may use.", icon: "globe" },
+    Category { id: "app_icons", title: "App icons", description: "Icons of apps, read in the background from the packages on this server and from the feeds, kept in every size in the database.", icon: "package" },
     Category { id: "content", title: "Content storage", description: "How the server keeps the packages devices download: stored in the content store, or (pass-through) checked once and then streamed from where they came from.", icon: "hard-drive" },
     Category { id: "backup", title: "Backups", description: "Nightly encrypted backups of the database and the content store to MDM_BACKUP_DIR, encrypted to the offline keys in MDM_BACKUP_RECIPIENTS.", icon: "archive" },
     Category { id: "cleanup", title: "Cleanup", description: "The nightly cleanup of replaced Windows updates, old app versions and files nothing uses any more.", icon: "trash-2" },
@@ -416,9 +434,6 @@ const fn planned(mut d: Def, by: &'static str) -> Def {
     d
 }
 
-const TRAY_WORK: &str =
-    "Tray and Android status screens (agent UI work); the console sign-in page already shows it";
-
 /// Every server setting. Order is the order on the console page.
 pub const REGISTRY: &[Def] = &[
     // Sign-in and sessions
@@ -512,9 +527,9 @@ pub const REGISTRY: &[Def] = &[
     def("enrollment.token_max_uses", "enrollment", "Enrollment token uses", "Default number of devices one token may enroll.", int(1, 10000, "devices"), Default::Int(1), Edit::Admin),
     def("enrollment.pairing_code_hours", "enrollment", "Pairing code lifetime", "How long the pairing code of a waiting device works. A code enrolls one device and is shown once; a new one can be made any time.", int(1, 720, "hours"), Default::Int(24), Edit::Admin),
     def(ALLOW_UNSIGNED_WINDOWS_AGENT, "enrollment", "Allow an unsigned Windows agent", "The Windows install command stops when the agent's MSI has no Authenticode signature. On: it warns and installs the MSI, as long as its SHA-256 is the one this server wrote into the script. An MSI whose signature is not valid is refused either way. Commands generated before a change stop working.", Kind::Boolean, Default::Bool(false), Edit::Owner),
-    def("enrollment.android_group.fully_managed", "android_groups", "Group for company Android phones", "Device group (ID) a fully managed Android phone joins when its QR code names no group. Empty: no group. Settings → Enrollment → Create a group per mode fills it.", Kind::Text { max: 36 }, Default::Str(""), Edit::Admin),
-    def("enrollment.android_group.byod_work_profile", "android_groups", "Group for personal Android phones", "Device group (ID) a personal phone with a work profile joins when its link names no group. Empty: no group.", Kind::Text { max: 36 }, Default::Str(""), Edit::Admin),
-    def("enrollment.android_group.cope_work_profile", "android_groups", "Group for company phones with personal use", "Device group (ID) a company-owned phone with a work profile joins when its QR code names no group. Empty: no group.", Kind::Text { max: 36 }, Default::Str(""), Edit::Admin),
+    def("enrollment.android_group.fully_managed", "android_groups", "Group for company Android phones", "Device group a fully managed Android phone joins when its QR code names no group. Empty: no group. Settings → Enrollment → Create a group per mode fills it.", Kind::Text { max: 36 }, Default::Str(""), Edit::Admin),
+    def("enrollment.android_group.byod_work_profile", "android_groups", "Group for personal Android phones", "Device group a personal phone with a work profile joins when its link names no group. Empty: no group.", Kind::Text { max: 36 }, Default::Str(""), Edit::Admin),
+    def("enrollment.android_group.cope_work_profile", "android_groups", "Group for company phones with personal use", "Device group a company-owned phone with a work profile joins when its QR code names no group. Empty: no group.", Kind::Text { max: 36 }, Default::Str(""), Edit::Admin),
     def("commands.expiry_days", "enrollment", "Command expiry", "Default time a command (lock, reboot, sync, message) waits for an offline device. Wipe and unenroll wait 90 days.", int(1, 90, "days"), Default::Int(7), Edit::Admin),
     def("devices.poll_secs", "enrollment", "Check-in interval", "How often devices check in when push (MQTT) is not available.", int(60, 3600, "seconds"), Default::Int(300), Edit::Admin),
     def("devices.byod_removed_after_days", "enrollment", "Personal phone likely removed after", "A personal phone with a work profile that hasn't been heard from this long (time with work apps turned off not counted) shows as Work profile likely removed. 0: never.", int(0, 365, "days"), Default::Int(30), Edit::Admin),
@@ -541,11 +556,11 @@ pub const REGISTRY: &[Def] = &[
     public(def("branding.accent_color", "branding", "Accent colour", "Colour of buttons and highlights. Empty uses the theme's colour.", Kind::Color, Default::Str(""), Edit::Admin)),
     public(def("branding.sign_in_message", "branding", "Sign-in message", "Text shown on the sign-in page, for example an acceptable-use notice.", Kind::MultiLine { max: 2000 }, Default::Str(""), Edit::Admin)),
     // Helpdesk
-    public(planned(def("helpdesk.name", "helpdesk", "Helpdesk name", "For example \"IT Service Desk\".", Kind::Text { max: 100 }, Default::Str(""), Edit::Admin), TRAY_WORK)),
-    public(planned(def("helpdesk.email", "helpdesk", "E-mail", "", Kind::Email, Default::Str(""), Edit::Admin), TRAY_WORK)),
-    public(planned(def("helpdesk.phone", "helpdesk", "Phone", "", Kind::Text { max: 40 }, Default::Str(""), Edit::Admin), TRAY_WORK)),
-    public(planned(def("helpdesk.url", "helpdesk", "Web page", "Support portal or ticket page.", Kind::Url, Default::Str(""), Edit::Admin), TRAY_WORK)),
-    public(planned(def("helpdesk.hours", "helpdesk", "Opening hours", "For example \"Mon-Fri 8:00-18:00\".", Kind::Text { max: 100 }, Default::Str(""), Edit::Admin), TRAY_WORK)),
+    public(def("helpdesk.name", "helpdesk", "Helpdesk name", "For example \"IT Service Desk\".", Kind::Text { max: 100 }, Default::Str(""), Edit::Admin)),
+    public(def("helpdesk.email", "helpdesk", "E-mail", "", Kind::Email, Default::Str(""), Edit::Admin)),
+    public(def("helpdesk.phone", "helpdesk", "Phone", "", Kind::Text { max: 40 }, Default::Str(""), Edit::Admin)),
+    public(def("helpdesk.url", "helpdesk", "Web page", "Support portal or ticket page.", Kind::Url, Default::Str(""), Edit::Admin)),
+    public(def("helpdesk.hours", "helpdesk", "Opening hours", "For example \"Mon-Fri 8:00-18:00\".", Kind::Text { max: 100 }, Default::Str(""), Edit::Admin)),
     // Reaching MyDM (docs/design/server-access-policy.md)
     def("server_access.mode", "server_access", "Addresses", "Where the addresses devices may always reach come from. Resolved: the server looks the names up every 15 minutes and the agent again on the device. Pinned: only the addresses below. Both: the addresses below and what the names resolve to.", Kind::Choice(SERVER_ACCESS_MODES), Default::Str("dynamic"), Edit::Owner),
     def("server_access.pinned", "server_access", "Pinned addresses", "IPv4 or IPv6 addresses of the server, comma-separated, for Pinned or Both. Needed when the server is reached by an address that no name resolves to, or by different addresses inside and outside the network.", Kind::Text { max: 2000 }, Default::Str(""), Edit::Owner),
@@ -561,7 +576,7 @@ pub const REGISTRY: &[Def] = &[
     env(def("network.proxy_username", "network", "Proxy user name", "Leave empty if the proxy needs no sign-in.", Kind::Text { max: 200 }, Default::Str(""), Edit::Owner), "MDM_PROXY_USER"),
     def("network.proxy_password", "network", "Proxy password", "Stored encrypted; it is never shown again.", Kind::Secret, Default::None, Edit::Owner),
     // App updates
-    def("updates.approval", "updates", "Approval", "How new versions of a newly added app source are approved.", Kind::Choice(APPROVAL), Default::Str("manual"), Edit::Admin),
+    def("updates.approval", "updates", "Approval", "How new versions of tracked apps are approved. A change reaches every app that follows this setting; an app can have its own rule on its page (Rules, Approval of new versions).", Kind::Choice(APPROVAL), Default::Str("manual"), Edit::Admin),
     def("updates.quarantine_days", "updates", "Quarantine", "Days a new upstream version waits before it can be approved automatically.", int(0, 90, "days"), Default::Int(7), Edit::Admin),
     def("updates.min_watch_hours", "updates", "Watch at least", "Hours a version must stay published upstream (not withdrawn) before it is used.", int(0, 720, "hours"), Default::Int(24), Edit::Admin),
     def("updates.keep_previous_approved", "updates", "Approved versions kept besides the current one", "For each app, how many earlier approved versions stay approved (so groups can roll back to them); older ones are retired by the nightly cleanup. 0 keeps only the current version. Each app can override it. Versions pinned for a group are always kept.", int(0, 50, "versions"), Default::Int(1), Edit::Admin),
@@ -592,7 +607,7 @@ pub const REGISTRY: &[Def] = &[
     def("agent_updates.mode", "agent_updates", "Rollout", "What devices do when a new signed agent release is published.", Kind::Choice(ROLLOUT_MODES), Default::Str("automatic"), Edit::Admin),
     def("agent_updates.delay_hours", "agent_updates", "Wait before the first devices update", "Hours after a release is published before automatic rollout starts (time to halt it).", int(0, 720, "hours"), Default::Int(0), Edit::Admin),
     def("agent_updates.spread_days", "agent_updates", "Spread the rollout over", "Days in which automatic rollout reaches every device, a growing share each hour, the same devices first every time. 0: all at once.", int(0, 60, "days"), Default::Int(0), Edit::Admin),
-    def("agent_updates.trial_group", "agent_updates", "Trial group", "Device group (name) that gets every new release first. Everyone else waits until the trial has run its time on enough of these devices without failures. Empty: no trial.", Kind::Text { max: 100 }, Default::Str(""), Edit::Admin),
+    def("agent_updates.trial_group", "agent_updates", "Trial group", "Device group that gets every new release first. Everyone else waits until the trial has run its time on enough of these devices without failures. Empty: no trial.", Kind::Text { max: 100 }, Default::Str(""), Edit::Admin),
     def("agent_updates.trial_hours", "agent_updates", "Trial lasts", "How long the trial group runs a new release before it can go further.", int(0, 720, "hours"), Default::Int(24), Edit::Admin),
     def("agent_updates.trial_min_devices", "agent_updates", "Trial devices needed", "Trial group devices that must run the new release before the trial can pass.", int(0, 1000, "devices"), Default::Int(1), Edit::Admin),
     def("agent_updates.ab_percent", "agent_updates", "A/B test share", "After the trial, this share of the fleet (B) gets the new release while the rest (A) stays on its version, so the two can be compared (updates that failed, compliance). 0: no A/B test.", int(0, 50, "%"), Default::Int(0), Edit::Admin),
@@ -600,7 +615,7 @@ pub const REGISTRY: &[Def] = &[
     def("agent_updates.require_promotion", "agent_updates", "Promote by hand", "After the trial and the A/B test, wait until an admin presses Promote on the Updates page before rolling out to everyone.", Kind::Boolean, Default::Bool(false), Edit::Admin),
     def("agent_updates.stages", "agent_updates", "Gradual stages", "Shares of the fleet in steps, e.g. 5,25,50,100, each step taking the same part of the rollout days. Empty: a share that grows every hour.", Kind::Text { max: 100 }, Default::Str(""), Edit::Admin),
     def("agent_updates.max_failure_percent", "agent_updates", "Halt when failures exceed", "Stop a release automatically when more than this share of the devices that tried it rolled back (at least two).", int(0, 100, "%"), Default::Int(10), Edit::Admin),
-    def("app_rollout.trial_group", "app_rollout", "Trial group", "Device group (name) that gets every newly approved app version first. Empty: no trial.", Kind::Text { max: 100 }, Default::Str(""), Edit::Admin),
+    def("app_rollout.trial_group", "app_rollout", "Trial group", "Device group that gets every newly approved app version first. Empty: no trial.", Kind::Text { max: 100 }, Default::Str(""), Edit::Admin),
     def("app_rollout.trial_hours", "app_rollout", "Trial lasts", "How long the trial group runs it before it can go further.", int(0, 720, "hours"), Default::Int(24), Edit::Admin),
     def("app_rollout.trial_min_devices", "app_rollout", "Trial devices needed", "Trial group devices that must have it before the trial can pass.", int(0, 1000, "devices"), Default::Int(1), Edit::Admin),
     def("app_rollout.ab_percent", "app_rollout", "A/B test share", "Share of the device groups (B) that gets it during the A/B test while the rest (A) waits, so the two can be compared. 0: no A/B test.", int(0, 50, "%"), Default::Int(0), Edit::Admin),
@@ -609,7 +624,7 @@ pub const REGISTRY: &[Def] = &[
     def("app_rollout.stages", "app_rollout", "Gradual stages", "Shares of the device groups in steps, e.g. 5,25,50,100, over the rollout days. Empty: a share that grows every hour.", Kind::Text { max: 100 }, Default::Str(""), Edit::Admin),
     def("app_rollout.spread_days", "app_rollout", "Spread the rollout over", "Days in which the gradual rollout reaches everyone. 0: at once.", int(0, 60, "days"), Default::Int(0), Edit::Admin),
     def("app_rollout.max_failure_percent", "app_rollout", "Halt when worse by", "Stop automatically when the compliant share of B falls this many points below A, or (Windows updates) when more than this share of installs fail.", int(0, 100, "%"), Default::Int(10), Edit::Admin),
-    def("os_update_rollout.trial_group", "os_update_rollout", "Trial group", "Device group (name) that gets every newly approved Windows update first. Empty: no trial.", Kind::Text { max: 100 }, Default::Str(""), Edit::Admin),
+    def("os_update_rollout.trial_group", "os_update_rollout", "Trial group", "Device group that gets every newly approved Windows update first. Empty: no trial.", Kind::Text { max: 100 }, Default::Str(""), Edit::Admin),
     def("os_update_rollout.trial_hours", "os_update_rollout", "Trial lasts", "How long the trial group runs it before it can go further.", int(0, 720, "hours"), Default::Int(24), Edit::Admin),
     def("os_update_rollout.trial_min_devices", "os_update_rollout", "Trial devices needed", "Trial group devices that must have it before the trial can pass.", int(0, 1000, "devices"), Default::Int(1), Edit::Admin),
     def("os_update_rollout.ab_percent", "os_update_rollout", "A/B test share", "Share of the devices (B) that gets it during the A/B test while the rest (A) waits, so the two can be compared. 0: no A/B test.", int(0, 50, "%"), Default::Int(0), Edit::Admin),
@@ -654,6 +669,11 @@ pub const REGISTRY: &[Def] = &[
     def("app_control.request_expiry_hours", "app_control", "Approval requests wait for", "A user's request to allow a blocked app expires when nobody decides it within this time; the user is told.", int(1, 720, "hours"), Default::Int(24), Edit::Admin),
     def("usb_control.request_expiry_hours", "app_control", "USB requests wait for", "A user's request to use a blocked USB device expires when nobody decides it within this time; the user is told.", int(1, 720, "hours"), Default::Int(24), Edit::Admin),
     def("provenance.agreement_percent", "app_control", "Usual when shared by", "Where an app comes from (channel, source, signer, what its install changes) is shown as usual on the app's page when at least this share of the devices that report it agree. Installs that differ are listed there; nothing is blocked.", int(51, 100, "%"), Default::Int(80), Edit::Admin),
+    // App packages and icons (docs/design/console-look-and-feel-icons-and-layout.md, "Build spec: icon queue, sizes and refresh")
+    def("app_icons.refresh_days", "app_icons", "Refresh icons every", "How often staging fetches the icons of tracked apps from their feeds again, and packages that couldn't be read to the end are tried again. An app's icon also follows each new version. 0 never fetches them again.", int(0, 365, "days"), Default::Int(30), Edit::Admin),
+    def("app_icons.publish", "app_icons", "Send new icons to devices", "On: when the icon of an app in the App Store changes, MyDM publishes a new version of the assigned policies that offer or install it, with nothing but the icon changed. Policies with a draft or a newer version that isn't assigned are left alone. Off: devices get a new icon with the next version you publish.", Kind::Boolean, Default::Bool(true), Edit::Admin),
+    def("app_icons.large_mb", "app_icons", "Large packages from", "Packages over this size are read only while the server has little else to do and enough free memory. Smaller ones are read at once.", int(1, 65536, "MB"), Default::Int(256), Edit::Admin),
+    def("app_icons.large_wait_hours", "app_icons", "Large packages wait at most", "After this time a large package is read even when the server is busy, with the memory that is free then.", int(1, 720, "hours"), Default::Int(24), Edit::Admin),
     // Cleanup
     def("cleanup.revoke_superseded_days", "cleanup", "Revoke replaced update approvals after", "An approved Windows update that a newer approved update replaces (for the same groups) has its approval revoked this many days after the newer one was approved. 0 never revokes.", int(0, 365, "days"), Default::Int(30), Edit::Admin),
     def("cleanup.content_grace_days", "cleanup", "Keep unused files for", "Files in the content store that no policy, approval, catalog or app version uses any more are listed (or deleted) only once they are this old.", int(1, 3650, "days"), Default::Int(30), Edit::Admin),
@@ -882,14 +902,20 @@ impl Def {
                     .map(|&(value, label)| ChoiceOption { value, label })
                     .collect(),
             },
-            Kind::Text { max } => KindView::Text { max },
+            Kind::Text { max } => KindView::Text {
+                max,
+                pick: pick_of(self.key),
+            },
             Kind::MultiLine { max } => KindView::Multiline { max },
             Kind::Url => KindView::Url,
             Kind::Email => KindView::Email,
             Kind::Color => KindView::Color,
             Kind::Language => KindView::Language,
             Kind::Secret => KindView::Secret,
-            Kind::AddressList => KindView::Text { max: 2000 },
+            Kind::AddressList => KindView::Text {
+                max: 2000,
+                pick: None,
+            },
         };
         let (status, used_by) = match self.status {
             Status::Live => ("live", None),
@@ -1520,6 +1546,31 @@ pub async fn rewrap(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Settings that name a group or a time zone tell the console what to list, and nothing else
+    /// about them changes: the value is still checked and stored as text.
+    #[test]
+    fn settings_that_name_something_say_what_to_pick_from() {
+        let pick = |key: &str| {
+            let d = REGISTRY.iter().find(|d| d.key == key).unwrap();
+            let kind = serde_json::to_value(d.describe().kind).unwrap();
+            assert_eq!(kind["type"], "text", "{key}");
+            kind.get("pick").cloned()
+        };
+        for kind in ["agent_updates", "app_rollout", "os_update_rollout"] {
+            assert_eq!(
+                pick(&format!("{kind}.trial_group")),
+                Some(json!("device_group"))
+            );
+        }
+        for mode in ["fully_managed", "byod_work_profile", "cope_work_profile"] {
+            let key = format!("enrollment.android_group.{mode}");
+            assert_eq!(pick(&key), Some(json!("device_group_id")));
+        }
+        assert_eq!(pick("locale.time_zone"), Some(json!("time_zone")));
+        // Left out, not null, where there is nothing to list.
+        assert_eq!(pick("helpdesk.name"), None);
+    }
 
     #[test]
     fn registry_is_consistent() {

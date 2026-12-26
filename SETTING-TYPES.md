@@ -82,6 +82,7 @@ Every setting a policy can carry, and where the agents carry it out. Taken from 
 | `desktop.runtime@1` Shared runtimes | ✓ | ✓ | ◐ | ◐ | — | — | — | — | — | Visual C++, .NET, ASP.NET Core and .NET Framework. Linux: .NET on Ubuntu 24.04 and 26.04 and on Rocky, Alma and RHEL 8 and 9 (x64) |
 | `linux.k3s@1` Kubernetes (k3s), one node | — | — | ✓ | ✓ | ◐ | — | — | — | — | Needs systemd, on x64 or arm64; RHEL family with SELinux enforcing: the package `k3s-selinux` first. Not tried on SUSE. Windows: Rancher Desktop through the template, not this setting |
 | `linux.k3s_app@1` Helm charts on k3s | — | — | ✓ | ✓ | ◐ | — | — | — | — | Also on a k3s installed without MyDM |
+| `linux.helm_release@1` Helm app updates | — | — | ✓ | ✓ | ◐ | — | — | — | — | Any cluster whose control plane is the device. Needs systemd. Not tried on SUSE |
 | `linux.apk_package@1` Alpine package | — | — | — | — | — | ✓ | — | — | — | `apk add` of a package from an Alpine feed |
 | `desktop.app_control@1` allow and block lists | ✓ | — | ✓ | ✓ | ◐ | ◐ | ◐ | — | — | Windows: App Control for Business (several policies need 10 1903), or AppLocker (Enterprise, Education, Server and every Windows 11 edition). Linux: fanotify everywhere; package pins only with apt or dnf |
 | `windows.remove_apps@1` remove apps | ✓ | — | — | — | — | — | — | — | — | Store apps and desktop programs |

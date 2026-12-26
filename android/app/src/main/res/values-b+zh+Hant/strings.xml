@@ -103,6 +103,8 @@
     <string name="unlock_passcode_removed">已移除螢幕鎖定密碼。請在「設定」中設定新密碼。</string>
     <string name="unlock_passcode_no_token">此裝置暫時無法重設密碼（沒有有效的重設權杖）。</string>
     <string name="unlock_not_available">此代理程式版本尚不支援 %s。</string>
+    <string name="store_required">由您的組織安裝</string>
+    <string name="store_required_waiting">等待安裝</string>
     <string name="store_intro">您的組織為此裝置提供的應用程式。無需 Google 帳戶即可安裝。</string>
     <string name="store_none">目前沒有為此裝置提供應用程式。</string>
     <string name="store_open">開啟</string>

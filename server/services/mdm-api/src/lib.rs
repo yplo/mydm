@@ -21,12 +21,14 @@ pub mod answers;
 pub mod app_approve;
 pub mod app_arch;
 pub mod app_block;
+pub mod app_bulk;
 pub mod app_control;
 pub mod app_dependencies;
 pub mod app_details;
 pub mod app_discovery;
 pub mod app_family;
 pub mod app_force;
+pub mod app_icon_publish;
 pub mod app_icons;
 pub mod app_removal;
 pub mod app_templates;
@@ -42,6 +44,7 @@ mod boot_import;
 pub mod branding;
 mod break_glass;
 pub mod cert_names;
+pub mod cert_trust;
 pub mod cleanup;
 pub mod codesign;
 pub mod company_admin;
@@ -63,6 +66,7 @@ pub mod feed_order;
 pub mod firmware;
 mod games;
 mod handlers;
+pub mod helm_apps;
 pub mod impersonate;
 pub mod ingest;
 pub mod installed_match;
@@ -77,6 +81,7 @@ pub mod os_updates;
 pub mod otp;
 pub mod pacing;
 pub mod package_icons;
+pub mod package_jobs;
 pub mod pass_through;
 pub mod password_resets;
 mod pdf;
@@ -98,6 +103,7 @@ pub mod scripts;
 pub mod security_tools;
 pub mod self_update;
 pub mod server_access;
+pub mod server_load;
 pub mod server_trust;
 pub mod services;
 pub mod setting_support;
@@ -704,6 +710,8 @@ fn v1(state: AppState) -> Router<AppState> {
         )
         .route("/devices/{id}/readiness", get(readiness::device_readiness))
         .route("/devices/{id}/setup", post(device_setup::approve))
+        .route("/devices/{id}/helm-apps", get(helm_apps::list))
+        .route("/devices/{id}/helm-apps/manage", post(helm_apps::manage))
         .route("/devices/{id}/rename", post(device_names::rename))
         .route("/devices/{id}/unlock-codes", post(policy::unlock_code))
         .route("/devices/{id}/credentials", get(vault::list))
@@ -995,6 +1003,11 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/content/{sha256}/store", post(pass_through::store))
         .route("/content/{sha256}/sign", post(codesign::sign_existing))
         .route("/apps", get(apps::list_apps))
+        // Several apps at once, from the ticked rows of the catalogue.
+        .route("/apps/add-to-policy", post(app_bulk::add))
+        .route("/apps/remove-from-policies", post(app_bulk::remove))
+        .route("/apps/approval-rule", post(app_bulk::approval_rule))
+        .route("/apps/urgent", post(app_bulk::urgent))
         .route(
             "/app-feeds",
             get(app_updates::list_feeds).post(app_updates::create_feed),
@@ -1158,6 +1171,9 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/apps/play", get(play::list).post(play::add))
         .route("/apps/{id}", get(apps::get_app).patch(apps::edit_app))
         .route("/apps/{id}/icon", get(apps::app_icon))
+        .route("/package-jobs", get(package_jobs::list))
+        .route("/package-jobs/{package}", get(package_jobs::one))
+        .route("/package-jobs/{package}/run", post(package_jobs::run))
         .route("/apps/{id}/provenance", get(provenance::app))
         .route("/apps/{id}/usual-origin", get(provenance::usual_origin))
         .route("/apps/{id}/files", get(allowed_files::app))
@@ -1244,6 +1260,10 @@ fn v1(state: AppState) -> Router<AppState> {
             delete(app_discovery::remove_block),
         )
         .route("/app-updates/sources/import", post(app_discovery::import))
+        .route(
+            "/app-updates/follow-approval",
+            post(app_updates::follow_approval),
+        )
         // Application templates: free apps by category, applied to a group.
         .route("/app-templates", get(app_templates::list))
         .route("/app-templates/{id}", get(app_templates::get))
@@ -1420,6 +1440,7 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/settings/requests/{id}/approve", post(settings::approve))
         .route("/settings/requests/{id}/deny", post(settings::deny))
         .route("/me", get(tokens::me))
+        .route("/me/roles", get(roles::rights))
         .route("/me/preferences", put(tokens::put_preferences))
         .route("/audit", get(tokens::audit))
         .route("/api-tokens", get(tokens::list).post(tokens::create))

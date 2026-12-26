@@ -5,8 +5,8 @@
 import { describe, expect, it } from "vitest";
 import type { CatalogApp } from "./apps";
 import type { Setting } from "./api";
-import { modeOf, modesFor, withMode } from "./policyAppRow";
-import { isPublished, waitingApps, waitingState } from "./policyApps";
+import { APP_CASES, modeOf, modesFor, outcome, withMode } from "./policyAppRow";
+import { isPublished, removedApps, waitingApps, waitingCounts, waitingState } from "./policyApps";
 
 type Waiting = NonNullable<CatalogApp["waiting_policies"]>[number];
 const app = (id: string, waiting?: Waiting[], source: object = {}): CatalogApp => ({
@@ -36,6 +36,25 @@ describe("waitingApps", () => {
   });
 });
 
+describe("removedApps", () => {
+  it("lists what the published version still has and the editor took out", () => {
+    const [a, b] = ["01a2a8c5-aa2f-74aa-9ad2-5a798cc1e4ac", "01a2a8e2-3918-7280-955f-7137804312ee"];
+    const of = (id: string) => setting("desktop.store_app@1", { mdm: { app_id: id } });
+    const catalog = [app(a), app(b)];
+    expect(removedApps([of(a)], [of(a), of(b)], catalog).map((x) => x.id)).toEqual([b]);
+    // Changed from the store to installing it: still there.
+    expect(removedApps([of(a), setting("desktop.applications@1", { mdm: { app_id: b } })], [of(a), of(b)], catalog)).toEqual([]);
+    expect(removedApps([of(a)], null, catalog)).toEqual([]);
+  });
+});
+
+describe("waitingCounts", () => {
+  it("counts per policy what the policy's page lists as pending, not finished adds", () => {
+    const n = waitingCounts([app("a", [at("office", "store"), at("lab", "install")]), app("b", [at("office", "install", "failed")]), app("c", [at("office", "install", "added")]), app("d")]);
+    expect([...n]).toEqual([["office", 2], ["lab", 1]]);
+  });
+});
+
 describe("waitingState", () => {
   const state = (more: Partial<Waiting>, source: object = {}) => waitingState(app("a", [], source), at("office", "install", "waiting", more));
   it("says when the quarantine ends and whether an approval is still needed", () => {
@@ -61,6 +80,16 @@ describe("isPublished", () => {
     expect(isPublished(v("remove"), [v("install")])).toBe(false);
     expect(isPublished(v("install"), [])).toBe(false);
     expect(isPublished(v("install"), null)).toBe(false);
+  });
+});
+
+describe("the table that compares the modes", () => {
+  // Kept in step with the agent: plugins/applications.rs, Applications::apply and AppUpgrade::apply.
+  it("says what the agent does with each mode", () => {
+    const column = (m: "upgrade" | "install" | "store") => APP_CASES.map((c) => outcome(m, c));
+    expect(column("upgrade")).toEqual(["Nothing happens", "Updated automatically", "Left alone", "Stays uninstalled"]);
+    expect(column("install")).toEqual(["Installed automatically", "Updated automatically", "Back to the policy's version", "Installed again"]);
+    expect(column("store")).toEqual(["People install it", "People update it", "Left alone", "Stays uninstalled"]);
   });
 });
 

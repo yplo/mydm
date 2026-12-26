@@ -11,6 +11,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@mermaid-js/diagram-flowchart": "13.0.0",
+    "@mermaid-js/mermaid-base": "13.0.0",
     "lucide-react": "^1.82.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

@@ -135,6 +135,8 @@
     <string name="unlock_not_available">%s is not available on this agent version yet.</string>
 
     <!-- App store -->
+    <string name="store_required">Installed by your organization</string>
+    <string name="store_required_waiting">Waiting to be installed</string>
     <string name="store_intro">Apps your organization offers for this device. They install without a Google account.</string>
     <string name="store_none">No apps are offered to this device right now.</string>
     <string name="store_open">Open</string>

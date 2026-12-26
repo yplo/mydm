@@ -1,6 +1,6 @@
 # mdm-pkgicon: app icons from packages
 
-Reads an app's icon out of its package on the server, in pure Rust: APK (ready-made pictures and adaptive icons, which it draws), EXE, MSI, `.deb` and `.rpm`. In an installer (NSIS, Inno Setup, WiX, 7-Zip, cabinets, zip) it searches every program for the one with the most different icons. The answer is always a square PNG of at most 256 pixels that this crate drew itself. Design: [Build spec: app icons from packages](../../../docs/design/console-look-and-feel-icons-and-layout.md#build-spec-app-icons-from-packages).
+Reads an app's icon out of its package on the server, in pure Rust: APK (ready-made pictures and adaptive icons, which it draws), EXE, MSI, `.deb` and `.rpm`. In an installer (NSIS, Inno Setup, WiX, 7-Zip, cabinets, zip) it searches every program for the one with the most different icons. The answer is always square PNGs that this crate drew itself, one for each size in the package, at most 512 pixels, the largest first. Design: [Build spec: app icons from packages](../../../docs/design/console-look-and-feel-icons-and-layout.md#build-spec-app-icons-from-packages).
 
 <!-- toc:begin -->
 **Contents**
@@ -40,7 +40,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `apk.rs` | The launcher icon of an APK: `android:icon` in the manifest names a resource with a picture per screen density and, since Android 8, an adaptive icon of two layers. |
 | `inno.rs` | Installers made with Inno Setup: the files are packed one after another into a stream that starts with its own mark. |
 | `inside.rs` | What is inside an installer: an EXE that installs an app carries it in an archive (NSIS, Inno Setup, a 7-Zip, cabinet or zip archive, an MSI), which is found by its first bytes. |
-| `lib.rs` | An app's icon from its package, on the server (docs/design/console-look-and-feel-icons-and-layout.md, "Build spec: app icons from packages"): APK, EXE, MSI, .deb and .rpm in, a square PNG of at most 256 pixels out. |
+| `lib.rs` | An app's icon from its package, on the server (docs/design/console-look-and-feel-icons-and-layout.md, "Build spec: app icons from packages"): APK, EXE, MSI, .deb and .rpm in, a square PNG of at most 512 pixels out, and the smaller sizes … |
 | `limits.rs` | Reading a package in a process of its own, with limits that end it: running out of memory or of stack, and a decoder that never ends, can't be caught inside a process. |
 | `linux.rs` | The icon of a .deb or .rpm: the one its first visible desktop file names. |
 | `msi_icon.rs` | The icon of an MSI is that of a program it installs, out of the cabinet inside it: the one with the most different icons, which is the app itself rather than a tool beside it. |

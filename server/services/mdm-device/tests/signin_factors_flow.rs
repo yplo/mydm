@@ -81,6 +81,11 @@ async fn dev(
 
 fn totp_code(secret_b32: &str, offset: i64) -> String {
     let s = otp::base32_decode(secret_b32).unwrap();
+    // The server takes a code at most one step old. Close to the end of a step the code from the
+    // step before runs out on its way there, so wait for the next step.
+    while offset < 0 && chrono::Utc::now().timestamp() % 30 >= 25 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
     otp::hotp(&s, (chrono::Utc::now().timestamp() / 30 + offset) as u64, 6)
 }
 

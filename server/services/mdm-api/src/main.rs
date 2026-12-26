@@ -13,7 +13,7 @@ fn main() -> anyhow::Result<()> {
     let mut args = std::env::args_os().skip(1);
     let what = args.next();
     if what.as_ref().is_some_and(|a| a == package_icons::READ_ONE) {
-        mdm_pkgicon::limits::read_one(args.next().context("which package?")?);
+        return package_icons::read_one(args);
     }
     if what.is_some_and(|a| a == package_icons::READ_PICTURE) {
         use mdm_core::app_icon::{MAX_BYTES, MAX_PX};
@@ -285,6 +285,7 @@ async fn serve() -> anyhow::Result<()> {
     mdm_db::boot_downloads::fail_interrupted_copies(&state.pool, state.tenant_id).await?;
     // Icons inside app packages.
     mdm_api::package_icons::spawn(state.clone());
+    mdm_api::app_icon_publish::spawn(state.clone());
     mdm_api::app_icons::spawn(state.clone());
     // Icons staging found on web apps' sites.
     mdm_api::web_app_detect::spawn(state.clone());

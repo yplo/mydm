@@ -5,8 +5,8 @@
 // states and the light/dark theme. Icons come from lucide-react (ISC), bundled at build time, so the
 // console needs no network for them (offline first, AGENTS.md §3).
 
-import { Fragment, useEffect, useState, type ReactNode, type SVGProps } from "react";
-import { CircleAlert, CircleCheck, CircleDashed, CircleX, Clock, Info, Languages, Monitor, Moon, Sun, type LucideIcon } from "lucide-react";
+import { Fragment, useEffect, useId, useState, type ReactNode, type SVGProps } from "react";
+import { ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleX, Clock, Info, Languages, Monitor, Moon, Sun, type LucideIcon } from "lucide-react";
 
 import { chooseLanguage, LANGUAGES, savedChoice, t } from "./i18n";
 import { mayOpen, objectHref, type Openable } from "./navTree";
@@ -212,23 +212,86 @@ export function Note({ tone = "info", children }: { tone?: "info" | "bad" | "ok"
 // ---- frames ----
 
 /** A card on a page, with an optional icon and actions on the right of its title. */
-export function Section({ title, icon: I, actions, children, className }: { title: ReactNode; icon?: LucideIcon; actions?: ReactNode; children: ReactNode; className?: string }) {
+export function Section({ title, icon: I, actions, children, className, fold }: { title: ReactNode; icon?: LucideIcon; actions?: ReactNode; children: ReactNode; className?: string; fold?: Fold }) {
+  const [open, toggle] = useFold(fold);
+  const id = useId();
+  if (!fold)
+    return (
+      <section className={className}>
+        <div className="section-head">
+          <h2>
+            {I && <I size={18} aria-hidden="true" />}
+            {title}
+          </h2>
+          {actions && <div className="section-actions">{actions}</div>}
+        </div>
+        {children}
+      </section>
+    );
   return (
-    <section className={className}>
+    <section className={[className, "foldable", !open && "folded"].filter(Boolean).join(" ")}>
       <div className="section-head">
         <h2>
-          {I && <I size={18} aria-hidden="true" />}
-          {title}
+          <button type="button" className="fold-button" aria-expanded={open} aria-controls={id} onClick={toggle}>
+            <ChevronRight size={16} aria-hidden="true" className="fold-arrow" />
+            {I && <I size={18} aria-hidden="true" />}
+            <span>{title}</span>
+          </button>
         </h2>
-        {actions && <div className="section-actions">{actions}</div>}
+        {!open && fold.summary && <div className={fold.attention ? "fold-summary warn-text" : "fold-summary"}>{fold.summary}</div>}
+        {open && actions && <div className="section-actions">{actions}</div>}
       </div>
-      {children}
+      {/* Hidden, not taken away: what was typed in it stays. */}
+      <div id={id} hidden={!open}>
+        {children}
+      </div>
     </section>
   );
 }
 
+/** A section that opens and closes. */
+export interface Fold {
+  /** Its name among the sections a person opened or closed; this browser remembers them. */
+  id: string;
+  /** Closed until opened. */
+  closed?: boolean;
+  /** Shown beside the title while it is closed. */
+  summary?: ReactNode;
+  /** Something in it needs a person: open at first, and the summary stands out when closed. */
+  attention?: boolean;
+}
+
+const FOLDS = "mydm.sections";
+
+function savedFolds(): Record<string, boolean> {
+  try {
+    return JSON.parse(localStorage.getItem(FOLDS) ?? "{}") as Record<string, boolean>;
+  } catch {
+    return {};
+  }
+}
+
+/** Whether a section is open: as the person left it, else open unless `closed` and nothing needs attention. */
+export function foldOpen(fold: Pick<Fold, "id" | "closed" | "attention">, saved: Record<string, boolean>): boolean {
+  return saved[fold.id] ?? (!fold.closed || !!fold.attention);
+}
+
+function useFold(fold?: Fold): [boolean, () => void] {
+  const [set, setSet] = useState<boolean | undefined>(() => (fold ? savedFolds()[fold.id] : undefined));
+  const open = !fold || foldOpen(fold, set === undefined ? {} : { [fold.id]: set });
+  const toggle = () => {
+    setSet(!open);
+    try {
+      localStorage.setItem(FOLDS, JSON.stringify({ ...savedFolds(), [fold!.id]: !open }));
+    } catch {
+      /* private window: it is only not remembered */
+    }
+  };
+  return [open, toggle];
+}
+
 /** Title of the current page. */
-export function PageHeader({ icon: I, title, subtitle, trail }: { icon: LucideIcon; title: string; subtitle?: string; trail?: string[] }) {
+export function PageHeader({ icon: I, title, subtitle, trail, help }: { icon: LucideIcon; title: string; subtitle?: string; trail?: string[]; help?: ReactNode }) {
   return (
     <header className="page-head">
       <span className="page-icon">
@@ -236,7 +299,10 @@ export function PageHeader({ icon: I, title, subtitle, trail }: { icon: LucideIc
       </span>
       <div>
         {!!trail?.length && <div className="page-trail">{trail.join(" / ")}</div>}
-        <h1>{title}</h1>
+        <div className="page-title">
+          <h1>{title}</h1>
+          {help}
+        </div>
         {subtitle && <p>{subtitle}</p>}
       </div>
     </header>

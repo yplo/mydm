@@ -735,12 +735,14 @@ Runs on the server: works the same for devices of every operating system.
 
 Templates that turn a Linux or Windows machine into a container host. Linux: a single-node Kubernetes (k3s) from the MDM's content store, updated one minor version at a time, plus Docker or Podman from the distribution. Windows 10 and 11: WSL and Rancher Desktop with the Docker engine and k3s. An add-on puts a GitLab Runner on k3s that starts a pod per job up to a limit, with an image that holds the build tools; another installs build tools on the machine itself. The runner's token never enters MyDM: it is put on the cluster once, and MyDM waits for it.
 
+Helm apps someone installed by hand are found too, on any Kubernetes whose control plane is the device. **Track** watches the publisher's chart for new versions, and **Manage** updates the app under the same quarantine, approval and rollout rules as other apps. The settings it was installed with stay as they are and never leave the cluster, running GitLab jobs finish first, and when the new version isn't ready in time the old one comes back.
+
 <!-- os:container-hosts-and-gitlab-runners:begin -->
 | Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
 | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
 | ✓ | ✓ | ✓ | ✓ | ◐ | — | — | — | — |
 
-**Guide:** [Container hosts and GitLab runners](docs/CONTAINER-HOSTS.md) · **Setting types:** `linux.k3s@1`, `linux.k3s_app@1`, `desktop.runtime@1`
+**Guide:** [Container hosts and GitLab runners](docs/CONTAINER-HOSTS.md) · **Setting types:** `linux.k3s@1`, `linux.k3s_app@1`, `linux.helm_release@1`, `desktop.runtime@1`
 <!-- os:container-hosts-and-gitlab-runners:end -->
 
 ### Package browser
@@ -1211,7 +1213,7 @@ Runs on the server: works the same for devices of every operating system.
 
 ### Web console
 
-Web console in a light and a dark theme, for desktop, tablet and phone screens: devices, policies, groups, commands, apps, enrollment QR codes and one-liners, signing keys, access and audit. Guide: [The web admin console](docs/WEB-ADMIN.md).
+Web console in a light and a dark theme, for desktop, tablet and phone screens: devices, policies, groups, commands, apps, enrollment QR codes and one-liners, signing keys, access and audit. An info icon beside each page's title opens a diagram of how the page's process works, with the steps you can do, those you can't and which roles can. Guide: [The web admin console](docs/WEB-ADMIN.md).
 
 <!-- os:web-console:begin -->
 Runs on the server: works the same for devices of every operating system.

@@ -17,6 +17,7 @@ import { StrictMode, useEffect, useRef, useState } from "react";
 import { SaveDock } from "./saveBar";
 import { createRoot } from "react-dom/client";
 import { api, getToken, setToken, shareSession, signOut } from "./api";
+import { forgetPicks } from "./selection";
 import { AboutPage } from "./about";
 import { ApiDocsPage } from "./apiDocsView";
 import { Audit, can, MyFactors, type Me } from "./access";
@@ -46,6 +47,7 @@ import { DriverPackages } from "./driverPackages";
 import { FirmwareUpdates } from "./firmwareUpdates";
 import { PolicyCompare } from "./policyCompare";
 import { DeviceDetail, Devices, Enrollment, Groups, Policies, PolicyEditor } from "./pages";
+import { ProcessButton } from "./processView";
 import { applySavedTheme, LanguageSwitch, Note, PageHeader, ThemeSwitch } from "./ui";
 import { ServerStatusOverlay } from "./systemStatus";
 import { useNarrowLayout } from "./narrow";
@@ -140,6 +142,7 @@ function App() {
         .catch(() => setSigned(false));
   }, [signed]);
   if (!signed || !getToken()) {
+    forgetPicks();
     if (wizard === undefined) return null;
     if (wizard)
       return (
@@ -245,7 +248,7 @@ function App() {
       body = <AppsPage args={route.split("/").slice(1)} go={go} can={(p) => can(me, p)} />;
       break;
     case "app":
-      body = <AppPage id={arg} go={go} />;
+      body = <AppPage id={arg} go={go} can={(p) => can(me, p)} />;
       break;
     case "app-update":
       body = <AppUpdateRedirect id={arg} />;
@@ -284,14 +287,15 @@ function App() {
       body = <CredentialRequestsPage />;
       break;
     case "settings":
-      body = <SettingsPage section={arg} go={go} can={(p) => can(me, p)} />;
+      body = <SettingsPage section={arg} fix={route.split("?")[0].split("/")[2]} go={go} can={(p) => can(me, p)} />;
       break;
     default:
       body = <Devices go={go} route={route} />;
   }
   const nav = visibleNav(NAV, (p) => can(me, p));
   const path = page === "about" || page === "account" ? [] : navPath(nav, route);
-  const info = pageInfo(path);
+  // A page the menu hides for want of permissions still has its title and its process diagram.
+  const info = pageInfo(path.length ? path : navPath(NAV, route));
   // Detail pages (one device, one policy) carry their own title.
   const header = page !== "device" && page !== "policy" && page !== "app-update" && page !== "app" && page !== "end-user" && page !== "account" && page !== "about" && page !== "api-docs";
   const who = me?.impersonating ? me.impersonating.username : me ? (me.actor.startsWith("user:") ? me.actor.slice(5) : me.actor.split(":")[0]) : "";
@@ -359,7 +363,7 @@ function App() {
         {can(me, "setting.edit") && <UpgradeBanner route={route} />}
         {can(me, "key.view") && <CertHealthBanner route={route} />}
         {can(me, "ransomware.view") && <RansomwareWarning route={route} />}
-        {header && info && <PageHeader icon={info.icon} title={info.title} subtitle={info.subtitle} trail={info.trail} />}
+        {header && info && <PageHeader icon={info.icon} title={info.title} subtitle={info.subtitle} trail={info.trail} help={<ProcessButton key={page} route={route} me={me} />} />}
         {header && <PartStrip path={path} />}
         {body}
         <SaveDock />

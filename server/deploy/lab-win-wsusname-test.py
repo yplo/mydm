@@ -11,7 +11,9 @@ The server (`labs/wsusname.env`) stands behind Nginx Proxy Manager with two host
 them up: `mydm.test` (console, a throwaway certificate) and `mydm-device.mydm.test` (devices,
 MyDM's own certificate, `device.conf`). The VM knows only `mydm.test`, through its hosts file, and
 reaches the proxy through an SSH reverse tunnel. A second agent copy (this branch's debug build)
-enrolls, and the group's Settings policy points Windows Update at MyDM; then Windows itself scans.
+enrolls, and the group's Settings policy points Windows Update at MyDM. Windows Update must use the
+new address without a restart of the PC (the agent restarts its service). Then the approved update is
+taken off the VM, and Windows itself finds, downloads and installs it from MyDM over https.
 
 With `links` instead of a VM name it needs no VM: it takes the PC of an earlier run, walks Windows
 Update's requests itself and downloads the files of the approved update through the links it gets.
@@ -60,7 +62,7 @@ WU = r"HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate"
 SCAN = "& C:\\Users\\lab\\wsus.ps1 scan"
 passed = failed = 0
 # The run gives the VM back after this long, whatever it waits for: every command gets what is left.
-END = time.time() + 60 * int(os.environ.get("LIMIT_MINUTES", "50"))
+END = time.time() + 60 * int(os.environ.get("LIMIT_MINUTES", "120"))
 cleaning = False
 unlimited_run = subprocess.run
 
@@ -305,6 +307,8 @@ def vm_free():
     return None
 
 
+# Git's ssh and scp: Windows' own ignore the key file, which other accounts may read.
+os.environ["PATH"] = os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "Git", "usr", "bin") + os.pathsep + os.environ["PATH"]
 OPTS = ["-i", KEY, "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "LogLevel=ERROR",
         "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null"]
 
@@ -313,17 +317,20 @@ def address():
     """The VM's address: from VMware Tools, which come up late, or from VMware's DHCP leases."""
     mac = re.search(r'ethernet0\.generatedAddress = "([^"]+)"', open(VMX, encoding="utf-8", errors="replace").read()).group(1)
     leases = os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"), "VMware", "vmnetdhcp.leases")
+    said = "no address"
     for _ in range(90):
         found = [vmrun("getGuestIPAddress", VMX, check=False)]
         if os.path.exists(leases):
             text = open(leases, encoding="utf-8", errors="replace").read()
             found += [m.group(1) for m in re.finditer(r"lease ([\d.]+) \{(.*?)\n\}", text, re.S) if mac.lower() in m.group(2).lower()][::-1]
         for a in found:
-            if re.fullmatch(r"[\d.]+", a) and subprocess.run(["ssh", *OPTS, f"lab@{a}", "hostname"], capture_output=True,
-                                                             stdin=subprocess.DEVNULL, timeout=60).returncode == 0:
-                return a
+            if re.fullmatch(r"[\d.]+", a):
+                r = subprocess.run(["ssh", *OPTS, f"lab@{a}", "hostname"], capture_output=True, stdin=subprocess.DEVNULL, timeout=60)
+                if r.returncode == 0:
+                    return a
+                said = f"{a}: {r.stderr.decode(errors='replace').strip()[-400:]}"
         time.sleep(10)
-    raise RuntimeError("the VM didn't answer over SSH within 15 minutes")
+    raise RuntimeError(f"the VM didn't answer over SSH within 15 minutes: {said}")
 
 
 def vm(cmd, timeout=1200, stdin=None):
@@ -343,12 +350,88 @@ def agent(args):
     return vm(f"$env:MDM_AGENT_SOCKET='{PIPE}'; & '{BIN}\\mdm-agent.exe' --dir '{DIR}' {args} 2>&1 | Out-String")
 
 
+def as_system(ps, timeout=1500):
+    """Output of PowerShell run by the SYSTEM account, as the installed agent runs: Windows Update
+    refuses its installer to a session over the network, so over SSH the agent can't ask it."""
+    ps = base64.b64encode(ps.encode("utf-16-le")).decode()
+    return vm(f"$o = 'C:\\Windows\\Temp\\wsusname-out.txt'; Remove-Item $o, \"$o.done\" -ErrorAction SilentlyContinue; "
+              f"$a = New-ScheduledTaskAction -Execute cmd.exe -Argument \"/c powershell.exe -NoProfile -EncodedCommand {ps} > $o 2>&1 & echo x > $o.done\"; "
+              "Register-ScheduledTask -TaskName 'wsusname step' -Action $a -User SYSTEM -RunLevel Highest -Force | Out-Null; "
+              "Start-ScheduledTask 'wsusname step'; "
+              f"for ($t = 0; -not (Test-Path \"$o.done\") -and $t -lt {timeout}; $t += 2) {{ Start-Sleep 2 }}; "
+              "Unregister-ScheduledTask 'wsusname step' -Confirm:$false; Get-Content $o -Raw", timeout + 60)
+
+
+def sync():
+    return as_system(f"$env:MDM_AGENT_SOCKET='{PIPE}'; & '{BIN}\\mdm-agent.exe' --dir '{DIR}' sync | Out-String")
+
+
 def open_tunnel():
     global tunnel
     tunnel = subprocess.Popen(["ssh", *OPTS, "-o", "ServerAliveInterval=15", "-o", "ExitOnForwardFailure=yes", "-N",
                                "-R", f"127.0.0.1:443:127.0.0.1:{PROXY_PORT}", f"lab@{ip}"], stdin=subprocess.DEVNULL)
     time.sleep(4)
     ok(tunnel.poll() is None, "tunnel to the proxy")
+
+
+SERVICE = "Get-CimInstance Win32_Service -Filter \"Name='wuauserv'\" | ForEach-Object { $_.State + ' ' + $_.ProcessId }"
+PACKAGES = ("Get-WindowsPackage -Online | Where-Object { $_.PackageName -like 'Package_for_DotNetRollup*' } | "
+            "ForEach-Object { $_.PackageName + ' ' + $_.PackageState }")
+
+
+def restart_pc():
+    global ip
+    booted = "(Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString('o')"
+    old = vm(booted)
+    vm("Restart-Computer -Force")
+    tunnel.terminate()
+    time.sleep(30)
+    ip = address()
+    ok(vm(booted) != old, "the PC restarted")
+    open_tunnel()
+
+
+def busy_check():
+    """The agent's own question whether Windows works on updates, as the source has it."""
+    src = open(os.path.join(ROOT, "agent", "mdm-agent", "src", "plugins", "update_source.rs"), encoding="utf-8").read()
+    return re.sub(r"\\\r?\n\s*", "", re.search(r'const BUSY: &str = "(.*?)";', src, re.S).group(1))
+
+
+def installs():
+    """The approved update, taken off the VM first, comes back through Windows Update from MyDM."""
+    print("   before:", vm(PACKAGES), flush=True)
+    for _ in range(3):  # a newer .NET update than the approved one brings that one back when it goes
+        vm("Get-WindowsPackage -Online | Where-Object { $_.PackageName -like 'Package_for_DotNetRollup*' -and $_.PackageState -eq 'Installed' } | "
+           "ForEach-Object { dism.exe /Online /Remove-Package \"/PackageName:$($_.PackageName)\" /Quiet /NoRestart | Out-Null }; "
+           "Stop-Service wuauserv -Force; Remove-Item C:\\Windows\\SoftwareDistribution\\Download\\* -Recurse -Force -ErrorAction SilentlyContinue", 1800)
+        restart_pc()
+        print("   now:", vm(PACKAGES), flush=True)
+        out = vm(SCAN, 1500)
+        print("   scan:", out[:600], flush=True)
+        if "KB5127690" in out:
+            break
+    if not ok("KB5127690" in out, "Windows Update finds the approved update on MyDM"):
+        return
+    # The agent's own question, asked by SYSTEM every 5 seconds while Windows Update installs.
+    asked = "C:\\Windows\\Temp\\wsusname-asked.txt"
+    loop = base64.b64encode((f"while (-not (Test-Path '{asked}.stop')) {{ & {{ {busy_check()} }} | Out-File '{asked}' -Append; Start-Sleep 5 }}").encode("utf-16-le")).decode()
+    vm(f"Remove-Item '{asked}*' -ErrorAction SilentlyContinue; $a = New-ScheduledTaskAction -Execute powershell.exe -Argument '-NoProfile -EncodedCommand {loop}'; "
+       "Register-ScheduledTask -TaskName 'wsusname ask' -Action $a -User SYSTEM -RunLevel Highest -Force | Out-Null; Start-ScheduledTask 'wsusname ask'")
+    out = vm("& C:\\Users\\lab\\wsus.ps1 install", 3000)
+    said = vm(f"New-Item '{asked}.stop' | Out-Null; Start-Sleep 8; Unregister-ScheduledTask 'wsusname ask' -Confirm:$false; Get-Content '{asked}'").split()
+    print("  ", out[:900], flush=True)
+    print("   the agent's question during it:", {w: said.count(w) for w in sorted(set(said))}, flush=True)
+    print("   Windows Update's log:", vm("Get-WinEvent -FilterHashtable @{LogName='System';ProviderName='Microsoft-Windows-WindowsUpdateClient';StartTime=(Get-Date).AddHours(-1)} | "
+          "Sort-Object RecordId | ForEach-Object { '{0:HH:mm:ss} {1}' -f $_.TimeCreated, $_.Id }"), flush=True)
+    ok("download result=2" in out, "Windows Update downloaded it over https from the console's name")
+    ok("install result=2" in out, "and installed it")
+    ok("installing" in said, "the agent would not have restarted the service during the install")
+    restart_pc()
+    out = vm(PACKAGES)
+    print("   after:", out, flush=True)
+    ok("Installed" in out, "the update is installed after the restart")
+    out = vm(SCAN, 1500)
+    ok("result=2" in out and "KB5127690" not in out, "and Windows Update doesn't offer it again")
 
 
 def on_the_vm(group, update):
@@ -366,6 +449,10 @@ def on_the_vm(group, update):
     out = vm(SCAN, 1500)
     print("   with the old address:", out[:400], flush=True)
     ok("failed 0x" in out, "with the devices' name Windows Update can't reach MyDM (the reported fault)")
+    print("   the agent's question over SSH:", vm(busy_check())[:300], flush=True)
+    print("   and asked by SYSTEM:", as_system(busy_check())[:300], flush=True)
+    was = vm(SERVICE)
+    ok(was.startswith("Running"), f"Windows Update's service runs with the old address ({was})")
     vm(f"Move-Item C:\\Users\\lab\\a.exe '{BIN}\\mdm-agent.exe' -Force")
     token = api("/enrollment-tokens", {"platform": "windows", "device_group_id": group})["token"]
     pin = open(os.path.join(LAB, "ca_sha256.txt")).read().strip()
@@ -376,9 +463,9 @@ def on_the_vm(group, update):
     dev = next((d["id"] for d in api(f"/devices?device_group_id={group}")["items"] if d.get("status") == "active"), None)
     if not ok(dev, "the agent enrolled with only the console's name in DNS"):
         return
-    out = agent("sync")
-    ok("windows.update_source@1" in out, "the group's Settings policy brings the update server")
-    print("  ", "\n   ".join(x for x in out.splitlines() if "update" in x)[:900], flush=True)
+    synced = sync()
+    ok("windows.update_source@1" in synced, "the group's Settings policy brings the update server")
+    print("  ", "\n   ".join(x for x in synced.splitlines() if "update" in x)[:900], flush=True)
     server_url = vm(f"(Get-ItemProperty '{WU}').WUServer")
     ok(server_url.rstrip("/") == f"https://{NAME}", f"Windows Update is pointed at the console's name ({server_url})")
     status = agent("status")
@@ -387,51 +474,30 @@ def on_the_vm(group, update):
     out = agent("netcheck --json")
     print("  ", out[:1500], flush=True)
     open(os.path.join(LAB, "netcheck.json"), "w", encoding="utf-8").write(out)
+    before = sql("SELECT count(*) FROM wsus_clients WHERE last_sync_at IS NOT NULL")
+    # The agent holds the restart of Windows Update's service back while Windows works on updates.
+    since = time.time()
+    while "once its service restarts" in synced and time.time() - since < 900:
+        print(f"   after {int(time.time() - since)} s the service still has to wait:",
+              next((x for x in synced.splitlines() if "once its service" in x), "")[-300:], flush=True)
+        time.sleep(30)
+        synced = sync()
+    now = vm(SERVICE)
+    print(f"   Windows Update's service before: {was}; now: {now}", flush=True)
+    ok(now != was, f"the agent restarted Windows Update's service ({int(time.time() - since)} s after the change)")
+    sync()
+    ok(vm(SERVICE) in (now, "Stopped 0"), "and only once: the next round leaves it alone")
+    out = vm(SCAN, 1500)
+    print("   scan:", out[:600], flush=True)
+    ok("result=2" in out, "Windows Update's own scan against MyDM succeeded without a restart of the PC")
+    after = sql(f"SELECT count(*) FROM wsus_clients WHERE device_id = '{dev}' AND last_sync_at IS NOT NULL")
+    ok(after == "1", f"the server saw this PC's Windows Update sync (before {before}, now {after})")
     # Approve the update now: the agent copy has no service and doesn't sync again, so it leaves the
     # update to Windows Update, as in lab-wsus-setup.py. The Settings policy stays on the group.
     held = api(f"/device-groups/{group}/policies")["assignments"]
     held = [{k: a[k] for k in ("policy_id", "version", "priority")} for a in held]
     api(f"/device-groups/{group}/policies", {"assignments": held + [update]}, "PUT")
-    # A Windows Update service that is already running can keep the address it read before. Measure
-    # for 8 minutes whether it notices the new one by itself, then restart the PC.
-    before = sql("SELECT count(*) FROM wsus_clients WHERE last_sync_at IS NOT NULL")
-    keys = (f"$p = Get-ItemProperty '{WU}'; $p.WUServer + ' ' + $p.WUStatusServer + ' UseWUServer=' + (Get-ItemProperty '{WU}\\AU').UseWUServer; "
-            "Get-CimInstance Win32_Service -Filter \"Name='wuauserv'\" | ForEach-Object { $_.State + ' pid ' + $_.ProcessId + ' since ' + "
-            "(Get-Process -Id $_.ProcessId).StartTime }")
-    print("  ", vm(keys), flush=True)
-    since = time.time()
-    while True:
-        out = vm(SCAN, 1500)
-        print(f"   scan after {int(time.time() - since)} s:", out[:600], flush=True)
-        if "result=2" in out or time.time() - since > 480:
-            break
-        time.sleep(60)
-    print("  ", vm(keys), flush=True)
-    if "result=2" not in out:
-        print(f"   RESULT: not noticed within {int(time.time() - since)} s; restarting the PC", flush=True)
-        booted = "(Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString('o')"
-        old = vm(booted)
-        vm("Restart-Computer -Force")
-        tunnel.terminate()
-        time.sleep(30)
-        ip = address()
-        ok(vm(booted) != old, "the PC restarted")
-        open_tunnel()
-        out = vm(SCAN, 1500)
-        print("   scan after the restart of the PC:", out[:900], flush=True)
-        print("  ", vm(keys), flush=True)
-        ok("result=2" in out, "a restart of the PC is enough")
-        if "result=2" not in out:
-            vm("Restart-Service wuauserv -Force")
-            out = vm(SCAN, 1500)
-            print("   scan after restarting the service:", out[:900], flush=True)
-    ok("result=2" in out, "Windows Update's own scan against MyDM succeeded")
-    after = sql(f"SELECT count(*) FROM wsus_clients WHERE device_id = '{dev}' AND last_sync_at IS NOT NULL")
-    ok(after == "1", f"the server saw this PC's Windows Update sync (before {before}, now {after})")
-    if "updates=0" not in out and "result=2" in out:
-        out = vm("& C:\\Users\\lab\\wsus.ps1 install", 3000)
-        print("  ", out[:900], flush=True)
-        ok("download result=2" in out, "Windows Update downloaded the offered update through the console's name")
+    installs()
     if failed:
         print(vm("& C:\\Users\\lab\\wsus.ps1 log", 900)[-5000:], flush=True)
 
@@ -456,7 +522,7 @@ why = vm_free()
 if why:
     sys.exit(f"{VM} is in use: {why}")
 os.mkdir(CLAIM)  # fails when another job claimed the VM
-open(os.path.join(CLAIM, "owner"), "w").write("feature/wsus-address: lab-win-wsusname-test.py\n")
+open(os.path.join(CLAIM, "owner"), "w").write("feature/wsus-notify: lab-win-wsusname-test.py\n")
 try:
     server()
     from_this_pc()

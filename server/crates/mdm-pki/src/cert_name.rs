@@ -24,6 +24,9 @@ pub struct CertFacts {
     pub not_before: i64,
     pub not_after: i64,
     pub is_ca: bool,
+    /// Its issuer is itself and it is signed with its own key: a root. `false` also where the
+    /// signature is of a kind that can't be checked here.
+    pub self_signed: bool,
 }
 
 /// Reads one DER certificate; anything after it is an error.
@@ -40,6 +43,8 @@ pub fn facts(der: &[u8]) -> Result<CertFacts, PkiError> {
         not_before: c.validity().not_before.timestamp(),
         not_after: c.validity().not_after.timestamp(),
         is_ca: c.is_ca(),
+        self_signed: c.subject().as_raw() == c.issuer().as_raw()
+            && c.verify_signature(None).is_ok(),
         sha256,
     })
 }

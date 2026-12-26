@@ -23,6 +23,7 @@ export function isCodeToken(s) {
   if (/^[\w.]+@\d+$/.test(v)) return true; // setting type
   if (/^\.?[\w-]*[./][\w./-]*$/.test(v) && !/\s/.test(v)) return true; // file, path, extension
   if (/^mdm-[\w-]+( [\w-]+)*$/.test(v)) return true; // our command-line tools
+  if (/^(GET|POST|PUT|PATCH|DELETE) \/\S+$/.test(v)) return true; // API call
   return false;
 }
 

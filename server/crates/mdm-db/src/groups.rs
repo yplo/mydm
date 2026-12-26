@@ -68,6 +68,22 @@ pub async fn names(
     Ok(rows.into_iter().collect())
 }
 
+/// How many devices that aren't retired each group has (groups without any are left out).
+pub async fn device_counts(
+    pool: &PgPool,
+    tenant_id: Uuid,
+) -> sqlx::Result<std::collections::HashMap<Uuid, i64>> {
+    let rows: Vec<(Uuid, i64)> = sqlx::query_as(
+        "SELECT device_group_id, count(*) FROM devices
+          WHERE tenant_id = $1 AND status <> 'retired' AND device_group_id IS NOT NULL
+          GROUP BY device_group_id",
+    )
+    .bind(tenant_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().collect())
+}
+
 /// What a group that isn't deleted holds: `device` or `user`.
 pub async fn kind(
     conn: &mut PgConnection,

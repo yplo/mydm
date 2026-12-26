@@ -3394,6 +3394,48 @@
     "x-mydm-permission": "app.feed.manage"
    }
   },
+  "/api/v1/app-updates/follow-approval": {
+   "post": {
+    "operationId": "app_updates.follow_approval",
+    "summary": "Let tracked apps follow the setting `updates.approval` instead of a rule of their own.",
+    "tags": [
+     "/api/v1/app-updates"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.app_updates.FollowApproval"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.app_updates.Following"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "app.feed.manage"
+   }
+  },
   "/api/v1/app-updates/matches": {
    "get": {
     "operationId": "app_family.matches",
@@ -5010,6 +5052,48 @@
     "x-mydm-permission": "app.view"
    }
   },
+  "/api/v1/apps/add-to-policy": {
+   "post": {
+    "operationId": "app_bulk.add",
+    "summary": "Put several catalog apps into a policy with one new signed version.",
+    "tags": [
+     "/api/v1/apps"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.app_bulk.AddApps"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.app_bulk.AddedApps"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "policy.publish"
+   }
+  },
   "/api/v1/apps/android": {
    "post": {
     "operationId": "apps.upload_android_app",
@@ -5056,6 +5140,48 @@
      }
     },
     "x-mydm-permission": "app.upload"
+   }
+  },
+  "/api/v1/apps/approval-rule": {
+   "post": {
+    "operationId": "app_bulk.approval_rule",
+    "summary": "Give several tracked apps the same rule for approving new versions.",
+    "tags": [
+     "/api/v1/apps"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.app_bulk.RuleForApps"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.app_bulk.RuledApps"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "app.feed.manage"
    }
   },
   "/api/v1/apps/archive": {
@@ -5237,6 +5363,90 @@
      }
     },
     "x-mydm-permission": "app.view (GET), app.upload (others)"
+   }
+  },
+  "/api/v1/apps/remove-from-policies": {
+   "post": {
+    "operationId": "app_bulk.remove",
+    "summary": "Take several catalog apps out of the policies that have them, with one new signed version for each policy, and stop those that wait to go in.",
+    "tags": [
+     "/api/v1/apps"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.app_bulk.RemoveApps"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.app_bulk.RemovedApps"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "policy.publish"
+   }
+  },
+  "/api/v1/apps/urgent": {
+   "post": {
+    "operationId": "app_bulk.urgent",
+    "summary": "Deploy the newest version of several tracked apps now.",
+    "tags": [
+     "/api/v1/apps"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.app_bulk.UrgentApps"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.app_bulk.UrgentAnswer"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "policy.publish"
    }
   },
   "/api/v1/apps/{id}": {
@@ -5848,6 +6058,15 @@
       "schema": {
        "type": "string",
        "format": "uuid"
+      }
+     },
+     {
+      "name": "px",
+      "in": "query",
+      "required": false,
+      "description": "Pixels the icon is shown with: the answer is the smallest size with as many, else the largest there is.",
+      "schema": {
+       "type": "integer"
       }
      }
     ],
@@ -11170,6 +11389,102 @@
      }
     },
     "x-mydm-permission": "device.view"
+   }
+  },
+  "/api/v1/devices/{id}/helm-apps": {
+   "get": {
+    "operationId": "helm_apps.list",
+    "summary": "The Helm apps of the device's clusters, with the tracked charts they can be updated from.",
+    "tags": [
+     "/api/v1/devices"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.helm_apps.DeviceHelmApps"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.view"
+   }
+  },
+  "/api/v1/devices/{id}/helm-apps/manage": {
+   "post": {
+    "operationId": "helm_apps.manage",
+    "summary": "Publish the policy's next version with the Helm app in it, on the chart version it runs now.",
+    "tags": [
+     "/api/v1/devices"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.helm_apps.Manage"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.helm_apps.Managed"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "policy.publish"
    }
   },
   "/api/v1/devices/{id}/install-plan": {
@@ -17095,6 +17410,41 @@
     "x-mydm-permission": "session"
    }
   },
+  "/api/v1/me/roles": {
+   "get": {
+    "operationId": "roles.rights",
+    "summary": "Every role and what it allows, for every signed-in caller: the console's process diagrams name who can do a step the caller can't (docs/design/process-diagrams.md).",
+    "tags": [
+     "/api/v1/me"
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/api.roles.RoleRights"
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "session"
+   }
+  },
   "/api/v1/me/step-up": {
    "post": {
     "operationId": "accounts.start_step_up",
@@ -17889,6 +18239,150 @@
      }
     },
     "x-mydm-permission": "app.view"
+   }
+  },
+  "/api/v1/package-jobs": {
+   "get": {
+    "operationId": "package_jobs.list",
+    "summary": "Packages waiting to be read, in the order they are.",
+    "tags": [
+     "/api/v1/package-jobs"
+    ],
+    "parameters": [
+     {
+      "name": "app",
+      "in": "query",
+      "required": false,
+      "description": "Only the packages of this catalog app.",
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.package_jobs.PackageJobs"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "app.view"
+   }
+  },
+  "/api/v1/package-jobs/{package}": {
+   "get": {
+    "operationId": "package_jobs.one",
+    "summary": "Whether a package's icon was read, by its SHA-256.",
+    "tags": [
+     "/api/v1/package-jobs"
+    ],
+    "parameters": [
+     {
+      "name": "package",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.package_jobs.PackageJob"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "app.view"
+   }
+  },
+  "/api/v1/package-jobs/{package}/run": {
+   "post": {
+    "operationId": "package_jobs.run",
+    "summary": "Read it as soon as there is memory, without waiting for a quiet server.",
+    "tags": [
+     "/api/v1/package-jobs"
+    ],
+    "parameters": [
+     {
+      "name": "package",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.package_jobs.JobAsked"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "app.upload"
    }
   },
   "/api/v1/permissions": {
@@ -28918,6 +29412,545 @@
      "groups"
     ]
    },
+   "api.app_bulk.AddApps": {
+    "description": "Body of `POST /api/v1/apps/add-to-policy`.",
+    "type": "object",
+    "properties": {
+     "policy_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "apps": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.app_bulk.AddItem"
+      }
+     },
+     "mode": {
+      "type": "string",
+      "description": "`install`, `upgrade`, `store` or `vm` as for one app."
+     },
+     "when_approved": {
+      "type": "boolean",
+      "description": "Apps without an approved version wait and go in once one is approved, instead of failing."
+     },
+     "move_groups": {
+      "type": "boolean",
+      "description": "Also give the new version to the groups that have the policy's newest version now (`group.assign`)."
+     }
+    },
+    "required": [
+     "policy_id",
+     "apps",
+     "mode"
+    ]
+   },
+   "api.app_bulk.AddItem": {
+    "type": "object",
+    "properties": {
+     "app_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "mode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "How this app lands on devices; default the request's `mode`."
+     }
+    },
+    "required": [
+     "app_id"
+    ]
+   },
+   "api.app_bulk.AddResult": {
+    "description": "What became of one app.",
+    "type": "object",
+    "properties": {
+     "app_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "name": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string",
+      "description": "`added`, `waiting` (until a version is approved), `has` (it was in the policy already) or `failed` (`error` says why)."
+     },
+     "package_version": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "setting_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "missing_dependencies": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Dependencies the app needs that no tracked app provides."
+     },
+     "error": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "app_id",
+     "name",
+     "status"
+    ]
+   },
+   "api.app_bulk.AddedApps": {
+    "description": "Answer of `POST /api/v1/apps/add-to-policy`.",
+    "type": "object",
+    "properties": {
+     "policy_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "policy_name": {
+      "type": "string"
+     },
+     "version": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "The policy's new version; absent when no app went in now."
+     },
+     "groups_moved": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Groups that got the new version."
+     },
+     "results": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.app_bulk.AddResult"
+      }
+     }
+    },
+    "required": [
+     "policy_id",
+     "policy_name",
+     "groups_moved",
+     "results"
+    ]
+   },
+   "api.app_bulk.AppInPolicy": {
+    "description": "An app in a policy.",
+    "type": "object",
+    "properties": {
+     "app_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "name": {
+      "type": "string"
+     },
+     "setting_ids": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "The settings taken out."
+     },
+     "uninstalls": {
+      "type": "boolean",
+      "description": "Devices uninstall it, because its setting says so (`uninstall_on_removal`)."
+     },
+     "waiting": {
+      "type": "boolean",
+      "description": "It only waited to go into the policy: it no longer does."
+     }
+    },
+    "required": [
+     "app_id",
+     "name",
+     "setting_ids",
+     "uninstalls",
+     "waiting"
+    ]
+   },
+   "api.app_bulk.NamedApp": {
+    "description": "An app named in the request.",
+    "type": "object",
+    "properties": {
+     "app_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "name": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "app_id",
+     "name"
+    ]
+   },
+   "api.app_bulk.PolicyGroup": {
+    "description": "A group with the policy.",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "name": {
+      "type": "string"
+     },
+     "devices": {
+      "type": "integer"
+     },
+     "moves": {
+      "type": "boolean",
+      "description": "It has the policy's newest version, so it moves along with `move_groups`."
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "devices",
+     "moves"
+    ]
+   },
+   "api.app_bulk.PolicyLeft": {
+    "description": "A policy the apps leave.",
+    "type": "object",
+    "properties": {
+     "policy_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "policy_name": {
+      "type": "string"
+     },
+     "apps": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.app_bulk.AppInPolicy"
+      }
+     },
+     "groups": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.app_bulk.PolicyGroup"
+      }
+     },
+     "version": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "The policy's new version; absent in a preview, and when apps only waited."
+     },
+     "groups_moved": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Groups that got the new version."
+     },
+     "error": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Why the policy can't be changed."
+     }
+    },
+    "required": [
+     "policy_id",
+     "policy_name",
+     "apps",
+     "groups",
+     "groups_moved"
+    ]
+   },
+   "api.app_bulk.RemoveApps": {
+    "description": "Body of `POST /api/v1/apps/remove-from-policies`.",
+    "type": "object",
+    "properties": {
+     "app_ids": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     "policy_ids": {
+      "type": [
+       "array",
+       "null"
+      ],
+      "items": {
+       "type": "string",
+       "format": "uuid"
+      },
+      "description": "Only these policies; default every policy whose newest version has one of the apps, or that one of them waits to go into."
+     },
+     "move_groups": {
+      "type": "boolean",
+      "description": "Also give the new versions to the groups that have a policy's newest version now (`group.assign`)."
+     },
+     "preview": {
+      "type": "boolean",
+      "description": "Only say what would happen."
+     }
+    },
+    "required": [
+     "app_ids"
+    ]
+   },
+   "api.app_bulk.RemovedApps": {
+    "description": "Answer of `POST /api/v1/apps/remove-from-policies`.",
+    "type": "object",
+    "properties": {
+     "policies": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.app_bulk.PolicyLeft"
+      }
+     },
+     "in_no_policy": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.app_bulk.NamedApp"
+      },
+      "description": "Apps no policy has."
+     }
+    },
+    "required": [
+     "policies",
+     "in_no_policy"
+    ]
+   },
+   "api.app_bulk.RuleForApps": {
+    "description": "Body of `POST /api/v1/apps/approval-rule`.",
+    "type": "object",
+    "properties": {
+     "app_ids": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     "rule": {
+      "type": "string",
+      "description": "`default` (follow the server setting), `manual`, `after_quarantine` (automatic once the waiting time is over) or `immediate` (automatic without a waiting time)."
+     }
+    },
+    "required": [
+     "app_ids",
+     "rule"
+    ]
+   },
+   "api.app_bulk.RuleResult": {
+    "description": "What became of one app.",
+    "type": "object",
+    "properties": {
+     "app_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "name": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string",
+      "description": "`changed`, `same` (it had the rule) or `failed` (`error` says why)."
+     },
+     "error": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "app_id",
+     "name",
+     "status"
+    ]
+   },
+   "api.app_bulk.RuledApps": {
+    "description": "Answer of `POST /api/v1/apps/approval-rule`.",
+    "type": "object",
+    "properties": {
+     "results": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.app_bulk.RuleResult"
+      }
+     }
+    },
+    "required": [
+     "results"
+    ]
+   },
+   "api.app_bulk.UrgentAnswer": {
+    "description": "Answer of `POST /api/v1/apps/urgent`.",
+    "type": "object",
+    "properties": {
+     "results": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.app_bulk.UrgentResult"
+      }
+     },
+     "devices": {
+      "type": "integer",
+      "description": "Devices in all the groups that move, each counted once."
+     }
+    },
+    "required": [
+     "results",
+     "devices"
+    ]
+   },
+   "api.app_bulk.UrgentApps": {
+    "description": "Body of `POST /api/v1/apps/urgent`.",
+    "type": "object",
+    "properties": {
+     "apps": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.app_bulk.UrgentItem"
+      }
+     },
+     "reason": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Why it can't wait (required unless `preview`)."
+     },
+     "preview": {
+      "type": "boolean",
+      "description": "Only say what would happen."
+     }
+    },
+    "required": [
+     "apps"
+    ]
+   },
+   "api.app_bulk.UrgentGroup": {
+    "description": "A group that gets the version now.",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "name": {
+      "type": "string"
+     },
+     "devices": {
+      "type": "integer"
+     },
+     "from": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The version its policy has now."
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "devices"
+    ]
+   },
+   "api.app_bulk.UrgentItem": {
+    "type": "object",
+    "properties": {
+     "app_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "version": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The version the preview named."
+     }
+    },
+    "required": [
+     "app_id"
+    ]
+   },
+   "api.app_bulk.UrgentResult": {
+    "description": "What became of one app (in a preview: what would).",
+    "type": "object",
+    "properties": {
+     "app_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "name": {
+      "type": "string"
+     },
+     "version": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "status": {
+      "type": "string",
+      "description": "`deployed` (a preview: would be), `current` (every group has it) or `failed` (`error` says why)."
+     },
+     "approves": {
+      "type": "boolean",
+      "description": "The version was still in its waiting time or not approved."
+     },
+     "in_quarantine": {
+      "type": "boolean",
+      "description": "Its waiting time isn't over."
+     },
+     "groups": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.app_bulk.UrgentGroup"
+      }
+     },
+     "pinned": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.app_bulk.UrgentGroup"
+      },
+      "description": "Groups pinned to a version: they stay on it."
+     },
+     "error": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "app_id",
+     "name",
+     "status",
+     "approves",
+     "in_quarantine",
+     "groups",
+     "pinned"
+    ]
+   },
    "api.app_control.ApproveBody": {
     "type": "object",
     "properties": {
@@ -31019,6 +32052,22 @@
      "likely"
     ]
    },
+   "api.app_family.WhoseCopy": {
+    "description": "Whose copy a chart or image is.",
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "official",
+       "other",
+       "not_known"
+      ]
+     },
+     {
+      "type": "string"
+     }
+    ]
+   },
    "api.app_force.ForceOut": {
     "description": "Answer of the force-install routes.",
     "type": "object",
@@ -31921,6 +32970,45 @@
      }
     ]
    },
+   "api.app_updates.FollowApproval": {
+    "description": "Body of `POST /api/v1/app-updates/follow-approval`.",
+    "type": "object",
+    "properties": {
+     "source_ids": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "format": "uuid"
+      },
+      "description": "The tracked apps to let follow the setting."
+     }
+    },
+    "required": [
+     "source_ids"
+    ]
+   },
+   "api.app_updates.Following": {
+    "description": "Answer of `POST /api/v1/app-updates/follow-approval`.",
+    "type": "object",
+    "properties": {
+     "changed": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "format": "uuid"
+      },
+      "description": "Apps that follow the setting now and didn't before."
+     },
+     "approval": {
+      "type": "string",
+      "description": "The setting's present value: their rule now."
+     }
+    },
+    "required": [
+     "changed",
+     "approval"
+    ]
+   },
    "api.app_updates.GroupState": {
     "description": "One group that has the tracked app in an assigned policy.",
     "type": "object",
@@ -31987,6 +33075,25 @@
      "update_available"
     ]
    },
+   "api.app_updates.InstalledOn": {
+    "description": "A device that has a version installed.",
+    "type": "object",
+    "properties": {
+     "device_id": {
+      "type": "string"
+     },
+     "hostname": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "device_id",
+     "hostname"
+    ]
+   },
    "api.app_updates.InstalledVersion": {
     "type": "object",
     "properties": {
@@ -31995,6 +33102,16 @@
      },
      "devices": {
       "type": "integer"
+     },
+     "on": {
+      "type": [
+       "array",
+       "null"
+      ],
+      "items": {
+       "$ref": "#/components/schemas/api.app_updates.InstalledOn"
+      },
+      "description": "The devices, by name, at most [`NAMED_DEVICES`]."
      }
     },
     "required": [
@@ -32265,6 +33382,10 @@
      },
      "version": {
       "type": "integer"
+     },
+     "removed_in_draft": {
+      "type": "boolean",
+      "description": "The policy's draft takes the app out: devices keep it until the draft is published."
      }
     },
     "required": [
@@ -32492,6 +33613,10 @@
        "$ref": "#/components/schemas/api.app_updates.InstalledVersion"
       },
       "description": "Devices per installed version, newest first."
+     },
+     "approval_default": {
+      "type": "string",
+      "description": "The setting `updates.approval`: the rule of apps that follow it."
      }
     },
     "required": [
@@ -32500,7 +33625,8 @@
      "groups",
      "rules",
      "rollouts",
-     "installed"
+     "installed",
+     "approval_default"
     ]
    },
    "api.app_updates.SourcePatch": {
@@ -34516,6 +35642,10 @@
      },
      "is_ca": {
       "type": "boolean"
+     },
+     "self_signed": {
+      "type": "boolean",
+      "description": "Signed with its own key: a root (`cert_trust.rs`)."
      }
     },
     "required": [
@@ -34525,7 +35655,8 @@
      "sha256",
      "not_before",
      "not_after",
-     "is_ca"
+     "is_ca",
+     "self_signed"
     ]
    },
    "api.cleanup.History": {
@@ -38065,6 +39196,246 @@
      "windows_agent"
     ]
    },
+   "api.helm_apps.ChartSource": {
+    "description": "A tracked chart that may be where a Helm app came from.",
+    "type": "object",
+    "properties": {
+     "source_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "feed_name": {
+      "type": "string"
+     },
+     "address": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The repository and chart in full."
+     },
+     "copy": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/api.app_family.WhoseCopy"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "newest_version": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The newest version the repository lists."
+     },
+     "newest_app_version": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The app in that chart (`19.7.0`)."
+     },
+     "approved_version": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "update_available": {
+      "type": "boolean",
+      "description": "Whether the newest version is newer than the one on the device."
+     }
+    },
+    "required": [
+     "source_id",
+     "feed_name",
+     "address",
+     "copy",
+     "newest_version",
+     "newest_app_version",
+     "approved_version",
+     "update_available"
+    ]
+   },
+   "api.helm_apps.DeviceHelmApp": {
+    "type": "object",
+    "properties": {
+     "cluster": {
+      "type": "string"
+     },
+     "namespace": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "chart": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "version": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "status": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "sources": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.helm_apps.ChartSource"
+      },
+      "description": "Tracked charts of this name."
+     },
+     "official": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/api.helm_apps.OfficialChart"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "managed_by": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The setting of the device's policies that updates it."
+     }
+    },
+    "required": [
+     "cluster",
+     "namespace",
+     "name",
+     "chart",
+     "version",
+     "status",
+     "sources",
+     "official",
+     "managed_by"
+    ]
+   },
+   "api.helm_apps.DeviceHelmApps": {
+    "type": "object",
+    "properties": {
+     "can_manage": {
+      "type": "boolean",
+      "description": "Whether the device's agent can update Helm apps."
+     },
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.helm_apps.DeviceHelmApp"
+      }
+     }
+    },
+    "required": [
+     "can_manage",
+     "items"
+    ]
+   },
+   "api.helm_apps.Manage": {
+    "type": "object",
+    "properties": {
+     "cluster": {
+      "type": "string"
+     },
+     "namespace": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "source_id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "The tracked chart its updates come from."
+     },
+     "policy_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "wait_for_pods": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Pods with this label hold an update while they run."
+     },
+     "timeout_minutes": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 0
+     },
+     "use_device_helm": {
+      "type": "boolean",
+      "description": "Devices use their own Helm, so the setting needn't wait for MyDM's."
+     }
+    },
+    "required": [
+     "cluster",
+     "namespace",
+     "name",
+     "source_id",
+     "policy_id"
+    ]
+   },
+   "api.helm_apps.Managed": {
+    "description": "A Helm app put into a policy, published as `version`.",
+    "type": "object",
+    "properties": {
+     "policy_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "version": {
+      "type": "integer"
+     },
+     "setting_id": {
+      "type": "string"
+     },
+     "chart_version": {
+      "type": "string",
+      "description": "The chart version it stays on until an approved one is rolled out."
+     }
+    },
+    "required": [
+     "policy_id",
+     "version",
+     "setting_id",
+     "chart_version"
+    ]
+   },
+   "api.helm_apps.OfficialChart": {
+    "description": "The publisher's own chart, where MyDM knows it: what **Track** uses.",
+    "type": "object",
+    "properties": {
+     "repository": {
+      "type": "string"
+     },
+     "chart": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "repository",
+     "chart"
+    ]
+   },
    "api.impersonate.Impersonating": {
     "description": "Whose rights the current session has, beside who the person is.",
     "type": "object",
@@ -39178,6 +40549,99 @@
      }
     }
    },
+   "api.package_jobs.JobAsked": {
+    "type": "object",
+    "properties": {
+     "asked": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "asked"
+    ]
+   },
+   "api.package_jobs.PackageJob": {
+    "type": "object",
+    "properties": {
+     "done": {
+      "type": "boolean",
+      "description": "It was read, and doesn't wait to be read again."
+     },
+     "icon_sha256": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Its icon, if it has one."
+     },
+     "waiting": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/api.package_jobs.WaitingPackage"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "required": [
+     "done",
+     "icon_sha256",
+     "waiting"
+    ]
+   },
+   "api.package_jobs.PackageJobs": {
+    "type": "object",
+    "properties": {
+     "total": {
+      "type": "integer"
+     },
+     "load": {
+      "$ref": "#/components/schemas/api.server_load.Load",
+      "description": "Now, for the reasons `busy` and `memory`."
+     },
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.package_jobs.WaitingPackage"
+      }
+     }
+    },
+    "required": [
+     "total",
+     "load",
+     "items"
+    ]
+   },
+   "api.package_jobs.WaitingPackage": {
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/db.package_jobs.Job"
+     },
+     {
+      "type": "object",
+      "properties": {
+       "large": {
+        "type": "boolean",
+        "description": "Over the size of the setting `app_icons.large_mb`: it waits for a quiet server."
+       },
+       "latest_at": {
+        "type": [
+         "string",
+         "null"
+        ],
+        "format": "date-time",
+        "description": "When a large package is read at the latest, if there is any free memory."
+       }
+      },
+      "required": [
+       "large",
+       "latest_at"
+      ]
+     }
+    ]
+   },
    "api.pass_through.PassThroughStatus": {
     "type": "object",
     "properties": {
@@ -40031,6 +41495,13 @@
      },
      "kid": {
       "type": "string"
+     },
+     "warnings": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "What the admin should look at, though it was published: CA certificates the policy already had that a new policy would be refused."
      }
     },
     "required": [
@@ -41285,6 +42756,34 @@
      }
     }
    },
+   "api.roles.RoleRights": {
+    "description": "What a role is called and what it allows, for `GET /api/v1/me/roles`.",
+    "type": "object",
+    "properties": {
+     "key": {
+      "type": "string"
+     },
+     "name": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "A custom role's name; the console names built-in roles in the person's language."
+     },
+     "permissions": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "`*` = everything (Owner)."
+     }
+    },
+    "required": [
+     "key",
+     "name",
+     "permissions"
+    ]
+   },
    "api.roles.RoleView": {
     "description": "A role, built-in or custom.",
     "anyOf": [
@@ -42108,6 +43607,28 @@
      "coverage",
      "products",
      "catalog"
+    ]
+   },
+   "api.server_load.Load": {
+    "type": "object",
+    "properties": {
+     "cpu_percent": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 0,
+      "description": "Use of all processors together, 0 to 100; `None` until it was measured twice."
+     },
+     "free_memory": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Bytes that can be used without taking them from anything else."
+     }
+    },
+    "required": [
+     "cpu_percent",
+     "free_memory"
     ]
    },
    "api.services.Fleet": {
@@ -44831,7 +46352,7 @@
        },
        "link": {
         "type": "string",
-        "description": "Console address that fixes it."
+        "description": "Console address that fixes it: `#/settings/<part>/<check id>` opens that check's Fix it section at the top of the part."
        }
       },
       "required": [
@@ -44865,6 +46386,9 @@
        },
        "what": {
         "type": "string"
+       },
+       "fix": {
+        "description": "What the console's Fix it section works from (console/src/fixSections.tsx)."
        }
       },
       "required": [
@@ -52626,7 +54150,8 @@
        "string",
        "null"
       ],
-      "format": "date-time"
+      "format": "date-time",
+      "description": "Stored once the quarantine is over; while it lasts, mdm-api works it out from the three fields below and the app's own quarantine."
      }
     },
     "required": [
@@ -52740,6 +54265,9 @@
      "feed_kind": {
       "type": "string"
      },
+     "feed_url": {
+      "type": "string"
+     },
      "package_id": {
       "type": "string"
      },
@@ -52772,6 +54300,14 @@
        "null"
       ]
      },
+     "icon_checked_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "description": "When the icon was last fetched from `icon_url`."
+     },
      "details_synced_at": {
       "type": [
        "string",
@@ -52783,7 +54319,12 @@
       "type": "boolean"
      },
      "approval": {
-      "type": "string"
+      "type": "string",
+      "description": "The rule in force: the app's own, or the setting `updates.approval`."
+     },
+     "approval_follows": {
+      "type": "boolean",
+      "description": "It follows the setting: a change there reaches it ([`follow_approval`])."
      },
      "history_min_approvals": {
       "type": "integer"
@@ -52901,6 +54442,7 @@
      "feed_id",
      "feed_name",
      "feed_kind",
+     "feed_url",
      "package_id",
      "variant",
      "app_id",
@@ -52908,9 +54450,11 @@
      "description",
      "icon_sha256",
      "icon_url",
+     "icon_checked_at",
      "details_synced_at",
      "sync_details",
      "approval",
+     "approval_follows",
      "history_min_approvals",
      "quarantine_days",
      "min_watch_hours",
@@ -57896,6 +59440,53 @@
      "classifications"
     ]
    },
+   "db.package_jobs.Job": {
+    "description": "A package in the queue, for the console.",
+    "type": "object",
+    "properties": {
+     "package": {
+      "type": "string",
+      "description": "The package's SHA-256."
+     },
+     "filename": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "size": {
+      "type": "integer"
+     },
+     "state": {
+      "type": "string",
+      "description": "`queued`, `busy` (the server has other work), `memory` (too little is free), `reading` or `retry` (storage failed)."
+     },
+     "queued_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "asked": {
+      "type": "boolean"
+     },
+     "refresh": {
+      "type": "boolean",
+      "description": "Its icon was read before and is being refreshed."
+     },
+     "apps": {
+      "description": "The catalog apps it belongs to: `{id, name, platform, version}`."
+     }
+    },
+    "required": [
+     "package",
+     "filename",
+     "size",
+     "state",
+     "queued_at",
+     "asked",
+     "refresh",
+     "apps"
+    ]
+   },
    "db.pass_through.Upstream": {
     "description": "Where an upstream blob is fetched again.",
     "type": "object",
@@ -59776,6 +61367,13 @@
        "max": {
         "type": "integer",
         "minimum": 0
+       },
+       "pick": {
+        "type": [
+         "string",
+         "null"
+        ],
+        "description": "Names something the server knows (`pick_of`): the console offers a list instead of a text field."
        }
       },
       "required": [

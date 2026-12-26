@@ -572,6 +572,10 @@ pub struct PublishedVersion {
     pub version: i64,
     pub payload_sha256: String,
     pub kid: String,
+    /// What the admin should look at, though it was published: CA certificates the policy already
+    /// had that a new policy would be refused.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 /// Publish the next immutable version, signed once with the policy key.
@@ -617,8 +621,12 @@ pub async fn publish_in(
         )));
     }
     let lowered = protection_lowered(&body.settings);
+    let anyway = crate::cert_trust::trusted_anyway(&body.settings);
+    // Before the new version is there to compare with.
+    let kept = crate::cert_trust::check(st, id, &body.settings).await?;
     refuse_managed(&mut *tx, st, id).await?;
-    let published = sign_policy_version(st, &mut *tx, id, body.settings, actor).await?;
+    let mut published = check_and_sign(st, &mut *tx, id, body.settings, actor).await?;
+    published.warnings = kept.warnings;
     if let Some(loaded) = &stacked {
         crate::stacks::record(st, &mut *tx, id, published.version, loaded, actor).await?;
     }
@@ -643,6 +651,17 @@ pub async fn publish_in(
             "policy.agent_protection_lowered",
             &format!("policy:{id}"),
             json!({"version": published.version, "settings": lowered}),
+        )
+        .await?;
+    }
+    if !anyway.is_empty() {
+        audit::append(
+            &mut *tx,
+            st.tenant_id,
+            actor,
+            "policy.certificate_trusted_anyway",
+            &format!("policy:{id}"),
+            json!({"version": published.version, "certificates": anyway}),
         )
         .await?;
     }
@@ -736,12 +755,15 @@ pub async fn check_settings(
     // After the version code is filled in from the stored file.
     crate::app_force::settle(&mut settings);
     crate::app_arch::stamp(st, &mut settings).await?;
+    let helm = crate::helm_apps::stamp(st, &mut settings).await?;
     crate::store_requests::stamp(st, &mut settings).await?;
     crate::web_apps::stamp(st, &mut settings).await?;
     crate::scripts::stamp(st, &mut settings).await?;
     crate::user_sync_apps::stamp(st, &mut settings).await?;
     let mut problems = crate::cert_names::stamp(&mut settings);
     problems.extend(crate::sso::device::stamp(st, &mut settings));
+    problems.extend(helm);
+    problems.extend(crate::cert_trust::check(st, id, &settings).await?.problems);
     if settings.len() > 500 {
         problems.push("at most 500 settings per policy".to_string());
     }
@@ -760,7 +782,9 @@ pub async fn check_settings(
             problems.push(e);
         } else if let Some(e) = crate::naming::problem(s) {
             problems.push(e);
-        } else if let Some(e) = mdm_core::k3s::problem(s.type_name(), &s.value) {
+        } else if let Some(e) = mdm_core::k3s::problem(s.type_name(), &s.value)
+            .or_else(|| mdm_core::helm_release::problem(s.type_name(), &s.value))
+        {
             problems.push(format!("{} `{}`: {e}", s.setting_type, s.id));
         } else if s.type_name() == mdm_core::archive_app::TYPE_NAME {
             if let Some(e) = crate::archive_apps::problem(st, &s.value).await {
@@ -829,9 +853,24 @@ pub async fn check_settings(
     Ok((settings, problems))
 }
 
-/// Validate settings, sign the policy's next version and store it with its audit entry, inside
-/// the caller's transaction. Used by the publish endpoint and by app-update rollouts.
+/// A version MyDM makes itself from the latest one (an app added, an update rolled out): checked,
+/// signed and stored with its audit entry, inside the caller's transaction. The policy's draft
+/// takes the change along, so it can still be published ([`crate::policy_drafts::carry`]).
 pub async fn sign_policy_version(
+    st: &AppState,
+    tx: &mut sqlx::PgConnection,
+    id: Uuid,
+    settings: Vec<Setting>,
+    actor: &str,
+) -> ApiResult<PublishedVersion> {
+    let published = check_and_sign(st, &mut *tx, id, settings, actor).await?;
+    crate::policy_drafts::carry(st, tx, id, published.version, actor).await?;
+    Ok(published)
+}
+
+/// Validate settings, sign the policy's next version and store it with its audit entry, inside
+/// the caller's transaction.
+async fn check_and_sign(
     st: &AppState,
     tx: &mut sqlx::PgConnection,
     id: Uuid,
@@ -903,6 +942,7 @@ pub(crate) async fn sign_settings(
         version,
         payload_sha256: sha,
         kid: env.kid,
+        warnings: vec![],
     })
 }
 
@@ -1016,14 +1056,19 @@ pub async fn get_group_policies(
     if !groups::exists(&mut conn, st.tenant_id, group_id).await? {
         return Err(ApiError::NotFound);
     }
-    Ok(Json(policies_of(&st, group_id).await?))
+    Ok(Json(policies_of(&st, &mut conn, group_id).await?))
 }
 
-/// What is assigned to a group of either kind, with its manifest revision.
-pub(crate) async fn policies_of(st: &AppState, group_id: Uuid) -> ApiResult<GroupPolicies> {
-    let mut conn = st.pool.acquire().await?;
-    let a = policies::assignments(&mut conn, st.tenant_id, group_id).await?;
-    let rev = policies::latest_group_manifest(&st.pool, st.tenant_id, group_id)
+/// What is assigned to a group of either kind, with its manifest revision. On the caller's
+/// connection: the console asks for every group at once, and requests that hold one connection
+/// while they wait for another stop the whole API when the pool is empty.
+pub(crate) async fn policies_of(
+    st: &AppState,
+    conn: &mut sqlx::PgConnection,
+    group_id: Uuid,
+) -> ApiResult<GroupPolicies> {
+    let a = policies::assignments(&mut *conn, st.tenant_id, group_id).await?;
+    let rev = policies::latest_group_manifest(&mut *conn, st.tenant_id, group_id)
         .await?
         .map(|m| m.revision);
     Ok(GroupPolicies {

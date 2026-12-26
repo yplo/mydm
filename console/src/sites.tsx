@@ -230,14 +230,16 @@ export function Sites({ canManage }: { canManage: boolean }) {
       {err && <Note tone="bad">{err}</Note>}
       {msg && <Note tone="bad">{msg}</Note>}
       {canManage && (
-        <Section title={t("New site")} icon={Plus} actions={<button className="secondary" onClick={reload}><RefreshCw size={14} /> {t("Refresh")}</button>}>
-          <div className="row">
-            <input aria-label={t("Site name")} placeholder={t("Site name")} value={name} onChange={(e) => setName(e.target.value)} />
-            <button className="primary" disabled={!name.trim()} onClick={create}>
-              <Plus size={14} /> {t("Add site")}
-            </button>
-          </div>
-        </Section>
+        <div id="sites-form" className="anchor">
+          <Section title={t("New site")} icon={Plus} actions={<button className="secondary" onClick={reload}><RefreshCw size={14} /> {t("Refresh")}</button>}>
+            <div className="row">
+              <input aria-label={t("Site name")} placeholder={t("Site name")} value={name} onChange={(e) => setName(e.target.value)} />
+              <button className="primary" disabled={!name.trim()} onClick={create}>
+                <Plus size={14} /> {t("Add site")}
+              </button>
+            </div>
+          </Section>
+        </div>
       )}
       {data === null ? (
         <p className="muted">{t("Loading…")}</p>

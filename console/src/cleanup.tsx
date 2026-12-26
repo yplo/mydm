@@ -9,7 +9,7 @@ import { Eye, History, Play } from "lucide-react";
 import { api } from "./api";
 import { formatBytes } from "./readable";
 import { Empty, Note, Section } from "./ui";
-import { t, tn } from "./i18n";
+import { fmtDateTime, t, tn } from "./i18n";
 
 interface Revoke {
   approval_id: string;
@@ -62,7 +62,7 @@ interface Run {
 const SHOW = 50;
 
 function when(v?: string | null) {
-  return v ? new Date(v).toLocaleString() : "—";
+  return fmtDateTime(v);
 }
 
 function More({ total }: { total: number }) {

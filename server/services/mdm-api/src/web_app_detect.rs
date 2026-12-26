@@ -230,13 +230,27 @@ pub async fn publish_icons(st: &AppState) -> ApiResult<usize> {
             }
         }
     }
+    let moved = publish_changed(st, &mut tx, ACTOR, |s| put_icons(s, &new)).await?;
+    tx.commit().await?;
+    Ok(moved)
+}
+
+/// Sign a new version of each policy whose assigned version is its latest, that nobody has a draft
+/// of and in which `change` changed something, and move its groups to it. The caller holds the lock
+/// of app-update rollouts. Returns how many there were.
+pub(crate) async fn publish_changed(
+    st: &AppState,
+    tx: &mut sqlx::PgConnection,
+    actor: &str,
+    change: impl Fn(&mut [Setting]) -> bool,
+) -> ApiResult<usize> {
     let mut moved: BTreeMap<Uuid, (i64, i64)> = BTreeMap::new();
-    for (policy_id, version, envelope) in db::assigned_latest(&mut tx, st.tenant_id).await? {
+    for (policy_id, version, envelope) in db::assigned_latest(tx, st.tenant_id).await? {
         let mut settings = crate::app_updates::payload_of(&envelope)?.settings;
-        if !put_icons(&mut settings, &new) {
+        if !change(&mut settings) {
             continue;
         }
-        let p = sign_settings(st, &mut tx, policy_id, settings, ACTOR).await?;
+        let p = sign_settings(st, tx, policy_id, settings, actor).await?;
         if p.version != version + 1 {
             return Err(ApiError::Conflict(
                 "a policy was published meanwhile; trying again".into(),
@@ -246,7 +260,7 @@ pub async fn publish_icons(st: &AppState) -> ApiResult<usize> {
     }
     if !moved.is_empty() {
         let mut groups: BTreeMap<Uuid, Vec<(Uuid, i64, i32)>> = BTreeMap::new();
-        for a in mdm_db::app_updates::assigned_policies(&mut tx, st.tenant_id).await? {
+        for a in mdm_db::app_updates::assigned_policies(tx, st.tenant_id).await? {
             groups
                 .entry(a.group_id)
                 .or_default()
@@ -261,11 +275,10 @@ pub async fn publish_icons(st: &AppState) -> ApiResult<usize> {
                 }
             }
             if any {
-                sign_group_assignments(st, &mut tx, group_id, &items, ACTOR).await?;
+                sign_group_assignments(st, tx, group_id, &items, actor).await?;
             }
         }
     }
-    tx.commit().await?;
     Ok(moved.len())
 }
 

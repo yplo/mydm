@@ -23,7 +23,7 @@ describe("mayOpen", () => {
     setLinkPermissions(["group.view", "policy.view", "app.view"]);
     expect(mayOpen(objectHref("group", "g1"))).toBe(true);
     expect(mayOpen(objectHref("policy", "p1"))).toBe(true);
-    expect(mayOpen("#/apps/updates")).toBe(true);
+    expect(mayOpen("#/apps/waiting")).toBe(true);
     expect(mayOpen("#/devices")).toBe(false);
   });
 

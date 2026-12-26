@@ -159,7 +159,7 @@ pub async fn end_root(
 
 /// The newest signed list of trusted roots (`server_trust@1`, contract §50): version and envelope.
 pub async fn latest_server_trust(
-    pool: &PgPool,
+    ex: impl sqlx::PgExecutor<'_>,
     tenant_id: Uuid,
 ) -> sqlx::Result<Option<(i64, serde_json::Value)>> {
     sqlx::query_as(
@@ -167,7 +167,7 @@ pub async fn latest_server_trust(
           ORDER BY version DESC LIMIT 1",
     )
     .bind(tenant_id)
-    .fetch_optional(pool)
+    .fetch_optional(ex)
     .await
 }
 

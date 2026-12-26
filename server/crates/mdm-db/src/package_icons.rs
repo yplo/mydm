@@ -93,32 +93,39 @@ pub async fn forget(pool: &PgPool, tenant_id: Uuid, package: &str) -> sqlx::Resu
     Ok(())
 }
 
-/// Record what a package held. `false` when it is gone meanwhile.
+/// Record what version `reader` found in a package. `again`: reading was cut short, so the refresh
+/// tries again. `keep`: it could not be read, so an icon found earlier stays. `false` when the package is gone meanwhile.
 pub async fn record(
     conn: &mut PgConnection,
     tenant_id: Uuid,
     package: &str,
     icon_sha256: Option<&str>,
+    reader: i32,
+    again: bool,
+    keep: bool,
 ) -> sqlx::Result<bool> {
     let r = sqlx::query(
-        "UPDATE package_icons SET icon_sha256 = $3, checked_at = now()
+        "UPDATE package_icons SET icon_sha256 = CASE WHEN $6 THEN coalesce($3, icon_sha256) ELSE $3 END,
+                checked_at = now(), reader = $4, again = $5
           WHERE tenant_id = $1 AND package = $2",
     )
     .bind(tenant_id)
     .bind(package)
     .bind(icon_sha256)
+    .bind(reader)
+    .bind(again)
+    .bind(keep)
     .execute(conn)
     .await?;
     Ok(r.rows_affected() == 1)
 }
 
 /// The newest package of each app without an icon, or with one smaller than `small` pixels, where
-/// nobody looked at it yet. Packages that aren't kept here (pass-through) and those over
-/// `max_bytes` are left out.
+/// nobody looked at it yet and which isn't in the queue. Packages that aren't kept here
+/// (pass-through) are left out.
 pub async fn unseen(
     pool: &PgPool,
     tenant_id: Uuid,
-    max_bytes: i64,
     small: i32,
     limit: i64,
 ) -> sqlx::Result<Vec<String>> {
@@ -134,19 +141,20 @@ pub async fn unseen(
              WHERE s.tenant_id = a.tenant_id AND s.app_id = a.id AND u.sha256 IS NOT NULL) p
             ORDER BY p.uploaded DESC, p.code DESC, p.since DESC LIMIT 1) n
           JOIN content_blobs b ON b.tenant_id = a.tenant_id AND b.sha256 = n.sha256
-           AND b.location = 'stored' AND b.size <= $2
+           AND b.location = 'stored'
           WHERE a.tenant_id = $1 AND (a.icon_sha256 IS NULL OR EXISTS (
                 SELECT 1 FROM icon_sizes z
                  WHERE z.tenant_id = a.tenant_id AND z.icon = a.icon_sha256
-                   AND z.px > 0 AND z.px < $4))
+                   AND z.px > 0 AND z.px < $2))
             AND NOT EXISTS (SELECT 1 FROM package_icons i
                              WHERE i.tenant_id = a.tenant_id AND i.package = n.sha256)
+            AND NOT EXISTS (SELECT 1 FROM package_jobs j
+                             WHERE j.tenant_id = a.tenant_id AND j.package = n.sha256)
           ORDER BY 1 LIMIT $3",
     )
     .bind(tenant_id)
-    .bind(max_bytes)
-    .bind(limit)
     .bind(small)
+    .bind(limit)
     .fetch_all(pool)
     .await
 }

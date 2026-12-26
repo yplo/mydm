@@ -131,6 +131,12 @@ pub struct Recipe {
     /// Only for settings whose value has every one of these keys at these string values (empty:
     /// any value of a setting it serves).
     pub when: &'static [(&'static str, &'static str)],
+    /// Debian family: packages named after the running kernel, given here without its release
+    /// (`uname -r`), installed with the others where the distribution has one for that kernel,
+    /// and again after a kernel update. Ubuntu's Hyper-V daemons run only with the tools of the
+    /// kernel that runs (lab run on Hyper-V, 25 Dec 2026: `linux-cloud-tools-virtual` would follow
+    /// the newest kernel, but brings that whole kernel with it).
+    pub kernel: &'static [&'static str],
 }
 
 impl Recipe {
@@ -171,6 +177,7 @@ pub const RECIPES: &[Recipe] = &[
         restart: false,
         unit: Some("nftables.service"),
         when: &[],
+        kernel: &[],
     },
     Recipe {
         id: "systemd-cryptsetup",
@@ -184,6 +191,7 @@ pub const RECIPES: &[Recipe] = &[
         restart: false,
         unit: None,
         when: &[],
+        kernel: &[],
     },
     Recipe {
         id: "tpm2-tools",
@@ -196,6 +204,7 @@ pub const RECIPES: &[Recipe] = &[
         restart: false,
         unit: None,
         when: &[],
+        kernel: &[],
     },
     // A virtual machine's guest tools (contract §49.3): they follow `linux.vm_guest_tools@1`
     // instead of this setting, and only where `virtualization::GUEST_TOOLS` says they belong.
@@ -210,6 +219,7 @@ pub const RECIPES: &[Recipe] = &[
         restart: false,
         unit: None,
         when: &[],
+        kernel: &[],
     },
     Recipe {
         id: "open-vm-tools",
@@ -222,6 +232,7 @@ pub const RECIPES: &[Recipe] = &[
         restart: false,
         unit: None,
         when: &[],
+        kernel: &[],
     },
     Recipe {
         id: "open-vm-tools-desktop",
@@ -234,6 +245,7 @@ pub const RECIPES: &[Recipe] = &[
         restart: false,
         unit: None,
         when: &[],
+        kernel: &[],
     },
     Recipe {
         id: "hyperv-daemons",
@@ -250,18 +262,20 @@ pub const RECIPES: &[Recipe] = &[
         restart: false,
         unit: None,
         when: &[],
+        kernel: &[],
     },
     Recipe {
         id: "linux-cloud-tools",
         title: "Hyper-V guest services (Ubuntu)",
         serves: &[crate::virtualization::TOOLS_SETTING],
         files: &["/usr/sbin/hv_kvp_daemon"],
-        debian: &["linux-cloud-tools-common", "linux-cloud-tools-virtual"],
+        debian: &["linux-cloud-tools-common"],
         rhel: &[],
         suse: &[],
         restart: false,
         unit: None,
         when: &[],
+        kernel: &["linux-cloud-tools-"],
     },
     Recipe {
         id: "virtualbox-guest-utils",
@@ -274,6 +288,7 @@ pub const RECIPES: &[Recipe] = &[
         restart: false,
         unit: None,
         when: &[],
+        kernel: &[],
     },
     // Holding an rpm driver package (a block) with dnf 4 needs its versionlock plugin; dnf 5 has
     // the command built in and zypper locks by itself, so either counts as present.
@@ -292,6 +307,7 @@ pub const RECIPES: &[Recipe] = &[
         restart: false,
         unit: None,
         when: &[("format", "rpm"), ("action", "hold")],
+        kernel: &[],
     },
 ];
 

@@ -15,6 +15,9 @@
 //!   started from an older version than the latest is refused (`409`), so the author compares
 //!   and merges first.
 //!
+//! A version MyDM makes by itself doesn't outdate a draft: [`carry`] puts its change into the
+//! draft where the two don't touch the same thing.
+//!
 //! Audited: `policy.draft_saved` (at most hourly per editor, since the console autosaves),
 //! `policy.draft_published`, `policy.draft_discarded`.
 
@@ -106,7 +109,12 @@ async fn out(st: &AppState, d: policies::Draft, latest: Option<i64>) -> ApiResul
         }
         None => body.settings.clone(),
     };
-    let warnings = crate::policy::service_warnings(&settings);
+    let mut warnings = crate::policy::service_warnings(&settings);
+    warnings.extend(
+        crate::cert_trust::check(st, d.policy_id, &settings)
+            .await?
+            .warnings,
+    );
     let (_, mut problems) = match check_settings(st, d.policy_id, settings).await {
         Ok(v) => v,
         Err(ApiError::BadRequest(m)) => (vec![], vec![m]),
@@ -254,6 +262,117 @@ pub async fn discard(State(st): State<AppState>, Path(id): Path<Uuid>) -> ApiRes
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Three-way merge of one value: what changed from `before` to `after`, put into `draft`. `None`
+/// when both changed the same thing in different ways.
+fn merge3(before: &Value, after: &Value, draft: &Value) -> Option<Value> {
+    if before == after || after == draft {
+        return Some(draft.clone());
+    }
+    if draft == before {
+        return Some(after.clone());
+    }
+    let (Value::Object(b), Value::Object(a), Value::Object(d)) = (before, after, draft) else {
+        return None;
+    };
+    let mut out = serde_json::Map::new();
+    for k in a
+        .keys()
+        .chain(d.keys())
+        .chain(b.keys())
+        .collect::<std::collections::BTreeSet<_>>()
+    {
+        // A missing key and `null` mean the same in a setting.
+        let of = |m: &serde_json::Map<String, Value>| m.get(k).cloned().unwrap_or(Value::Null);
+        let v = merge3(&of(b), &of(a), &of(d))?;
+        if !v.is_null() {
+            out.insert(k.clone(), v);
+        }
+    }
+    Some(Value::Object(out))
+}
+
+fn app_of(s: &Setting) -> Option<&str> {
+    s.value.pointer("/mdm/app_id").and_then(Value::as_str)
+}
+
+/// The draft's settings with what a new version changed. A setting the draft took out stays out.
+/// `None` when the draft and the version changed the same setting differently, or both added the
+/// same app: the author compares them then.
+fn carried(before: &[Setting], after: &[Setting], draft: &[Setting]) -> Option<Vec<Setting>> {
+    let same = |a: &Setting, b: &Setting| a.setting_type == b.setting_type && a.id == b.id;
+    let find = |l: &[Setting], s: &Setting| l.iter().find(|x| same(x, s)).cloned();
+    let mut out = vec![];
+    for d in draft {
+        match (find(before, d), find(after, d)) {
+            // Taken out by the new version: only where the draft left it as it was.
+            (Some(b), None) if b == *d => {}
+            (Some(_), None) => return None,
+            (Some(b), Some(a)) => {
+                let v = |s: &Setting| serde_json::to_value(s).ok();
+                let m = merge3(&v(&b)?, &v(&a)?, &v(d)?)?;
+                out.push(serde_json::from_value(m).ok()?);
+            }
+            (None, Some(a)) if a != *d => return None,
+            (None, _) => out.push(d.clone()),
+        }
+    }
+    for a in after {
+        if find(before, a).is_none() && find(draft, a).is_none() {
+            if app_of(a).is_some() && draft.iter().any(|d| app_of(d) == app_of(a)) {
+                return None;
+            }
+            out.push(a.clone());
+        }
+    }
+    Some(out)
+}
+
+/// After MyDM published `version` by itself: bring the policy's draft along when it was up to
+/// date and the two don't conflict. Otherwise the draft stays outdated, as after a version a
+/// person published. The ETag stays: an editor open meanwhile still saves, with the older base
+/// version it names, and is then asked to compare.
+pub(crate) async fn carry(
+    st: &AppState,
+    tx: &mut sqlx::PgConnection,
+    id: Uuid,
+    version: i64,
+    actor: &str,
+) -> ApiResult<()> {
+    let Some(d) = policies::draft_for_update(&mut *tx, st.tenant_id, id).await? else {
+        return Ok(());
+    };
+    // A stacked draft holds layers, not the settings the version was signed with.
+    if d.base_version != Some(version - 1) || d.body.0.get("stack").is_some() {
+        return Ok(());
+    }
+    let mut both = vec![];
+    for v in [version - 1, version] {
+        let Some(row) = policies::version(&mut *tx, st.tenant_id, id, v).await? else {
+            return Ok(());
+        };
+        both.push(crate::app_updates::payload_of(&row.envelope)?.settings);
+    }
+    let mut body = d.body.0.clone();
+    let Ok(draft) = serde_json::from_value::<Vec<Setting>>(body["settings"].clone()) else {
+        return Ok(());
+    };
+    let Some(settings) = carried(&both[0], &both[1], &draft) else {
+        return Ok(());
+    };
+    body["settings"] = json!(settings);
+    policies::carry_draft(&mut *tx, st.tenant_id, id, &body, version).await?;
+    audit::append(
+        &mut *tx,
+        st.tenant_id,
+        actor,
+        "policy.draft_carried",
+        &format!("policy:{id}"),
+        json!({"version": version, "settings": settings.len()}),
+    )
+    .await?;
+    Ok(())
+}
+
 /// `POST /api/v1/policies/{id}/draft/publish`.
 pub async fn publish(
     State(st): State<AppState>,
@@ -290,4 +409,60 @@ pub async fn publish(
     .await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(published)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app(id: &str, version: &str) -> Setting {
+        serde_json::from_value(
+            json!({"type": "desktop.applications@1", "id": id, "platforms": ["windows"],
+            "value": {"name": id, "version": version, "mdm": {"app_id": format!("app-{id}")}}}),
+        )
+        .unwrap()
+    }
+    fn ids(l: &[Setting]) -> Vec<String> {
+        l.iter()
+            .map(|s| format!("{} {}", s.id, s.value["version"].as_str().unwrap()))
+            .collect()
+    }
+
+    /// The owner's case (26 Dec 2026): two apps taken out in a draft, then another is approved
+    /// and MyDM publishes a version with it.
+    #[test]
+    fn a_draft_keeps_its_removals_and_takes_the_new_app() {
+        let before = [app("git", "1"), app("hwmonitor", "1")];
+        let after = [app("git", "2"), app("hwmonitor", "2"), app("cpu-z", "3")];
+        let got = carried(&before, &after, &[app("git", "1")]).unwrap();
+        assert_eq!(ids(&got), ["git 2", "cpu-z 3"]);
+    }
+
+    #[test]
+    fn different_fields_merge_and_the_same_field_does_not() {
+        let before = [app("git", "1")];
+        let after = [app("git", "2")];
+        let mut mine = app("git", "1");
+        mine.value["uninstall_on_removal"] = json!(true);
+        let got = carried(&before, &after, &[mine.clone()]).unwrap();
+        assert_eq!(got[0].value["version"], "2");
+        assert_eq!(got[0].value["uninstall_on_removal"], true);
+        assert!(carried(&before, &after, &[app("git", "9")]).is_none());
+        // The version took out what the draft changed.
+        assert!(carried(&before, &[], &[mine]).is_none());
+        assert_eq!(carried(&before, &[], &before).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn the_same_app_added_twice_is_left_to_the_author() {
+        let mut mine = app("mine", "1");
+        mine.value["mdm"]["app_id"] = json!("app-cpu-z");
+        assert!(carried(&[], &[app("cpu-z", "3")], &[mine]).is_none());
+        assert_eq!(
+            carried(&[], &[app("cpu-z", "3")], &[app("cpu-z", "3")])
+                .unwrap()
+                .len(),
+            1
+        );
+    }
 }

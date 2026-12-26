@@ -200,17 +200,53 @@ pub async fn deny(
     Ok(Json(StoreDenied { decided }))
 }
 
-/// At publish: each app store offer (`desktop.store_app@1`, `android.applications@1`) gets its
-/// app's icon as `mdm.icon` (sha256, size, media type): the one the catalogue app named in
+/// The settings whose app the App Store on devices shows with its icon: offered apps, and those
+/// the policy installs or upgrades by itself (owner, 26 Dec 2026: with their icon also before they
+/// are installed).
+pub(crate) const WITH_ICON: [&str; 8] = [
+    "desktop.store_app@1",
+    "android.applications@1",
+    "desktop.applications@1",
+    "desktop.app_upgrade@1",
+    "windows.archive_app@1",
+    "windows.vm_guest_app@1",
+    "linux.apk_package@1",
+    "freebsd.pkg_package@1",
+];
+
+/// `mdm.icon` of an app setting: the icon its catalogue app shows, else the one inside its package. A
+/// package nobody looked at is queued.
+pub(crate) async fn icon_for(
+    st: &AppState,
+    app_id: Option<Uuid>,
+    package: Option<&str>,
+) -> ApiResult<Option<Value>> {
+    let mut icon = match app_id {
+        Some(id) => mdm_db::app_updates::app_icon(&st.pool, st.tenant_id, id).await?,
+        None => None,
+    };
+    if let (None, Some(p)) = (&icon, package) {
+        icon = crate::package_icons::icon_of(st, p)
+            .await
+            .map(|sha| (sha, "image/png".to_string()));
+    }
+    let Some((sha, media_type)) = icon else {
+        return Ok(None);
+    };
+    let blob = mdm_db::apps::blob(&st.pool, st.tenant_id, &sha).await?;
+    Ok(blob.map(|b| json!({"sha256": sha, "size": b.size, "media_type": media_type})))
+}
+
+/// At publish: each setting of an app the store shows ([`WITH_ICON`]) gets its app's icon as `mdm.icon` (sha256, size, media type): the one the catalogue app named in
 /// `mdm.app_id` shows, else the one inside the package itself. A `desktop.store_app@1` without a
 /// description gets the catalogue's. `mdm.icon` is always server-filled: a value from the request
 /// is dropped. Older agents ignore both.
 pub async fn stamp(st: &AppState, settings: &mut [mdm_core::policy::Setting]) -> ApiResult<()> {
     for s in settings.iter_mut() {
-        let desktop = s.setting_type == "desktop.store_app@1";
-        if !desktop && s.setting_type != "android.applications@1" {
+        if !WITH_ICON.contains(&s.setting_type.as_str()) {
             continue;
         }
+        let desktop = s.setting_type == "desktop.store_app@1";
         let Some(mdm) = s.value.get_mut("mdm").and_then(Value::as_object_mut) else {
             continue;
         };
@@ -219,7 +255,6 @@ pub async fn stamp(st: &AppState, settings: &mut [mdm_core::policy::Setting]) ->
         let app_id = text("app_id").and_then(|a| a.parse::<Uuid>().ok());
         let package = text("sha256").map(str::to_string);
         let mut description: Option<String> = None;
-        let mut icon = None;
         if let Some(id) = app_id {
             description =
                 sqlx::query_scalar("SELECT description FROM apps WHERE tenant_id = $1 AND id = $2")
@@ -228,20 +263,9 @@ pub async fn stamp(st: &AppState, settings: &mut [mdm_core::policy::Setting]) ->
                     .fetch_optional(&st.pool)
                     .await?
                     .flatten();
-            icon = mdm_db::app_updates::app_icon(&st.pool, st.tenant_id, id).await?;
         }
-        if let (None, Some(p)) = (&icon, &package) {
-            icon = crate::package_icons::icon_of(st, p)
-                .await
-                .map(|sha| (sha, "image/png".to_string()));
-        }
-        if let Some((sha, media_type)) = icon {
-            if let Some(blob) = mdm_db::apps::blob(&st.pool, st.tenant_id, &sha).await? {
-                mdm.insert(
-                    "icon".into(),
-                    json!({"sha256": sha, "size": blob.size, "media_type": media_type}),
-                );
-            }
+        if let Some(icon) = icon_for(st, app_id, package.as_deref()).await? {
+            mdm.insert("icon".into(), icon);
         }
         if desktop && s.value.get("description").and_then(Value::as_str).is_none() {
             if let Some(d) = description.map(|d| d.trim().chars().take(500).collect::<String>()) {

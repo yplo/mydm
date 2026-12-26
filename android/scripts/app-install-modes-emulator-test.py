@@ -150,11 +150,7 @@ class Phone:
             return
         with open(os.path.join(OUT, f"logcat-{self.mode}.txt"), "w", encoding="utf-8") as f:
             f.write(adb("logcat", "-d"))
-        adb("emu", "kill")
-        try:
-            self.emu.wait(60)
-        except subprocess.TimeoutExpired:
-            subprocess.run(["taskkill", "/PID", str(self.emu.pid), "/T", "/F"], capture_output=True)
+        emu.end(self.emu, ADB, SERIAL)
         shutil.rmtree(self.data, ignore_errors=True)
         api("PUT", f"/device-groups/{self.group}/policies", {"assignments": []})
 

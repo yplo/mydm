@@ -13,7 +13,7 @@ import { AdmxEditor } from "./admx";
 import { IconSetPicker } from "./iconSets";
 import { ImageField } from "./imageField";
 import { CertificateField } from "./certificateField";
-import { withImported } from "./certificateFile";
+import { isRoot, withCertificate, withImported } from "./certificateFile";
 import { CertificateImport } from "./certificateImport";
 import { NamingTemplateField } from "./namingTemplate";
 import { FileField } from "./fileField";
@@ -24,6 +24,8 @@ import { ComplianceProfileEditor } from "./complianceProfileEditor";
 import { createContext, useContext } from "react";
 import { t, tj } from "./i18n";
 import { InnerLink } from "./ui";
+import { MultiPicker } from "./picker";
+import { isPickSource, KnownMultiPicker, KnownPicker } from "./knownPicker";
 type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
 
 function typeOf(s: JsonSchema): string | undefined {
@@ -185,19 +187,15 @@ export function SchemaField({ name, schema, value, onChange, required }: FieldPr
       <fieldset>
         <legend>{schema.title ?? humanize(name)}</legend>
         {schema.description && !schema["x-impact"] && <p className="hint">{schema.description}</p>}
-        {Object.entries(schema.properties).map(([k, sub]) => sub["x-editor"] === "certificate" && schema.properties?.store ? (
+        {Object.entries(schema.properties).map(([k, sub]) => sub["x-editor"] === "certificate" ? (
           <CertificateField
             key={k}
             schema={sub}
             value={obj[k]}
             required={schema.required?.includes(k)}
-            onImport={(f) => onChange(withImported(obj, k, f))}
-            onChange={(v) => {
-              const next = { ...obj };
-              if (v === undefined) delete next[k];
-              else next[k] = v;
-              onChange(next);
-            }}
+            asRoot={isRoot(obj)}
+            onImport={(f) => onChange(schema.properties?.store ? withImported(obj, k, f) : withCertificate(obj, k, f.x509))}
+            onChange={(v) => onChange(withCertificate(obj, k, v))}
           />
         ) : (
           <SchemaField
@@ -217,6 +215,16 @@ export function SchemaField({ name, schema, value, onChange, required }: FieldPr
       </fieldset>
     );
   }
+  // A plain yes: nothing to leave unmanaged, so a tick box instead of the three choices below.
+  if (schema["x-editor"] === "tick")
+    return (
+      <label className="field">
+        {label}
+        <span>
+          <input type="checkbox" checked={value === true} onChange={(e) => onChange(e.target.checked ? true : undefined)} />
+        </span>
+      </label>
+    );
   if (ty === "boolean") {
     // Tri-state: unset leaves the setting unmanaged (AMAPI semantics), so offer "not set".
     const v = value === undefined ? "" : String(value);
@@ -278,20 +286,23 @@ export function SchemaField({ name, schema, value, onChange, required }: FieldPr
   }
   if (ty === "array" && schema.items?.enum) {
     const arr = (Array.isArray(value) ? value : []) as string[];
+    const names = { ...schema.items, "x-enum-descriptions": schema["x-enum-descriptions"] ?? schema.items["x-enum-descriptions"] };
     return (
       <label className="field">
         {label}
-        <select
-          multiple
-          value={arr}
-          onChange={(e) => onChange(Array.from(e.target.selectedOptions).map((o) => o.value))}
-        >
-          {schema.items.enum.map((o) => (
-            <option key={String(o)} value={String(o)}>
-              {enumLabel({ ...schema.items, "x-enum-descriptions": schema["x-enum-descriptions"] ?? schema.items?.["x-enum-descriptions"] }, o)}
-            </option>
-          ))}
-        </select>
+        <MultiPicker choices={schema.items.enum.map((o) => ({ value: String(o), label: enumLabel(names, o) }))} value={arr} onChange={onChange} />
+      </label>
+    );
+  }
+  if (isPickSource(schema["x-pick"]) && (ty === "string" || ty === "array")) {
+    return (
+      <label className="field">
+        {label}
+        {ty === "array" ? (
+          <KnownMultiPicker source={schema["x-pick"]} value={(Array.isArray(value) ? value : []) as string[]} onChange={onChange} />
+        ) : (
+          <KnownPicker source={schema["x-pick"]} none={required ? undefined : t("Not managed (leave as it is)")} value={(value as string) ?? ""} onChange={(v) => onChange(v === "" ? undefined : v)} />
+        )}
       </label>
     );
   }

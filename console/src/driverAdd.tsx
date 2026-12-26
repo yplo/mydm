@@ -10,7 +10,7 @@ import { ExternalLink, Plus, Upload } from "lucide-react";
 import { api } from "./api";
 import { formatBytes } from "./readable";
 import { Note, Section } from "./ui";
-import { t, tj, tn } from "./i18n";
+import { fmtDate, t, tj, tn } from "./i18n";
 
 /** What the server read from the package. */
 export interface Inspected {
@@ -199,7 +199,7 @@ export function AddDriver({ maxFile, onAdded, onClose }: { maxFile: number; onAd
           )}
           <Note tone="ok">
             {read.signed_at
-              ? t("Signed by {signer} on {date}.", { signer: read.signer, date: new Date(read.signed_at).toLocaleDateString() })
+              ? t("Signed by {signer} on {date}.", { signer: read.signer, date: fmtDate(read.signed_at) })
               : t("Signed by {signer}.", { signer: read.signer })}{" "}
             {read.package.architectures.length > 0 && t("For {processors} PCs.", { processors: read.package.architectures.map((a) => PROCESSORS[a] ?? a).join(", ") })}{" "}
             {unchanged &&

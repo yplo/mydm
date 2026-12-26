@@ -44,6 +44,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `linux.rs` | Linux: a StatusNotifierItem over D-Bus (ksni, pure Rust, no GTK), shown by KDE Plasma, Xfce, Cinnamon, MATE, Budgie, and by GNOME with the AppIndicator extension (Ubuntu turns it on; the packages recommend it elsewhere). |
 | `lockscreen.rs` | The user's lock screen picture for `desktop.branding@1` (PLAN.md, "Branding images"). |
 | `main.rs` | `mydm-tray` (cargo package `mdm-tray`): the MyDM icon in the notification area (Windows) or the StatusNotifierItem tray (Linux: KDE Plasma, Xfce, Cinnamon, MATE, Budgie, and GNOME with the AppIndicator extension) (PLAN.md, "Optional … |
+| `open_page.rs` | Linux: show a page of the tray's own server (`store.rs`), the App Store or the MyDM window. |
 | `poll.rs` | Keeps the status current: asks the agent every few seconds (every second while a round or an app install runs), carries out the menu's actions, and says when something worth a notification happened. |
 | `progress.rs` | Install progress of app store apps as notifications (PLAN.md, "Progress and notifications on devices"): which apps are being installed and what changed since the last status, so each desktop only shows, updates and removes its own kind of … |
 | `screensaver.rs` | The MyDM screensaver (PLAN.md, "Branding images"): `desktop.branding@1` copies this program as `MyDM.scr` into `C:\Windows\Web\MyDM` beside `screensaver.<png\|jpg\|bmp>` and points the screensaver policy at it. |

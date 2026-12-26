@@ -341,12 +341,14 @@ pub const DEVICE_NONE: &[&str] = &[
     "driver_package_links",
     "driver_package_options",
     "file_lookups",
+    "icon_pictures",
     "icon_sizes",
     "identity_providers",
     "login_challenges",
     "oidc_logins",
     "os_catalog_sync",
     "package_icons",
+    "package_jobs",
     "policy_drafts",
     "policy_stack_bases",
     "saml_assertions_seen",
@@ -590,10 +592,16 @@ async fn enter_role(
             ))
             .execute(owner)
             .await?;
+            // One at a time: a test may open several such pools at once, and PostgreSQL refuses one
+            // of two grants on the same table made together ("tuple concurrently updated").
+            let mut tx = owner.begin().await?;
+            sqlx::query("SELECT pg_advisory_xact_lock(hashtext('mdm test role grants'))")
+                .execute(&mut *tx)
+                .await?;
             for g in grants(role).map_err(sqlx::Error::Protocol)? {
-                sqlx::query(&g).execute(owner).await?;
+                sqlx::query(&g).execute(&mut *tx).await?;
             }
-            Ok::<_, sqlx::Error>(())
+            tx.commit().await
         })
         .await?;
     crate::tenant_scope::apply_tenant(conn).await?;

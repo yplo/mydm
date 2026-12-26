@@ -143,7 +143,7 @@ stateDiagram-v2
     Halted --> Gradual: Resume
 ```
 
-- **Trial group**: a device group that gets every release first, for **Trial lasts** hours on at least **Trial devices needed** devices.
+- **Trial group**: a device group, picked from the list, that gets every release first, for **Trial lasts** hours on at least **Trial devices needed** devices.
 - **A/B test**: a share of the fleet (B) gets the release while the rest (A) stays, for **A/B test lasts** hours.
 - **Promote by hand**: after the trial and the A/B test, nothing moves until you press **Promote** (or **Roll out now** to skip the rest).
 - **Gradual stages**: shares of the fleet in steps (e.g. `5,25,50,100`) over the spread days; empty means a share that grows every hour.
@@ -165,7 +165,7 @@ Apps someone asks for in the App Store, critical apps and **Force now**, Windows
 
 ## Server updates
 
-The server can't replace its own container. When the index lists a newer server image, **Server** on the Updates page shows it; an Owner approves it (or **Settings → Server updates** approves automatically at a set hour). A small updater on the container host, [`deploy/mdm-host-update.sh`](../deploy/mdm-host-update.sh), notices the approval within a few minutes, backs up the database, pulls the approved image by its digest, restarts the server, and goes back to the previous image if the new one doesn't start. Install it on the host as its README section says; without it, update by hand as [UPGRADING.md](UPGRADING.md) describes.
+The server can't replace its own container. When the index lists a newer server image, **Server** on the Updates page shows it; an Owner approves it (or **Settings → Server updates** approves automatically at a set hour). A small updater on the container host, [`deploy/mdm-host-update.sh`](../deploy/mdm-host-update.sh), notices the approval within a few minutes, backs up the database (and stops there if that fails), pulls the approved image by its digest, restarts the server, and goes back to the previous image if the new one doesn't start. Install it on the host as its README section says; without it, update by hand as [UPGRADING.md](UPGRADING.md) describes.
 
 If you update by hand while an approval is still waiting, the approval is closed as **superseded** when the new version starts: the updater never installs a version that isn't newer than the running one. An approval's status (`server_update_requests.status`, moved by `set_server_update_status`):
 
@@ -183,7 +183,9 @@ stateDiagram-v2
 
 ### After the upgrade
 
-The first start of a new server version is recorded. Owners and Admins then see a banner on every console page until one of them has read the upgrade notes: **Settings → MyDM updates → After the upgrade** shows the version that ran before and this one, the notes of every release in between (from [UPGRADING.md](UPGRADING.md), built into the server), and checks of what an upgrade may leave for you to do, such as a missing signing key, a root CA hash in `MDM_CA_SHA256` that no longer matches, or a setting locked by a variable that is gone, each with a link to fix it. **Done, I've read the notes** records it (audited as `upgrade.acknowledged`); **Later** hides the banner until the next sign-in. The banner comes back while a check needs attention. Going back to an older release shows the notes of the releases being undone.
+The first start of a new server version is recorded. Owners and Admins then see a banner on every console page until one of them has read the upgrade notes: **Settings → MyDM updates → After the upgrade** shows the version that ran before and this one, the notes of every release in between (from [UPGRADING.md](UPGRADING.md), built into the server), and checks of what an upgrade may leave for you to do, such as a missing signing key, a root CA hash in `MDM_CA_SHA256` that no longer matches, or a setting locked by a variable that is gone. **Fix it** beside a check opens the exact place in Settings: a section with that check's name, what is wrong, what its **Fix it** button changes, and the button. Where no button can do it, because the value is in the server's environment file or a key is made offline, the link reads **What to do** and the section gives the steps. Each section stays at the top of its Settings page until the check passes. **Done, I've read the notes** records it (audited as `upgrade.acknowledged`); **Later** hides the banner until the next sign-in. The banner comes back while a check needs attention. Going back to an older release shows the notes of the releases being undone.
+
+![The Fix it section of the check "Certificate authorities name your organization", above the certificate authorities in Settings](images/console-fix-it.png)
 
 ## What a device does
 

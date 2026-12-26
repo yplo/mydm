@@ -390,7 +390,7 @@ pub async fn get_list(
         entries: db::entries(&mut conn, id).await?,
         rules: db::auto_rules(&mut conn, id).await?,
         decisions: db::decisions(&mut conn, id).await?,
-        versions: db::versions(&st.pool, id).await?,
+        versions: db::versions(&mut *conn, id).await?,
         list,
     }))
 }

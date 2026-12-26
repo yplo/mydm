@@ -18,6 +18,7 @@ Build spec for two console flows the owner asked for on 13 Dec 2026: the first-r
   - [When it opens](#when-it-opens)
   - [What it shows](#what-it-shows)
   - [Upgrade checks](#upgrade-checks)
+  - [Fix it sections](#fix-it-sections)
   - [The path between versions](#the-path-between-versions)
 - [Shared pieces](#shared-pieces)
 - [Older agents and existing servers](#older-agents-and-existing-servers)
@@ -138,6 +139,25 @@ Checks are code, not text parsing, in `mdm-api/src/upgrade_checks.rs`: a list of
 | `settings_locked_stale` | An environment variable locks a setting to a value the setting's validation now refuses |
 
 A release that adds a "By hand" step a server can be checked for adds a check here in the same change (an addition to AGENTS.md rule 7: "say what an admin must do, and if the server can tell whether it was done, add an upgrade check"). A step no code can check is still shown in the path below, never as a failing check.
+
+### Fix it sections
+
+Owner, 25 Dec 2026: the link beside a check leads to a section with a Fix it button and a description. Each check's `link` is `#/settings/<part>/<check id>`, and `console/src/fixSections.tsx` shows the section at the top of that Settings part while the check needs attention (at its own address also once it passes, as "This is fixed"). It says what is wrong and what the button changes; a role without the permission is told to ask an Owner. The answer's new optional field `fix` holds what the section works from.
+
+| Check | Settings part | Fix it |
+| --- | --- | --- |
+| `kek` | Key setup | By hand: the variable to set |
+| `signing_keys`, `ca_pin` (no root yet) | Key setup | Goes to the key setup form |
+| `ca_pin` (mismatch) | Key setup | By hand: the value to set, or remove the variable |
+| `staging_intermediate`, `ca_names` | Certificate authorities | Makes the requests for the intermediates, then signs them with the recovery kit |
+| `ca_key_types` | Certificate authorities | The same for P-256 intermediates; makes the next root from the kit; the RSA root by hand |
+| `break_glass` | Console accounts | Opens the form for the emergency account |
+| `legacy_edge` | Sites | Goes to the form for a new site |
+| `windows_agent_signed` | Enrollment and devices | Turns on **Allow an unsigned Windows agent**, after naming the safer way |
+| `company_admin` | its own page | **Review and publish** there |
+| `settings_locked_stale` | Server environment | By hand: the variables to correct |
+
+A new check gets its text in `fixSections.tsx`; `fixSections.test.tsx` reads `CHECKS` from `upgrade.rs` and fails without it.
 
 ### The path between versions
 

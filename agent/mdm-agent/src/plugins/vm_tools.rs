@@ -86,6 +86,7 @@ impl Plugin for VmGuestTools {
             }
             notes.push(o.detail);
         }
+        let mut udev_done = false;
         for t in &tools {
             if t.units.is_empty() || !device_setup::installed_here(sys, t.recipe) {
                 continue;
@@ -104,6 +105,17 @@ impl Plugin for VmGuestTools {
             if !acts {
                 notes.push(format!("{} is installed but not running", t.title));
                 continue;
+            }
+            // The Hyper-V daemons are bound to their vmbus devices, which systemd only sees once
+            // udev has gone over them with the rules the package just brought; until then the
+            // start fails with "a dependency job failed" (lab run on Hyper-V, 25 Dec 2026).
+            if t.host == Host::Hyperv && !udev_done {
+                udev_done = true;
+                let _ = sys.run(
+                    "udevadm",
+                    &["trigger", "--action=add", "--subsystem-match=misc"],
+                );
+                let _ = sys.run("udevadm", &["settle", "--timeout=30"]);
             }
             let disabled = unit_state(sys, unit) == "disabled";
             let o = if disabled {
@@ -207,5 +219,40 @@ mod tests {
         assert_eq!(a.state, SettingState::Compliant);
         assert!(a.detail.unwrap().contains("not running"));
         assert!(!s.ran().iter().any(|c| c.contains("enable --now")));
+    }
+
+    #[test]
+    fn hyper_v_daemons_start_once_udev_has_seen_their_devices() {
+        let s = FakeSys::new(Platform::Linux);
+        s.put("/sys/class/dmi/id/sys_vendor", "Microsoft Corporation");
+        s.put("/sys/class/dmi/id/product_name", "Virtual Machine");
+        s.put(
+            "/etc/os-release",
+            "ID=\"rocky\"\nID_LIKE=\"rhel centos fedora\"\n",
+        );
+        s.put("/usr/sbin/hypervkvpd", "");
+        let unit = "hypervkvpd.service";
+        s.answer(&format!("systemctl is-enabled {unit}"), 0, "static\n");
+        s.answer(&format!("systemctl is-active {unit}"), 3, "inactive\n");
+        s.on(&format!("systemctl start {unit}"), move |s| {
+            s.answer(&format!("systemctl is-active {unit}"), 0, "active\n");
+        });
+        let a = VmGuestTools.apply(&s, "x", &json!({}), None);
+        assert_eq!(a.state, SettingState::Applied, "{:?}", a.detail);
+        let ran = s.ran();
+        let at = |c: &str| ran.iter().position(|x| x.starts_with(c));
+        let (trigger, start) = (at("udevadm trigger"), at("systemctl start"));
+        assert!(
+            trigger.is_some() && trigger < at("udevadm settle") && at("udevadm settle") < start,
+            "{ran:?}"
+        );
+
+        // On KVM the channel's device is systemd's own: udev isn't asked again.
+        let k = proxmox();
+        k.put("/dev/virtio-ports/org.qemu.guest_agent.0", "");
+        k.answer(&format!("systemctl is-enabled {UNIT}"), 0, "enabled\n");
+        k.answer(&format!("systemctl is-active {UNIT}"), 3, "inactive\n");
+        VmGuestTools.apply(&k, "x", &json!({}), None);
+        assert!(!k.ran().iter().any(|c| c.starts_with("udevadm")));
     }
 }

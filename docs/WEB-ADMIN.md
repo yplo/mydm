@@ -14,6 +14,7 @@ public admin API (`/api/v1`), so anything it does can also be scripted.
   - [Signing in silently on managed devices](#signing-in-silently-on-managed-devices)
 - [The save bar](#the-save-bar)
 - [Pages](#pages)
+  - [How a page works, and who may do what](#how-a-page-works-and-who-may-do-what)
   - [On a phone or tablet](#on-a-phone-or-tablet)
   - [Home page](#home-page)
   - [Devices](#devices)
@@ -377,7 +378,7 @@ The navigation on the left is a tree of six areas, and shows only what your role
 | **Devices** | All devices, Groups, Enrollment, Network boot (Machines, Hardware, Enrollment codes, Boot profiles, Boot images), Scripts |
 | **People** | Device users, User groups, Admin rights, Settings sync |
 | **Policies** | All policies, Admin Templates |
-| **Apps** | Catalog, Feeds, Updates, Installed, Games, Web apps, App control (Lists, Training, Events, Requests, Quiet reporting), Agent packages, Driver updates |
+| **Apps** | Catalog (all apps, waiting for approval, behind in a group, rollout paused, App Store requests), Feeds, Installed, Games, Web apps, App control (Lists, Training, Events, Requests, Quiet reporting), Agent packages, Driver updates |
 | **Security** | Compliance (Profiles, By framework, Services, Evidence, Actions, Import), Security tools, Audit log |
 | **Settings** | Everything you configure, with [a tree of its own](#settings) |
 
@@ -407,6 +408,27 @@ browser up to 200, the most that can be tracked at once). Changing a filter in *
 selection. An action covers the whole selection, and asks first when that reaches beyond the page you see;
 approving many versions that way leaves out those already decided, withdrawn or without a package yet.
 
+### How a page works, and who may do what
+
+The **info icon** beside a page's title opens a diagram of what the page is for, from the first step to the
+last: how an app gets tracked and approved, how a device is enrolled, how a policy reaches devices, and so
+on. The home page, **Security tools** and the **Audit log** have none.
+
+- A **green** box is a step you can do.
+- A **red, dashed** box is one you can't. It names the roles that can.
+- A **grey, rounded** box happens without an admin: the server, the device or the person using it does it.
+
+Below the diagram the same steps are listed with a sentence each, the permission your role lacks, every role
+that can do it, and a link to the page where it is done. If your account is limited to some device groups,
+steps that affect every group say so.
+
+The diagram reads your role and all other roles, custom ones too, from the server. So every console account
+can see what roles exist and what they allow, but not who has them. `mydmctl roles rights` prints the same.
+
+![How apps get tracked and approved, as an App manager sees it](images/console-process-apps.png)
+
+![What happens when ransomware is suspected, as Helpdesk sees it](images/console-process-ransomware.png)
+
 ### On a phone or tablet
 
 The console works in a phone's browser too; nothing needs installing and every page is there.
@@ -417,6 +439,7 @@ The console works in a phone's browser too; nothing needs installing and every p
 - The neighbouring pages of the same area are a strip of tabs above the page.
 - The trees of **Settings**, a device and **Groups**, and the settings of a policy, fold behind a button above the page.
 - Tabs scroll sideways, and dialogs open from the bottom of the screen.
+- A diagram behind an info icon keeps its size: move it with your finger.
 
 On a tablet or in a narrow window tables stay tables; one that is too wide scrolls sideways by itself.
 
@@ -458,7 +481,7 @@ may open none of them, the section is left out.
 - **Approvals waiting**, one tile per kind, each with the permission of its own list: admin rights
   requests (**People → Admin rights**), password views waiting for a second admin (**Devices →
   Password views to approve**, permission to view admin passwords), App Store requests (**Apps →
-  Updates**), app control requests (**Apps → App control → Requests**), settings changes waiting for
+  Catalog → App Store requests**), app control requests (**Apps → App control → Requests**), settings changes waiting for
   a second Owner (top of **Settings**) and script versions waiting for a second admin (**Scripts**,
   permission to approve scripts). Requests bound to a device count only devices in your groups.
 - **Commands failed** within **Settings → Enrollment and devices → Failed commands shown for**
@@ -1441,22 +1464,28 @@ Everything about apps is on one page, in the order you use it:
    keep it in the catalog with its new versions, or **Add to policy** to track it and put it in a policy (if no version is approved yet, it goes
    in once one is). Below: the allow list for several sources at once, application templates, and
    uploads of an Android app or a desktop package.
-3. **Apps → Catalog**: only the apps, with filters (name, platform, category, blocked, not in a
+3. **Apps → Catalog**: each app once, with its packages from every feed inside ([guide](APP-STORE.md)), with filters (name, platform, category, blocked, not in a
    policy, seen on devices; the category is the app's own, filled from the feed's index or set on
    its page, without regard to case, apps without one under **Other**), the feed each app comes from, **Add to tracked apps** (opens **Feeds**, where you
-   pick apps to track or upload a package), the policies that use each app, **Add to policy** and **Block** or
-   **Unblock**. Open an app for its details, versions, quarantine, approval and rollout per group.
+   pick apps to track or upload a package), the policies that use each app, **Add to policy**, and **Block** or
+   **Unblock** and **Untrack** in the row's **…** menu. Open an app for its details, versions, quarantine, approval and rollout per group.
    **Seen on devices, not in the catalog** lists what devices report that no catalog app stands
    for, with how many devices have it: **Add to catalog** files it without a feed (Windows apps
    by name, others by package), **Link to package** tracks it from a feed, and **Block** adds it
-   and blocks it.
+   and blocks it. Above the list: what waits for approval, is behind in a group or is paused, and
+   the App Store requests. Tick apps to change [several at once](#several-apps-at-once).
 4. **Add to policy** (on a catalog row or an app's page): pick a policy and how the app reaches
    devices. This publishes a new signed version of the policy.
 5. **The policy's page**: assign the policy to device groups (**Device groups** section). The
    policy's **Apps in this policy** section lists its apps with **Configure rollout**, **Pause** or
    **Resume**, **Urgent push** and **Remove**. **State** says whether an app is in the published version or only in the next one.
-   An app added before any of its versions was approved is listed there too, from whichever feed it
-   comes: its state says when its quarantine ends and whether it then needs your approval. **Review**
+   An app you remove stays listed as **Removed when you publish**: until then the change is a draft, and
+   devices keep the app. The catalog says so under the policy too. After publishing, move the device
+   groups to the new version. If MyDM publishes a version meanwhile, for instance with an app that was
+   just approved, your draft takes that along and can still be published.
+   An app added before any of its versions was approved is listed there at once, first in the list, from
+   whichever feed it comes, and also under **Pending apps** in the page's side list and among the
+   settings of the next version. **All policies** says how many apps are pending in each policy. Its state says when its quarantine ends and whether it then needs your approval. **Review**
    opens its page, **Approve early** approves it now (it asks for a reason), and the bin takes it off
    the list. Once approved it goes into a new version of the policy by itself; then move the device
    groups to that version. **Not added** means that this failed, with the reason: fix it and use **Add
@@ -1470,6 +1499,44 @@ Everything about apps is on one page, in the order you use it:
 
 ![From a feed to a policy, step by step](images/console-apps-flow.gif)
 
+#### Several apps at once
+
+Tick apps in **Apps → Catalog**, or the box in the table's head for all that the filters show. A bar
+with these buttons appears:
+
+| Button | What it does |
+|---|---|
+| **Add to policy** | Adds the apps to one policy as one new version. You see which package goes in for each platform and can change it. Apps without an approved version go in once they have one |
+| **Remove from policy** | Shows which policies, device groups and devices this concerns and whether devices uninstall the apps. Then it publishes one new version of each policy. Untick a policy to leave it as it is |
+| **Approval rule** | How new versions are approved: **Server setting**, **Manual**, **Automatic after the quarantine** or **Automatic straight away** |
+| **Urgent deployment** | Approves the newest version of each app now, whatever is left of its quarantine, and gives it to every group that has the app, except pinned ones. It happens once, asks why, and shows the versions, groups and devices first |
+
+![Three ticked apps and the bar with what to do with them](images/console-apps-selected.png)
+
+- **Ticks stay** while you go to another page of the list, change the filters or open an app and come
+  back. The bar says how many are on other pages. Reloading the console clears them.
+- **Is it live?** Adding and removing publish the new version, they don't save a draft. Devices follow
+  once their group has that version: tick **Give the new version to the device groups** in the
+  dialog, or assign it on the policy's page. The dialog says at the end which groups have it and
+  which don't yet. Groups held on an older version stay there.
+- **Automatic straight away** means that nobody checks a version before your devices install it. Only
+  the malware scan, if it is set up, and versions marked **Needs review** still stop one. Use it only
+  for apps whose maker you trust that far.
+- **Helm charts and container images** are left out, except that you can set charts back to
+  **Manual** and remove them from policies. Decide the rest on the app's page.
+- An app that can't be changed is listed with the reason; the others are changed all the same.
+- On the command line: `mydmctl apps add-many`, `remove-from-policies`, `approval-rule` and
+  `urgent-many` ([guide](ADMIN-CLI.md)).
+
+![Removing apps: the policies, groups and devices it concerns](images/console-apps-remove.png)
+
+#### An app's page
+
+The page starts with what you set: the policies, the details, the approval rules, the versions and the
+groups. Which devices have the app, where it came from and app control are at the end. Click a
+section's title to open or close it. A closed section says in a few words what is in it, and one that
+needs you starts open. Your browser remembers which ones you opened.
+
 ```mermaid
 flowchart LR
   feeds[Settings: App feeds<br/>add and refresh] --> add[Apps: Feeds<br/>pick a feed, Add]
@@ -1477,6 +1544,8 @@ flowchart LR
   upload[Feeds: upload an APK<br/>or a package] --> catalog
   add -->|Add to policy| policy
   catalog -->|Add to policy| policy[Policy<br/>apps in this policy]
+  policy -.->|no version approved yet| pending[Listed as pending<br/>nothing on devices]
+  pending -->|version approved| policy
   policy -->|Assign to group| group[Device group]
   group --> devices[Devices install at their next sync]
 ```
@@ -1500,10 +1569,10 @@ reports show the same name and category everywhere. In the policy editor these f
 package's hash, size, architectures (and on Android its version code and signer), are shown
 read-only with a link to the app's page; they come from the app and the uploaded file.
 
-The other pages under **Apps** are **Updates** (app store requests from users, every version of every
-tracked app, approval rules, the blocklist and list import), **Installed** (what devices report), **Web apps**, **App control** and
-**Agent packages**. Older addresses (`#/app-updates`, `#/packages`, `#/web-apps`, `#/app-control`)
-open the matching page, and `#/app-update/<id>` opens the app's page.
+The other pages under **Apps** are **Feeds** (also the import of a list), **Installed** (what devices report), **Web apps**, **App control** and
+**Agent packages**. The app blocklist is under **Settings → App updates**, and the approval rules for
+Windows updates are under **Settings → Windows update catalog**. Older addresses (`#/app-updates`, which opens **Waiting for
+approval**, `#/packages`, `#/web-apps`, `#/app-control`) open the matching page, and `#/app-update/<id>` opens the app's page.
 
 ![Apps: the catalog](images/console-apps.png)
 
@@ -1634,14 +1703,31 @@ An app without an icon from its feed shows **the icon inside its package**: an A
 launcher icon, the icon of an EXE or of the app in an MSI, and on Linux the icon of the
 package's menu entry. Installers made with NSIS, Inno Setup, WiX, 7-Zip and similar tools, and MSIs,
 are searched: of the programs inside, the one with the most different icons gives
-the app's. The server reads it when you upload a package, and within a few minutes for
-apps it already holds. The App Store on devices shows the same icon from the next version of the
-policy that offers the app. Packages over 512 MB, packages the server passes through without keeping
-them, and packages without a picture (command-line tools, for example) get a general icon: the one for
+the app's. Packages the server passes through without keeping them, and packages without a picture (command-line tools, for example) get a general icon: the one for
 the app's category (office, games, security and so on) or, without one, for its name when it is one of
 about 9,000 well-known apps (from the winget, Chocolatey and Linux package lists), in the style of its platform: Windows 11,
 Material on Android, GNOME on Linux and FreeBSD. Set the category on the app's page. App Stores use the
 icon set chosen in the **MyDM agent** setting.
+
+The server reads packages **in the background**, so an upload is finished before its icon is there. Small
+packages take seconds. Packages over 256 MB wait until the server has little else to do and
+enough free memory (about 1 GB), for a day at most. While any wait, **Packages waiting to be read** on
+**Apps**, and on the app's own page, says which, why, and until when at the latest. **Read now** doesn't
+wait for a quiet server.
+
+![Packages waiting to be read, with the reason for each (here from 5 MB on)](images/console-packages-waiting.png)
+
+MyDM keeps every size of an icon up to 512 pixels in its database and shows the sharpest one. When an
+app's icon changes, the App Stores on devices follow within minutes: MyDM publishes a new version of the
+assigned policies that offer the app, with only the icon changed. Policies with a draft, or with
+a newer version that isn't assigned, get it with the next version you publish. **Settings → App icons**:
+
+| Setting | What it does |
+| --- | --- |
+| **Refresh icons every** (30 days) | How often icons are fetched from the feeds again. 0 never |
+| **Send new icons to devices** (on) | Off: devices get a new icon with the next version you publish |
+| **Large packages from** (256 MB) | From this size a package waits for a quiet server |
+| **Large packages wait at most** (24 hours) | Then it is read with the memory that is free |
 
 **Add to a policy** on a tracked app's page puts its newest approved version into a policy: **Upgrade
 where installed** (only devices that already have the app get new versions; it is never installed
@@ -1650,13 +1736,25 @@ have the policy) or **Offer in the app store** (nothing happens automatically: p
 of its updates, from the App Store). Approved versions then reach each group by its
 rollout rules. Agents older than the upgrade setting report it unsupported and stay compliant.
 
+What each choice does on a Windows or Linux device (the dialog shows the same table):
+
+| On the device | Upgrade where installed | Install everywhere | Offer in the app store |
+|---|---|---|---|
+| App is missing | Nothing happens | Installed automatically | People install it |
+| Older version | Updated automatically | Updated automatically | People update it |
+| Newer version | Left alone | Back to the policy's version | Left alone |
+| Someone uninstalls it | Stays uninstalled | Installed again | Stays uninstalled |
+
+The agent goes by the version it finds, not by who installed it: a copy that someone installed by hand
+is treated the same way. An app that may update itself keeps its newer version. Automatic updates wait for the update schedule, if the policy has one.
+
 **Pause and roll back.** On a tracked app's page, **Pause rollout** stops automatic approval and
 rollout of new versions for every group (groups keep what they have; manual rollouts still work)
 until **Resume automatic rollout**. **Roll back** on an approved version moves every group on it to
 the previous approved version (a new signed policy version, as any rollout), rejects the version so
 no group gets it again, and pauses. Devices then install the older package; an installer that
 refuses to downgrade reports failed, and **Upgrade where installed** never downgrades. **On
-devices** shows how many PCs run each version (from linked installed apps). For a Windows update,
+devices** names the devices that run each version, each opening its page (from linked installed apps). For a Windows update,
 approve it with the action **uninstall** to take it back.
 
 **Import a list of packages** tracks up to 200 packages from one feed at once: paste one package ID
@@ -1695,7 +1793,8 @@ Under **Apps → Web apps**: the catalogue of web sites that devices install as 
 ### App updates
 
 Each tracked app's page (**Apps → Catalog**, then the app) holds what this section describes;
-**Apps → Updates** lists every version of every tracked app.
+**Waiting for approval** above the catalog lists the versions that wait for you, and with its filters
+every version of every tracked app.
 
 Keeps Windows apps up to date from **Chocolatey or NuGet feeds** and **winget**, without either
 being installed on devices, and Linux apps from **apt repositories** (see Package browser).
@@ -1759,18 +1858,29 @@ for groups within your scope. Changing a feed's address drops its stored key (un
 new one), halts its apps and withdraws versions still waiting; check the new feed, then resume.
 Feed keys need `MDM_FEED_SEAL_KEY` on the server (see `server/README.md`).
 
-**Behind the approved version** (on the Updates tab, shown while something is behind) lists the apps
+**Behind in a group** (above the catalog) lists the apps
 that device groups still have in an older version than the newest approved one. Tick some and click
 **Update selected**, or click **Update all**. The groups' policies get the newest approved versions
 at once, and devices install them within their update schedule. Groups pinned to a version are
 never moved from here, and **Update all** also leaves out apps whose rollout is paused. On the
 command line: `mydmctl apps outdated` and `mydmctl apps update`.
 
-**All versions** lists every version of every tracked app with filters: status (unapproved, ready,
+**Waiting for approval** starts with the versions that wait for a decision. Its filters show every
+version of every tracked app: status (unapproved, ready,
 needs review, in quarantine, approved, rejected, withdrawn), architecture, pinned or not, feed, app,
 and a search over name, package and version; sort by release, first seen, name or status; 25, 50,
 100, 500 or 1000 rows per page (remembered). Tick versions to **Approve** or **Reject** them together; a
 version still in quarantine or with review notes asks for a reason.
+
+Who approves new versions is a setting for all tracked apps: **Settings → App updates → Approval**.
+Apps follow it, also when you change it later, unless an app has a rule of its own: on the app's
+page, **Rules → Approval of new versions**, pick a rule, or **Server setting** to follow it again. A
+policy's list of apps says for each app what happens to new versions and whether that is the server
+setting or the app's own rule. **Apps with their own approval rule**, below the setting, lists the
+apps that don't follow it and lets all of them, or the ones you leave ticked, follow it in one step.
+Apps you tracked before the upgrade that brought this are in that list. Helm charts and container
+images aren't: they change what already runs, so you approve their versions by hand unless you pick
+another rule on the app's page.
 
 Approval per tracked app can also be **automatic once enough earlier versions were approved by a
 person** (3 by default) and none was rejected or pulled upstream: the rule and the count are in the
@@ -1801,7 +1911,7 @@ Drivers for the hardware Windows devices report, found by staging in the Microso
 
 Application allow and block lists: the lists with their apps and versions, training on a group or one device and the suggested list it gives, approval requests from users, auto-approve rules, the events devices report and **Quiet reporting** for noisy apps such as developer builds. Guide: [APP-CONTROL.md](APP-CONTROL.md).
 
-![A list with its entries and the suggestions from training](images/console-app-control-list.png)
+![The suggestions from training on a list's page](images/console-app-control-list.png)
 
 ### Package browser
 
@@ -1927,6 +2037,7 @@ turns everything back on with the settings it had.
 
 This walkthrough takes three apps from two kinds of source to the app store on devices: NanaZip and
 7-Zip from Chocolatey (Windows) and htop from Debian's repository (Linux), plus an Android APK. The same steps work for any feed and package.
+The pictures come from a sample server, so some of them show other apps.
 
 1. **Add the feeds** (Settings → App feeds). Pick the type; the Chocolatey community feed and the
    winget community repository fill in their own name and address, so **Add feed** is all they need.
@@ -1951,14 +2062,16 @@ This walkthrough takes three apps from two kinds of source to the app store on d
 
 3. **Track them.** Choose how new versions are approved and click **Track 3 apps**. Staging fetches each package at once, converts it into the content store and checks it.
 
-   ![All three tracked](images/console-store-07-tracked.png)
+   Set **Show** to **Not in a policy** in the catalog to find the apps you have just tracked:
 
-4. **Approve a version** (Apps → Updates → All versions). New versions wait out the quarantine; to
+   ![Newly tracked apps in the catalog](images/console-store-07-tracked.png)
+
+4. **Approve a version** (Apps → Catalog → Waiting for approval). New versions wait out the quarantine; to
    approve one earlier, tick it, click **Approve** and give a reason (it goes into the audit log). A
-   version staging hasn't converted yet (no installer shown, like NanaZip here) can't be approved, and
+   version staging hasn't converted yet (no installer shown) can't be approved, and
    the list says which one when you try.
 
-   ![Three versions waiting for approval](images/console-store-08-approve.png)
+   ![Versions waiting for approval, two of them ticked](images/console-store-08-approve.png)
 
    Set **Status** to **Approved** to see what has been approved, and why:
 
@@ -2270,6 +2383,21 @@ sections your role may see; a section a newer server adds appears under **Other*
 
 ![Finding a setting, step by step](images/console-settings-find.gif)
 
+#### Picking from a list
+
+Where a field takes something MyDM already knows, such as a device group, a device, an account, an app or a
+time zone, click it to see the list and type to narrow it down. **Enter** picks the marked entry. Fields that
+take several, such as the device groups an account is limited to, have a tick beside each entry and show what
+you picked below the field, where the cross on each takes it out again.
+
+- If a saved name no longer exists, for example after a group was renamed, the field says so and keeps it until you
+  pick another.
+- Fields that may name something MyDM hasn't seen yet, such as an app no device has installed, also accept what
+  you type. Where these take several, you can paste names separated by commas.
+- If your role can't see the list, the field stays a plain text box.
+
+![Picking the trial group from a list](images/console-settings-pick-group.png)
+
 **Pass-through downloads** sit under **Storage and cleanup → Content storage**, below its settings: whether new feed
 packages and driver files are fetched from their source instead of kept (and, when it switched itself on, the free
 space that did it), how many files live only at their source, and **Changed upstream**: the files whose source no
@@ -2313,8 +2441,8 @@ and default language, internet access (outbound proxy) and app update defaults. 
 
 - **Changed** marks a value that differs from the default; **Reset** goes back to it.
 - **Set by MDM_…** means the server's environment fixes the value: change it there and restart.
-- **Not in use yet** marks settings stored for features still being built (helpdesk on devices,
-  languages, proxy and app update defaults).
+- **Not in use yet** marks a setting stored for a feature still being built (now only **Upload unknown
+  public packages** of the malware scan).
 - Secrets such as the proxy password are write-only: the page shows only whether one is set.
 - Everyone can read the page; Owners and Admins change it, and only Owners change sign-in,
   vault, signing and proxy settings. Every change is in the audit log and under **Recent changes**.

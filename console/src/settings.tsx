@@ -9,16 +9,18 @@
 import { placement, unusedBecause } from "./updateSource";
 import { BreakGlassSection } from "./breakGlass";
 import { useEffect, useMemo, useState } from "react";
-import { Archive, ArrowLeftRight, Download, Gauge, Globe, History, KeyRound, Languages, LifeBuoy, Lock, LogIn, Palette, RefreshCw, RotateCcw, Save, Server, Settings as SettingsIcon, Timer, Trash2, Boxes, Search, ShieldCheck, ShieldBan, Check, X, Clock, Smartphone, Undo2, Upload, Vault, Cpu, HardDrive, MapPin, Send, type LucideIcon } from "lucide-react";
+import { Archive, ArrowLeftRight, Download, Gauge, Globe, History, KeyRound, Languages, LifeBuoy, Lock, LogIn, Palette, RefreshCw, RotateCcw, Save, Server, Settings as SettingsIcon, Timer, Trash2, Boxes, ShieldCheck, ShieldBan, Check, X, Clock, Smartphone, Undo2, Upload, Vault, Cpu, HardDrive, MapPin, Send, type LucideIcon } from "lucide-react";
 import { api, ApiError } from "./api";
 import { loadBranding } from "./branding";
 import { Note, ObjLink, Section } from "./ui";
-import { t, tj, tn } from "./i18n";
+import { fmtDateTime, LANGUAGES, t, tj, tn } from "./i18n";
 import { CleanupReport } from "./cleanup";
 import { BackupsPanel } from "./backupsPanel";
 import { DeviceStoragePanel, StoragePanel } from "./storagePanel";
 import { PassThroughPanel } from "./passThrough";
 import { WindowsCatalog } from "./osCatalog";
+import { ApprovalFollow } from "./approvalFollow";
+import { ApprovalRules, Blocklist } from "./appUpdates";
 import { IngestPanel } from "./ingestPanel";
 import { SizingSection } from "./sizingPanel";
 import { BannedClients } from "./bannedClients";
@@ -36,12 +38,16 @@ import { Roles } from "./roles";
 import { KeySetup } from "./keySetup";
 import { CertAuthorities, CertHealth } from "./certAuthorities";
 import { CompanyAdminReview } from "./companyAdminReview";
-import { UpgradeNotes } from "./upgradeWizard";
+import { FixSections } from "./fixSections";
+import { CHANGED as BREAK_GLASS_CHANGED } from "./breakGlass";
+import { type Check as UpgradeCheck, UpgradeNotes } from "./upgradeWizard";
 import { pickNode, pickPart, searchTree, visibleTree, type TreePart } from "./settingsTree";
 import { TreeLayout } from "./sideTree";
 import { formChanges, type Change } from "./changes";
 import { SaveBar } from "./saveBar";
 import { SyslogPanel } from "./syslogPanel";
+import { isPickSource, KnownPicker } from "./knownPicker";
+import { Picker } from "./picker";
 
 const noop = () => {};
 
@@ -51,6 +57,8 @@ interface Kind {
   max?: number;
   unit?: string;
   options?: { value: string; label: string }[];
+  /** Text that names something the server knows: offered as a list (knownPicker.tsx). */
+  pick?: string;
 }
 
 export interface Setting {
@@ -155,11 +163,11 @@ function show(v: unknown): string {
   return String(v);
 }
 
-/** What the drafts of a settings category change, for the save bar. */
-export function settingChanges(list: Setting[], drafts: Record<string, unknown>, keys: string[]): Change[] {
+/** What the drafts of a settings category change, for the save bar. `names`: what IDs are called. */
+export function settingChanges(list: Setting[], drafts: Record<string, unknown>, keys: string[], names: Record<string, string> = {}): Change[] {
   const rows = list.filter((s) => keys.includes(s.key));
   const text = (s: Setting) => (v: unknown) =>
-    v === null || v === undefined || v === "" ? undefined : [s.kind.options?.find((o) => o.value === v)?.label ?? show(v), s.kind.unit].filter(Boolean).join(" ");
+    v === null || v === undefined || v === "" ? undefined : [s.kind.options?.find((o) => o.value === v)?.label ?? (s.kind.pick && names[String(v)]) ?? show(v), s.kind.unit].filter(Boolean).join(" ");
   return formChanges(
     Object.fromEntries(rows.map((s) => [s.key, s.secret ? (s.set ? true : "") : s.value])),
     Object.fromEntries(rows.map((s) => [s.key, drafts[s.key]])),
@@ -191,6 +199,8 @@ function Control({ s, value, onChange, unused }: { s: Setting; value: unknown; o
           ))}
         </select>
       );
+    case "language":
+      return <Picker id={id} other choices={LANGUAGES.map((l) => ({ value: l.tag, label: l.name, detail: l.tag }))} value={String(value ?? "")} disabled={disabled} onChange={onChange} />;
     case "multiline":
       return <textarea id={id} rows={4} maxLength={k.max} value={String(value ?? "")} disabled={disabled} onChange={(e) => onChange(e.target.value)} />;
     case "color": {
@@ -219,6 +229,7 @@ function Control({ s, value, onChange, unused }: { s: Setting; value: unknown; o
         </span>
       );
     default:
+      if (isPickSource(k.pick)) return <KnownPicker source={k.pick} id={id} none={s.default === "" ? t("None") : undefined} value={String(value ?? "")} disabled={disabled} onChange={onChange} />;
       return (
         <input
           id={id}
@@ -241,7 +252,7 @@ function Badges({ s }: { s: Setting }) {
         </span>
       )}
       {s.source === "database" && (
-        <span className="status status-ok" title={s.updated_at ? t("By {who}, {when}", { who: s.updated_by, when: new Date(s.updated_at).toLocaleString() }) : undefined}>
+        <span className="status status-ok" title={s.updated_at ? t("By {who}, {when}", { who: s.updated_by, when: fmtDateTime(s.updated_at) }) : undefined}>
           {t("Changed")}
         </span>
       )}
@@ -318,6 +329,8 @@ function CategoryCard({ cat, list, reload, refresh, source }: { cat: Category; l
       setBusy(false);
     }
   };
+  const [groups] = useLoad<{ id: string; name: string }[]>(list.some((s) => s.kind.pick?.startsWith("device_group")) ? "/device-groups" : null);
+  const names = Object.fromEntries((groups ?? []).map((g) => [g.id, g.name]));
   const save = () => send(Object.fromEntries(changed.map((k) => [k, drafts[k]])));
   const Icon = ICONS[cat.icon] ?? SettingsIcon;
   const advanced = list.filter((s) => place(s.key) === "advanced");
@@ -359,7 +372,7 @@ function CategoryCard({ cat, list, reload, refresh, source }: { cat: Category; l
           {advanced.map(row)}
         </details>
       )}
-      <SaveBar title={cat.title} open={changed.length > 0} changes={settingChanges(list, drafts, changed)} onDiscard={() => setDrafts({})} busy={busy} msg={msg} onCloseMsg={() => setMsg(null)}>
+      <SaveBar title={cat.title} open={changed.length > 0} changes={settingChanges(list, drafts, changed, names)} onDiscard={() => setDrafts({})} busy={busy} msg={msg} onCloseMsg={() => setMsg(null)}>
         <button className="primary" onClick={save} disabled={busy || Object.keys(errors).length > 0}>
           <Save aria-hidden="true" /> {tn(changed.length, "Save {n} change", "Save {n} changes")}
         </button>
@@ -421,7 +434,7 @@ function RecentChanges({ titles, stamp }: { titles: Record<string, string>; stam
         <tbody>
           {rows.map((r) => (
             <tr key={`${r.key}-${r.version}`}>
-              <td>{new Date(r.changed_at).toLocaleString()}</td>
+              <td>{fmtDateTime(r.changed_at)}</td>
               <td>{titles[r.key] ?? <span className="mono">{r.key}</span>}</td>
               <td>{r.reset ? <span className="muted">{t("reset to default")}</span> : r.secret ? <span className="muted">{t("secret replaced")}</span> : show(r.value)}</td>
               <td>{r.changed_by}</td>
@@ -481,9 +494,9 @@ function PendingChanges({ stamp, canDecide, refresh }: { stamp: number; canDecid
         return (
           <div className="pending-change" key={r.id}>
             <p>
-              {tj("{who} asked {when}", { who: <strong>{r.requested_by}</strong>, when: new Date(r.requested_at).toLocaleString() })}
+              {tj("{who} asked {when}", { who: <strong>{r.requested_by}</strong>, when: fmtDateTime(r.requested_at) })}
               {r.reason && <> · “{r.reason}”</>}
-              <span className="small muted"> · {t("expires {when}", { when: new Date(r.expires_at).toLocaleString() })}</span>
+              <span className="small muted"> · {t("expires {when}", { when: fmtDateTime(r.expires_at) })}</span>
             </p>
             <table>
               <thead>
@@ -778,17 +791,12 @@ function DeviceLevels({ stamp, refresh }: { stamp: number; refresh: () => void }
       setMsg({ tone: "bad", text: (x as Error).message });
     }
   };
-  const lookup = async () => {
+  const lookup = async (id: string) => {
+    setQ(id);
     setDev(null);
+    if (!id) return;
     try {
-      const list = await api.get<{ id: string; hostname?: string; serial?: string }[]>("/devices");
-      const needle = q.trim().toLowerCase();
-      const d = list.find((x) => x.id === needle || x.hostname?.toLowerCase() === needle || x.serial?.toLowerCase() === needle);
-      if (!d) {
-        setMsg({ tone: "bad", text: t("No device with the ID, name or serial number “{query}”.", { query: q.trim() }) });
-        return;
-      }
-      setDev(await api.get<LevelView>(`/settings/devices/${d.id}`));
+      setDev(await api.get<LevelView>(`/settings/devices/${id}`));
     } catch (x) {
       setMsg({ tone: "bad", text: (x as Error).message });
     }
@@ -823,12 +831,7 @@ function DeviceLevels({ stamp, refresh }: { stamp: number; refresh: () => void }
         </>
       )}
       <h3>{t("Values for one device")}</h3>
-      <div className="row">
-        <input placeholder={t("Device name, serial number or ID")} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && lookup()} /> {/* i18n-ignore */}
-        <button onClick={lookup} disabled={!q.trim()}>
-          <Search aria-hidden="true" /> {t("Show values")}
-        </button>
-      </div>
+      <KnownPicker source="device" label={t("Values for one device")} placeholder={t("Search name, serial, asset tag, IMEI or user")} none={t("No device")} value={q} onChange={(id) => void lookup(id)} />
       {dev && (
         <>
           <p>
@@ -882,11 +885,23 @@ function AppFeedsSettings({ go }: { go?: (r: string) => void }) {
   );
 }
 
-export function SettingsPage({ section, go, can = () => true }: { section?: string; go?: (r: string) => void; can?: (perm: string) => boolean } = {}) {
+export function SettingsPage({ section, fix, go, can = () => true }: { section?: string; /** The upgrade check whose Fix it section the address names. */ fix?: string; go?: (r: string) => void; can?: (perm: string) => boolean } = {}) {
   const [data, setData] = useState<SettingsResponse | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [stamp, setStamp] = useState(0);
   const [q, setQ] = useState("");
+  // What an upgrade left to do: each part shows its own at its top (fixSections.tsx).
+  const [checks, setChecks] = useState<UpgradeCheck[] | null>(null);
+  const loadChecks = () =>
+    void api.get<{ checks: UpgradeCheck[] }>("/upgrade").then(
+      (u) => setChecks(u.checks),
+      () => setChecks([]),
+    );
+  useEffect(() => {
+    loadChecks();
+    window.addEventListener(BREAK_GLASS_CHANGED, loadChecks);
+    return () => window.removeEventListener(BREAK_GLASS_CHANGED, loadChecks);
+  }, []);
   useEffect(() => {
     api
       .get<SettingsResponse>("/settings")
@@ -900,12 +915,14 @@ export function SettingsPage({ section, go, can = () => true }: { section?: stri
   const node = pickNode(tree, section);
   const part = pickPart(node, section);
   const showPart = () => {
+    const named = fix && document.getElementById(`fix-${fix}`);
+    if (named) return named.scrollIntoView({ block: "start" });
     const el = part && document.getElementById(`part-${part.id}`);
     if (!el) return;
     const top = parseFloat(getComputedStyle(el).scrollMarginTop) || 0;
     if (el.previousElementSibling || el.getBoundingClientRect().top < top) el.scrollIntoView({ block: "start" });
   };
-  useEffect(showPart, [section, loaded]);
+  useEffect(showPart, [section, fix, loaded, !!checks]);
   if (err) return <Note tone="bad">{err}</Note>;
   if (!data) return <p className="muted">{t("Loading…")}</p>;
   const titles = Object.fromEntries(data.settings.map((s) => [s.key, s.title]));
@@ -927,7 +944,11 @@ export function SettingsPage({ section, go, can = () => true }: { section?: stri
         return (
           <>
             <Users />
-            {can("user.break_glass") && <BreakGlassSection />}
+            {can("user.break_glass") && (
+              <div id="emergency-account" className="anchor">
+                <BreakGlassSection />
+              </div>
+            )}
           </>
         );
       case "sign-in-as":
@@ -941,9 +962,13 @@ export function SettingsPage({ section, go, can = () => true }: { section?: stri
       case "sso-apps":
         return <SsoApps can={can} go={go && ((r) => (r === `settings/${section}` ? showPart() : go(r)))} />;
       case "key-setup":
-        return <KeySetup canManage={can("key.manage")} />;
+        return (
+          <div id="key-setup" className="anchor">
+            <KeySetup canManage={can("key.manage")} />
+          </div>
+        );
       case "upgrade":
-        return <UpgradeNotes canAcknowledge={can("setting.edit")} />;
+        return <UpgradeNotes canAcknowledge={can("setting.edit")} can={can} />;
       case "company-admin":
         return <CompanyAdminReview canPublish={can("policy.publish")} canDecide={can("setting.edit")} />;
       case "signing-keys":
@@ -1013,8 +1038,19 @@ export function SettingsPage({ section, go, can = () => true }: { section?: stri
                 <WindowsCatalog inSettings onDone={noop} />
               </section>
             )}
+            {can("app.view") && <ApprovalRules />}
           </>
         );
+      case "updates": {
+        const approval = String(list.find((s) => s.key === "updates.approval")?.value ?? "manual");
+        return (
+          <>
+            {card}
+            {can("app.view") && <ApprovalFollow approval={approval} key={approval} canChange={can("app.feed.manage")} />}
+            {can("app.view") && <Blocklist />}
+          </>
+        );
+      }
       case "drivers":
         return (
           <>
@@ -1088,6 +1124,17 @@ export function SettingsPage({ section, go, can = () => true }: { section?: stri
       >
         {node?.parts.map((p) => (
           <div key={p.id} id={`part-${p.id}`} className="anchor">
+            <FixSections
+              part={p.id}
+              at={fix}
+              checks={checks ?? []}
+              can={can}
+              owner={canDecide}
+              onFixed={() => {
+                refresh();
+                loadChecks();
+              }}
+            />
             {partBody(p)}
           </div>
         ))}

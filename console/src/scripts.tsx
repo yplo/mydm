@@ -8,11 +8,12 @@
 
 import { Fragment, useState, type FormEvent } from "react";
 import { CheckCircle2, FileCode, History, Play, Plus, SquareTerminal, XCircle } from "lucide-react";
-import { api, ApiError, type Group } from "./api";
+import { api, ApiError } from "./api";
 import { fail, Msg, useLoad, type Flash } from "./pages";
 import { InnerLink, PlatformIcon, platformLabel, Empty, Note, ObjLink, Section, Status } from "./ui";
 import { fmtDateTime, t, tn } from "./i18n";
 import { usePaged } from "./readable";
+import { KnownPicker } from "./knownPicker";
 
 export interface Script {
   id: string;
@@ -305,19 +306,12 @@ function NewScript({ onDone }: { onDone: (id: string) => void }) {
 
 /** Pick one device or one group to run on. */
 function TargetPicker({ value, onChange, fixedDevice }: { value: { device_id?: string; group_id?: string }; onChange: (v: { device_id?: string; group_id?: string }) => void; fixedDevice?: string }) {
-  const [groups] = useLoad<Group[]>(fixedDevice ? null : "/device-groups");
   if (fixedDevice) return null;
   return (
     <div className="row">
-      <select value={value.group_id ?? ""} aria-label={t("Group")} onChange={(e) => onChange(e.target.value ? { group_id: e.target.value } : {})}>
-        <option value="">{t("Run on a device (enter its ID) or pick a group…")}</option>
-        {(groups ?? []).map((g) => (
-          <option key={g.id} value={g.id}>
-            {g.name}
-          </option>
-        ))}
-      </select>
-      {!value.group_id && <input className="mono" placeholder={t("Device ID")} value={value.device_id ?? ""} onChange={(e) => onChange({ device_id: e.target.value.trim() || undefined })} />}
+      <KnownPicker source="device_group_id" label={t("Group")} none={t("Pick a group…")} disabled={!!value.device_id} value={value.group_id ?? ""} onChange={(id) => onChange(id ? { group_id: id } : {})} />
+      <span className="muted">{t("or")}</span>
+      <KnownPicker source="device" label={t("Device")} none={t("Pick a device…")} disabled={!!value.group_id} value={value.device_id ?? ""} onChange={(id) => onChange(id ? { device_id: id } : {})} />
     </div>
   );
 }

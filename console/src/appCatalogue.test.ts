@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 import { describe, expect, it } from "vitest";
-import { appsRedirect, blockResult, type CatalogApp } from "./apps";
+import { appsRedirect, blockResult, filterEntries, type CatalogApp } from "./apps";
+import { catalogEntries } from "./appFamilies";
+import { menuMove } from "./rowMenu";
 import { bytesLabel, refreshState } from "./appUpdates";
 import { feedGroups } from "./packageBrowser";
 import { appOfSetting } from "./policyApps";
@@ -24,8 +26,31 @@ describe("app catalogue", () => {
     expect(blockResult("htop", "Linux blocks", false, [], true)).toContain("publish it under App control");
   });
 
+  it("filters entries, not single packages", () => {
+    const app = (id: string, name: string, platform: string, key: string, more: Partial<CatalogApp> = {}): CatalogApp => ({ id, name, identifier: `${id}.pkg`, platform, family: { key, name: "Firefox", custom: false }, ...more });
+    const entries = catalogEntries([
+      app("w", "Firefox", "windows", "ff", { policies: [{ id: "p", name: "Office", version: 1 }] }),
+      app("d", "firefox-esr", "linux", "ff", { blocked: [{ list_id: "l", list_name: "Blocks", entry_id: "e", published: true }] }),
+      app("h", "htop", "linux", "htop"),
+    ]);
+    const all = { q: "", platform: "", show: "", category: "" };
+    const ids = (f: Partial<typeof all>) => filterEntries(entries, { ...all, ...f }).map((e) => e.members.map((m) => m.id).join("+"));
+    expect(ids({})).toEqual(["w+d", "h"]);
+    expect(ids({ q: "ESR" })).toEqual(["w+d"]);
+    expect(ids({ platform: "linux" })).toEqual(["d", "h"]);
+    expect(ids({ show: "blocked" })).toEqual(["w+d"]);
+    // Firefox is in a policy through one of its packages.
+    expect(ids({ show: "unused" })).toEqual(["h"]);
+  });
+
+  it("moves through a row's menu with the keyboard", () => {
+    expect([menuMove("ArrowDown", 2, 3), menuMove("ArrowUp", 0, 3), menuMove("Home", 2, 3), menuMove("End", 0, 3), menuMove("a", 0, 3)]).toEqual([0, 2, 0, 2, null]);
+  });
+
   it("sends old app pages to their tab under Apps", () => {
-    expect(appsRedirect("app-updates")).toBe("apps/updates");
+    expect(appsRedirect("app-updates")).toBe("apps/waiting");
+    expect(appsRedirect("apps/updates")).toBe("apps/waiting");
+    expect(appsRedirect("apps/waiting")).toBeNull();
     expect(appsRedirect("packages")).toBe("apps/add");
     expect(appsRedirect("web-apps")).toBe("apps/web");
     expect(appsRedirect("app-control")).toBe("apps/control");

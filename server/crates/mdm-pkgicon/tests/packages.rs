@@ -35,7 +35,7 @@ fn at(p: &Pixmap, x: f32, y: f32) -> [u8; 4] {
 #[test]
 fn an_adaptive_icon_is_drawn() {
     let p = icon(APK).unwrap();
-    assert_eq!((p.width(), p.height()), (256, 256));
+    assert_eq!((p.width(), p.height()), (512, 512));
     // The middle third of the layers is the white square, the rest the background, and the
     // corners are cut off.
     assert_eq!(at(&p, 0.5, 0.5), [255; 4]);
@@ -402,4 +402,66 @@ fn long_names_in_a_deb() {
         tar.append_data(&mut h, path, data.as_bytes()).unwrap();
     }
     assert!(icon(&ar(&tar.into_inner().unwrap().finish().unwrap())).is_some());
+}
+
+/// An `.ico` with a PNG of each size and colour.
+fn ico(sizes: &[(u32, [u8; 4])]) -> Vec<u8> {
+    let pngs: Vec<Vec<u8>> = sizes
+        .iter()
+        .map(|(px, c)| {
+            let mut p = Pixmap::new(*px, *px).unwrap();
+            p.fill(resvg::tiny_skia::Color::from_rgba8(c[0], c[1], c[2], c[3]));
+            p.encode_png().unwrap()
+        })
+        .collect();
+    let mut out = vec![0, 0, 1, 0, sizes.len() as u8, 0];
+    let mut at = 6 + 16 * sizes.len();
+    for ((px, _), png) in sizes.iter().zip(&pngs) {
+        out.extend([*px as u8, *px as u8, 0, 0, 1, 0, 32, 0]);
+        out.extend((png.len() as u32).to_le_bytes());
+        out.extend((at as u32).to_le_bytes());
+        at += png.len();
+    }
+    pngs.iter().for_each(|p| out.extend(p));
+    out
+}
+
+#[test]
+fn every_size_is_kept_the_largest_first() {
+    // Drawn differently for each size, as small icons are.
+    let sizes = [
+        (16, BLUE),
+        (256, GREEN),
+        (48, BLUE),
+        (1024, GREEN),
+        (8, BLUE),
+    ];
+    let mut m = msi::Package::create(msi::PackageType::Installer, Cursor::new(vec![])).unwrap();
+    m.create_table(
+        "Property",
+        vec![
+            msi::Column::build("Property").primary_key().id_string(72),
+            msi::Column::build("Value").text_string(0),
+        ],
+    )
+    .unwrap();
+    m.write_stream("Icon.a.ico")
+        .unwrap()
+        .write_all(&ico(&sizes))
+        .unwrap();
+    let msi = m.into_inner().unwrap().into_inner();
+    let found = mdm_pkgicon::pictures_from(Cursor::new(&msi)).unwrap();
+    let px: Vec<u32> = found.iter().map(|p| p.px).collect();
+    assert_eq!(px, [512, 256, 48, 16]);
+    for p in &found {
+        let png = Pixmap::decode_png(&p.png).unwrap();
+        assert_eq!((png.width(), png.height()), (p.px, p.px));
+        let colour = if p.px < 100 { BLUE } else { GREEN };
+        assert_eq!(at(&png, 0.5, 0.5), colour, "{}", p.px);
+    }
+    // The way from the process that reads packages.
+    let packed = mdm_pkgicon::pack(&found);
+    assert_eq!(mdm_pkgicon::unpack(&packed).unwrap(), found);
+    assert_eq!(mdm_pkgicon::unpack(&packed[..packed.len() - 1]), None);
+    assert_eq!(mdm_pkgicon::unpack(&[]), Some(vec![]));
 }

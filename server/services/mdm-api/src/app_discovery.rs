@@ -1261,26 +1261,101 @@ pub async fn add_to_policy(
     Ok((StatusCode::CREATED, Json(out)))
 }
 
-/// The work of [`add_to_policy`], also used by application templates, which offer a template's
-/// apps from the engine (`actor` `system`) and file them in the store under the template's
-/// category (`category`, used in `store` mode when the package doesn't name one). A shared runtime
-/// of a runtime template comes with mode `runtime` and what it is (`runtime`).
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn add_app_setting(
+/// An app's setting, ready to go into a policy.
+pub(crate) struct AppSetting {
+    pub setting: mdm_core::policy::Setting,
+    pub package_version: String,
+    /// Dependencies no tracked app provides.
+    pub missing: Vec<String>,
+}
+
+/// Why an app can't go into a policy as it is.
+pub(crate) enum Refused {
+    /// The policy has the app.
+    Has,
+    /// The policy removes the app, with this setting.
+    Removes(String),
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Refused::Has => {
+                write!(
+                    f,
+                    "this policy already has this app: change its setting there"
+                )
+            }
+            Refused::Removes(id) => write!(
+                f,
+                "this policy removes this app (setting {id}): take that out first"
+            ),
+        }
+    }
+}
+
+/// Whether a setting of a policy is about this catalog app: it installs, offers, upgrades or (a
+/// blocked Android package) keeps it away.
+pub(crate) fn is_for(s: &mdm_core::policy::Setting, app_id: &str, package: Option<&str>) -> bool {
+    (crate::app_updates::ROLLOUT_TYPES.contains(&s.setting_type.as_str())
+        && s.value.pointer("/mdm/app_id").and_then(Value::as_str) == Some(app_id))
+        || (package.is_some()
+            && s.setting_type == "android.applications@1"
+            && s.value.get("packageName").and_then(Value::as_str) == package)
+}
+
+/// Whether `settings` can take the app's setting.
+pub(crate) fn refused(
+    settings: &[mdm_core::policy::Setting],
+    app_id: Uuid,
+    new: &mdm_core::policy::Setting,
+) -> Option<Refused> {
+    let package = (new.setting_type == "android.applications@1")
+        .then(|| new.value.get("packageName").and_then(Value::as_str))
+        .flatten();
+    let app_id = app_id.to_string();
+    if settings.iter().any(|s| is_for(s, &app_id, package)) {
+        return Some(Refused::Has);
+    }
+    // Installed and removed in turns otherwise (docs/design/remove-installed-apps.md).
+    crate::app_removal::removed_by(settings, &new.platforms, &new.value)
+        .map(|id| Refused::Removes(id.to_string()))
+}
+
+/// Give the setting an ID no other of its type has: the same package name in two feeds (htop in
+/// Debian and in Fedora) makes the same one.
+pub(crate) fn free_id(settings: &[mdm_core::policy::Setting], new: &mut mdm_core::policy::Setting) {
+    let base: String = new.id.chars().take(96).collect();
+    let mut n = 2;
+    while settings
+        .iter()
+        .any(|s| s.type_name() == new.type_name() && s.id == new.id)
+    {
+        new.id = format!("{base}-{n}");
+        n += 1;
+    }
+}
+
+/// The setting that puts a tracked app's newest approved package into a policy.
+pub(crate) async fn app_setting(
     st: &AppState,
-    id: Uuid,
-    policy_id: Uuid,
+    index: &crate::app_dependencies::Index,
+    src: &app_updates::Source,
     mode: &str,
     setting_id: Option<String>,
     category: Option<&str>,
     runtime: Option<&mdm_core::runtimes::Runtime>,
-    actor: &str,
-) -> ApiResult<AppAdded> {
-    let src = app_updates::source(&st.pool, st.tenant_id, id)
-        .await?
-        .ok_or(ApiError::NotFound)?;
+) -> ApiResult<AppSetting> {
+    if matches!(
+        mdm_feeds::FeedKind::parse(&src.feed_kind),
+        mdm_feeds::FeedKind::Helm | mdm_feeds::FeedKind::Oci
+    ) {
+        return Err(ApiError::BadRequest(
+            "a chart goes into a policy with Manage, on the device that has the Helm app; images can't be installed yet".into(),
+        ));
+    }
     let mut approved: Vec<app_updates::Upstream> =
-        app_updates::upstream_versions(&st.pool, st.tenant_id, id)
+        app_updates::upstream_versions(&st.pool, st.tenant_id, src.id)
             .await?
             .into_iter()
             .filter(|u| u.status == "approved" && u.setting.is_some())
@@ -1290,6 +1365,8 @@ pub(crate) async fn add_app_setting(
         ApiError::Conflict("no version of this app is approved yet: approve one first".into())
     })?;
     let mut value = newest.setting.clone().unwrap_or_default();
+    // Versions converted before staging did this itself.
+    mdm_core::msi::for_all_users(&mut value);
     let own = version_setting_type(&src.feed_kind, &value);
     let setting_type = match mode {
         "upgrade" | "store" | "vm" | "runtime" if own.is_some() => {
@@ -1322,7 +1399,7 @@ pub(crate) async fn add_app_setting(
         "vm" => {
             o.remove("action");
             o.remove("package_name");
-            o.insert("environments".into(), json!([vm_environment(&src, o)?]));
+            o.insert("environments".into(), json!([vm_environment(src, o)?]));
         }
         "store" => {
             o.remove("action");
@@ -1339,7 +1416,7 @@ pub(crate) async fn add_app_setting(
         _ => {
             o.remove("action");
             o.remove("uninstall_on_removal");
-            let links = db::links_for_source(&st.pool, st.tenant_id, id).await?;
+            let links = db::links_for_source(&st.pool, st.tenant_id, src.id).await?;
             let mut names: Vec<String> = links
                 .iter()
                 .filter(|l| l.platform == "windows")
@@ -1372,15 +1449,50 @@ pub(crate) async fn add_app_setting(
     });
     check_len("setting_id", Some(&setting_id), 100)?;
     // What the app needs goes along (docs/design/app-dependencies.md).
-    let parts =
-        crate::app_dependencies::Index::load(st)
-            .await?
-            .components(&src, &newest, &[], &|_, _| true);
+    let parts = index.components(src, &newest, &[], &|_, _| true);
     let missing = parts
         .as_ref()
         .map(|c| c.missing.clone())
         .unwrap_or_default();
     crate::app_dependencies::put(&mut value, parts);
+    Ok(AppSetting {
+        setting: mdm_core::policy::Setting {
+            setting_type: setting_type.into(),
+            id: setting_id,
+            platforms: platforms_of(&value),
+            scope: Default::default(),
+            value,
+        },
+        package_version: newest.version.clone(),
+        missing,
+    })
+}
+
+/// The work of [`add_to_policy`], also used by application templates, which offer a template's
+/// apps from the engine (`actor` `system`) and file them in the store under the template's
+/// category (`category`, used in `store` mode when the package doesn't name one). A shared runtime
+/// of a runtime template comes with mode `runtime` and what it is (`runtime`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn add_app_setting(
+    st: &AppState,
+    id: Uuid,
+    policy_id: Uuid,
+    mode: &str,
+    setting_id: Option<String>,
+    category: Option<&str>,
+    runtime: Option<&mdm_core::runtimes::Runtime>,
+    actor: &str,
+) -> ApiResult<AppAdded> {
+    let src = app_updates::source(&st.pool, st.tenant_id, id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let index = crate::app_dependencies::Index::load(st).await?;
+    let named = setting_id.is_some();
+    let AppSetting {
+        mut setting,
+        package_version,
+        missing,
+    } = app_setting(st, &index, &src, mode, setting_id, category, runtime).await?;
     let mut tx = st.pool.begin().await?;
     mdm_db::policies::get(&st.pool, st.tenant_id, policy_id)
         .await?
@@ -1393,29 +1505,14 @@ pub(crate) async fn add_app_setting(
         Some(v) => crate::app_updates::payload_of(&v.envelope)?.settings,
         None => vec![],
     };
-    let app_id = src.app_id.to_string();
-    if settings.iter().any(|s| {
-        crate::app_updates::ROLLOUT_TYPES.contains(&s.setting_type.as_str())
-            && s.value.pointer("/mdm/app_id").and_then(Value::as_str) == Some(app_id.as_str())
-    }) {
-        return Err(ApiError::Conflict(
-            "this policy already has this app: change its setting there".into(),
-        ));
+    if let Some(why) = refused(&settings, src.app_id, &setting) {
+        return Err(ApiError::Conflict(why.to_string()));
     }
-    let platforms = platforms_of(&value);
-    // Installed and removed in turns otherwise (docs/design/remove-installed-apps.md).
-    if let Some(id) = crate::app_removal::removed_by(&settings, &platforms, &value) {
-        return Err(ApiError::Conflict(format!(
-            "this policy removes this app (setting {id}): take that out first"
-        )));
+    if !named {
+        free_id(&settings, &mut setting);
     }
-    settings.push(mdm_core::policy::Setting {
-        setting_type: setting_type.into(),
-        id: setting_id.clone(),
-        platforms,
-        scope: Default::default(),
-        value,
-    });
+    let (setting_type, setting_id) = (setting.setting_type.clone(), setting.id.clone());
+    settings.push(setting);
     let published =
         crate::policy::sign_policy_version(st, &mut tx, policy_id, settings, actor).await?;
     audit::append(
@@ -1425,7 +1522,7 @@ pub(crate) async fn add_app_setting(
         "app_source.add_to_policy",
         &format!("app_source:{id}"),
         json!({"policy_id": policy_id, "version": published.version, "type": setting_type,
-               "setting_id": setting_id, "package_version": newest.version,
+               "setting_id": setting_id, "package_version": package_version,
                "missing_dependencies": missing}),
     )
     .await?;
@@ -1433,9 +1530,9 @@ pub(crate) async fn add_app_setting(
     Ok(AppAdded {
         policy_id,
         version: published.version,
-        setting_type: setting_type.to_string(),
+        setting_type,
         setting_id,
-        package_version: newest.version.clone(),
+        package_version,
         missing_dependencies: missing,
     })
 }
@@ -1448,6 +1545,27 @@ mod tests {
         assert_eq!(super::rpm_list_name("tzdata.noarch"), "tzdata");
         assert_eq!(super::rpm_list_name("python3.11"), "python3.11");
         assert_eq!(super::rpm_list_name("htop"), "htop");
+    }
+
+    #[test]
+    fn the_same_package_in_two_feeds_gets_two_ids() {
+        let s = |id: &str, t: &str| mdm_core::policy::Setting {
+            setting_type: t.into(),
+            id: id.into(),
+            platforms: vec![],
+            scope: Default::default(),
+            value: serde_json::json!({}),
+        };
+        let has = [
+            s("app-htop", "desktop.applications@1"),
+            s("app-htop-2", "desktop.applications@1"),
+        ];
+        let mut new = s("app-htop", "desktop.applications@1");
+        super::free_id(&has, &mut new);
+        assert_eq!(new.id, "app-htop-3");
+        let mut other = s("app-htop", "desktop.store_app@1");
+        super::free_id(&has, &mut other);
+        assert_eq!(other.id, "app-htop");
     }
 
     use super::platforms_for_format;

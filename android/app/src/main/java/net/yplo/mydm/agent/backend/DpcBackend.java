@@ -207,7 +207,9 @@ public final class DpcBackend implements PolicyBackend {
     @Override
     public List<Result> apply(List<PolicyMerge.Merged> settings) {
         // Compliance profiles test what the round left, and add their fixes to it (contract §55).
-        return compliance.apply(settings, currentMode(ctx), this::applyAll);
+        List<Result> out = compliance.apply(settings, currentMode(ctx), this::applyAll);
+        StoreAppIcons.fetch(ctx, http, settings);
+        return out;
     }
 
     private List<Result> applyAll(List<PolicyMerge.Merged> settings) {

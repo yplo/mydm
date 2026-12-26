@@ -6,7 +6,9 @@
 //! winget, Debian and F-Droid is one entry. The group is worked out when it is read: the package is
 //! a known one (`schema/app-families/known.json` and the application templates), or its name
 //! without publisher, version, architecture and brackets is the same. An admin's own choice
-//! (`apps.family`) wins. Groups only show apps together: each member keeps its own feed, versions,
+//! (`apps.family`) wins. Helm charts and container images are the exception: only the publisher's
+//! own copy, named in `known.json` by its whole address, joins an app; every other copy stays an
+//! entry of its own (docs/design/helm-and-container-updates.md, "One app, every form"). Groups only show apps together: each member keeps its own feed, versions,
 //! approvals, policies and block list entries.
 
 use crate::AppState;
@@ -37,6 +39,9 @@ enum Place {
     Apk,
     Pkg,
     Android,
+    /// A Helm chart or container image, by its address in full ([`form_address`]).
+    Helm,
+    Oci,
 }
 
 impl Place {
@@ -49,6 +54,8 @@ impl Place {
             FeedKind::Alpine => Place::Apk,
             FeedKind::Freebsd => Place::Pkg,
             FeedKind::Fdroid => Place::Android,
+            FeedKind::Helm => Place::Helm,
+            FeedKind::Oci => Place::Oci,
             FeedKind::Unknown => return None,
         })
     }
@@ -79,6 +86,12 @@ struct KnownApp {
     pkg: Vec<String>,
     #[serde(default)]
     android: Vec<String>,
+    /// The publisher's own charts: repository address without `https://`, then the chart.
+    #[serde(default)]
+    helm: Vec<String>,
+    /// The publisher's own images: registry and repository in full, without a tag.
+    #[serde(default)]
+    oci: Vec<String>,
 }
 
 #[derive(Debug, Default)]
@@ -140,6 +153,8 @@ fn known() -> &'static Known {
                 (Place::Apk, a.apk),
                 (Place::Pkg, a.pkg),
                 (Place::Android, a.android),
+                (Place::Helm, a.helm),
+                (Place::Oci, a.oci),
             ]
             .into_iter()
             .flat_map(|(p, v)| v.into_iter().map(move |id| (p, id)))
@@ -185,6 +200,62 @@ pub fn known_name(kind: FeedKind, id: &str) -> Option<String> {
 /// A known app's package ID on winget, as winget spells it.
 pub fn winget_id(key: &str) -> Option<String> {
     known().winget.get(key).cloned()
+}
+
+/// The address in full of a chart or image on a feed; `None` for other packages.
+pub fn form_address(kind: FeedKind, feed_url: &str, id: &str) -> Option<String> {
+    match kind {
+        FeedKind::Helm => mdm_feeds::helm::address(feed_url, id),
+        FeedKind::Oci => mdm_feeds::oci::address(feed_url, id),
+        _ => None,
+    }
+}
+
+/// Whose copy a chart or image is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WhoseCopy {
+    /// The publisher's own.
+    Official,
+    /// Another copy of an app whose official one is known.
+    Other,
+    /// No official copy is listed for an app of this name.
+    NotKnown,
+}
+
+/// Whose copy the chart or image at `address` is. The last word of the address only finds the app
+/// to compare with; it never makes a copy official.
+pub fn copy_of(kind: FeedKind, address: &str) -> Option<WhoseCopy> {
+    let place = Place::of(kind).filter(|p| matches!(p, Place::Helm | Place::Oci))?;
+    let k = known();
+    if k.by_id.contains_key(&(place, address.to_ascii_lowercase())) {
+        return Some(WhoseCopy::Official);
+    }
+    let last = address.rsplit('/').next().unwrap_or(address);
+    let listed = k
+        .by_id
+        .keys()
+        .any(|(p, a)| *p == place && a.rsplit('/').next() == Some(last));
+    Some(if listed {
+        WhoseCopy::Other
+    } else {
+        WhoseCopy::NotKnown
+    })
+}
+
+/// The publisher's own chart of this name, where it is listed: the repository and the chart.
+pub fn official_chart(chart: &str) -> Option<(String, String)> {
+    let chart = chart.to_ascii_lowercase();
+    let mut all: Vec<(&str, &str)> = known()
+        .by_id
+        .keys()
+        .filter(|(p, _)| *p == Place::Helm)
+        .filter_map(|(_, a)| a.rsplit_once('/'))
+        .filter(|(_, c)| *c == chart)
+        .collect();
+    all.sort_unstable();
+    all.first()
+        .map(|(repository, c)| (format!("https://{repository}"), c.to_string()))
 }
 
 /// Every package ID of the known app a group key names (none for a group made from a name).
@@ -330,6 +401,12 @@ fn key_of(
     if let Some(key) = place.and_then(|p| k.by_id.get(&(p, id.to_ascii_lowercase()))) {
         return (format!("known:{key}"), true);
     }
+    // Charts and images never join by name: anyone can publish an image called nginx.
+    match place {
+        Some(Place::Helm) => return (format!("helm:{}", id.to_ascii_lowercase()), false),
+        Some(Place::Oci) => return (format!("oci:{}", id.to_ascii_lowercase()), false),
+        _ => {}
+    }
     let name = name
         .filter(|n| !n.trim().is_empty() && !n.eq_ignore_ascii_case(id))
         .map(str::to_string)
@@ -445,11 +522,16 @@ fn by_maker<'a>(
 }
 
 fn automatic(app: &apps::App, src: Option<&app_updates::Source>) -> String {
+    let address;
     let (place, id) = match src {
-        Some(s) => (
-            Place::of(FeedKind::parse(&s.feed_kind)),
-            s.package_id.as_str(),
-        ),
+        Some(s) => {
+            let kind = FeedKind::parse(&s.feed_kind);
+            address = form_address(kind, &s.feed_url, &s.package_id);
+            (
+                Place::of(kind),
+                address.as_deref().unwrap_or(s.package_id.as_str()),
+            )
+        }
         None => (
             (app.platform == "android").then_some(Place::Android),
             app.identifier
@@ -684,10 +766,17 @@ pub async fn matches(
             version: None,
             publisher: None,
         });
+    let urls: HashMap<Uuid, String> = app_updates::feeds(&st.pool, st.tenant_id)
+        .await?
+        .into_iter()
+        .map(|f| (f.id, f.url))
+        .collect();
     let group = |c: &feed_packages::Candidate| {
+        let kind = FeedKind::parse(&c.feed_kind);
+        let url = urls.get(&c.feed_id).map_or("", String::as_str);
         key_of(
-            Place::of(FeedKind::parse(&c.feed_kind)),
-            &c.package_id,
+            Place::of(kind),
+            &form_address(kind, url, &c.package_id).unwrap_or_else(|| c.package_id.clone()),
             c.name.as_deref(),
             c.publisher.as_deref(),
         )
@@ -1010,6 +1099,58 @@ mod tests {
     }
 
     #[test]
+    fn only_the_publishers_own_copy_joins_an_app() {
+        let at = |kind, url: &str, id: &str| form_address(kind, url, id).unwrap();
+        let (oci, helm) = (FeedKind::Oci, FeedKind::Helm);
+        // Every spelling of the same place, and each place the publisher uses.
+        for a in [
+            at(oci, "https://docker.io", "gitlab/gitlab-runner"),
+            at(
+                oci,
+                "https://registry-1.docker.io/v2/",
+                "gitlab/gitlab-runner",
+            ),
+            at(
+                oci,
+                "https://registry.gitlab.com",
+                "gitlab-org/gitlab-runner",
+            ),
+            at(
+                oci,
+                "https://registry.gitlab.com/gitlab-org",
+                "gitlab-runner",
+            ),
+        ] {
+            assert_eq!(
+                key(Place::Oci, &a, None, None),
+                "known:gitlab-runner",
+                "{a}"
+            );
+            assert_eq!(copy_of(oci, &a), Some(WhoseCopy::Official));
+        }
+        let a = at(helm, "https://charts.gitlab.io/", "gitlab-runner");
+        assert_eq!(key(Place::Helm, &a, None, None), "known:gitlab-runner");
+        assert_eq!(
+            key(Place::Apt, "gitlab-runner", None, None),
+            "known:gitlab-runner"
+        );
+        // The same name somewhere else is another entry, also when its title says otherwise.
+        for (kind, url, id) in [
+            (oci, "https://docker.io", "someone/gitlab-runner"),
+            (oci, "https://mirror.example", "gitlab/gitlab-runner"),
+            (helm, "https://charts.example", "gitlab-runner"),
+        ] {
+            let a = at(kind, url, id);
+            let k = key(Place::of(kind).unwrap(), &a, Some("GitLab Runner"), None);
+            assert!(k.ends_with(&a), "{k}");
+            assert_eq!(copy_of(kind, &a), Some(WhoseCopy::Other));
+        }
+        let a = at(oci, "https://docker.io", "someone/something");
+        assert_eq!(copy_of(oci, &a), Some(WhoseCopy::NotKnown));
+        assert_eq!(copy_of(FeedKind::Apt, "nginx"), None);
+    }
+
+    #[test]
     fn known_apps_are_listed_once() {
         let file: KnownFile =
             serde_json::from_str(include_str!("../../../../schema/app-families/known.json"))
@@ -1025,6 +1166,8 @@ mod tests {
                 (Place::Dnf, &a.dnf),
                 (Place::Apk, &a.apk),
                 (Place::Android, &a.android),
+                (Place::Helm, &a.helm),
+                (Place::Oci, &a.oci),
             ] {
                 for id in ids {
                     assert_eq!(

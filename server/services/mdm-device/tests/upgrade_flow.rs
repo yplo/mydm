@@ -57,6 +57,7 @@ async fn new_installation_starts_acknowledged(opts: PgPoolOptions, connect: PgCo
     assert_eq!(u["downgrade"], false);
     // No MDM_KEK: the check says so (keys can't be made without it), so the wizard still opens.
     assert_eq!(check(&u, "kek")["state"], "needs_attention");
+    assert!(check(&u, "kek").get("fix").is_none(), "{u}");
     assert_eq!(check(&u, "signing_keys")["state"], "not_applicable");
     assert_eq!(u["show"], true);
 }
@@ -146,5 +147,8 @@ async fn old_database_edges_are_shown_to_admins(opts: PgPoolOptions, connect: Pg
     assert!(what.contains("ran on branch-1 in the last week"), "{what}");
     assert!(what.contains("MDM_SERVER_URL"), "{what}");
     assert!(!what.contains("  "), "{what}");
+    // The console's Fix it section names the hosts and has an address of its own.
+    assert_eq!(c["fix"]["hosts"], serde_json::json!(["branch-1"]), "{c}");
+    assert_eq!(c["link"], "#/settings/sites/legacy_edge");
     assert_eq!(u["show"], true);
 }

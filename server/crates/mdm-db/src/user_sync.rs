@@ -116,14 +116,18 @@ pub async fn delete_link(
     .await
 }
 
-pub async fn touch_link(pool: &PgPool, device_id: Uuid, os_account: &str) -> sqlx::Result<()> {
+pub async fn touch_link(
+    ex: impl sqlx::PgExecutor<'_>,
+    device_id: Uuid,
+    os_account: &str,
+) -> sqlx::Result<()> {
     sqlx::query(
         "UPDATE user_sync_links SET last_sync_at = now()
           WHERE device_id = $1 AND lower(os_account) = lower($2)",
     )
     .bind(device_id)
     .bind(os_account)
-    .execute(pool)
+    .execute(ex)
     .await?;
     Ok(())
 }

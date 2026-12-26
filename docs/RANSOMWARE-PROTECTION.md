@@ -83,7 +83,7 @@ Programs the operating system can't run without are never ended. The incident th
 
 ## Incidents
 
-![An incident: PowerShell ended for changing decoy files, with what it did, the program, who started it and the buttons to close, release or cut off](images/console-ransomware-incidents.png)
+![An incident: a program from the Downloads folder ended and blocked, with what it did, the files it changed and the buttons to close, release or cut off](images/console-ransomware-incidents.png)
 
 While an incident is open, every console page shows a warning to those who may see incidents. Under
 **Security → Ransomware**, and on the device's page, each shows the program, why it was caught, some

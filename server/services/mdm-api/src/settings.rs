@@ -299,6 +299,17 @@ async fn write(
             )
             .await?;
         }
+        // Apps that follow the approval rule get the new one with it.
+        if d.key == "updates.approval" {
+            let new = match &change {
+                Change::Value(v) => v.clone(),
+                _ => d.default_value(),
+            };
+            if let Some(new) = new.as_str() {
+                let n = mdm_db::app_updates::follow_approval(&mut *tx, st.tenant_id, new).await?;
+                detail["apps_changed"] = json!(n);
+            }
+        }
         let version = reg::store(&mut *tx, st.tenant_id, d.key, change, actor).await?;
         detail["version"] = json!(version);
         if let (Some(dm), Some(em)) = (detail.as_object_mut(), extra.as_object()) {

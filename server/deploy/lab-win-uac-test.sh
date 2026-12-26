@@ -41,13 +41,14 @@ api() { curl -s -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/
 json() { python -I -c "import sys,json; d=json.load(sys.stdin); print($1)"; }
 shot() { python -I "$ROOT/server/deploy/lab-vnc-shot.py" "${VNC%:*}" "${VNC#*:}" "$LABDIR/$1.png" >/dev/null 2>&1 && echo "   screenshot $LABDIR/$1.png"; }
 keys() { python -I "$ROOT/server/deploy/lab-vnc-shot.py" "${VNC%:*}" "${VNC#*:}" "$LABDIR/$1.png" --keys "$2" >/dev/null 2>&1; }
+. "$ROOT/server/deploy/lab-end-process.sh"
 tunnel_up() {
   ssh -i "$KEY" -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -N \
     -R "$DEV_PORT:127.0.0.1:$DEV_PORT" "lab@$ip" &
-  tunnel=$!
+  note_started $!
   sleep 3
 }
-tunnel_down() { kill "${tunnel:-0}" 2>/dev/null; wait "${tunnel:-0}" 2>/dev/null; }
+tunnel_down() { end_started; }
 trap 'tunnel_down' EXIT
 ANN_SID=""
 # A program as a scheduled task: as ann in her session (`as_ann`), or as SYSTEM (`as_system`);

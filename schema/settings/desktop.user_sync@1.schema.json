@@ -253,6 +253,7 @@
       }
     },
     "apps": {
+      "x-pick": "sync_app",
       "type": "array",
       "title": "Apps whose settings may sync",
       "description": "App definition ids (built-in such as winmerge, putty, vscode, or uploaded by an admin). Empty: every app with a definition except the opt-in ones (aws-cli-keys, kubernetes-credentials), which sync only when listed here.",

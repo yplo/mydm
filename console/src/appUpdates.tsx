@@ -8,19 +8,21 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Ban, ClipboardList, CircleAlert, FileCode2, Gavel, Trash2, Hourglass, ListFilter, Plus, RefreshCw, Rss, Save, Send, ShieldCheck, Undo2, Users, Zap } from "lucide-react";
 import { api } from "./api";
 import { AppIcon } from "./appIcon";
+import { ruleName, ruleOf } from "./approvalFollow";
+import { type InstalledVersion, OnDevices } from "./onDevices";
 import { ModeChoice } from "./policyAppRow";
 import { fail, Msg, useLoad, type Flash } from "./pages";
-import { Empty, InnerLink, Note, ObjLink, platformLabel, Section, Stat, Status } from "./ui";
-import { t, tj, tn } from "./i18n";
+import { Empty, InnerLink, Note, ObjLink, platformLabel, Section, Status } from "./ui";
+import { fmtDateTime, t, tj, tn } from "./i18n";
 import { formChanges } from "./changes";
 import { SaveBar } from "./saveBar";
 import { approvable, AppsMissingNeeds, MissingLine, NeedsSection, useDependencies, type VersionNeeds } from "./appDependencies";
-import { OutdatedApps } from "./outdatedApps";
 import { Pager } from "./pager";
 import { JsonToggle, Paged, usePageSize } from "./readable";
 import { pickRows, SelectionBar, type Picked } from "./selection";
 import { batches, coveredBy } from "./versionDecision";
 import { isGuestTools } from "./virtualMachines";
+import { KnownMultiPicker } from "./knownPicker";
 
 export interface Feed {
   id: string;
@@ -119,7 +121,10 @@ export interface Source {
   description?: string | null;
   icon_sha256?: string | null;
   sync_details: boolean;
+  /** The rule in force: the app's own, or the setting `updates.approval`. */
   approval: string;
+  /** It follows the setting: a change there reaches it. */
+  approval_follows?: boolean;
   history_min_approvals: number;
   quarantine_days: number;
   min_watch_hours: number;
@@ -228,6 +233,7 @@ const KINDS: [string, string, string][] = [
   ["alpine", t("Alpine repository (apk)"), "https://dl-cdn.alpinelinux.org/alpine/v3.23/main"],
   ["freebsd", t("FreeBSD repository (pkg)"), "https://pkg.freebsd.org/${ABI}/quarterly"],
   ["fdroid", t("F-Droid repository (Android apps)"), "https://f-droid.org/repo"],
+  ["helm", t("Helm chart repository (Kubernetes apps)"), "https://charts.gitlab.io"],
 ];
 
 /** A ready-made feed (`GET /api/v1/app-feeds/presets`), its signing keys filled in. */
@@ -250,7 +256,7 @@ export const isArchive = (value?: Record<string, unknown>) => typeof value?.fold
 
 /** The setting type a tracked app's versions go into policies as. */
 export const settingTypeOf = (kind: string, value?: Record<string, unknown>) =>
-  isArchive(value) ? "windows.archive_app@1" : ({ fdroid: "android.applications@1", alpine: "linux.apk_package@1", freebsd: "freebsd.pkg_package@1" })[kind] ?? "desktop.applications@1"; // i18n-ignore
+  isArchive(value) ? "windows.archive_app@1" : ({ fdroid: "android.applications@1", alpine: "linux.apk_package@1", freebsd: "freebsd.pkg_package@1", helm: "linux.helm_release@1" })[kind] ?? "desktop.applications@1"; // i18n-ignore
 
 /** Feeds whose packages only go into policies to install: no app store and no upgrade-only setting. */
 export const installOnlyKind = (kind?: string) => kind === "alpine" || kind === "freebsd";
@@ -267,7 +273,7 @@ const ABIS = ["arm64-v8a", "armeabi-v7a", "x86_64", "x86"];
 export const kindLabel = (k: string) => KINDS.find((x) => x[0] === k)?.[1] ?? k;
 
 function when(t?: string) {
-  return t ? new Date(t).toLocaleString() : "—";
+  return fmtDateTime(t);
 }
 
 const STATUS_LABEL: Record<string, string> = {
@@ -746,69 +752,53 @@ export function Feeds({ feeds, reload, go }: { feeds: Feed[] | null; reload: () 
   );
 }
 
-/** Apps > Updates: what waits for a decision across every tracked app, and the rules that apply to
- * all of them (approval rules, blocklist, pasted lists). Each app's own versions, approval and
- * rollout are on its page (Apps > the app). */
-export function AppUpdatesTab() {
-  const [feeds] = useLoad<Feed[]>("/app-feeds");
-  const [sources, serr, reload] = useLoad<Source[]>("/app-updates/sources");
-  const [msg, setMsg] = useState<Flash>(null);
-  const run = async () => {
-    try {
-      const r = await api.post<Record<string, number>>("/app-updates/run");
-      setMsg(t("Checked: {approved} approved, {rolled_out} rolled out, {withdrawn} withdrawn, {needs_review} need review.", { approved: r.approved, rolled_out: r.rolled_out, withdrawn: r.withdrawn, needs_review: r.needs_review }));
-      reload();
-    } catch (e) {
-      setMsg(fail(e));
-    }
-  };
-  const waiting = sources?.reduce((n, s) => n + s.pending, 0) ?? 0;
+/** Apps > Catalog, "Rollout paused": the apps that no group moves to by itself, and why. */
+export function PausedRollouts({ sources }: { sources: Source[] | null }) {
   const halted = sources?.filter((s) => s.halted_reason) ?? [];
   return (
-    <>
-      <div className="stats">
-        <Stat icon={RefreshCw} label={t("Tracked apps")} value={sources?.length ?? "…"} />
-        <Stat icon={Hourglass} label={t("Versions waiting")} value={waiting} tone={waiting ? "warn" : undefined} />
-        <Stat icon={CircleAlert} label={t("Rollouts halted")} value={halted.length} tone={halted.length ? "bad" : "ok"} />
-      </div>
+    <Section title={t("Rollouts halted")} icon={CircleAlert}>
+      {sources && halted.length === 0 && <Empty icon={ShieldCheck}>{t("No rollout is paused.")}</Empty>}
       {halted.length > 0 && (
-        <Section title={t("Rollouts halted")} icon={CircleAlert}>
-          <table>
-            <thead>
-              <tr>
-                <th>{t("App")}</th>
-                <th>{t("Reason")}</th>
+        <table>
+          <thead>
+            <tr>
+              <th>{t("App")}</th>
+              <th>{t("Reason")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {halted.map((s) => (
+              <tr key={s.id}>
+                <td>
+                  <InnerLink href={`#/app/${s.app_id}`}>{s.name}</InnerLink>
+                </td>
+                <td>{s.halted_reason}</td>
               </tr>
-            </thead>
-            <tbody>
-              {halted.map((s) => (
-                <tr key={s.id}>
-                  <td>
-                    <InnerLink href={`#/app/${s.app_id}`}>{s.name}</InnerLink>
-                  </td>
-                  <td>{s.halted_reason}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Section>
+            ))}
+          </tbody>
+        </table>
       )}
-      {serr && <Note tone="bad">{serr}</Note>}
+    </Section>
+  );
+}
+
+/** Apps > Catalog, "Waiting for approval": the versions of every tracked app, first those that wait for a
+ * decision. Each app's own versions, approval and rollout are on its page. */
+export function WaitingVersions({ onChanged }: { onChanged: () => void }) {
+  const [feeds] = useLoad<Feed[]>("/app-feeds");
+  const [sources, err, reload] = useLoad<Source[]>("/app-updates/sources");
+  const changed = () => {
+    reload();
+    onChanged();
+  };
+  return (
+    <>
+      {err && <Note tone="bad">{err}</Note>}
       <p className="hint">
         {t("New versions wait out a quarantine after their upstream release, while staging keeps checking that the feed still offers them. Then they are approved automatically or by you, and each device group moves to them automatically or when you roll them out. Open an app in the catalog for its own versions, rules and rollout.")}
       </p>
-      <div className="row">
-        <button onClick={run}>
-          <RefreshCw size={16} aria-hidden="true" /> {t("Check now")}
-        </button>
-      </div>
-      <Msg msg={msg} />
       <AppsMissingNeeds sources={sources} />
-      <OutdatedApps stamp={sources} onChanged={reload} />
-      <VersionList sources={sources} feeds={feeds} onChanged={reload} />
-      <ApprovalRules />
-      <Blocklist feeds={feeds} />
-      <ImportList feeds={feeds} onDone={reload} />
+      <VersionList sources={sources} feeds={feeds} onChanged={changed} />
     </>
   );
 }
@@ -816,7 +806,7 @@ export function AppUpdatesTab() {
 /** Track a package by its ID, for feeds that can only be searched (NuGet v3, winget REST) or a
  * package the lists don't show. */
 export function TrackById({ feeds, go }: { feeds: Feed[] | null; go: (r: string) => void }) {
-  const [form, setForm] = useState({ feed_id: "", package_id: "", name: "", approval: "manual", quarantine_days: 7, track_dependencies: true });
+  const [form, setForm] = useState({ feed_id: "", package_id: "", name: "", approval: "", quarantine_days: 7, track_dependencies: true });
   const [msg, setMsg] = useState<Flash>(null);
   const enabled = feeds?.filter((f) => f.enabled) ?? [];
   if (!enabled.length) return null;
@@ -825,6 +815,8 @@ export function TrackById({ feeds, go }: { feeds: Feed[] | null; go: (r: string)
       const s = await api.post<Source>("/app-updates/sources", {
         ...form,
         feed_id: form.feed_id || enabled[0].id,
+        // It follows the setting (updates.approval) unless one is picked.
+        approval: form.approval || undefined,
         name: form.name || undefined,
       });
       go(`app/${s.app_id}`);
@@ -859,6 +851,7 @@ export function TrackById({ feeds, go }: { feeds: Feed[] | null; go: (r: string)
         <label className="field">
           <span className="label">{t("Approval of new versions")}</span>
           <select value={form.approval} onChange={(e) => setForm({ ...form, approval: e.target.value })}>
+            <option value="">{t("Server setting")}</option>
             <option value="manual">{t("Manual: wait for an admin after the quarantine")}</option>
             <option value="automatic">{t("Automatic: approve when the quarantine ends")}</option>
             <option value="after_history">{t("Automatic once I have approved 3 versions and none was rejected or pulled")}</option>
@@ -1173,7 +1166,7 @@ function GroupRow({ sid, g, approved, onDone }: { sid: string; g: GroupState; ap
 }
 
 export function AppUpdateDetail({ id, embedded, go }: { id: string; embedded?: boolean; go?: (r: string) => void }) {
-  const [d, err, reload] = useLoad<{ source: Source; versions: Upstream[]; groups: GroupState[]; rollouts: Rollout[]; installed?: { version: string; devices: number }[] }>(`/app-updates/sources/${id}`);
+  const [d, err, reload] = useLoad<{ source: Source; versions: Upstream[]; groups: GroupState[]; rollouts: Rollout[]; installed?: InstalledVersion[]; approval_default?: string }>(`/app-updates/sources/${id}`);
   const [deps, reloadDeps] = useDependencies(id);
   const [msg, setMsg] = useState<Flash>(null);
   const [edit, setEdit] = useState<Partial<Source> & { display_name?: string; version_source?: string; installer?: string; abis?: string[] } | null>(null);
@@ -1185,12 +1178,13 @@ export function AppUpdateDetail({ id, embedded, go }: { id: string; embedded?: b
   if (err) return <Note tone="bad">{err}</Note>;
   if (!d) return null;
   const s = d.source;
-  const base = { ...s, display_name: (s.prefs.display_name as string) ?? "", version_source: (s.prefs.version_source as string) ?? "", installer: s.prefs.installer === "exe" ? "exe" : "", abis: (s.prefs.abis as string[] | undefined) ?? ABIS };
+  const base = { ...s, approval: s.approval_follows ? "default" : s.approval, display_name: (s.prefs.display_name as string) ?? "", version_source: (s.prefs.version_source as string) ?? "", installer: s.prefs.installer === "exe" ? "exe" : "", abis: (s.prefs.abis as string[] | undefined) ?? ABIS };
   const e = edit ?? base;
+  const followed = d.approval_default ? t("Server setting (now: {rule})", { rule: ruleName(d.approval_default) }) : t("Server setting");
   const changes = formChanges<typeof e>(base, e, {
     approval: {
       label: t("Approval of new versions"),
-      text: (v) => (v === "manual" ? t("Manual") : v === "automatic" ? t("Automatic after the quarantine") : t("Automatic once enough earlier versions were approved by a person")),
+      text: (v) => (v === "default" ? followed : ruleName(String(v))),
     },
     quarantine_days: { label: t("Quarantine (after release)"), text: (v) => formatDuration(Number(v), "days") },
     history_min_approvals: t("Versions a person must have approved first"),
@@ -1234,6 +1228,8 @@ export function AppUpdateDetail({ id, embedded, go }: { id: string; embedded?: b
     }
   };
   const approved = d.versions.filter((v) => v.status === "approved").map((v) => v.version);
+  const undecided = d.versions.filter((v) => v.status === "ready" || v.status === "needs_review").length;
+  const late = new Set(d.groups.filter((g) => g.update_available).map((g) => g.group_id)).size;
   const groupName = (g: string) => d.groups.find((x) => x.group_id === g)?.group_name ?? g.slice(0, 8);
   return (
     <>
@@ -1278,17 +1274,6 @@ export function AppUpdateDetail({ id, embedded, go }: { id: string; embedded?: b
           </button>
         </div>
       )}
-      {d.installed && d.installed.length > 0 && (
-        <Section title={t("On devices")} icon={Users}>
-          <div className="row filters">
-            {d.installed.map((i) => (
-              <span key={i.version} className="tag" title={tn(i.devices, "{n} device", "{n} devices")}>
-                {i.version || t("unknown")} × {i.devices}
-              </span>
-            ))}
-          </div>
-        </Section>
-      )}
       {s.halted_reason && (
         <Note tone="bad">
           {t("Automatic rollout is halted: {reason}. Groups stay on what they have. Move groups back to an earlier approved version below if needed, then resume.", { reason: s.halted_reason })}{" "}
@@ -1297,13 +1282,13 @@ export function AppUpdateDetail({ id, embedded, go }: { id: string; embedded?: b
           </button>
         </Note>
       )}
-      <AddToPolicy sourceId={s.id} name={s.name} packageId={s.package_id} onDone={done} installOnly={installOnlyKind(s.feed_kind) || isArchive(d.versions.find((v) => v.setting)?.setting)} go={go} />
-      {deps && <NeedsSection id={id} name={s.name} d={deps} onDone={done} />}
-      <Section title={t("Rules")} icon={ShieldCheck}>
+      <Msg msg={msg} />
+      <Section title={t("Rules")} icon={ShieldCheck} fold={{ id: "app-rules", attention: changes.length > 0, summary: changes.length > 0 ? t("Unsaved changes") : [s.approval_follows ? `${t("Server setting")}: ${ruleOf(s)}` : ruleOf(s), s.quarantine_days > 0 && tn(s.quarantine_days, "quarantine of {n} day", "quarantine of {n} days")].filter(Boolean).join(", ") }}>
         <div className="row">
           <label className="field">
             <span className="label">{t("Approval of new versions")}</span>
             <select value={e.approval} onChange={(x) => setEdit({ ...e, approval: x.target.value })}>
+              <option value="default">{followed}</option>
               <option value="manual">{t("Manual")}</option>
               <option value="automatic">{t("Automatic after the quarantine")}</option>
               <option value="after_history">{t("Automatic once enough earlier versions were approved by a person")}</option>
@@ -1313,7 +1298,7 @@ export function AppUpdateDetail({ id, embedded, go }: { id: string; embedded?: b
             <span className="label">{t("Quarantine (after release)")}</span>
             <DurationInput base="days" min={0} max={90} value={e.quarantine_days} aria-label={t("Quarantine after release")} onChange={(v) => setEdit({ ...e, quarantine_days: v ?? 0 })} />
           </label>
-          {e.approval === "after_history" && (
+          {(e.approval === "default" ? d.approval_default : e.approval) === "after_history" && (
             <label className="field">
               <span className="label">{t("Versions a person must have approved first")}</span>
               <input type="number" min={1} max={50} value={e.history_min_approvals} onChange={(x) => setEdit({ ...e, history_min_approvals: Number(x.target.value) })} />
@@ -1401,7 +1386,7 @@ export function AppUpdateDetail({ id, embedded, go }: { id: string; embedded?: b
           </button>
         </SaveBar>
       </Section>
-      <Section title={t("Versions")} icon={Hourglass}>
+      <Section title={t("Versions")} icon={Hourglass} fold={{ id: "app-versions", attention: undecided > 0, summary: undecided > 0 ? tn(undecided, "{n} waits for your decision", "{n} wait for your decision") : s.approved_version ? t("Approved version: {version}", { version: s.approved_version }) : t("No approved version yet") }}>
         {d.versions.length === 0 ? (
           <Empty icon={Hourglass}>{t("No versions seen yet. Staging fetches the newest one on its next check of {feed}.", { feed: s.feed_name })}</Empty>
         ) : (
@@ -1429,7 +1414,7 @@ export function AppUpdateDetail({ id, embedded, go }: { id: string; embedded?: b
 </Paged>
         )}
       </Section>
-      <Section title={t("Groups")} icon={Users}>
+      <Section title={t("Groups")} icon={Users} fold={{ id: "app-groups", summary: late > 0 ? tn(late, "{n} group on an older version", "{n} groups on an older version") : tn(d.groups.length, "{n} group", "{n} groups"), attention: late > 0 }}>
         {d.groups.length === 0 ? (
           <Empty icon={Users}>{t("No group has this app yet. Add it to a policy (with mdm.app_id) and assign the policy to groups.")}</Empty>
         ) : (
@@ -1453,8 +1438,19 @@ export function AppUpdateDetail({ id, embedded, go }: { id: string; embedded?: b
           </table>
         )}
       </Section>
+      {s.feed_kind === "helm" ? (
+        <p className="hint">{t("A chart updates Helm apps that are already installed: open a device that has the app and choose Manage under Inventory.")}</p>
+      ) : (
+        <AddToPolicy sourceId={s.id} name={s.name} packageId={s.package_id} onDone={done} installOnly={installOnlyKind(s.feed_kind) || isArchive(d.versions.find((v) => v.setting)?.setting)} go={go} />
+      )}
+      {deps && <NeedsSection id={id} name={s.name} d={deps} onDone={done} />}
+      {d.installed && d.installed.length > 0 && (
+        <Section title={t("On devices")} icon={Users} fold={{ id: "app-devices", closed: true, summary: tn(d.installed.reduce((n, x) => n + x.devices, 0), "{n} device", "{n} devices") }}>
+          <OnDevices installed={d.installed} />
+        </Section>
+      )}
       {d.rollouts.length > 0 && (
-        <Section title={t("Rollout history")} icon={Send}>
+        <Section title={t("Rollout history")} icon={Send} fold={{ id: "app-history", closed: true, summary: `${d.rollouts[0].version} · ${when(d.rollouts[0].rolled_at)}` }}>
           <table>
             <thead>
               <tr>
@@ -1527,7 +1523,7 @@ export function needsRescan<T extends { source_id: string; version: string; form
 
 /** Every version of every tracked app, filtered and paged, with bulk approve and reject. */
 function VersionList({ sources, feeds, onChanged }: { sources: Source[] | null; feeds: Feed[] | null; onChanged: () => void }) {
-  const [f, setF] = useState({ status: "unapproved", arch: "", pinned: "", feed_id: "", source_id: "", q: "", sort: "released" });
+  const [f, setF] = useState({ status: "ready,needs_review", arch: "", pinned: "", feed_id: "", source_id: "", q: "", sort: "released" });
   const [limit, setLimit] = usePageSize("appVersions");
   const [offset, setOffset] = useState(0);
   const [picked, setPicked] = useState<Picked<CatalogRow>>(new Map());
@@ -1669,6 +1665,7 @@ function VersionList({ sources, feeds, onChanged }: { sources: Source[] | null; 
         <label className="field">
           <span className="label">{t("Status")}</span>
           <select value={f.status} onChange={(e) => set("status", e.target.value)}>
+            <option value="ready,needs_review">{t("Waiting for a decision")}</option>
             <option value="unapproved">{t("Unapproved (quarantine, ready, review)")}</option>
             <option value="ready">{t("Ready for approval")}</option>
             <option value="needs_review">{t("Needs review")}</option>
@@ -1828,14 +1825,8 @@ interface ApprovalRule {
 const CLASSIFICATIONS = [t("Security Updates"), t("Critical Updates"), t("Update Rollups"), t("Updates"), t("Definition Updates"), t("Feature Packs"), t("Service Packs"), t("Drivers"), t("Tools"), t("Upgrades")];
 const SEVERITIES = [t("Critical"), t("Important"), t("Moderate"), t("Low")];
 const ROUTE_LABEL: Record<string, string> = { auto: t("WSUS where possible, else the agent"), wsus: t("WSUS only"), agent: t("Agent only") };
-const splitList = (v: string) =>
-  v
-    .split(",")
-    .map((x) => x.trim())
-    .filter(Boolean);
-
 /** Standing approval rules for Windows updates (PLAN.md, "App and update management in the console"). */
-function ApprovalRules() {
+export function ApprovalRules() {
   const [rules, err, reload] = useLoad<ApprovalRule[]>("/approval-rules");
   const [sync] = useLoad<{ own_wsus?: boolean }>("/os-updates/catalog-sync");
   const own = !!sync?.own_wsus;
@@ -1845,7 +1836,7 @@ function ApprovalRules() {
     priority: 100,
     classifications: [t("Security Updates"), t("Critical Updates")] as string[],
     severities: [] as string[],
-    products: "",
+    products: [] as string[],
     superseding_only: false,
     delay_days: 3,
     group_id: "",
@@ -1863,7 +1854,7 @@ function ApprovalRules() {
         priority: f.priority,
         classifications: f.classifications,
         severities: f.severities,
-        products: splitList(f.products),
+        products: f.products,
         superseding_only: f.superseding_only,
         delay_days: f.delay_days,
         group_id: f.group_id || null,
@@ -1981,8 +1972,8 @@ function ApprovalRules() {
           </div>
         </div>
         <label className="field">
-          <span className="label">{t("Products (comma-separated, empty = any)")}</span>
-          <input value={f.products} placeholder={t("Windows 11, Microsoft Defender Antivirus")} onChange={(e) => setF({ ...f, products: e.target.value })} />
+          <span className="label">{t("Products")}</span>
+          <KnownMultiPicker source="windows_product" none={t("Any product")} value={f.products} onChange={(products) => setF({ ...f, products })} />
         </label>
         <div className="field">
           <span className="label">{t("Replacements")}</span>
@@ -2156,7 +2147,8 @@ interface Block {
 }
 
 /** Packages never tracked: refused by tracking, linking and import. */
-function Blocklist({ feeds }: { feeds: Feed[] | null }) {
+export function Blocklist() {
+  const [feeds] = useLoad<Feed[]>("/app-feeds");
   const [list, err, reload] = useLoad<Block[]>("/app-updates/blocklist");
   const [f, setF] = useState({ pattern: "", feed_id: "", reason: "" });
   const [msg, setMsg] = useState<Flash>(null);
@@ -2257,7 +2249,7 @@ function AddToPolicy({ sourceId, name, packageId, onDone, installOnly, go }: { s
     }
   };
   return (
-    <Section title={t("Add to a policy")} icon={Plus}>
+    <Section title={t("Add to a policy")} icon={Plus} fold={{ id: "app-add", closed: true, summary: t("Pick a policy and what happens on devices") }}>
       <div className="form">
         <label className="field">
           <span className="label">{t("Policy")}</span>

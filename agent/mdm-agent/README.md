@@ -111,6 +111,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `plugins/firmware_updates.rs` | `linux.firmware_updates@1`: install the firmware approved for the device's group through fwupd (docs/design/linux-firmware-updates-fwupd.md). |
 | `plugins/freebsd.rs` | FreeBSD settings (docs/design/freebsd-agent.md): `freebsd.sysctl@1`, `freebsd.rc_conf@1`, `freebsd.pf@1` and `freebsd.updates@1`, and the FreeBSD side of the reused `desktop.` types (`desktop.password@1` through `login.conf` and … |
 | `plugins/group_policy.rs` | `windows.group_policy@1`: local group policy without a domain (PLAN.md, "Windows group policy without a domain"): the agent writes the local `Registry.pol` (machine, or the one for all users) natively, bumps `gpt.ini` so Windows sees a new … |
+| `plugins/helm_release.rs` | `linux.helm_release@1`: upgrades a Helm app somebody installed on this device's cluster to the approved chart and keeps its settings (docs/design/helm-and-container-updates.md, "Helm apps"). |
 | `plugins/k3s.rs` | `linux.k3s@1` and `linux.k3s_app@1`: a single-node Kubernetes (k3s) on a Linux device and Helm charts on it (docs/design/container-hosts-and-build-runners.md). |
 | `plugins/kiosk.rs` | `windows.kiosk@1` and `linux.kiosk@1` (PLAN.md, "User sign-in on enrolled devices and kiosk hardening": kiosk hardening and templates). |
 | `plugins/mod.rs` | Setting plugins (PLAN.md, "Everything is a plugin"). |

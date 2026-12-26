@@ -617,6 +617,34 @@ enum DevicesCmd {
         #[arg(long = "recipe")]
         recipes: Vec<String>,
     },
+    /// Helm apps on the device's Kubernetes cluster and their updates.
+    HelmApps { id: String },
+    /// Put a Helm app into a policy on the chart version it runs: approved versions then update it
+    /// and keep its settings.
+    ManageHelmApp {
+        id: String,
+        /// The app's name in Helm.
+        name: String,
+        #[arg(long)]
+        cluster: String,
+        #[arg(long)]
+        namespace: String,
+        /// Policy (name or ID); its next version is published.
+        #[arg(long)]
+        policy: String,
+        /// The tracked chart its updates come from (ID, see `helm-apps -o json`).
+        #[arg(long)]
+        source: String,
+        /// Wait while pods with this label run.
+        #[arg(long)]
+        wait_for_pods: Option<String>,
+        /// Minutes the new version gets to become ready before the old one comes back.
+        #[arg(long)]
+        timeout_minutes: Option<u32>,
+        /// Use the Helm the device has (3.14 or newer) instead of waiting for MyDM's.
+        #[arg(long)]
+        use_device_helm: bool,
+    },
     /// A device whose certificate ended too long ago asks to come back: show it, let it in once
     /// within 7 days, or take that back.
     Reconnect {
@@ -1110,6 +1138,22 @@ enum AppsCmd {
     },
     /// Where the app usually comes from, and the installs that differ (`-o json` also has the usual values).
     UsualOrigin { id: String },
+    /// Packages the server still has to read for their app icon, and why each waits. Large ones
+    /// wait until the server has little else to do (settings `app_icons.*`).
+    Waiting {
+        /// Only the packages of this catalog app (ID).
+        #[arg(long)]
+        app: Option<String>,
+        #[arg(long)]
+        limit: Option<u32>,
+        #[arg(long)]
+        offset: Option<u32>,
+    },
+    /// Read a waiting package now, without waiting for a quiet server.
+    ReadNow {
+        /// The package's SHA-256, the start of it, or its file name, as `apps waiting` lists them.
+        package: String,
+    },
     /// Upload an Android APK (returns the app and a ready setting).
     UploadAndroid {
         file: PathBuf,
@@ -1230,6 +1274,63 @@ enum AppsCmd {
         #[arg(long)]
         when_approved: bool,
     },
+    /// Add several catalog apps to a policy with one new version of it. Apps that can't go in are
+    /// listed with the reason; the others go in all the same.
+    AddMany {
+        /// Policy (name or ID).
+        policy: String,
+        /// Catalog app IDs.
+        #[arg(required = true)]
+        apps: Vec<String>,
+        /// install, upgrade or store.
+        #[arg(long, default_value = "install")]
+        mode: String,
+        /// Apps without an approved version go in once they have one, instead of failing.
+        #[arg(long)]
+        when_approved: bool,
+        /// Give the new version to the groups that have the policy's newest version now.
+        #[arg(long)]
+        move_groups: bool,
+    },
+    /// Take catalog apps out of the policies that have them, one new version for each policy.
+    /// Copies on devices stay unless the app's setting says to uninstall them.
+    RemoveFromPolicies {
+        /// Catalog app IDs.
+        #[arg(required = true)]
+        apps: Vec<String>,
+        /// Only out of this policy (name or ID; repeatable).
+        #[arg(long = "policy")]
+        policies: Vec<String>,
+        /// Give the new versions to the groups that have a policy's newest version now.
+        #[arg(long)]
+        move_groups: bool,
+        /// Only show the policies, groups and devices.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// How new versions of several apps are approved.
+    ApprovalRule {
+        /// default (the server setting), manual, after-quarantine, or immediate: new versions
+        /// reach devices without a waiting time and unchecked.
+        #[arg(value_parser = ["default", "manual", "after-quarantine", "immediate"])]
+        rule: String,
+        /// Catalog app IDs.
+        #[arg(required = true)]
+        apps: Vec<String>,
+    },
+    /// Deploy the newest version of several apps now: approves it, whatever is left of its
+    /// quarantine, and moves every group that has the app, except pinned ones.
+    UrgentMany {
+        /// Catalog app IDs.
+        #[arg(required = true)]
+        apps: Vec<String>,
+        /// Why it can't wait (kept in the audit log).
+        #[arg(long, required_unless_present = "dry_run")]
+        reason: Option<String>,
+        /// Only show the versions, groups and devices.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Take back an add that waits for its first approved version (or that failed).
     CancelAdd {
         /// Catalog app ID.
@@ -1312,6 +1413,15 @@ enum AppsCmd {
     Untrack {
         /// Tracked app (source ID, see `apps sources`).
         source: String,
+    },
+    /// Let tracked apps follow the setting `updates.approval` instead of a rule of their own.
+    FollowApproval {
+        /// Tracked apps (source IDs, see `apps sources`).
+        #[arg(required_unless_present = "all")]
+        sources: Vec<String>,
+        /// Every tracked app with a rule of its own, except packages tracked as drivers.
+        #[arg(long, conflicts_with = "sources")]
+        all: bool,
     },
     /// Which apps the catalog shows as one app on several platforms. Without an option the server
     /// groups the app by itself again.
@@ -1928,6 +2038,8 @@ enum RolesCmd {
     List,
     /// One role with its permissions and holders.
     Show { key: String },
+    /// What each role may do, without who holds it: for every account, not only Owners.
+    Rights,
     /// Make a custom role from permissions and/or a copy of another role.
     Create {
         name: String,
@@ -5118,6 +5230,47 @@ async fn devices(ctx: &Ctx, cmd: DevicesCmd) -> Result<()> {
                 .await?;
             ctx.out.object(&v);
         }
+        DevicesCmd::HelmApps { id } => {
+            let v = c
+                .get(&format!("devices/{}/helm-apps", seg(&id)), &[])
+                .await?;
+            ctx.out.list(
+                &v,
+                Some("items"),
+                &[
+                    "cluster",
+                    "namespace",
+                    "name",
+                    "chart",
+                    "version",
+                    "sources.0.newest_version",
+                    "managed_by",
+                ],
+            );
+        }
+        DevicesCmd::ManageHelmApp {
+            id,
+            name,
+            cluster,
+            namespace,
+            policy,
+            source,
+            wait_for_pods,
+            timeout_minutes,
+            use_device_helm,
+        } => {
+            let policy = policy_id(&c, &policy).await?;
+            let v = c
+                .post(
+                    &format!("devices/{}/helm-apps/manage", seg(&id)),
+                    &json!({"cluster": cluster, "namespace": namespace, "name": name,
+                            "policy_id": policy, "source_id": source,
+                            "wait_for_pods": wait_for_pods, "timeout_minutes": timeout_minutes,
+                            "use_device_helm": use_device_helm}),
+                )
+                .await?;
+            ctx.out.object(&v);
+        }
         DevicesCmd::Reconnect {
             id,
             allow,
@@ -6452,6 +6605,63 @@ async fn apps(ctx: &Ctx, cmd: AppsCmd) -> Result<()> {
                 }
             }
         }
+        AppsCmd::Waiting { app, limit, offset } => {
+            let v = c
+                .get(
+                    "package-jobs",
+                    &params(&[
+                        ("app", app),
+                        ("limit", limit.map(|l| l.to_string())),
+                        ("offset", offset.map(|o| o.to_string())),
+                    ]),
+                )
+                .await?;
+            ctx.out.list(
+                &v,
+                None,
+                &[
+                    "package",
+                    "filename",
+                    "apps.0.name",
+                    "size",
+                    "state",
+                    "queued_at",
+                    "latest_at",
+                ],
+            );
+        }
+        AppsCmd::ReadNow { package } => {
+            let wanted = package.trim_end_matches('…');
+            let mut found = Vec::new();
+            let mut offset = 0;
+            loop {
+                let page = params(&[
+                    ("limit", Some("200".to_string())),
+                    ("offset", Some(offset.to_string())),
+                ]);
+                let v = c.get("package-jobs", &page).await?;
+                let items = v["items"].as_array().cloned().unwrap_or_default();
+                offset += items.len();
+                let more = !items.is_empty() && offset < v["total"].as_u64().unwrap_or(0) as usize;
+                found.extend(items.into_iter().filter_map(|j| {
+                    let sha = j["package"].as_str()?.to_string();
+                    let named = j["filename"].as_str() == Some(wanted);
+                    (named || (wanted.len() >= 6 && sha.starts_with(wanted))).then_some(sha)
+                }));
+                if !more {
+                    break;
+                }
+            }
+            let sha = match found.as_slice() {
+                [sha] => sha,
+                [] => anyhow::bail!("no waiting package {wanted} (see `apps waiting`)"),
+                _ => anyhow::bail!("several waiting packages match {wanted}: give more of it"),
+            };
+            let v = c
+                .post(&format!("package-jobs/{}/run", seg(sha)), &json!({}))
+                .await?;
+            ctx.out.object(&v);
+        }
         AppsCmd::UploadAndroid { file, name } => {
             let extra: Vec<(&str, String)> = name.map(|n| ("x-app-name", n)).into_iter().collect();
             let v = c
@@ -6682,6 +6892,65 @@ async fn apps(ctx: &Ctx, cmd: AppsCmd) -> Result<()> {
                 .await?;
             ctx.out.object(&v);
         }
+        AppsCmd::AddMany {
+            policy,
+            apps,
+            mode,
+            when_approved,
+            move_groups,
+        } => {
+            let pid = policy_id(&c, &policy).await?;
+            let items: Vec<Value> = apps.iter().map(|a| json!({ "app_id": a })).collect();
+            let v = c
+                .post(
+                    "apps/add-to-policy",
+                    &json!({ "policy_id": pid, "apps": items, "mode": mode,
+                             "when_approved": when_approved, "move_groups": move_groups }),
+                )
+                .await?;
+            ctx.out.object(&v);
+        }
+        AppsCmd::RemoveFromPolicies {
+            apps,
+            policies,
+            move_groups,
+            dry_run,
+        } => {
+            let mut only = vec![];
+            for p in &policies {
+                only.push(policy_id(&c, p).await?);
+            }
+            let mut body =
+                json!({ "app_ids": apps, "move_groups": move_groups, "preview": dry_run });
+            if !only.is_empty() {
+                body["policy_ids"] = json!(only);
+            }
+            let v = c.post("apps/remove-from-policies", &body).await?;
+            ctx.out.object(&v);
+        }
+        AppsCmd::ApprovalRule { rule, apps } => {
+            let v = c
+                .post(
+                    "apps/approval-rule",
+                    &json!({ "app_ids": apps, "rule": rule.replace('-', "_") }),
+                )
+                .await?;
+            ctx.out.object(&v);
+        }
+        AppsCmd::UrgentMany {
+            apps,
+            reason,
+            dry_run,
+        } => {
+            let items: Vec<Value> = apps.iter().map(|a| json!({ "app_id": a })).collect();
+            let v = c
+                .post(
+                    "apps/urgent",
+                    &json!({ "apps": items, "reason": reason, "preview": dry_run }),
+                )
+                .await?;
+            ctx.out.object(&v);
+        }
         AppsCmd::CancelAdd { app, policy } => {
             let pid = policy_id(&c, &policy).await?;
             c.delete(&format!(
@@ -6796,6 +7065,27 @@ async fn apps(ctx: &Ctx, cmd: AppsCmd) -> Result<()> {
         AppsCmd::Untrack { source } => {
             let v = c
                 .delete(&format!("app-updates/sources/{}", seg(&source)))
+                .await?;
+            ctx.out.object(&v);
+        }
+        AppsCmd::FollowApproval { sources, all } => {
+            let ids = if all {
+                let v = c.get("app-updates/sources", &[]).await?;
+                v.as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|s| s["approval_follows"] == false && s["prefs"]["driver"] != true)
+                    .filter_map(|s| s["id"].as_str().map(str::to_string))
+                    .collect()
+            } else {
+                sources
+            };
+            if ids.is_empty() {
+                println!("Every tracked app follows the setting already.");
+                return Ok(());
+            }
+            let v = c
+                .post("app-updates/follow-approval", &json!({ "source_ids": ids }))
                 .await?;
             ctx.out.object(&v);
         }
@@ -8253,6 +8543,10 @@ async fn roles(ctx: &Ctx, cmd: RolesCmd) -> Result<()> {
                 .list(&v, None, &["key", "name", "built_in", "description"]);
         }
         RolesCmd::Show { key } => ctx.out.object(&c.get(&path(&key), &[]).await?),
+        RolesCmd::Rights => {
+            let v = c.get("me/roles", &[]).await?;
+            ctx.out.list(&v, None, &["key", "name", "permissions"]);
+        }
         RolesCmd::Create {
             name,
             copy,

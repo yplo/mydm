@@ -69,7 +69,9 @@ fn native(sys: &dyn Sys, procs: &[(String, u32)]) -> Vec<Native> {
             key: "k3s",
             distribution: "k3s",
             running: server || worker,
-            server: server || (!worker && has("/var/lib/rancher/k3s/server")),
+            server: server
+                || (!worker
+                    && (has("/var/lib/rancher/k3s/server") || has("/etc/rancher/k3s/k3s.yaml"))),
             version: version_of(sys, &bin, "--version"),
             kubectl: Some(vec![bin, "kubectl".into()]),
         });
@@ -190,6 +192,51 @@ fn minikube_program(sys: &dyn Sys, name: &str) -> Option<String> {
         .into_iter()
         .map(|v| format!("{dir}/{v}/{name}"))
         .rfind(|p| sys.path_exists(Path::new(p)))
+}
+
+/// A cluster whose control plane is this device, and how root reaches it.
+pub(crate) struct ControlPlane {
+    /// As in the inventory.
+    pub key: &'static str,
+    kubectl: Vec<String>,
+    pub kubeconfig: String,
+}
+
+impl ControlPlane {
+    /// `kubectl` as the cluster's administrator, with a limit so a busy cluster can't hold up
+    /// the round.
+    pub fn kubectl(&self, sys: &dyn Sys, args: &[&str]) -> std::io::Result<crate::sys::Output> {
+        let mut a: Vec<&str> = self.kubectl[1..].iter().map(String::as_str).collect();
+        a.push("--request-timeout=20s");
+        a.extend_from_slice(args);
+        limited(sys, &self.kubectl[0], &a)
+    }
+}
+
+/// The clusters whose control plane is this device, with the administrator's kubeconfig the
+/// distribution keeps for root. Never one from somebody's home folder (see the module's comment).
+pub(crate) fn control_planes(sys: &dyn Sys) -> Vec<ControlPlane> {
+    native(sys, &[])
+        .into_iter()
+        .filter(|n| n.server)
+        .filter_map(|n| {
+            let kubeconfig = match n.key {
+                "k3s" => "/etc/rancher/k3s/k3s.yaml",
+                "rke2" => "/etc/rancher/rke2/rke2.yaml",
+                "microk8s" => "/var/snap/microk8s/current/credentials/client.config",
+                "k0s" => "/var/lib/k0s/pki/admin.conf",
+                "microshift" => "/var/lib/microshift/resources/kubeadmin/kubeconfig",
+                _ => "/etc/kubernetes/admin.conf",
+            };
+            let kubectl = n.kubectl?;
+            sys.path_exists(Path::new(kubeconfig))
+                .then(|| ControlPlane {
+                    key: n.key,
+                    kubectl,
+                    kubeconfig: kubeconfig.into(),
+                })
+        })
+        .collect()
 }
 
 /// The clusters this device is a node of.
@@ -456,7 +503,8 @@ fn helm(cluster: &str, table: &str, charts: &BTreeMap<(String, String), String>)
         .map(|((namespace, name), (_, status))| {
             let (chart, version) = charts
                 .get(&(namespace.clone(), name.clone()))
-                .map(|c| split_chart(c))
+                .map(|c| mdm_core::helm_release::split_chart(c))
+                .map(|(chart, version)| (Some(chart), version))
                 .unwrap_or_default();
             HelmApp {
                 cluster: cluster.into(),
@@ -469,26 +517,6 @@ fn helm(cluster: &str, table: &str, charts: &BTreeMap<(String, String), String>)
             }
         })
         .collect()
-}
-
-/// `gitlab-runner-0.95.2` → the chart and its version (labels carry `_` for a version's `+`).
-fn split_chart(label: &str) -> (Option<String>, Option<String>) {
-    let at = label.match_indices('-').map(|(i, _)| i).find(|i| {
-        let rest = &label[i + 1..];
-        rest.strip_prefix('v')
-            .unwrap_or(rest)
-            .split_once('.')
-            .is_some_and(|(major, _)| {
-                !major.is_empty() && major.bytes().all(|b| b.is_ascii_digit())
-            })
-    });
-    match at {
-        Some(i) => (
-            Some(label[..i].into()),
-            Some(label[i + 1..].replace('_', "+")),
-        ),
-        None => (Some(label.into()), None),
-    }
 }
 
 // ---- Clusters inside something else ----
@@ -1023,8 +1051,8 @@ mod tests {
     #[test]
     fn chart_labels() {
         let p = |l| {
-            let (c, v) = split_chart(l);
-            (c.unwrap_or_default(), v.unwrap_or_default())
+            let (c, v) = mdm_core::helm_release::split_chart(l);
+            (c, v.unwrap_or_default())
         };
         let want = |c: &str, v: &str| (c.to_string(), v.to_string());
         assert_eq!(p("cert-manager-v1.18.2"), want("cert-manager", "v1.18.2"));

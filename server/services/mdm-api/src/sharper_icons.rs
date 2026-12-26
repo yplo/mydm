@@ -14,7 +14,9 @@ use uuid::Uuid;
 
 /// An icon whose shorter side has fewer pixels is replaced when there is a larger one. The console
 /// and the stores draw icons 40 to 64 points large, on most phones with more pixels than that.
-pub const SMALL: u32 = 64;
+pub const SMALL: u32 = 128;
+/// Only an icon smaller than this gives way to that of the same app on another platform.
+const FROM_ELSEWHERE: u32 = 64;
 /// Smaller than this, a drawing is better than the icon.
 const TOO_SMALL: u32 = 32;
 /// What is read of an icon to measure it. A JPEG may carry that much before its frame header.
@@ -126,7 +128,9 @@ async fn others_of(
         let mut icons: Vec<Icon> = packages.get(&a.id).cloned().into_iter().collect();
         // Two apps that only have the same name may be different ones: a wrong icon is worse than
         // a small one.
-        let Some(f) = families.get(&a.id) else {
+        let elsewhere = a.own_px.is_some_and(|p| p < FROM_ELSEWHERE as i32);
+        let Some(f) = families.get(&a.id).filter(|_| elsewhere) else {
+            out.insert(a.id, icons);
             continue;
         };
         for m in members.get(f.key.as_str()).into_iter().flatten() {
@@ -162,7 +166,8 @@ mod tests {
             px,
         };
         let all = [icon("a", 48), icon("b", 256), icon("c", 256)];
-        assert_eq!(choose(Some(64), &all), Shown::Own);
+        assert_eq!(choose(Some(128), &all), Shown::Own);
+        assert_eq!(choose(Some(64), &all), Shown::Better(&all[1]));
         assert_eq!(choose(None, &all), Shown::Own);
         // The first of the largest.
         assert_eq!(choose(Some(48), &all), Shown::Better(&all[1]));

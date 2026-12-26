@@ -58,6 +58,13 @@ export function auditRoute(u: Use): string {
 // The section, the warning and the accounts table show the same state: a change in one reloads the others.
 export const CHANGED = "mydm-break-glass";
 const changed = () => window.dispatchEvent(new Event(CHANGED));
+const MAKE = "mydm-break-glass-make";
+
+/** Opens the form for a new emergency account in its section and goes there (fixSections.tsx). */
+export function makeEmergencyAccount() {
+  window.dispatchEvent(new Event(MAKE));
+  document.getElementById("emergency-account")?.scrollIntoView({ block: "start" });
+}
 
 function useOverview(when: string): [Overview | null, string | null] {
   const [data, setData] = useState<Overview | null>(null);
@@ -176,6 +183,11 @@ export function BreakGlassSection() {
     setSheet(null);
     setMsg(null);
   };
+  useEffect(() => {
+    const make = () => start("create");
+    window.addEventListener(MAKE, make);
+    return () => window.removeEventListener(MAKE, make);
+  }, []);
   const run = async (second_factor: Factor) => {
     if (doing === "create") setSheet(await api.post<Sheet>("/break-glass", { username: name, second_factor }));
     else if (doing === "replace") setSheet(await api.post<Sheet>("/break-glass/password", { second_factor }));

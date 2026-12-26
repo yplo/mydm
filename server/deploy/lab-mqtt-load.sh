@@ -54,6 +54,7 @@ ADMIN=$(cat "$LAB/admin.txt")
 MDM_DATABASE_URL=$DB MDM_API_LISTEN=127.0.0.1:18960 MDM_ADMIN_TOKENS="$ADMIN" MDM_KEK="$(cat "$LAB/kek.txt")" \
   MDM_APP_UPDATES_TICK_SECS=0 MDM_DEFAULT_FEEDS=none "$BIN/mdm-api" > "$LAB/api.log" 2>&1 &
 API_PID=$!
+# Inside the container, so `kill` ends only these two Linux processes.
 trap 'kill $API_PID ${BROKER_PID:-} 2>/dev/null || true' EXIT
 for _ in $(seq 120); do curl -fsS -o /dev/null http://127.0.0.1:18960/api/versions 2>/dev/null && break; sleep 1; done
 cd /src

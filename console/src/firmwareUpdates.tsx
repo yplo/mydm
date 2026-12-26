@@ -13,7 +13,7 @@ import { formatBytes, usePaged } from "./readable";
 import { Empty, Note, Section, Stat, Status } from "./ui";
 import { useLoad } from "./pages";
 import { can, type Me } from "./access";
-import { t, tn } from "./i18n";
+import { fmtDate, fmtDateTime, t, tn } from "./i18n";
 
 export interface FirmwareApproval {
   id: string;
@@ -199,7 +199,7 @@ export function FirmwareUpdates() {
       </div>
       <p className="hint">
         {t("Firmware comes from the Linux Vendor Firmware Service, where makers publish it, and only signed firmware is accepted. MyDM reads the whole list once a day, so nobody outside learns which hardware you have.")}{" "}
-        {data.catalog.ok_at && t("Last read: {time}.", { time: new Date(data.catalog.ok_at).toLocaleString() })}
+        {data.catalog.ok_at && t("Last read: {time}.", { time: fmtDateTime(data.catalog.ok_at) })}
       </p>
       {data.catalog.error && (
         <Note tone="bad">
@@ -272,7 +272,7 @@ export function FirmwareUpdates() {
                     </td>
                     <td>
                       {x.version}
-                      {x.released_at && <div className="hint">{new Date(x.released_at).toLocaleDateString()}</div>}
+                      {x.released_at && <div className="hint">{fmtDate(x.released_at)}</div>}
                       {u && <div className="hint">{t("Urgency: {urgency}", { urgency: u })}</div>}
                     </td>
                     <td>

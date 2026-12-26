@@ -9,6 +9,7 @@ image to the one that carries the agent packages, see
 **Contents**
 
 - [Next release (not released yet)](#next-release-not-released-yet)
+- [26.12.27](#261227)
 - [26.12.26](#261226)
 - [26.12.24](#261224)
 - [26.12.22](#261222)
@@ -23,6 +24,108 @@ image to the one that carries the agent packages, see
 ## Next release (not released yet)
 
 Nothing yet.
+
+## 26.12.27
+
+- **The host updater no longer upgrades after a failed database backup** (fix). When `pg_dump` failed, [`mdm-host-update.sh`](../deploy/mdm-host-update.sh) didn't notice: it kept an empty or broken backup file and went on with the update. It now stops before it changes anything, removes the broken file and reports the update as failed. No migration, variable, secret or port.
+  - **By hand, before you approve the update** (or before its set hour, if updates are approved automatically)**:** only if you use the host updater. Replace `mdm-host-update.sh` on the container host with this release's `deploy/mdm-host-update.sh`; the server can't do that for you, and the old script would make the backup for this very upgrade.
+  - **Check the backups you have:** a complete one ends with a line that says so. This must print `PostgreSQL database dump complete`: `gzip -dc /var/backups/mydm/<file>.sql.gz | tail -n 10 | grep "dump complete"`. If it prints anything else or nothing, that file can't be restored: make a new backup.
+  - **Rolling back:** the new script works with older servers too.
+
+- **The web admin stopped answering for up to 30 seconds** (fix). In 26.12.26, opening a policy or changing its apps on a server with about nine or more device groups could use up the database connections of the admin API, and changes made in that moment were not saved. No migration, variable, secret, port or setting.
+  - **Runs by itself:** with the server's update; agents need nothing.
+  - **By hand:** if you saw "The server isn't working properly" in the web admin, check that your last change is there.
+  - **Rolling back:** 26.12.26 has the fault again; 26.12.24 doesn't have it.
+
+- **Deleting a device user who has signed in to web apps or has second factors works** (fix). It failed with an internal error, and nothing was changed. Now their single sign-on sessions and tokens end and are deleted with them, and a hardware token assigned to them is free again. No migration, variable, secret or port.
+  - **Changed:** a person with sign-in factors in use can't be deleted before the factors are reset (**Reset** on their page), so that their devices drop the factors too.
+  - **Runs by itself:** everything.
+  - **Rolling back:** the error is back; nothing else changes.
+
+- **The App Store on devices also lists the apps a policy installs by itself** ([guide](APP-STORE.md#what-users-see)). Until now it showed only apps offered for people to pick, so a device whose apps are all **Install everywhere** had an empty store. Those apps are now listed as **Installed by your organization**, or **Waiting to be installed**, without a button.
+  - **Runs by itself:** on Windows, Linux and Android, once the device has the new agent. Offered apps look and work as before.
+  - **Icons:** those apps carry their catalog icon in the policy, as offered apps do, so the store shows it before the app is installed. Within minutes after the upgrade the server publishes each assigned policy that installs apps once more with nothing but the icons added, and moves the groups that were on the latest version to it; nothing is installed again. A group on an older version stays on it. A policy with a draft, or whose latest version no group uses, gets the icons with its next version. The setting **Send new icons to devices** (`app_icons.publish`) turns this off.
+  - **By hand:** nothing. Where people shouldn't see the store at all, turn off **Show the app store** (`mdm.agent_ui@1`).
+  - **Rolling back:** the older agent's store lists offered apps only.
+
+- **Apps follow the server's approval setting** ([guide](WEB-ADMIN.md#app-updates)). **Settings → App updates → Approval** was only copied to an app when it was added, so changing it left every existing app as it was. An app now follows the setting unless it has a rule of its own, and a policy's list of apps says which. Migration `20261230001100_approval_follows_setting` adds the column `approval_follows` to `app_sources`. No variable, secret or port.
+  - **Changed:** changing the setting now changes the rule of every app that follows it. With **Approved automatically after the quarantine**, their versions that already waited out the quarantine are approved within minutes.
+  - **Runs by itself:** apps added after the upgrade follow the setting unless you pick a rule. Apps you already have keep the rule they have, as their own: the server can't tell a rule you chose from the old default.
+  - **By hand, if you want it:** let your existing apps follow the setting under **Settings → App updates → Apps with their own approval rule** (all at once, or untick some), or with `mydmctl apps follow-approval --all`.
+  - **Rolling back:** each app keeps the rule it has at that moment, and the older server copies the setting to new apps only.
+
+- **A policy shows its pending apps at once** ([guide](WEB-ADMIN.md#apps)). An app added to a policy before any of its versions was approved was listed only in **Apps in this policy**, after the others, while the rest of the page said the policy had no settings. It is now first in that list, among the settings of the next version and under **Pending apps** in the page's side list, with what it waits for and, as was missing before, when its quarantine ends. **All policies** counts them. An app's rule for new versions is plain text now ("New versions: you approve them") instead of a ticked label, and **Add by package ID** follows the server's **Approval** setting unless another is picked.
+  - **Runs by itself:** with the server's update, also for apps added before. Devices still get only approved versions.
+  - **By hand:** nothing.
+  - **Rolling back:** the older console lists them only in **Apps in this policy**.
+
+- **A removal that isn't published yet is shown, and MyDM's own versions no longer block a draft** ([guide](WEB-ADMIN.md#apps)). Taking an app out of a policy saves a draft; devices keep the app until the draft is published. The catalog and the policy's page now say so. When MyDM publishes a version by itself in the meantime, for instance because an app was approved, the draft takes that change along instead of becoming outdated. No migration, variable, secret or port.
+  - **Runs by itself:** for versions MyDM publishes after the upgrade.
+  - **By hand:** a draft that is outdated already stays so: open the policy, compare, and save the draft on the latest version once.
+  - **Rolling back:** drafts stay as they are; later versions outdate them again.
+
+- **Several apps at once, and one page for Catalog and Updates** ([guide](WEB-ADMIN.md#several-apps-at-once)). Tick apps in the catalog to add them to a policy, remove them, set how new versions are approved, or deploy the newest versions urgently. **Apps → Updates** is part of **Apps → Catalog** now, and an app's page starts with its settings, in sections that open and close. New API requests: `POST /api/v1/apps/add-to-policy`, `/apps/remove-from-policies`, `/apps/approval-rule` and `/apps/urgent`. No migration, variable, secret or port.
+  - **Runs by itself:** old addresses and bookmarks open the matching view. No app's approval rule changes by the upgrade.
+  - **By hand:** nothing. The app blocklist is now under **Settings → App updates**, and the approval rules for Windows updates are under **Settings → Windows update catalog**.
+  - **Rolling back:** the older console has both pages again. Rules and policies set for several apps stay as they are.
+
+- **An app's page names the devices of each version** ([guide](WEB-ADMIN.md#app-updates)). **On devices** showed only how many devices have a version. It now lists them, each opening its page. `GET /api/v1/app-updates/sources/{id}` adds `on` to each entry of `installed`, for callers who may see devices. No migration, variable, secret or port.
+  - **Runs by itself:** with the server's update.
+  - **By hand:** nothing.
+  - **Rolling back:** the page shows only the numbers again.
+
+- **Helm apps updated with their settings kept** ([guide](CONTAINER-HOSTS.md#updating-helm-apps-you-installed-yourself), [design](design/helm-and-container-updates.md)). Helm chart repositories are a new kind of app feed, and the new setting `linux.helm_release@1` updates Helm apps that are already on a Linux device's cluster. No migration.
+  - **Runs by itself:** nothing changes until an admin tracks a chart. Staging then downloads the charts of versions it finds and once Helm itself from `https://get.helm.sh` (checked against a built-in SHA-256, about 125 MB for both processors).
+  - **By hand:** let staging reach `get.helm.sh` and the chart repositories if a proxy limits where it may go. Without Helm from there, devices use a Helm of their own, 3.14 or newer.
+  - **Older agents:** list Helm apps, or report that they don't, and can't update them: **Manage** is off until the agent is updated.
+  - **Rolling back:** remove the `linux.helm_release@1` settings and the Helm feeds first, since an older server doesn't know either. The apps keep running.
+
+- **Windows Update follows a changed update server without a restart of the PC** ([guide](WINDOWS-LINUX.md#managing)). When the address or another field of `windows.update_source@1` changes, the agent restarts the Windows Update service, but only while Windows isn't installing updates. Until then the setting says that Windows Update uses the new settings once its service restarts. No migration, variable, secret or port.
+  - **Runs by itself:** everything, once the PC has the new agent.
+  - **Rolling back:** an older agent changes the address as before, and a running Windows Update takes it at its next start.
+
+- **MSI apps from feeds install for all users** ([guide](APP-STORE.md)). An MSI built for one person was installed into the system account's own profile: MyDM reported it as installed, but nobody could open it, or the installer refused with error 1603. Such apps now carry the MSI property `ALLUSERS=1`. No migration, variable, secret or port.
+  - **Runs by itself:** apps you add to a policy, and app versions rolled out, after the upgrade. Published policies stay as they are until then.
+  - **By hand:** for an app a device reports as installed but nobody finds there, publish the policy with the app's **Action** on **Uninstall**, let the devices report, then set it back to **Install** with **Install for** on **All users**.
+  - **Rolling back:** policies keep the property, and older agents understand it.
+
+- **The App Store and the MyDM window open on Linux without a web browser** (fix, [guide](WINDOWS-LINUX.md#desktops)). Both are pages the browser shows. On a desktop with no browser installed nothing opened, and nothing said why. They now open in a window of their own there. No migration, variable, secret, port or setting.
+  - **Runs by itself:** with the agent's update. The .deb recommends `gir1.2-webkit2-4.1` and `python3-gi` where no browser is installed.
+  - **By hand:** nothing on Ubuntu's own desktop. Where those two packages are missing, install them or a browser.
+  - **Rolling back:** the older agent needs a browser again.
+
+- **Pick from a list instead of typing** ([guide](WEB-ADMIN.md#picking-from-a-list)). Console fields that take the name of something the server knows (a device group, a device, an account, an app, a time zone) now offer a list with a search box. `GET /api/v1/settings` adds `kind.pick` to text settings that have one.
+  - **Runs by itself:** saved values stay as they are and mean the same. A saved name that no longer exists is marked in the field, and stays until you change it.
+  - **By hand:** nothing.
+  - **Rolling back:** the fields are typed again; what you picked stays.
+
+- **Fix it opens the place that fixes the problem** ([guide](UPDATES.md#after-the-upgrade)). Under **Settings → MyDM updates → After the upgrade**, each check that needs attention links to a section with a description and a **Fix it** button, or with the steps where only you can do it. `GET /api/v1/upgrade` gives each check a more exact `link` and an optional `fix`. No migration, variable, secret or port.
+  - **Runs by itself:** with the new release.
+  - **By hand:** nothing.
+  - **Rolling back:** the links lead to the whole Settings page again.
+
+- **Diagrams of how things work in the console** ([guide](WEB-ADMIN.md#how-a-page-works-and-who-may-do-what)). An info icon beside a page's title shows the page's process, which steps you can do, and which roles can do the others. No migration, variable, secret or port.
+  - **Changed:** every console account and API token can now read which roles exist and what each allows (`GET /api/v1/me/roles`), including custom roles and their names. It doesn't show who has a role. So don't put anything confidential into a custom role's name.
+  - **Runs by itself:** with the server's update.
+  - **By hand:** nothing.
+  - **Rolling back:** the icons disappear.
+
+- **CA certificates are checked before a policy makes devices trust them.** Publishing refuses a certificate that isn't a CA's, and one in the trusted root store that isn't self-signed.
+  - **By itself:** policies you already have keep working, and can be published again: a certificate the policy already has only shows a warning.
+  - **By hand:** nothing. If a script adds an intermediate as a root on purpose, let it send `"trust_anyway": true` with that certificate.
+  - **Rolling back** needs nothing: older servers and agents ignore the new field.
+
+- **App icons in full size, read in the background** ([guide](WEB-ADMIN.md#icons-of-apps)). The server keeps icons up to 512 pixels in every size, in the database, reads packages of any size from a queue, and refreshes icons. Migration `20261230000200_package_jobs` adds the tables `icon_pictures` and `package_jobs` and columns to `package_icons` and `apps`. New settings under **Settings → App icons**; no variable, secret or port. The database grows by about 0.2 MB for each app.
+  - **Changed:** MyDM publishes a new version of assigned policies by itself when the icon of an app they offer changes, with nothing but the icon changed. To keep publishing by hand only, turn off **Send new icons to devices**. The settings page has it once the server is upgraded, and the first icons go out after five minutes at the earliest.
+  - **Changed:** the answer to an upload (`POST /api/v1/apps/desktop`, `/apps/android`) names the icon only when the package was read before. Scripts that need it ask `GET /api/v1/package-jobs/{package}` until `done` is true.
+  - **Runs by itself:** after the upgrade the server reads the packages of all apps once more for the larger icons, small ones first and large ones when it is quiet. Policies that offer apps get new versions during that time, and devices download the new icons.
+  - **By hand:** nothing.
+  - **Rolling back:** icons and policies stay as they are, and older servers use them. The two tables are left unused.
+
+- **Hyper-V guest services on Linux** ([design](design/virtual-machine-guests.md)). `linux.vm_guest_tools@1` now starts the Hyper-V daemons in the round that installs them, and on Ubuntu installs `linux-cloud-tools-common` with the tools of the running kernel instead of `linux-cloud-tools-virtual`, which brought a whole new kernel with it. No migration, variable, secret or port.
+  - **Runs by itself:** after a kernel update the agent installs that kernel's tools. Packages that came with the recipe's own are removed with them when the setting is dropped; kernels and imported signing keys never are.
+  - **By hand:** nothing. On Ubuntu machines that got `linux-cloud-tools-virtual` from an older agent, it and the kernel it brought stay when the setting is dropped; remove them with apt if they aren't wanted.
+  - **Rolling back:** the older agent starts the daemons only after a restart, and keeps the packages when the setting is dropped.
 
 ## 26.12.26
 

@@ -95,6 +95,80 @@ export function modeHint(m: AppMode): string {
   }
 }
 
+/** What a device can hold when the policy arrives, for the table that compares the modes. */
+export const APP_CASES = ["missing", "older", "newer", "uninstalled"] as const;
+export type AppCase = (typeof APP_CASES)[number];
+
+function caseLabel(c: AppCase): string {
+  switch (c) {
+    case "missing":
+      return t("App is missing");
+    case "older":
+      return t("Older version");
+    case "newer":
+      return t("Newer version");
+    case "uninstalled":
+      return t("Someone uninstalls it");
+  }
+}
+
+/** The modes the table compares: the others only narrow one of these to some devices. */
+const COMPARED = ["upgrade", "install", "store"] as const;
+type Compared = (typeof COMPARED)[number];
+
+/** What the agent does in each case (agent/mdm-agent/src/plugins/applications.rs: `Applications` and
+ * `AppUpgrade`). It goes by the version found, never by who installed the app. */
+export function outcome(m: Compared, c: AppCase): string {
+  switch (c) {
+    case "missing":
+      return m === "install" ? t("Installed automatically") : m === "store" ? t("People install it") : t("Nothing happens");
+    case "older":
+      return m === "store" ? t("People update it") : t("Updated automatically");
+    case "newer":
+      return m === "install" ? t("Back to the policy's version") : t("Left alone");
+    case "uninstalled":
+      return m === "install" ? t("Installed again") : t("Stays uninstalled");
+  }
+}
+
+/** The modes side by side, the chosen one marked. */
+function ModeTable({ modes, value }: { modes: AppMode[]; value: string }) {
+  const shown = COMPARED.filter((m) => modes.includes(m));
+  if (shown.length < 2) return null;
+  const mark = (m: AppMode) => (m === value ? "chosen" : undefined);
+  return (
+    <>
+      <div className="table-scroll">
+        <table className="mode-table">
+          <thead>
+            <tr>
+              <th scope="col">{t("On the device")}</th>
+              {shown.map((m) => (
+                <th key={m} scope="col" className={mark(m)}>
+                  {modeLabel(m)}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {APP_CASES.map((c) => (
+              <tr key={c}>
+                <th scope="row">{caseLabel(c)}</th>
+                {shown.map((m) => (
+                  <td key={m} className={mark(m)}>
+                    {outcome(m, c)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="hint">{t("A copy that someone installed by hand is treated the same way. An app that may update itself keeps its newer version.")}</p>
+    </>
+  );
+}
+
 /** The choice of a mode with what each does beside it, for the dialogs that add an app to a policy. */
 export function ModeChoice({ modes, value, onChange }: { modes: AppMode[]; value: string; onChange: (m: AppMode) => void }) {
   const name = useId();
@@ -110,6 +184,7 @@ export function ModeChoice({ modes, value, onChange }: { modes: AppMode[]; value
           </span>
         </label>
       ))}
+      <ModeTable modes={modes} value={value} />
     </fieldset>
   );
 }

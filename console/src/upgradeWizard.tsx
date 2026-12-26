@@ -10,7 +10,9 @@
 import { useEffect, useState } from "react";
 import { CircleAlert, CircleCheck, Rocket } from "lucide-react";
 import { api } from "./api";
+import { hasButton, mayOpenFix } from "./fixSections";
 import { t } from "./i18n";
+import { inline, NoteList, noteItems } from "./noteText";
 import { Note, Section } from "./ui";
 
 export interface Check {
@@ -20,6 +22,17 @@ export interface Check {
   link: string;
   state: "ok" | "needs_attention" | "not_applicable" | string;
   what?: string;
+  /** What its Fix it section works from (fixSections.tsx); which fields depends on the check. */
+  fix?: {
+    mismatch?: boolean;
+    sha256?: string | null;
+    intermediates?: { role: string; key_type: string }[];
+    old_root?: boolean;
+    rsa_root_missing?: boolean;
+    hosts?: string[];
+    packages?: string[];
+    variables?: { env: string; title: string }[];
+  };
 }
 export interface NoteSection {
   title: string;
@@ -68,7 +81,7 @@ export function UpgradeBanner({ route }: { route: string }) {
 }
 
 /** The checks and the notes, under Settings. */
-export function UpgradeNotes({ canAcknowledge }: { canAcknowledge: boolean }) {
+export function UpgradeNotes({ canAcknowledge, can = () => true }: { canAcknowledge: boolean; can?: (perm: string) => boolean }) {
   const [u, setU] = useState<Upgrade | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const load = () => api.get<Upgrade>("/upgrade").then(setU, (e) => setErr((e as Error).message));
@@ -101,7 +114,8 @@ export function UpgradeNotes({ canAcknowledge }: { canAcknowledge: boolean }) {
               {c.state === "needs_attention" && (
                 <>
                   {": "}
-                  {c.what} <a href={c.link}>{c.id === "company_admin" ? t("Review and publish") : t("Fix it")}</a>
+                  {inline(c.what ?? "")}{" "}
+                  {mayOpenFix(c.link, can) ? <a href={c.link}>{c.id === "company_admin" ? t("Review and publish") : hasButton(c) ? t("Fix it") : t("What to do")}</a> : <span className="muted">{t("Your role can't do this. Ask an Owner.")}</span>}
                 </>
               )}
             </li>
@@ -115,11 +129,7 @@ export function UpgradeNotes({ canAcknowledge }: { canAcknowledge: boolean }) {
       </Section>
       {u.sections.map((s) => (
         <Section key={s.title} title={s.title}>
-          <ul>
-            {s.items.map((i, n) => (
-              <li key={n} style={{ whiteSpace: "pre-wrap" }}>{i}</li>
-            ))}
-          </ul>
+          <NoteList items={noteItems(s.items.join("\n"))} />
         </Section>
       ))}
     </>

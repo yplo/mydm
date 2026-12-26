@@ -534,7 +534,7 @@ pub async fn pull(
         )
         .await?;
     }
-    db::touch_link(&st.pool, dev.id, &q.os_account).await?;
+    db::touch_link(&mut *c, dev.id, &q.os_account).await?;
     let usage = usage(
         &mut c,
         &st,

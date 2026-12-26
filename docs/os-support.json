@@ -1169,6 +1169,22 @@
           "notes": "Also on a k3s installed without MyDM"
         },
         {
+          "type": "linux.helm_release@1",
+          "title": "Helm app updates",
+          "support": {
+            "windows": "—",
+            "windows_legacy": "—",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "◐",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Any cluster whose control plane is the device. Needs systemd. Not tried on SUSE"
+        },
+        {
           "type": "linux.apk_package@1",
           "title": "Alpine package",
           "support": {
@@ -2286,6 +2302,7 @@
       "types": [
         "linux.k3s@1",
         "linux.k3s_app@1",
+        "linux.helm_release@1",
         "desktop.runtime@1"
       ],
       "guides": [

@@ -36,13 +36,14 @@ echo "== $(vm '. /etc/os-release; echo $PRETTY_NAME') at $ip; signed in: $(vm 'w
 [ -f "$AGENT" ] || { echo "FAIL: no agent binary at $AGENT"; exit 1; }
 orig=$(vm 'sysctl -n net.ipv4.ip_forward' | tr -d '\r')
 
+. "$ROOT/server/deploy/lab-end-process.sh"
 # The reverse tunnel: the VM reaches this branch's device API at its own 127.0.0.1.
 $SSH -N -o ExitOnForwardFailure=yes -R "$DEV_PORT:127.0.0.1:$DEV_PORT" "lab@$ip" &
-tunnel=$!
+note_started $!
 sleep 3
 cleanup() {
   vm "sudo rm -rf $D /usr/local/lib/mdm-compliance /etc/sysctl.d/90-mydm-compliance_*.conf; sudo sysctl -qw net.ipv4.ip_forward=$orig" >/dev/null 2>&1
-  kill "$tunnel" 2>/dev/null
+  end_started
 }
 trap cleanup EXIT
 

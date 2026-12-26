@@ -47,16 +47,16 @@ impl MdmTray {
     /// The information window (a page the tray serves, `info.rs`); the plain details dialog where
     /// no browser can be opened.
     fn show_info(&self, tab: &str) {
-        if crate::store::open_info(Some(self.cmds.clone()), tab).is_err() {
-            self.show_details();
-        }
-    }
-
-    fn show_details(&self) {
+        let tab = tab.to_string();
         let status = self.status.clone();
         let cmds = self.cmds.clone();
         let notes = self.notes.clone();
+        // On its own thread: finding out that there is no browser takes a moment.
         std::thread::spawn(move || {
+            let Err(e) = crate::store::open_info(Some(cmds.clone()), &tab) else {
+                return;
+            };
+            eprintln!("mydm-tray: {e:#}");
             if details_dialog(status.as_ref()) {
                 let _ = cmds.send(Cmd::SyncNow);
             } else if !have_dialog_tool() {
@@ -72,9 +72,13 @@ impl MdmTray {
                 let _ = self.cmds.send(Cmd::SyncNow);
             }
             Action::OpenStore => {
-                if let Err(e) = crate::store::open(self.cmds.clone()) {
-                    let _ = self.notes.send((tr("App Store"), format!("{e:#}"), true));
-                }
+                let cmds = self.cmds.clone();
+                std::thread::spawn(move || {
+                    if let Err(e) = crate::store::open(cmds) {
+                        eprintln!("mydm-tray: {e:#}");
+                        store_needs_browser();
+                    }
+                });
             }
             Action::Details => self.show_info("status"),
             Action::About => self.show_info("about"),
@@ -1563,6 +1567,14 @@ async fn capabilities(bus: &zbus::Connection) -> Vec<String> {
         return vec![];
     };
     r.body().deserialize::<Vec<String>>().unwrap_or_default()
+}
+
+/// Say why the store didn't open, in a window: the person just clicked and waits for one.
+pub(crate) fn store_needs_browser() {
+    message_window(
+        &tr("App Store"),
+        &tr("The App Store needs a web browser. Install one, or ask your IT department."),
+    );
 }
 
 /// Without a notification service: kdialog or zenity, when one is installed.

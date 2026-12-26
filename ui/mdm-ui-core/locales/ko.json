@@ -403,6 +403,7 @@
   "The server can't be reached or doesn't allow it right now. Try again later, or contact your IT support.": "서버에 연결할 수 없거나 지금은 허용되지 않습니다. 나중에 다시 시도하거나 IT 지원팀에 문의하세요.",
   "The sign-in code expired. Get a new code to try again.": "로그인 코드가 만료되었습니다. 새 코드를 받아 다시 시도하세요.",
   "The sign-in was turned down.": "로그인이 거부되었습니다.",
+  "The App Store needs a web browser. Install one, or ask your IT department.": "App Store를 사용하려면 웹 브라우저가 필요합니다. 브라우저를 설치하거나 IT 부서에 문의하세요.",
   "The store can't reach the MyDM agent.": "스토어가 MyDM 에이전트에 연결할 수 없습니다.",
   "The two passwords don't match.": "두 암호가 일치하지 않습니다.",
   "The two PINs don't match.": "두 PIN이 일치하지 않습니다.",
@@ -593,8 +594,10 @@
   "Accounts and sign-in": "계정 및 로그인",
   "This device": "이 기기",
   "Required": "필수",
+  "Installed by your organization": "조직에서 설치함",
   "Waiting to be installed": "설치 대기 중",
   "Apps pending upgrade": "업그레이드 대기 중인 앱",
   "Required apps": "필수 앱",
-  "Available apps": "사용 가능한 앱"
+  "Available apps": "사용 가능한 앱",
+  "Helm app updates": "Helm 앱 업데이트"
 }

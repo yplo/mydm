@@ -115,6 +115,11 @@ def serve(conn):
             a = install(req.get('id'))
             r.update({'install': a} if a else
                      {'error': {'code': 'not_offered', 'message': "this app isn't offered on this device"}})
+        elif op == 'store_list':
+            have = [a for a in apps if a['installed_version']]
+            r['store'] = {'total': len(apps), 'offset': 0, 'apps': apps,
+                          'counts': {'all': len(apps), 'installed': len(have),
+                                     'available': len(apps) - len(have), 'updates': 0}}
         elif op == 'admin_status':
             r['admin'] = admin
         elif op == 'admin_request':

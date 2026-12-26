@@ -40,6 +40,7 @@ async fn prune_keeps_tombstones_and_approved_files_stay(pool: PgPool) {
             variant: "",
             app_id: app.id,
             approval: "manual",
+            approval_follows: false,
             quarantine_days: 7,
             min_watch_hours: 24,
             include_prerelease: false,

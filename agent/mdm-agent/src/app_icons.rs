@@ -36,6 +36,9 @@ struct Known {
     /// SHA-256 of the picture; `None`: no usable one.
     #[serde(default)]
     icon: Option<String>,
+    /// The app's name, for [`installed`] (since 26 Dec 2026).
+    #[serde(default)]
+    name: Option<String>,
 }
 
 fn read(dir: &Path) -> BTreeMap<String, Known> {
@@ -47,6 +50,37 @@ fn read(dir: &Path) -> BTreeMap<String, Known> {
 
 fn picture(dir: &Path, icon: &str) -> PathBuf {
     dir.join(FOLDER).join(format!("{icon}.png"))
+}
+
+/// The picture of an installed app for the App Store on this device: the app with this key (an
+/// MSI's product code, a package name), else the one with the first of these names, or a name
+/// that starts with it ("7-Zip" for "7-Zip 24.09 (x64)").
+pub fn installed(dir: &Path, key: Option<&str>, names: &[&str]) -> Option<Vec<u8>> {
+    let known = read(dir);
+    let with_icon = || known.iter().filter(|(_, k)| k.icon.is_some());
+    let by_key = key.and_then(|key| {
+        with_icon().find(|(k, _)| {
+            k.split_once(':')
+                .is_some_and(|(_, k)| k.eq_ignore_ascii_case(key))
+        })
+    });
+    let by_name = || {
+        let named = |fits: &dyn Fn(&str, &str) -> bool| {
+            names.iter().find_map(|n| {
+                with_icon().find(|(_, k)| k.name.as_deref().is_some_and(|x| fits(x, n)))
+            })
+        };
+        named(&|x, n| x.eq_ignore_ascii_case(n)).or_else(|| {
+            named(&|x, n| {
+                let (x, n) = (x.to_lowercase(), n.to_lowercase());
+                !n.is_empty()
+                    && x.strip_prefix(&n)
+                        .is_some_and(|r| r.starts_with([' ', '(']))
+            })
+        })
+    };
+    let (_, k) = by_key.or_else(by_name)?;
+    std::fs::read(picture(dir, k.icon.as_deref()?)).ok()
 }
 
 /// Add `icon` to the apps of the inventory's app list that have one.
@@ -85,8 +119,9 @@ fn mark(
                 && k.from == *from
                 && k.icon.as_ref().is_none_or(|i| picture(dir, i).exists())
         });
+        let name = app["name"].as_str().map(String::from);
         let known = match known {
-            Some(k) => k.clone(),
+            Some(k) => Known { name, ..k.clone() },
             None => {
                 let png = from
                     .iter()
@@ -107,6 +142,7 @@ fn mark(
                     version,
                     from: from.clone(),
                     icon,
+                    name,
                 }
             }
         };
@@ -345,6 +381,42 @@ mod tests {
         let d = std::env::temp_dir().join(format!("mdm-app-icons-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn the_store_finds_an_installed_apps_icon() {
+        let dir = temp();
+        let app = |k: &str, n: &str| json!({"app_key": k, "name": n, "version": "1"});
+        let mut l = vec![
+            app("win:{ABC}", "Some MSI"),
+            app("win:7-Zip", "7-Zip 24.09 (x64)"),
+            app("win:np", "Notepad++ (64-bit x64)"),
+            app("win:git", "Git"),
+            app("win:gitx", "Git Extensions"),
+        ];
+        let places: BTreeMap<String, Vec<String>> = l
+            .iter()
+            .enumerate()
+            .map(|(i, a)| {
+                (
+                    a["app_key"].as_str().unwrap().into(),
+                    vec![(16 + i).to_string()],
+                )
+            })
+            .collect();
+        mark(&mut l, &places, &dir, &|p| {
+            Some(png(p.parse::<u32>().unwrap()))
+        })
+        .unwrap();
+        let is = |key, names: &[&str], n: u32| installed(&dir, key, names) == Some(png(n));
+        assert!(is(Some("{abc}"), &["other"], 16));
+        assert!(is(None, &["7-Zip"], 17));
+        assert!(is(Some("{gone}"), &["Notepad++"], 18));
+        // The whole name goes before one that only starts with it.
+        assert!(is(None, &["git"], 19));
+        assert!(installed(&dir, None, &["Note"]).is_none());
+        assert!(installed(&dir, None, &[""]).is_none());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

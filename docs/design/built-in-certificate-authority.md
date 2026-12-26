@@ -56,6 +56,14 @@ The Ed25519 keys that sign policies, commands and releases stay separate from th
 - **Shown before it is added:** each certificate with its name, expiry date and fingerprint. A certificate whose issuer is itself is added as root, every other CA certificate (also a cross-signed one) as intermediate. A certificate that isn't a CA's, such as the server's own in a P12 file, is left out and marked so, like one the list has already.
 - **A setting with one certificate** (`android.ca_certificate@1`, or an entry of the list) asks which one to use when the file holds several. Importing into an entry of the list sets its store too, in place of what was chosen before.
 
+**What may be trusted** (25 Dec 2026, owner approved 26 Dec 2026; `mdm-api/src/cert_trust.rs`): the server checks the certificates of `desktop.ca_certificates@1` and `android.ca_certificate@1` whenever a policy is published, so the console, the API and `mydmctl` meet the same rule.
+
+- **Every certificate must be a CA's** (basic constraints) and readable. Nothing excuses one that isn't.
+- **A certificate for the root store must be self-signed:** its issuer is itself and its signature verifies with its own key. Equal names are not enough: a cross-signed certificate can carry them too. A root signed in a way MyDM can't check (such as MD5) counts as not self-signed.
+- **"Trust it anyway"** (`trust_anyway` on the certificate, `mdm.trust_anyway` on the Android setting) is for an intermediate or cross-signed certificate that is trusted as a root on purpose. Each publish by an admin that relies on it is audited as `policy.certificate_trusted_anyway`. It belongs to one certificate: the editor clears it when another is put in its place. Agents ignore the field.
+- **Certificates the policy already has only warn.** A certificate in the policy's newest version, in the same kind of store, never stops a publish, so existing policies, rollouts and stacks go on. The warning is in the editor, in a draft's `warnings` and in the `warnings` of the publish answer. Moving a certificate to the root store, or adding it to another policy, counts as new.
+- **Not checked:** key usage, expiry, weak keys and signatures, and an intermediate whose root is missing.
+
 **One setting for every platform** (owner, 24 Dec 2026; `mdm-api/src/cert_names.rs` `share`, console `settingPlatforms.ts` `editable`): `desktop.ca_certificates@1` can be ticked for Android too (`x-optional-platforms` in its schema: offered, never a default). At publish the server makes one `android.ca_certificate@1` per trusted root, with the id `shared-ca-<setting id>-<start of the SHA-256>`, so phones need no new agent.
 
 - **Intermediates stay off phones:** Android has no store for them, and there each would be trusted by itself.

@@ -243,6 +243,11 @@ export function fmtDate(v: string | number | Date | null | undefined, fallback =
   return new Date(v).toLocaleDateString(current);
 }
 
+export function fmtTime(v: string | number | Date | null | undefined, fallback = "—"): string {
+  if (v === null || v === undefined || v === "") return fallback;
+  return new Date(v).toLocaleTimeString(current);
+}
+
 export function fmtNumber(n: number): string {
   return n.toLocaleString(current);
 }

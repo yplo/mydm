@@ -289,7 +289,7 @@ pub async fn approvals_by_app(
     let mut approved: HashMap<Uuid, Vec<Value>> = HashMap::new();
     let mut removed: HashMap<Uuid, Vec<Value>> = HashMap::new();
     let mut conn = st.pool.acquire().await?;
-    for l in db::lists(&st.pool, st.tenant_id, None).await? {
+    for l in db::lists(&mut *conn, st.tenant_id, None).await? {
         if l.kind != "allow" {
             continue;
         }

@@ -103,6 +103,8 @@
     <string name="unlock_passcode_removed">パスコードを削除しました。設定で新しいパスコードを設定してください。</string>
     <string name="unlock_passcode_no_token">このデバイスではまだパスコードをリセットできません（有効なリセット トークンがありません）。</string>
     <string name="unlock_not_available">このエージェントのバージョンでは %s はまだ使えません。</string>
+    <string name="store_required">組織によってインストール済み</string>
+    <string name="store_required_waiting">インストール待ち</string>
     <string name="store_intro">組織がこのデバイス向けに提供しているアプリです。Google アカウントなしでインストールできます。</string>
     <string name="store_none">現在、このデバイスに提供されているアプリはありません。</string>
     <string name="store_open">開く</string>

@@ -378,7 +378,7 @@ with their own limit, the accounts linked to them, **New link code**, the last 3
 **Reset**; a device's page lists the accounts linked on it, with **Link to a person** and
 **Unlink**.
 
-![The console's Settings sync page with three people syncing and a limit on one device group (sample data)](images/console-user-sync.png)
+![The console's Settings sync page with three people syncing and the limits per device group (sample data)](images/console-user-sync.png)
 
 
 Admins see who syncs, on which devices, how much storage each person uses, item counts and daily

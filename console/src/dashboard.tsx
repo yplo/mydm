@@ -82,7 +82,7 @@ export interface Dashboard {
 export const APPROVAL_PAGES: Record<string, { label: () => string; icon: LucideIcon; href: string }> = {
   admin_access: { label: () => t("Admin rights requests"), icon: UserCog, href: "#/admin-rights" },
   credential_view: { label: () => t("Password views to approve"), icon: KeyRound, href: "#/credential-requests" },
-  store: { label: () => t("App Store requests"), icon: AppWindow, href: "#/apps/updates" },
+  store: { label: () => t("App Store requests"), icon: AppWindow, href: "#/apps/requests" },
   app_control: { label: () => t("App control requests"), icon: ShieldBan, href: "#/apps/control/requests" },
   settings: { label: () => t("Settings changes to approve"), icon: FileCog, href: "#/settings" },
   script: { label: () => t("Script versions to approve"), icon: ScrollText, href: "#/scripts" },

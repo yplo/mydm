@@ -40,6 +40,8 @@ mod info_win;
 mod linux;
 #[cfg(windows)]
 mod lockscreen;
+#[cfg(unix)]
+mod open_page;
 #[cfg(windows)]
 mod screensaver;
 #[cfg(windows)]

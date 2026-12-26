@@ -132,7 +132,7 @@ pub async fn sync(
     // Signatures added after these envelopes were stored (dual signing, contract §29).
     let mut command_envs = command_envs;
     for envs in [&mut group_manifests, &mut policy_envs, &mut command_envs] {
-        mdm_db::envelope_signatures::attach(&st.pool, dev.tenant_id, envs).await?;
+        mdm_db::envelope_signatures::attach(&mut *conn, dev.tenant_id, envs).await?;
     }
 
     // The list of trusted roots (contract §50), for agents that know it.
@@ -140,15 +140,18 @@ pub async fn sync(
     if let Some(done) = q.st {
         mdm_db::pki::report_server_trust(&mut conn, dev.id, done.max(0)).await?;
         if let Some((version, env)) =
-            mdm_db::pki::latest_server_trust(&st.pool, dev.tenant_id).await?
+            mdm_db::pki::latest_server_trust(&mut *conn, dev.tenant_id).await?
         {
             if version > done {
                 server_trust.push(envelope(env)?);
-                mdm_db::envelope_signatures::attach(&st.pool, dev.tenant_id, &mut server_trust)
+                mdm_db::envelope_signatures::attach(&mut *conn, dev.tenant_id, &mut server_trust)
                     .await?;
             }
         }
     }
+
+    // Back to the pool before anything below asks it for a connection.
+    drop(conn);
 
     // ETag over everything but the clock, so an unchanged state answers 304.
     let poll = crate::poll_secs(&st, dev.tenant_id).await?;

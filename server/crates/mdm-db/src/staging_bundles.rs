@@ -534,6 +534,7 @@ const STAGING_OWNED: &[(&str, &[&str])] = &[
             "icon_sha256",
             "icon_type",
             "icon_url",
+            "icon_checked_at",
             "details_synced_at",
         ],
     ),

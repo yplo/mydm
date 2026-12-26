@@ -103,6 +103,8 @@
     <string name="unlock_passcode_removed">已移除锁屏密码。请在“设置”中设置新密码。</string>
     <string name="unlock_passcode_no_token">此设备暂时无法重置密码（没有有效的重置令牌）。</string>
     <string name="unlock_not_available">此代理程序版本尚不支持 %s。</string>
+    <string name="store_required">由您的组织安装</string>
+    <string name="store_required_waiting">等待安装</string>
     <string name="store_intro">您的组织为此设备提供的应用。无需 Google 帐号即可安装。</string>
     <string name="store_none">目前没有为此设备提供应用。</string>
     <string name="store_open">打开</string>

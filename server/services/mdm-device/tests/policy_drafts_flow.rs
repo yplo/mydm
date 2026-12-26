@@ -406,3 +406,78 @@ async fn certificates_are_named_at_publish(opts: PgPoolOptions, connect: PgConne
     assert_eq!(signed.len(), 1);
     assert_eq!(signed[0]["type"], "android.ca_certificate@1");
 }
+
+/// Only real roots go to the root store (`mdm-api/src/cert_trust.rs`): another CA certificate is
+/// refused there without "Trust it anyway", which is audited, and one the policy already has warns.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn a_root_that_is_none_needs_the_tick(opts: PgPoolOptions, connect: PgConnectOptions) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let l = setup(&pool).await;
+    let text = |der: &[u8]| -> String {
+        mdm_pki::der_to_pem(der)
+            .lines()
+            .filter(|l| !l.starts_with("-----"))
+            .collect()
+    };
+    let (old, key) = mdm_pki::new_root("Corp Root", 5).unwrap();
+    let next = mdm_pki::next_root(&old, &key, 5).unwrap();
+    let cross = text(&next.cross);
+    for (x509, own) in [(text(&old), true), (cross.clone(), false)] {
+        let look = "/api/v1/certificates/inspect";
+        let (_, v) = admin(&l, Method::POST, look, Some(json!({"x509": x509}))).await;
+        assert_eq!(v["self_signed"], own, "{v}");
+    }
+
+    let (s, v) = admin(
+        &l,
+        Method::POST,
+        "/api/v1/policies",
+        Some(json!({"name": "Roots"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let policy = format!("/api/v1/policies/{}", v["id"].as_str().unwrap());
+    let versions = format!("{policy}/versions");
+    let body = |cert: Value| {
+        json!({"settings": [{"type": "desktop.ca_certificates@1", "id": "corp",
+            "platforms": ["windows", "android"], "value": {"certificates": [cert]}}]})
+    };
+    let plain = json!({"x509": cross, "store": "root"});
+    let (s, v) = admin(&l, Method::POST, &versions, Some(body(plain.clone()))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    let why = v["error"]["message"].as_str().unwrap();
+    assert!(
+        why.contains("not a self-signed root") && why.contains("Trust it anyway"),
+        "{why}"
+    );
+
+    let ticked = json!({"x509": cross, "store": "root", "trust_anyway": true});
+    let (s, v) = admin(&l, Method::POST, &versions, Some(body(ticked))).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    assert!(v.get("warnings").is_none(), "{v}");
+    let (_, v) = admin(&l, Method::GET, &format!("{versions}/1"), None).await;
+    let phone = &v["policy"]["settings"][1];
+    assert_eq!(phone["type"], "android.ca_certificate@1");
+    assert_eq!(phone["value"]["mdm"]["trust_anyway"], true);
+    let audited: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_log WHERE action = 'policy.certificate_trusted_anyway'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(audited, 1);
+
+    // What the policy has keeps being published, as a policy from before the check would.
+    let mut draft = body(plain.clone());
+    draft["base_version"] = json!(1);
+    let (s, v) = admin(&l, Method::PUT, &format!("{policy}/draft"), Some(draft)).await;
+    assert!(s.is_success(), "{v}");
+    assert_eq!(v["problems"], json!([]), "{v}");
+    assert_eq!(v["warnings"].as_array().unwrap().len(), 1, "{v}");
+    let (s, v) = admin(&l, Method::POST, &versions, Some(body(plain))).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    assert_eq!(v["warnings"].as_array().unwrap().len(), 1, "{v}");
+}

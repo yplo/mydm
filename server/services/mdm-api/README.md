@@ -61,12 +61,14 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `app_approve.rs` | Catalog apps approved in app control by where they come from (docs/design/app-provenance-tracing.md, "Step 1: install-origin trust in app control"). |
 | `app_arch.rs` | Processor architectures of app packages, written into the settings at publish (`mdm_core::arch`; PLAN.md, "App catalog": packages for another CPU). |
 | `app_block.rs` | Block and unblock a catalog app from the Apps page (docs/design/app-lifecycle-and-internal-app-store.md, "Console flow"). |
+| `app_bulk.rs` | Several catalog apps at once (docs/design/several-apps-at-once.md): the ticked rows of the Apps page go into a policy, leave their policies, get another approval rule, or are deployed urgently. |
 | `app_control.rs` | App control in the admin API (PLAN.md, "Application allow and block lists (app control)"). |
 | `app_dependencies.rs` | What an app needs (docs/design/app-dependencies.md): links each need of a Chocolatey or winget version to a tracked app, says what is missing, tracks it, and makes the components (`mdm.components`) devices install before the app. |
 | `app_details.rs` | App details owned by the app (docs/design/app-lifecycle-and-internal-app-store.md, "App details"): at publish, every app setting that names a catalog app in `mdm.app_id` takes the app's name, category, publisher and description, and its … |
 | `app_discovery.rs` | Apps found on devices, linked to Chocolatey, NuGet or winget packages so they become tracked apps (PLAN.md, "Installed apps linked to feed packages"). |
 | `app_family.rs` | One app, several platforms (docs/design/app-lifecycle-and-internal-app-store.md, "One app, several platforms"): which catalog apps and feed packages are the same app, so Firefox from winget, Debian and F-Droid is one entry. |
 | `app_force.rs` | Force an Android app's install now (docs/contracts/v1.md §45.2, "force now"). |
+| `app_icon_publish.rs` | New app icons on their way to the App Stores (docs/design/console-look-and-feel-icons-and- layout.md, "Build spec: icon queue, sizes and refresh"): an icon is read after the policy that offers or installs the app was published, and changes … |
 | `app_icons.rs` | Icons of installed apps (docs/design/console-look-and-feel-icons-and-layout.md, "Build spec: icons of installed apps"): reads what devices sent and draws it again, and gives the console the icon for an entry of an app list. |
 | `app_removal.rs` | Remove an installed app through a policy (docs/design/remove-installed-apps.md): from an app devices report to a setting that uninstalls it and keeps it uninstalled, in the policy's next version. |
 | `app_templates.rs` | Application templates (PLAN.md, "Application templates (pre-approved app bundles)"): ready-made sets of free apps (`schema/app-templates`, embedded) that an admin applies to a device group. |
@@ -82,6 +84,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `branding.rs` | Branding images (PLAN.md, "Branding images"): the wallpapers, lock screens, screensaver and logos of `desktop.branding@1` and `android.branding@1`. |
 | `break_glass.rs` | The emergency ("break-glass") Owner account (docs/design/role-based-access-control-for-admins.md, "Build spec: break-glass owner account"; security path): the way into the console when the identity provider is down or every Owner lost … |
 | `cert_names.rs` | Names of the CA certificates in policies (docs/design/built-in-certificate-authority.md, "Certificate names"): read from the certificate at publish, never typed. |
+| `cert_trust.rs` | What a policy may make devices trust (docs/design/built-in-certificate-authority.md, "What may be trusted"): every certificate of a CA certificate setting must be a CA's, and one that goes to the root store must be signed with its own key, … |
 | `cleanup.rs` | Nightly cleanup (PLAN.md, "One place for apps and updates": retention). |
 | `codesign.rs` | Code signing of uploads (docs/design/code-signing.md; owner, 16 Dec 2026: "allow signing of windows exe and msi using the ca root. |
 | `company_admin.rs` | The company administrator and the MyDM sign-in in the default policies (docs/design/company-admin-and-default-sign-in.md, "New and existing installations"). |
@@ -103,6 +106,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `firmware.rs` | `/api/v1/firmware`: firmware of Linux devices (docs/design/linux-firmware-updates-fwupd.md). |
 | `games.rs` | Games devices report (docs/design/games-inventory.md): the fleet's list and the devices that have one. |
 | `handlers.rs` | Core admin handlers: device groups, enrollment tokens and one-liners, and the device list and detail (paging, filters, search, retired devices hidden on request). |
+| `helm_apps.rs` | Helm apps on a device's cluster (docs/design/helm-and-container-updates.md, "Helm apps"): which of them have an update, and **Manage**, which puts one into a policy as `linux.helm_release@1`. |
 | `impersonate.rs` | Signing in as another console account (docs/design/role-based-access-control-for-admins.md, "Build spec: signing in as another account"; security path): an Owner or Admin uses the console with another account's role and device groups for a … |
 | `ingest.rs` | Ingest queue in the console (docs/design/scalability-device-side-decisions-queues-and-server-pools.md, "Build spec: ingest queue"): how many device reports wait to be applied, the ones that could not be applied, and Retry. |
 | `installed_match.rs` | Which catalog app or feed package an app found on devices is (docs/design/app-lifecycle-and-internal-app-store.md, "Installed apps linked to feed packages"), so the console can offer to track it in one step. |
@@ -118,7 +122,8 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `os_updates.rs` | `/api/v1/os-updates`: the Windows update catalog (PLAN.md, "One place for apps and updates"; build plan phase 14). |
 | `otp.rs` | One-time passwords for console second factors: the shared code in `mdm_core::otp`. |
 | `pacing.rs` | Download pacing per device group: `GET` and `PUT /api/v1/device-groups/{id}/pacing` (docs/design/scalability-device-side-decisions-queues-and-server-pools.md, "Build spec: download pacing per group"). |
-| `package_icons.rs` | App icons from packages (docs/design/console-look-and-feel-icons-and-layout.md, "Build spec: app icons from packages"): an upload is looked at before it is answered, the packages of apps that have no icon once a minute, and a package a … |
+| `package_icons.rs` | App icons from packages (docs/design/console-look-and-feel-icons-and-layout.md, "Build spec: app icons from packages" and "Build spec: icon queue, sizes and refresh"): packages wait in a queue in the database and are read in the … |
+| `package_jobs.rs` | The queue of packages whose icon is to be read, for the console ([`crate::package_icons`] works it off): what waits, why, and until when at most. |
 | `pass_through.rs` | Pass-through downloads in the admin API (PLAN.md, "Pass-through downloads (proxy instead of storing)"): whether pass-through is in effect and why, how much lives upstream, the items whose upstream changed or failed, and Store (keep a copy … |
 | `password_resets.rs` | Remote password reset (docs/design/remote-unlock-and-password-reset.md; docs/contracts/v1.md §40): |
 | `pdf.rs` | A small PDF writer for text reports (docs/design/compliance-configuration.md, "Signed evidence reports"): A4 pages of left-aligned text lines in the standard Helvetica fonts, with page numbers. |
@@ -140,6 +145,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `security_tools.rs` | Security tools across the fleet (PLAN.md, Device inventory and change history: security tools): which anti-malware, EDR, SIEM, vulnerability and NAC agents run where, and whose signatures are stale. |
 | `self_update.rs` | Apps that update themselves (docs/design/app-provenance-tracing.md): while an allow list has the rule `self_update`, it holds entries that keep its apps allowed in every version. |
 | `server_access.rs` | The built-in policy "MyDM connection" (docs/design/server-access-policy.md): one `mdm.server_access@1` setting per platform, filled from the server's own configuration (`MDM_PUBLIC_URL`, `MDM_BOOTSTRAP_URL`, the push port … |
+| `server_load.rs` | How busy this server is and how much memory is free, for work that can wait (docs/design/console-look-and-feel-icons-and-layout.md, "Build spec: icon queue, sizes and refresh"). |
 | `server_trust.rs` | Publishes the signed list of root CAs devices trust (`server_trust@1`, contract §50; docs/design/root-ca-rotation.md). |
 | `services.rs` | Windows and Linux services across the fleet and their catalogues (contract §26.4, §52.3; docs/design/linux-systemd-units.md). |
 | `setting_support.rs` | `GET /api/v1/setting-types/support`: which setting types devices can't carry out (PLAN.md "Windows 7, 8 and 8.1 agent"). |
@@ -305,6 +311,8 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/devices/{id}/install-plan` | GET | `effective` | `device.view` |
 | `/api/v1/devices/{id}/readiness` | GET | `readiness` | `device.view` |
 | `/api/v1/devices/{id}/setup` | POST | `device_setup` | `device.setup` |
+| `/api/v1/devices/{id}/helm-apps` | GET | `helm_apps` | `device.view` |
+| `/api/v1/devices/{id}/helm-apps/manage` | POST | `helm_apps` | `policy.publish` |
 | `/api/v1/devices/{id}/rename` | POST | `device_names` | `device.command` |
 | `/api/v1/devices/{id}/unlock-codes` | POST | `policy` | `device.offline_code` |
 | `/api/v1/devices/{id}/credentials` | GET | `vault` | `device.view` |
@@ -432,6 +440,10 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/content/{sha256}/store` | POST | `pass_through` | `content.upload` |
 | `/api/v1/content/{sha256}/sign` | POST | `codesign` | `app.upload` |
 | `/api/v1/apps` | GET | `apps` | `app.view` |
+| `/api/v1/apps/add-to-policy` | POST | `app_bulk` | `policy.publish` |
+| `/api/v1/apps/remove-from-policies` | POST | `app_bulk` | `policy.publish` |
+| `/api/v1/apps/approval-rule` | POST | `app_bulk` | `app.feed.manage` |
+| `/api/v1/apps/urgent` | POST | `app_bulk` | `policy.publish` |
 | `/api/v1/app-feeds` | GET/POST | `app_updates` | `app.view` (GET), `app.feed.manage` (others) |
 | `/api/v1/app-feeds/{id}` | PATCH | `app_updates` | `app.view` (GET), `app.feed.manage` (others) |
 | `/api/v1/app-feeds/{id}/packages` | GET | `app_discovery` | `app.view` |
@@ -506,6 +518,9 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/apps/play` | GET/POST | `play` | `app.view` (GET), `app.upload` (others) |
 | `/api/v1/apps/{id}` | GET/PATCH | `apps` | `app.view` (GET), `app.upload` (others) |
 | `/api/v1/apps/{id}/icon` | GET | `apps` | `app.view` |
+| `/api/v1/package-jobs` | GET | `package_jobs` | `app.view` |
+| `/api/v1/package-jobs/{package}` | GET | `package_jobs` | `app.view` |
+| `/api/v1/package-jobs/{package}/run` | POST | `package_jobs` | `app.upload` |
 | `/api/v1/apps/{id}/provenance` | GET | `provenance` | `device.view` |
 | `/api/v1/apps/{id}/usual-origin` | GET | `provenance` | `device.view` |
 | `/api/v1/apps/{id}/files` | GET | `allowed_files` | `device.view` |
@@ -546,6 +561,7 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/app-updates/blocklist` | GET/POST | `app_discovery` | `app.view` (GET), `app.feed.manage` (others) |
 | `/api/v1/app-updates/blocklist/{id}` | DELETE | `app_discovery` | `app.feed.manage` |
 | `/api/v1/app-updates/sources/import` | POST | `app_discovery` | `app.feed.manage` |
+| `/api/v1/app-updates/follow-approval` | POST | `app_updates` | `app.feed.manage` |
 | `/api/v1/app-templates` | GET | `app_templates` | `app.view` |
 | `/api/v1/app-templates/{id}` | GET | `app_templates` | `app.view` |
 | `/api/v1/app-templates/{id}/apply` | POST | `app_templates` | `app.feed.manage` |
@@ -629,6 +645,7 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/settings/requests/{id}/approve` | POST | `settings` | `setting.edit_security` |
 | `/api/v1/settings/requests/{id}/deny` | POST | `settings` | `setting.edit_security` |
 | `/api/v1/me` | GET | `tokens` | `session` |
+| `/api/v1/me/roles` | GET | `roles` | `session` |
 | `/api/v1/me/preferences` | PUT | `tokens` | `session` |
 | `/api/v1/audit` | GET | `tokens` | `audit.view` |
 | `/api/v1/api-tokens` | GET/POST | `tokens` | `token.manage` |

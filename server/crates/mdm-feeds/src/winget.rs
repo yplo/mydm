@@ -80,6 +80,11 @@ fn yaml_to_json(y: &yaml_rust2::Yaml) -> Value {
 /// Parse one manifest file into JSON. Versions like `1.10` stay strings as written: winget
 /// manifests quote them, and a bare number is turned back into its text.
 pub fn parse_yaml(text: &str) -> Result<Value> {
+    parse_yaml_up_to(text, 4 << 20)
+}
+
+/// [`parse_yaml`] with a limit of its own (a chart repository's index is larger).
+pub(crate) fn parse_yaml_up_to(text: &str, max: u64) -> Result<Value> {
     // winget manifests never use anchors and aliases; refuse them so a hostile manifest can't
     // expand into a huge document (alias bombs).
     struct Aliases(bool);
@@ -90,8 +95,8 @@ pub fn parse_yaml(text: &str) -> Result<Value> {
             }
         }
     }
-    if text.len() > 4 << 20 {
-        return Err(FeedError::TooLarge(4 << 20));
+    if text.len() as u64 > max {
+        return Err(FeedError::TooLarge(max));
     }
     let mut aliases = Aliases(false);
     yaml_rust2::parser::Parser::new_from_str(text)
@@ -330,6 +335,7 @@ pub fn plan(
         | Format::Rpm
         | Format::Alpine
         | Format::Freebsd
+        | Format::Chart
         | Format::Unknown => {
             let mut a = split(s(&sw["Silent"]));
             if a.is_empty() {
@@ -453,6 +459,8 @@ pub fn resolve_manifests(
         }
     }
     Resolved {
+        image: None,
+        chart: None,
         id: id.into(),
         version: version.into(),
         name,

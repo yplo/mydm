@@ -472,6 +472,8 @@ export interface JsonSchema {
   "x-impact"?: string;
   /** A dedicated editor instead of the generated form (`admx`, `image`, `app_lists`). */
   "x-editor"?: string;
+  /** On text, or a list of text: what it names, offered as a list (`PickSource` in knownPicker.tsx). */
+  "x-pick"?: string;
   maxLength?: number;
   maxItems?: number;
   /** `app_lists`: the platforms whose app lists the setting may use. */

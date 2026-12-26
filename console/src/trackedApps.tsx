@@ -15,7 +15,8 @@ import { pickKey } from "./packagePicks";
 import type { CatalogApp } from "./apps";
 import { AppGroupPicker } from "./appGroupPicker";
 
-function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+/** A dialog over the page; `wide` for one with a table. */
+export function Dialog({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
   useEffect(() => {
     const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose(); // i18n-ignore
     window.addEventListener("keydown", esc);
@@ -23,7 +24,7 @@ function Dialog({ title, onClose, children }: { title: string; onClose: () => vo
   }, [onClose]);
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
+      <div className={wide ? "modal modal-wide" : "modal"} role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
         <header className="row">
           <h2>{title}</h2>
           <button className="icon-only" aria-label={t("Close")} onClick={onClose}>
@@ -121,6 +122,46 @@ export function PolicyFeedDialog({ name, better, asked, onChoose, onClose }: { n
   );
 }
 
+/** Add to policy on an app the catalog has from several feeds: which package goes in. */
+export function PackageChoiceDialog({ name, apps, onChoose, onClose }: { name: string; apps: CatalogApp[]; onChoose: (a: CatalogApp) => void; onClose: () => void }) {
+  // One with an approved version goes in at once; the others wait for theirs.
+  const [chosen, setChosen] = useState(apps.find((a) => a.sources?.some((s) => s.approved_version)) ?? apps[0]);
+  return (
+    <Dialog title={t("Add {name} to a policy", { name })} onClose={onClose}>
+      <p className="hint">{t("The catalog has this app from several places. Choose the package that goes into the policy.")}</p>
+      {apps.map((a) => (
+        <label key={a.id} className="check">
+          <input type="radio" name="policy-package" checked={chosen.id === a.id} onChange={() => setChosen(a)} />{" "}
+          <span>
+            <PlatformIcon platform={a.platform} size={14} /> {platformLabel(a.platform)} · <PackageName app={a} />
+            <div className="muted small-text">
+              <VersionState app={a} />
+            </div>
+          </span>
+        </label>
+      ))}
+      <div className="row">
+        <button className="primary" onClick={() => onChoose(chosen)}>
+          {t("Continue")}
+        </button>
+        <button onClick={onClose}>{t("Cancel")}</button>
+      </div>
+    </Dialog>
+  );
+}
+
+/** Which version of a tracked package devices get, and how many wait for approval. */
+export function VersionState({ app }: { app: CatalogApp }) {
+  const s = app.sources?.[0];
+  if (!s) return null;
+  return (
+    <>
+      {s.approved_version ? t("Approved version: {version}", { version: s.approved_version }) : t("No approved version yet")}
+      {s.pending > 0 && <> · {tn(s.pending, "{n} version waiting", "{n} versions waiting")}</>}
+    </>
+  );
+}
+
 interface Untracked {
   policies: { id: string; name: string }[];
 }
@@ -203,6 +244,12 @@ export function OtherPlatforms({ app, onChanged }: { app: CatalogApp; go?: (r: s
     <Section
       title={t("On other platforms")}
       icon={Layers}
+      fold={{
+        id: "app-platforms",
+        closed: true,
+        attention: similar.length > 0,
+        summary: similar.length > 0 ? tn(similar.length, "{n} may be the same app: check it", "{n} may be the same app: check them") : others.length ? [...new Set(others.map((a) => platformLabel(a.platform)))].join(", ") : t("Only here"),
+      }}
       actions={
         me.sources?.length ? (
           <button onClick={() => setUntrack(true)}>
@@ -237,7 +284,7 @@ export function OtherPlatforms({ app, onChanged }: { app: CatalogApp; go?: (r: s
           <span className="label">{t("Show as one app with")}</span>
           <AppGroupPicker id="group-with" me={me} apps={apps} onPick={(id) => void group({ with_app: id })} />
         </div>
-        {others.length > 0 && <button onClick={() => void group({ separate: true })}>{t("Show separately")}</button>}
+        {others.length + similar.length > 0 && <button onClick={() => void group({ separate: true })}>{t("Show separately")}</button>}
         {me.family.custom && <button onClick={() => void group({})}>{t("Group automatically")}</button>}
       </div>
       <p className="hint">{t("Grouping only changes how the catalog shows the app. Versions, approvals and policies stay per platform.")}</p>

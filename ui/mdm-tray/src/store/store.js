@@ -84,7 +84,7 @@ function letter(name) {
 function stateLine(a) {
   switch (a.state) {
     case "installed":
-      return [t("Installed") + (a.installed_version ? " · " + a.installed_version : ""), "ok"];
+      return [t(a.required ? "Installed by your organization" : "Installed") + (a.installed_version ? " · " + a.installed_version : ""), "ok"];
     case "update_available":
       return [t("Installed {installed}, offered {version}", { installed: a.installed_version || "?", version: a.version || "?" }), "warn"];
     case "installing":
@@ -92,6 +92,7 @@ function stateLine(a) {
     case "failed":
       return [t("Failed: {reason}", { reason: a.detail || "?" }), "bad"];
     default:
+      if (a.required) return [t("Waiting to be installed"), ""];
       return [a.version ? t("Version {version}", { version: a.version }) : t("Not installed"), ""];
   }
 }
@@ -128,7 +129,9 @@ function appCard(a) {
   li.appendChild(info);
   const act = el("div", "act");
   let label = null;
-  if (a.state === "available") label = t("Install");
+  // The organization installs required apps by itself: nothing to press.
+  if (a.required) label = null;
+  else if (a.state === "available") label = t("Install");
   else if (a.state === "update_available") label = t("Update");
   else if (a.state === "failed") label = t("Try again");
   if (label) {
@@ -144,7 +147,7 @@ function appCard(a) {
       load();
     };
     act.appendChild(b);
-  } else if (a.state === "installing") {
+  } else if (a.state === "installing" && !a.required) {
     const b = el("button", "primary", t("Installing…"));
     b.disabled = true;
     act.appendChild(b);

@@ -154,7 +154,12 @@ pub async fn record_start(st: &AppState) -> anyhow::Result<()> {
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum Outcome {
     Ok,
-    NeedsAttention { what: String },
+    NeedsAttention {
+        what: String,
+        /// What the console's Fix it section works from (console/src/fixSections.tsx).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        fix: Option<serde_json::Value>,
+    },
     NotApplicable,
 }
 
@@ -164,7 +169,8 @@ pub struct CheckResult {
     /// The release that brought it.
     pub since: &'static str,
     pub title: &'static str,
-    /// Console address that fixes it.
+    /// Console address that fixes it: `#/settings/<part>/<check id>` opens that check's Fix it
+    /// section at the top of the part.
     pub link: &'static str,
     #[serde(flatten)]
     pub outcome: Outcome,
@@ -184,55 +190,55 @@ pub const CHECKS: &[Check] = &[
         id: "kek",
         since: "26.12.2",
         title: "Key-encryption key",
-        link: "#/settings/key-setup",
+        link: "#/settings/key-setup/kek",
     },
     Check {
         id: "signing_keys",
         since: "26.12.2",
         title: "Signing keys and certificate authorities",
-        link: "#/settings/key-setup",
+        link: "#/settings/key-setup/signing_keys",
     },
     Check {
         id: "ca_pin",
         since: "26.12.2",
         title: "Root CA hash devices pin",
-        link: "#/settings/key-setup",
+        link: "#/settings/key-setup/ca_pin",
     },
     Check {
         id: "staging_intermediate",
         since: "26.12.2",
         title: "Certificate authority for staging machines",
-        link: "#/settings/key-setup",
+        link: "#/settings/cert-authorities/staging_intermediate",
     },
     Check {
         id: "break_glass",
         since: "26.12.2",
         title: "Emergency Owner account",
-        link: "#/settings/accounts",
+        link: "#/settings/accounts/break_glass",
     },
     Check {
         id: "ca_names",
         since: "26.12.17",
         title: "Certificate authorities name your organization",
-        link: "#/settings/cert-authorities",
+        link: "#/settings/cert-authorities/ca_names",
     },
     Check {
         id: "ca_key_types",
         since: "26.12.17",
         title: "Certificate authorities use ECDSA P-384 and RSA 4096",
-        link: "#/settings/cert-authorities",
+        link: "#/settings/cert-authorities/ca_key_types",
     },
     Check {
         id: "legacy_edge",
         since: "26.12.17",
         title: "Edges on the central database",
-        link: "#/settings/sites",
+        link: "#/settings/sites/legacy_edge",
     },
     Check {
         id: "windows_agent_signed",
         since: "26.12.19",
         title: "Windows computers can install the agent",
-        link: "#/settings/devices",
+        link: "#/settings/enrollment/windows_agent_signed",
     },
     Check {
         id: "company_admin",
@@ -244,12 +250,33 @@ pub const CHECKS: &[Check] = &[
         id: "settings_locked_stale",
         since: "26.12.2",
         title: "Settings fixed by environment variables",
-        link: "#/settings",
+        link: "#/settings/server-config/settings_locked_stale",
     },
 ];
 
 fn needs(what: impl Into<String>) -> Outcome {
-    Outcome::NeedsAttention { what: what.into() }
+    Outcome::NeedsAttention {
+        what: what.into(),
+        fix: None,
+    }
+}
+
+/// Needs attention, with what the console's Fix it section works from.
+fn needs_with(what: impl Into<String>, fix: serde_json::Value) -> Outcome {
+    Outcome::NeedsAttention {
+        what: what.into(),
+        fix: Some(fix),
+    }
+}
+
+/// The new intermediate that replaces this one: same role and chain, today's key type.
+fn replacement(c: &mdm_db::pki::Ca) -> serde_json::Value {
+    let key_type = if c.key_family == mdm_db::pki::ECDSA {
+        mdm_pki::KeyType::EcdsaP384
+    } else {
+        mdm_pki::KeyType::Rsa4096
+    };
+    json!({"role": c.role, "key_type": key_type.as_str()})
 }
 
 async fn run(st: &AppState, c: &Check) -> ApiResult<Outcome> {
@@ -273,7 +300,10 @@ async fn run(st: &AppState, c: &Check) -> ApiResult<Outcome> {
         "ca_pin" => {
             let k = crate::key_setup::state(st).await?;
             if k.pin.mismatch {
-                needs("MDM_CA_SHA256 names another root CA than the server's: correct or remove it")
+                needs_with(
+                    "MDM_CA_SHA256 names another root CA than the server's: correct or remove it",
+                    json!({"mismatch": true, "sha256": k.pin.database}),
+                )
             } else if st.install.is_some() && k.pin.sha256.is_none() {
                 needs("no root CA yet, so one-liners and QR codes carry no pin")
             } else if st.install.is_none() {
@@ -296,24 +326,25 @@ async fn run(st: &AppState, c: &Check) -> ApiResult<Outcome> {
                 .into_iter()
                 .filter(|c| c.role != "root" && c.status == "active")
                 .collect();
-            let stale: Vec<String> = cas
+            let stale: Vec<&mdm_db::pki::Ca> = cas
                 .iter()
                 .filter(|c| {
                     let der = mdm_pki::pem_to_der(c.cert_pem.as_deref().unwrap_or_default());
                     !der.and_then(|d| mdm_pki::names_org(&d, want))
                         .unwrap_or(true)
                 })
-                .map(|c| c.role.clone())
                 .collect();
             if cas.is_empty() || (org.trim().is_empty() && region.trim().is_empty()) {
                 Outcome::NotApplicable
             } else if stale.is_empty() {
                 Outcome::Ok
             } else {
-                needs(format!(
+                let roles: Vec<&str> = stale.iter().map(|c| c.role.as_str()).collect();
+                let intermediates: Vec<_> = stale.iter().map(|c| replacement(c)).collect();
+                needs_with(format!(
                     "these intermediates don't name the organization and region in Settings yet: {}. Create each again with New intermediate and sign it offline; devices and the server move to the new one by themselves",
-                    stale.join(", ")
-                ))
+                    roles.join(", ")
+                ), json!({"intermediates": intermediates}))
             }
         }
         "ca_key_types" => {
@@ -337,15 +368,16 @@ async fn run(st: &AppState, c: &Check) -> ApiResult<Outcome> {
                 c.role == "root" && c.key_family == mdm_db::pki::ECDSA && c.status == "next"
             });
             let mut todo: Vec<String> = Vec::new();
-            if key(ec_root) == Some(mdm_pki::KeyType::EcdsaP256) && !rotating {
+            let old_root = key(ec_root) == Some(mdm_pki::KeyType::EcdsaP256) && !rotating;
+            if old_root {
                 todo.push("the root CA is ECDSA P-256: make its successor with `mydmctl keytool ca-root-next` (P-384) and add it under Roots".into());
             }
-            let old: Vec<&str> = cas
+            let old_cas: Vec<&mdm_db::pki::Ca> = cas
                 .iter()
                 .filter(in_use)
                 .filter(|c| c.role != "root" && key(c) == Some(mdm_pki::KeyType::EcdsaP256))
-                .map(|c| c.role.as_str())
                 .collect();
+            let old: Vec<&str> = old_cas.iter().map(|c| c.role.as_str()).collect();
             if !old.is_empty() {
                 todo.push(format!(
                     "these intermediates are ECDSA P-256: {}. Create each again with New intermediate (P-384) and sign it offline",
@@ -362,10 +394,18 @@ async fn run(st: &AppState, c: &Check) -> ApiResult<Outcome> {
             if todo.is_empty() {
                 Outcome::Ok
             } else {
-                needs(format!(
-                    "{}. Until then everything keeps working as it is",
-                    todo.join("; ")
-                ))
+                let intermediates: Vec<_> = old_cas.iter().map(|c| replacement(c)).collect();
+                needs_with(
+                    format!(
+                        "{}. Until then everything keeps working as it is",
+                        todo.join("; ")
+                    ),
+                    json!({
+                        "old_root": old_root,
+                        "intermediates": intermediates,
+                        "rsa_root_missing": !rsa_root,
+                    }),
+                )
             }
         }
         "staging_intermediate" => {
@@ -381,7 +421,12 @@ async fn run(st: &AppState, c: &Check) -> ApiResult<Outcome> {
             {
                 Outcome::Ok
             } else {
-                needs("a staging machine is paired but there is no staging certificate authority")
+                needs_with(
+                    "a staging machine is paired but there is no staging certificate authority",
+                    json!({"intermediates": [
+                        {"role": "staging", "key_type": mdm_pki::KeyType::EcdsaP384.as_str()}
+                    ]}),
+                )
             }
         }
         "break_glass" => {
@@ -401,10 +446,10 @@ async fn run(st: &AppState, c: &Check) -> ApiResult<Outcome> {
                 Outcome::NotApplicable
             } else {
                 let hosts: Vec<&str> = seen.iter().map(|(h, _)| h.as_str()).collect();
-                needs(format!(
+                needs_with(format!(
                     "an edge on the central database ran on {} in the last week. This release no longer has that edge: it stops once its host gets this image. Add a new edge under Settings → Sites and start the host with MDM_SERVER_URL and the join token",
                     hosts.join(", ")
-                ))
+                ), json!({"hosts": hosts}))
             }
         }
         "windows_agent_signed" => {
@@ -413,10 +458,10 @@ async fn run(st: &AppState, c: &Check) -> ApiResult<Outcome> {
             }
             let w = crate::windows_agent::check(st).await?;
             if w.refused {
-                needs(format!(
+                needs_with(format!(
                     "the Windows agent packages are not signed ({}), so the Windows install command and network installs of Windows stop before they install the agent. Use a release with signed packages or, as Owner, turn on Allow an unsigned Windows agent",
                     w.unsigned.join(", ")
-                ))
+                ), json!({"packages": w.unsigned}))
             } else {
                 Outcome::Ok
             }
@@ -432,7 +477,7 @@ async fn run(st: &AppState, c: &Check) -> ApiResult<Outcome> {
             }
         }
         "settings_locked_stale" => {
-            let bad: Vec<&str> = settings::REGISTRY
+            let locked: Vec<_> = settings::REGISTRY
                 .iter()
                 .filter(|d| d.env.is_some() && !d.is_secret())
                 .filter(|d| {
@@ -440,12 +485,19 @@ async fn run(st: &AppState, c: &Check) -> ApiResult<Outcome> {
                         .is_ok_and(|v| !v.trim().is_empty());
                     set && d.env_value().is_none_or(|v| d.validate(&v).is_err())
                 })
-                .filter_map(|d| d.env)
                 .collect();
+            let bad: Vec<&str> = locked.iter().filter_map(|d| d.env).collect();
             if bad.is_empty() {
                 Outcome::Ok
             } else {
-                needs(format!("not a valid value: {}", bad.join(", ")))
+                let variables: Vec<_> = locked
+                    .iter()
+                    .map(|d| json!({"env": d.env, "title": d.title}))
+                    .collect();
+                needs_with(
+                    format!("not a valid value: {}", bad.join(", ")),
+                    json!({"variables": variables}),
+                )
             }
         }
         _ => Outcome::NotApplicable,
@@ -586,6 +638,18 @@ mod tests {
             titles(path(&s, Some("26.12.20"), "26.12.20")),
             (vec![], false)
         );
+    }
+
+    /// Each check opens its own Fix it section; the console finds it by the check's id. The
+    /// company administrator has a page of its own that publishes.
+    #[test]
+    fn every_check_links_to_its_own_fix() {
+        for c in CHECKS.iter().filter(|c| c.id != "company_admin") {
+            let parts: Vec<&str> = c.link.split('/').collect();
+            assert_eq!(parts.len(), 4, "{}: {}", c.id, c.link);
+            assert_eq!(parts[..2], ["#", "settings"], "{}", c.link);
+            assert_eq!(parts[3], c.id, "{}", c.link);
+        }
     }
 
     #[test]

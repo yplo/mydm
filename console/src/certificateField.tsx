@@ -17,6 +17,7 @@ export function CertificateField({
   value,
   onChange,
   onImport,
+  asRoot,
   required,
 }: {
   schema: JsonSchema;
@@ -24,6 +25,8 @@ export function CertificateField({
   onChange: (v: string | undefined) => void;
   /** An imported certificate, where the setting also says which store it goes to. */
   onImport?: (f: Found) => void;
+  /** It goes to the root store and "Trust it anyway" isn't ticked. */
+  asRoot?: boolean;
   required?: boolean;
 }) {
   const x509 = typeof value === "string" ? value : "";
@@ -94,6 +97,11 @@ export function CertificateField({
         {problem && <Note tone="bad">{problem}</Note>}
         {now?.error && <Note tone="bad">{now.error}</Note>}
         {now?.cert && !now.cert.is_ca && <Note tone="bad">{t("This is not a CA certificate. Use the certificate of the CA that issued it.")}</Note>}
+        {asRoot && now?.cert?.is_ca && now.cert.self_signed === false && (
+          <Note tone="bad">
+            {t("This is not a self-signed root. Choose the intermediate store, or tick “Trust it anyway” to trust it as a root on purpose. If this policy already has it, it keeps working.")}
+          </Note>
+        )}
       </div>
     </div>
   );

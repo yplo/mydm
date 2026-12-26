@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+import { DeviceHelmApps } from "./helmApps";
 import { oneLinerRows, unsignedState, type OneLinerCommands, type WindowsAgent } from "./oneLiners";
 import { UnsignedAgentNote } from "./unsignedAgent";
 import { deviceFilterQuery, devicesHref, filterChips, filtered, parseDeviceFilter, PLATFORMS, SEEN, seenLabel, stateLabel, STATES, type DeviceFilter } from "./deviceFilters";
@@ -26,6 +27,7 @@ import {
   Route,
   Cpu,
   Download,
+  Hourglass,
   Eraser,
   Eye,
   EyeOff,
@@ -111,10 +113,11 @@ import { defaultPlatforms, editable, narrowerPlatforms, platformsOf, possiblePla
 import { saveSheets } from "./sheet";
 import { DeviceLinks, GroupLink, groupsPath } from "./deviceLinks";
 import { filterGroups, TreeLayout, type SideGroup, type SideNode } from "./sideTree";
+import { usePackageJob } from "./packageJobs";
 import { InstalledIcon, PackageIcon } from "./appIcon";
 import { RemoveAppButton } from "./removeApp";
 import { EffectivePolicyView } from "./effectivePolicyView";
-import { appModeLabel, appOfSetting, inPolicyLabel, PolicyApps, PolicyGroups } from "./policyApps";
+import { appModeLabel, appOfSetting, inPolicyLabel, PolicyApps, PolicyGroups, WaitingAppRow, waitingApps, waitingCounts } from "./policyApps";
 import { PolicyAppRow } from "./policyAppRow";
 import type { CatalogApp } from "./apps";
 import { GroupPacing } from "./groupPacing";
@@ -195,7 +198,7 @@ export function Msg({ msg }: { msg: Flash }) {
 }
 
 function when(t?: string) {
-  return t ? new Date(t).toLocaleString() : "—";
+  return fmtDateTime(t);
 }
 
 type Go = (route: string) => void;
@@ -307,15 +310,17 @@ export function Devices({ go, route = "devices" }: { go: Go; route?: string }) {
             </select>
           </label>
         </div>
-        <label className="check">
-          <input type="checkbox" checked={!!filter.unassigned} onChange={(e) => setFilter({ ...filter, unassigned: e.target.checked || undefined })} /> {t("Only devices without a user")}
-        </label>
-        <label className="check">
-          <input type="checkbox" checked={!!filter.held} onChange={(e) => setFilter({ ...filter, held: e.target.checked || undefined })} /> {t("Only devices with downloads held back or paused")}
-        </label>
-        <label className="check">
-          <input type="checkbox" checked={!!filter.noProfileResults} onChange={(e) => setFilter({ ...filter, noProfileResults: e.target.checked || undefined })} /> {t("Only devices without compliance profile results")}
-        </label>
+        <div className="check-list device-ticks">
+          <label className="check">
+            <input type="checkbox" checked={!!filter.unassigned} onChange={(e) => setFilter({ ...filter, unassigned: e.target.checked || undefined })} /> {t("Only devices without a user")}
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={!!filter.held} onChange={(e) => setFilter({ ...filter, held: e.target.checked || undefined })} /> {t("Only devices with downloads held back or paused")}
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={!!filter.noProfileResults} onChange={(e) => setFilter({ ...filter, noProfileResults: e.target.checked || undefined })} /> {t("Only devices without compliance profile results")}
+          </label>
+        </div>
         {chips.length > 0 && (
           <div className="chips" aria-label={t("Filters")}>
             {chips.map((c) => (
@@ -888,6 +893,8 @@ export function DeviceDetail({ id, canWipe = false, canAssign = false, canSeeUse
       </Section>
     ),
     inventory: () => (
+      <>
+      {d.platform === "linux" && !asOfIso && <DeviceHelmApps id={id} />}
       <Section
         title={t("Inventory")}
         icon={Cpu}
@@ -905,6 +912,7 @@ export function DeviceDetail({ id, canWipe = false, canAssign = false, canSeeUse
         {asOfIso && <Note>{t("The inventory as the server held it on {date}. Sections the device hadn't reported by then are missing.", { date: fmtDateTime(asOfIso) })}</Note>}
         {shownInv && <Inventory sections={shownInv.sections ?? {}} json={invJson} skip={INVENTORY_ELSEWHERE} />}
       </Section>
+      </>
     ),
     timeline: () => <DeviceTimeline id={id} />,
     connection: () => <NetworkReports deviceId={id} />,
@@ -1267,6 +1275,9 @@ export function Groups({ id: sel, go }: { id?: string; go: Go }) {
 export function Policies({ go }: { go: Go }) {
   const [rows, err, reload] = useLoad<Policy[]>("/policies");
   const paged = usePaged(rows, "policies");
+  // Apps added to a policy that wait for an approved version (needs app.view; without it, none).
+  const [catalog] = useLoad<CatalogApp[]>("/apps");
+  const waiting = useMemo(() => waitingCounts(catalog ?? []), [catalog]);
   const [name, setName] = useState("");
   return (
     <>
@@ -1305,6 +1316,7 @@ export function Policies({ go }: { go: Go }) {
                         </ObjLink>
                       </strong>
                       {p.description && <div className="muted small-text">{p.description}</div>}
+                      {waiting.has(p.id) && <div className="small-text warn-text">{tn(waiting.get(p.id)!, "{n} app pending", "{n} apps pending")}</div>}
                     </div>
                   </div>
                 </td>
@@ -1644,6 +1656,9 @@ function UnsupportedNote({ item }: { item?: SettingSupport["items"][number] }) {
   );
 }
 
+/** The side list's group of apps that wait to go into the policy (a key no category has). */
+const PENDING = "\0pending";
+
 export function PolicyEditor({ id, canPublish = true, canApprove = false }: { id: string; canPublish?: boolean; canApprove?: boolean }) {
   // Which settings are catalog apps, and what waits to go in (needs app.view; without it, none).
   const [catalog, catalogErr, reloadCatalog] = useLoad<CatalogApp[]>("/apps");
@@ -1836,6 +1851,10 @@ export function PolicyEditor({ id, canPublish = true, canApprove = false }: { id
   // The side list: the settings shown, by category, narrowed by its search.
   const needle = navQ.trim().toLowerCase();
   const listed = shown.filter(({ s, sch }) => !needle || [appNameOf(s), sch?.title, s.type, s.id, sch?.["x-category"]].some((v) => v?.toLowerCase().includes(needle)));
+  // Apps added to the policy that wait for an approved version: in none of its settings, listed all the same.
+  const waiting = waitingApps(id, catalog ?? [], settings).filter((w) => !only || w.app.platform === only);
+  const waitingListed = waiting.filter((w) => !needle || w.app.name.toLowerCase().includes(needle));
+  const infoPlatforms = [...new Set([...policyPlatforms, ...waiting.map((w) => w.app.platform)])];
   const listedBy = Array.from(new Set(listed.map((x) => x.sch?.["x-category"] ?? OTHER)))
     .sort()
     .map((c) => [c, listed.filter((x) => (x.sch?.["x-category"] ?? OTHER) === c)] as const);
@@ -1886,7 +1905,7 @@ export function PolicyEditor({ id, canPublish = true, canApprove = false }: { id
             </div>
           )}
           <div className="nav-title">{listed.length < settings.length ? t("Settings ({shown} of {total})", { shown: listed.length, total: settings.length }) : t("Settings ({total})", { total: settings.length })}</div>
-          {listed.length === 0 && <span className="muted nav-empty">{t("None")}</span>}
+          {listed.length + waitingListed.length === 0 && <span className="muted nav-empty">{t("None")}</span>}
           {listedBy.map(([cat, list]) => (
             <div key={cat} className="policy-nav-cat">
               <button className="nav-link cat" aria-expanded={!closed.includes(cat)} onClick={() => setClosed(closed.includes(cat) ? closed.filter((c) => c !== cat) : [...closed, cat])}>
@@ -1913,6 +1932,22 @@ export function PolicyEditor({ id, canPublish = true, canApprove = false }: { id
                 ))}
             </div>
           ))}
+          {waitingListed.length > 0 && (
+            <div className="policy-nav-cat">
+              <button className="nav-link cat" aria-expanded={!closed.includes(PENDING)} onClick={() => setClosed(closed.includes(PENDING) ? closed.filter((c) => c !== PENDING) : [...closed, PENDING])}>
+                <Hourglass size={16} aria-hidden="true" />
+                <span className="nav-text">{t("Pending apps")}</span>
+                <small>{waitingListed.length}</small>
+                <ChevronRight size={15} aria-hidden="true" className="nav-arrow" />
+              </button>
+              {(!closed.includes(PENDING) || needle) &&
+                waitingListed.map(({ app }) => (
+                  <button key={app.id} className="nav-link in-cat" onClick={() => scrollToId(`waiting-${app.id}`)}>
+                    <span className="nav-text">{app.name}</span>
+                  </button>
+                ))}
+            </div>
+          )}
           {!detail.managed_group_id && (
             <>
               <button className="nav-link" onClick={() => scrollToId("policy-apps")}>
@@ -1969,7 +2004,7 @@ export function PolicyEditor({ id, canPublish = true, canApprove = false }: { id
                 <Note>{t("The built-in default policy for {platform}: devices enrolled without a group get it through their platform's default group. You can edit and extend it, but not delete it.", { platform: detail.default_platform })}</Note>
               )}
               {detail.root_policy && <Note>{ROOT_POLICY_NOTE()}</Note>}
-              <PolicyInfo id={id} name={detail.name} description={detail.description} platforms={policyPlatforms} onSaved={reload} />
+              <PolicyInfo id={id} name={detail.name} description={detail.description} platforms={infoPlatforms} onSaved={reload} />
             </Section>
           </div>
           {!detail.managed_group_id && (
@@ -2015,7 +2050,7 @@ export function PolicyEditor({ id, canPublish = true, canApprove = false }: { id
                 {t("One policy can hold settings for several platforms. Each device applies only the settings for its own platform and skips the rest without reporting them. Use the platform buttons above the settings list to see what one platform gets.")}
               </Note>
             )}
-            {settings.length === 0 && <Empty icon={SlidersHorizontal}>{t("No settings yet. Add one from the list below.")}</Empty>}
+            {settings.length + waiting.length === 0 && <Empty icon={SlidersHorizontal}>{t("No settings yet. Add one from the list below.")}</Empty>}
             {only && shown.length < settings.length && (
               <p className="muted">
                 {tn(shown.length, "Showing the one setting {platform} devices get.", "Showing the {n} settings {platform} devices get.", { platform: platformLabel(only) })}{" "}
@@ -2094,6 +2129,11 @@ export function PolicyEditor({ id, canPublish = true, canApprove = false }: { id
                 </div>
               );
             })}
+            {waiting.map(({ app, add }) => (
+              <div key={app.id} id={`waiting-${app.id}`} className="setting anchor">
+                <WaitingAppRow app={app} add={add} />
+              </div>
+            ))}
             <div id="policy-add" className="row add-setting anchor">
               <button type="button" aria-expanded={picking} onClick={() => setPicking(!picking)}>
                 <Plus aria-hidden="true" />
@@ -2456,7 +2496,7 @@ export function signatureText(s: SignOutcome): string {
  * version, and returns a ready desktop.applications@1 value. */
 function DesktopPackages() {
   const [msg, setMsg] = useState<Flash>(null);
-  const [res, setRes] = useState<{ info: PkgInfo; setting: Record<string, unknown>; signature?: SignOutcome; icon_sha256?: string | null } | null>(null);
+  const [res, setRes] = useState<{ info: PkgInfo; setting: Record<string, unknown>; signature?: SignOutcome; blob?: { sha256: string } } | null>(null);
   const [allUsers, setAllUsers] = useState(true);
   const [noShortcuts, setNoShortcuts] = useState(false);
   const upload = async (file: File | undefined) => {
@@ -2465,13 +2505,14 @@ function DesktopPackages() {
     setRes(null);
     try {
       const q = `?scope=${allUsers ? "machine" : "package"}&remove_desktop_shortcuts=${noShortcuts}`;
-      const r = await api.upload<{ info: PkgInfo; setting: Record<string, unknown>; signature?: SignOutcome; icon_sha256?: string | null }>(`/apps/desktop${q}`, file, { "X-Filename": file.name });
+      const r = await api.upload<{ info: PkgInfo; setting: Record<string, unknown>; signature?: SignOutcome; blob?: { sha256: string } }>(`/apps/desktop${q}`, file, { "X-Filename": file.name });
       setRes(r);
       setMsg(t("Uploaded {name}.", { name: file.name }));
     } catch (e) {
       setMsg(fail(e));
     }
   };
+  const read = usePackageJob(res?.blob?.sha256);
   const windows = !res || res.info.format === "msi" || res.info.format === "exe";
   const setting = res ? withImportOptions(res.setting, res.info, allUsers, noShortcuts) : null;
   return (
@@ -2504,7 +2545,7 @@ function DesktopPackages() {
           <table>
             <tbody>
               <tr><th>{t("Format")}</th><td>{res.info.format.toUpperCase()}{res.info.installer && ` (${INSTALLER[res.info.installer] ?? res.info.installer})`}</td></tr>
-              {res.info.name && <tr><th>{t("Name")}</th><td>{res.icon_sha256 && <><PackageIcon sha={res.icon_sha256} size={20} /> </>}{res.info.name}</td></tr>}
+              {res.info.name && <tr><th>{t("Name")}</th><td>{read?.icon_sha256 && <><PackageIcon sha={read.icon_sha256} size={20} /> </>}{res.info.name}{read?.waiting && <span className="muted small-text"> {t("The app's icon follows.")}</span>}</td></tr>}
               {res.info.version && <tr><th>{t("Version")}</th><td>{res.info.version}</td></tr>}
               {res.info.product_code && <tr><th>{t("MSI product code")}</th><td className="mono">{res.info.product_code}</td></tr>}
               {res.info.install_scope && <tr><th>{t("Package installs for")}</th><td>{MSI_SCOPE[res.info.install_scope] ?? res.info.install_scope}</td></tr>}

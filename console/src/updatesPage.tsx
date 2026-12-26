@@ -11,7 +11,9 @@ import { isReplaced, ReplacedToggle } from "./agentPackages";
 import { api } from "./api";
 import { Err, useLoad } from "./pages";
 import { Empty, Note, Section, Status } from "./ui";
-import { t, tn } from "./i18n";
+import { fmtDate, fmtDateTime, t, tn } from "./i18n";
+import { Picker } from "./picker";
+import { once } from "./knownPicker";
 
 interface Release {
   version: string;
@@ -216,7 +218,7 @@ function ServerSection({ su, busy, run }: { su: ServerUpdate | null; busy: boole
                   {r.message && <div className="muted small-text">{r.message}</div>}
                 </td>
                 <td>{r.automatic ? t("Automatic") : r.created_by}</td>
-                <td className="small-text">{new Date(r.updated_at).toLocaleString()}</td>
+                <td className="small-text">{fmtDateTime(r.updated_at)}</td>
               </tr>
             ))}
           </tbody>
@@ -268,7 +270,7 @@ function ReleasesSection({ ov, groups, busy, run }: { ov: Overview; groups: Grou
               <tr key={r.version}>
                 <td>
                   <span className="mono">{r.version}</span>
-                  <div className="muted small-text">{new Date(r.created_at).toLocaleDateString()}</div>
+                  <div className="muted small-text">{fmtDate(r.created_at)}</div>
                 </td>
                 <td>
                   {r.halted_at ? (
@@ -540,6 +542,7 @@ function DeploymentsSection({ busy, run }: { busy: boolean; run: Run }) {
 function GroupsSection({ ov, groups, busy, run }: { ov: Overview; groups: Group[]; busy: boolean; run: Run }) {
   const rules = Object.fromEntries(ov.groups.map((g) => [g.device_group_id, g]));
   const [edit, setEdit] = useState<Record<string, GroupRule>>({});
+  const versions = once([...ov.releases, ...ov.packages].map((r) => ({ value: r.version, label: r.version })));
   if (groups.length === 0) return null;
   return (
     <Section title={t("Rollout per group")} icon={Users}>
@@ -573,7 +576,7 @@ function GroupsSection({ ov, groups, busy, run }: { ov: Overview; groups: Group[
                   <input type="number" min={0} max={2160} value={cur.extra_delay_hours} onChange={(e) => set({ extra_delay_hours: Number(e.target.value) || 0 })} aria-label={t("Extra wait (hours)")} />
                 </td>
                 <td>
-                  <input value={cur.pin_version ?? ""} placeholder="0.4.2" onChange={(e) => set({ pin_version: e.target.value || null })} aria-label={t("Stay at or below version")} />
+                  <Picker label={t("Stay at or below version")} none={t("Newest")} other choices={versions} value={cur.pin_version ?? ""} onChange={(v) => set({ pin_version: v || null })} />
                 </td>
                 <td>
                   {edit[g.id] && (
@@ -643,7 +646,7 @@ function PackagesSection({ ov, busy, run }: { ov: Overview; busy: boolean; run: 
       ) : (
         <p className="muted small-text">
           {src?.url === "bundle" ? t("Bundled in the server image.") : <span className="mono">{ov.settings.source_url}</span>}{" "}
-          {src?.checked_at && t("Checked {when}.", { when: new Date(src.checked_at).toLocaleString() })}{" "}
+          {src?.checked_at && t("Checked {when}.", { when: fmtDateTime(src.checked_at) })}{" "}
           {!ov.settings.source_keys_set && t("No publisher key is pinned, so nothing can be verified.")}
         </p>
       )}

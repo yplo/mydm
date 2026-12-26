@@ -12,7 +12,7 @@ import { api } from "./api";
 import { Pager } from "./pager";
 import { Empty, Note, Section } from "./ui";
 
-import { t, tj, tn } from "./i18n";
+import { fmtDateTime, t, tj, tn } from "./i18n";
 type J = null | boolean | number | string | J[] | { [k: string]: J };
 
 export interface PolicySummary {
@@ -781,7 +781,7 @@ export function AdminTemplates() {
                   <td className="mono small">{tpl.namespace}</td>
                   <td>{tpl.languages.join(", ")}</td>
                   <td>{tpl.policy_count}</td>
-                  <td>{new Date(tpl.imported_at).toLocaleString()}</td>
+                  <td>{fmtDateTime(tpl.imported_at)}</td>
                   <td>
                     <button
                       title={t("Remove the template (published policies keep their values)")}

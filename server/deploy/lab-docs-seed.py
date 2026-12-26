@@ -83,7 +83,7 @@ WIN_APPS = [
     ("Notepad++ (64-bit x64)", "8.7.1", "Notepad++ Team"),
     ("VLC media player", "3.0.21", "VideoLAN"),
     ("Zoom Workplace (64-bit)", "6.2.11", "Zoom Video Communications, Inc."),
-    ("MyDM Agent", "26.12.6", "MyDM contributors"),
+    ("MyDM Agent", "26.12.26", "MyDM contributors"),
 ]
 WIN_EXTRA = {
     "FIN": [
@@ -119,8 +119,8 @@ LINUX_APPS = [
     ("htop", "3.3.0-4build1", "Ubuntu Developers"),
     ("keepassxc", "2.7.6+dfsg.1-1build3", "Ubuntu MOTU Developers"),
     ("libreoffice-writer", "4:24.2.7-0ubuntu0.24.04.1", "Ubuntu Developers"),
-    ("mydm-agent", "26.12.6", "MyDM contributors"),
-    ("mydm-agent-desktop", "26.12.6", "MyDM contributors"),
+    ("mydm-agent", "26.12.26", "MyDM contributors"),
+    ("mydm-agent-desktop", "26.12.26", "MyDM contributors"),
     ("network-manager", "1.46.0-1ubuntu2.2", "Ubuntu Developers"),
     ("openssh-server", "1:9.6p1-3ubuntu13.5", "Ubuntu Developers"),
     ("thunderbird", "2:1snap1-0ubuntu3", "Ubuntu Developers"),
@@ -143,7 +143,7 @@ ROCKY_APPS = [
     ("container-selinux", "2.232.1-1.el9_5", "Rocky Enterprise Software Foundation"),
     ("firewalld", "1.3.4-7.el9", "Rocky Enterprise Software Foundation"),
     ("htop", "3.3.0-1.el9", "Fedora Project"),
-    ("mydm-agent", "26.12.6-1", "MyDM contributors"),
+    ("mydm-agent", "26.12.26-1", "MyDM contributors"),
     ("nginx", "1.20.1-20.el9_5.1", "Rocky Enterprise Software Foundation"),
     ("openssh-server", "8.7p1-43.el9", "Rocky Enterprise Software Foundation"),
     ("podman", "5.2.2-11.el9_5", "Rocky Enterprise Software Foundation"),
@@ -164,7 +164,7 @@ ANDROID_APPS = [
     ("org.mozilla.firefox", "Firefox", "133.0"),
     ("org.fdroid.fdroid", "F-Droid", "1.20.0"),
     ("org.videolan.vlc", "VLC", "3.6.0"),
-    ("net.yplo.mydm.agent", "MyDM", "26.12.6"),
+    ("net.yplo.mydm.agent", "MyDM", "26.12.26"),
 ]
 
 
@@ -243,19 +243,19 @@ def windows(name, serial, model, ip, days_sig=0, build="26200.7462", edition="Wi
                     "instance_id": "PCI\\VEN_8086&DEV_7D45&SUBSYS_0B1A1028&REV_08\\3&11583659&0&10",
                     "name": "Intel(R) Arc(TM) Graphics",
                     "class": "Display",
-                    "hardware_ids": ["PCI\\VEN_8086&DEV_7D45&SUBSYS_0B1A1028&REV_08", "PCI\\VEN_8086&DEV_7D45&SUBSYS_0B1A1028"],
+                    "hardware_ids": ["PCI\\VEN_8086&DEV_7D45&SUBSYS_0B1A1028&REV_08", "PCI\\VEN_8086&DEV_7D45"],
                     "driver": {"inf": "oem12.inf", "provider": "Intel Corporation", "version": "31.0.101.5186", "date": "2024-01-11", "signer": "Microsoft Windows Hardware Compatibility Publisher"},
                 },
                 {
                     "instance_id": "PCI\\VEN_8086&DEV_272B&SUBSYS_00F48086&REV_1A\\4&2C0F5E1&0&00E3",
                     "name": "Intel(R) Wi-Fi 7 BE200 320MHz",
                     "class": "Net",
-                    "hardware_ids": ["PCI\\VEN_8086&DEV_272B&SUBSYS_00F48086&REV_1A"],
+                    "hardware_ids": ["PCI\\VEN_8086&DEV_272B"],
                     "driver": {"inf": "oem7.inf", "provider": "Intel", "version": "23.60.0.10", "date": "2024-05-02", "signer": "Microsoft Windows Hardware Compatibility Publisher"},
                 },
             ]
         },
-        "mdm": {"agent_version": "26.12.6", "agent": "rust", "management_mode": "agent", "capabilities": ["unenroll_keep_settings", "update_agent_command"]},
+        "mdm": {"agent_version": "26.12.26", "agent": "rust", "management_mode": "agent", "capabilities": ["unenroll_keep_settings", "update_agent_command"]},
     }
 
 
@@ -306,7 +306,7 @@ def linux(name, serial, model, distro, version, kernel, ip, containers=False):
             }
         ],
         "security": {"firewall": True, "tpm_present": model != "vmware-vm", "secure_boot": True, "encryption": {"/": "luks2"} if model != "vmware-vm" else {}, "selinux": "enforcing" if distro == "Rocky" else None},
-        "mdm": {"agent_version": "26.12.6", "agent": "rust", "management_mode": "agent", "capabilities": ["unenroll_keep_settings", "update_agent_command"]},
+        "mdm": {"agent_version": "26.12.26", "agent": "rust", "management_mode": "agent", "capabilities": ["unenroll_keep_settings", "update_agent_command"]},
     }
     if containers:
         inv["containers"] = {
@@ -330,9 +330,9 @@ def freebsd(name, serial, ip):
         "hardware": {"manufacturer": vendor, "model": product, "serial": serial, "cpu": cpu, "cpu_count": threads, "arch": "x86_64", "memory_bytes": ram << 30, "storage_bytes": disk << 30, "disks": [{"mount": "/", "fs": "zfs", "total_bytes": 430 << 30, "free_bytes": 401 << 30, "removable": False}]},
         "os": {"platform": "freebsd", "hostname": name, "name": "FreeBSD", "version": "FreeBSD 14.3-RELEASE-p6", "os_version": "14.3", "kernel": "14.3-RELEASE-p6", "freebsd_version": {"kernel": "14.3-RELEASE-p6", "userland": "14.3-RELEASE-p6"}},
         "network": {"interfaces": [{"name": "ixl0", "mac": mac(n), "addresses": [ip + "/24", f"2001:db8:30::{n}/64"]}]},
-        "apps": apps("pkg", [("pkg", "1.21.3", "pkg@FreeBSD.org"), ("nginx", "1.26.2_3", "joneum@FreeBSD.org"), ("mydm-agent", "26.12.6", "MyDM contributors")]),
+        "apps": apps("pkg", [("pkg", "1.21.3", "pkg@FreeBSD.org"), ("nginx", "1.26.2_3", "joneum@FreeBSD.org"), ("mydm-agent", "26.12.26", "MyDM contributors")]),
         "security": {"firewall": True, "securelevel": "1"},
-        "mdm": {"agent_version": "26.12.6", "agent": "rust", "management_mode": "agent"},
+        "mdm": {"agent_version": "26.12.26", "agent": "rust", "management_mode": "agent"},
     }
 
 
@@ -342,7 +342,7 @@ def android(name, serial, model, version, mode, ram_gb=8, storage_gb=128, patch=
         "os": {"platform": "android", "name": "Android", "version": version, "os_version": version.split(" ")[-1], "security_patch": patch},
         "apps": [{"app_key": "android:" + k, "name": n, "version": v, "source": "work"} for k, n, v in ANDROID_APPS],
         "security": {"encryption": "encrypted", "screen_lock": True},
-        "mdm": {"agent_version": "26.12.6", "agent": "android", "management_mode": mode},
+        "mdm": {"agent_version": "26.12.26", "agent": "android", "management_mode": mode},
     }
     if serial:
         inv["hardware"]["serial"] = serial
@@ -372,18 +372,18 @@ def main():
         return next(iter(groups.values()))
 
     fleet = [
-        ("windows", "FIN-LT-014", "7HQK2Y3", group("Windows"), windows("FIN-LT-014", "7HQK2Y3", "latitude-7450", "192.0.2.14")),
-        ("windows", "ENG-WS-022", "CZC2381ZQK", group("Windows"), windows("ENG-WS-022", "CZC2381ZQK", "z2-mini-g9", "192.0.2.22", edition="Windows 11 Enterprise")),
-        ("windows", "SALES-LT-031", "PF4WK7QZ", group("Windows"), windows("SALES-LT-031", "PF4WK7QZ", "x1-carbon-g12", "192.0.2.31", days_sig=9, build="26200.7019")),
-        ("windows", "HR-DT-008", "9JDM2Z3", group("Windows"), windows("HR-DT-008", "9JDM2Z3", "optiplex-7020", "192.0.2.8")),
-        ("windows", "LOBBY-KIOSK-01", "8CC1452MTV", group("kiosk", "Windows"), windows("LOBBY-KIOSK-01", "8CC1452MTV", "eliteone-800-g8", "192.0.2.51", edition="Windows 11 Enterprise")),
-        ("linux", "eng-build-03", "PF5BX2K9", group("Linux"), linux("eng-build-03", "PF5BX2K9", "t14-g5-amd", "Ubuntu", "24.04.3 LTS (Noble Numbat)", "6.14.0-37-generic", "192.0.2.103", containers=True)),
-        ("linux", "eng-lt-07", "PF5C7RTM", group("Linux"), linux("eng-lt-07", "PF5C7RTM", "t14-g5-amd", "Ubuntu", "24.04.3 LTS (Noble Numbat)", "6.14.0-37-generic", "192.0.2.107")),
-        ("linux", "web-rocky-01", "VMware-56 4d 2a 7e 91 0c 3f 18-b2 64 5d e0 9a 71 c3 4f", group("Linux"), linux("web-rocky-01", "VMware-56 4d 2a 7e 91 0c 3f 18-b2 64 5d e0 9a 71 c3 4f", "vmware-vm", "Rocky", "9.6 (Blue Onyx)", "5.14.0-570.58.1.el9_6.x86_64", "192.0.2.121", containers=True)),
+        ("windows", "FIN-LT-014", "7HQK2Y3", group("Windows devices", "Windows"), windows("FIN-LT-014", "7HQK2Y3", "latitude-7450", "192.0.2.14")),
+        ("windows", "ENG-WS-022", "CZC2381ZQK", group("Windows devices", "Windows"), windows("ENG-WS-022", "CZC2381ZQK", "z2-mini-g9", "192.0.2.22", edition="Windows 11 Enterprise")),
+        ("windows", "SALES-LT-031", "PF4WK7QZ", group("Windows devices", "Windows"), windows("SALES-LT-031", "PF4WK7QZ", "x1-carbon-g12", "192.0.2.31", days_sig=9, build="26200.7019")),
+        ("windows", "HR-DT-008", "9JDM2Z3", group("Windows devices", "Windows"), windows("HR-DT-008", "9JDM2Z3", "optiplex-7020", "192.0.2.8")),
+        ("windows", "LOBBY-KIOSK-01", "8CC1452MTV", group("Windows kiosk", "Windows"), windows("LOBBY-KIOSK-01", "8CC1452MTV", "eliteone-800-g8", "192.0.2.51", edition="Windows 11 Enterprise")),
+        ("linux", "eng-build-03", "PF5BX2K9", group("Linux devices", "Linux"), linux("eng-build-03", "PF5BX2K9", "t14-g5-amd", "Ubuntu", "24.04.3 LTS (Noble Numbat)", "6.14.0-37-generic", "192.0.2.103", containers=True)),
+        ("linux", "eng-lt-07", "PF5C7RTM", group("Linux devices", "Linux"), linux("eng-lt-07", "PF5C7RTM", "t14-g5-amd", "Ubuntu", "24.04.3 LTS (Noble Numbat)", "6.14.0-37-generic", "192.0.2.107")),
+        ("linux", "web-rocky-01", "VMware-56 4d 2a 7e 91 0c 3f 18-b2 64 5d e0 9a 71 c3 4f", group("Linux devices", "Linux"), linux("web-rocky-01", "VMware-56 4d 2a 7e 91 0c 3f 18-b2 64 5d e0 9a 71 c3 4f", "vmware-vm", "Rocky", "9.6 (Blue Onyx)", "5.14.0-570.58.1.el9_6.x86_64", "192.0.2.121", containers=True)),
         ("freebsd", "gw-fbsd-01", "S418273X5C10322", group("FreeBSD", "Linux"), freebsd("gw-fbsd-01", "S418273X5C10322", "192.0.2.1")),
-        ("android", "Pixel 9", "4C091FDJH00T2K", group("Android"), android("Pixel 9", "4C091FDJH00T2K", ("Google", "Pixel 9"), "Android 16", "fully_managed", ram_gb=12)),
-        ("android", "Galaxy Tab S10 FE", "R52Y40LMQ8E", group("Android"), android("Galaxy Tab S10 FE", "R52Y40LMQ8E", ("samsung", "SM-X520"), "Android 16", "cope_work_profile", patch="2026-10-01")),
-        ("android", "Personal phone", None, group("Android"), android("Personal phone", None, ("motorola", "moto g85 5G"), "Android 15", "byod_work_profile", ram_gb=8, storage_gb=256, patch="2026-09-01")),
+        ("android", "Pixel 9", "4C091FDJH00T2K", group("Android devices", "Android"), android("Pixel 9", "4C091FDJH00T2K", ("Google", "Pixel 9"), "Android 16", "fully_managed", ram_gb=12)),
+        ("android", "Galaxy Tab S10 FE", "R52Y40LMQ8E", group("Android devices", "Android"), android("Galaxy Tab S10 FE", "R52Y40LMQ8E", ("samsung", "SM-X520"), "Android 16", "cope_work_profile", patch="2026-10-01")),
+        ("android", "Personal phone", None, group("Android devices", "Android"), android("Personal phone", None, ("motorola", "moto g85 5G"), "Android 15", "byod_work_profile", ram_gb=8, storage_gb=256, patch="2026-09-01")),
     ]
     # Each device's person, from the demo's device users by employee ID (setup.rs DEMO_DEPARTMENTS:
     # 01 Finance, 02 Engineering, 03 Sales, 04 IT, 05 HR, 06 Engineering, 07 Operations, 08
@@ -411,7 +411,7 @@ def main():
             "hostname": host,
             "serial": serial,
             "os_version": inv["os"].get("os_version"),
-            "agent_version": "26.12.6",
+            "agent_version": "26.12.26",
             "inventory": {"observed_at": iso(), "sections": inv},
         }
         if platform == "android":

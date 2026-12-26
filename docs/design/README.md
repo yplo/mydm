@@ -32,6 +32,7 @@ One file per part of MyDM: what it does, how it works, its rules and decisions. 
 | [Ransomware protection](ransomware-protection.md) | Being built (12 Dec 2026) on `feature/ransomware-protection`: programs that destroy many files quickly are ended, blocked and reported; security path, awaits the owner's review |
 | [Web apps as installable apps](web-apps-as-installable-apps.md) | — |
 | [Waiting devices and pairing codes](waiting-devices-and-pairing-codes.md) | Built, approved by the owner (23 Dec 2026): prepared devices that any agent joins with a short one-time code; emulator and VMs in the demo |
+| [Helm app and container updates](helm-and-container-updates.md) | Approved 20 Dec 2026: tracking, then Helm upgrades, then container updates |
 | [Device inventory and change history](device-inventory-and-change-history.md) | — |
 | [Third-party antivirus](third-party-antivirus.md) | — |
 | [Replace device](replace-device.md) | — |
@@ -43,6 +44,7 @@ One file per part of MyDM: what it does, how it works, its rules and decisions. 
 | [Policy model](policy-model.md) | [Compare and merge policies](policy-model.md#compare-and-merge-policies) |
 | [Built-in default policy per platform](default-agent-policies.md) | Built 14 Dec 2026 on `feature/default-agent-policies`: a default group and agent policy per platform that devices enrolled without a group join |
 | [Company administrator and MyDM sign-in by default](company-admin-and-default-sign-in.md) | Spec approved by the owner (15 Dec 2026), not built yet: a local administrator named after the company, with its password in the vault, and sign-in with a MyDM username in the default policies and network installs |
+| [Several apps at once](several-apps-at-once.md) | Building approved 26 Dec 2026, on branch `feature/bulk-policy-apps`: add, remove, approval rule and urgent deployment for the ticked apps; Catalog and Updates as one page |
 | [Policy drafts and install plans](policy-drafts-and-install-plans.md) | Approved 6 Dec 2026: unpublished drafts of a policy (built); signed short-lived approvals of a device's install plan (built on `feature/install-plans`, contract §38 awaiting review) |
 | [Policy stacking and exceptions](policy-stacking.md) | Approved 21 Dec 2026: a policy built from layers (templates, other policies, its own settings) and exceptions that relax single values, resolved by the server before signing; the untrusted device template |
 | [Keeping devices able to reach MyDM](server-access-policy.md) | Approved 21 Dec 2026: setting `mdm.server_access@1` and the built-in policy "MyDM connection" on every group (firewall holes, hosts entries, routes to MyDM) |
@@ -106,6 +108,7 @@ One file per part of MyDM: what it does, how it works, its rules and decisions. 
 | [Role-based access control for admins](role-based-access-control-for-admins.md) | — |
 | [Languages and translations](languages-and-translations.md) | — |
 | [Console look and feel: icons and layout](console-look-and-feel-icons-and-layout.md) | — |
+| [Process diagrams in the console](process-diagrams.md) | Built 25 Dec 2026: the info icon beside a page's title, a flowchart of the page's process and who may do each step |
 | [Console sign-in: local accounts and second factors](console-sign-in-local-accounts-and-second-factors.md) | — |
 | [REST API and webhooks](rest-api-and-webhooks.md) | — |
 | [Versioned APIs and backward compatibility](versioned-apis-and-backward-compatibility.md) | — |

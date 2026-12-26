@@ -51,6 +51,7 @@ rsa.workspace = true
 ed25519-dalek.workspace = true
 argon2.workspace = true
 sha2.workspace = true
+sysinfo.workspace = true
 aes.workspace = true
 pbkdf2.workspace = true
 roxmltree.workspace = true

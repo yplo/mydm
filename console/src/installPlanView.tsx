@@ -6,7 +6,7 @@
 // docs/design/policy-drafts-and-install-plans.md).
 
 import { ClipboardCheck } from "lucide-react";
-import { t } from "./i18n";
+import { fmtDateTime, t } from "./i18n";
 import { useLoad } from "./pages";
 import { Section, Status } from "./ui";
 
@@ -88,7 +88,7 @@ export function InstallPlanSection({ deviceId }: { deviceId: string }) {
         {t("Before installing new versions, the device asked the server which of them it may install. Approvals are signed and short-lived; held items stay as they are and are reported pending.")}
       </p>
       <p className="muted small-text">
-        {t("Asked {when} · answer valid until {until}", { when: new Date(plan.asked_at).toLocaleString(), until: new Date(plan.expires_at).toLocaleString() })}
+        {t("Asked {when} · answer valid until {until}", { when: fmtDateTime(plan.asked_at), until: fmtDateTime(plan.expires_at) })}
         {expired ? ` · ${t("expired")}` : ""}
       </p>
       <table className="data-table">

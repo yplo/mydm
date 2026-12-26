@@ -63,6 +63,12 @@
               "root": "Trusted root CA",
               "intermediate": "Intermediate CA (helps chain building, trusts nothing on its own)"
             }
+          },
+          "trust_anyway": {
+            "type": "boolean",
+            "title": "Trust it anyway",
+            "x-editor": "tick",
+            "description": "Only for a certificate that is trusted as a root although it isn't self-signed, such as an intermediate you trust on purpose. Without it, publishing refuses such a root."
           }
         }
       }

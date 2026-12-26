@@ -403,6 +403,7 @@
   "The server can't be reached or doesn't allow it right now. Try again later, or contact your IT support.": "サーバーに接続できないか、現在許可されていません。後でもう一度試すか、IT サポートに連絡してください。",
   "The sign-in code expired. Get a new code to try again.": "サインイン コードの有効期限が切れました。新しいコードを取得してやり直してください。",
   "The sign-in was turned down.": "サインインは拒否されました。",
+  "The App Store needs a web browser. Install one, or ask your IT department.": "App Store には Web ブラウザーが必要です。ブラウザーをインストールするか、IT 部門に問い合わせてください。",
   "The store can't reach the MyDM agent.": "ストアが MyDM エージェントに接続できません。",
   "The two passwords don't match.": "2 つのパスワードが一致しません。",
   "The two PINs don't match.": "2 つの PIN が一致しません。",
@@ -593,8 +594,10 @@
   "Accounts and sign-in": "アカウントとサインイン",
   "This device": "このデバイス",
   "Required": "必須",
+  "Installed by your organization": "組織によってインストール済み",
   "Waiting to be installed": "インストール待ち",
   "Apps pending upgrade": "アップグレード待ちのアプリ",
   "Required apps": "必須アプリ",
-  "Available apps": "利用可能なアプリ"
+  "Available apps": "利用可能なアプリ",
+  "Helm app updates": "Helm アプリの更新"
 }

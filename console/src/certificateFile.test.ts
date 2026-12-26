@@ -9,7 +9,7 @@ import { createElement } from "react";
 import { expect, test } from "vitest";
 import type { JsonSchema } from "./api";
 import type { CertInfo } from "./caFiles";
-import { foundIn, fromText, withImported } from "./certificateFile";
+import { foundIn, fromText, isRoot, withCertificate, withImported } from "./certificateFile";
 import { initialValue, SchemaField } from "./schemaForm";
 
 const block = (label: string, body: string) => `-----BEGIN ${label}-----\r\n${body}\r\n-----END ${label}-----\r\n`;
@@ -46,6 +46,20 @@ test("importing into an entry sets its store with the certificate", () => {
   expect(withImported({ name: "", x509: "OLD", store: "root" }, "x509", int)).toEqual({ name: "", x509: "INTR", store: "intermediate" });
   expect(withImported({ name: "", x509: "" }, "x509", int)).toEqual({ name: "", x509: "INTR", store: "intermediate" });
   expect(withImported({ name: "", x509: "OLD", store: "intermediate" }, "x509", root)).toEqual({ name: "", x509: "ROOT", store: "root" });
+});
+
+test("the tick to trust a root anyway goes with the certificate it was for", () => {
+  const ticked = { name: "", x509: "OLD", store: "root", trust_anyway: true };
+  expect(isRoot(ticked)).toBe(false);
+  expect(withCertificate(ticked, "x509", "NEW")).toEqual({ name: "", x509: "NEW", store: "root" });
+  expect(withCertificate(ticked, "x509", undefined)).toEqual({ name: "", store: "root" });
+  const [root] = foundIn([cert("ROOT", true, true)], []);
+  expect(withImported(ticked, "x509", root)).toEqual({ name: "", x509: "ROOT", store: "root" });
+  const phone = { GUID: "a", Type: "Authority", X509: "OLD", mdm: { trust_anyway: true } };
+  expect(isRoot(phone)).toBe(false);
+  expect(withCertificate(phone, "X509", "NEW")).toEqual({ GUID: "a", Type: "Authority", X509: "NEW" });
+  expect(isRoot({ x509: "A" })).toBe(true);
+  expect(isRoot({ x509: "A", store: "intermediate" })).toBe(false);
 });
 
 test("the forms ask for the certificate, never for its name", () => {

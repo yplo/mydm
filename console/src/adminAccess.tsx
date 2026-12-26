@@ -13,6 +13,7 @@ import { fail, Msg, useLoad, type Flash } from "./pages";
 import { InnerLink, Empty, Note, Section, Status } from "./ui";
 import { fmtDateTime, t, tj, tn } from "./i18n";
 import { usePaged } from "./readable";
+import { DeviceAccountPicker } from "./knownPicker";
 
 export interface AdminRequestRow {
   id: string;
@@ -347,7 +348,7 @@ export function DeviceAdminRights({ deviceId, platform }: { deviceId: string; pl
           : t("The account gets a sudo rule and is taken out of it again when the time is up.")}
       </p>
       <form className="row" onSubmit={grant}>
-        <input placeholder={platform === "windows" ? t("Account, e.g. CONTOSO\\ann or AzureAD\\AnnLee") : t("User name")} value={account} maxLength={256} onChange={(e) => setAccount(e.target.value)} />
+        <DeviceAccountPicker deviceId={deviceId} label={t("Account")} placeholder={platform === "windows" ? t("Account, e.g. CONTOSO\\ann or AzureAD\\AnnLee") : t("User name")} value={account} onChange={setAccount} />
         <select value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} aria-label={t("How long")}>
           {DURATIONS.map((m) => (
             <option key={m} value={m}>

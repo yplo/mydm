@@ -11,8 +11,16 @@ import { authHeaders, fetchBlob } from "./api";
 
 const cache = new Map<string, Promise<string | null>>();
 
-function load(appId: string, sha?: string | null): Promise<string | null> {
-  return picture(`${appId}:${sha ?? ""}`, `/api/v1/apps/${appId}/icon`); // i18n-ignore
+/** The pixels to ask an icon of `size` for on a screen with `ratio` pixels per point. The server keeps
+ * icons in several sizes, small ones drawn to be read small, and answers the next larger one. */
+export function iconSize(size: number, ratio: number): number {
+  const need = size * ratio;
+  return [32, 48, 64, 128, 256].find((px) => px >= need) ?? 512;
+}
+
+function load(appId: string, sha: string | null | undefined, size: number): Promise<string | null> {
+  const px = iconSize(size, window.devicePixelRatio || 1);
+  return picture(`${appId}:${sha ?? ""}:${px}`, `/api/v1/apps/${appId}/icon?px=${px}`); // i18n-ignore
 }
 
 function picture(key: string, address: string): Promise<string | null> {
@@ -33,11 +41,11 @@ export function AppIcon({ appId, sha, size = 20 }: { appId: string; sha?: string
   useEffect(() => {
     let live = true;
     setUrl(null);
-    load(appId, sha).then((u) => live && setUrl(u));
+    load(appId, sha, size).then((u) => live && setUrl(u));
     return () => {
       live = false;
     };
-  }, [appId, sha]);
+  }, [appId, sha, size]);
   return url ? (
     <img className="app-icon" src={url} width={size} height={size} alt="" />
   ) : (

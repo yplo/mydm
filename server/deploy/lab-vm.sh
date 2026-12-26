@@ -153,6 +153,17 @@ vmx=$(win "$dir/$name.vmx")
 WS=${WS:-"/c/Program Files/VMware/VMware Workstation/vmware.exe"}
 [ -x "$WS" ] && ("$WS" "$vmx" >/dev/null 2>&1 &)
 echo "started $vmx; waiting for an IP (cloud-init installs VMware Tools first)…"
-ip=$(timeout 900 "$VMRUN" -T ws getGuestIPAddress "$vmx" -wait 2>/dev/null || true)
+# vmrun waits as long as it takes; after 15 minutes only that one vmrun is ended (AGENTS.md "Ending
+# processes on Windows").
+. "$ROOT/server/deploy/lab-end-process.sh"
+said=$(mktemp)
+"$VMRUN" -T ws getGuestIPAddress "$vmx" -wait > "$said" 2>/dev/null &
+asking=$!
+note_started "$asking" || true
+i=0
+while [ $i -lt "${IP_WAIT_SECS:-900}" ] && [ ! -s "$said" ] && [ -d "/proc/$asking" ]; do sleep 1; i=$((i + 1)); done
+if [ ! -s "$said" ] && [ -d "/proc/$asking" ]; then end_started || true; else wait "$asking" || true; fi
+ip=$(cat "$said")
+rm -f "$said"
 echo "ip: ${ip:-unknown}"
 [ -n "$ip" ] && echo "ssh -i .lab/vm_ed25519 -o StrictHostKeyChecking=accept-new lab@$ip"

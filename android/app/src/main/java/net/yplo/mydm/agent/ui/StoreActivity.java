@@ -226,7 +226,23 @@ public final class StoreActivity extends AgentActivity {
         }
     };
 
-    /** AVAILABLE apps from everything the agent holds (verified policies only), as store items. */
+    /** Install types the agent carries out by itself: listed without a button to install. */
+    private static boolean required(JSONObject v) {
+        switch (v.optString("installType")) {
+            case "FORCE_INSTALLED":
+            case "PREINSTALLED":
+            case "REQUIRED_FOR_SETUP":
+            case "KIOSK":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /**
+     * The apps of everything the agent holds (verified policies only), as store items: those
+     * offered (AVAILABLE) and those the organization installs by itself.
+     */
     private List<StoreList.Item> available() {
         List<StoreList.Item> out = new ArrayList<>();
         AgentStore store = AgentStore.get(this);
@@ -249,7 +265,9 @@ public final class StoreActivity extends AgentActivity {
             if (fromPlay && !play) continue;
             if (!(fromPlay || "android.applications".equals(x.setting.typeName())) || x.setting.major() != 1) continue;
             JSONObject v = (JSONObject) x.setting.value;
-            if (!"AVAILABLE".equals(v.optString("installType"))) continue;
+            if (!"AVAILABLE".equals(v.optString("installType")) && !required(v)) continue;
+            // The agent updates itself; it isn't an app of the store.
+            if (getPackageName().equals(v.optString("packageName"))) continue;
             // Apps built for another processor aren't shown: they can't run here.
             if (!fromPlay && !net.yplo.mydm.core.Abis.runsOn(android.os.Build.SUPPORTED_ABIS, net.yplo.mydm.core.Abis.of(v))) continue;
             if (kiosk != null && !kiosk.optBoolean("suspended") && !contains(kiosk.optJSONArray("apps"), v.optString("packageName"))) continue;
@@ -510,7 +528,10 @@ public final class StoreActivity extends AgentActivity {
         try {
             icon.setImageDrawable(pm.getApplicationIcon(pkg));
         } catch (PackageManager.NameNotFoundException e) {
-            setCategoryIcon(icon, it.name, it.category);
+            // Not installed yet: the icon its policy names, else its category's.
+            android.graphics.Bitmap b = net.yplo.mydm.agent.backend.StoreAppIcons.of(this, v);
+            if (b != null) icon.setImageBitmap(b);
+            else setCategoryIcon(icon, it.name, it.category);
         }
         boolean fromPlay = v.optBoolean(FROM_PLAY, false);
         LinearLayout words = Ui.column(this);
@@ -523,22 +544,30 @@ public final class StoreActivity extends AgentActivity {
         if (!pkg.contentEquals(it.name) || it.category != null) words.addView(oneLine(Ui.text(this, sub, false)));
         if (fromPlay) words.addView(Ui.text(this, getString(R.string.store_from_play), false));
         if (it.update) words.addView(chip(Ui.stateChip(this, getString(R.string.store_update_available), Ui.Tone.ATTENTION)));
+        boolean required = required(v);
+        if (required) {
+            words.addView(Ui.text(this, getString(it.installed ? R.string.store_required : R.string.store_required_waiting), false));
+        }
         Intent launch = pm.getLaunchIntentForPackage(pkg);
-        MaterialButton act;
+        MaterialButton act = null;
         if (installing.contains(pkg)) {
             act = Ui.button(this, getString(R.string.store_installing), Ui.ButtonStyle.FILLED, 0);
             act.setEnabled(false);
-        } else if (it.installed && !it.update) {
+        } else if (required ? it.installed : it.installed && !it.update) {
             act = Ui.button(this, getString(R.string.store_open), Ui.ButtonStyle.OUTLINED, 0);
             act.setEnabled(launch != null);
             if (launch != null) act.setOnClickListener(x -> startActivity(launch));
+        } else if (required && !fromPlay) {
+            // The agent installs it by itself: nothing to press.
+            act = null;
         } else if (fromPlay) {
             // Google Play installs it; the agent only opens the app's page.
             act = Ui.button(this, getString(R.string.store_install), Ui.ButtonStyle.FILLED, R.drawable.ic_open_in_new);
             act.setOnClickListener(x -> startActivity(net.yplo.mydm.agent.backend.PlayApps.playPage(pkg)));
         } else {
             act = Ui.button(this, getString(it.update ? R.string.store_update : R.string.store_install), Ui.ButtonStyle.FILLED, R.drawable.ic_download);
-            act.setOnClickListener(x -> install(v, pkg, act, words));
+            MaterialButton b = act;
+            act.setOnClickListener(x -> install(v, pkg, b, words));
         }
         return rowShell(words, icon, act);
     }

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // Ticked rows of a paged list: kept while paging, with a bar that counts them and clears them.
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { t, tn } from "./i18n";
 
 /**
@@ -20,6 +20,25 @@ export function pickRows<T>(picked: Picked<T>, rows: readonly T[], key: (row: T)
   }
   return next;
 }
+
+const kept = new Map<string, Picked<unknown>>();
+
+/** The ticked rows of the list called `list`, still ticked after opening a row's own page and coming back. Reloading the console forgets them. */
+export function useKeptPicks<T>(list: string): [Picked<T>, (next: Picked<T> | ((before: Picked<T>) => Picked<T>)) => void] {
+  const [picked, set] = useState<Picked<T>>(() => (kept.get(list) as Picked<T> | undefined) ?? new Map());
+  return [
+    picked,
+    (next) =>
+      set((before) => {
+        const now = typeof next === "function" ? next(before) : next;
+        kept.set(list, now);
+        return now;
+      }),
+  ];
+}
+
+/** Forget them all: someone else may sign in next. */
+export const forgetPicks = () => kept.clear();
 
 export interface SelectionBarProps {
   /** Ticked rows, on every page. */

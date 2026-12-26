@@ -27,7 +27,10 @@
 # fail after 30 seconds with "pool timed out" or a 500. So before the command the script makes room
 # when there is little (it drops the machine's file cache and compacts its memory; nothing is
 # stopped), and after it says how many connections failed that way while the command ran. It does
-# this only while the machine runs, never starts it, and never fails a job over it.
+# this only while the machine runs, never starts it, and never fails a job over it. It never runs
+# `sync` (26 Dec 2026: with a file system whose server had gone, `sync` hung in the kernel for
+# hours and held the queue), and gives the whole step 25 seconds: then it ends the wsl.exe it
+# started, only that one, and the job goes on without the room.
 # MDM_BUILD_WSL names another WSL distribution; `none` turns it off.
 $lock = $env:MDM_BUILD_LOCK
 if (-not $lock) {
@@ -114,14 +117,13 @@ $room = @'
 free() { awk '{ n += $12 + 2 * $13 + 4 * $14 + 8 * $15 } END { print n + 0 }' /proc/buddyinfo; }
 before=$(free)
 if [ "$before" -lt 256 ]; then
-  sync
-  echo 1 > /proc/sys/vm/drop_caches
-  echo 1 > /proc/sys/vm/compact_memory
+  timeout 10 sh -c 'echo 1 > /proc/sys/vm/drop_caches'
+  timeout 10 sh -c 'echo 1 > /proc/sys/vm/compact_memory'
 fi
 echo "$before $(free) $(date +%s)"
 '@ -replace "`r", ''
 $began = $null
-$made = "$(Invoke-Machine $room 60)".Trim() -split ' '
+$made = "$(Invoke-Machine $room 25)".Trim() -split ' '
 if ($made.Count -eq 3) {
     $began = $made[2]
     if ($made[0] -ne $made[1]) {

@@ -8,7 +8,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Crosshair, MapPinned, Siren, Trash2 } from "lucide-react";
 import { api } from "./api";
 import { InnerLink, Empty, Note, Section } from "./ui";
-import { t } from "./i18n";
+import { fmtDateTime, t } from "./i18n";
 import type { Spot } from "./geo";
 import { LocationMap } from "./locationMap";
 
@@ -73,7 +73,7 @@ export function mapSpots(rows: LocationRow[]): Spot[] {
             lat: r.lat,
             lon: r.lon,
             accuracyM: r.accuracy_m,
-            label: [r.hostname, r.site_name, new Date(r.at).toLocaleString(), triggerText(r.trigger)].filter(Boolean).join(" · "),
+            label: [r.hostname, r.site_name, fmtDateTime(r.at), triggerText(r.trigger)].filter(Boolean).join(" · "),
           },
         ],
   );
@@ -138,7 +138,7 @@ export function DeviceLocation({ deviceId, personal, canLostMode }: { deviceId: 
       {data && !data.reported && <p className="muted">{t("Not reported. The device reports once a policy turns on location reporting, or in lost mode.")}</p>}
       {last && (
         <p>
-          <strong>{placeText(last)}</strong> · {new Date(last.at).toLocaleString()} · {triggerText(last.trigger)}
+          <strong>{placeText(last)}</strong> · {fmtDateTime(last.at)} · {triggerText(last.trigger)}
         </p>
       )}
       <div className="buttons">
@@ -200,7 +200,7 @@ export function DeviceLocation({ deviceId, personal, canLostMode }: { deviceId: 
           <tbody>
             {data.items.map((r) => (
               <tr key={r.at + r.trigger}>
-                <td>{new Date(r.at).toLocaleString()}</td>
+                <td>{fmtDateTime(r.at)}</td>
                 <td>{placeText(r)}</td>
                 <td>{triggerText(r.trigger)}</td>
                 <td>{r.battery_percent != null ? `${r.battery_percent}%` : "—"}</td>
@@ -277,7 +277,7 @@ export function Locations({ canManage }: { canManage: boolean }) {
                     <InnerLink href={`#/device/${r.device_id}`}>{r.hostname ?? r.device_id.slice(0, 8)}</InnerLink>
                   </td>
                   <td>{placeText(r)}</td>
-                  <td>{new Date(r.at).toLocaleString()}</td>
+                  <td>{fmtDateTime(r.at)}</td>
                   <td>{triggerText(r.trigger)}</td>
                 </tr>
               ))}

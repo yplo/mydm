@@ -38,11 +38,9 @@ pub const DESKTOP_TYPES: [&str; 8] = [
     "freebsd.pkg_package@1",
 ];
 pub const ANDROID_TYPE: &str = "android.applications@1";
-/// Largest .deb or .rpm read into memory to find its architecture.
-const MAX_IN_MEMORY: u64 = 512 * 1024 * 1024;
 
 /// What a package file says about its architecture: `Some(list)` (empty: runs everywhere), or
-/// `None` when the file doesn't say (EXE, unreadable, too large).
+/// `None` when the file doesn't say (EXE, unreadable).
 type Read = Option<Vec<String>>;
 
 fn cache() -> &'static Mutex<HashMap<String, Read>> {
@@ -51,7 +49,7 @@ fn cache() -> &'static Mutex<HashMap<String, Read>> {
 }
 
 fn read_desktop(path: &std::path::Path) -> Read {
-    let info = mdm_pkginfo::inspect_path(path, MAX_IN_MEMORY).ok()?;
+    let info = mdm_pkginfo::inspect_path(path).ok()?;
     match info.format {
         "msi" | "deb" | "rpm" => Some(arch::list_for(info.architecture.as_deref())),
         _ => None,

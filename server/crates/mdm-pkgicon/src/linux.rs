@@ -53,23 +53,27 @@ impl Kept {
         Ok(())
     }
 
-    fn icon(&self) -> Option<Pixmap> {
+    fn icon(&self) -> Vec<Pixmap> {
         self.desktop
             .iter()
             .filter_map(|d| named_icon(d))
-            .find_map(|name| self.find(&name))
+            .map(|name| self.find(&name))
+            .find(|sizes| !sizes.is_empty())
+            .unwrap_or_default()
     }
 
-    fn find(&self, name: &str) -> Option<Pixmap> {
+    /// The sizes of an icon, the best first.
+    fn find(&self, name: &str) -> Vec<Pixmap> {
         let read = |p: &str, b: &[u8]| {
             if p.ends_with(".svg") {
                 raster::svg(b)
             } else {
-                raster::picture(b)
+                raster::picture(b).map(raster::shrunk)
             }
         };
         if let Some(path) = name.strip_prefix('/') {
-            return read(path, self.pictures.get(path)?);
+            let b = self.pictures.get(path);
+            return b.and_then(|b| read(path, b)).into_iter().collect();
         }
         // Names may carry an extension although they shouldn't.
         let stem = name
@@ -88,14 +92,17 @@ impl Kept {
         found.sort_by_key(|f| std::cmp::Reverse(f.0));
         found
             .into_iter()
-            .find_map(|(_, p)| read(p, &self.pictures[p]))
+            .filter_map(|(_, p)| read(p, &self.pictures[p]))
+            .take(raster::MAX_SIZES)
+            .collect()
     }
 }
 
-/// How good a picture is, by the folder it is in: an SVG beats small PNGs, large PNGs beat it.
+/// How good a picture is, by the folder it is in: an SVG can be drawn in any size, so only a PNG of
+/// the largest size beats it.
 fn worth(path: &str) -> u32 {
     if path.ends_with(".svg") {
-        return 127;
+        return raster::OUT_PX - 1;
     }
     path.strip_prefix("usr/share/icons/hicolor/")
         .and_then(|p| p.split(['x', '/']).next())
@@ -145,16 +152,18 @@ fn unpack<'a, R: Read + 'a>(mut r: R) -> Result<Option<Box<dyn Read + 'a>>, Erro
     } else {
         return Ok(None);
     };
-    Ok(Some(Box::new(plain.take(MAX_UNPACKED))))
+    Ok(Some(Box::new(
+        plain.take(MAX_UNPACKED * crate::inside::patience() as u64),
+    )))
 }
 
-pub fn deb<R: Read + Seek>(mut r: R) -> Result<Option<Pixmap>, Error> {
+pub fn deb<R: Read + Seek>(mut r: R) -> Result<Vec<Pixmap>, Error> {
     let mut at = 8u64;
     loop {
         r.seek(SeekFrom::Start(at))?;
         let mut h = [0u8; 60];
         if r.read_exact(&mut h).is_err() {
-            return Ok(None);
+            return Ok(vec![]);
         }
         let size: u64 = String::from_utf8_lossy(&h[48..58])
             .trim()
@@ -211,7 +220,7 @@ fn pax_path(b: &[u8]) -> Option<Vec<u8>> {
     })
 }
 
-pub fn rpm<R: Read + Seek>(mut r: R) -> Result<Option<Pixmap>, Error> {
+pub fn rpm<R: Read + Seek>(mut r: R) -> Result<Vec<Pixmap>, Error> {
     // The lead (96 bytes), the signature header padded to 8 bytes, the header, then the files.
     let mut at = 96u64;
     for pad in [true, false] {
@@ -290,8 +299,8 @@ mod tests {
     #[test]
     fn the_largest_picture_is_worth_most() {
         let w = |s: &str| worth(&format!("usr/share/icons/hicolor/{s}"));
-        assert!(w("256x256/apps/a.png") > w("scalable/apps/a.svg"));
-        assert!(w("scalable/apps/a.svg") > w("64x64/apps/a.png"));
+        assert!(w("512x512/apps/a.png") > w("scalable/apps/a.svg"));
+        assert!(w("scalable/apps/a.svg") > w("256x256/apps/a.png"));
         assert!(w("64x64/apps/a.png") > worth("usr/share/pixmaps/a.png"));
     }
 }

@@ -206,7 +206,11 @@ pub struct Member {
 }
 
 /// The people in a group now, and disabled ones picked by hand (who count again once enabled).
-pub async fn members(pool: &PgPool, tenant_id: Uuid, id: Uuid) -> sqlx::Result<Vec<Member>> {
+pub async fn members(
+    ex: impl sqlx::PgExecutor<'_>,
+    tenant_id: Uuid,
+    id: Uuid,
+) -> sqlx::Result<Vec<Member>> {
     let member = member();
     sqlx::query_as(&format!(
         "SELECT u.id, u.username, u.display_name, u.disabled_at IS NOT NULL AS disabled,
@@ -227,7 +231,7 @@ pub async fn members(pool: &PgPool, tenant_id: Uuid, id: Uuid) -> sqlx::Result<V
     ))
     .bind(tenant_id)
     .bind(id)
-    .fetch_all(pool)
+    .fetch_all(ex)
     .await
 }
 

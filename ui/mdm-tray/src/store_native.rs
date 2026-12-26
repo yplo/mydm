@@ -27,6 +27,8 @@ pub const PAGE: u32 = 50;
 /// What the status column says about an app.
 pub fn app_status(a: &StoreApp) -> String {
     match a.state {
+        StoreState::Installed if a.required => tr("Installed by your organization"),
+        StoreState::Available if a.required => tr("Waiting to be installed"),
         StoreState::Installed => tr("Installed"),
         StoreState::UpdateAvailable => tr("Update available"),
         StoreState::Installing => match a.progress.as_ref().and_then(|p| p.percent()) {
@@ -57,6 +59,7 @@ pub fn app_version(a: &StoreApp) -> String {
 /// The action button for an app, `None` while nothing can be done.
 pub fn app_action(a: &StoreApp) -> Option<String> {
     match a.state {
+        _ if a.required => None,
         StoreState::Available => Some(tr("Install")),
         StoreState::UpdateAvailable => Some(tr("Update")),
         StoreState::Failed => Some(tr("Try again")),
@@ -1414,6 +1417,27 @@ mod tests {
             "Installed 8.6, offered 8.7"
         );
         assert_eq!(app_version(&app(StoreState::Installed)), "8.7");
+        // What the organization installs by itself has no button in any state.
+        let required = |state| StoreApp {
+            required: true,
+            ..app(state)
+        };
+        assert_eq!(
+            app_status(&required(StoreState::Installed)),
+            "Installed by your organization"
+        );
+        assert_eq!(
+            app_status(&required(StoreState::Available)),
+            "Waiting to be installed"
+        );
+        for s in [
+            StoreState::Available,
+            StoreState::UpdateAvailable,
+            StoreState::Failed,
+        ] {
+            assert_eq!(app_action(&required(s)), None);
+            assert!(!mdm_ui_core::text::store_can_install(&required(s)));
+        }
         let mut failed = app(StoreState::Failed);
         failed.detail = Some("disk full".into());
         assert_eq!(app_status(&failed), "Failed: disk full");

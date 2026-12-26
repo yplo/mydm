@@ -67,7 +67,7 @@ describe("settings tree", () => {
     expect(settingsRedirect("keys")).toBe("settings/signing-keys");
     expect(settingsRedirect("updates")).toBe("settings/agent-server-updates");
     expect(settingsRedirect("sites")).toBe("settings/sites");
-    expect(settingsRedirect("apps/updates")).toBeNull();
+    expect(settingsRedirect("apps/waiting")).toBeNull();
     expect(settingsRedirect("devices")).toBeNull();
   });
 });

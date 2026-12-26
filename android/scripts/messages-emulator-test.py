@@ -25,6 +25,8 @@ import tempfile
 import time
 import urllib.request
 
+import emu
+
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 API = os.environ.get("API", "http://127.0.0.1:8080") + "/api/v1"
 DEVICE_URL = os.environ.get("DEVICE_URL", "http://10.0.2.2:8081")
@@ -101,18 +103,14 @@ def main():
     if SERIAL in subprocess.run([ADB, "devices"], capture_output=True, text=True).stdout:
         sys.exit("an emulator is running already")
     log = open(os.path.join(tempfile.gettempdir(), "mdm-messages-emulator.log"), "w")
-    emu = subprocess.Popen([os.path.join(SDK, "emulator", "emulator.exe"), "-avd", AVD, "-no-window", "-no-audio",
+    phone = subprocess.Popen([os.path.join(SDK, "emulator", "emulator.exe"), "-avd", AVD, "-no-window", "-no-audio",
                             "-no-snapshot", "-no-boot-anim", "-wipe-data", "-gpu", "swiftshader_indirect"],
                            stdout=log, stderr=subprocess.STDOUT)
     group = None
     try:
         group = run()
     finally:
-        adb("emu", "kill")
-        try:
-            emu.wait(60)
-        except subprocess.TimeoutExpired:
-            subprocess.run(["taskkill", "/PID", str(emu.pid), "/T", "/F"], capture_output=True)
+        emu.end(phone, ADB, SERIAL)
         if group:
             try:
                 time.sleep(5)

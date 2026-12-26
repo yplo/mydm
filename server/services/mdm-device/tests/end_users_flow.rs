@@ -15,6 +15,7 @@ use mdm_core::DEFAULT_TENANT_ID;
 use serde_json::{json, Value};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use tower::ServiceExt;
+use uuid::Uuid;
 
 const ADMIN: &str = "test-admin-token-0123456789abcdef0123456789";
 
@@ -448,4 +449,172 @@ async fn device_users_assign_filter_and_keep(opts: PgPoolOptions, connect: PgCon
             "{want} missing from {actions:?}"
         );
     }
+}
+
+/// A person who signed in to web apps and had second factors can be deleted: refused while a factor
+/// is in use, then nothing of theirs is left, and their hardware token goes on where it stopped.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn a_person_with_sign_in_records_is_deleted(opts: PgPoolOptions, connect: PgConnectOptions) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
+    let admin = mdm_api::router(
+        mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+            .with_kek(kek.clone()),
+    );
+    let device = mdm_device::router(
+        mdm_device::AppState::new(mdm_db::roles::as_device(&pool)).with_kek(kek),
+    );
+    let a = Some(ADMIN);
+    let laptop = enroll(&admin, &device, "SER-1").await;
+    let mut people = vec![];
+    for name in ["alice", "bob"] {
+        let (s, v) = call(
+            &admin,
+            Method::POST,
+            "/api/v1/end-users",
+            a,
+            Some(json!({"username": name})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{v}");
+        let id: Uuid = v["id"].as_str().unwrap().parse().unwrap();
+        // One of everything sign-in keeps about a person.
+        let ids: Vec<Uuid> = (0..4).map(|_| Uuid::new_v4()).collect();
+        for sql in [
+            "INSERT INTO sso_apps (id, tenant_id, name, client_id, client_type, auth_method, created_by)
+             VALUES ({app}, {t}, '{name}', '{name}', 'confidential', 'client_secret_basic', 'test')",
+            "INSERT INTO sso_sessions (id, tenant_id, end_user_id, cookie_hash, amr, auth_time, expires_at)
+             VALUES ({session}, {t}, {user}, '{name}', '{pwd}', now(), now() + interval '1 day')",
+            "INSERT INTO sso_session_apps (session_id, app_id, tenant_id) VALUES ({session}, {app}, {t})",
+            "INSERT INTO sso_codes (code_hash, tenant_id, app_id, session_id, end_user_id, redirect_uri,
+                                    scope, code_challenge, auth_time, amr, expires_at)
+             VALUES ('{name}', {t}, {app}, {session}, {user}, 'x', 'openid', 'x', now(), '{pwd}', now())",
+            "INSERT INTO sso_refresh_tokens (id, tenant_id, token_hash, family_id, app_id, session_id,
+                                             end_user_id, scope, auth_time, amr, expires_at, family_expires_at)
+             VALUES (gen_random_uuid(), {t}, '{name}', gen_random_uuid(), {app}, {session}, {user},
+                     'openid', now(), '{pwd}', now() + interval '1 day', now() + interval '1 day')",
+            "INSERT INTO sso_access_tokens (jti, tenant_id, app_id, session_id, end_user_id, expires_at)
+             VALUES (gen_random_uuid(), {t}, {app}, {session}, {user}, now() + interval '1 hour')",
+            "INSERT INTO sso_consents (tenant_id, end_user_id, app_id, scopes)
+             VALUES ({t}, {user}, {app}, '{openid}')",
+            "INSERT INTO sso_passkeys (id, tenant_id, end_user_id, credential_id, public_key)
+             VALUES (gen_random_uuid(), {t}, {user}, '{name}', 'x')",
+            "INSERT INTO sso_flows (id, tenant_id, browser_hash, end_user_id, expires_at)
+             VALUES (gen_random_uuid(), {t}, 'x', {user}, now() + interval '1 hour')",
+            "INSERT INTO signin_tokens (id, tenant_id, serial, kind, counter, end_user_id, assigned_at,
+                                        assigned_by, imported_by)
+             VALUES ({token}, {t}, '{name}', 'hotp', 5, {user}, now(), 'test', 'test')",
+            "INSERT INTO signin_factor_holders (id, tenant_id, end_user_id) VALUES ({holder}, {t}, {user})",
+            "INSERT INTO signin_factor_bindings (tenant_id, holder_id, device_id, account)
+             VALUES ({t}, {holder}, '{laptop}', '{name}')",
+            "INSERT INTO signin_factors (id, tenant_id, holder_id, kind, status, hotp_counter, token_id)
+             VALUES (gen_random_uuid(), {t}, {holder}, 'hotp', 'active', 41, {token})",
+            "INSERT INTO signin_recovery_codes (id, tenant_id, holder_id, hash)
+             VALUES (gen_random_uuid(), {t}, {holder}, 'x')",
+        ] {
+            let mut sql = sql.replace("{name}", name).replace("{laptop}", &laptop);
+            for (k, v) in [
+                ("t", DEFAULT_TENANT_ID),
+                ("user", id),
+                ("app", ids[0]),
+                ("session", ids[1]),
+                ("holder", ids[2]),
+                ("token", ids[3]),
+            ] {
+                sql = sql.replace(&format!("{{{k}}}"), &format!("'{v}'"));
+            }
+            sqlx::query(&sql)
+                .execute(&pool)
+                .await
+                .unwrap_or_else(|e| panic!("{sql}: {e}"));
+        }
+        people.push(id);
+    }
+    let alice = people[0];
+    let uri = format!("/api/v1/end-users/{alice}");
+    // Rows of each person in the tables that name a person or their holder.
+    let rows = |id: Uuid| {
+        let pool = pool.clone();
+        async move {
+            let mut n = vec![];
+            for t in [
+                "end_users",
+                "sso_sessions",
+                "sso_codes",
+                "sso_refresh_tokens",
+                "sso_access_tokens",
+                "sso_consents",
+                "sso_passkeys",
+                "sso_flows",
+                "signin_tokens",
+                "signin_factor_holders",
+            ] {
+                let col = if t == "end_users" {
+                    "id"
+                } else {
+                    "end_user_id"
+                };
+                let c: i64 =
+                    sqlx::query_scalar(&format!("SELECT count(*) FROM {t} WHERE {col} = $1"))
+                        .bind(id)
+                        .fetch_one(&pool)
+                        .await
+                        .unwrap();
+                n.push(c);
+            }
+            n
+        }
+    };
+
+    // Not while a factor is in use, and nothing has changed then.
+    let (s, v) = call(&admin, Method::DELETE, &uri, a, None).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    assert_eq!(rows(alice).await, [1; 10]);
+    let live: i64 = sqlx::query_scalar("SELECT count(*) FROM sso_sessions WHERE ended_at IS NULL")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(live, 2, "nobody was signed out");
+
+    // After the reset (its step-up is tested in signin_factors_flow.rs).
+    sqlx::query(
+        "UPDATE signin_factors f SET status = 'removed' FROM signin_factor_holders h
+          WHERE h.id = f.holder_id AND h.end_user_id = $1",
+    )
+    .bind(alice)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (s, v) = call(&admin, Method::DELETE, &uri, a, None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT, "{v}");
+    assert_eq!(rows(alice).await, [0; 10]);
+    assert_eq!(rows(people[1]).await, [1; 10], "bob keeps everything");
+    for t in [
+        "sso_session_apps",
+        "signin_factors",
+        "signin_factor_bindings",
+        "signin_recovery_codes",
+    ] {
+        let n: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM {t}"))
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(n, 1, "{t}");
+    }
+    // The token is free, and codes it already gave don't work for the next person.
+    let token: (Option<Uuid>, i64) =
+        sqlx::query_as("SELECT end_user_id, counter FROM signin_tokens WHERE serial = 'alice'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(token, (None, 41));
+    let detail: Value =
+        sqlx::query_scalar("SELECT detail FROM audit_log WHERE action = 'end_user.delete'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(detail["sso_sessions_ended"], 1);
 }

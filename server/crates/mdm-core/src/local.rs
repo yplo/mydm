@@ -587,7 +587,8 @@ pub struct InstallAccepted {
     pub detail: Option<String>,
 }
 
-/// One app of the app store: offered by the policy (`desktop.store_app@1`) for this device.
+/// One app of the app store: offered by the policy (`desktop.store_app@1`) for this device, or
+/// (`required`) one the policy installs by itself.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct StoreApp {
     /// The setting id; what `install_app` takes.
@@ -624,6 +625,11 @@ pub struct StoreApp {
     /// The catalogue app (`mdm.app_id`), so unapproved listings can leave out what is offered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_id: Option<String>,
+    /// The organization installs it by itself (added 26 Dec 2026, only in `store_list`): shown so
+    /// people see what they have, without a button. `install_app` refuses it. While it isn't
+    /// installed its state is `available`, or `installing` with the progress.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub required: bool,
 }
 
 /// An app's icon for the store (`store_icon`): PNG, JPEG, GIF, WebP or ICO bytes.
@@ -1162,6 +1168,7 @@ pub fn setting_title(setting_type: &str) -> String {
         "desktop.runtime" => "Runtimes",
         "linux.k3s" => "Kubernetes (k3s)",
         "linux.k3s_app" => "Apps on Kubernetes",
+        "linux.helm_release" => "Helm app updates",
         "linux.kiosk" => "Kiosk",
         "linux.vm_guest_tools" => "Virtual machine guest tools",
         "windows.archive_app" => "Apps without an installer",

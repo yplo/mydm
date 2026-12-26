@@ -21,14 +21,16 @@ import { nice, Note } from "./ui";
 /** How long the tab keeps opened keys without a click or key press. */
 const FORGET_MS = 10 * 60_000;
 
-export function NextRoot({ overview }: { overview: PkiOverview }) {
-  const [mode, setMode] = useState<"make" | "sign" | "keys" | null>(null);
+/** `only`: just that step, already open, without the buttons (a Fix it section, fixSections.tsx). */
+export function NextRoot({ overview, only }: { overview: PkiOverview; only?: "make" | "sign" }) {
+  const [mode, setMode] = useState<"make" | "sign" | "keys" | null>(only ?? null);
   const [c, setC] = useState<Ceremony | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [forgot, setForgot] = useState(false);
   // Counts up to make the steps below anew, which drops every key they held.
   const [round, setRound] = useState(0);
-  const roots = followable(overview);
+  // A Fix it section replaces the ECDSA root, the one agents use.
+  const roots = followable(overview).filter((r) => !only || r.key_family !== "rsa");
   const requests = waiting(overview);
 
   useEffect(() => {
@@ -75,7 +77,7 @@ export function NextRoot({ overview }: { overview: PkiOverview }) {
   };
   return (
     <>
-      <div className="buttons">
+      {!only && <div className="buttons">
         {roots.length > 0 && (
           <button aria-expanded={mode === "make"} onClick={() => open("make")}>
             <FileKey2 aria-hidden="true" />
@@ -92,7 +94,7 @@ export function NextRoot({ overview }: { overview: PkiOverview }) {
           <KeyRound aria-hidden="true" />
           {t("Root keys in your recovery kit")}
         </button>
-      </div>
+      </div>}
       {err && <Note tone="bad">{err}</Note>}
       {mode && forgot && <Note>{t("The opened kit was dropped after ten quiet minutes. Open it again to go on.")}</Note>}
       {mode && !c && !err && <p className="muted">{t("Loading…")}</p>}

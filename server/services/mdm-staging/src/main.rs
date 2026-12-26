@@ -411,6 +411,20 @@ async fn serve(staging: std::sync::Arc<Staging>) -> anyhow::Result<()> {
             }
         });
     }
+    // Helm for devices, once a chart is tracked: its own task, since it is a large download.
+    // Every minute: settings that update Helm apps aren't published until it is here.
+    {
+        let staging = staging.clone();
+        tokio::spawn(async move {
+            let mut every = tokio::time::interval(std::time::Duration::from_secs(60));
+            loop {
+                every.tick().await;
+                if let Err(e) = staging.helm_program_round().await {
+                    tracing::warn!(error = %format!("{e:#}"), "Helm not downloaded");
+                }
+            }
+        });
+    }
     // Icons of web apps: woken when one is added, every minute for retries.
     {
         let staging = staging.clone();

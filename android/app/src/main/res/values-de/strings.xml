@@ -116,6 +116,8 @@
     <string name="unlock_passcode_no_token">Der Sperrcode lässt sich auf diesem Gerät noch nicht zurücksetzen (kein aktives Rücksetz-Token).</string>
     <string name="unlock_not_available">%s ist in dieser Agentenversion noch nicht verfügbar.</string>
 
+    <string name="store_required">Von Ihrer Organisation installiert</string>
+    <string name="store_required_waiting">Wartet auf die Installation</string>
     <string name="store_intro">Apps, die Ihre Organisation für dieses Gerät anbietet. Sie werden ohne Google-Konto installiert.</string>
     <string name="store_none">Für dieses Gerät werden gerade keine Apps angeboten.</string>
     <string name="store_open">Öffnen</string>

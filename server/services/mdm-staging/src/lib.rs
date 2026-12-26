@@ -27,6 +27,7 @@ pub mod boot_images;
 pub mod drivers;
 pub mod feed_search;
 pub mod firmware;
+pub mod helm_program;
 pub mod os_catalog;
 pub mod package_sets;
 pub mod pass_through;
@@ -38,6 +39,7 @@ pub mod web_app_icons;
 use anyhow::Context;
 use chrono::{DateTime, Utc};
 use mdm_core::archive_app;
+use mdm_core::helm_release::Release;
 use mdm_db::app_updates as db;
 use mdm_feeds::{
     archive, choco, fetch, winget, FeedClient, FeedConfig, FeedError, FeedKind, Format, Resolved,
@@ -65,6 +67,24 @@ static ALPINE_INDEXES: LazyLock<Mutex<AlpineIndexes>> = LazyLock::new(Default::d
 /// The same for FreeBSD pkg repositories.
 type FreebsdIndexes = HashMap<(Uuid, Uuid), Arc<mdm_feeds::freebsd::Index>>;
 static FREEBSD_INDEXES: LazyLock<Mutex<FreebsdIndexes>> = LazyLock::new(Default::default);
+/// The same for Helm chart repositories.
+type HelmIndexes = HashMap<(Uuid, Uuid), Arc<mdm_feeds::helm::Index>>;
+static HELM_INDEXES: LazyLock<Mutex<HelmIndexes>> = LazyLock::new(Default::default);
+
+/// Forgets every index held between rounds, as if they were all older than their ten minutes:
+/// for tests that move a feed's time forward without waiting.
+#[doc(hidden)]
+pub fn forget_held_indexes() {
+    fn clear<K, V>(m: &Mutex<HashMap<K, V>>) {
+        m.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+    clear(&APT_INDEXES);
+    clear(&FDROID_INDEXES);
+    clear(&RPM_INDEXES);
+    clear(&ALPINE_INDEXES);
+    clear(&FREEBSD_INDEXES);
+    clear(&HELM_INDEXES);
+}
 
 /// The wait in seconds a rate-limited feed asked for, anywhere in an error's chain (the client's
 /// [`mdm_feeds::FeedError::RateLimited`]); `None` for any other failure. `mdm_db::app_updates::
@@ -96,8 +116,6 @@ pub fn forget_indexes() {
 
 /// Largest icon copied from a feed.
 const ICON_MAX: u64 = 256 * 1024;
-/// Largest non-MSI installer read into memory for its metadata (MSIs are read in place).
-const INSPECT_MAX: u64 = 512 * 1024 * 1024;
 /// Review note for a NuGet version that comes without a `PackageHash`: nothing checks the
 /// `.nupkg` against the feed's own record of it.
 pub const NO_PACKAGE_HASH: &str =
@@ -273,6 +291,15 @@ impl Staging {
                     .cloned()
             })
             .flatten();
+        let held_helm = (kind == FeedKind::Helm)
+            .then(|| {
+                HELM_INDEXES
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get(&(self.tenant_id, feed.id))
+                    .cloned()
+            })
+            .flatten();
         Ok(FeedClient::new(
             kind,
             FeedConfig {
@@ -288,7 +315,8 @@ impl Staging {
         .with_fdroid_index(held_fdroid)
         .with_rpm_index(held_rpm)
         .with_alpine_index(held_alpine)
-        .with_freebsd_index(held_freebsd))
+        .with_freebsd_index(held_freebsd)
+        .with_helm_index(held_helm))
     }
 
     /// After a credential change the previous credential stays usable as a fallback; once the
@@ -328,6 +356,14 @@ impl Staging {
     /// Keep the apt index a client read for the next round (and for searches).
     async fn keep_apt_index(&self, feed: &db::Feed, c: &FeedClient) {
         match c.kind {
+            FeedKind::Helm => {
+                if let Some(i) = c.held_helm_index() {
+                    HELM_INDEXES
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .insert((self.tenant_id, feed.id), i);
+                }
+            }
             FeedKind::Apt => {
                 if let Ok(i) = c.apt_index(apt_max_age()).await {
                     APT_INDEXES
@@ -738,8 +774,10 @@ impl Staging {
             .await?
             .context("feed is gone")?;
         let client = self.client(&feed).await?;
+        let known = db::upstream_versions(&self.pool, self.tenant_id, src.id).await?;
+        let recorded: Vec<String> = known.iter().map(|k| k.version.clone()).collect();
         let listed = client
-            .versions(&src.package_id)
+            .tracked_versions(&src.package_id, &src.prefs, &recorded, now)
             .await
             .with_context(|| format!("listing {}", src.package_id))?;
         self.keep_apt_index(&feed, &client).await;
@@ -748,7 +786,6 @@ impl Staging {
             .into_iter()
             .filter(|v| src.include_prerelease || !v.prerelease)
             .collect();
-        let known = db::upstream_versions(&self.pool, self.tenant_id, src.id).await?;
         let baseline = !src.baseline_done;
         let mut new = 0;
         // New versions. The baseline round records only the newest offered version.
@@ -912,6 +949,7 @@ impl Staging {
             let mut conn = self.pool.acquire().await?;
             db::set_app_details(&mut conn, self.tenant_id, src.app_id, None, None).await?;
         }
+        self.refresh_icon(&client, src, now).await?;
         let mut tx = self.pool.begin().await?;
         let pruned = db::prune(&mut tx, self.tenant_id, src.id, src.keep_versions).await?;
         if !pruned.is_empty() {
@@ -937,6 +975,19 @@ impl Staging {
         version: &str,
         offered: Option<&mdm_feeds::UpstreamVersion>,
     ) -> anyhow::Result<()> {
+        // Images are only described: nothing is downloaded or scanned, and no setting is made, so
+        // there is nothing to approve or install.
+        if client.kind.tracks_only() {
+            let r = client
+                .describe(&src.package_id, &src.prefs, version)
+                .await?;
+            self.store_converted(src, version, r.clone(), None, package_sets::Sets::default())
+                .await?;
+            if let Err(e) = self.sync_details(client, src, version, &r, None).await {
+                tracing::warn!(source = %src.id, error = %format!("{e:#}"), "description not updated");
+            }
+            return Ok(());
+        }
         let prefs: winget::Prefs = serde_json::from_value(src.prefs.clone()).unwrap_or_default();
         let arch64 = prefs
             .architectures
@@ -1105,6 +1156,15 @@ impl Staging {
                 None => None,
             };
             (r, bytes)
+        } else if client.kind == FeedKind::Helm {
+            let r = client
+                .describe(&src.package_id, &src.prefs, version)
+                .await?;
+            let plan = r.installer.as_ref().context("no chart plan")?;
+            let f =
+                mdm_feeds::helm::download(client, &src.package_id, plan, self.store.tmp_path()?)
+                    .await?;
+            (r, Some(f))
         } else if client.kind == FeedKind::Fdroid {
             // The APK from the repository, checked against the SHA-256 its signed index gives;
             // package, version code and signer are checked on the file in store_converted.
@@ -1211,7 +1271,12 @@ impl Staging {
         else {
             return Ok(());
         };
-        if client.kind.is_nuget() {
+        if client.kind.tracks_only() || client.kind == FeedKind::Helm {
+            let r = client
+                .describe(&src.package_id, &src.prefs, &v.version)
+                .await?;
+            self.sync_details(client, src, &v.version, &r, None).await
+        } else if client.kind.is_nuget() {
             let url = v
                 .download_url
                 .clone()
@@ -1301,24 +1366,8 @@ impl Staging {
         if let (Some(src_name), Some(bytes)) = (icon_src, icon) {
             match mdm_feeds::matching::icon_type(&bytes) {
                 Some(kind) => {
-                    let b = self
-                        .store
-                        .put_bytes(&bytes, ICON_MAX)
-                        .await
-                        .map_err(|e| anyhow::anyhow!("content store: {e}"))?;
-                    let mut tx = self.pool.begin().await?;
-                    mdm_db::apps::register_blob(
-                        &mut tx,
-                        self.tenant_id,
-                        &b.sha256,
-                        b.size as i64,
-                        kind,
-                        Some("icon"),
-                        ACTOR,
-                    )
-                    .await?;
-                    tx.commit().await?;
-                    stored = Some((b.sha256, kind, src_name));
+                    let sha256 = self.store_icon(&bytes, kind).await?;
+                    stored = Some((sha256, kind, src_name));
                 }
                 None => {
                     tracing::warn!(source = %src.id, "icon is not a PNG, JPEG, GIF, WebP or ICO image: skipped")
@@ -1362,6 +1411,80 @@ impl Staging {
                    "icon_sha256": stored.as_ref().map(|s| &s.0)}),
         )
         .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Put an icon of a feed into the content store; its SHA-256.
+    async fn store_icon(&self, bytes: &[u8], kind: &str) -> anyhow::Result<String> {
+        let b = self
+            .store
+            .put_bytes(bytes, ICON_MAX)
+            .await
+            .map_err(|e| anyhow::anyhow!("content store: {e}"))?;
+        let mut tx = self.pool.begin().await?;
+        mdm_db::apps::register_blob(
+            &mut tx,
+            self.tenant_id,
+            &b.sha256,
+            b.size as i64,
+            kind,
+            Some("icon"),
+            ACTOR,
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(b.sha256)
+    }
+
+    /// Fetch an app's icon from its feed again once it is as old as the setting
+    /// `app_icons.refresh_days` says: the picture at an address changes without a new address. The
+    /// icon the app has stays when that fails, and it is tried again a day later. Icons from inside
+    /// a package change with the package only.
+    async fn refresh_icon(
+        &self,
+        client: &FeedClient,
+        src: &db::Source,
+        now: DateTime<Utc>,
+    ) -> anyhow::Result<()> {
+        let settings = mdm_db::settings::load(&self.pool, self.tenant_id).await?;
+        let days = settings.int("app_icons.refresh_days");
+        let checked = src.icon_checked_at.or(src.details_synced_at);
+        let (Some(url), Some(checked)) = (src.icon_url.as_deref(), checked) else {
+            return Ok(());
+        };
+        let every = chrono::Duration::days(days);
+        let from_web = url.starts_with("https://") || url.starts_with("http://");
+        if !src.sync_details || !from_web || days == 0 || now - checked < every {
+            return Ok(());
+        }
+        let fetched = async {
+            let bytes = fetch::download(client, url, ICON_MAX).await?.bytes;
+            let kind = mdm_feeds::matching::icon_type(&bytes)
+                .context("not a PNG, JPEG, GIF, WebP or ICO image")?;
+            anyhow::Ok((self.store_icon(&bytes, kind).await?, kind))
+        };
+        let (icon, checked) = match fetched.await {
+            Ok((sha, kind)) => (Some((sha, kind)), now),
+            Err(e) => {
+                tracing::warn!(source = %src.id, error = %format!("{e:#}"), "icon not fetched again");
+                (None, now - every + chrono::Duration::days(1))
+            }
+        };
+        let mut tx = self.pool.begin().await?;
+        let icon_ref = icon.as_ref().map(|(sha, kind)| (sha.as_str(), *kind));
+        let new = db::set_app_icon(&mut tx, self.tenant_id, src.app_id, icon_ref, checked).await?;
+        if let (true, Some((sha, _))) = (new, icon) {
+            mdm_db::audit::append(
+                &mut tx,
+                self.tenant_id,
+                ACTOR,
+                "app.icon_refreshed",
+                &format!("app:{}", src.app_id),
+                json!({"source": src.id, "icon_sha256": sha}),
+            )
+            .await?;
+        }
         tx.commit().await?;
         Ok(())
     }
@@ -1410,30 +1533,11 @@ impl Staging {
         let mut blob = None;
         let mut scanned: Option<(String, Vec<mdm_feeds::scan::ScanResult>, Option<String>)> = None;
         if let (Some(file), Some(plan)) = (file, resolved.installer.clone()) {
-            // Read the package's own metadata from disk; only formats that need it are read into
-            // memory, and only up to INSPECT_MAX.
+            // Read the package's own metadata from disk, whatever its size.
             let path = file.path().to_path_buf();
-            let info = match tokio::task::spawn_blocking(move || {
-                mdm_pkginfo::inspect_path(&path, INSPECT_MAX)
-            })
-            .await?
-            {
-                Ok(i) => Some(i),
-                Err(mdm_pkginfo::Error::TooLarge(n)) => {
-                    resolved.review.push(format!(
-                        "installer is too large to read its metadata here ({} MB): check the detection by hand",
-                        n / (1024 * 1024)
-                    ));
-                    None
-                }
-                Err(_) => None,
-            };
-            // APKs are checked against the signed index from their bytes (F-Droid feeds).
-            let apk_bytes = if plan.format == Format::Apk {
-                Some(tokio::fs::read(file.path()).await?)
-            } else {
-                None
-            };
+            let info = tokio::task::spawn_blocking(move || mdm_pkginfo::inspect_path(&path))
+                .await?
+                .ok();
             // Pass-through: a file kept nowhere else before is checked here, then fetched again from
             // upstream when a device needs it (PLAN.md "Pass-through downloads").
             let known = match file.digest("sha256") {
@@ -1476,7 +1580,17 @@ impl Staging {
                 resolved.review.extend(out.notes);
                 scanned = Some((stored.sha256.clone(), results, out.reject));
             }
-            let (s, notes) = if let Some(apk) = apk_bytes.as_deref() {
+            let (s, notes) = if plan.format == Format::Apk {
+                // Checked against the signed index (F-Droid feeds).
+                let path = self
+                    .store
+                    .path(&stored.sha256)
+                    .ok_or_else(|| anyhow::anyhow!("content store: stored file not found"))?;
+                let apk = tokio::task::spawn_blocking(move || {
+                    let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
+                    mdm_apk::parse(std::io::BufReader::new(f)).map_err(|e| e.to_string())
+                })
+                .await?;
                 build_android_setting(
                     &resolved,
                     &plan,
@@ -1495,12 +1609,13 @@ impl Staging {
                     // Checked against the index when downloaded (convert).
                     Format::Alpine => "alpine",
                     Format::Freebsd => "pkg",
+                    Format::Chart => "chart",
                     // Read whole in convert (read_archive).
                     Format::Archive => "zip",
                 };
                 let checked = matches!(
                     plan.format,
-                    Format::Alpine | Format::Freebsd | Format::Archive
+                    Format::Alpine | Format::Freebsd | Format::Chart | Format::Archive
                 );
                 if !checked && info.as_ref().map(|i| i.format) != Some(expect) {
                     resolved.review.push(format!(
@@ -1851,14 +1966,14 @@ impl IndexRows {
 pub fn build_android_setting(
     r: &Resolved,
     plan: &mdm_feeds::InstallerPlan,
-    apk: &[u8],
+    apk: Result<mdm_apk::ApkInfo, String>,
     app_id: Uuid,
     sha256: &str,
     size: i64,
 ) -> (Value, Vec<String>) {
     let mut notes = Vec::new();
     let want = plan.android.clone();
-    let info = match mdm_apk::parse(std::io::Cursor::new(apk)) {
+    let info = match apk {
         Ok(i) => Some(i),
         Err(e) => {
             notes.push(format!("downloaded file is not a readable APK: {e}"));
@@ -1938,6 +2053,18 @@ pub fn build_setting(
         .chars()
         .take(100)
         .collect::<String>();
+    if plan.format == Format::Chart {
+        // `linux.helm_release@1` without the Helm app it is for: rollouts put these fields into
+        // the settings an admin made with Manage.
+        if Release::of(&json!({"name": "x", "namespace": "x", "chart": r.id, "version": r.version}))
+            .is_err()
+        {
+            notes.push(format!("{} is not a chart version MyDM can use", r.version));
+        }
+        let v = json!({"chart": r.id, "version": r.version,
+            "mdm": {"sha256": sha256, "size": size, "app_id": app_id}});
+        return (v, notes);
+    }
     let mut v = json!({
         "name": name,
         "action": "install",
@@ -1978,6 +2105,7 @@ pub fn build_setting(
             if !plan.msi_properties.is_empty() {
                 v["msi_properties"] = json!(plan.msi_properties);
             }
+            mdm_core::msi::for_all_users(&mut v);
         }
         Format::Exe => {
             v["format"] = json!("exe");
@@ -2077,6 +2205,8 @@ pub fn build_setting(
                 v["mdm"]["abi"] = json!(abi);
             }
         }
+        // Answered above.
+        Format::Chart => {}
         Format::Archive => match plan.archive.as_ref() {
             // `windows.archive_app@1`: the plan is what read_archive found in the file.
             Some(a) => {
@@ -2400,5 +2530,35 @@ mod progress_tests {
             ),
             (Some("store"), Some(5000), Some(12000))
         );
+    }
+}
+
+#[cfg(test)]
+mod setting_tests {
+    use super::*;
+
+    /// winget's DeckCraft: an MSI built per user, with nothing said about it in its manifest.
+    #[test]
+    fn a_feeds_msi_is_installed_for_all_users() {
+        let manifest: Value = json!([{
+            "Architecture": "x64", "InstallerType": "wix", "Scope": "machine",
+            "ProductCode": "{0FAC5F97-83A4-46A5-9448-A9E376BAB205}",
+            "InstallerUrl": "https://example.org/deckcraft.msi", "InstallerSha256": "AA"
+        }]);
+        let plan = mdm_feeds::winget::plan(
+            manifest.as_array().unwrap(),
+            &Default::default(),
+            &mut vec![],
+        )
+        .unwrap();
+        assert!(plan.msi_properties.is_empty());
+        let resolved = Resolved {
+            id: "ArtCraft.DeckCraft".into(),
+            version: "0.20.0".into(),
+            ..Default::default()
+        };
+        let sha = "a".repeat(64);
+        let (v, _) = build_setting(&resolved, &plan, None, &json!({}), Uuid::nil(), &sha, 1);
+        assert_eq!(v["msi_properties"], json!(["ALLUSERS=1"]), "{v}");
     }
 }

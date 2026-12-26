@@ -69,7 +69,9 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `fwupd.rs` | Firmware updates on Linux through fwupd (docs/design/linux-firmware-updates-fwupd.md): the inventory section `firmware`, how fwupd writes and compares versions, and the one rule by which agent and server decide whether an approved firmware … |
 | `games.rs` | Inventory section `games` (docs/design/games-inventory.md): games installed through launchers and stores, which the app list often doesn't have. |
 | `hardware.rs` | Hardware components from the `hardware` inventory section (PLAN.md, "Device inventory and change history": component tracking; `docs/contracts/v1.md` §44.1). |
+| `helm_release.rs` | `linux.helm_release@1` (docs/design/helm-and-container-updates.md, "Helm apps"): upgrades a Helm app somebody installed on a device's cluster to the approved chart and keeps the settings they gave it. |
 | `icon_pack.rs` | Icon packages (`.mdmicons`; owner, 5 Dec 2026: icons are bundled into one file per set before distribution). |
+| `image_ref.rs` | Container image names written out in full (docs/design/helm-and-container-updates.md, "One app, every form"): `nginx`, `docker.io/nginx` and `index.docker.io/library/nginx:latest` are the same image, `mirror.example/nginx` is another one. |
 | `install.rs` | One-line enrollment for Windows and Linux (PLAN.md, "One-line enrollment scripts for Windows and Linux"). |
 | `install_plan.rs` | Install plans and short-lived approvals (`plan_approval@1`, docs/contracts/v1.md §38; docs/design/policy-drafts-and-install-plans.md, "B. |
 | `install_prompts.rs` | `mdm.install_prompts@1`: asking the person before an app update closes an app or the device restarts, with **Later** a few times and a deadline (docs/contracts/v1.md §56; docs/design/progress-and-notifications-on-devices.md, "Build spec: … |
@@ -80,6 +82,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `linux_pkg.rs` | Linux packages and the set an app brings along (`mdm.package_set`, docs/design/app-dependencies.md "Linux packages"): version order as dpkg and rpm have it, the distribution release a set is for, and which members a device lacks. |
 | `local.rs` | `agent_local@1`: what the desktop agent service tells the user's apps (tray, company portal, `mdm-agent status`) over its local socket (PLAN.md, "Optional settings view and app store", "How it works"; ARCHITECTURE.md, privilege split). |
 | `location.rs` | Location and lost mode (docs/contracts/v1.md §42): the wire types of `POST /device/v1/locations`, their checks, the parameters of `start_lost_mode`, and which management modes may report. |
+| `msi.rs` | Settings for MSI packages that come from a feed (docs/design/app-lifecycle-and-internal-app-store.md). |
 | `netcheck.rs` | The network troubleshooter's rules (docs/design/network-troubleshooter.md), shared by the desktop agent and (as `core/NetCheck`) the Android agent: the setting `mdm.network_recovery@1`, the recovery ladder and which of MyDM's own settings … |
 | `network_access.rs` | Company Wi-Fi on Android (docs/contracts/v1.md §54): what an enterprise network in `android.wifi@1` must hold, which devices need a network certificate, and the wire types of `/device/v1/network-certificate`. |
 | `otp.rs` | One-time passwords: HOTP (RFC 4226) and TOTP (RFC 6238, SHA-1, 6 digits, 30 s steps), plus the base32 that authenticator apps use. |

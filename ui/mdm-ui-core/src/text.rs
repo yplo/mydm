@@ -666,10 +666,12 @@ pub fn install_progress(
 
 /// Whether choosing the entry asks for an install.
 pub fn store_can_install(a: &StoreApp) -> bool {
-    matches!(
-        a.state,
-        StoreState::Available | StoreState::UpdateAvailable | StoreState::Failed
-    )
+    // What the organization installs by itself, nobody has to ask for.
+    !a.required
+        && matches!(
+            a.state,
+            StoreState::Available | StoreState::UpdateAvailable | StoreState::Failed
+        )
 }
 
 /// The app store in the details text.

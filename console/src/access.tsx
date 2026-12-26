@@ -12,7 +12,7 @@ import type { SessionTimes } from "./sessionTimeout";
 import { accountsFromCsv, type AccountRow } from "./adminUsersCsv";
 import { Empty, InnerLink, NewPasswordFields, Note, passwordProblem, QrCode, Section, Status, nice } from "./ui";
 import { mayOpen, objectHref } from "./navTree";
-import { fmtDateTime, t, tn } from "./i18n";
+import { fmtDate, fmtDateTime, t, tn } from "./i18n";
 import { formChanges } from "./changes";
 import { SaveBar } from "./saveBar";
 import { isObj, JsonToggle, usePaged } from "./readable";
@@ -20,6 +20,7 @@ import { DurationInput } from "./duration";
 import { roleName, RoleSelect, useRoles, type Role } from "./roles";
 import { SamlSso } from "./samlSso";
 import { isEntraIssuer, ssoBody, ssoForm, type Mapping, type Provider, type SsoForm } from "./ssoForm";
+import { MultiPicker } from "./picker";
 
 export interface Me {
   actor: string;
@@ -94,8 +95,8 @@ export function Access() {
               <td>{tok.name}</td>
               <td>{roleName(tok.role, roles)}</td>
               <td>{tok.device_group_ids ? tok.device_group_ids.map((g) => groups?.find((x) => x.id === g)?.name ?? g).join(", ") : t("all devices")}</td>
-              <td>{new Date(tok.expires_at).toLocaleDateString()}</td>
-              <td>{tok.last_used_at ? new Date(tok.last_used_at).toLocaleString() : "never"}</td>
+              <td>{fmtDate(tok.expires_at)}</td>
+              <td>{tok.last_used_at ? fmtDateTime(tok.last_used_at) : "never"}</td>
               <td>
                 {tok.revoked_at ? (
                   <Status value="revoked" />
@@ -205,17 +206,11 @@ function AccountForm({ value, groups, roles, onChange, onSave, onCancel }: { val
         <span>{t("Every device group")}</span>
       </label>
       {value.groups !== null && (
-        <div className="row filters">
-          {groups.map((g) => (
-            <label key={g.id} className="field checkbox">
-              <input
-                type="checkbox"
-                checked={value.groups!.includes(g.id)}
-                onChange={(e) => onChange({ ...value, groups: e.target.checked ? [...value.groups!, g.id] : value.groups!.filter((x) => x !== g.id) })}
-              />
-              <span>{g.name}</span>
-            </label>
-          ))}
+        <div className="field">
+          <label className="label" htmlFor="account-groups">
+            {t("Device groups")}
+          </label>
+          <MultiPicker id="account-groups" choices={groups.map((g) => ({ value: g.id, label: g.name }))} value={value.groups} onChange={(ids) => onChange({ ...value, groups: ids })} />
         </div>
       )}
       <label className="field checkbox">
@@ -729,14 +724,13 @@ export function RoleMappings({ maps, onChange }: { maps: Mapping[]; onChange: (m
                 <RoleSelect value={m.role} roles={roles} owner onChange={(role) => setMap(i, { role })} />
               </td>
               <td>
-                <select value={m.device_group_ids?.[0] ?? ""} onChange={(e) => setMap(i, { device_group_ids: e.target.value ? [e.target.value] : undefined })}>
-                  <option value="">{t("all devices")}</option>
-                  {groups?.map((g) => (
-                    <option key={g.id} value={g.id}>
-                      {g.name}
-                    </option>
-                  ))}
-                </select>
+                <MultiPicker
+                  label={t("Limit to device group")}
+                  none={t("all devices")}
+                  choices={groups && groups.map((g) => ({ value: g.id, label: g.name }))}
+                  value={m.device_group_ids ?? []}
+                  onChange={(ids) => setMap(i, { device_group_ids: ids.length ? ids : undefined })}
+                />
               </td>
               <td>
                 <button className="icon-only" title={t("Remove")} onClick={() => set({ maps: f.maps.filter((_, j) => j !== i) })}>
@@ -947,7 +941,7 @@ export function Audit({ only = [] }: { only?: string[] }) {
             return (
               <Fragment key={e.id}>
                 <tr className={shown ? "audit-open" : ""}>
-                  <td className="small-text">{new Date(e.at).toLocaleString()}</td>
+                  <td className="small-text">{fmtDateTime(e.at)}</td>
                   <td className="mono small-text">{e.actor}</td>
                   <td>
                     <span className="tag">{e.action}</span>

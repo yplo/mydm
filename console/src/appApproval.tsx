@@ -83,6 +83,7 @@ export function AppApprovalSection({
     <Section
       title={t("App control")}
       icon={ShieldCheck}
+      fold={{ id: "app-control", closed: true, summary: approved.length ? t("On the allow lists {lists}", { lists: approved.map((x) => x.list_name).join(", ") }) : t("On no allow list") }}
       actions={
         approved.length === 0 && (
           <button disabled={busy} onClick={() => void run(true)}>

@@ -4,7 +4,7 @@
 // The navigation tree (owner, 7 Dec 2026; docs/WEB-ADMIN.md "Pages"): a few areas in the sidebar, each
 // opening to its pages, and pages that used to have tabs opening to their parts. Every node is an
 // address. A new page gets a node in the area it belongs to, never an area of its own.
-import { Usb, AppWindow, Boxes, LayoutDashboard, ListX, ClipboardCheck, CloudCog, Cog, Contact, Cpu, Disc3, Eye, FileCheck, FileSliders, FileUp, FileWarning, Gamepad2, Globe, GraduationCap, HardDrive, Hourglass, Inbox, KeyRound, LayoutTemplate, Library, MapPinned, ListChecks, MonitorSmartphone, Network, Package, PackageCheck, PackageSearch, QrCode, RefreshCw, ScrollText, Settings as SettingsIcon, ShieldBan, ShieldCheck, ShieldOff, SquareTerminal, Tag, UserCog, Users, VolumeX, type LucideIcon, TrendingUp } from "lucide-react";
+import { Usb, AppWindow, Boxes, LayoutDashboard, ListX, ClipboardCheck, CloudCog, Cog, Contact, Cpu, Disc3, Eye, FileCheck, FileSliders, FileUp, FileWarning, Gamepad2, Globe, GraduationCap, HardDrive, Hourglass, Inbox, KeyRound, LayoutTemplate, Library, MapPinned, ListChecks, MonitorSmartphone, Network, Package, PackageCheck, PackageSearch, QrCode, ScrollText, Settings as SettingsIcon, ShieldBan, ShieldCheck, ShieldOff, SquareTerminal, Tag, UserCog, Users, VolumeX, type LucideIcon, TrendingUp } from "lucide-react";
 import { t } from "./i18n";
 import { TREE } from "./settingsTree";
 
@@ -86,9 +86,8 @@ export const NAV: NavNode[] = [
     perm: "app.view",
     subtitle: t("The app catalog: add apps from your feeds, keep them up to date and add them to policies. Also what devices have installed, web apps, app control and the MyDM agent packages."),
     children: [
-      { ...part("apps", t("Catalog"), AppWindow), details: ["app", "app-update"] },
+      { ...part("apps", t("Catalog"), AppWindow), details: ["app", "app-update"], waiting: { path: "/app-updates/versions?status=ready,needs_review&limit=1" } },
       part("apps/add", t("Feeds"), PackageSearch),
-      part("apps/updates", t("Updates"), RefreshCw),
       part("apps/installed", t("Installed"), ListChecks),
       { ...part("apps/games", t("Games"), Gamepad2), perm: "device.view" },
       part("apps/web", t("Web apps"), Globe),

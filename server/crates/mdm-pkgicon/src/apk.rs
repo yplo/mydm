@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! The launcher icon of an APK: `android:icon` in the manifest names a resource with a picture per
-//! screen density and, since Android 8, an adaptive icon of two layers. The picture the app's makers
-//! drew is taken when it is sharp enough; else the layers are drawn, cut to a rounded square.
+//! screen density and, since Android 8, an adaptive icon of two layers. The layers are
+//! drawn, cut to a rounded square, since that is sharper than any ready-made picture; but the picture
+//! the app's makers made decides when the drawing doesn't look like it.
 
 use crate::inside::Part;
 use crate::zipped::Zip;
@@ -16,10 +17,12 @@ use std::io::{Read, Seek};
 
 const MAX_FILE: u64 = 8 << 20;
 const MAX_TABLE: u64 = 64 << 20;
-/// A ready-made picture of at least this size is used as it is.
+/// A ready-made picture of at least this size is sharp enough to be shown.
 const SHARP: u32 = 144;
 /// Pixels of the drawing area of an adaptive icon, whose middle two thirds are shown.
-const LAYER: u32 = 384;
+const LAYER: u32 = 768;
+/// How much a drawing may differ from the ready-made picture on average, of 255.
+const ALIKE: u32 = 40;
 /// Resources that name other resources are followed this far.
 const MAX_HOPS: usize = 8;
 /// Different resources looked up and things drawn for one icon.
@@ -36,16 +39,17 @@ pub(crate) struct Apk<'a, 'f> {
     drawn: usize,
 }
 
-pub fn icon<R: Read + Seek>(r: R) -> Result<Option<Pixmap>, Error> {
+/// The icon in its sizes, the best first.
+pub fn icon<R: Read + Seek>(r: R) -> Result<Vec<Pixmap>, Error> {
     let zip = Zip::open(&Part::whole(r)?).map_err(damaged)?;
     let Some(manifest) = zip.file("AndroidManifest.xml", MAX_FILE) else {
-        return Ok(None);
+        return Ok(vec![]);
     };
     let Some(id) = mdm_apk::icon_resource(&manifest).map_err(damaged)? else {
-        return Ok(None);
+        return Ok(vec![]);
     };
     let Some(arsc) = zip.file("resources.arsc", MAX_TABLE) else {
-        return Ok(None);
+        return Ok(vec![]);
     };
     let mut apk = Apk {
         zip,
@@ -54,14 +58,49 @@ pub fn icon<R: Read + Seek>(r: R) -> Result<Option<Pixmap>, Error> {
         known: HashMap::new(),
         drawn: 0,
     };
-    let picture = apk.sharpest(id);
-    if picture
-        .as_ref()
-        .is_some_and(|p| p.width().min(p.height()) >= SHARP)
-    {
-        return Ok(picture);
+    let mut sizes = apk.pictures(id);
+    let side = |p: &Pixmap| p.width().min(p.height());
+    let sharpest = sizes.first().map_or(0, side);
+    if sharpest >= raster::OUT_PX {
+        return Ok(sizes);
     }
-    Ok(apk.adaptive(id).or(picture))
+    if let Some(drawn) = apk.adaptive(id) {
+        if sizes.first().is_some_and(|p| alike(&drawn, p)) {
+            sizes.insert(0, drawn);
+        } else if sharpest < SHARP {
+            sizes = vec![drawn];
+        }
+    }
+    Ok(sizes)
+}
+
+/// Whether a drawing shows what the ready-made picture shows. Only the middle is compared: the
+/// outlines differ, since old icons bring their own.
+fn alike(drawn: &Pixmap, made: &Pixmap) -> bool {
+    const N: u32 = 24;
+    let small = |p: &Pixmap| {
+        let mut out = Pixmap::new(N, N)?;
+        raster::place(&mut out, p, 0.0, 0.0, N as f32, N as f32);
+        Some(out)
+    };
+    let (Some(a), Some(b)) = (small(drawn), small(made)) else {
+        return false;
+    };
+    let middle = N / 4..N * 3 / 4;
+    let mut sum = 0;
+    for y in middle.clone() {
+        for x in middle.clone() {
+            let at = |p: &Pixmap| {
+                p.pixel(x, y)
+                    .map(|c| [c.red(), c.green(), c.blue(), c.alpha()])
+            };
+            let (Some(a), Some(b)) = (at(&a), at(&b)) else {
+                return false;
+            };
+            sum += (0..4).map(|i| a[i].abs_diff(b[i]) as u32).sum::<u32>();
+        }
+    }
+    sum / (4 * (N / 2) * (N / 2)) <= ALIKE
 }
 
 fn element_of(b: &[u8]) -> Option<Element> {
@@ -100,12 +139,26 @@ impl Apk<'_, '_> {
         out
     }
 
-    /// The sharpest ready-made picture.
-    fn sharpest(&mut self, id: u32) -> Option<Pixmap> {
-        self.values(id).into_iter().find_map(|c| match c.value {
-            Value::Text(f) if c.density < 0xfffe => raster::picture(&self.file(&f)?),
-            _ => None,
-        })
+    /// The ready-made pictures, the sharpest first.
+    fn pictures(&mut self, id: u32) -> Vec<Pixmap> {
+        let mut out: Vec<Pixmap> = Vec::new();
+        let mut special = None;
+        for c in self.values(id) {
+            let Value::Text(f) = c.value else { continue };
+            // Of the special ones (night mode, languages) only those like the first.
+            if c.density >= 0xfffe || out.len() >= 8 || special.is_some_and(|s| s != c.special) {
+                continue;
+            }
+            let Some(p) = self.file(&f).and_then(|b| raster::picture(&b)) else {
+                continue;
+            };
+            special = Some(c.special);
+            if !out.iter().any(|o| o.width() == p.width()) {
+                out.push(raster::shrunk(p));
+            }
+        }
+        out.sort_by_key(|p| Reverse(p.width()));
+        out
     }
 
     /// The icon drawn from its XML file.

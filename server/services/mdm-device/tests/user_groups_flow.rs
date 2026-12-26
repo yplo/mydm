@@ -19,7 +19,11 @@ use mdm_core::{
 };
 use mdm_signer::Kek;
 use serde_json::{json, Value};
-use sqlx::PgPool;
+use sqlx::{
+    postgres::{PgConnectOptions, PgPoolOptions},
+    PgPool,
+};
+use std::time::Duration;
 use tower::ServiceExt;
 
 const ADMIN: &str = "test-admin-token-0123456789abcdef0123456789";
@@ -52,6 +56,7 @@ async fn call(
 }
 
 struct Lab {
+    kek: Kek,
     admin: Router,
     device: Router,
 }
@@ -71,8 +76,9 @@ async fn setup(pool: &PgPool) -> Lab {
                 .with_kek(kek.clone()),
         ),
         device: mdm_device::router(
-            mdm_device::AppState::new(mdm_db::roles::as_device(pool)).with_kek(kek),
+            mdm_device::AppState::new(mdm_db::roles::as_device(pool)).with_kek(kek.clone()),
         ),
+        kek,
     };
     let root = SigningKey::from_bytes(&[7; 32]);
     let pk = mdm_core::envelope::b64(root.verifying_key().as_bytes());
@@ -435,4 +441,77 @@ async fn mapped_groups_and_who_may_change_them(pool: PgPool) {
     let (s, _) = put(&l, &hand, json!({"user_ids": [dana]})).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(synced(&l, &pc).await, (1, 1));
+}
+
+/// The console asks for the policies of every group at once. A request that holds a connection
+/// while it waits for another stops the API once the pool is empty (26 Dec 2026: the web admin of
+/// 26.12.26 stopped answering for up to 30 seconds), so these must do with one connection.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn pages_answer_with_one_connection(opts: PgPoolOptions, connect: PgConnectOptions) {
+    let pool = opts.connect_with(connect.clone()).await.unwrap();
+    let l = setup(&pool).await;
+    let mut uris = vec![];
+    for i in 0..9 {
+        let g = make(&l, "device-groups", json!({"name": format!("Group {i}")})).await;
+        uris.push(format!("device-groups/{g}/policies"));
+    }
+    let g = make(&l, "user-groups", json!({"name": "Finance"})).await;
+    uris.push(format!("user-groups/{g}"));
+    uris.push(format!("user-groups/{g}/policies"));
+    let list = json!({"name": "Allowed", "platform": "windows", "kind": "allow"});
+    let list = make(&l, "app-lists", list).await;
+    uris.push(format!("app-lists/{list}"));
+    for u in ["roles", "roles/admin", "apps"] {
+        uris.push(u.into());
+    }
+
+    let small = mdm_db::tenant_scope::guard(PgPoolOptions::new())
+        .max_connections(1)
+        .acquire_timeout(Duration::from_secs(5))
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let admin = mdm_api::router(
+        mdm_api::AppState::new(small, DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+            .with_kek(l.kek.clone()),
+    );
+    let mut asked = tokio::task::JoinSet::new();
+    for u in uris {
+        let admin = admin.clone();
+        asked.spawn(async move {
+            let uri = format!("/api/v1/{u}");
+            let (s, v) = call(&admin, Method::GET, &uri, Some(ADMIN), None).await;
+            (u, s, v)
+        });
+    }
+    let mut failed = vec![];
+    while let Some(r) = asked.join_next().await {
+        let (u, s, v) = r.unwrap();
+        if s != StatusCode::OK {
+            failed.push(format!("{u}: {s} {v}"));
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// Many devices that sync at the same moment, more than the device service has connections.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn many_devices_sync_at_once(pool: PgPool) {
+    let l = setup(&pool).await;
+    let g = make(&l, "device-groups", json!({"name": "Office"})).await;
+    let pc = enroll(&l, &g, "pc", "26.12.26").await;
+    let mut asked = tokio::task::JoinSet::new();
+    for _ in 0..40 {
+        let (device, cred) = (l.device.clone(), pc.cred.clone());
+        asked.spawn(async move {
+            let uri = "/device/v1/sync?st=0";
+            call(&device, Method::GET, uri, Some(&cred), None).await
+        });
+    }
+    let started = std::time::Instant::now();
+    while let Some(r) = asked.join_next().await {
+        let (s, v) = r.unwrap();
+        assert_eq!(s, StatusCode::OK, "{v}");
+    }
+    assert!(started.elapsed() < Duration::from_secs(20));
 }

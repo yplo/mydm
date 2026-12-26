@@ -1498,24 +1498,36 @@ pub async fn end_and_notify(
     }
     tx.commit().await?;
     let n = ended.len();
-    let st2 = st.clone();
+    let mut told = vec![];
+    for (sid, uid, apps) in ended {
+        if let Some(p) = db::person(&st.pool, st.tenant_id, uid).await? {
+            told.push((sid, p.sso_subject, apps));
+        }
+    }
+    notify_apps(st, told);
+    Ok(n)
+}
+
+/// Tell the apps of ended sessions (session, the person's subject, apps), in the background.
+pub(crate) fn notify_apps(st: &AppState, ended: Vec<(Uuid, Uuid, Vec<Uuid>)>) {
+    let st = st.clone();
     tokio::spawn(async move {
-        for (sid, uid, apps) in ended {
+        for (sid, sub, apps) in ended {
             for app_id in apps {
-                if let Err(e) = backchannel(&st2, sid, uid, app_id).await {
+                if let Err(e) = backchannel(&st, sid, sub, app_id).await {
                     tracing::warn!(error = %e, %app_id, "back-channel logout failed");
                 }
             }
         }
     });
-    Ok(n)
 }
 
-/// OpenID Connect Back-Channel Logout 1.0: a signed logout token posted to the app.
+/// OpenID Connect Back-Channel Logout 1.0: a signed logout token posted to the app. The person may
+/// be deleted by now, so the caller names them by their subject.
 pub(super) async fn backchannel(
     st: &AppState,
     sid: Uuid,
-    uid: Uuid,
+    sub: Uuid,
     app_id: Uuid,
 ) -> ApiResult<()> {
     let Some(app) = db::app(&st.pool, st.tenant_id, app_id).await? else {
@@ -1525,16 +1537,13 @@ pub(super) async fn backchannel(
         return Ok(());
     };
     let c = cfg(st).await?;
-    let Some(p) = db::person(&st.pool, st.tenant_id, uid).await? else {
-        return Ok(());
-    };
     let key = keys::active(st, st.tenant_id, &app.id_token_alg).await?;
     let now = Utc::now().timestamp();
     let token = key.sign(
         "logout+jwt",
         &json!({
             "iss": c.issuer, "aud": app.client_id, "iat": now, "exp": now + 120,
-            "jti": Uuid::new_v4().to_string(), "sub": p.sso_subject.to_string(),
+            "jti": Uuid::new_v4().to_string(), "sub": sub.to_string(),
             "sid": sid.to_string(),
             "events": {"http://schemas.openid.net/event/backchannel-logout": {}},
         }),

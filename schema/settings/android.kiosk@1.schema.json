@@ -36,6 +36,7 @@
       }
     },
     "apps": {
+      "x-pick": "android_app",
       "type": "array",
       "minItems": 1,
       "items": {

@@ -38,6 +38,7 @@ fn apps_of(settings: &[Setting]) -> BTreeSet<Uuid> {
 /// The setting that installs this version of the app.
 fn install(src: &app_updates::Source, version: &app_updates::Upstream) -> Option<Setting> {
     let mut value = version.setting.clone()?;
+    mdm_core::msi::for_all_users(&mut value);
     value
         .as_object_mut()?
         .insert("action".into(), json!("install"));

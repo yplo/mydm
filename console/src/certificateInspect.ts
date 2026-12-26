@@ -11,6 +11,8 @@ export interface Inspected {
   sha256: string;
   not_after: string | null;
   is_ca: boolean;
+  /** Signed with its own key: a root. An older server doesn't say. */
+  self_signed?: boolean;
 }
 
 export const inspect = (x509: string) => api.post<Inspected>("/certificates/inspect", { x509 });

@@ -38,6 +38,19 @@ describe("translation catalogs", () => {
       expect(Object.keys(cat).filter((k) => !keys.has(k))).toEqual([]);
     });
 
+    // JSON.parse keeps the last of two equal keys without a word, so read the file's own lines: a merge
+    // that kept both sides of a conflict once left 1,574 keys twice in seven catalogs (25 Dec 2026).
+    it(`${tag}: holds each string once`, () => {
+      const seen = new Set<string>();
+      const twice: string[] = [];
+      for (const m of readFileSync(join(dir, `${tag}.json`), "utf8").matchAll(/^ {2}("(?:[^"\\]|\\.)*")\s*:/gm)) {
+        const k = JSON.parse(m[1]) as string;
+        if (seen.has(k)) twice.push(k);
+        seen.add(k);
+      }
+      expect(twice).toEqual([]);
+    });
+
     it(`${tag}: keeps every {placeholder}`, () => {
       const wrong: string[] = [];
       for (const [k, info] of keys) {

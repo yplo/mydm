@@ -58,23 +58,27 @@ impl RoleUse {
     }
 }
 
-pub async fn list(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Vec<CustomRole>> {
+pub async fn list(ex: impl sqlx::PgExecutor<'_>, tenant_id: Uuid) -> sqlx::Result<Vec<CustomRole>> {
     sqlx::query_as(&format!(
         "SELECT {COLS} FROM custom_roles WHERE tenant_id = $1 AND deleted_at IS NULL ORDER BY lower(name)"
     ))
     .bind(tenant_id)
-    .fetch_all(pool)
+    .fetch_all(ex)
     .await
 }
 
 /// A role that isn't deleted, by key.
-pub async fn get(pool: &PgPool, tenant_id: Uuid, key: &str) -> sqlx::Result<Option<CustomRole>> {
+pub async fn get(
+    ex: impl sqlx::PgExecutor<'_>,
+    tenant_id: Uuid,
+    key: &str,
+) -> sqlx::Result<Option<CustomRole>> {
     sqlx::query_as(&format!(
         "SELECT {COLS} FROM custom_roles WHERE tenant_id = $1 AND key = $2 AND deleted_at IS NULL"
     ))
     .bind(tenant_id)
     .bind(key)
-    .fetch_optional(pool)
+    .fetch_optional(ex)
     .await
 }
 

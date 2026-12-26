@@ -3,7 +3,7 @@
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // Grouping the catalog by app, and what "All platforms" ticks.
 import { describe, expect, it } from "vitest";
-import { allPlatforms, byPlatform, groupApps, instead, insteadInPolicy, type PackageMatch } from "./appFamilies";
+import { allPlatforms, byPlatform, catalogEntries, groupApps, instead, insteadInPolicy, type PackageMatch } from "./appFamilies";
 
 const firefox = { key: "known:firefox", name: "Firefox", custom: false };
 const m = (feed: string, kind: string, platform: string, match: PackageMatch["match"], more: Partial<PackageMatch> = {}): PackageMatch => ({
@@ -34,6 +34,38 @@ describe("groupApps", () => {
   it("keeps an app's own name when it is alone, and works without families", () => {
     expect(groupApps([{ id: "1", name: "Fennec F-Droid", family: firefox }])[0].name).toBe("Fennec F-Droid");
     expect(groupApps([{ id: "1", name: "A" }, { id: "2", name: "A" }])).toHaveLength(2);
+  });
+});
+
+describe("catalogEntries", () => {
+  // As the server answers for two makers: a group each, and the other one's apps in `similar`.
+  const app = (id: string, name: string, kind: string, key: string, others: string[] = [], platform = "windows") => ({
+    id,
+    name,
+    platform,
+    sources: [{ feed_kind: kind }],
+    family: { key, name, custom: false, similar: others.map((o) => ({ app_id: o, name: o, likely: false })) },
+  });
+  const ids = (list: ReturnType<typeof app>[]) => catalogEntries(list).map((e) => [e.name, e.members.map((m) => m.id), e.unsure]);
+  it("shows Windows apps of one name once, winget first, though their feeds name other makers", () => {
+    const choco = app("c", "Craft Anything", "nuget_v2", "name:craftanything~w", ["w"]);
+    const winget = app("w", "Craft Anything", "winget_github", "name:craftanything", ["c"]);
+    expect(ids([choco, winget])).toEqual([["Craft Anything", ["w", "c"], true]]);
+    expect(ids([winget, choco])).toEqual([["Craft Anything", ["w", "c"], true]]);
+  });
+  it("joins whole groups, with their other platforms and the plainest name", () => {
+    const list = [
+      app("i", "CrystalDiskInfo (Install)", "nuget_v2", "name:cdi~w", ["w"]),
+      app("p", "CrystalDiskInfo (Portable)", "nuget_v2", "name:cdi~w", ["w"]),
+      app("w", "CrystalDiskInfo", "winget_github", "name:cdi", ["i", "p"]),
+      app("l", "crystaldiskinfo", "apt", "name:cdi", [], "linux"),
+    ];
+    expect(ids(list)).toEqual([["CrystalDiskInfo", ["w", "i", "p", "l"], true]]);
+  });
+  it("keeps other names, apps set apart and an older server's apps separate", () => {
+    const list = [app("a", "A", "winget_github", "name:a"), app("b", "A", "nuget_v2", "app:b"), app("c", "C", "apt", "name:c", ["gone"], "linux")];
+    expect(ids(list)).toEqual([["A", ["a"], false], ["A", ["b"], false], ["C", ["c"], false]]);
+    expect(catalogEntries([{ id: "1", name: "A" }, { id: "2", name: "A" }])).toHaveLength(2);
   });
 });
 

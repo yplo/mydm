@@ -18,7 +18,7 @@ const MAX_ICON: u64 = 32 << 20;
 /// How many programs are looked at: each one can mean unpacking the cabinet up to it.
 const MAX_PROGRAMS: usize = 60;
 
-pub fn icon<R: Read + Seek>(r: R) -> Result<Option<Pixmap>, Error> {
+pub fn icon<R: Read + Seek>(r: R) -> Result<Vec<Pixmap>, Error> {
     let mut pkg = msi::Package::open(r).map_err(damaged)?;
     let mut s = Search::new();
     s.list(listed(&mut pkg)?);
@@ -29,13 +29,13 @@ pub fn icon<R: Read + Seek>(r: R) -> Result<Option<Pixmap>, Error> {
 /// An MSI inside another installer: its programs count like the others there.
 pub fn search<R: Read + Seek>(r: R, s: &mut Search) -> std::io::Result<()> {
     let mut pkg = msi::Package::open(r)?;
-    s.list(listed(&mut pkg).ok().flatten());
+    s.list(listed(&mut pkg).unwrap_or_default());
     installed(&mut pkg, s);
     Ok(())
 }
 
 /// The icon Windows lists the product with.
-fn listed<R: Read + Seek>(pkg: &mut msi::Package<R>) -> Result<Option<Pixmap>, Error> {
+fn listed<R: Read + Seek>(pkg: &mut msi::Package<R>) -> Result<Vec<Pixmap>, Error> {
     let mut named = None;
     for row in pkg
         .select_rows(msi::Select::table("Property"))
@@ -55,15 +55,19 @@ fn listed<R: Read + Seek>(pkg: &mut msi::Package<R>) -> Result<Option<Pixmap>, E
             .take(MAX_ICON)
             .read_to_end(&mut data)?;
         let found = if data.starts_with(b"MZ") {
-            crate::pe::icon(&mut Cursor::new(data))?.and_then(|i| raster::ico(&i))
+            let ico = crate::pe::icon(&mut Cursor::new(data))?;
+            ico.map(|i| raster::ico_sizes(&i)).unwrap_or_default()
+        } else if data.starts_with(&[0, 0, 1, 0]) {
+            raster::ico_sizes(&data)
         } else {
-            raster::picture(&data)
+            let one = raster::picture(&data).map(raster::shrunk);
+            one.into_iter().collect()
         };
-        if found.is_some() {
+        if !found.is_empty() {
             return Ok(found);
         }
     }
-    Ok(None)
+    Ok(vec![])
 }
 
 /// Look at the programs the MSI installs.

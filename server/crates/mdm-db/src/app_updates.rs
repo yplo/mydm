@@ -165,6 +165,7 @@ pub struct Source {
     pub feed_id: Uuid,
     pub feed_name: String,
     pub feed_kind: String,
+    pub feed_url: String,
     pub package_id: String,
     /// Which line of the package this is ("x86", "14.44-x64"); empty: the package as a whole.
     pub variant: String,
@@ -173,9 +174,14 @@ pub struct Source {
     pub description: Option<String>,
     pub icon_sha256: Option<String>,
     pub icon_url: Option<String>,
+    /// When the icon was last fetched from `icon_url`.
+    pub icon_checked_at: Option<DateTime<Utc>>,
     pub details_synced_at: Option<DateTime<Utc>>,
     pub sync_details: bool,
+    /// The rule in force: the app's own, or the setting `updates.approval`.
     pub approval: String,
+    /// It follows the setting: a change there reaches it ([`follow_approval`]).
+    pub approval_follows: bool,
     pub history_min_approvals: i32,
     pub quarantine_days: i32,
     pub min_watch_hours: i32,
@@ -210,10 +216,10 @@ pub struct Source {
 }
 
 const SRC_SELECT: &str = concat!(
-    "SELECT s.id, s.feed_id, f.name AS feed_name, f.kind AS feed_kind, s.package_id, s.variant, s.app_id,
+    "SELECT s.id, s.feed_id, f.name AS feed_name, f.kind AS feed_kind, f.url AS feed_url, s.package_id, s.variant, s.app_id,
     a.name, a.description, ",
     crate::package_icons::app_icon_sql!(),
-    " AS icon_sha256, a.icon_url, a.details_synced_at, s.sync_details, s.approval, s.history_min_approvals, s.quarantine_days, s.min_watch_hours, s.include_prerelease, s.prefs, s.keep_versions, s.keep_previous_approved,
+    " AS icon_sha256, a.icon_url, a.icon_checked_at, a.details_synced_at, s.sync_details, s.approval, s.approval_follows, s.history_min_approvals, s.quarantine_days, s.min_watch_hours, s.include_prerelease, s.prefs, s.keep_versions, s.keep_previous_approved,
     s.baseline_done, s.halted_reason, s.halted_at, s.last_poll_at, s.last_error, f.trust_dates, s.created_at,
     (SELECT v.version FROM app_upstream_versions v WHERE v.tenant_id = s.tenant_id AND v.source_id = s.id
        AND v.status = 'approved' ORDER BY v.approved_at DESC LIMIT 1) AS approved_version,
@@ -230,6 +236,7 @@ pub struct NewSource<'a> {
     pub variant: &'a str,
     pub app_id: Uuid,
     pub approval: &'a str,
+    pub approval_follows: bool,
     pub quarantine_days: i32,
     pub min_watch_hours: i32,
     pub include_prerelease: bool,
@@ -245,8 +252,8 @@ pub async fn create_source(
     let id = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO app_sources (id, tenant_id, feed_id, package_id, app_id, approval, quarantine_days,
-            min_watch_hours, include_prerelease, prefs, created_by, variant)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+            min_watch_hours, include_prerelease, prefs, created_by, variant, approval_follows)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
     )
     .bind(id)
     .bind(tenant_id)
@@ -260,6 +267,7 @@ pub async fn create_source(
     .bind(s.prefs)
     .bind(actor)
     .bind(s.variant)
+    .bind(s.approval_follows)
     .execute(conn)
     .await?;
     Ok(id)
@@ -340,7 +348,7 @@ pub async fn track_again(
 ) -> sqlx::Result<Option<Uuid>> {
     let id: Option<Uuid> = sqlx::query_scalar(
         "UPDATE app_sources SET untracked_at = NULL, untracked_by = NULL, package_id = $4, approval = $5,
-            quarantine_days = $6, min_watch_hours = $7, include_prerelease = $8, prefs = $9,
+            quarantine_days = $6, min_watch_hours = $7, include_prerelease = $8, prefs = $9, approval_follows = $10,
             baseline_done = false, last_poll_at = NULL, last_error = NULL, next_poll_at = NULL
           WHERE tenant_id = $1 AND app_id = $2 AND feed_id = $3 AND untracked_at IS NOT NULL
           RETURNING id",
@@ -354,6 +362,7 @@ pub async fn track_again(
     .bind(s.min_watch_hours)
     .bind(s.include_prerelease)
     .bind(s.prefs)
+    .bind(s.approval_follows)
     .fetch_optional(&mut *conn)
     .await?;
     if let Some(id) = id {
@@ -441,6 +450,63 @@ pub async fn update_source(
     .execute(conn)
     .await?;
     Ok(r.rows_affected() == 1)
+}
+
+/// Whether an app follows the setting `updates.approval`.
+pub async fn set_approval_follows(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    id: Uuid,
+    follows: bool,
+) -> sqlx::Result<()> {
+    sqlx::query("UPDATE app_sources SET approval_follows = $3 WHERE tenant_id = $1 AND id = $2")
+        .bind(tenant_id)
+        .bind(id)
+        .bind(follows)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+/// Give every app that follows the setting its present value. Returns how many changed.
+pub async fn follow_approval(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    approval: &str,
+) -> sqlx::Result<u64> {
+    Ok(sqlx::query(
+        "UPDATE app_sources SET approval = $2
+          WHERE tenant_id = $1 AND approval_follows AND approval <> $2",
+    )
+    .bind(tenant_id)
+    .bind(approval)
+    .execute(conn)
+    .await?
+    .rows_affected())
+}
+
+/// Let these tracked apps follow the setting from now on. Returns the ones that didn't yet.
+/// Packages tracked only as drivers keep their own rule: they are approved as drivers. So do Helm
+/// charts and container images, which follow it only when an admin chooses that for one of them.
+pub async fn start_following(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    ids: &[Uuid],
+    approval: &str,
+) -> sqlx::Result<Vec<Uuid>> {
+    sqlx::query_scalar(
+        "UPDATE app_sources SET approval = $3, approval_follows = true
+          WHERE tenant_id = $1 AND id = ANY($2) AND NOT approval_follows
+            AND untracked_at IS NULL AND prefs->'driver' IS DISTINCT FROM 'true'::jsonb
+            AND NOT EXISTS (SELECT 1 FROM app_feeds f
+                             WHERE f.id = app_sources.feed_id AND f.kind IN ('helm', 'oci'))
+          RETURNING id",
+    )
+    .bind(tenant_id)
+    .bind(ids)
+    .bind(approval)
+    .fetch_all(conn)
+    .await
 }
 
 /// How many approved versions this app keeps besides the current one (`None` = the server
@@ -1626,6 +1692,38 @@ pub async fn set_sync_details(
     Ok(())
 }
 
+/// Record that an app's icon was fetched from its feed again: the icon, when it is another one now,
+/// and when it was. Returns whether it is another one.
+pub async fn set_app_icon(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    app_id: Uuid,
+    icon: Option<(&str, &str)>,
+    checked_at: DateTime<Utc>,
+) -> sqlx::Result<bool> {
+    let before: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT icon_sha256 FROM apps WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(tenant_id)
+    .bind(app_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    sqlx::query(
+        "UPDATE apps SET icon_sha256 = COALESCE($3, icon_sha256),
+                icon_type = COALESCE($4, icon_type), icon_checked_at = $5
+          WHERE tenant_id = $1 AND id = $2",
+    )
+    .bind(tenant_id)
+    .bind(app_id)
+    .bind(icon.map(|i| i.0))
+    .bind(icon.map(|i| i.1))
+    .bind(checked_at)
+    .execute(conn)
+    .await?;
+    let before = before.as_ref().map(|b| b.as_deref());
+    Ok(icon.is_some_and(|i| before.is_some_and(|b| b != Some(i.0))))
+}
+
 /// Copy the feed's description (and, when given, a stored icon) into the catalog app, and fill a
 /// missing category and publisher from the feed's index. A description an admin edited
 /// (`details_edited_at`) is kept; the icon is still taken.
@@ -1641,6 +1739,7 @@ pub async fn set_app_details(
                 THEN COALESCE($3, description) ELSE description END,
             icon_sha256 = COALESCE($4, icon_sha256), icon_type = COALESCE($5, icon_type),
             icon_url = COALESCE($6, icon_url), details_synced_at = now(),
+            icon_checked_at = CASE WHEN $4::text IS NULL THEN icon_checked_at ELSE now() END,
             category = CASE WHEN details_edited_at IS NULL THEN COALESCE(apps.category, f.category) ELSE apps.category END,
             publisher = CASE WHEN details_edited_at IS NULL THEN COALESCE(apps.publisher, f.publisher) ELSE apps.publisher END
           FROM (SELECT NULLIF(CASE p.category WHEN '' THEN NULL WHEN 'apps' THEN NULL
@@ -1701,7 +1800,15 @@ pub struct PolicyAdd {
     /// The newest version nobody decided on yet, its state, and when its quarantine ends.
     pub version: Option<String>,
     pub version_status: Option<String>,
+    /// Stored once the quarantine is over; while it lasts, mdm-api works it out from the three
+    /// fields below and the app's own quarantine.
     pub ready_at: Option<DateTime<Utc>>,
+    #[serde(skip)]
+    pub published_at: Option<DateTime<Utc>>,
+    #[serde(skip)]
+    pub first_seen_at: Option<DateTime<Utc>>,
+    #[serde(skip)]
+    pub baseline: Option<bool>,
 }
 
 /// Queue (or queue again) an add; a waiting or failed one for the same policy is replaced.
@@ -1739,10 +1846,12 @@ pub async fn policy_adds(
 ) -> sqlx::Result<Vec<PolicyAdd>> {
     sqlx::query_as(
         "SELECT a.source_id, a.policy_id, p.name AS policy_name, a.mode, a.status, a.error,
-                a.requested_by, a.requested_at, v.version, v.status AS version_status, v.ready_at
+                a.requested_by, a.requested_at, v.version, v.status AS version_status, v.ready_at,
+                v.published_at, v.first_seen_at, v.baseline
            FROM app_policy_adds a JOIN policies p ON p.tenant_id = a.tenant_id AND p.id = a.policy_id
            LEFT JOIN LATERAL (
-                SELECT u.version, u.status, u.ready_at FROM app_upstream_versions u
+                SELECT u.version, u.status, u.ready_at, u.published_at, u.first_seen_at, u.baseline
+                  FROM app_upstream_versions u
                  WHERE u.tenant_id = a.tenant_id AND u.source_id = a.source_id
                    AND u.status IN ('quarantined', 'ready', 'needs_review')
                  ORDER BY u.first_seen_at DESC, u.published_at DESC NULLS LAST LIMIT 1) v ON true

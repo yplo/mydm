@@ -265,7 +265,10 @@ pub async fn update(
 }
 
 /// Delete a user; their devices become unassigned. Returns the ids of the devices that were
-/// assigned (retired ones included), or `None` when the user doesn't exist.
+/// assigned (retired ones included), or `None` when the user doesn't exist. What the person left
+/// at sign-in goes too: SSO sessions, tokens and passkeys, removed or unconfirmed sign-in factors.
+/// A hardware token becomes free for somebody else and keeps the counter it reached, so none of its
+/// old codes works again.
 pub async fn delete(
     conn: &mut PgConnection,
     tenant_id: Uuid,
@@ -278,6 +281,42 @@ pub async fn delete(
     .bind(id)
     .fetch_all(&mut *conn)
     .await?;
+    const MINE: &str = "tenant_id = $1 AND end_user_id = $2";
+    const HELD: &str = "tenant_id = $1 AND holder_id IN
+        (SELECT id FROM signin_factor_holders WHERE tenant_id = $1 AND end_user_id = $2)";
+    for sql in [
+        "DELETE FROM sso_session_apps WHERE tenant_id = $1 AND session_id IN
+            (SELECT id FROM sso_sessions WHERE tenant_id = $1 AND end_user_id = $2)"
+            .to_string(),
+        format!("DELETE FROM sso_codes WHERE {MINE}"),
+        format!("DELETE FROM sso_refresh_tokens WHERE {MINE}"),
+        format!("DELETE FROM sso_access_tokens WHERE {MINE}"),
+        format!("DELETE FROM sso_consents WHERE {MINE}"),
+        format!("DELETE FROM sso_passkeys WHERE {MINE}"),
+        format!("DELETE FROM sso_flows WHERE {MINE}"),
+        format!("DELETE FROM sso_sessions WHERE {MINE}"),
+        "UPDATE signin_tokens t SET counter = greatest(t.counter, u.used)
+           FROM (SELECT f.token_id, max(f.hotp_counter) AS used
+                   FROM signin_factors f JOIN signin_factor_holders h ON h.id = f.holder_id
+                  WHERE h.tenant_id = $1 AND h.end_user_id = $2 AND f.token_id IS NOT NULL
+                  GROUP BY f.token_id) u
+          WHERE t.tenant_id = $1 AND t.id = u.token_id"
+            .to_string(),
+        format!(
+            "UPDATE signin_tokens SET end_user_id = NULL, assigned_at = NULL, assigned_by = NULL
+              WHERE {MINE}"
+        ),
+        format!("DELETE FROM signin_recovery_codes WHERE {HELD}"),
+        format!("DELETE FROM signin_factor_bindings WHERE {HELD}"),
+        format!("DELETE FROM signin_factors WHERE {HELD}"),
+        format!("DELETE FROM signin_factor_holders WHERE {MINE}"),
+    ] {
+        sqlx::query(&sql)
+            .bind(tenant_id)
+            .bind(id)
+            .execute(&mut *conn)
+            .await?;
+    }
     let gone = sqlx::query("DELETE FROM end_users WHERE tenant_id = $1 AND id = $2")
         .bind(tenant_id)
         .bind(id)

@@ -16,6 +16,7 @@ import { accountName, nameProblems } from "./companyAdmin";
 import { Brand } from "./signin";
 import { LANGUAGES, locale, t } from "./i18n";
 import { browserLanguages, regionFromLanguages } from "./region";
+import { KnownPicker } from "./knownPicker";
 
 export interface WizardInfo {
   open: boolean;
@@ -386,7 +387,7 @@ export function FirstRunWizard({ info, onDone }: { info: WizardInfo; onDone: (us
           <p className="small muted">{info.region_locked ? t("Fixed by MDM_REGION on the server.") : t("Suggested from this browser's language and region settings.")}</p>
           <label className="field">
             <span className="label">{t("Time zone")}</span>
-            <input value={org.time_zone} placeholder="Europe/Berlin" onChange={(e) => setOrg({ time_zone: e.target.value.trim() })} />
+            <KnownPicker source="time_zone" none={t("Not set")} value={org.time_zone} onChange={(z) => setOrg({ time_zone: z })} />
           </label>
           <label className="field">
             <span className="label">{t("Default language")}</span>

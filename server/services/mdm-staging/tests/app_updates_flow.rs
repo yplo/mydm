@@ -55,6 +55,8 @@ struct Feed {
     versions: Arc<Mutex<Vec<(String, MockVersion)>>>,
     /// Search terms received.
     searches: Arc<Mutex<Vec<String>>>,
+    /// What `/pictures/icon` answers.
+    icon: Arc<Mutex<Vec<u8>>>,
 }
 
 fn script_for(base: &str) -> String {
@@ -189,6 +191,10 @@ async fn start_feed() -> Feed {
         .route("/api/v2/FindPackagesById()", get(find_by_id))
         .route("/api/v2/Search()", get(search))
         .route("/api/v2/package/{id}/{version}", get(package))
+        .route(
+            "/pictures/icon",
+            get(|State(f): State<Feed>| async move { f.icon.lock().unwrap().clone() }),
+        )
         .route("/files/app-setup.exe", get(|| async { INSTALLER.to_vec() }))
         .route(
             "/files/tool/{names}",
@@ -961,6 +967,134 @@ async fn feed_quarantine_approval_and_rollout(pool: PgPool) {
 
 /// The console's version list (filters, paging) and automatic approval based on past approvals
 /// (PLAN.md, "App and update management in the console").
+/// Tracked apps follow the setting `updates.approval` unless they have a rule of their own; apps
+/// tracked before they could are switched over by an admin.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn apps_follow_the_approval_setting(pool: PgPool) {
+    let state = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()]);
+    let app = mdm_api::router(state.clone());
+    let (_, f) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/app-feeds",
+        Some(json!({"name": "choco", "kind": "nuget_v2",
+                    "url": "https://community.chocolatey.org/api/v2/"})),
+    )
+    .await;
+    let track = |package: &'static str, approval: Option<&'static str>| {
+        let (app, feed) = (app.clone(), f["id"].clone());
+        async move {
+            let mut b = json!({"feed_id": feed, "package_id": package});
+            if let Some(a) = approval {
+                b["approval"] = json!(a);
+            }
+            let (s, v) = admin(&app, Method::POST, "/api/v1/app-updates/sources", Some(b)).await;
+            assert_eq!(s, StatusCode::CREATED, "{v}");
+            v["id"].as_str().unwrap().to_string()
+        }
+    };
+    let rule = |id: String| {
+        let app = app.clone();
+        async move {
+            let path = format!("/api/v1/app-updates/sources/{id}");
+            let (_, d) = admin(&app, Method::GET, &path, None).await;
+            (
+                d["source"]["approval"].as_str().unwrap().to_string(),
+                d["source"]["approval_follows"].as_bool().unwrap(),
+                d["approval_default"].as_str().unwrap().to_string(),
+            )
+        }
+    };
+    let is = |a: &str, follows: bool, default: &str| (a.to_string(), follows, default.to_string());
+    let set = |v: Value| {
+        let app = app.clone();
+        async move {
+            let b = json!({"values": {"updates.approval": v}});
+            let (s, v) = admin(&app, Method::PATCH, "/api/v1/settings", Some(b)).await;
+            assert_eq!(s, StatusCode::OK, "{v}");
+        }
+    };
+    let plain = track("plain", None).await;
+    let named = track("named", Some("default")).await;
+    let own = track("own", Some("manual")).await;
+    assert_eq!(rule(plain.clone()).await, is("manual", true, "manual"));
+    assert_eq!(rule(named.clone()).await, is("manual", true, "manual"));
+
+    // The setting reaches the apps that follow it, and only those.
+    set(json!("automatic")).await;
+    assert_eq!(
+        rule(plain.clone()).await,
+        is("automatic", true, "automatic")
+    );
+    assert_eq!(
+        rule(named.clone()).await,
+        is("automatic", true, "automatic")
+    );
+    assert_eq!(rule(own.clone()).await, is("manual", false, "automatic"));
+
+    // A rule of its own on the app's page, and back.
+    let patch = |id: &str, a: &str| {
+        let (app, path) = (app.clone(), format!("/api/v1/app-updates/sources/{id}"));
+        let b = json!({ "approval": a });
+        async move {
+            let (s, v) = admin(&app, Method::PATCH, &path, Some(b)).await;
+            assert_eq!(s, StatusCode::OK, "{v}");
+        }
+    };
+    patch(&named, "after_history").await;
+    set(json!("manual")).await;
+    assert_eq!(
+        rule(named.clone()).await,
+        is("after_history", false, "manual")
+    );
+    patch(&named, "default").await;
+    assert_eq!(rule(named.clone()).await, is("manual", true, "manual"));
+    // An edit that doesn't name the rule leaves it alone.
+    let (s, _) = admin(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/app-updates/sources/{named}"),
+        Some(json!({"quarantine_days": 3})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(rule(named.clone()).await.1);
+
+    // One step for apps with a rule from before; a package tracked as a driver is left out.
+    set(json!("automatic")).await;
+    let driver = track("driver", Some("manual")).await;
+    sqlx::query("UPDATE app_sources SET prefs = '{\"driver\": true}' WHERE id = $1")
+        .bind(uuid::Uuid::parse_str(&driver).unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (s, v) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/app-updates/follow-approval",
+        Some(json!({"source_ids": [plain, own, driver]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["approval"], "automatic");
+    assert_eq!(v["changed"], json!([own]), "{v}");
+    assert_eq!(rule(own.clone()).await, is("automatic", true, "automatic"));
+    assert_eq!(rule(driver).await, is("manual", false, "automatic"));
+
+    // Back to the default, and an app that missed a change gets it with the next pass.
+    set(Value::Null).await;
+    assert_eq!(rule(own.clone()).await, is("manual", true, "manual"));
+    sqlx::query("UPDATE app_sources SET approval = 'automatic' WHERE id = $1")
+        .bind(uuid::Uuid::parse_str(&own).unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    mdm_api::app_updates::run_engine(&state, Utc::now())
+        .await
+        .unwrap();
+    assert_eq!(rule(own).await, is("manual", true, "manual"));
+}
+
 #[sqlx::test(migrator = "mdm_db::MIGRATOR")]
 async fn version_list_and_approval_from_history(pool: PgPool) {
     let _ = rustls::crypto::ring::default_provider().install_default();
@@ -1649,6 +1783,26 @@ async fn installed_app_linked_to_a_feed_package(pool: PgPool) {
     )
     .await;
     let app0 = src0["source"]["app_id"].as_str().unwrap().to_string();
+    // Each installed version names its devices; the retired one is left out.
+    let on: Vec<(&str, i64, Vec<&str>)> = src0["installed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| {
+            let names = i["on"].as_array().unwrap().iter();
+            (
+                i["version"].as_str().unwrap(),
+                i["devices"].as_i64().unwrap(),
+                names.map(|d| d["hostname"].as_str().unwrap()).collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        on,
+        [("1.2.0", 1, vec!["pc3"]), ("1.0.0", 2, vec!["pc1", "pc2"])],
+        "{src0}"
+    );
+    assert!(src0["installed"][0]["on"][0]["device_id"].is_string());
     let (s, _) = admin(
         &app,
         Method::POST,
@@ -1920,6 +2074,51 @@ async fn installed_app_linked_to_a_feed_package(pool: PgPool) {
             .as_ref(),
         ICON
     );
+    // An icon with an address of its own is fetched again after `app_icons.refresh_days` (30):
+    // another picture replaces it, and one that can't be used doesn't.
+    let icon_now = |answer: &[u8], days: i64| {
+        *feed.icon.lock().unwrap() = answer.to_vec();
+        let (pool, staging, url) = (&pool, &staging, format!("{}/pictures/icon", feed.base));
+        let app = app_id.parse::<uuid::Uuid>().unwrap();
+        async move {
+            let now = t0 + Duration::hours(13);
+            sqlx::query("UPDATE apps SET icon_url = $2, icon_checked_at = $3 WHERE id = $1")
+                .bind(app)
+                .bind(url)
+                .bind(now - Duration::days(days))
+                .execute(pool)
+                .await
+                .unwrap();
+            sqlx::query("UPDATE app_sources SET last_poll_at = NULL")
+                .execute(pool)
+                .await
+                .unwrap();
+            staging.poll_due(now).await.unwrap();
+            let (icon, checked): (String, DateTime<Utc>) =
+                sqlx::query_as("SELECT icon_sha256, icon_checked_at FROM apps WHERE id = $1")
+                    .bind(app)
+                    .fetch_one(pool)
+                    .await
+                    .unwrap();
+            (icon, (now - checked).num_days())
+        }
+    };
+    let sha = |b: &[u8]| hex::encode(sha2::Sha256::digest(b));
+    let redrawn = b"\x89PNG\r\n\x1a\n redrawn";
+    assert_eq!(icon_now(redrawn, 29).await, (sha(ICON), 29));
+    assert_eq!(icon_now(redrawn, 31).await, (sha(redrawn), 0));
+    // Tried again a day later.
+    assert_eq!(icon_now(b"<html>", 31).await, (sha(redrawn), 29));
+    let refreshed: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM audit_log WHERE action = 'app.icon_refreshed'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(refreshed, 1);
+    sqlx::query("UPDATE app_sources SET last_poll_at = NULL")
+        .execute(&pool)
+        .await
+        .unwrap();
     // An admin's own text stays once syncing is off.
     let (s, _) = admin(
         &app,
@@ -3539,6 +3738,12 @@ async fn apps_of_one_maker_share_a_policy(pool: PgPool) {
     let w = &app_of(&list, "DeckCraft")["waiting_policies"][0];
     assert_eq!(w["version"], "1.0.0", "{w}");
     assert_eq!(w["version_status"], "quarantined", "{w}");
+    // It says when the quarantine ends, the same time as on the app's page.
+    let id = w["source_id"].as_str().unwrap();
+    let path = format!("/api/v1/app-updates/sources/{id}");
+    let (_, page) = admin(&app, Method::GET, &path, None).await;
+    assert!(w["ready_at"].is_string(), "{w}");
+    assert_eq!(w["ready_at"], page["versions"][0]["ready_at"], "{w}");
     // Not only winget: an app of another feed waits the same way, and can be taken back.
     let (s, choco) = admin(
         &app,
@@ -3650,7 +3855,17 @@ async fn apps_of_one_maker_share_a_policy(pool: PgPool) {
     .execute(&pool)
     .await
     .unwrap();
+    let draft = format!("/api/v1/policies/{pid}/draft");
     for (i, sid) in sources.iter().enumerate() {
+        if i == 1 {
+            // DeckCraft is taken out in a draft: the published version still has it.
+            let (s, d) = admin(&app, Method::PUT, &draft, Some(json!({"settings": []}))).await;
+            assert_eq!(s, StatusCode::CREATED, "{d}");
+            let (_, list) = admin(&app, Method::GET, "/api/v1/apps", None).await;
+            let p = &app_of(&list, "DeckCraft")["policies"][0];
+            assert_eq!(p["version"], 1, "{p}");
+            assert_eq!(p["removed_in_draft"], true, "{p}");
+        }
         let (s, v) = admin(
             &app,
             Method::POST,
@@ -3675,8 +3890,303 @@ async fn apps_of_one_maker_share_a_policy(pool: PgPool) {
             .collect();
         assert_eq!(have, names[..=i], "{pv}");
     }
+    // The draft took each version along and still leaves DeckCraft out, so it can be published.
+    let (_, d) = admin(&app, Method::GET, &draft, None).await;
+    assert_eq!(
+        (&d["outdated"], &d["base_version"]),
+        (&json!(false), &json!(names.len())),
+        "{d}"
+    );
+    let (s, v) = admin(&app, Method::POST, &format!("{draft}/publish"), None).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let (_, list) = admin(&app, Method::GET, "/api/v1/apps", None).await;
+    assert_eq!(app_of(&list, "DeckCraft")["policies"], json!([]));
+    for name in &names[1..] {
+        let p = &app_of(&list, name)["policies"][0];
+        assert_eq!(p["version"], names.len() + 1, "{p}");
+        assert!(p.get("removed_in_draft").is_none(), "{p}");
+    }
     let (_, list) = admin(&app, Method::GET, "/api/v1/apps", None).await;
     for a in list.as_array().unwrap() {
         assert_eq!(a["waiting_policies"], json!([]), "{a}");
     }
+}
+
+/// Several ticked apps in one step (docs/design/several-apps-at-once.md): one new policy version
+/// for all, a result for each, and nothing done by a preview.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn several_apps_at_once(pool: PgPool) {
+    let state = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+        .with_kek(Kek::parse(&Kek::generate_spec("kek-1")).unwrap());
+    let app = mdm_api::router(state);
+    signing_ready(&app).await;
+    let post = |path: &str, body: Value| {
+        let (app, path) = (app.clone(), format!("/api/v1/{path}"));
+        async move { admin(&app, Method::POST, &path, Some(body)).await }
+    };
+    let ok = |r: (StatusCode, Value)| {
+        assert!(r.0.is_success(), "{} {}", r.0, r.1);
+        r.1
+    };
+    let feed = ok(post(
+        "app-feeds",
+        json!({"name": "winget", "kind": "winget_github",
+               "url": "https://github.com/microsoft/winget-pkgs"}),
+    )
+    .await);
+    let upstream = |source: String, app_id: String, name: String, n: usize, ver: &'static str| {
+        let pool = pool.clone();
+        async move {
+            let sha = format!("{n:x}{}", ver.replace('.', "")).repeat(16);
+            sqlx::query(
+                "INSERT INTO content_blobs (tenant_id, sha256, size, media_type, created_by)
+                 VALUES ($1, $2, 1000, 'application/x-msi', 'test')",
+            )
+            .bind(DEFAULT_TENANT_ID)
+            .bind(&sha)
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO app_upstream_versions (tenant_id, source_id, version, status, sha256, setting)
+                 VALUES ($1, $2::uuid, $3, 'quarantined', $4, $5)",
+            )
+            .bind(DEFAULT_TENANT_ID)
+            .bind(&source)
+            .bind(ver)
+            .bind(&sha)
+            .bind(json!({"action": "install", "format": "msi", "name": name, "version": ver,
+                         "product_code": format!("{{0FAC5F97-83A4-46A5-9448-A9E376BAB2{n}{}}}", &ver[..1]),
+                         "mdm": {"app_id": app_id, "sha256": sha, "size": 1000}}))
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+    };
+    // (app, source) of Alpha, Beta, Gamma; Gamma has no approved version.
+    let mut ids: Vec<(String, String)> = vec![];
+    for (i, name) in ["Alpha", "Beta", "Gamma"].iter().enumerate() {
+        let src = ok(post(
+            "app-updates/sources",
+            json!({"feed_id": feed["id"], "package_id": format!("Craft.{name}"), "name": name,
+                   "approval": "manual", "quarantine_days": 14, "min_watch_hours": 48}),
+        )
+        .await);
+        let (a, s) = (
+            src["app_id"].as_str().unwrap().to_string(),
+            src["id"].as_str().unwrap().to_string(),
+        );
+        upstream(s.clone(), a.clone(), name.to_string(), i + 1, "1.0.0").await;
+        if i < 2 {
+            ok(post(
+                &format!("app-updates/sources/{s}/versions/1.0.0/approve"),
+                json!({"reason": "test"}),
+            )
+            .await);
+        }
+        ids.push((a, s));
+    }
+    let pid = ok(post("policies", json!({"name": "Desk"})).await)["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let status = |v: &Value| -> Vec<String> {
+        v["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["status"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let version = || {
+        let (pool, pid) = (pool.clone(), pid.clone());
+        async move {
+            sqlx::query_scalar::<_, i64>(
+                "SELECT COALESCE(max(version), 0) FROM policy_versions WHERE policy_id = $1::uuid",
+            )
+            .bind(pid)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+
+    // Three apps, one version; the third waits, an unknown one is named.
+    let nobody = uuid::Uuid::now_v7();
+    let r = ok(post(
+        "apps/add-to-policy",
+        json!({"policy_id": pid, "mode": "install", "when_approved": true,
+               "apps": [{"app_id": ids[0].0}, {"app_id": ids[1].0, "mode": "store"},
+                        {"app_id": ids[2].0}, {"app_id": nobody}]}),
+    )
+    .await);
+    assert_eq!(status(&r), ["added", "added", "waiting", "failed"], "{r}");
+    assert_eq!((r["version"].as_i64(), version().await), (Some(1), 1));
+    // Again: nothing new, so no new version.
+    let r = ok(post(
+        "apps/add-to-policy",
+        json!({"policy_id": pid, "mode": "install",
+               "apps": [{"app_id": ids[0].0}, {"app_id": ids[2].0}]}),
+    )
+    .await);
+    assert_eq!(status(&r), ["has", "failed"], "{r}");
+    assert!(
+        r["results"][1]["error"]
+            .as_str()
+            .unwrap()
+            .contains("approve one first"),
+        "{r}"
+    );
+    assert_eq!((r["version"].as_i64(), version().await), (None, 1));
+
+    let mut groups = vec![];
+    for name in ["Office", "Frozen"] {
+        let g = ok(post("device-groups", json!({"name": name})).await)["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let (s, v) = admin(
+            &app,
+            Method::PUT,
+            &format!("/api/v1/device-groups/{g}/policies"),
+            Some(json!({"assignments": [{"policy_id": pid, "version": 1}]})),
+        )
+        .await;
+        assert!(s.is_success(), "{v}");
+        groups.push(g);
+    }
+    let (s, v) = admin(
+        &app,
+        Method::PUT,
+        &format!(
+            "/api/v1/app-updates/sources/{}/rules/{}",
+            ids[0].1, groups[1]
+        ),
+        Some(json!({"rollout": "manual", "pinned_version": "1.0.0"})),
+    )
+    .await;
+    assert!(s.is_success(), "{v}");
+
+    // The approval rule for all; without a waiting time, and with it again.
+    let rule = |i: usize| {
+        let (pool, sid) = (pool.clone(), ids[i].1.clone());
+        async move {
+            sqlx::query_as::<_, (String, bool, i32, i32)>(
+                "SELECT approval, approval_follows, quarantine_days, min_watch_hours
+                   FROM app_sources WHERE id = $1::uuid",
+            )
+            .bind(sid)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    let two = json!([ids[0].0, ids[1].0]);
+    for (name, want) in [
+        ("after_quarantine", ("automatic".to_string(), false, 14, 48)),
+        ("immediate", ("automatic".to_string(), false, 0, 0)),
+        ("default", ("manual".to_string(), true, 7, 24)),
+    ] {
+        let r = ok(post("apps/approval-rule", json!({"app_ids": two, "rule": name})).await);
+        assert_eq!(status(&r), ["changed", "changed"], "{r}");
+        assert_eq!((rule(0).await, rule(1).await), (want.clone(), want));
+    }
+    let r = ok(post(
+        "apps/approval-rule",
+        json!({"app_ids": two, "rule": "default"}),
+    )
+    .await);
+    assert_eq!(status(&r), ["same", "same"], "{r}");
+    let (s, _) = post("apps/approval-rule", json!({"app_ids": two, "rule": "now"})).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        rule(2).await.2,
+        14,
+        "an app that wasn't named keeps its rule"
+    );
+
+    // Urgent: the preview changes nothing, a reason is needed, a pinned group stays, one rollout.
+    for (i, name) in ["Alpha", "Beta"].iter().enumerate() {
+        let (a, s) = ids[i].clone();
+        upstream(s, a, name.to_string(), i + 1, "2.0.0").await;
+    }
+    let apps = json!([{"app_id": ids[0].0, "version": "2.0.0"}, {"app_id": ids[1].0}]);
+    let r = ok(post("apps/urgent", json!({"apps": apps, "preview": true})).await);
+    assert_eq!(status(&r), ["deployed", "deployed"], "{r}");
+    let first = &r["results"][0];
+    assert_eq!(first["groups"][0]["name"], "Office", "{r}");
+    assert_eq!(first["groups"][0]["from"], "1.0.0", "{r}");
+    assert_eq!(first["pinned"][0]["name"], "Frozen", "{r}");
+    assert_eq!(first["in_quarantine"], true, "{r}");
+    assert_eq!(r["results"][1]["groups"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        version_status(&app, &ids[0].1, "2.0.0").await["status"],
+        "quarantined"
+    );
+    let (s, _) = post("apps/urgent", json!({"apps": apps, "reason": " "})).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let r = ok(post("apps/urgent", json!({"apps": apps, "reason": "a flaw"})).await);
+    assert_eq!(status(&r), ["deployed", "deployed"], "{r}");
+    let (v, held) = group_app(&app, &groups[0], &pid).await;
+    assert_eq!(held["version"], "2.0.0", "{held}");
+    let (frozen, held) = group_app(&app, &groups[1], &pid).await;
+    assert_eq!(held["version"], "1.0.0", "{held}");
+    // Office got both apps in one version; Frozen another, with only the app it isn't pinned on.
+    assert_eq!(
+        std::collections::BTreeSet::from([v, frozen]),
+        std::collections::BTreeSet::from([2, 3])
+    );
+    let r = ok(post("apps/urgent", json!({"apps": apps, "reason": "a flaw"})).await);
+    assert_eq!(status(&r), ["current", "current"], "{r}");
+
+    // Out of the policy: first what it means, then one version for both, and nobody waits.
+    let all = json!([ids[0].0, ids[1].0, ids[2].0]);
+    let before = version().await;
+    let r = ok(post(
+        "apps/remove-from-policies",
+        json!({"app_ids": all, "preview": true}),
+    )
+    .await);
+    let p = &r["policies"][0];
+    assert_eq!(p["policy_name"], "Desk", "{r}");
+    let waits: Vec<bool> = p["apps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| {
+            assert_eq!(a["uninstalls"], false);
+            a["waiting"].as_bool().unwrap()
+        })
+        .collect();
+    assert_eq!(waits.iter().filter(|w| **w).count(), 1, "{r}");
+    assert_eq!(p["groups"].as_array().unwrap().len(), 2, "{r}");
+    assert_eq!(version().await, before);
+    // A draft somebody saved takes the removal along instead of becoming outdated.
+    let draft = format!("/api/v1/policies/{pid}/draft");
+    let (s, d) = admin(&app, Method::PUT, &draft, Some(json!({"settings": []}))).await;
+    assert_eq!(s, StatusCode::CREATED, "{d}");
+    let r = ok(post(
+        "apps/remove-from-policies",
+        json!({"app_ids": all, "move_groups": true}),
+    )
+    .await);
+    assert_eq!(r["policies"][0]["version"], before + 1, "{r}");
+    assert_eq!(r["policies"][0]["groups_moved"], 1, "{r}");
+    let (_, pv) = admin(
+        &app,
+        Method::GET,
+        &format!("/api/v1/policies/{pid}/versions/{}", before + 1),
+        None,
+    )
+    .await;
+    assert_eq!(pv["policy"]["settings"], json!([]), "{pv}");
+    let (_, d) = admin(&app, Method::GET, &draft, None).await;
+    assert_eq!(
+        (&d["outdated"], &d["base_version"]),
+        (&json!(false), &json!(before + 1)),
+        "{d}"
+    );
+    let r = ok(post("apps/remove-from-policies", json!({"app_ids": all})).await);
+    assert_eq!(r["policies"], json!([]), "{r}");
+    assert_eq!(r["in_no_policy"].as_array().unwrap().len(), 3, "{r}");
 }

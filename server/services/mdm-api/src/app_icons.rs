@@ -27,7 +27,7 @@ pub async fn round(st: &AppState) -> anyhow::Result<usize> {
     for (icon, picture) in waiting {
         let png = match read_picture(&picture).await {
             Reading::Done(png) => png,
-            Reading::Failed(why) => {
+            Reading::Failed(why) | Reading::Short(why) => {
                 tracing::info!(icon, why, "a reported app icon can't be read");
                 None
             }

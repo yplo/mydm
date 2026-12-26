@@ -1237,6 +1237,21 @@ async fn desktop_app_from_the_content_store(_: PgPoolOptions, connect: PgConnect
     );
     assert!(sys.ran().contains(&install), "{:?}", sys.ran());
 
+    // The App Store lists it as the organization's, and takes no request for it.
+    let local = mdm_agent::local::Local::new(
+        store.dir.clone(),
+        Default::default(),
+        std::sync::Arc::new(FakeSys::new(Platform::Linux)),
+    );
+    let page = local.answer(r#"{"v":1,"op":"store_list"}"#).store.unwrap();
+    assert_eq!((page.total, page.apps[0].required), (1, true));
+    assert_eq!(page.apps[0].name, "htop");
+    let icon = local.answer(r#"{"v":1,"op":"store_icon","id":"htop"}"#);
+    assert!(icon.icon.is_some());
+    let e = local.answer(r#"{"v":1,"op":"install_app","id":"htop"}"#);
+    assert_eq!(e.error.unwrap().code, "not_offered");
+    assert!(local.status().apps.is_empty());
+
     // Removed by hand while the server is gone: reinstalled from the cache.
     srv.abort();
     let _ = srv.await;

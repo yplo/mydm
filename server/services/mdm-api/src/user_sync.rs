@@ -97,6 +97,7 @@ async fn limit_of(st: &AppState, user: &end_users::EndUser) -> ApiResult<LimitVi
     let server = v.int("user_sync.max_mb_per_user");
     let mut c = st.pool.acquire().await?;
     let mb = db::limit_mb(&mut c, st.tenant_id, user.id, server).await?;
+    drop(c);
     let own: Option<i32> =
         sqlx::query_scalar("SELECT user_sync_max_mb FROM end_users WHERE id = $1")
             .bind(user.id)

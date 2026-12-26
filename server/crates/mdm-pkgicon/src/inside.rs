@@ -13,6 +13,7 @@ use std::cell::{Cell, RefCell};
 use std::io::{self, BufReader, Cursor, Read, Seek, SeekFrom};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 /// How long a package is searched, and how much is unpacked of it (never kept). Waiting for the disk
@@ -32,6 +33,19 @@ const HEAD: u64 = 64 << 10;
 /// ask for a lot, and they can be put into each other.
 pub const MAX_MEMORY: u32 = 130 << 20;
 const MAX_HELD: u64 = 320 << 20;
+
+/// How many times longer than usual a package may take.
+static PATIENCE: AtomicU32 = AtomicU32::new(1);
+
+/// Search longer and unpack more from now on: for a large package that is read while the server has
+/// nothing else to do.
+pub fn be_patient(times: u32) {
+    PATIENCE.store(times.max(1), Ordering::Relaxed);
+}
+
+pub fn patience() -> u32 {
+    PATIENCE.load(Ordering::Relaxed)
+}
 
 thread_local! {
     /// How long this thread has waited for files so far.
@@ -161,7 +175,9 @@ impl Meter {
     fn spent(&self) -> bool {
         let all = self.start.elapsed();
         let waited = WAITED.get().saturating_sub(self.waited);
-        self.left.get() == 0 || all > MAX_WAIT || all.saturating_sub(waited) > MAX_TIME
+        self.left.get() == 0
+            || all > MAX_WAIT * patience().min(4)
+            || all.saturating_sub(waited) > MAX_TIME * patience()
     }
 }
 
@@ -186,10 +202,10 @@ impl<R: Read> Read for Metered<R> {
 pub struct Search {
     pub meter: Rc<Meter>,
     depth: usize,
-    /// The icon found so far and how many the program it is from has.
-    best: Option<(usize, Pixmap)>,
+    /// The icon found so far in its sizes, and how many the program it is from has.
+    best: Option<(usize, Vec<Pixmap>)>,
     /// What an MSI inside lists itself with, for when no program has an icon.
-    listed: Option<Pixmap>,
+    listed: Vec<Pixmap>,
 }
 
 impl Search {
@@ -198,17 +214,17 @@ impl Search {
             meter: Rc::new(Meter {
                 start: Instant::now(),
                 waited: WAITED.get(),
-                left: Cell::new(MAX_UNPACKED),
+                left: Cell::new(MAX_UNPACKED * patience() as u64),
                 memory: Cell::new(MAX_HELD),
             }),
             depth: 0,
             best: None,
-            listed: None,
+            listed: vec![],
         }
     }
 
-    pub fn found(self) -> Option<Pixmap> {
-        self.best.map(|b| b.1).or(self.listed)
+    pub fn found(self) -> Vec<Pixmap> {
+        self.best.map_or(self.listed, |b| b.1)
     }
 
     pub fn spent(&self) -> bool {
@@ -222,8 +238,10 @@ impl Search {
         }
     }
 
-    pub fn list(&mut self, icon: Option<Pixmap>) {
-        self.listed = self.listed.take().or(icon);
+    pub fn list(&mut self, icon: Vec<Pixmap>) {
+        if self.listed.is_empty() {
+            self.listed = icon;
+        }
     }
 
     /// Look at a file inside: a program is compared with the best so far, an archive searched. What
@@ -238,8 +256,9 @@ impl Search {
             if let Some((ico, icons)) = pe::from_stream(&h, &head, r)? {
                 // With as many icons, the likelier program came first.
                 if self.best.as_ref().is_none_or(|b| icons > b.0) {
-                    if let Some(p) = raster::ico(&ico) {
-                        self.best = Some((icons, p));
+                    let sizes = raster::ico_sizes(&ico);
+                    if !sizes.is_empty() {
+                        self.best = Some((icons, sizes));
                     }
                 }
             }
@@ -423,10 +442,15 @@ fn length(k: Kind, b: &[u8]) -> Option<u64> {
 }
 
 /// The icon of a program: of the app in it when it is an installer, else its own.
-pub fn exe<'a>(r: impl Source + 'a) -> Result<Option<Pixmap>, Error> {
+pub fn exe<'a>(r: impl Source + 'a) -> Result<Vec<Pixmap>, Error> {
     let file = Part::whole(r)?;
-    let own = pe::icon(&mut file.clone())?.and_then(|ico| raster::ico(&ico));
+    let own = pe::icon(&mut file.clone())?.map(|ico| raster::ico_sizes(&ico));
     let mut s = Search::new();
     s.installer(&file)?;
-    Ok(s.found().or(own))
+    let found = s.found();
+    Ok(if found.is_empty() {
+        own.unwrap_or_default()
+    } else {
+        found
+    })
 }

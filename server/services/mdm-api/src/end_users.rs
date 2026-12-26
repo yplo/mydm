@@ -242,8 +242,20 @@ pub async fn patch(
 }
 
 /// `DELETE /api/v1/end-users/{id}`: the user's devices stay enrolled and become unassigned.
+/// Refused while the user has sign-in factors: their reset asks for a second step and tells the
+/// devices. SSO sessions and tokens end, and the apps in them are told.
 pub async fn delete(State(st): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
+    let person = mdm_db::sso::person(&st.pool, st.tenant_id, id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
     let mut tx = st.pool.begin().await?;
+    let factors = mdm_db::signin_factors::active_of_user(&mut tx, st.tenant_id, id).await?;
+    if factors > 0 {
+        return Err(ApiError::Conflict(format!(
+            "the user has {factors} sign-in factors: reset them first, so their devices drop them too"
+        )));
+    }
+    let ended = mdm_db::sso::revoke_person(&mut tx, st.tenant_id, id, "person_deleted").await?;
     let devices = end_users::delete(&mut tx, st.tenant_id, id)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -253,11 +265,16 @@ pub async fn delete(State(st): State<AppState>, Path(id): Path<Uuid>) -> ApiResu
         &crate::rbac::actor(),
         "end_user.delete",
         &format!("end_user:{id}"),
-        json!({"devices_unassigned": devices}),
+        json!({"devices_unassigned": devices, "sso_sessions_ended": ended.len()}),
     )
     .await?;
     mdm_db::user_groups::nudge(&mut tx, st.tenant_id, &devices).await?;
     tx.commit().await?;
+    let ended = ended
+        .into_iter()
+        .map(|(session, _, apps)| (session, person.sso_subject, apps))
+        .collect();
+    crate::sso::provider::notify_apps(&st, ended);
     Ok(StatusCode::NO_CONTENT)
 }
 

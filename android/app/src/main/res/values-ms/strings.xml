@@ -103,6 +103,8 @@
     <string name="unlock_passcode_removed">Kod laluan telah dialih keluar. Tetapkan yang baharu dalam Tetapan.</string>
     <string name="unlock_passcode_no_token">Kod laluan belum boleh ditetapkan semula pada peranti ini (tiada token tetapan semula yang aktif).</string>
     <string name="unlock_not_available">%s belum tersedia dalam versi ejen ini.</string>
+    <string name="store_required">Dipasang oleh organisasi anda</string>
+    <string name="store_required_waiting">Menunggu untuk dipasang</string>
     <string name="store_intro">Aplikasi yang ditawarkan oleh organisasi anda untuk peranti ini. Ia dipasang tanpa akaun Google.</string>
     <string name="store_none">Tiada aplikasi ditawarkan untuk peranti ini sekarang.</string>
     <string name="store_open">Buka</string>

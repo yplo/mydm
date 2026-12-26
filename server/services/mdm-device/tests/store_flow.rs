@@ -120,6 +120,22 @@ async fn signing(admin: &Router) {
     assert!(s.is_success());
 }
 
+/// A server with nothing else to do and memory to spare.
+fn quiet() -> mdm_api::server_load::Load {
+    mdm_api::server_load::Load {
+        cpu_percent: Some(3),
+        free_memory: 8 << 30,
+    }
+}
+
+/// Read every package whose turn it is on a quiet server.
+async fn read_icons(st: &mdm_api::AppState) -> usize {
+    let small = mdm_api::package_icons::work(st, false, quiet)
+        .await
+        .unwrap();
+    small + mdm_api::package_icons::work(st, true, quiet).await.unwrap()
+}
+
 async fn feed(pool: &PgPool, kind: &str, name: &str, packages: &[(&str, &str, &str)]) -> Uuid {
     let id = Uuid::new_v4();
     sqlx::query(
@@ -594,8 +610,8 @@ async fn unapproved_apps_are_listed_requested_and_decided(
 }
 
 /// Icons inside packages (docs/design/console-look-and-feel-icons-and-layout.md, "Build spec: app
-/// icons from packages"): read at upload and, for packages that were there before, by the minute
-/// job; shown in the catalog and written into App Store offers. A feed's icon goes first.
+/// icons from packages"): read in the background after an upload, and so are packages that were
+/// there before; shown in the catalog and written into App Store offers. A feed's icon goes first.
 #[sqlx::test(migrator = "mdm_db::MIGRATOR")]
 async fn apps_show_the_icon_of_their_package(opts: PgPoolOptions, connect: PgConnectOptions) {
     let pool = mdm_db::tenant_scope::guard(opts)
@@ -628,14 +644,26 @@ async fn apps_show_the_icon_of_their_package(opts: PgPoolOptions, connect: PgCon
         }
     };
 
-    // An uploaded APK: the answer, the catalog and the icon route have the icon.
+    // An uploaded APK: the catalog and the icon route have the icon once the queue got to it.
     let up = post(
         "/api/v1/apps/android",
         include_bytes!("../../../crates/mdm-pkgicon/tests/fixtures/icon.apk"),
     )
     .await;
     let apk = up["version"]["sha256"].as_str().unwrap().to_string();
-    let apk_icon = up["app"]["icon_sha256"].as_str().expect("icon").to_string();
+    assert_eq!(up["app"]["icon_sha256"], Value::Null);
+    assert_eq!(read_icons(&st).await, 1);
+    let icon_of = |package: String| {
+        let admin = admin.clone();
+        async move {
+            let uri = format!("/api/v1/package-jobs/{package}");
+            let (s, v) = call(&admin, Method::GET, &uri, Some(ADMIN), None).await;
+            assert!(s.is_success(), "{v}");
+            assert_eq!(v["done"], true, "{v}");
+            v["icon_sha256"].as_str().expect("icon").to_string()
+        }
+    };
+    let apk_icon = icon_of(apk.clone()).await;
     let id = up["app"]["id"].as_str().unwrap().to_string();
     let picture = |id: String| {
         let admin = admin.clone();
@@ -690,20 +718,24 @@ async fn apps_show_the_icon_of_their_package(opts: PgPoolOptions, connect: PgCon
     assert_eq!(generic, png_in("material", "media"));
     let unknown = uuid::Uuid::new_v4().to_string();
     assert!(picture(unknown).await.is_none());
-    use mdm_api::package_icons::look_at_unseen;
-    assert_eq!(look_at_unseen(&st).await.unwrap(), 1);
-    assert_eq!(look_at_unseen(&st).await.unwrap(), 0);
+    use mdm_api::package_icons::find_work;
+    assert_eq!(find_work(&st).await.unwrap(), 1);
+    assert_eq!(find_work(&st).await.unwrap(), 0);
+    assert_eq!(read_icons(&st).await, 1);
+    assert_eq!(find_work(&st).await.unwrap(), 0);
     let app = shown(format!("/api/v1/apps/{id}")).await;
     assert_eq!(app["app"]["icon_sha256"], apk_icon.as_str());
 
-    // A desktop package has no catalog entry: its answer names the icon.
+    // A desktop package has no catalog entry: the upload form asks for its icon.
     let up = post(
         "/api/v1/apps/desktop",
         include_bytes!("../../../crates/mdm-pkgicon/tests/fixtures/icon.deb"),
     )
     .await;
     let deb = up["blob"]["sha256"].as_str().unwrap().to_string();
-    let deb_icon = up["icon_sha256"].as_str().expect("icon").to_string();
+    assert_eq!(up["icon_sha256"], Value::Null);
+    assert_eq!(read_icons(&st).await, 1);
+    let deb_icon = icon_of(deb.clone()).await;
     assert_ne!(deb_icon, apk_icon);
 
     // Publishing writes the package's icon, also without a catalog app; a package without an icon
@@ -743,10 +775,11 @@ async fn apps_show_the_icon_of_their_package(opts: PgPoolOptions, connect: PgCon
     assert_eq!(icon("hello-icon")["media_type"], "image/png");
     assert_eq!(icon("icon")["sha256"], apk_icon.as_str());
     assert_eq!(icon("plain"), Value::Null);
+    assert_eq!(read_icons(&st).await, 1);
     let looked = mdm_db::package_icons::get(&pool, DEFAULT_TENANT_ID, &plain).await;
     use mdm_db::package_icons::Known;
     assert_eq!(looked.unwrap(), Known::Read(None));
-    // A package whose reading ended the server is not read again, at no restart.
+    // A package whose reading ended the server before there was a queue is not read again.
     sqlx::query(
         "UPDATE package_icons SET checked_at = NULL, icon_sha256 = NULL WHERE package = $1",
     )
@@ -754,7 +787,7 @@ async fn apps_show_the_icon_of_their_package(opts: PgPoolOptions, connect: PgCon
     .execute(&pool)
     .await
     .unwrap();
-    assert_eq!(look_at_unseen(&st).await.unwrap(), 0);
+    assert_eq!(find_work(&st).await.unwrap(), 0);
     assert_eq!(mdm_api::package_icons::icon_of(&st, &apk).await, None);
     let left = mdm_db::package_icons::get(&pool, DEFAULT_TENANT_ID, &apk).await;
     assert_eq!(left.unwrap(), Known::Started);
@@ -866,5 +899,230 @@ async fn apps_show_the_icon_of_their_package(opts: PgPoolOptions, connect: PgCon
         .unwrap();
     let gone = mdm_db::package_icons::get(&pool, DEFAULT_TENANT_ID, &deb).await;
     assert_eq!(gone.unwrap(), Known::No);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The queue of packages to read (docs/design/console-look-and-feel-icons-and-layout.md, "Build
+/// spec: icon queue, sizes and refresh"): a large one waits until the server is quiet and has
+/// memory, an admin sees why and can have it read now; every size of the icon is in the database,
+/// which restores a lost file; assigned policies get the icon in a new version.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn large_packages_wait_for_a_quiet_server(opts: PgPoolOptions, connect: PgConnectOptions) {
+    use mdm_api::{app_icon_publish::publish, package_icons as icons, server_load::Load};
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let dir = std::env::temp_dir().join(format!("mdm-store-test-{}", Uuid::new_v4()));
+    let store = mdm_content::ContentStore::new(&dir);
+    let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
+    let st = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+        .with_kek(kek)
+        .with_content(store.clone());
+    let admin = mdm_api::router(st.clone());
+    signing(&admin).await;
+    let ok = |m: Method, uri: String, body: Option<Value>| {
+        let admin = admin.clone();
+        async move {
+            let (s, v) = call(&admin, m, &uri, Some(ADMIN), body).await;
+            assert!(s.is_success(), "{uri}: {s} {v}");
+            v
+        }
+    };
+    let r = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/apps/desktop")
+        .header(header::AUTHORIZATION, format!("Bearer {ADMIN}"))
+        .body(Body::from(
+            &include_bytes!("../../../crates/mdm-pkgicon/tests/fixtures/icon.deb")[..],
+        ))
+        .unwrap();
+    let resp = admin.clone().oneshot(r).await.unwrap();
+    let b = resp.into_body().collect().await.unwrap().to_bytes();
+    let up: Value = serde_json::from_slice(&b).unwrap();
+    let deb = up["blob"]["sha256"].as_str().unwrap().to_string();
+    let job = format!("/api/v1/package-jobs/{deb}");
+    // Four gigabytes, as far as the queue knows.
+    let size = |bytes: i64| {
+        sqlx::query("UPDATE content_blobs SET size = $1 WHERE sha256 = $2")
+            .bind(bytes)
+            .bind(deb.clone())
+            .execute(&pool)
+    };
+    size(4 << 30).await.unwrap();
+
+    // Offered to a group before anyone looked at it: published without an icon, and nothing waits.
+    let p = json!({"name": "Offers"});
+    let p = ok(Method::POST, "/api/v1/policies".into(), Some(p)).await;
+    let pid = p["id"].as_str().unwrap().to_string();
+    let versions = format!("/api/v1/policies/{pid}/versions");
+    let offer = json!({"type": "desktop.store_app@1", "id": "hello", "value": {"name": "Hello",
+        "format": "deb", "package_name": "hello-icon", "mdm": {"sha256": deb}}});
+    // And installed by another setting, which the store lists too.
+    let install = json!({"type": "desktop.applications@1", "id": "hello-too", "value": {
+        "name": "Hello too", "action": "install", "format": "deb", "package_name": "hello-too",
+        "mdm": {"sha256": deb}}});
+    let settings = json!({"settings": [offer, install]});
+    ok(Method::POST, versions.clone(), Some(settings)).await;
+    let g = json!({"name": "Office"});
+    let g = ok(Method::POST, "/api/v1/device-groups".into(), Some(g)).await;
+    let assigned = format!(
+        "/api/v1/device-groups/{}/policies",
+        g["id"].as_str().unwrap()
+    );
+    let to = json!({"assignments": [{"policy_id": pid, "version": 1, "priority": 10}]});
+    ok(Method::PUT, assigned.clone(), Some(to)).await;
+    // Another policy with two versions: a trial group has the newer one, and one group was left on
+    // the older one on purpose.
+    let two = json!({"name": "Two groups"});
+    let two = ok(Method::POST, "/api/v1/policies".into(), Some(two)).await;
+    let two = two["id"].as_str().unwrap().to_string();
+    let two_versions = format!("/api/v1/policies/{two}/versions");
+    let mut groups = vec![];
+    for (n, name) in [(1, "Left behind"), (2, "Trial")] {
+        // Two apps, so icons that come together are one batch.
+        let app = |i: i32| {
+            json!({"type": "desktop.applications@1", "id": format!("app-{i}"), "value": {
+                "name": format!("App {i} of {n}"), "action": "install", "format": "deb",
+                "package_name": format!("app-{i}"), "mdm": {"sha256": deb}}})
+        };
+        let b = json!({"settings": [app(1), app(2)]});
+        ok(Method::POST, two_versions.clone(), Some(b)).await;
+        let g = json!({ "name": name });
+        let g = ok(Method::POST, "/api/v1/device-groups".into(), Some(g)).await;
+        let path = format!(
+            "/api/v1/device-groups/{}/policies",
+            g["id"].as_str().unwrap()
+        );
+        let to = json!({"assignments": [{"policy_id": two, "version": n, "priority": 10}]});
+        ok(Method::PUT, path.clone(), Some(to)).await;
+        groups.push(path);
+    }
+    assert_eq!(publish(&st).await.unwrap(), 0);
+
+    // It isn't one of the small ones, and waits for a quiet server with memory.
+    let load = |cpu, gb: u64| {
+        move || Load {
+            cpu_percent: Some(cpu),
+            free_memory: gb << 30,
+        }
+    };
+    assert_eq!(icons::work(&st, false, quiet).await.unwrap(), 0);
+    for (l, why) in [(load(90, 8), "busy"), (load(5, 0), "memory")] {
+        assert_eq!(icons::work(&st, true, l).await.unwrap(), 0);
+        let all = ok(Method::GET, "/api/v1/package-jobs".into(), None).await;
+        assert_eq!(all["total"], 1, "{all}");
+        let j = &all["items"][0];
+        assert_eq!((&j["state"], &j["large"]), (&json!(why), &json!(true)));
+        assert_eq!(j["package"], deb.as_str());
+        assert!(j["latest_at"].is_string() && all["load"]["free_memory"].is_number());
+    }
+    // An admin wants it now; the busy server doesn't keep it any more. Written to the audit log.
+    ok(Method::POST, format!("{job}/run"), None).await;
+    assert_eq!(icons::work(&st, true, load(90, 8)).await.unwrap(), 1);
+    let done = ok(Method::GET, job.clone(), None).await;
+    assert_eq!(
+        (&done["done"], &done["waiting"]),
+        (&json!(true), &Value::Null)
+    );
+    let icon = done["icon_sha256"].as_str().expect("icon").to_string();
+    let run = format!("{job}/run");
+    let (s, _) = call(&admin, Method::POST, &run, Some(ADMIN), None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "it no longer waits");
+    let asked: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM audit_log WHERE action = 'app.package_read_now'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(asked, 1);
+
+    // Every size is in the database, and a lost file comes back from there.
+    let sizes: Vec<(i32, Vec<u8>)> =
+        sqlx::query_as("SELECT px, picture FROM icon_pictures WHERE icon = $1 ORDER BY px DESC")
+            .bind(&icon)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert!(!sizes.is_empty());
+    let file = store.path(&icon).unwrap();
+    assert_eq!(std::fs::read(&file).unwrap(), sizes[0].1);
+    assert_eq!(icons::restore_files(&st).await.unwrap(), 0);
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(icons::restore_files(&st).await.unwrap(), 1);
+    assert_eq!(std::fs::read(&file).unwrap(), sizes[0].1);
+
+    // The assigned policy gets the icon in a new version, unless the setting is off.
+    let set = |on: bool| {
+        let v = json!({"values": {"app_icons.publish": on}});
+        ok(Method::PATCH, "/api/v1/settings".into(), Some(v))
+    };
+    set(false).await;
+    assert_eq!(publish(&st).await.unwrap(), 0);
+    set(true).await;
+    assert_eq!(publish(&st).await.unwrap(), 2);
+    assert_eq!(publish(&st).await.unwrap(), 0);
+    // One new version for both icons. Only the group on the latest version moved to it; the one
+    // left on the older version got nothing it wasn't given.
+    let at = |path: String| {
+        let on = ok(Method::GET, path, None);
+        async move { on.await["assignments"][0]["version"].clone() }
+    };
+    assert_eq!(at(groups[0].clone()).await, 1);
+    assert_eq!(at(groups[1].clone()).await, 3);
+    let newest: i64 =
+        sqlx::query_scalar("SELECT max(version) FROM policy_versions WHERE policy_id::text = $1")
+            .bind(&two)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(newest, 3);
+    let third = ok(Method::GET, format!("{two_versions}/3"), None).await;
+    for i in 0..2 {
+        let value = &third["policy"]["settings"][i]["value"];
+        assert_eq!(value["name"], format!("App {} of 2", i + 1));
+        assert_eq!(value["mdm"]["icon"]["sha256"], icon.as_str());
+    }
+    let v = |n: i32| ok(Method::GET, format!("{versions}/{n}"), None);
+    let (mut old, new) = (v(1).await, v(2).await);
+    for i in 0..2 {
+        let value = &new["policy"]["settings"][i]["value"];
+        assert_eq!(value["mdm"]["icon"]["sha256"], icon.as_str());
+        old["policy"]["settings"][i]["value"]["mdm"]["icon"] = value["mdm"]["icon"].clone();
+    }
+    // Nothing else changed.
+    assert_eq!(old["policy"]["settings"], new["policy"]["settings"]);
+    let now = ok(Method::GET, assigned, None).await;
+    assert!(now.to_string().contains("\"version\":2"), "{now}");
+
+    // A newer reader looks again, and so does the refresh where reading was cut short.
+    size(2896).await.unwrap();
+    assert_eq!(icons::find_work(&st).await.unwrap(), 0);
+    for old in [
+        "reader = 1",
+        "again = true, checked_at = now() - interval '31 days'",
+    ] {
+        sqlx::query(&format!("UPDATE package_icons SET {old}"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(icons::find_work(&st).await.unwrap(), 1, "{old}");
+        let j = ok(Method::GET, job.clone(), None).await;
+        assert_eq!(j["waiting"]["refresh"], true, "{j}");
+        // The icon stays meanwhile.
+        assert_eq!(j["icon_sha256"], icon.as_str());
+        assert_eq!(read_icons(&st).await, 1);
+        assert_eq!(icons::find_work(&st).await.unwrap(), 0);
+    }
+    // Storage that fails is tried again later, without losing the icon.
+    sqlx::query("UPDATE package_icons SET reader = 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    std::fs::rename(store.path(&deb).unwrap(), dir.join("away")).unwrap();
+    assert_eq!(icons::find_work(&st).await.unwrap(), 1);
+    read_icons(&st).await;
+    let j = ok(Method::GET, job.clone(), None).await;
+    assert_eq!(j["waiting"]["state"], "retry", "{j}");
+    assert_eq!(j["icon_sha256"], icon.as_str());
     let _ = std::fs::remove_dir_all(&dir);
 }

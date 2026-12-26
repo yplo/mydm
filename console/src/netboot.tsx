@@ -38,6 +38,8 @@ import { HardwareImport } from "./hardwareImport";
 import { fail, Msg, useLoad, type Flash } from "./pages";
 import { InnerLink, PlatformIcon, Empty, Note, Section, Status } from "./ui";
 import { fmtDateTime, t, tj, tn } from "./i18n";
+import { Picker } from "./picker";
+import { KnownPicker, plain } from "./knownPicker";
 
 interface Image {
   id: string;
@@ -1177,24 +1179,6 @@ const WINDOWS_EDITIONS = [
   "Windows 7 PROFESSIONAL", // i18n-ignore
   "Windows 7 ULTIMATE", // i18n-ignore
 ];
-const WINDOWS_TIMEZONES = [
-  "UTC",
-  "AUS Eastern Standard Time", // i18n-ignore
-  "Central Standard Time", // i18n-ignore
-  "China Standard Time", // i18n-ignore
-  "Eastern Standard Time", // i18n-ignore
-  "GMT Standard Time", // i18n-ignore
-  "India Standard Time", // i18n-ignore
-  "Korea Standard Time", // i18n-ignore
-  "Pacific Standard Time", // i18n-ignore
-  "Romance Standard Time", // i18n-ignore
-  "SE Asia Standard Time", // i18n-ignore
-  "Singapore Standard Time", // i18n-ignore
-  "Taipei Standard Time", // i18n-ignore
-  "Tokyo Standard Time", // i18n-ignore
-  "W. Europe Standard Time", // i18n-ignore
-];
-
 const BLANK_PROFILE: ProfileForm = {
   id: "",
   name: "",
@@ -1434,21 +1418,11 @@ function WindowsFields({
       <div className="form-grid">
         <label>
           {t("Edition")}
-          <input
-            list="windows-editions"
-            value={f.windows_edition}
-            placeholder={t("The image's Pro edition")}
-            onChange={(e) => setF({ ...f, windows_edition: e.target.value })}
-          />
+          <Picker choices={plain(WINDOWS_EDITIONS)} none={t("The image's Pro edition")} other value={f.windows_edition} onChange={(v) => setF({ ...f, windows_edition: v })} />
         </label>
         <label>
           {t("Windows time zone")}
-          <input
-            list="windows-timezones"
-            value={f.windows_timezone}
-            placeholder="UTC" /* i18n-ignore */
-            onChange={(e) => setF({ ...f, windows_timezone: e.target.value })}
-          />
+          <KnownPicker source="windows_time_zone" none="UTC" value={f.windows_timezone} onChange={(v) => setF({ ...f, windows_timezone: v })} />
         </label>
         <label>
           {t("Product key (optional)")}
@@ -1463,16 +1437,6 @@ function WindowsFields({
           />
         </label>
       </div>
-      <datalist id="windows-editions">
-        {WINDOWS_EDITIONS.map((e) => (
-          <option key={e} value={e} />
-        ))}
-      </datalist>
-      <datalist id="windows-timezones">
-        {WINDOWS_TIMEZONES.map((z) => (
-          <option key={z} value={z} />
-        ))}
-      </datalist>
       <p className="hint">
         {t(
           "The edition must be in the ISO, with the name Windows setup shows for it.",
@@ -1728,10 +1692,7 @@ function ProfileEditor({
         <div className="form-grid">
           <label>
             {t("Time zone")}
-            <input
-              value={f.timezone}
-              onChange={(e) => setF({ ...f, timezone: e.target.value })}
-            />
+            <KnownPicker source="time_zone" value={f.timezone} onChange={(v) => setF({ ...f, timezone: v })} />
           </label>
           <label>
             {t("Locale")}

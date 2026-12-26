@@ -37,6 +37,18 @@
       "description": "The CA certificate, as base64 DER; in the console, import a PEM, CER, DER or P12 file or paste its text. It goes by its common name (CN).",
       "title": "Certificate",
       "x-editor": "certificate"
+    },
+    "mdm": {
+      "type": "object",
+      "title": "MyDM",
+      "properties": {
+        "trust_anyway": {
+          "type": "boolean",
+          "title": "Trust it anyway",
+          "x-editor": "tick",
+          "description": "Only for a certificate that isn't self-signed, such as an intermediate you trust on purpose. Without it, publishing refuses it."
+        }
+      }
     }
   }
 }

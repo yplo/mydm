@@ -26,10 +26,23 @@ export interface Found {
   skip?: "not_ca" | "have";
 }
 
+/** Whether an entry must be a real root: it goes to the root store without "Trust it anyway"
+ * (in `mdm` on the setting for phones alone, `android.ca_certificate@1`). */
+export function isRoot(entry: object): boolean {
+  const e = entry as { store?: unknown; trust_anyway?: unknown; mdm?: { trust_anyway?: unknown } };
+  return e.store !== "intermediate" && e.trust_anyway !== true && e.mdm?.trust_anyway !== true;
+}
+
+/** An entry with another certificate in it: "Trust it anyway" was said about the one before. */
+export function withCertificate<T extends object>(entry: T, field: string, x509: string | undefined): T {
+  const { [field]: _old, trust_anyway: _tick, mdm: _phone, ...rest } = entry as { [k: string]: unknown };
+  return (x509 === undefined ? rest : { ...rest, [field]: x509 }) as T;
+}
+
 /** An entry of a certificate list with an imported certificate in it: its store goes with the
  * certificate, or an intermediate would stay in the root store, the default. */
 export function withImported<T extends object>(entry: T, field: string, f: Pick<Found, "x509" | "store">): T & { store: Found["store"] } {
-  return { ...entry, [field]: f.x509, store: f.store };
+  return { ...withCertificate(entry, field, f.x509), store: f.store };
 }
 
 /** Sorts what a file holds: roots, intermediates (also cross-signed ones), and what is left out. */

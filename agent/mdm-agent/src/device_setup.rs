@@ -80,6 +80,24 @@ impl Entry {
         self.set(State::Failed, Some(why), now);
     }
 
+    /// What the package manager pulled in with the recipe's packages is the agent's too, so that
+    /// removing them later isn't refused because a package that came with them depends on them
+    /// (lab run on Hyper-V, 25 Dec 2026: Ubuntu's kernel tools depend on
+    /// `linux-cloud-tools-common`). `before` is the list from before the install; without one (the
+    /// package manager didn't answer) nothing is added. Never a kernel, which the machine may be
+    /// running by now, nor a signing key the package manager imported.
+    fn own_pulled_in(&mut self, sys: &dyn Sys, f: Family, before: Option<Vec<String>>) {
+        let (Some(before), Some(after)) = (before, all_installed(sys, f)) else {
+            return;
+        };
+        for p in after {
+            if before.binary_search(&p).is_err() && !self.installed.contains(&p) && !never_ours(&p)
+            {
+                self.installed.push(p);
+            }
+        }
+    }
+
     /// An installation ended, one way or another: what is there now and wasn't before is ours.
     fn own_pending(&mut self, sys: &dyn Sys, f: Family) {
         for p in std::mem::take(&mut self.pending) {
@@ -130,7 +148,20 @@ fn relevant(sys: &dyn Sys, r: &Recipe) -> bool {
 }
 
 fn present(sys: &dyn Sys, r: &Recipe) -> bool {
-    r.files.iter().any(|f| sys.path_exists(Path::new(f)))
+    r.files.iter().any(|f| sys.path_exists(Path::new(f))) && kernel_parts_there(sys, r)
+}
+
+/// The running kernel's packages of `r` (`Recipe::kernel`) are installed where the distribution
+/// has them, so a kernel update brings them again.
+fn kernel_parts_there(sys: &dyn Sys, r: &Recipe) -> bool {
+    if r.kernel.is_empty() || family(sys) != Family::Debian {
+        return true;
+    }
+    let base = r.packages(Family::Debian).len();
+    packages_of(sys, r, Family::Debian)
+        .iter()
+        .skip(base)
+        .all(|p| installed(sys, Family::Debian, p))
 }
 
 /// Whether the recipe's files are there, whoever installed them.
@@ -239,7 +270,7 @@ fn prepare_with(
         .filter(|r| serves(r, merged) && relevant(sys, r))
     {
         let mut e = book.remove(r.id).unwrap_or_default();
-        e.packages = r.packages(fam).iter().map(|p| p.to_string()).collect();
+        e.packages = packages_of(sys, r, fam);
         if decide(sys, r, rules.of(r), fam, &mut e, now) {
             // Written down before anything is installed.
             book.insert(r.id.into(), e.clone());
@@ -345,9 +376,9 @@ fn decide(
             return false;
         }
     }
-    for p in r.packages(fam) {
-        if !installed(sys, fam, p) && !e.pending.iter().any(|x| x == p) {
-            e.pending.push(p.to_string());
+    for p in packages_of(sys, r, fam) {
+        if !installed(sys, fam, &p) && !e.pending.contains(&p) {
+            e.pending.push(p);
         }
     }
     e.set(State::SettingUp, None, now);
@@ -368,21 +399,34 @@ fn ready(sys: &dyn Sys, e: &mut Entry, now: DateTime<Utc>) {
 }
 
 fn set_up(dir: &Path, sys: &dyn Sys, r: &Recipe, fam: Family, e: &mut Entry, now: DateTime<Utc>) {
-    let what: Vec<&str> = r
-        .packages(fam)
-        .iter()
-        .copied()
-        .filter(|p| !installed(sys, fam, p))
-        .collect();
+    let missing = |sys: &dyn Sys| -> Vec<String> {
+        packages_of(sys, r, fam)
+            .into_iter()
+            .filter(|p| !installed(sys, fam, p))
+            .collect()
+    };
+    let what = missing(sys);
     tracing::info!(recipe = r.id, packages = %what.join(" "), "setting up what a setting needs");
-    let mut done = install(sys, fam, &what);
+    let before = all_installed(sys, fam);
+    let mut done = install(sys, fam, &refs(&what));
+    let mut what = what;
     if done.is_err() && fam == Family::Debian {
         // A run cut short, or package lists that are missing or old (a fresh cloud image).
         let _ = sys.run("dpkg", &["--configure", "-a"]);
         let _ = sys.run("apt-get", &["update", "-q"]);
-        done = install(sys, fam, &what);
+        // the running kernel's package may be known only now
+        for p in missing(sys) {
+            if !e.pending.contains(&p) {
+                e.pending.push(p.clone());
+            }
+            if !what.contains(&p) {
+                what.push(p);
+            }
+        }
+        done = install(sys, fam, &refs(&what));
     }
     e.own_pending(sys, fam);
+    e.own_pulled_in(sys, fam, before);
     if let Err(why) = done {
         return e.fail(clip(&why), now);
     }
@@ -402,6 +446,10 @@ fn set_up(dir: &Path, sys: &dyn Sys, r: &Recipe, fam: Family, e: &mut Entry, now
         Err(err) => why = format!("{why}; removing it again: {err}"),
     }
     e.fail(clip(&why), now);
+}
+
+fn refs(w: &[String]) -> Vec<&str> {
+    w.iter().map(String::as_str).collect()
 }
 
 /// Package managers can be long-winded: the end says what went wrong.
@@ -467,6 +515,84 @@ pub fn settle(
         }
     }
     report(&before) != report(&book)
+}
+
+/// The recipe's packages on this family, with those named after the running kernel where the
+/// distribution has one for it (`Recipe::kernel`).
+fn packages_of(sys: &dyn Sys, r: &Recipe, fam: Family) -> Vec<String> {
+    let mut out: Vec<String> = r.packages(fam).iter().map(|p| p.to_string()).collect();
+    if fam != Family::Debian || r.kernel.is_empty() {
+        return out;
+    }
+    let release = sys
+        .run("uname", &["-r"])
+        .ok()
+        .filter(|o| o.ok())
+        .map(|o| o.stdout.trim().to_string())
+        .unwrap_or_default();
+    // a release is letters, digits, dots and hyphens; anything else names no package
+    if release.is_empty()
+        || !release
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'))
+    {
+        return out;
+    }
+    for prefix in r.kernel {
+        let p = format!("{prefix}{release}");
+        let known = installed(sys, fam, &p)
+            || sys
+                .run("apt-cache", &["show", "--no-all-versions", &p])
+                .is_ok_and(|o| o.ok() && o.stdout.contains("Package:"));
+        if known {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// Packages the agent never counts as its own, whatever brought them: kernels (the machine may
+/// start from one by now) and `gpg-pubkey`, rpm's entries for imported signing keys.
+fn never_ours(p: &str) -> bool {
+    p == "gpg-pubkey"
+        || p == "kernel"
+        || [
+            "kernel-",
+            "linux-image-",
+            "linux-modules-",
+            "linux-headers-",
+            "linux-signed-",
+        ]
+        .iter()
+        .any(|k| p.starts_with(k))
+}
+
+/// Every installed package by name, sorted; `None` when the package manager doesn't answer.
+fn all_installed(sys: &dyn Sys, f: Family) -> Option<Vec<String>> {
+    let o = match f {
+        Family::Debian => sys.run("dpkg-query", &["-W", "-f=${db:Status-Abbrev} ${Package}\n"]),
+        Family::Other => return None,
+        _ => sys.run("rpm", &["-qa", "--qf", "%{NAME}\n"]),
+    }
+    .ok()
+    .filter(|o| o.ok())?;
+    let mut v: Vec<String> = o
+        .stdout
+        .lines()
+        .filter_map(|l| match f {
+            // `ii ` = installed; half-removed packages leave `rc`
+            Family::Debian => l.strip_prefix("ii ").map(str::trim),
+            _ => Some(l.trim()),
+        })
+        .filter(|p| !p.is_empty())
+        .map(str::to_string)
+        .collect();
+    if v.is_empty() {
+        return None;
+    }
+    v.sort();
+    v.dedup();
+    Some(v)
 }
 
 /// Remove the packages the agent installed for `r`, unless they are in use by now.
@@ -616,7 +742,7 @@ pub fn section(dir: &Path, sys: &dyn Sys) -> Option<Value> {
                 } else {
                     State::NotNeeded
                 },
-                packages: x.packages(fam).iter().map(|p| p.to_string()).collect(),
+                packages: packages_of(sys, x, fam),
                 ..RecipeReport::default()
             });
         }
@@ -1036,6 +1162,85 @@ mod tests {
         );
         take_back(&sys, r, &mut entry()).unwrap();
         assert_eq!(count(&sys, "apt-get remove"), 1);
+    }
+
+    #[test]
+    fn the_running_kernels_tools_come_with_ubuntus_hyper_v_daemons() {
+        let r = recipe("linux-cloud-tools").unwrap();
+        let k = "linux-cloud-tools-6.8.0-147-generic";
+        let sys = FakeSys::new(Platform::Linux);
+        sys.answer("uname -r", 0, "6.8.0-147-generic\n");
+        assert_eq!(
+            packages_of(&sys, r, Family::Debian),
+            ["linux-cloud-tools-common"],
+            "not in the package lists (yet): left out"
+        );
+        sys.answer(
+            &format!("apt-cache show --no-all-versions {k}"),
+            0,
+            &format!("Package: {k}\n"),
+        );
+        assert_eq!(
+            packages_of(&sys, r, Family::Debian),
+            ["linux-cloud-tools-common", k]
+        );
+        // Another family, another recipe or a release that names no package: nothing added.
+        assert!(packages_of(&sys, r, Family::Rhel).is_empty());
+        let h = recipe("hyperv-daemons").unwrap();
+        assert_eq!(packages_of(&sys, h, Family::Debian), ["hyperv-daemons"]);
+        sys.answer("uname -r", 0, "6.8; rm -rf /\n");
+        assert_eq!(packages_of(&sys, r, Family::Debian).len(), 1);
+
+        // Present only with the running kernel's tools: after a kernel update they come again.
+        sys.answer("uname -r", 0, "6.8.0-147-generic\n");
+        sys.put("/etc/os-release", "ID=ubuntu\nID_LIKE=debian\n");
+        sys.put("/usr/sbin/hv_kvp_daemon", "");
+        assert!(!present(&sys, r));
+        sys.answer(
+            &format!("dpkg-query -W -f=${{Status}} {k}"),
+            0,
+            "install ok installed",
+        );
+        assert!(present(&sys, r));
+    }
+
+    #[test]
+    fn what_came_with_the_packages_is_the_agents_too() {
+        let sys = FakeSys::new(Platform::Linux);
+        let q = "dpkg-query -W -f=${db:Status-Abbrev}";
+        sys.answer(q, 0, "ii  base-files\nrc  old-conf\n");
+        let before = all_installed(&sys, Family::Debian);
+        assert_eq!(before.as_deref(), Some(&["base-files".to_string()][..]));
+        sys.answer(
+            q,
+            0,
+            "ii  base-files\nii  linux-cloud-tools-common\nii  linux-cloud-tools-6.8.0-163-generic\n\
+             ii  linux-image-6.8.0-163-generic\nii  linux-modules-6.8.0-163-generic\nrc  old-conf\n",
+        );
+        let mut e = Entry {
+            installed: vec!["linux-cloud-tools-common".into()],
+            ..Entry::default()
+        };
+        e.own_pulled_in(&sys, Family::Debian, before);
+        assert_eq!(
+            e.installed,
+            [
+                "linux-cloud-tools-common",
+                "linux-cloud-tools-6.8.0-163-generic"
+            ]
+        );
+        // rpm lists an imported signing key as a package; it is never the agent's either.
+        let rpm = "rpm -qa";
+        sys.answer(rpm, 0, "bash\n");
+        let before = all_installed(&sys, Family::Rhel);
+        sys.answer(rpm, 0, "bash\ngpg-pubkey\nhypervkvpd\nkernel-core\n");
+        let mut e = Entry::default();
+        e.own_pulled_in(&sys, Family::Rhel, before);
+        assert_eq!(e.installed, ["hypervkvpd"]);
+        // No list from before the installation: nothing is taken for the agent's.
+        let mut e = Entry::default();
+        e.own_pulled_in(&sys, Family::Debian, None);
+        assert!(e.installed.is_empty());
     }
 
     #[test]

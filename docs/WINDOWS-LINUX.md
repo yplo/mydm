@@ -277,7 +277,8 @@ a new install command with `--reenroll` at the end (`-Reenroll` on Windows).
 On Windows 10 (1809 and later) and 11 the window has its pages on the left, like the App Store, and
 follows Windows' light or dark mode. Windows 7 to 8.1 have an older window with the same tabs and
 rows in the look of that Windows (Ctrl+Tab switches tabs). On Linux the tray opens it as a page in
-the browser, like the web App Store.
+the browser, like the web App Store, or in a window of its own where no browser is installed
+([Desktops](#desktops)).
 
 ![The MyDM window's Status tab on Ubuntu GNOME](images/linux-tray-info-status.png)
 
@@ -307,9 +308,16 @@ The tray menu is the same on every desktop: Windows, KDE Plasma, GNOME, Xfce and
 tray area. On GNOME the icon needs the AppIndicator extension (Ubuntu turns it on; the .rpm installs
 it where GNOME is installed, and the .deb suggests it). Without it the tray says once how to turn it
 on, **MyDM App Store** in the applications menu (Start menu on Windows) opens the store, and **MyDM** there opens Device status on every
-desktop. Device status opens as a page in an app window of the browser; where no browser can be
-started it is a dialog with **Sync now** (kdialog on KDE, zenity on GNOME and others). On Cinnamon
+desktop. Device status and the App Store open as pages in an app window of the browser. On Cinnamon
 the menu opens with a right-click on the icon.
+
+**Without a web browser** (for example Ubuntu with its Firefox snap removed) both open in a window of
+their own, drawn by the desktop's WebKitGTK. That needs `python3-gi` and `gir1.2-webkit2-4.1` on Debian
+and Ubuntu, `python3-gobject` and `webkit2gtk4.1` on Fedora; the Ubuntu 26.04 desktop we checked had
+them. Where they are missing too, Device status is a dialog with **Sync now** (kdialog on KDE, zenity on
+GNOME and others), and the App Store says that it needs a browser.
+
+![The App Store in its own window on Ubuntu 26.04 without a browser (sample data)](images/linux-store-own-window.png)
 
 The wallpaper in these pictures comes from the demo policy (`desktop.branding@1`), which sets it on
 GNOME, Cinnamon and MATE, and on KDE Plasma at the next sign-in. The Plasma pictures were taken
@@ -373,7 +381,8 @@ Finding one by category or by what is installed:
 **Which store opens.** On Windows 10 1809 and later the store is a WinUI 3 app installed with the
 agent (`store\MyDM.Store.exe`). On Linux, and on older Windows or when the MSI was built without
 it, the tray serves the same store as a web page on a local address and opens it as an app window
-of Microsoft Edge or Chromium, or in the default browser. Only the browser the tray opened can use
+of Microsoft Edge or Chromium, in the default browser, or, on Linux without a browser, in
+[a window of its own](#desktops). Only the browser or window the tray opened can use
 that page: each opening carries a one-time address, and the page can only ask the agent for what
 the store shows.
 
@@ -405,7 +414,7 @@ store gets an **Unapproved apps** page (a **Show unapproved apps** switch in the
 older Windows store and on Android). It searches the packages your feeds hold (Chocolatey
 and winget for Windows, apt and rpm repositories for Linux, F-Droid for Android), for the device's platform only and
 never anything on the blocklist. People can't install these; they pick **Request**, say why, and
-the request waits under **App store requests** under the console's **Apps → Updates**.
+the request waits in the console under **Apps → Catalog → App Store requests**.
 **Approve** tracks the package, so its newest version goes through the usual quarantine and
 approval before you offer it with **Add to a policy**; **Deny** sends a note the store shows. Every
 open request for the same app is decided at once. Listing unapproved apps needs the connection to
@@ -956,7 +965,7 @@ Add these settings to a policy (Policies page) and assign it to the device's gro
 | `windows.admin_templates@1` | Any Administrative Template policy by name (Windows, Edge, Office, Chrome or any ADMX you import under Admin Templates), Enabled or Disabled with its options, for the computer or every user; written into local group policy like `windows.group_policy@1` | - |
 | `windows.security_policy@1` | Security Settings: password and lockout policy, Administrator and Guest accounts, user rights, advanced audit policy, registry security options | - |
 | `windows.updates@1` | Offline scan against Microsoft's update catalog (wsusscn2.cab from the content store): reports missing (security) updates without contacting Microsoft, and installs approved ones through Windows Update itself (they show in Windows Update history); the client that installed them is recorded as "MyDM agent", and they install with the PC cut off from the internet, since the files come from the MDM. Approved updates install after a deferral (**Defer installs**, 3 days by default, or per update) | - |
-| `windows.update_source@1` | Points Windows Update at MyDM's built-in WSUS endpoint: Windows Update then installs only the updates approved in **Windows updates**, downloading them from MyDM, and optionally never contacts Microsoft. The previous Windows Update settings come back when the setting is dropped | - |
+| `windows.update_source@1` | Points Windows Update at MyDM's built-in WSUS endpoint: Windows Update then installs only the updates approved in **Windows updates**, downloading them from MyDM, and optionally never contacts Microsoft. When the address changes, the agent restarts the Windows Update service so that it is used at once, but never while Windows installs updates. The previous Windows Update settings come back when the setting is dropped | - |
 | `windows.driver_updates@1` | Driver updates approved on the **Driver updates** page, installed from MyDM only where the PC has hardware the driver fits and an older driver (by the drivers' dates, not their version numbers), never over a driver from the maker's own installer ([how it decides](DRIVER-UPDATES.md#which-drivers-get-replaced)); rolled back from the same page. Drivers you **Offer** instead show in the tray's **App store** on those PCs, as an update of the driver in use, and install when the user picks them. Kept by the server in a policy per group (`Drivers: <group>`): you don't add it yourself. Windows Update stops installing drivers on its own | - |
 | `windows.remove_apps@1` | Removes preinstalled or unwanted apps: Store apps for every user and for new users, and desktop programs (OneDrive, Microsoft 365 / Office) through their silent uninstallers; removes them again if they come back | Removed apps are not reinstalled |
 | `windows.pinned_apps@1` | Sets the apps pinned to the taskbar for every user at their next sign-in, so removed apps don't stay pinned (Windows unpins removed apps from Start by itself), and with **Unpin everything from Start** empties Start once for every existing user and for new users, including the LinkedIn, WhatsApp and Get Started placeholders; users can still pin and unpin afterwards | - |
@@ -967,7 +976,7 @@ Add these settings to a policy (Policies page) and assign it to the device's gro
 | `mdm.disk_encryption@1` | BitLocker turned on, TPM or TPM + startup PIN | LUKS2 root: recovery key escrowed, TPM or TPM + PIN enrolled |
 | `desktop.temporary_admin@1` | Users ask for local admin rights for a while; approved in the console or automatically for listed accounts and groups; removed when the time is up | Same, as a sudo rule |
 | `desktop.firewall@1` | Windows Defender Firewall on, incoming connections blocked by default, allow and block rules | Same, in an nftables table of its own |
-| `desktop.ca_certificates@1` | Company CA certificates in the machine's trusted root or intermediate store. **Import from file** takes PEM, CRT, CER, DER, P12 and PFX files, also with several certificates: it shows what the file holds and adds its CA certificates as root or intermediate. A P12 file's password and private key never leave your browser. You can also paste a certificate. Its name is its common name (CN). Tick **Android** to put the trusted roots on phones too | Same, in the system trust store |
+| `desktop.ca_certificates@1` | Company CA certificates in the machine's trusted root or intermediate store. **Import from file** takes PEM, CRT, CER, DER, P12 and PFX files, also with several certificates: it shows what the file holds and adds its CA certificates as root or intermediate. A P12 file's password and private key never leave your browser. You can also paste a certificate. Its name is its common name (CN). A trusted root must be self-signed: tick **Trust it anyway** to trust another CA certificate as a root on purpose. Tick **Android** to put the trusted roots on phones too | Same, in the system trust store |
 | `desktop.network@1` | Wi-Fi profile for all users (open, WPA2, WPA3 personal); enterprise and wired 802.1X planned | Wi-Fi (open, WPA2/WPA3 personal and enterprise) and wired 802.1X (PEAP, EAP-TTLS) as NetworkManager connections |
 | `desktop.time@1` | Time servers (Windows Time service) and time zone | Time servers (chrony or systemd-timesyncd) and time zone |
 | `desktop.applications@1` | Install, update or remove an application from an MSI or a silent EXE | Same from a .deb or .rpm |

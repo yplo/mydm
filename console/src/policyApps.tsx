@@ -11,8 +11,9 @@ import { api, type Group, type Setting } from "./api";
 import { AppIcon } from "./appIcon";
 import { fail, Msg, useLoad, type Flash } from "./pages";
 import { InnerLink, Empty, Note, Section, Status } from "./ui";
-import { t, tn } from "./i18n";
+import { fmtDateTime, t, tn } from "./i18n";
 import type { CatalogApp } from "./apps";
+import { ruleLine } from "./approvalFollow";
 import { PackageName } from "./feedPackage";
 import { modeLabel, modeOf } from "./policyAppRow";
 
@@ -31,6 +32,8 @@ export function appModeLabel(type: string): string {
       return t("Offer in the app store");
     case "windows.vm_guest_app@1":
       return t("Virtual machines only");
+    case "linux.helm_release@1":
+      return t("Helm app: updated with its settings kept");
     case "android.applications@1":
       return t("Android app");
     default:
@@ -79,6 +82,13 @@ export function waitingApps(policyId: string, catalog: CatalogApp[], settings: S
   });
 }
 
+/** How many apps wait to go into each policy, by policy id, for the list of policies. */
+export function waitingCounts(catalog: CatalogApp[]): Map<string, number> {
+  const n = new Map<string, number>();
+  for (const w of catalog.flatMap((a) => a.waiting_policies ?? [])) if (w.status === "waiting" || w.status === "failed") n.set(w.policy_id, (n.get(w.policy_id) ?? 0) + 1);
+  return n;
+}
+
 /** Where a waiting app stands and what happens next: `label` for the pill, `next` for the admin. */
 export function waitingState(app: CatalogApp, add: Waiting): { value: string; label: string; until?: string; next: string } {
   const src = app.sources?.[0];
@@ -90,7 +100,7 @@ export function waitingState(app: CatalogApp, add: Waiting): { value: string; la
       return {
         value: "pending",
         label: t("In quarantine"),
-        until: add.ready_at ? t("Until {when}.", { when: new Date(add.ready_at).toLocaleString() }) : undefined,
+        until: add.ready_at ? t("Until {when}.", { when: fmtDateTime(add.ready_at) }) : undefined,
         next: alone ? t("Then it is approved and goes into a new version of the policy by itself. Move the device groups to that version.") : t("Then approve it: it goes into a new version of the policy. Move the device groups to that version."),
       };
     case "ready":
@@ -102,6 +112,29 @@ export function waitingState(app: CatalogApp, add: Waiting): { value: string; la
   }
 }
 
+/** A waiting app among the policy's settings: listed from the moment it is added, though devices get
+ * it only once a version is approved. Its actions are in the list of apps above. */
+export function WaitingAppRow({ app, add }: { app: CatalogApp; add: Waiting }) {
+  const w = waitingState(app, add);
+  return (
+    <div className="policy-app-row">
+      <AppIcon appId={app.id} sha={app.icon_sha256} size={28} />
+      <div className="policy-app-name">
+        <InnerLink href={`#/app/${app.id}`}>
+          <strong>{app.name}</strong>
+        </InnerLink>
+        <div className="small-text">
+          <PackageName app={app} />
+        </div>
+        {add.version && <div className="small-text muted">{t("waiting: {version}", { version: add.version })}</div>}
+      </div>
+      <span>{waitingModeLabel(add.mode)}</span>
+      <Status value={w.value} label={w.label} />
+      <div className="small-text muted mode-hint">{[t("Not on devices yet."), w.until, w.next].filter(Boolean).join(" ")}</div>
+    </div>
+  );
+}
+
 /** Whether the published version already has this app the way the editor does. */
 export function isPublished(s: Setting, published: Setting[] | null): boolean {
   const same = (a: Setting) => JSON.stringify([a.type, a.id, (a.value as { action?: string } | null)?.action, (a.value as { installType?: string } | null)?.installType, (a.value as { mdm?: { app_id?: string } } | null)?.mdm?.app_id]);
@@ -110,6 +143,14 @@ export function isPublished(s: Setting, published: Setting[] | null): boolean {
 
 export function inPolicyLabel(s: Setting, published: Setting[] | null, version?: number | null): string {
   return version && isPublished(s, published) ? t("In v{version}", { version }) : t("In the next version, publish to apply");
+}
+
+/** Apps the published version has and the editor doesn't: taken out, but devices keep them until the
+ * next version is published. */
+export function removedApps(settings: Setting[], published: Setting[] | null, catalog: CatalogApp[]): CatalogApp[] {
+  const here = new Set(settings.map((s) => appOfSetting(s, catalog)?.id));
+  const gone = (published ?? []).map((s) => appOfSetting(s, catalog)).filter((a): a is CatalogApp => !!a && !here.has(a.id));
+  return [...new Map(gone.map((a) => [a.id, a])).values()];
 }
 
 /** The apps in the policy's settings, with their rollout controls. Remove takes the setting out of
@@ -147,6 +188,7 @@ export function PolicyApps({
   const [msg, setMsg] = useState<Flash>(null);
   const rows = settings.map((s, i) => ({ s, i, app: catalog ? appOfSetting(s, catalog) : undefined })).filter((r) => r.app);
   const waiting = waitingApps(policyId, catalog ?? [], settings);
+  const removed = removedApps(settings, published, catalog ?? []);
   const act = async (what: () => Promise<Flash>) => {
     try {
       setMsg(await what());
@@ -182,8 +224,8 @@ export function PolicyApps({
         }
       >
         {err && <Note tone="bad">{err}</Note>}
-        {catalog && rows.length === 0 && waiting.length === 0 && <Empty icon={AppWindow}>{t("No catalog apps in this policy. Add them from the catalog with Add to policy.")}</Empty>}
-        {rows.length + waiting.length > 0 && (
+        {catalog && rows.length + waiting.length + removed.length === 0 && <Empty icon={AppWindow}>{t("No catalog apps in this policy. Add them from the catalog with Add to policy.")}</Empty>}
+        {rows.length + waiting.length + removed.length > 0 && (
           <div className="table-scroll">
             <table>
               <thead>
@@ -195,6 +237,73 @@ export function PolicyApps({
                 </tr>
               </thead>
               <tbody>
+                {removed.map((app) => (
+                  <tr key={`removed-${app.id}`}>
+                    <td>
+                      <div className="device-cell">
+                        <span className="row-icon">
+                          <AppIcon appId={app.id} sha={app.icon_sha256} size={20} />
+                        </span>
+                        <InnerLink href={`#/app/${app.id}`}>
+                          <strong>{app.name}</strong>
+                        </InnerLink>
+                      </div>
+                      <div className="small-text">
+                        <PackageName app={app} />
+                      </div>
+                    </td>
+                    <td>{t("Still in v{version}", { version: version ?? "" })}</td>
+                    <td>
+                      <Status value="pending" label={t("Removed when you publish")} />
+                      <div className="small-text muted">{t("Publish the policy, then move the device groups to the new version.")}</div>
+                    </td>
+                    <td />
+                  </tr>
+                ))}
+                {waiting.map(({ app, add }) => {
+                  const w = waitingState(app, add);
+                  return (
+                    <tr key={app.id}>
+                      <td>
+                        <div className="device-cell">
+                          <span className="row-icon">
+                            <AppIcon appId={app.id} sha={app.icon_sha256} size={20} />
+                          </span>
+                          <InnerLink href={`#/app/${app.id}`}>
+                            <strong>{app.name}</strong>
+                          </InnerLink>
+                        </div>
+                        <div className="small-text">
+                          <PackageName app={app} />
+                        </div>
+                        {add.version && <div className="small-text muted">{t("waiting: {version}", { version: add.version })}</div>}
+                      </td>
+                      <td>{waitingModeLabel(add.mode)}</td>
+                      <td>
+                        <Status value={w.value} label={w.label} />
+                        {w.until && <div className="small-text">{w.until}</div>}
+                        {w.next && <div className="small-text muted">{w.next}</div>}
+                      </td>
+                      <td>
+                        <div className="row">
+                          <InnerLink className="button" title={t("Approval, quarantine and rollout per group")} href={`#/app/${app.id}`}>
+                            <Hourglass size={16} aria-hidden="true" /> {t("Review")}
+                          </InnerLink>
+                          {canApprove && add.version && add.status === "waiting" && add.version_status !== "needs_review" && (
+                            <button disabled={unsaved} title={unsaved ? t("Publish or discard your changes to this policy first.") : undefined} onClick={() => approve(app, add)}>
+                              <Check size={16} aria-hidden="true" /> {add.version_status === "ready" ? t("Approve") : t("Approve early")}
+                            </button>
+                          )}
+                          {canPublish && (
+                            <button className="icon-only" title={t("Don't add it to this policy")} aria-label={t("Remove {name} from this policy", { name: app.name })} onClick={() => cancel(app)}>
+                              <Trash2 aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
                 {rows.map(({ s, i, app }) => {
                   const a = app!;
                   const src = a.sources?.[0];
@@ -226,7 +335,10 @@ export function PolicyApps({
                         ) : src.halted_reason ? (
                           <Status value="failed" label={t("Paused")} />
                         ) : (
-                          <Status value="active" label={src.approval === "manual" ? t("Manual approval") : t("Automatic")} />
+                          // A rule for versions to come, so no tick: nothing about it is done or waiting.
+                          <span className="small-text muted">
+                            {ruleLine(src)}
+                          </span>
                         )}
                       </td>
                       <td>
@@ -281,50 +393,6 @@ export function PolicyApps({
                           <button className="icon-only" title={t("Remove from this policy (publish to apply)")} aria-label={t("Remove {name} from this policy", { name: a.name })} onClick={() => onRemove(i)}>
                             <Trash2 aria-hidden="true" />
                           </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-                {waiting.map(({ app, add }) => {
-                  const w = waitingState(app, add);
-                  return (
-                    <tr key={app.id}>
-                      <td>
-                        <div className="device-cell">
-                          <span className="row-icon">
-                            <AppIcon appId={app.id} sha={app.icon_sha256} size={20} />
-                          </span>
-                          <InnerLink href={`#/app/${app.id}`}>
-                            <strong>{app.name}</strong>
-                          </InnerLink>
-                        </div>
-                        <div className="small-text">
-                          <PackageName app={app} />
-                        </div>
-                        {add.version && <div className="small-text muted">{t("waiting: {version}", { version: add.version })}</div>}
-                      </td>
-                      <td>{waitingModeLabel(add.mode)}</td>
-                      <td>
-                        <Status value={w.value} label={w.label} />
-                        {w.until && <div className="small-text">{w.until}</div>}
-                        {w.next && <div className="small-text muted">{w.next}</div>}
-                      </td>
-                      <td>
-                        <div className="row">
-                          <InnerLink className="button" title={t("Approval, quarantine and rollout per group")} href={`#/app/${app.id}`}>
-                            <Hourglass size={16} aria-hidden="true" /> {t("Review")}
-                          </InnerLink>
-                          {canApprove && add.version && add.status === "waiting" && add.version_status !== "needs_review" && (
-                            <button disabled={unsaved} title={unsaved ? t("Publish or discard your changes to this policy first.") : undefined} onClick={() => approve(app, add)}>
-                              <Check size={16} aria-hidden="true" /> {add.version_status === "ready" ? t("Approve") : t("Approve early")}
-                            </button>
-                          )}
-                          {canPublish && (
-                            <button className="icon-only" title={t("Don't add it to this policy")} aria-label={t("Remove {name} from this policy", { name: app.name })} onClick={() => cancel(app)}>
-                              <Trash2 aria-hidden="true" />
-                            </button>
-                          )}
                         </div>
                       </td>
                     </tr>

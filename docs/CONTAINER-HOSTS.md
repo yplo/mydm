@@ -12,6 +12,7 @@ Turn a Linux or Windows machine into a container host, and a Linux one into a Gi
   - [Jobs](#jobs)
   - [Rolling the token](#rolling-the-token)
 - [Other apps on k3s](#other-apps-on-k3s)
+- [Updating Helm apps you installed yourself](#updating-helm-apps-you-installed-yourself)
 - [A Windows host](#a-windows-host)
 - [Docker, Podman and build tools on the machine](#docker-podman-and-build-tools-on-the-machine)
 - [Taking it off again](#taking-it-off-again)
@@ -88,6 +89,43 @@ sudo k3s kubectl -n gitlab-runner rollout restart deployment gitlab-runner
 **App on Kubernetes (Helm chart)** installs any Helm chart: its repository, name and version, its values, limits for the namespace and the secrets it waits for. For devices without internet, upload the chart as a `.tgz` file (700 KB at most). Give each app a namespace of its own.
 
 **Seeing what runs:** the device's page, Inventory, **Containers** lists the k3s cluster with its nodes, its Helm apps with their chart version and state, its workloads and the pods that run now, build jobs included. That also works for a k3s and apps you installed yourself, and for other Kubernetes distributions ([Web admin guide](WEB-ADMIN.md#devices)).
+
+## Updating Helm apps you installed yourself
+
+MyDM can update a Helm app that is already on a cluster, such as a GitLab Runner installed with `helm install`, and keep the settings it was installed with. The device has to run the cluster's control plane (k3s, RKE2, k0s, MicroK8s, kubeadm).
+
+1. **Track.** Open the device, **Inventory**. **Helm apps** lists every app with its chart and version. **Track** watches the publisher's own chart repository for new versions and changes nothing on the device. For a chart MyDM doesn't know, add its repository under **Settings → App feeds** (kind **Helm chart repository**) and track the chart on its feed page.
+2. **Manage.** Choose the policy and where updates come from. The app stays on the version it runs.
+3. **Approve.** New versions wait out the quarantine and then for you, on the app's page under **Apps → App updates**. From there the rules are the same as for other apps: rollout per group, pins, business hours, roll back.
+
+What happens on the device:
+
+```mermaid
+stateDiagram-v2
+  [*] --> Waiting: an approved version reaches the device
+  Waiting: Pending
+  Waiting --> Updating: business hours allow it, no job runs
+  Updating --> Compared: ready in time
+  Updating --> Back: not ready in time, or an error
+  Updating --> Back: interrupted by a power cut
+  Compared --> Compliant: the settings are the same
+  Compared --> Back: they differ
+  Back: Failed, the old version runs
+  Back --> Waiting: Try again, or a newer version
+```
+
+- **Your settings** stay in the cluster. The new version gets its chart's own defaults with your values on top, and the device compares them before and after. MyDM never shows, stores or reports them.
+- **Release notes matter.** A value that the new chart renamed or dropped no longer has an effect, and nobody can detect that in every case. Automatic approval, if you choose it for an app, therefore never takes a new major chart version.
+- **Running jobs:** an update can wait while pods with a label run. For GitLab Runner the label `job.runner.gitlab.com/pod` is filled in, so a running job isn't cut off. After 24 hours it goes ahead (`wait_hours`).
+- **Going back** restores the app, not the data: a database that a new version converted stays converted.
+- **Try again:** raise **Attempt** in the app's setting and publish.
+- An app that belongs to k3s' own Helm controller, the **GitLab Runner on k3s** template included, or to Flux is refused: update it there.
+- The cluster still downloads the container images a chart names, so it needs to reach their registry.
+- Removing the setting leaves the app running as it is.
+
+Devices run the updates with a Helm that MyDM's staging downloads from get.helm.sh within a few minutes of the first chart being tracked. Until it has, **Manage** says so and publishes nothing; try again a little later. Where staging can't reach get.helm.sh, tick **Use the device's own Helm** (`--use-device-helm` on the command line): the device then needs Helm 3.14 or newer.
+
+On the command line: `mydmctl devices helm-apps <device>` and `mydmctl devices manage-helm-app`.
 
 ## A Windows host
 

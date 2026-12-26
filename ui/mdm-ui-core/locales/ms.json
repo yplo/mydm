@@ -403,6 +403,7 @@
   "The server can't be reached or doesn't allow it right now. Try again later, or contact your IT support.": "Pelayan tidak dapat dihubungi atau tidak membenarkannya sekarang. Cuba lagi nanti, atau hubungi sokongan IT anda.",
   "The sign-in code expired. Get a new code to try again.": "Kod log masuk telah tamat tempoh. Dapatkan kod baharu untuk mencuba lagi.",
   "The sign-in was turned down.": "Log masuk telah ditolak.",
+  "The App Store needs a web browser. Install one, or ask your IT department.": "App Store memerlukan pelayar web. Pasang satu, atau tanya jabatan IT anda.",
   "The store can't reach the MyDM agent.": "Kedai tidak dapat menghubungi ejen MyDM.",
   "The two passwords don't match.": "Kedua-dua kata laluan tidak sepadan.",
   "The two PINs don't match.": "Kedua-dua PIN tidak sepadan.",
@@ -593,8 +594,10 @@
   "Accounts and sign-in": "Akaun dan log masuk",
   "This device": "Peranti ini",
   "Required": "Wajib",
+  "Installed by your organization": "Dipasang oleh organisasi anda",
   "Waiting to be installed": "Menunggu untuk dipasang",
   "Apps pending upgrade": "Apl menunggu naik taraf",
   "Required apps": "Apl wajib",
-  "Available apps": "Apl yang tersedia"
+  "Available apps": "Apl yang tersedia",
+  "Helm app updates": "Kemas kini aplikasi Helm"
 }

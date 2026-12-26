@@ -74,6 +74,7 @@ variables:
   - server/**/*
   - agent/mdm-agent/**/*
   - agent/pam-mydm/**/*
+  - agent/mdm-ebpf-common/**/*
   - ui/**/*
   - console/**/*
   - schema/**/*

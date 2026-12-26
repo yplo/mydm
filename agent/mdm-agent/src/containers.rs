@@ -39,7 +39,7 @@ use std::path::Path;
 
 pub use mdm_core::containers::SECTION;
 
-mod kubernetes;
+pub(crate) mod kubernetes;
 mod runtimes;
 
 /// The last report, to fill in what doesn't answer later (in the agent's state folder).

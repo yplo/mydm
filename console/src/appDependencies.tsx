@@ -164,6 +164,7 @@ function PackagesSection({ id, list, onDone }: { id: string; list: VersionPackag
   const [busy, setBusy] = useState(false);
   const [pick, setPick] = useState<string | null>(null);
   const v = list.find((x) => x.version === pick) ?? list[0];
+  const bad = new Set(v.sets.flatMap((s) => s.missing)).size;
   const again = async () => {
     setBusy(true);
     try {
@@ -178,6 +179,7 @@ function PackagesSection({ id, list, onDone }: { id: string; list: VersionPackag
     <Section
       title={t("What it needs")}
       icon={Boxes}
+      fold={{ id: "app-needs", closed: true, attention: bad > 0, summary: bad > 0 ? tn(bad, "{n} is missing", "{n} are missing") : v.recorded ? t("Comes with its packages") : t("From the devices' own repositories") }}
       actions={
         <button disabled={busy || v.requested} onClick={() => void again()}>
           <RefreshCw size={16} aria-hidden="true" /> {v.requested ? t("Working it out…") : v.recorded ? t("Work out again") : t("Add its packages")}
@@ -244,6 +246,12 @@ export function NeedsSection({ id, name, d, onDone }: { id: string; name: string
     <Section
       title={t("What it needs")}
       icon={Boxes}
+      fold={{
+        id: "app-needs",
+        closed: true,
+        attention: missing.length > 0 || d.groups_without.length > 0 || !!d.conflicts?.length,
+        summary: missing.length > 0 ? tn(missing.length, "{n} is missing", "{n} are missing") : d.groups_without.length > 0 || d.conflicts?.length ? t("Needs attention") : state === "ready" ? t("Everything is approved") : state === "nothing" ? t("No other app") : t("Not recorded"),
+      }}
       actions={
         untracked.length > 0 ? (
           <button className="primary" disabled={busy} onClick={() => void track()}>

@@ -653,6 +653,8 @@ pub fn resolve(
         }
     };
     Ok(Resolved {
+        image: None,
+        chart: None,
         id: app.id.clone(),
         version: version.to_string(),
         name: app.name.clone(),

@@ -37,13 +37,14 @@ bad() { fail=$((fail + 1)); echo "FAIL: $*"; }
 vm() { ssh -i "$KEY" -o BatchMode=yes -o ConnectTimeout=10 "lab@$ip" "$@" | tr -d '\r'; }
 api() { curl -s -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' "$@"; }
 json() { python -I -c "import sys,json; d=json.load(sys.stdin); print($1)"; }
+. "$ROOT/server/deploy/lab-end-process.sh"
 tunnel_up() {
   ssh -i "$KEY" -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -N \
     -R "$DEV_PORT:127.0.0.1:$DEV_PORT" "lab@$ip" &
-  tunnel=$!
+  note_started $!
   sleep 3
 }
-tunnel_down() { kill "$tunnel" 2>/dev/null; wait "$tunnel" 2>/dev/null; }
+tunnel_down() { end_started; }
 trap 'tunnel_down' EXIT
 
 # ann's SID and whether it is in Administrators (by the group's well-known SID).

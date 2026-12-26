@@ -13,7 +13,7 @@ import { api } from "./api";
 import { fail, Msg, useLoad, type Flash } from "./pages";
 import { can, type Me } from "./access";
 import { bytesLabel } from "./appUpdates";
-import { t, tn } from "./i18n";
+import { fmtDateTime, t, tn } from "./i18n";
 import { Note } from "./ui";
 
 /** `GET /api/v1/os-updates/catalog-sync`. */
@@ -36,7 +36,7 @@ export interface CatalogSync {
   own_wsus?: boolean;
 }
 
-const when = (v: string) => new Date(v).toLocaleString();
+const when = (v: string) => fmtDateTime(v);
 
 /** What a run does now, with how far it is in percent where that is known; null when none runs. */
 export function runState(s: CatalogSync): { text: string; percent?: number } | null {

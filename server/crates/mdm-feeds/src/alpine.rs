@@ -847,6 +847,8 @@ pub fn resolve(index: &Index, id: &str, version: &str) -> Result<Resolved> {
     let path = file_path(&index.pkgname_spec, p)
         .ok_or_else(|| FeedError::Refused(format!("{id} {version}: unusable package file name")))?;
     Ok(Resolved {
+        image: None,
+        chart: None,
         id: p.name.clone(),
         version: p.version.clone(),
         name: Some(p.name.clone()),

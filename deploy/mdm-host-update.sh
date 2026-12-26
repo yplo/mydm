@@ -111,7 +111,11 @@ report "$id" started "host $(hostname): $running -> $version"
 
 mkdir -p "$MDM_BACKUP_DIR"
 dump="$MDM_BACKUP_DIR/mdm-$(date +%Y%m%d-%H%M%S)-before-$version.sql.gz"
-if ! compose exec -T db pg_dump -U mdm mdm | gzip >"$dump"; then
+# A pipe answers with its last command, so a pg_dump that failed is noted in a file: without that,
+# the update went on with an empty backup.
+rm -f "$dump.failed"
+if ! { compose exec -T db pg_dump -U mdm mdm || : >"$dump.failed"; } | gzip >"$dump" || [ -e "$dump.failed" ]; then
+    rm -f "$dump" "$dump.failed"
     report "$id" failed "database backup failed; nothing changed"
     die "database backup failed"
 fi

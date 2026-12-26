@@ -4,6 +4,7 @@
 //! Pictures from packages and sites: PNG, WebP, `.ico`, bitmaps and SVG read into pixels, with every
 //! size checked before anything is decoded, and the finished icon written as a new PNG.
 
+use std::collections::BTreeMap;
 use tiny_skia::{ColorU8, FilterQuality, Pixmap, PixmapPaint, Transform};
 
 /// Largest side of a picture that is decoded.
@@ -11,7 +12,16 @@ pub const MAX_PX: u32 = 2048;
 /// Smallest side that still makes an icon.
 pub const MIN_PX: u32 = 16;
 /// Largest side of the PNG handed out.
-pub const OUT_PX: u32 = 256;
+pub const OUT_PX: u32 = 512;
+/// Largest PNG handed out: agents don't fetch a larger icon.
+pub const MAX_BYTES: usize = 512 << 10;
+/// An icon without a size up to this gets one, made from its smallest.
+#[cfg(feature = "packages")]
+const LIST_PX: u32 = 128;
+/// Used in place of a picture that is larger than that.
+const LIGHTER_PX: u32 = 256;
+/// Most sizes of one icon.
+pub const MAX_SIZES: usize = 12;
 const MAX_SVG: usize = 512 << 10;
 
 pub fn is_png(b: &[u8]) -> bool {
@@ -49,13 +59,18 @@ fn webp(b: &[u8]) -> Option<Pixmap> {
     Some(out)
 }
 
-/// The largest readable image of a `.ico` (PNG or bitmap entries), of several the one with the most
-/// colours: older icons hold each size in 256, 16 and 2 colours as well.
+/// The largest readable image of a `.ico`; see [`ico_sizes`].
 pub fn ico(b: &[u8]) -> Option<Pixmap> {
+    ico_sizes(b).into_iter().next()
+}
+
+/// Each size a `.ico` holds (PNG or bitmap entries), largest first. Of several of one size the one
+/// with the most colours: older icons hold each size in 256, 16 and 2 colours as well.
+pub fn ico_sizes(b: &[u8]) -> Vec<Pixmap> {
     let u16_at = |i: usize| Some(u16::from_le_bytes(b.get(i..i + 2)?.try_into().ok()?) as usize);
     let u32_at = |i: usize| Some(u32::from_le_bytes(b.get(i..i + 4)?.try_into().ok()?) as usize);
-    let mut best: Option<((u32, u16), Pixmap)> = None;
-    for i in 0..u16_at(4)?.min(64) {
+    let mut sizes: BTreeMap<u32, (u16, Pixmap)> = BTreeMap::new();
+    for i in 0..u16_at(4).unwrap_or(0).min(64) {
         let e = 6 + 16 * i;
         let (Some(len), Some(at)) = (u32_at(e + 8), u32_at(e + 12)) else {
             break;
@@ -68,13 +83,32 @@ pub fn ico(b: &[u8]) -> Option<Pixmap> {
                 Some(b) if !is_png(data) => u16::from_le_bytes([b[0], b[1]]),
                 _ => 32,
             };
-            let worth = (p.width(), bits);
-            if best.as_ref().is_none_or(|b| worth > b.0) {
-                best = Some((worth, p));
+            // Shrunk at once: many large entries would fill the memory.
+            let p = shrunk(p);
+            if sizes.get(&p.width()).is_none_or(|s| bits > s.0) {
+                sizes.insert(p.width(), (bits, p));
+            }
+            if sizes.len() > MAX_SIZES {
+                sizes.pop_first();
             }
         }
     }
-    best.map(|b| b.1)
+    sizes.into_values().rev().map(|s| s.1).collect()
+}
+
+/// A picture with more than [`OUT_PX`] pixels made smaller, its proportions kept.
+pub fn shrunk(p: Pixmap) -> Pixmap {
+    let side = p.width().max(p.height());
+    if side <= OUT_PX {
+        return p;
+    }
+    let to = |n: u32| ((n as u64 * OUT_PX as u64 / side as u64) as u32).max(1);
+    let (w, h) = (to(p.width()), to(p.height()));
+    let Some(mut out) = Pixmap::new(w, h) else {
+        return p;
+    };
+    place(&mut out, &p, 0.0, 0.0, w as f32, h as f32);
+    out
 }
 
 /// A picture file, by its first bytes. Not SVG: see [`svg`].
@@ -162,6 +196,35 @@ fn scaled(p: &Pixmap, w: u32, h: u32) -> Pixmap {
 /// small to be one or with nothing on it.
 pub fn finish(p: &Pixmap) -> Option<Vec<u8>> {
     finish_at(p, OUT_PX)
+}
+
+/// All sizes of an icon as they are stored, largest first, each size once.
+#[cfg(feature = "packages")]
+pub fn finish_all(sizes: &[Pixmap]) -> Vec<crate::Picture> {
+    let mut out: Vec<crate::Picture> = Vec::new();
+    for p in sizes.iter().take(MAX_SIZES) {
+        let side = p.width().max(p.height()).min(OUT_PX);
+        let Some(png) = finish(p) else { continue };
+        let made = if png.len() <= MAX_BYTES {
+            Some((side, png))
+        } else {
+            finish_at(p, LIGHTER_PX).map(|png| (side.min(LIGHTER_PX), png))
+        };
+        if let Some((px, png)) = made {
+            if png.len() <= MAX_BYTES && !out.iter().any(|o| o.px == px) {
+                out.push(crate::Picture { px, png });
+            }
+        }
+    }
+    out.sort_by_key(|p| std::cmp::Reverse(p.px));
+    // Lists of apps would load the large one for every row.
+    if out.last().is_some_and(|p| p.px > LIST_PX) {
+        let small = sizes.iter().min_by_key(|p| p.width().max(p.height()));
+        if let Some(png) = small.and_then(|p| finish_at(p, LIST_PX)) {
+            out.push(crate::Picture { px: LIST_PX, png });
+        }
+    }
+    out
 }
 
 /// [`finish`] with another largest side.

@@ -9,7 +9,7 @@
 import { KeyRound } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { api } from "./api";
-import { t, tj } from "./i18n";
+import { fmtDateTime, t, tj } from "./i18n";
 import { fail, type Flash, Msg, useLoad } from "./pages";
 import { Empty, Note, Section, Status } from "./ui";
 import { getAssertion } from "./webauthn";
@@ -114,7 +114,7 @@ export function Confirm({ action, ready = true, onConfirm, onCancel, children }:
     });
   return (
     <form
-      className="note"
+      className="note step-up"
       onSubmit={(e) => {
         e.preventDefault();
         void run(() => onConfirm({ kind, code }));
@@ -337,7 +337,7 @@ export function DevicePasswordReset({ deviceId, platform, canReset, canResetFact
           <tbody>
             {d.resets.map((r) => (
               <tr key={r.id}>
-                <td>{new Date(r.requested_at).toLocaleString()}</td>
+                <td>{fmtDateTime(r.requested_at)}</td>
                 {!android && <td className="mono">{r.account}</td>}
                 <td>
                   <Status value={TONE[r.status] ?? r.status} label={android && r.status === "set" ? t("Passcode removed") : resetState(r.status)} />

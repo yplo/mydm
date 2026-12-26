@@ -13,7 +13,7 @@ import { useEffect, useState } from "react";
 import { api, ApiError } from "./api";
 import { getAssertion } from "./webauthn";
 
-import { t, tj } from "./i18n";
+import { fmtDateTime, t, tj } from "./i18n";
 import { Paged } from "./readable";
 import { ObjLink } from "./ui";
 interface VaultAccount {
@@ -113,7 +113,7 @@ const ACCOUNT_LABEL = (a: string, label?: string) =>
         : a;
 
 function when(t?: string) {
-  return t ? new Date(t).toLocaleString() : "—";
+  return fmtDateTime(t);
 }
 
 export function CredentialVault({ deviceId, kind = "password" }: { deviceId: string; kind?: VaultKind }) {

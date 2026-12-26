@@ -302,6 +302,25 @@
           "format": "uuid",
           "title": "Tracked app",
           "description": "The catalog app this setting follows. When the app is tracked on a feed (App updates), approved new versions replace the package here automatically or when you roll them out. Agents ignore it."
+        },
+        "icon": {
+          "type": "object",
+          "title": "Icon",
+          "description": "Filled in from the app catalogue when the policy is published, so the App Store on devices shows it also before the app is installed; never set it yourself.",
+          "properties": {
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "size": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "media_type": {
+              "type": "string",
+              "maxLength": 40
+            }
+          }
         }
       }
     }

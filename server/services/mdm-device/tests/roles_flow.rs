@@ -180,6 +180,28 @@ async fn custom_roles(opts: PgPoolOptions, connect: PgConnectOptions) {
         }
     }
 
+    // What each role may do is for every account (the console's process diagrams say who can do a
+    // step); who holds a role, descriptions and the grid stay with Owners.
+    for t in [OWNER, admin.as_str(), tech.as_str()] {
+        let (s, v) = call(&app, get.clone(), "/api/v1/me/roles", t, None).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        let role = |key: &str| {
+            v.as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["key"] == key)
+                .unwrap()
+        };
+        assert_eq!(role("owner")["permissions"], json!(["*"]));
+        assert_eq!(
+            role("custom:field-techs"),
+            &json!({"key": "custom:field-techs", "name": "Field techs",
+                "permissions": ["device.command", "device.view"]})
+        );
+    }
+    let (s, _) = call(&app, get.clone(), "/api/v1/me/roles", "wrong", None).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+
     // The token may do what the role says and nothing else.
     let (s, me) = call(&app, get.clone(), "/api/v1/me", &tech, None).await;
     assert_eq!(s, StatusCode::OK);

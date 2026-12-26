@@ -53,7 +53,7 @@ export function AppFileTree({ appId }: { appId: string }) {
   const hits = searchFiles(d?.files ?? [], q).filter((f): f is Found => !!f.path);
   const own = new Set(d?.folders.map((f) => f.path.toLowerCase()));
   return (
-    <Section title={t("Files on all devices")} icon={FolderTree}>
+    <Section title={t("Files on all devices")} icon={FolderTree} fold={{ id: "app-files", closed: true, attention: !!d?.deviations, summary: d && (d.deviations ? tn(d.deviations, "{n} file isn't approved", "{n} files aren't approved") : d.files.length ? tn(d.files.length, "{n} file", "{n} files") : t("Not reported by any device yet")) }}>
       <p className="hint">{t("The app's programs as your devices report them, merged into one tree. Open a file to see its versions and hashes, and how many devices have each.")}</p>
       {err && <Note tone="bad">{err}</Note>}
       {d && d.files.length === 0 && <p className="muted">{t("Not reported by any device yet")}</p>}

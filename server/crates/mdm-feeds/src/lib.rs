@@ -15,6 +15,8 @@
 //! - [`choco`]: reads a Chocolatey `.nupkg` and turns its install script into one silent
 //!   installer, by parsing the script (it is never run).
 //! - [`fetch`]: size-capped downloads checked against the feed's checksum.
+//! - [`helm`]: chart repositories, for `linux.helm_release@1`.
+//! - [`oci`]: container registries, tracked but not installed.
 
 pub mod adb;
 pub mod alpine;
@@ -30,6 +32,7 @@ pub mod deps;
 pub mod fdroid;
 pub mod fetch;
 pub mod freebsd;
+pub mod helm;
 pub mod hold;
 pub mod jar;
 pub mod lvfs;
@@ -39,6 +42,7 @@ pub mod msucatalog;
 pub mod net;
 pub mod nuget_v2;
 pub mod nuget_v3;
+pub mod oci;
 pub mod presets;
 pub mod progress;
 pub mod resume;
@@ -141,6 +145,12 @@ pub enum FeedKind {
     /// A FreeBSD pkg repository: `.pkg` packages for FreeBSD, read from its signed
     /// `packagesite.pkg` ([`freebsd`]).
     Freebsd,
+    /// A Helm chart repository (`index.yaml`, or charts in a container registry): apps for
+    /// Kubernetes ([`helm`]).
+    Helm,
+    /// A container registry (Docker Hub, ghcr.io, quay.io, GitLab, private ones): images
+    /// ([`oci`]).
+    Oci,
     #[serde(other)]
     Unknown,
 }
@@ -160,6 +170,8 @@ impl FeedKind {
             FeedKind::Rpm => "rpm",
             FeedKind::Alpine => "alpine",
             FeedKind::Freebsd => "freebsd",
+            FeedKind::Helm => "helm",
+            FeedKind::Oci => "oci",
             FeedKind::Unknown => "unknown",
         }
     }
@@ -167,10 +179,18 @@ impl FeedKind {
     pub fn is_nuget(self) -> bool {
         matches!(self, FeedKind::NugetV2 | FeedKind::NugetV3)
     }
+    /// Container images: versions are found and shown, but no setting installs them yet
+    /// (docs/design/helm-and-container-updates.md, build step 1). They are never approved, and
+    /// nothing but their description is downloaded.
+    pub fn tracks_only(self) -> bool {
+        self == FeedKind::Oci
+    }
     /// The platform its packages install on.
     pub fn platform(self) -> &'static str {
         match self {
-            FeedKind::Apt | FeedKind::Rpm | FeedKind::Alpine => "linux",
+            FeedKind::Apt | FeedKind::Rpm | FeedKind::Alpine | FeedKind::Helm | FeedKind::Oci => {
+                "linux"
+            }
             FeedKind::Fdroid => "android",
             FeedKind::Freebsd => "freebsd",
             _ => "windows",
@@ -256,6 +276,8 @@ pub enum Format {
     Alpine,
     /// A FreeBSD package (FreeBSD feeds), for `freebsd.pkg_package@1`.
     Freebsd,
+    /// A Helm chart (Helm feeds), for `linux.helm_release@1`.
+    Chart,
     /// A zip file or single program without an installer, for `windows.archive_app@1`
     /// ([`InstallerPlan::archive`]).
     Archive,
@@ -367,6 +389,12 @@ pub struct Resolved {
     /// packages themselves are in the setting (`mdm.package_sets`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub package_sets: Vec<PackageSetNote>,
+    /// Container images: digest, platforms and what the image says about itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<oci::ImageDetails>,
+    /// Helm charts: what the repository lists for this version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chart: Option<helm::Chart>,
 }
 
 /// What is to say about the set of packages an app needs on one distribution release.
@@ -404,6 +432,8 @@ pub struct FeedClient {
     alpine_index: std::sync::Mutex<Option<std::sync::Arc<alpine::Index>>>,
     /// The FreeBSD catalogue read last (FreeBSD feeds).
     freebsd_index: std::sync::Mutex<Option<std::sync::Arc<freebsd::Index>>>,
+    /// The chart index read last (Helm feeds).
+    helm_index: std::sync::Mutex<Option<std::sync::Arc<helm::Index>>>,
 }
 
 impl FeedClient {
@@ -436,7 +466,39 @@ impl FeedClient {
             rpm_index: std::sync::Mutex::new(None),
             alpine_index: std::sync::Mutex::new(None),
             freebsd_index: std::sync::Mutex::new(None),
+            helm_index: std::sync::Mutex::new(None),
         }
+    }
+
+    /// Start from a chart index read earlier.
+    pub fn with_helm_index(self, index: Option<std::sync::Arc<helm::Index>>) -> FeedClient {
+        *self.helm_index.lock().unwrap_or_else(|e| e.into_inner()) = index;
+        self
+    }
+
+    /// The chart index held, whatever its age.
+    pub fn held_helm_index(&self) -> Option<std::sync::Arc<helm::Index>> {
+        self.helm_index
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// The chart index: the one held when read less than `max_age` ago, else the repository's
+    /// current one (parsed again only when the file changed).
+    pub async fn helm_index(
+        &self,
+        max_age: chrono::Duration,
+    ) -> Result<std::sync::Arc<helm::Index>> {
+        let held = self.held_helm_index();
+        if let Some(i) = &held {
+            if Utc::now() - i.fetched_at < max_age {
+                return Ok(i.clone());
+            }
+        }
+        let fresh = std::sync::Arc::new(helm::fetch_index(self, held.as_deref()).await?);
+        *self.helm_index.lock().unwrap_or_else(|e| e.into_inner()) = Some(fresh.clone());
+        Ok(fresh)
     }
 
     /// Start from an Alpine index read earlier.
@@ -678,7 +740,44 @@ impl FeedClient {
                 let i = self.freebsd_index(chrono::Duration::minutes(10)).await?;
                 Ok(freebsd::search(&i, query, skip, limit))
             }
+            FeedKind::Helm => helm::search(self, query, skip, limit).await,
+            FeedKind::Oci if skip == 0 => oci::lookup(self, query).await,
+            FeedKind::Oci => Ok(vec![]),
             FeedKind::Unknown => Err(FeedError::Parse("unknown feed kind".into())),
+        }
+    }
+
+    /// The versions of a tracked app: [`Self::versions`], and for an image those of what it
+    /// follows (`prefs.follow`). `known` holds the versions recorded earlier.
+    pub async fn tracked_versions(
+        &self,
+        id: &str,
+        prefs: &serde_json::Value,
+        known: &[String],
+        now: DateTime<Utc>,
+    ) -> Result<Vec<UpstreamVersion>> {
+        if self.kind != FeedKind::Oci {
+            return self.versions(id).await;
+        }
+        let follow = oci::Follow::of(prefs).map_err(FeedError::Refused)?;
+        oci::versions(self, id, &follow, known, now).await
+    }
+
+    /// What one version of a chart or image is ([`FeedKind::tracks_only`]); nothing but its
+    /// description is downloaded.
+    pub async fn describe(
+        &self,
+        id: &str,
+        prefs: &serde_json::Value,
+        version: &str,
+    ) -> Result<Resolved> {
+        match self.kind {
+            FeedKind::Helm => helm::resolve(self, id, version).await,
+            FeedKind::Oci => {
+                let follow = oci::Follow::of(prefs).map_err(FeedError::Refused)?;
+                oci::resolve(self, id, &follow, version).await
+            }
+            _ => Err(FeedError::Parse("not a chart or an image".into())),
         }
     }
 
@@ -711,6 +810,11 @@ impl FeedClient {
                 let i = self.freebsd_index(chrono::Duration::minutes(10)).await?;
                 // Newest first by pkg's own version order.
                 return Ok(freebsd::versions(&i, id));
+            }
+            FeedKind::Helm => helm::versions(self, id).await?,
+            FeedKind::Oci => {
+                let latest = oci::Follow::Tag("latest".into());
+                oci::versions(self, id, &latest, &[], Utc::now()).await?
             }
             FeedKind::Unknown => return Err(FeedError::Parse("unknown feed kind".into())),
         };

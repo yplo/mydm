@@ -349,7 +349,10 @@ pub fn scope() -> Option<Vec<Uuid>> {
 pub fn required(method: &Method, path: &str) -> Option<&'static str> {
     let get = method == Method::GET;
     Some(match path {
-        "/api/v1/me" | "/api/v1/me/preferences" | "/api/v1/me/impersonation" => "session",
+        "/api/v1/me"
+        | "/api/v1/me/roles"
+        | "/api/v1/me/preferences"
+        | "/api/v1/me/impersonation" => "session",
         "/api/v1/users/{id}/impersonate" | "/api/v1/impersonation/accounts" => "user.impersonate",
         "/api/v1/sites" | "/api/v1/sites/{id}" | "/api/v1/sites/{id}/edges" => {
             if get {
@@ -431,6 +434,7 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         | "/api/v1/devices/{id}/reports"
         | "/api/v1/devices/{id}/effective-policy"
         | "/api/v1/devices/{id}/install-plan"
+        | "/api/v1/devices/{id}/helm-apps"
         | "/api/v1/devices/{id}/readiness" => "device.view",
                 "/api/v1/devices/{id}/replace/preview" => "device.view",
         "/api/v1/replacements" if get => "device.view",
@@ -585,6 +589,10 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         // Publishes the policy's next version with a tracked app in it.
         "/api/v1/app-updates/sources/{id}/add-to-policy"
         | "/api/v1/apps/{id}/add-to-policy"
+        // The same for several apps; moving groups along also needs group.assign.
+        | "/api/v1/apps/add-to-policy"
+        | "/api/v1/apps/remove-from-policies"
+        | "/api/v1/devices/{id}/helm-apps/manage" => "policy.publish",
         | "/api/v1/apps/{id}/waiting-policies/{policy_id}" => "policy.publish",
         // Puts the app on a block list, publishes it and the policies that use it (the handler
         // also checks group.assign before it moves groups).
@@ -689,6 +697,9 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         "/api/v1/content/pass-through" => "app.view",
         "/api/v1/content/{sha256}/store" => "content.upload",
         "/api/v1/apps" | "/api/v1/apps/{id}/icon" => "app.view",
+        // Packages whose icon waits to be read.
+        "/api/v1/package-jobs" | "/api/v1/package-jobs/{package}" => "app.view",
+        "/api/v1/package-jobs/{package}/run" => "app.upload",
         "/api/v1/apps/{id}/family" => "app.upload",
         // An app's details (name, category, publisher, description): app managers edit them.
         "/api/v1/apps/{id}" => {
@@ -852,6 +863,7 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         | "/api/v1/app-updates/update"
         // Urgent release: approve now and roll out now (the handler also checks
         // app.update.approve and group.assign).
+        | "/api/v1/apps/urgent"
         | "/api/v1/app-updates/sources/{id}/versions/{version}/urgent" => "policy.publish",
         "/api/v1/installed-apps"
         | "/api/v1/installed-apps/devices"
@@ -893,9 +905,10 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
                 "app.feed.manage"
             }
         }
-        "/api/v1/app-updates/blocklist/{id}" | "/api/v1/app-updates/sources/import" => {
-            "app.feed.manage"
-        }
+        "/api/v1/app-updates/blocklist/{id}"
+        | "/api/v1/app-updates/sources/import"
+        | "/api/v1/apps/approval-rule"
+        | "/api/v1/app-updates/follow-approval" => "app.feed.manage",
         // Application templates: reading them is app.view; applying also checks policy.publish
         // and group.assign in the handler, since it publishes and assigns a policy.
         "/api/v1/app-templates" | "/api/v1/app-templates/{id}" => "app.view",

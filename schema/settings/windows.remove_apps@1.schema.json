@@ -26,6 +26,7 @@
       }
     },
     "programs": {
+      "x-pick": "windows_program",
       "type": "array",
       "maxItems": 100,
       "uniqueItems": true,

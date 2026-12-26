@@ -43,7 +43,7 @@ export function editable(settings: Setting[]): Setting[] {
     if (id !== undefined) {
       const all = made.get(id) ?? [];
       if (sources.has(id) || all[0] !== s) return [];
-      const certificates = all.map((x) => ({ name: "", x509: (x.value as { X509?: string }).X509 ?? "", store: "root" }));
+      const certificates = all.map((x) => ({ name: "", x509: (x.value as { X509?: string }).X509 ?? "", store: "root", ...((x.value as { mdm?: { trust_anyway?: boolean } }).mdm?.trust_anyway ? { trust_anyway: true } : {}) }));
       return [{ ...s, type: CA, id, value: { certificates } }];
     }
     if (s.type !== CA || !made.has(s.id ?? "default") || s.platforms?.includes("android")) return [s];

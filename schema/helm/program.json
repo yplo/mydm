@@ -1,0 +1,22 @@
+{
+  "helm_program_format": 1,
+  "version": "v4.3.3",
+  "files": [
+    {
+      "arch": "x86_64",
+      "url": "https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz",
+      "archive_sha256": "6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656",
+      "entry": "linux-amd64/helm",
+      "sha256": "aa3a2a5e06dce2711845f61255956373a7360ab3ce4f961e164d15d4e5485d5a",
+      "size": 66330784
+    },
+    {
+      "arch": "aarch64",
+      "url": "https://get.helm.sh/helm-v4.3.3-linux-arm64.tar.gz",
+      "archive_sha256": "4df87b2eb63600185b960efb3eb16524e4cc50a0165555943639fae4ca462637",
+      "entry": "linux-arm64/helm",
+      "sha256": "a75b5d2deddfc9219d80b2e56c224216843d8137ba4e005862072d2c51ba12bb",
+      "size": 61538464
+    }
+  ]
+}

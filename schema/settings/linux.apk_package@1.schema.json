@@ -79,6 +79,25 @@
           "title": "Catalog app",
           "description": "The tracked app this package comes from; rollouts of new approved versions replace the package fields."
         },
+        "icon": {
+          "type": "object",
+          "title": "Icon",
+          "description": "Filled in from the app catalogue when the policy is published, so the App Store on devices shows it also before the app is installed; never set it yourself.",
+          "properties": {
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "size": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "media_type": {
+              "type": "string",
+              "maxLength": 40
+            }
+          }
+        },
         "architectures": {
           "type": "array",
           "items": {

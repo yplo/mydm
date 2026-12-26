@@ -655,6 +655,8 @@ pub fn resolve(base: &str, index: &Index, id: &str, version: &str) -> Result<Res
         .take(50)
         .collect();
     Ok(Resolved {
+        image: None,
+        chart: None,
         id: p.package.clone(),
         version: p.version.clone(),
         name: Some(p.package.clone()),

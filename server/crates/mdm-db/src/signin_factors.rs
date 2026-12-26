@@ -158,6 +158,22 @@ pub async fn person_holder(
         .await
 }
 
+/// How many confirmed factors a device user has.
+pub async fn active_of_user(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    end_user_id: Uuid,
+) -> sqlx::Result<i64> {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM signin_factors f JOIN signin_factor_holders h ON h.id = f.holder_id
+          WHERE h.tenant_id = $1 AND h.end_user_id = $2 AND f.status = 'active'",
+    )
+    .bind(tenant_id)
+    .bind(end_user_id)
+    .fetch_one(conn)
+    .await
+}
+
 pub async fn holder_of_user(
     pool: &PgPool,
     tenant_id: Uuid,

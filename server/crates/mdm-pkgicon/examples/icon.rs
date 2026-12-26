@@ -11,14 +11,20 @@ fn main() {
         let path = std::path::Path::new(&p);
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let start = std::time::Instant::now();
-        let r = mdm_pkgicon::icon(path);
+        let r = std::fs::File::open(path)
+            .map_err(mdm_pkgicon::Error::from)
+            .and_then(mdm_pkgicon::pictures_from);
         let took = start.elapsed().as_millis();
         match r {
-            Ok(Some(png)) => {
-                std::fs::write(out.join(format!("{name}.png")), &png).expect("write");
-                println!("{name}: {} bytes, {took} ms", png.len());
+            Ok(sizes) if sizes.is_empty() => println!("{name}: no icon, {took} ms"),
+            Ok(sizes) => {
+                for s in &sizes {
+                    let file = out.join(format!("{name}.{}.png", s.px));
+                    std::fs::write(file, &s.png).expect("write");
+                }
+                let sizes: Vec<String> = sizes.iter().map(|s| s.px.to_string()).collect();
+                println!("{name}: {} pixels, {took} ms", sizes.join(", "));
             }
-            Ok(None) => println!("{name}: no icon, {took} ms"),
             Err(e) => println!("{name}: {e}, {took} ms"),
         }
     }

@@ -91,12 +91,16 @@ fn share(settings: &mut Vec<Setting>) -> Vec<String> {
                 continue;
             }
             let x509 = base64::engine::general_purpose::STANDARD.encode(&der);
+            let mut value = json!({"GUID": "", "Type": "Authority", "X509": x509});
+            if c["trust_anyway"] == true {
+                value["mdm"] = json!({"trust_anyway": true});
+            }
             phones.push(Setting {
                 setting_type: ANDROID.into(),
                 id,
                 platforms: vec![Platform::Android],
                 scope: s.scope,
-                value: json!({"GUID": "", "Type": "Authority", "X509": x509}),
+                value,
             });
         }
         if phones.is_empty() {
@@ -220,6 +224,8 @@ pub struct InspectedCertificate {
     not_before: Option<DateTime<Utc>>,
     not_after: Option<DateTime<Utc>>,
     is_ca: bool,
+    /// Signed with its own key: a root (`cert_trust.rs`).
+    self_signed: bool,
 }
 
 /// `POST /api/v1/certificates/inspect`: the name, dates and hash of a certificate, for the policy
@@ -237,6 +243,7 @@ pub async fn inspect(Json(b): Json<InspectCertificate>) -> ApiResult<Json<Inspec
         not_before: DateTime::from_timestamp(f.not_before, 0),
         not_after: DateTime::from_timestamp(f.not_after, 0),
         is_ca: f.is_ca,
+        self_signed: f.self_signed,
     }))
 }
 

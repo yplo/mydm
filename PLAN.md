@@ -103,7 +103,7 @@ Finish everything the Android MVP needs, then pilot it.
 
 **Done when:** a required app installs silently with no internet; a forced update reaches selected phones within one sync; a kiosk survives reboot; lost mode reports location; a replaced phone gets its predecessor's configuration.
 
-Progress: 7 of 12 work items done; see [`TODO.md`](TODO.md#phase-4--android-kiosk-location-and-app-distribution-weeks-1619-then-android-pilot-weeks-2021).
+Progress: 8 of 13 work items done; see [`TODO.md`](TODO.md#phase-4--android-kiosk-location-and-app-distribution-weeks-1619-then-android-pilot-weeks-2021).
 
 ### Phase 5 — Windows and Linux agent (weeks 22–26)
 

@@ -48,6 +48,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `drivers.rs` | Driver updates on staging (PLAN.md, "Driver updates from Windows Update"): the only place that talks to the Microsoft Update Catalog. |
 | `feed_search.rs` | Answers package searches (docs/design/app-lifecycle-and-internal-app-store.md, "Search speed and progress"). |
 | `firmware.rs` | Firmware for Linux devices on staging (docs/design/linux-firmware-updates-fwupd.md): the only place that talks to the Linux Vendor Firmware Service. |
+| `helm_program.rs` | The Helm program devices update Helm apps with (docs/design/helm-and-container-updates.md, "Helm apps"): once a chart is tracked, staging downloads the release pinned in `schema/helm/program.json`, checks the archive and the program in it … |
 | `lib.rs` | Staging: the only process that talks to app feeds (PLAN.md, "Upstream updates: quarantine, then automatic or manual approval"; ARCHITECTURE.md §5.2). |
 | `main.rs` | Binary entry point: reads the environment and starts the program. |
 | `os_catalog.rs` | The Windows update catalog (`wsusscn2.cab`, about 700 MB) from Microsoft (docs/design/windows-updates-from-the-wsus-catalog.md, "Downloading the catalog"): when an admin asks or the schedule is due, staging downloads it unless Microsoft … |

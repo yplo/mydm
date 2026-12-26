@@ -16,6 +16,11 @@
 //! tried it, whatever the outcome, unless the package is still downloading; a failed install shows
 //! in the store and can be asked for again. Offered apps that are installed are left alone: an
 //! offered newer version is shown as an update, installed when asked for.
+//!
+//! The store also lists the apps the policy installs by itself ([`list_required`]; owner, 26 Dec
+//! 2026: "apps in policy should still be listed"), so people see every app they get from their
+//! organization in one place. Nobody can ask for those: `offered` alone decides what a request
+//! may name.
 
 use crate::state::State;
 use chrono::{DateTime, Utc};
@@ -417,6 +422,162 @@ fn list_drivers(st: &State, merged: &MergedPolicy, requests: &Requests) -> Vec<S
         .collect()
 }
 
+/// Setting types that install an app without anyone asking, the one that names it best first.
+const REQUIRED: [&str; 6] = [
+    "desktop.applications",
+    "windows.archive_app",
+    "linux.apk_package",
+    "freebsd.pkg_package",
+    // These only act where the app is, or on the hosts they are for: listed once it is there.
+    "desktop.app_upgrade",
+    "windows.vm_guest_app",
+];
+const ONLY_WHERE_INSTALLED: [&str; 2] = ["desktop.app_upgrade", "windows.vm_guest_app"];
+
+fn app_id_of(v: &Value) -> Option<&str> {
+    v.pointer("/mdm/app_id").and_then(Value::as_str)
+}
+
+/// Whether the store lists the apps of this setting type: offers, and what the policy installs.
+pub fn is_listed(type_name: &str) -> bool {
+    is_offer(type_name) || REQUIRED.contains(&type_name)
+}
+
+/// The version the last round found of the app of a setting.
+fn found<'a>(st: &'a State, type_name: &str, id: &str) -> Option<&'a str> {
+    st.applied.get(&format!("{type_name}#{id}"))?["installed_version"].as_str()
+}
+
+/// Apps the policy installs by itself: (setting type, setting id, value), each app once and none
+/// that the store offers as well. Left out like offers: packages that can't run on this device.
+fn required<'a>(st: &State, merged: &'a MergedPolicy) -> Vec<(&'static str, &'a str, &'a Value)> {
+    let native = native_format();
+    // An app is told by its catalogue ID; setting ids are the store's ids, so they count too.
+    let mut seen: Vec<&str> = offered(merged)
+        .into_iter()
+        .flat_map(|(id, v)| [Some(id), app_id_of(v)])
+        .flatten()
+        .collect();
+    let mut out = vec![];
+    for t in REQUIRED {
+        for m in &merged.settings {
+            let (id, v) = (m.setting.id.as_str(), &m.setting.value);
+            if m.setting.type_name() != t
+                || v["action"] == "remove"
+                || !crate::cpu::fits_here(v)
+                || !format_fits(v, native)
+                || seen.contains(&id)
+                || app_id_of(v).is_some_and(|a| seen.contains(&a))
+                || (ONLY_WHERE_INSTALLED.contains(&t) && found(st, t, id).is_none())
+            {
+                continue;
+            }
+            seen.push(id);
+            seen.extend(app_id_of(v));
+            out.push((t, id, v));
+        }
+    }
+    out
+}
+
+/// The apps the policy installs by itself, as the store shows them (`store_list` only: the
+/// status, and the tray's notifications that come from it, stay with what is offered).
+pub fn list_required(st: &State, merged: &MergedPolicy, dir: &Path) -> Vec<StoreApp> {
+    required(st, merged)
+        .into_iter()
+        .map(|(t, id, v)| {
+            let rec = st.applied.get(&format!("{t}#{id}"));
+            let report = st
+                .last_settings
+                .iter()
+                .find(|x| x.setting_type.split('@').next() == Some(t) && x.id == id);
+            let is = |s: SettingState| report.is_some_and(|x| x.state == s);
+            let version = v["version"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(String::from);
+            // Compliant without a version found: it is there all the same.
+            let installed = found(st, t, id)
+                .or(is(SettingState::Compliant).then_some(""))
+                .map(String::from);
+            // Only while the agent works on it; waiting for the allowed hours isn't installing.
+            let progress = v
+                .pointer("/mdm/sha256")
+                .and_then(Value::as_str)
+                .and_then(crate::progress::get);
+            let state = if progress.is_some() {
+                StoreState::Installing
+            } else if is(SettingState::Failed) {
+                StoreState::Failed
+            } else if installed.is_none() {
+                StoreState::Available
+            } else if rec
+                .zip(version.as_deref())
+                .is_some_and(|(r, w)| crate::plugins::applications::upgrade_waiting(r, w))
+            {
+                StoreState::UpdateAvailable
+            } else {
+                StoreState::Installed
+            };
+            StoreApp {
+                id: id.to_string(),
+                name: v["name"].as_str().unwrap_or(id).chars().take(100).collect(),
+                version,
+                detail: (state == StoreState::Failed)
+                    .then(|| report?.detail.as_ref())
+                    .flatten()
+                    .map(|d| d.chars().take(200).collect()),
+                has_icon: icon_of(v).is_some() || installed.is_some() && own_icon(dir, v).is_some(),
+                installed_version: installed,
+                state,
+                progress,
+                publisher: short(&v["publisher"], 100),
+                app_id: app_id_of(v).map(|a| a.chars().take(64).collect()),
+                required: true,
+                ..Default::default()
+            }
+        })
+        .collect()
+}
+
+/// The icon the installed app itself has (crate::app_icons), found by what the setting names.
+fn own_icon(dir: &Path, v: &Value) -> Option<Vec<u8>> {
+    let names: Vec<&str> = [
+        &v["display_name"],
+        &v["detect"]["display_names"][0],
+        &v["name"],
+    ]
+    .into_iter()
+    .filter_map(Value::as_str)
+    .collect();
+    let key = v["product_code"].as_str().or(v["package_name"].as_str());
+    crate::app_icons::installed(dir, key, &names)
+}
+
+/// The icon of an app the policy installs by itself: the catalogue's, which the policy names, so it
+/// is there before the app is; else the installed app's own, else the one for apps of its kind.
+pub fn required_icon(
+    dir: &Path,
+    st: &State,
+    merged: &MergedPolicy,
+    id: &str,
+    set: &str,
+) -> Option<(String, Vec<u8>)> {
+    let (_, _, v) = required(st, merged)
+        .into_iter()
+        .find(|(_, i, _)| *i == id)?;
+    Some(
+        match cached_icon(dir, v).or_else(|| Some(("image/png".into(), own_icon(dir, v)?))) {
+            Some(icon) => icon,
+            None => {
+                let name = v["name"].as_str().unwrap_or_default();
+                let kind = mdm_core::store_icons::kind_for_app(name, None);
+                kind_icon(dir, merged, kind, set)
+            }
+        },
+    )
+}
+
 fn list_apps(st: &State, merged: &MergedPolicy, requests: &Requests) -> Vec<StoreApp> {
     offered(merged)
         .into_iter()
@@ -489,6 +650,7 @@ fn list_apps(st: &State, merged: &MergedPolicy, requests: &Requests) -> Vec<Stor
                     .pointer("/mdm/app_id")
                     .and_then(Value::as_str)
                     .map(|s| s.chars().take(64).collect()),
+                required: false,
             }
         })
         .collect()
@@ -656,14 +818,18 @@ pub fn kind_icon(dir: &Path, merged: &MergedPolicy, kind: &str, set: &str) -> (S
         })
 }
 
+/// The icon the policy names for an app, once it is in the content cache: (media type, bytes).
+fn cached_icon(dir: &Path, v: &Value) -> Option<(String, Vec<u8>)> {
+    let (sha, ty) = icon_of(v)?;
+    let bytes = crate::content::read_cached(dir, &sha)?;
+    (bytes.len() <= 512 * 1024).then_some((ty, bytes))
+}
+
 /// The icon of an offered app, read from the content cache: (media type, bytes). None when the
 /// app has none, isn't offered here or its icon isn't downloaded yet.
 pub fn icon(dir: &Path, merged: &MergedPolicy, id: &str, set: &str) -> Option<(String, Vec<u8>)> {
     let (_, v) = offered(merged).into_iter().find(|(i, _)| *i == id)?;
-    let own = icon_of(v).and_then(|(sha, ty)| {
-        let bytes = crate::content::read_cached(dir, &sha)?;
-        (bytes.len() <= 512 * 1024).then_some((ty, bytes))
-    });
+    let own = cached_icon(dir, v);
     // No icon of its own (or not downloaded yet): its category's, or by its
     // name (mdm_core::store_icons).
     Some(own.unwrap_or_else(|| {
@@ -916,6 +1082,111 @@ mod tests {
         std::fs::create_dir_all(&tmp).unwrap();
         let dir = TmpDir(tmp);
         assert!(request(dir.path(), &m, "other", "uid:1000").is_err());
+    }
+
+    #[test]
+    fn apps_the_policy_installs_are_listed_but_not_offered() {
+        let app = |n: &str, id: &str, sha: &str| json!({"name": n, "action": "install", "format": "msi", "version": "2.0", "mdm": {"app_id": id, "sha256": sha}});
+        let icon = "ab".repeat(32);
+        let m = merged(&[
+            (
+                "desktop.store_app@1",
+                "offer",
+                json!({"name": "Both", "format": "msi", "mdm": {"app_id": "both"}}),
+            ),
+            ("desktop.applications@1", "both", app("Both", "both", "r0")),
+            (
+                "desktop.app_upgrade@1",
+                "up-here",
+                app("Here", "here", "r1"),
+            ),
+            (
+                "desktop.app_upgrade@1",
+                "up-gone",
+                app("Gone", "gone", "r2"),
+            ),
+            ("desktop.applications@1", "here", app("Here", "here", "r1")),
+            ("desktop.applications@1", "old", app("Old", "old", "r3")),
+            ("desktop.applications@1", "new", {
+                let mut v = app("New", "new", "r4");
+                v["mdm"]["icon"] = json!({"sha256": icon, "size": 4, "media_type": "image/png"});
+                v
+            }),
+            ("desktop.applications@1", "busy", app("Busy", "busy", "r5")),
+            ("desktop.applications@1", "bad", app("Bad", "bad", "r6")),
+            (
+                "windows.archive_app@1",
+                "zip",
+                json!({"name": "Zip", "action": "install", "publisher": "Maker", "mdm": {"app_id": "zip"}}),
+            ),
+            (
+                "desktop.applications@1",
+                "off",
+                json!({"name": "Off", "action": "remove", "format": "msi"}),
+            ),
+        ]);
+        let mut st = State::default_for_tests();
+        for (key, v) in [
+            ("desktop.applications#here", "2.0"),
+            ("desktop.app_upgrade#up-here", "2.0"),
+            ("desktop.applications#old", "1.0"),
+            ("windows.archive_app#zip", "3"),
+        ] {
+            st.applied
+                .insert(key.into(), json!({ "installed_version": v }));
+        }
+        st.applied.insert(
+            "desktop.app_upgrade#up-gone".into(),
+            json!({"installed_version": null}),
+        );
+        let rep = |id: &str, state, detail: Option<&str>| SettingReport {
+            setting_type: "desktop.applications@1".into(),
+            id: id.into(),
+            scope: Default::default(),
+            state,
+            detail: detail.map(String::from),
+        };
+        st.last_settings = vec![
+            rep("new", SettingState::Pending, Some("waits for the evening")),
+            rep("busy", SettingState::Pending, None),
+            rep("bad", SettingState::Failed, Some("exit code 1603")),
+        ];
+        crate::progress::installing("r5");
+        let dir = std::env::temp_dir().join(format!("mdm-required-{}", uuid::Uuid::new_v4()));
+        let all = list_required(&st, &m, &dir);
+        crate::progress::clear("r5");
+        let got: Vec<_> = all.iter().map(|a| (a.id.as_str(), a.state)).collect();
+        assert_eq!(
+            got,
+            [
+                ("here", StoreState::Installed),
+                ("old", StoreState::UpdateAvailable),
+                ("new", StoreState::Available),
+                ("busy", StoreState::Installing),
+                ("bad", StoreState::Failed),
+                ("zip", StoreState::Installed),
+            ]
+        );
+        assert!(all.iter().all(|a| a.required));
+        // Why it waits is the admin's to show (`show_settings`); why it failed is said as for offers.
+        assert_eq!(all[2].detail, None);
+        assert_eq!(all[4].detail.as_deref(), Some("exit code 1603"));
+        assert_eq!(all[5].publisher.as_deref(), Some("Maker"));
+        // Nobody can ask for them, and the status lists offers only.
+        assert!(request(&dir, &m, "new", "uid:1000").is_err());
+        assert_eq!(list(&st, &m, &Default::default()).len(), 1);
+        // A picture for each, nothing for what isn't there.
+        let kind = required_icon(&dir, &st, &m, "new", "windows11").unwrap();
+        assert!(all[2].has_icon && !all[3].has_icon);
+        // Its own as soon as the content cache has it, before the app is installed.
+        let cache = crate::content::dir(&dir);
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(cache.join(format!("{icon}.icon")), b"icon").unwrap();
+        let own = required_icon(&dir, &st, &m, "new", "windows11").unwrap();
+        assert_eq!(own, ("image/png".into(), b"icon".to_vec()));
+        assert_ne!(own, kind);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(required_icon(&dir, &st, &m, "up-gone", "windows11").is_none());
     }
 
     #[test]

@@ -9,7 +9,8 @@ import { useState } from "react";
 import { Ban, Trash2 } from "lucide-react";
 import { api } from "./api";
 import { Empty, Note, Section } from "./ui";
-import { t } from "./i18n";
+import { fmtDate, t } from "./i18n";
+import { Picker } from "./picker";
 
 export interface Block {
   id: string;
@@ -126,12 +127,7 @@ export function BlockForm({
             </label>
             <label>
               <span>{t("Provider")}</span>
-              <input list="driver-providers" value={provider} maxLength={200} placeholder={t("Any")} onChange={(e) => setProvider(e.target.value)} />
-              <datalist id="driver-providers">
-                {providers.map((p) => (
-                  <option key={p} value={p} />
-                ))}
-              </datalist>
+              <Picker choices={providers.map((p) => ({ value: p, label: p }))} none={t("Any")} other value={provider} onChange={setProvider} />
             </label>
           </>
         )}
@@ -215,7 +211,7 @@ export function BlockList({
                 <td>{groupName(b.device_group_id)}</td>
                 <td>
                   {b.reason || "—"}
-                  <div className="hint">{t("{who}, {when}", { who: b.created_by, when: new Date(b.created_at).toLocaleDateString() })}</div>
+                  <div className="hint">{t("{who}, {when}", { who: b.created_by, when: fmtDate(b.created_at) })}</div>
                 </td>
                 <td className="actions">
                   {editable && (

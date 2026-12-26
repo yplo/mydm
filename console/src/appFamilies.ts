@@ -47,6 +47,46 @@ export function groupApps<A extends { id: string; name: string; platform?: strin
   return [...groups.values()];
 }
 
+/** One row of the catalog: a group, with the groups that have the same name. */
+export interface Entry<A> extends Group<A> {
+  /** Some of them only share the name: the feeds name different makers, so they could be other apps. */
+  unsure: boolean;
+}
+
+interface Listed {
+  id: string;
+  name: string;
+  platform?: string;
+  family?: Family | null;
+  sources?: { feed_kind: string }[];
+}
+
+/**
+ * The catalog's rows: one per app name. The server keeps Windows apps of one name in groups of their own
+ * when their feeds name different makers (Chocolatey often names who packs an app), and lists them in
+ * `similar`. The catalog shows those as one entry too and says so; the groups, and all that is decided
+ * by them, stay as they are. An app an admin set apart has no `similar` and keeps its own entry.
+ */
+export function catalogEntries<A extends Listed>(apps: A[]): Entry<A>[] {
+  const entryOf = new Map<string, Entry<A>>();
+  const entries: Entry<A>[] = [];
+  for (const g of groupApps(apps)) {
+    const similar = g.members.flatMap((m) => m.family?.similar ?? []);
+    const have = similar.map((s) => entryOf.get(s.app_id)).find((e) => e);
+    const e = have ?? { ...g, unsure: false };
+    if (have) {
+      have.members.push(...g.members);
+      have.unsure = true;
+      // The shortest name is the plainest, as the server names a group.
+      if (g.name.length < have.name.length) have.name = g.name;
+    } else entries.push(e);
+    for (const m of g.members) entryOf.set(m.id, e);
+  }
+  const winget = (a: A) => (a.sources?.some((s) => s.feed_kind.startsWith("winget")) ? 0 : 1);
+  for (const e of entries) e.members.sort((a, b) => at(a.platform ?? "") - at(b.platform ?? "") || winget(a) - winget(b));
+  return entries;
+}
+
 /** A package that is the same app (`GET /api/v1/app-updates/matches`). */
 export interface PackageMatch {
   feed_id: string;

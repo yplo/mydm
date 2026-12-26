@@ -13,6 +13,7 @@ import { fail, type Flash, Msg, useLoad } from "./pages";
 import { Note, Section } from "./ui";
 import { t } from "./i18n";
 import { frameworkLabel, type FrameworkSummary } from "./frameworks";
+import { KnownPicker } from "./knownPicker";
 
 interface Key extends SigningKey {
   public_key?: string;
@@ -88,7 +89,7 @@ export function Evidence() {
       </label>
       <label className="field">
         <span className="label">{t("Profile ID (optional)")}</span>
-        <input value={profile} onChange={(e) => setProfile(e.target.value)} />
+        <KnownPicker source="compliance_profile" none={t("Every profile")} value={profile} onChange={setProfile} />
       </label>
       <div className="row">
         <button className="primary" disabled={busy} onClick={make}>

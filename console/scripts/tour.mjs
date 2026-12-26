@@ -21,7 +21,8 @@ const TOURS = {
     { go: "settings/app-feeds", caption: "Settings, App feeds: where apps come from", click: "Add apps from feeds" },
     { type: ["Search, or leave empty", "vlc"], caption: "Apps, Feeds: search every feed for an app", click: "Search", exact: true },
     { wait: 20000, caption: "Track app keeps it in the catalog; Add to policy also puts it in a policy", click: "Catalog" },
-    { type: ["Filter by name or package", "vlc"], caption: "Catalog: the apps you manage, and the policies that use them", click: "VLC media player", row: "Windows" },
+    { type: ["Filter by name or package", "vlc"], caption: "Catalog: one row per app, with the policies that use it", click: "Show the packages of VLC media player" },
+    { wait: 500, caption: "Each platform's package has its own versions and approval", click: "VideoLAN.VLC", exact: true },
     { wait: 1500, caption: "The app's page: versions, approval and rollout per group", click: "Add to policy" },
     { wait: 1000, caption: "Pick the policy and how the app reaches devices" },
     { go: "policies", caption: "The policy lists its apps", click: "Apps: Audio and video (open source) (Windows devices)" },
@@ -37,6 +38,10 @@ const TOURS = {
 const wanted = process.argv.slice(2);
 if (!wanted.length || wanted.some((n) => !TOURS[n])) throw new Error(`name one or more of: ${Object.keys(TOURS).join(", ")}`);
 const { cdp, sleep, base, out, close } = await openConsole();
+// The banners that ask an Owner to finish something are put off, as "Later" does.
+await cdp("Page.addScriptToEvaluateOnNewDocument", {
+  source: `try { for (const k of ["mydm-upgrade-later", "mydm-cert-health-later"]) sessionStorage.setItem(k, "1"); } catch { /* no page yet */ }`,
+});
 const run = async (f, ...args) => {
   const r = await cdp("Runtime.evaluate", { expression: `(${f})(...${JSON.stringify(args)})`, returnByValue: true });
   return r.result?.result?.value;
@@ -59,7 +64,7 @@ const scroll = (text) => {
 const target = (text, row, exact) => {
   const scope = row ? [...document.querySelectorAll("tr")].filter((r) => r.textContent.includes(row) && r.textContent.includes(text)) : [document.querySelector("main") ?? document.body, document.querySelector("aside, nav")].filter(Boolean);
   const els = scope.flatMap((s) => [...s.querySelectorAll("button, a, input")]).filter((x) => x.offsetParent !== null || x.getClientRects().length > 0);
-  const name = (e) => (e.tagName === "INPUT" ? (e.getAttribute("aria-label") ?? "") + e.placeholder : e.textContent).trim();
+  const name = (e) => (e.tagName === "INPUT" ? (e.getAttribute("aria-label") ?? "") + e.placeholder : e.textContent.trim() || (e.getAttribute("aria-label") ?? "")).trim();
   const rows = [...document.querySelectorAll("tr")];
   const e = els.find((x) => name(x) === text) ?? (exact ? undefined : els.find((x) => name(x).includes(text)) ?? rows.find((x) => name(x).includes(text)));
   if (!e) return null;

@@ -663,6 +663,8 @@ pub fn resolve(base: &str, index: &Index, id: &str, version: &str) -> Result<Res
     }
     let base = base.trim_end_matches('/').to_string() + "/";
     Ok(Resolved {
+        image: None,
+        chart: None,
         id: p.name.clone(),
         version: p.version.clone(),
         name: Some(p.name.clone()),

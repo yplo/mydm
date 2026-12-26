@@ -69,6 +69,7 @@
       "maxLength": 256
     },
     "allowed_users": {
+      "x-pick": "device_user",
       "type": "array",
       "title": "People allowed to sign in",
       "description": "User names (UPNs). With no people and no groups: everyone in the directory (Himmelblau, SSSD), or only the first person who signs in (authd).",

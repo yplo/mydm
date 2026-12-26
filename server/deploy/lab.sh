@@ -42,6 +42,7 @@ set -eu
 cd "$(dirname "$0")/../.."
 MYDM_WSL=${MYDM_WSL:-podman-machine-default}
 MYDM_DB_PORT=${MYDM_DB_PORT:-5432}
+MYDM_DB_CONTAINER=${MYDM_DB_CONTAINER:-mdm-db}
 RUST_IMAGE=docker.io/library/rust:1-bookworm
 
 usage() { sed -n '9,15s/^#   //p' "$0" >&2; exit 2; }
@@ -57,7 +58,7 @@ vm() {
 # Each argument in single quotes, for the VM's shell.
 quoted() { for a; do printf " '%s'" "$(printf '%s' "$a" | sed "s/'/'\\\\''/g")"; done; }
 pod() { if [ "$WHERE" = vm ]; then vm "sudo podman$(quoted "$@")"; else in_machine "$@"; fi; }
-psql_c() { pod exec mdm-db psql -U mdm -d mdm -tAc "$1" | tr -d '\r'; }
+psql_c() { pod exec "$MYDM_DB_CONTAINER" psql -U mdm -d mdm -tAc "$1" | tr -d '\r'; }
 # F:/Development/mydm -> /mnt/f/Development/mydm
 in_wsl() { (cd "$1" && { pwd -W 2>/dev/null || pwd; }) | sed -E 's#^([A-Za-z]):#/mnt/\L\1#'; }
 answers() { curl -s -o /dev/null --max-time 5 "http://$ADDR:$1/"; case $? in 7 | 28) return 1 ;; esac; }
@@ -121,7 +122,7 @@ right_db() {
   want=$(psql_c "$q")
   got=$(pod run --rm --network host docker.io/library/postgres:17 psql "postgres://mdm:mdm@127.0.0.1:$MYDM_DB_PORT/mdm" -tAc "$q" 2>/dev/null | tr -d '\r' || true)
   [ -n "$want" ] && [ "$want" = "$got" ] ||
-    die "127.0.0.1:$MYDM_DB_PORT does not lead to mdm-db of $MYDM_WSL: another WSL distribution with Podman is probably running (wsl -l -v); ask its thread before stopping it"
+    die "127.0.0.1:$MYDM_DB_PORT does not lead to $MYDM_DB_CONTAINER of $MYDM_WSL: another WSL distribution with Podman is probably running (wsl -l -v); ask its thread before stopping it"
 }
 
 note() {
@@ -134,7 +135,7 @@ note() {
     echo "Branch and commit: $(git rev-parse --abbrev-ref HEAD) $(git rev-parse --short HEAD)"
     echo "Container: $NAME in $([ "$WHERE" = vm ] && echo "the VM mdm-labhost ($LABHOST_IP)" || echo "the WSL distribution $MYDM_WSL"), ${IMAGE:-the build of this worktree (volume $VOLUME)}"
     echo "Addresses: API http://$ADDR:$API_PORT, device http://$ADDR:$DEVICE_PORT${TLS_PORT:+, https://$ADDR:$TLS_PORT}"
-    echo "Database: $DB in mdm-db"
+    echo "Database: $DB in $MYDM_DB_CONTAINER"
     echo "Secrets and content: $LAB of the worktree (admin token: $LAB/admin.txt)"
   } > "$dir/server.txt"
   [ -f "$dir/STATUS.md" ] || [ ! -f ../mydm-lab/STATUS-template.md ] || sed "s/<topic>/$topic/" ../mydm-lab/STATUS-template.md > "$dir/STATUS.md"

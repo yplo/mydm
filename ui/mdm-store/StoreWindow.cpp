@@ -535,11 +535,12 @@ namespace MyDMStore
             info.Children().Append(d);
         }
         std::wstring state = Str(a, L"state"), v = Str(a, L"version"), inst = Str(a, L"installed_version");
+        bool required = a.GetNamedBoolean(L"required", false);
         std::wstring line;
         std::wstring tone = L"off";
         if (state == L"installed")
         {
-            line = T[L"Installed"] + (inst.empty() ? L"" : L" · " + inst);
+            line = T[required ? L"Installed by your organization" : L"Installed"] + (inst.empty() ? L"" : L" · " + inst);
             tone = L"good";
         }
         else if (state == L"update_available")
@@ -554,6 +555,8 @@ namespace MyDMStore
             line = T.F(L"Failed: {reason}", { { L"reason", Str(a, L"detail").empty() ? L"?" : Str(a, L"detail") } });
             tone = L"bad";
         }
+        else if (required)
+            line = T[L"Waiting to be installed"];
         else
             line = v.empty() ? T[L"Not installed"] : T.F(L"Version {version}", { { L"version", v } });
         StackPanel foot;
@@ -571,7 +574,9 @@ namespace MyDMStore
             foot.Children().Append(bar);
         }
         std::wstring label;
-        if (state == L"available")
+        if (required)
+            ; // the organization installs it by itself: nothing to press
+        else if (state == L"available")
             label = T[L"Install"];
         else if (state == L"update_available")
             label = T[L"Update"];
@@ -588,7 +593,7 @@ namespace MyDMStore
             Button b = act;
             act.Click([this, id, b](auto&&, auto&&) { Install(id, b); });
         }
-        else if (state == L"installing")
+        else if (!required && state == L"installing")
         {
             act = Button();
             act.Content(box_value(T[L"Installing…"]));

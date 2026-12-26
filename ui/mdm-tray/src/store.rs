@@ -10,7 +10,7 @@
 //! (`store_native.rs`), since the browser there may be Internet Explorer. On Linux desktops (and
 //! on Windows with `MDM_STORE_WEB` set) the tray serves the **web store**:
 //! a small page on a loopback port, opened as an app window of Edge or Chromium (`--app`), or in
-//! the default browser. The page never talks to the agent: it calls this server, which turns
+//! the default browser, or on Linux without one in a window of its own (`open_page.rs`). The page never talks to the agent: it calls this server, which turns
 //! each call into one `agent_local@1` request of a fixed shape (`store_list`, `store_icon`,
 //! `install_app`, `store_catalog`, `store_request`), so the page can do nothing the tray can't.
 //!
@@ -136,7 +136,8 @@ fn open_web(cmds: Option<Sender<Cmd>>) -> Result<()> {
     open_page(cmds, "/")
 }
 
-/// The information window as a page on this server (Linux), on `tab` (`info::TABS`).
+/// The information window as a page on this server (Linux), on `tab` (`info::TABS`). On Linux this
+/// and `open` may take a few seconds.
 pub fn open_info(cmds: Option<Sender<Cmd>>, tab: &str) -> Result<()> {
     let tab = if crate::info::TABS.contains(&tab) {
         tab
@@ -155,7 +156,7 @@ fn open_page(cmds: Option<Sender<Cmd>>, target: &str) -> Result<()> {
         l.insert(launch.clone(), (Instant::now(), target.to_string()));
     }
     let url = format!("http://127.0.0.1:{}/open/{launch}", s.port);
-    launch_browser(&url)
+    launch_browser(&url, target.starts_with("/info"))
 }
 
 /// `mdm-tray --store` (the Start menu's "MyDM App Store"): the WinUI 3 store where it runs,
@@ -183,6 +184,8 @@ pub fn run_standalone() -> std::process::ExitCode {
     }
     if let Err(e) = open_web(None) {
         eprintln!("mdm-tray: {e:#}");
+        #[cfg(unix)]
+        crate::linux::store_needs_browser();
         return std::process::ExitCode::FAILURE;
     }
     let s = SERVER.get().cloned();
@@ -241,16 +244,18 @@ pub(crate) fn windows_build() -> u32 {
 }
 
 /// An app window of Edge or Chromium where there is one, else the default browser. The URL is one
-/// argument, never part of a shell line.
-fn launch_browser(url: &str) -> Result<()> {
+/// argument, never part of a shell line. On Linux without a browser, a window of its own
+/// (`open_page.rs`). `info`: the MyDM window, not the store.
+#[cfg_attr(windows, allow(unused_variables))]
+fn launch_browser(url: &str, info: bool) -> Result<()> {
     // Lab runs on a machine without a browser: print the address (single use) instead.
     if std::env::var_os("MDM_STORE_NO_BROWSER").is_some() {
         println!("{url}");
         return Ok(());
     }
-    let app = format!("--app={url}");
     #[cfg(windows)]
     {
+        let app = format!("--app={url}");
         let mut edges = vec![];
         for var in ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"] {
             if let Some(base) = std::env::var_os(var) {
@@ -274,28 +279,12 @@ fn launch_browser(url: &str) -> Result<()> {
     }
     #[cfg(unix)]
     {
-        for b in [
-            "microsoft-edge",
-            "google-chrome",
-            "google-chrome-stable",
-            "chromium",
-            "chromium-browser",
-        ] {
-            let found = std::env::var_os("PATH")
-                .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(b).is_file()));
-            if found {
-                std::process::Command::new(b)
-                    .args([app.as_str(), "--start-maximized"])
-                    .spawn()
-                    .with_context(|| format!("starting {b}"))?;
-                return Ok(());
-            }
-        }
-        std::process::Command::new("xdg-open")
-            .arg(url)
-            .spawn()
-            .context("opening the browser")?;
-        Ok(())
+        let (app, title) = if info {
+            ("mydm-tray", "MyDM".to_string())
+        } else {
+            ("mydm-store", mdm_ui_core::i18n::tr("App Store"))
+        };
+        crate::open_page::open(url, app, &title)
     }
 }
 

@@ -6,7 +6,7 @@
 //! served. The signed bytes never change, so the hashes group manifests name stay valid.
 
 use mdm_core::envelope::{Envelope, ExtraSig};
-use sqlx::{PgConnection, PgPool};
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 /// The payload type as it is written in envelopes (`policy_version`, `command`…).
@@ -41,7 +41,11 @@ pub async fn add(
 }
 
 /// Attach the stored added signatures to envelopes about to be served (those they don't carry).
-pub async fn attach(pool: &PgPool, tenant_id: Uuid, envs: &mut [Envelope]) -> sqlx::Result<()> {
+pub async fn attach(
+    ex: impl sqlx::PgExecutor<'_>,
+    tenant_id: Uuid,
+    envs: &mut [Envelope],
+) -> sqlx::Result<()> {
     if envs.is_empty() {
         return Ok(());
     }
@@ -56,7 +60,7 @@ pub async fn attach(pool: &PgPool, tenant_id: Uuid, envs: &mut [Envelope]) -> sq
     )
     .bind(tenant_id)
     .bind(&hashes)
-    .fetch_all(pool)
+    .fetch_all(ex)
     .await?;
     for (env, sha) in envs.iter_mut().zip(&hashes) {
         let t = type_name(env);

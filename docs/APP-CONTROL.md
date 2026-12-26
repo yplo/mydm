@@ -75,7 +75,7 @@ Some lines are flagged for a closer look:
 
 Tick what to keep and save it as a new allow list, or pick apps from the same view to start a block list.
 
-![A list with its entries and the suggestions from training](images/console-app-control-list.png)
+![The suggestions from training on a list's page](images/console-app-control-list.png)
 
 The **Training** page lists every training run, for groups and single devices:
 
@@ -194,7 +194,7 @@ The **App catalog** rule approves the copy MyDM installed. Many apps then update
 
 **Versions learned from install traces** on the list's page shows each version, how many devices have it and which programs it has:
 
-![Versions learned from install traces: one in policies, one that needs a decision because the signer changed, and one still learning](images/console-app-control-learned.png)
+![Versions learned from install traces: one on the list, one that needs a decision because the signer changed, and others still learning](images/console-app-control-learned.png)
 
 | State | What it means |
 | --- | --- |
@@ -299,7 +299,7 @@ Approving exceptions needs `app_control.exception` (Owner, Admin, Helpdesk).
 
 **App control → Events** lists what was blocked or would have been blocked, on which device, by which method (`wdac`, `applocker`, `fanotify`, `dpc` for Android, `watch` for the agent's own process watch) and for which user:
 
-![Blocked and would-be-blocked programs from a Windows PC and an Android phone](images/console-app-control-events.png)
+![Blocked and would-be-blocked programs from two Windows PCs](images/console-app-control-events.png)
 
 ## What each platform does
 

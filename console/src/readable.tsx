@@ -9,7 +9,7 @@
 import { useState, type ReactNode } from "react";
 import { Braces, Check, Copy, Cpu, Table2 } from "lucide-react";
 import { InstalledIcon, keyPlatform } from "./appIcon";
-import { fmtDateTime, fmtNumber, t, tn } from "./i18n";
+import { fmtDateTime, fmtNumber, locale, t, tn } from "./i18n";
 import { PAGE_SIZES, Pager } from "./pager";
 import { Empty, Status, nice } from "./ui";
 import { RemoveAppButton } from "./removeApp";
@@ -37,7 +37,7 @@ export function formatBytes(n: number): string {
     v /= 1024;
     i++;
   }
-  return new Intl.NumberFormat(undefined, { style: "unit", unit: UNITS[i], unitDisplay: "short", maximumFractionDigits: v < 10 && i > 0 ? 1 : 0 }).format(v);
+  return new Intl.NumberFormat(locale(), { style: "unit", unit: UNITS[i], unitDisplay: "short", maximumFractionDigits: v < 10 && i > 0 ? 1 : 0 }).format(v);
 }
 
 /** Labels for the field names agents and the server send; anything else falls back to nice(). */

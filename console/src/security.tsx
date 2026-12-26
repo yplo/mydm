@@ -12,7 +12,7 @@ import { mayOpen } from "./navTree";
 import { devicesHref, SECURITY_CATEGORIES, securityLabel, type DeviceFilter } from "./deviceFilters";
 import { Empty, InnerLink, LinkStat, nice, Note, PlatformIcon, Platforms, platformLabel, Section, Status } from "./ui";
 
-import { t, tn, tj } from "./i18n";
+import { t, tn, tj, fmtDate } from "./i18n";
 type Go = (route: string) => void;
 
 export interface SecurityTool {
@@ -86,7 +86,7 @@ export function categoryLabel(c: string): string {
 }
 
 function day(t?: string): string {
-  return t ? new Date(t).toLocaleDateString() : "—";
+  return fmtDate(t);
 }
 
 function ageDays(t?: string): number | null {

@@ -113,8 +113,15 @@ export function parseRoot(text: string): { certificate_pem: string; cross_certif
   return { error: t("Paste the line the command printed, with certificate_pem.") };
 }
 
+/** Sent when something outside this section changed the authorities (fixSections.tsx). */
+export const PKI_CHANGED = "mydm-pki-changed";
+
 export function CertAuthorities({ canManage }: { canManage: boolean }) {
   const [o, err, reload] = useLoad<PkiOverview>("/pki");
+  useEffect(() => {
+    window.addEventListener(PKI_CHANGED, reload);
+    return () => window.removeEventListener(PKI_CHANGED, reload);
+  }, [reload]);
   const [msg, setMsg] = useState<Flash>(null);
   const [line, setLine] = useState("");
   const [role, setRole] = useState(ROLES[0]);

@@ -37,6 +37,20 @@ Design of the two open parts of the phase 1 policy store item (spec, 6 Dec 2026,
 - Saving a draft validates every setting against its schema and returns the problems, but **saves it anyway**, so work is never lost; publishing refuses a draft with problems.
 - A draft never reaches a device, is not signed and is not in any manifest. The Effective policy tab and **Compare** can show the draft against the published version.
 - **Publish draft** creates the next signed version exactly like today's publish (same checks, same server-filled fields), then deletes the draft. If another version was published since the draft's `base_version`, publishing answers `409` with both versions so the console opens **Compare** and the author merges; nothing is lost.
+- **Versions MyDM makes by itself** (an app approved and added, an update rolled out, a block, a forced version; owner's case, 26 Dec 2026) don't outdate a draft: `policy::sign_policy_version` puts their change into it (`policy_drafts::carry`, a three-way merge per setting and field, audited `policy.draft_carried`) and moves its `base_version`. What the draft took out stays out. When both changed the same field, or both added the same app, the draft stays outdated and the author compares. Versions a person publishes, and drafts of stacked policies, are never merged.
+- An app the draft takes out is still in the published version, so `GET /api/v1/apps` marks that policy `removed_in_draft`, and the policy's page keeps listing the app as **Removed when you publish**.
+
+```mermaid
+stateDiagram-v2
+  state "up to date" as current
+  [*] --> current: Save draft, save()
+  current --> current: MyDM publishes a version, carry()
+  current --> outdated: a person publishes, or the changes conflict
+  outdated --> current: saved again on the latest version
+  current --> [*]: published or discarded
+  outdated --> [*]: discarded
+```
+
 - **Discard draft** deletes it. Archiving (deleting) a policy discards its draft.
 - Audited: `policy.draft_saved` (once per editor per hour, so autosave doesn't flood the log), `policy.draft_published` (with the new version), `policy.draft_discarded`.
 - Permissions: saving and discarding need `policy.edit` (Owner, Admin, Policy author); publishing a draft needs `policy.publish` (Owner, Admin), as publishing does today. Policies are not limited by device-group scopes today, and drafts follow the same rule.

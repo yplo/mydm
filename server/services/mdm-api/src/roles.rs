@@ -412,11 +412,50 @@ pub async fn list(State(st): State<AppState>) -> ApiResult<Json<Vec<RoleView>>> 
         let used = custom_roles::used_by(&mut conn, st.tenant_id, r.as_str()).await?;
         out.push(built_in_json(r, &used));
     }
-    for r in custom_roles::list(&st.pool, st.tenant_id).await? {
+    for r in custom_roles::list(&mut *conn, st.tenant_id).await? {
         let used = custom_roles::used_by(&mut conn, st.tenant_id, &r.key).await?;
         out.push(custom_json(&r, &used));
     }
     Ok(Json(out))
+}
+
+/// What a role is called and what it allows, for `GET /api/v1/me/roles`.
+#[derive(Serialize)]
+pub struct RoleRights {
+    pub key: String,
+    /// A custom role's name; the console names built-in roles in the person's language.
+    pub name: Option<String>,
+    /// `*` = everything (Owner).
+    pub permissions: Vec<String>,
+}
+
+impl From<CallerRole> for RoleRights {
+    fn from(r: CallerRole) -> Self {
+        RoleRights {
+            key: r.key().to_string(),
+            name: r.name().map(str::to_string),
+            permissions: r.permissions().into_iter().map(str::to_string).collect(),
+        }
+    }
+}
+
+/// Every role and what it allows, for every signed-in caller: the console's process diagrams name
+/// who can do a step the caller can't (docs/design/process-diagrams.md). Never who holds a role;
+/// that, descriptions and history stay with `role.manage`.
+pub async fn rights(State(st): State<AppState>) -> ApiResult<Json<Vec<RoleRights>>> {
+    let custom = custom_roles::list(&st.pool, st.tenant_id).await?;
+    Ok(Json(
+        Role::ALL
+            .into_iter()
+            .map(CallerRole::from)
+            .chain(custom.into_iter().map(|r| CallerRole::Custom {
+                key: r.key,
+                name: r.name,
+                permissions: r.permissions,
+            }))
+            .map(RoleRights::from)
+            .collect(),
+    ))
 }
 
 /// One role, by its key.
@@ -426,7 +465,7 @@ pub async fn get(State(st): State<AppState>, Path(key): Path<String>) -> ApiResu
     if let Some(r) = Role::parse(&key) {
         return Ok(Json(built_in_json(r, &used)));
     }
-    let r = custom_roles::get(&st.pool, st.tenant_id, &key)
+    let r = custom_roles::get(&mut *conn, st.tenant_id, &key)
         .await?
         .ok_or(ApiError::NotFound)?;
     Ok(Json(custom_json(&r, &used)))

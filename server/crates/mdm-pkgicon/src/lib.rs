@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! An app's icon from its package, on the server (docs/design/console-look-and-feel-icons-and-layout.md,
-//! "Build spec: app icons from packages"): APK, EXE, MSI, .deb and .rpm in, a square PNG of at most
-//! 256 pixels out.
+//! "Build spec: app icons from packages"): APK, EXE, MSI, .deb and .rpm in, a square PNG of at
+//! most 512 pixels out, and the smaller sizes the package brings.
 //!
 //! Packages come from outside. Sizes are checked before they are used, archives are read as a
 //! stream up to a limit, a drawing passes [`svg`]'s gate before it is drawn, and the picture is always
@@ -80,8 +80,44 @@ pub fn of_file<R: Read + Seek>(mut r: R, max_px: u32) -> Result<Option<Vec<u8>>,
         .unwrap_or_else(|_| Err(Error::Damaged("its reader stopped".into())))
 }
 
-/// The icon of the package at `path` as a PNG; `None` when it has none that can be used or isn't a
-/// package MyDM knows. Blocking.
+/// Goes up when packages may give another icon than before; the server then reads them again.
+/// 1: one picture of at most 256 pixels. 2: every size, up to 512 pixels.
+pub const READER: i32 = 2;
+
+/// One size of an icon.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Picture {
+    /// Its sides, in pixels.
+    pub px: u32,
+    pub png: Vec<u8>,
+}
+
+/// Pictures in a row of bytes, for the process that reads packages to hand over.
+pub fn pack(pictures: &[Picture]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for p in pictures {
+        out.extend(p.px.to_le_bytes());
+        out.extend((p.png.len() as u32).to_le_bytes());
+        out.extend(&p.png);
+    }
+    out
+}
+
+/// What [`pack`] wrote; `None` when it isn't whole.
+pub fn unpack(mut b: &[u8]) -> Option<Vec<Picture>> {
+    let mut out = Vec::new();
+    while !b.is_empty() {
+        let n = |i: usize| Some(u32::from_le_bytes(b.get(i..i + 4)?.try_into().ok()?));
+        let (px, len) = (n(0)?, n(4)? as usize);
+        let png = b.get(8..8usize.checked_add(len)?)?.to_vec();
+        b = &b[8 + len..];
+        out.push(Picture { px, png });
+    }
+    Some(out)
+}
+
+/// The icon of the package at `path` as a PNG in its largest size; `None` when it has none that can
+/// be used or isn't a package MyDM knows. Blocking.
 #[cfg(feature = "packages")]
 pub fn icon(path: &std::path::Path) -> Result<Option<Vec<u8>>, Error> {
     icon_from(std::fs::File::open(path)?)
@@ -90,17 +126,23 @@ pub fn icon(path: &std::path::Path) -> Result<Option<Vec<u8>>, Error> {
 /// [`icon`] from any seekable reader.
 #[cfg(feature = "packages")]
 pub fn icon_from<R: Read + Seek>(r: R) -> Result<Option<Vec<u8>>, Error> {
+    Ok(pictures_from(r)?.into_iter().next().map(|p| p.png))
+}
+
+/// Every size of a package's icon, largest first; none when it has no icon. Blocking.
+#[cfg(feature = "packages")]
+pub fn pictures_from<R: Read + Seek>(r: R) -> Result<Vec<Picture>, Error> {
     // The libraries that read archives stop in places on damaged ones.
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read(r)))
         .unwrap_or_else(|_| Err(Error::Damaged("its reader stopped".into())))
 }
 
 #[cfg(feature = "packages")]
-fn read<R: Read + Seek>(mut r: R) -> Result<Option<Vec<u8>>, Error> {
+fn read<R: Read + Seek>(mut r: R) -> Result<Vec<Picture>, Error> {
     let mut head = Vec::new();
     r.by_ref().take(8).read_to_end(&mut head)?;
     r.seek(SeekFrom::Start(0))?;
-    let picture = if head.starts_with(b"PK\x03\x04") {
+    let sizes = if head.starts_with(b"PK\x03\x04") {
         apk::icon(r)?
     } else if head.starts_with(&MSI) {
         msi_icon::icon(r)?
@@ -111,7 +153,7 @@ fn read<R: Read + Seek>(mut r: R) -> Result<Option<Vec<u8>>, Error> {
     } else if head.starts_with(&[0xED, 0xAB, 0xEE, 0xDB]) {
         linux::rpm(r)?
     } else {
-        None
+        vec![]
     };
-    Ok(picture.as_ref().and_then(raster::finish))
+    Ok(raster::finish_all(&sizes))
 }

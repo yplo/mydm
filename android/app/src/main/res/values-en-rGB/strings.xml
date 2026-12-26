@@ -5,6 +5,7 @@
     <string name="status_syncing">Syncing with your organisation…</string>
     <string name="status_good">This device meets your organisation\'s policy</string>
     <string name="section_settings">Settings from your organisation</string>
+    <string name="store_required">Installed by your organisation</string>
     <string name="store_intro">Apps your organisation offers for this device. They install without a Google account.</string>
     <string name="unlock_unenroll">Remove from management</string>
     <string name="play_required_text">Your organisation requires %s. Tap to install it from Google Play.</string>

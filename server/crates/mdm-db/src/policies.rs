@@ -309,7 +309,7 @@ pub struct GroupManifestRow {
 
 /// Latest manifest of a group.
 pub async fn latest_group_manifest(
-    pool: &PgPool,
+    ex: impl sqlx::PgExecutor<'_>,
     tenant_id: Uuid,
     group_id: Uuid,
 ) -> sqlx::Result<Option<GroupManifestRow>> {
@@ -319,7 +319,7 @@ pub async fn latest_group_manifest(
     )
     .bind(tenant_id)
     .bind(group_id)
-    .fetch_optional(pool)
+    .fetch_optional(ex)
     .await
 }
 
@@ -559,6 +559,36 @@ pub async fn save_draft(
     Ok(Ok((d, created)))
 }
 
+/// Put a version MyDM published by itself into the draft: new settings and base version, still the
+/// last editor's draft with their ETag.
+pub async fn carry_draft(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    policy_id: Uuid,
+    body: &Value,
+    base_version: i64,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE policy_drafts SET body = $3, base_version = $4
+          WHERE tenant_id = $1 AND policy_id = $2",
+    )
+    .bind(tenant_id)
+    .bind(policy_id)
+    .bind(sqlx::types::Json(body))
+    .bind(base_version)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// The drafts of all policies: policy ID and body.
+pub async fn draft_bodies(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Vec<(Uuid, Value)>> {
+    sqlx::query_as("SELECT policy_id, body FROM policy_drafts WHERE tenant_id = $1")
+        .bind(tenant_id)
+        .fetch_all(pool)
+        .await
+}
+
 /// Delete the draft; `false` when there was none.
 pub async fn delete_draft(
     conn: &mut PgConnection,
@@ -596,6 +626,22 @@ pub async fn draft_needs_audit(
     .await?
     .rows_affected()
         > 0)
+}
+
+/// The signed envelope of a policy's newest version.
+pub async fn latest_envelope(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    policy_id: Uuid,
+) -> sqlx::Result<Option<serde_json::Value>> {
+    sqlx::query_scalar(
+        "SELECT envelope FROM policy_versions WHERE tenant_id = $1 AND policy_id = $2
+          ORDER BY version DESC LIMIT 1",
+    )
+    .bind(tenant_id)
+    .bind(policy_id)
+    .fetch_optional(pool)
+    .await
 }
 
 /// The newest published version of every policy that isn't deleted: id, name, version and its

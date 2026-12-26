@@ -10,7 +10,7 @@ import { Ban, Boxes, ClipboardList, FileSliders, ExternalLink, ListChecks, Monit
 import { api, ApiError } from "./api";
 import { fail, Msg, useLoad, useServerPage, type Flash } from "./pages";
 import { InnerLink, Empty, Note, Section, Status } from "./ui";
-import { t, tn } from "./i18n";
+import { fmtDate, fmtDateTime, t, tn } from "./i18n";
 import { ImportList, ImportResults, TrackById, type Feed, type ImportResult } from "./appUpdates";
 import { Pager } from "./pager";
 import { JsonToggle, usePageSize } from "./readable";
@@ -74,7 +74,7 @@ const SUGGEST_KIND: Record<string, string> = {
 };
 
 function when(s?: string | null) {
-  return s ? new Date(s).toLocaleString() : "—";
+  return fmtDateTime(s);
 }
 
 /** A text field with a multiselect popup below it: suggestions from what the server holds
@@ -632,7 +632,7 @@ function WsusProducts({ products }: { products: Product[] }) {
                 </td>
                 <td>{p.updates}</td>
                 <td className="small-text">{p.classifications.map((c) => `${c.name} (${c.updates})`).join(", ")}</td>
-                <td className="small-text">{p.newest ? new Date(p.newest).toLocaleDateString() : "—"}</td>
+                <td className="small-text">{fmtDate(p.newest)}</td>
               </tr>
             ))}
           </tbody>
@@ -657,7 +657,7 @@ function WsusProducts({ products }: { products: Product[] }) {
                   <td className="mono">{kbLabel(u.kb)}</td>
                   <td>{u.title}</td>
                   <td>{u.classification_name ?? "—"}</td>
-                  <td className="small-text">{u.published_at ? new Date(u.published_at).toLocaleDateString() : "—"}</td>
+                  <td className="small-text">{fmtDate(u.published_at)}</td>
                 </tr>
               ))}
             </tbody>
@@ -758,7 +758,7 @@ function PlayApps() {
                         <ExternalLink size={12} aria-hidden="true" /> {t("Open on Google Play")}
                       </a>
                     </td>
-                    <td className="small-text">{new Date(p.app.created_at).toLocaleDateString()}</td>
+                    <td className="small-text">{fmtDate(p.app.created_at)}</td>
                     <td>
                       <span className="mono small-text">{p.setting_type}</span>
                       <JsonToggle value={p.setting} name="setting" pageKey="playSetting" />
@@ -783,6 +783,7 @@ export function feedGroups<F extends { kind: string; name: string }>(feeds: F[])
     [t("Alpine (apk)"), ["alpine"]],
     [t("FreeBSD (pkg)"), ["freebsd"]],
     [t("Android (F-Droid)"), ["fdroid"]],
+    [t("Kubernetes (Helm charts)"), ["helm"]],
   ];
   const out: [string, F[]][] = [];
   const known = new Set(order.flatMap(([, k]) => k));

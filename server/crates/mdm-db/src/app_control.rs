@@ -99,7 +99,7 @@ pub async fn get_list(
 }
 
 pub async fn lists(
-    pool: &PgPool,
+    ex: impl sqlx::PgExecutor<'_>,
     tenant_id: Uuid,
     platform: Option<&str>,
 ) -> sqlx::Result<Vec<AppList>> {
@@ -110,7 +110,7 @@ pub async fn lists(
     ))
     .bind(tenant_id)
     .bind(platform)
-    .fetch_all(pool)
+    .fetch_all(ex)
     .await
 }
 
@@ -485,13 +485,16 @@ pub struct VersionSummary {
     pub created_by: String,
 }
 
-pub async fn versions(pool: &PgPool, list_id: Uuid) -> sqlx::Result<Vec<VersionSummary>> {
+pub async fn versions(
+    ex: impl sqlx::PgExecutor<'_>,
+    list_id: Uuid,
+) -> sqlx::Result<Vec<VersionSummary>> {
     sqlx::query_as(
         "SELECT version, jsonb_array_length(entries) AS entries, note, created_at, created_by
            FROM app_list_versions WHERE list_id = $1 ORDER BY version DESC",
     )
     .bind(list_id)
-    .fetch_all(pool)
+    .fetch_all(ex)
     .await
 }
 

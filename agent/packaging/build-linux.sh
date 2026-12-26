@@ -220,7 +220,7 @@ Maintainer: MyDM <mdm@localhost>
 Section: admin
 Priority: optional
 Depends: mydm-agent
-Recommends: libnss3-tools
+Recommends: libnss3-tools, www-browser | gir1.2-webkit2-4.1, www-browser | python3-gi
 Suggests: gnome-shell-extension-appindicator, zenity | kdialog
 Description: MyDM Device Management Agent: Desktop Add-on
  The MyDM tray icon and the device status window (applications menu entry), started in every
