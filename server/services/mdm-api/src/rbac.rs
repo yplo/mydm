@@ -896,6 +896,8 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         // Publishes a policy that uninstalls the app (the handler also checks group.assign and the
         // caller's device-group scope before it moves groups).
         "/api/v1/installed-apps/remove" => "policy.publish",
+        "/api/v1/removal-tools" => "app.view",
+        "/api/v1/removal-tools/{tool}" => "app.feed.manage",
         // Matches are read-only, though a POST (the body names the apps).
         "/api/v1/installed-apps/matches" => "app.view",
         "/api/v1/app-updates/blocklist" => {

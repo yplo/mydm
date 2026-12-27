@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
 # SPDX-License-Identifier: LGPL-3.0-only
 # Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
-"""Lab only: the phase 1 exit test (PLAN.md, phase 1 "Done when"; TODO.md phase 1), end to end with
+"""Lab only: the phase 1 exit test (the core platform; the phase left PLAN.md when it was finished), end to end with
 the real mdm image and the real Linux agent.
 
     python server/deploy/lab-phase1-exit-test.py <static mydm-agent for x86_64>

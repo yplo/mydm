@@ -405,6 +405,9 @@ async fn serve(staging: std::sync::Arc<Staging>) -> anyhow::Result<()> {
             let mut every = tokio::time::interval(std::time::Duration::from_secs(60));
             loop {
                 every.tick().await;
+                if let Err(e) = staging.removal_tool_round().await {
+                    tracing::warn!(error = %format!("{e:#}"), "removal tool downloads failed");
+                }
                 if let Err(e) = staging.boot_image_round().await {
                     tracing::warn!(error = %format!("{e:#}"), "boot image downloads failed");
                 }

@@ -124,6 +124,12 @@
         "package": "As the package is built"
       }
     },
+    "remove_user_copies": {
+      "type": "boolean",
+      "default": false,
+      "title": "Remove people's own copies",
+      "description": "Windows: once the app is installed for all users, uninstall copies of the same or an older version that a person installed only for themselves. Each copy is removed while that person is signed in; a newer copy stays. Off: such copies are only mentioned in the device's report. Older agents ignore this."
+    },
     "remove_desktop_shortcuts": {
       "type": "boolean",
       "default": false,

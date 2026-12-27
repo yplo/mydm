@@ -161,7 +161,7 @@ namespace MyDMStore
             { L"game", L"\uE7FC" },    { L"code", L"\uE943" },
             // The store's own.
             { L"done", L"\uE73E" },    { L"folder", L"\uE8B7" },      { L"question", L"\uE897" },
-            { L"refresh", L"\uE72C" },
+            { L"refresh", L"\uE72C" }, { L"history", L"\uE81C" },
         };
         auto it = glyphs.find(name);
         if (it == glyphs.end())
@@ -242,6 +242,145 @@ namespace MyDMStore
         return f;
     }
 
+    namespace
+    {
+        struct ViewKind
+        {
+            AppView view;
+            wchar_t const *id, *glyph;
+            double width;
+        };
+        constexpr ViewKind Views[]{
+            { AppView::Icons, L"icons", L"\uE8A9", 150 },
+            { AppView::Tiles, L"tiles", L"\uECA5", 340 },
+            { AppView::List, L"list", L"\uE8FD", 300 },
+            { AppView::Details, L"details", L"\uEA37", 0 },
+        };
+
+        ViewKind const& Kind(AppView view)
+        {
+            for (auto const& k : Views)
+                if (k.view == view)
+                    return k;
+            return Views[1];
+        }
+
+        FontIcon ViewIcon(AppView view)
+        {
+            FontIcon i;
+            i.Glyph(Kind(view).glyph);
+            i.FontSize(16);
+            return i;
+        }
+
+        fire_and_forget KeepView(std::wstring args)
+        {
+            co_await resume_background();
+            RunTray(args);
+        }
+    }
+
+    AppView ViewOf(std::wstring const& id, AppView otherwise)
+    {
+        for (auto const& k : Views)
+            if (id == k.id)
+                return k.view;
+        return otherwise;
+    }
+
+    double CardWidth(AppView view)
+    {
+        return Kind(view).width;
+    }
+
+    namespace
+    {
+        // The menu of a View button. It takes one pick only: after a pick with the mouse its entries
+        // light up but ignore clicks (Windows App SDK; UI Automation doesn't show it), so a new menu
+        // goes under the button once this one has closed. Nothing here holds the button, which owns
+        // the menu.
+        MenuFlyout ViewMenu(DropDownButton const& button, std::wstring const& label, std::vector<ViewOption> const& options,
+                            AppView now, std::wstring const& place, std::function<void(AppView)> const& chosen)
+        {
+            MenuFlyout menu;
+            menu.Placement(Primitives::FlyoutPlacementMode::BottomEdgeAlignedRight);
+            auto picked = std::make_shared<std::optional<AppView>>();
+            for (auto const& o : options)
+            {
+                RadioMenuFlyoutItem item;
+                item.Text(o.label);
+                item.GroupName(place);
+                item.Icon(ViewIcon(o.view));
+                item.IsChecked(o.view == now);
+                item.Click([weak = make_weak(button), label, text = o.label, view = o.view, place, chosen, picked](auto&&, auto&&) {
+                    if (auto button = weak.get())
+                    {
+                        button.Content().as<StackPanel>().Children().SetAt(0, ViewIcon(view));
+                        Automation::AutomationProperties::SetName(button, label + L": " + text);
+                    }
+                    *picked = view;
+                    KeepView(L"--view " + place + L"=" + Kind(view).id);
+                    chosen(view);
+                });
+                menu.Items().Append(item);
+            }
+            menu.Closed([weak = make_weak(button), label, options, place, chosen, picked](auto&&, auto&&) {
+                auto button = weak.get();
+                if (button && *picked)
+                    button.Flyout(ViewMenu(button, label, options, **picked, place, chosen));
+            });
+            return menu;
+        }
+    }
+
+    DropDownButton ViewButton(std::wstring const& label, std::vector<ViewOption> const& options, AppView now,
+                              std::wstring const& place, std::function<void(AppView)> chosen)
+    {
+        DropDownButton button;
+        StackPanel words;
+        words.Orientation(Orientation::Horizontal);
+        words.Spacing(8);
+        words.Children().Append(ViewIcon(now));
+        words.Children().Append(Words(label));
+        button.Content(words);
+        button.VerticalAlignment(VerticalAlignment::Center);
+        std::wstring name = label;
+        for (auto const& o : options)
+            if (o.view == now)
+                name += L": " + o.label;
+        Automation::AutomationProperties::SetName(button, name);
+        button.Flyout(ViewMenu(button, label, options, now, place, chosen));
+        return button;
+    }
+
+    void Reflow(Grid const& list, double cardWidth)
+    {
+        double gap = list.ColumnSpacing();
+        int columns = cardWidth <= 0 ? 1 : (std::max)(1, static_cast<int>((list.ActualWidth() + gap) / (cardWidth + gap)));
+        auto cards = list.Children();
+        int rows = (static_cast<int>(cards.Size()) + columns - 1) / columns;
+        while (static_cast<int>(list.ColumnDefinitions().Size()) != columns)
+        {
+            if (static_cast<int>(list.ColumnDefinitions().Size()) > columns)
+                list.ColumnDefinitions().RemoveAtEnd();
+            else
+                list.ColumnDefinitions().Append(ColumnDefinition());
+        }
+        list.RowDefinitions().Clear();
+        for (int i = 0; i < rows; i++)
+        {
+            RowDefinition r;
+            r.Height(GridLengthHelper::Auto());
+            list.RowDefinitions().Append(r);
+        }
+        for (uint32_t i = 0; i < cards.Size(); i++)
+        {
+            auto card = cards.GetAt(i).as<FrameworkElement>();
+            Grid::SetRow(card, static_cast<int>(i) / columns);
+            Grid::SetColumn(card, static_cast<int>(i) % columns);
+        }
+    }
+
     FrameworkElement Pictures::Get(std::wstring const& id, std::wstring const& name, double size)
     {
         Border tile;
@@ -262,7 +401,9 @@ namespace MyDMStore
     fire_and_forget Pictures::Fill(Grid host, std::wstring id, double size)
     {
         apartment_context ui;
-        auto it = held.find(id);
+        // Kept per size: a picture decoded for a list would be coarse as a large icon.
+        auto key = id + L"@" + std::to_wstring(static_cast<int>(size));
+        auto it = held.find(key);
         BitmapImage bmp{ nullptr };
         if (it != held.end())
         {
@@ -324,7 +465,7 @@ namespace MyDMStore
                 }
             }
             if (answered)
-                held.emplace(id, bmp);
+                held.emplace(key, bmp);
         }
         if (bmp)
         {

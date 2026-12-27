@@ -105,6 +105,7 @@
     <string name="unlock_not_available">此代理程序版本尚不支持 %s。</string>
     <string name="store_required">由您的组织安装</string>
     <string name="store_required_waiting">等待安装</string>
+    <string name="store_retry_waiting">等待重试</string>
     <string name="store_intro">您的组织为此设备提供的应用。无需 Google 帐号即可安装。</string>
     <string name="store_none">目前没有为此设备提供应用。</string>
     <string name="store_open">打开</string>
@@ -121,6 +122,14 @@
     <string name="install_running">正在运行安装程序</string>
     <string name="install_done">%1$s 已安装</string>
     <string name="install_failed">%1$s 未能安装</string>
+    <string name="install_why_space">可用空间不足</string>
+    <string name="install_why_other_signer">已安装来自其他发布者的同名应用</string>
+    <string name="install_why_older">已安装更新的版本</string>
+    <string name="install_why_too_old">该应用过旧，不支持此 Android 版本</string>
+    <string name="install_why_device">它不适用于此设备</string>
+    <string name="install_why_blocked">此设备的规则或 Google Play 保护机制不允许安装</string>
+    <string name="install_why_package">安装包已损坏或不是已批准的安装包</string>
+    <string name="install_why_busy">服务器繁忙，请稍后重试</string>
     <string name="kiosk_install_waiting">%1$s 正在等待 Wi-Fi</string>
     <string name="store_from_play">来自 Google Play</string>
     <string name="play_required_title">需要安装应用</string>
@@ -186,6 +195,14 @@
     <string name="store_note_from_it">IT 的备注：%1$s</string>
     <string name="store_catalog_failed">现在无法列出未批准的应用：%1$s</string>
     <string name="store_update_available">有可用更新</string>
+    <string name="store_history">历史记录</string>
+    <string name="store_history_note">过去一年在此设备上安装、更新和删除的内容。</string>
+    <string name="store_history_none">尚未安装、更新或删除任何内容。</string>
+    <string name="store_history_installed">已安装</string>
+    <string name="store_history_updated">已更新</string>
+    <string name="store_history_removed">已删除</string>
+    <string name="store_history_failed">未安装</string>
+    <string name="store_history_managed">由您的组织管理</string>
     <!-- Material top app bar -->
     <string name="navigate_up">返回</string>
     <string name="key_based_on">基于</string>

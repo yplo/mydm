@@ -44,3 +44,6 @@ scap = ["dep:roxmltree"]
 soft-fido = []
 # Listing and unpacking zip files (archive_app).
 archive = ["dep:zip"]
+# The icon sets come from the tray beside the program (`mydm-tray --icon-pack <set>`) instead of
+# being built in: only for the native Linux apps (ui/mdm-linux), whose packages need the tray's.
+packs-from-tray = []

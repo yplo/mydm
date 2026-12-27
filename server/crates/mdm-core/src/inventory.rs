@@ -476,7 +476,7 @@ pub fn diff_pnp(
 
 /// Diff two app lists by `app_key`.
 ///
-/// The icon is left out: another picture is no news about an app.
+/// The icon and what kind of uninstaller it has are left out: neither is news about an app.
 pub fn diff_apps(old: &[AppEntry], new: &[AppEntry]) -> Vec<Change> {
     let to_map = |apps: &[AppEntry]| -> BTreeMap<String, Value> {
         apps.iter()
@@ -484,6 +484,9 @@ pub fn diff_apps(old: &[AppEntry], new: &[AppEntry]) -> Vec<Change> {
                 let mut v = serde_json::to_value(a).expect("apps serialise");
                 if let Some(o) = v.as_object_mut() {
                     o.remove("icon");
+                    // Whom it is installed for (§70): newly said, not newly so.
+                    o.remove("scope");
+                    o.remove("uninstall");
                 }
                 (a.app_key.clone(), v)
             })

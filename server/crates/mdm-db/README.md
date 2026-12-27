@@ -96,6 +96,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `reconnect.rs` | Devices waiting to be let back into their record after their certificate ended longer ago than the recovery path renews by itself (docs/design/expired-certificates-and-reconnecting.md "Build spec: letting a device back into its record"). |
 | `releases.rs` | Signed desktop agent releases (`agent_release@1`, signed offline with the release key; README phase 5, "signed self-update with rollback"). |
 | `removal_requests.rs` | Removal requests (docs/design/removal-requests.md): `unenroll_requests`. |
+| `removal_tools.rs` | Removal tools of antivirus makers (table `removal_tools`; docs/design/remove-installed-apps.md, part 3): asked for by `mdm-api`, downloaded by `mdm-staging` or uploaded by an admin. |
 | `replacements.rs` | Device replacements (docs/contracts/v1.md §43): an admin names the device new hardware replaces; enrollment links the new record to it; a background step wipes and retires the old one as chosen. |
 | `reported_icons.rs` | Icons of installed apps, as devices report them (docs/design/console-look-and-feel-icons-and- layout.md, "Build spec: icons of installed apps"): what to ask a device for, what it sent, and the server's own drawing of it. |
 | `roles.rs` | Restricted PostgreSQL roles for services that don't own the schema (staging hardening, 30 Nov 2026 security review; PLAN.md, per-service DB roles). |

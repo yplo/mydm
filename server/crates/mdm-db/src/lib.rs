@@ -74,6 +74,7 @@ pub mod ransomware;
 pub mod reconnect;
 pub mod releases;
 pub mod removal_requests;
+pub mod removal_tools;
 pub mod replacements;
 pub mod reported_icons;
 pub mod roles;

@@ -21,7 +21,7 @@ import java.util.zip.GZIPInputStream;
 
 /**
  * The App Store's category kinds (owner, 5 Dec 2026), mirroring {@code mdm_core::store_icons}: a
- * store category (free text) maps to one of twenty kinds by its words; without one that says a kind,
+ * store category (free text) maps to one of twenty-three kinds by its words; without one that says a kind,
  * a well-known app's name does ({@code schema/app-icons}); anything else is {@code apps}. The app shows the kind's picture from the chosen set ({@code
  * assets/icon-packs/<set>.mdmicons}, drawn by {@code ui/assets/make-icon.py}) for apps without
  * an icon of their own.
@@ -43,7 +43,7 @@ public final class StoreIcons {
     }
 
     public static final String[] KINDS = {
-        "apps", "office", "development", "graphics", "media", "internet", "communication", "security", "utilities", "education", "games", "science", "ai", "business", "health", "travel", "shopping", "weather", "sports", "books",
+        "apps", "office", "development", "graphics", "media", "internet", "communication", "security", "utilities", "education", "games", "science", "ai", "business", "health", "travel", "shopping", "weather", "sports", "books", "file_transfer", "cloud_storage", "remote_control",
     };
 
     private static final String[][] WORDS = {
@@ -67,6 +67,13 @@ public final class StoreIcons {
         {"sports", "sport", "football", "soccer", "basketball", "golf", "tennis"},
     };
 
+    /** Categories of more than one word, whose single words belong elsewhere (as in the Rust twin). */
+    private static final String[][] PHRASES = {
+        {"file_transfer", "file transfer"},
+        {"cloud_storage", "cloud storage", "file sync"},
+        {"remote_control", "remote control", "remote desktop", "remote access"},
+    };
+
     /** Local AI and machine learning: whole words, prefixes and phrases, checked first (as in the Rust twin). */
     private static final String[] AI_WORDS = {"ai", "ml", "llm", "llms", "genai", "ai_ml"};
     private static final String[] AI_PREFIXES = {"artificial", "llama", "neural", "chatbot", "machine_learning"};
@@ -87,6 +94,12 @@ public final class StoreIcons {
             }
             for (String a : AI_PREFIXES) {
                 if (!w.isEmpty() && w.startsWith(a)) return "ai";
+            }
+        }
+        String spaced = lower.replace('_', ' ').replace('-', ' ');
+        for (String[] row : PHRASES) {
+            for (int i = 1; i < row.length; i++) {
+                if (spaced.contains(row[i])) return row[0];
             }
         }
         for (String[] row : WORDS) {

@@ -15,6 +15,20 @@ public class StoreListTest {
     }
 
     @Test
+    public void requiredAppsAreNeverAvailableToInstall() {
+        List<StoreList.Item> apps = new ArrayList<>();
+        apps.add(app("Offered", null, false, false));
+        apps.add(app("Waiting", null, false, false).required(true));
+        apps.add(app("There", null, true, false).required(true));
+        StoreList.Page p = StoreList.page(apps, "", null, StoreList.Filter.AVAILABLE, 0, 50);
+        assertEquals(3, p.all);
+        assertEquals(1, p.installed);
+        assertEquals(1, p.available);
+        assertEquals(1, p.total);
+        assertEquals("Offered", p.items.get(0).name);
+    }
+
+    @Test
     public void aLetterOrTwoWaitsLongerWhenTheServerSearches() {
         assertEquals(1000, StoreList.typingPause("z", true));
         assertEquals(1000, StoreList.typingPause(" zi ", true));

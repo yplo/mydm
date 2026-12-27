@@ -22,6 +22,14 @@ export interface Removal {
   replaces: string[];
   conflicts: { policy_id: string; policy_name: string; group_name: string }[];
   already?: string;
+  uninstallers?: { silent: number; asks: number; none: number; not_reported: number };
+  suggested_switches: string[];
+  /** The maker with a removal tool somebody at the PC can open. */
+  removal_tool?: string;
+  has_removal_tool?: boolean;
+  /** A program known to refuse a silent removal. */
+  wants_a_person?: boolean;
+  asks_person?: boolean;
   groups: { id: string; name: string; version: number; moves: boolean }[];
   moved: number;
 }
@@ -42,8 +50,29 @@ export function removable(a: RemovableApp): boolean {
 }
 
 /** Whether the removal can be published as the preview stands. */
-export function canRemove(p: Removal | null): boolean {
-  return !!p && !p.already && p.conflicts.length === 0;
+export function canRemove(p: Removal | null, switches: string[] = [], tool = false, ask = false): boolean {
+  if (!p || p.conflicts.length > 0 || !switches.every(validSwitch)) return false;
+  // A removal that is there already can still get switches, the maker's tool or the question to the person.
+  return !p.already || switches.length > 0 || (tool && !p.has_removal_tool) || (ask && !p.asks_person);
+}
+
+/** A switch the server takes (`mdm_core::uninstall::valid_switch`). */
+export function validSwitch(s: string): boolean {
+  return /^[A-Za-z0-9_/=.:-]{1,64}$/.test(s);
+}
+
+export function splitSwitches(s: string): string[] {
+  return s.split(/\s+/).filter(Boolean);
+}
+
+/** Whether some device may need switches: its uninstaller asks questions, or the agent is too old to say. */
+export function needsSwitches(p: Removal): boolean {
+  return !p.wants_a_person && !!p.uninstallers && (p.uninstallers.asks > 0 || (p.uninstallers.silent === 0 && p.uninstallers.not_reported > 0));
+}
+
+/** Whether to offer that the person at the PC uninstalls it. */
+export function mayNeedPerson(p: Removal): boolean {
+  return !!p.wants_a_person || !!p.asks_person || needsSwitches(p);
 }
 
 /** The button for a row of installed apps, with its dialog. */
@@ -60,11 +89,16 @@ export function RemoveAppButton({ app }: { app: RemovableApp }) {
   );
 }
 
-function RemoveAppDialog({ app, onClose }: { app: RemovableApp; onClose: () => void }) {
+/** Its dialog. */
+export function RemoveAppDialog({ app, onClose }: { app: RemovableApp; onClose: () => void }) {
   const [policies] = useLoad<{ id: string; name: string; managed_group_id?: string | null }[]>("/policies");
   const [policy, setPolicy] = useState("");
   const [others, setOthers] = useState(false);
   const [move, setMove] = useState(true);
+  const [silent, setSilent] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
+  const [tool, setTool] = useState(false);
+  const [ask, setAsk] = useState(false);
   const [plan, setPlan] = useState<Removal | null>(null);
   const [done, setDone] = useState<Removal | null>(null);
   const [busy, setBusy] = useState(false);
@@ -78,11 +112,12 @@ function RemoveAppDialog({ app, onClose }: { app: RemovableApp; onClose: () => v
   useEffect(() => {
     setPlan(null);
     setMsg(null);
+    setConfirmed(false);
     if (!policy) return;
     let live = true;
     api
       .post<Removal>("/installed-apps/remove", { ...body, dry_run: true })
-      .then((r) => live && setPlan(r))
+      .then((r) => live && (setPlan(r), setTool(false), setAsk(!!r.wants_a_person), setSilent(r.suggested_switches.join(" "))))
       .catch((e) => live && setMsg(fail(e)));
     return () => {
       live = false;
@@ -92,7 +127,7 @@ function RemoveAppDialog({ app, onClose }: { app: RemovableApp; onClose: () => v
   const remove = async () => {
     setBusy(true);
     try {
-      setDone(await api.post<Removal>("/installed-apps/remove", { ...body, replace: true, move_groups: move && moving.length > 0 }));
+      setDone(await api.post<Removal>("/installed-apps/remove", { ...body, switches, removal_tool: tool && !!plan?.removal_tool, ask_person: ask && !!plan && mayNeedPerson(plan), replace: true, move_groups: move && moving.length > 0 }));
       setMsg(null);
     } catch (e) {
       setMsg(fail(e));
@@ -100,6 +135,8 @@ function RemoveAppDialog({ app, onClose }: { app: RemovableApp; onClose: () => v
       setBusy(false);
     }
   };
+  // Only confirmed switches are sent: the agent then runs the program's own uninstaller with them.
+  const switches = confirmed ? splitSwitches(silent) : [];
   const moving = plan?.groups.filter((g) => g.moves) ?? [];
   const behind = plan?.groups.filter((g) => !g.moves) ?? [];
   const names = (list: { name: string }[]) => list.map((g) => g.name).join(", ");
@@ -166,6 +203,56 @@ function RemoveAppDialog({ app, onClose }: { app: RemovableApp; onClose: () => v
                     </li>
                   ))}
                 </ul>
+                {needsSwitches(plan) && (
+                  <fieldset>
+                    <legend>{t("This program's uninstaller asks questions")}</legend>
+                    <p className="hint">
+                      {t("It registered no silent uninstaller, so the program stays unless you say which switches make its own one silent.")}
+                    </p>
+                    <label className="check">
+                      <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />{" "}
+                      {t("Run its uninstaller as SYSTEM with these switches")}
+                    </label>
+                    <label className="field">
+                      <span className="label">{t("Switches")}</span>
+                      <input className="mono" value={silent} disabled={!confirmed} placeholder="/S" onChange={(e) => setSilent(e.target.value)} />
+                    </label>
+                    {confirmed && !switches.every(validSwitch) && (
+                      <Note tone="bad">{t("Separate switches with spaces; each has only letters, digits and - _ / = . :")}</Note>
+                    )}
+                    <p className="hint">
+                      {t("Devices run it only when the program is installed for the whole PC and ordinary users can't change its files. Devices with an older agent report that the program stays.")}
+                    </p>
+                  </fieldset>
+                )}
+                {mayNeedPerson(plan) && (
+                  <fieldset>
+                    <legend>{t("Uninstalled by the person at the PC")}</legend>
+                    {plan.wants_a_person && <p className="hint">{t("This program refuses to be removed silently.")}</p>}
+                    <label className="check">
+                      <input type="checkbox" checked={ask || !!plan.asks_person} disabled={!!plan.asks_person} onChange={(e) => setAsk(e.target.checked)} />{" "}
+                      {t("Where it can't be removed silently, ask the person at the PC to uninstall it")}
+                    </label>
+                    <p className="hint">
+                      {t("They get a message and open the program's own uninstaller from the MyDM menu. Windows asks for an administrator first. MyDM then checks that the program is gone.")}
+                    </p>
+                  </fieldset>
+                )}
+                {plan.removal_tool && (
+                  <fieldset>
+                    <legend>{t("{maker}'s removal tool", { maker: plan.removal_tool })}</legend>
+                    <label className="check">
+                      <input type="checkbox" checked={tool || !!plan.has_removal_tool} disabled={!!plan.has_removal_tool} onChange={(e) => setTool(e.target.checked)} />{" "}
+                      {t("Offer {maker}'s own removal tool instead, for when its uninstaller fails", { maker: plan.removal_tool })}
+                    </label>
+                    <p className="hint">
+                      {t("They get a message, open the tool from the MyDM menu and follow it. Windows asks for an administrator first. MyDM then checks that the program is gone.")}
+                    </p>
+                  </fieldset>
+                )}
+                {(plan.uninstallers?.none ?? 0) > 0 && (
+                  <Note>{tn(plan.uninstallers!.none, "{n} device has it without any uninstaller, so it stays there.", "{n} devices have it without any uninstaller, so it stays there.")}</Note>
+                )}
                 {plan.already && <Note>{t("This policy removes the app already.")}</Note>}
                 {plan.conflicts.map((c) => (
                   <Note key={c.policy_id} tone="bad">
@@ -184,7 +271,7 @@ function RemoveAppDialog({ app, onClose }: { app: RemovableApp; onClose: () => v
               </>
             )}
             <div className="row">
-              <button className="danger" disabled={busy || !canRemove(plan)} onClick={() => void remove()}>
+              <button className="danger" disabled={busy || !canRemove(plan, switches, tool, ask && !!plan && mayNeedPerson(plan))} onClick={() => void remove()}>
                 <Trash2 size={16} aria-hidden="true" /> {t("Remove app")}
               </button>
               <button onClick={onClose}>{t("Cancel")}</button>

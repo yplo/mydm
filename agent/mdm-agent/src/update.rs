@@ -42,6 +42,9 @@ pub struct UpdateState {
     /// Versions that were rolled back here: never tried again.
     #[serde(default)]
     pub failed: Vec<String>,
+    /// The desktops' own apps handed to the package manager (`crate::desktop_app`), by package.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub apps: std::collections::BTreeMap<String, crate::desktop_app::Try>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -110,7 +113,7 @@ pub fn flavour(sys: &dyn Sys) -> String {
 }
 
 /// Whether a Debian package is installed (`dpkg-query` status).
-fn deb_installed(sys: &dyn Sys, name: &str) -> bool {
+pub fn deb_installed(sys: &dyn Sys, name: &str) -> bool {
     sys.run("dpkg-query", &["-W", "-f=${Package} ${Status}", name])
         .is_ok_and(|o| {
             o.ok() && o.stdout.starts_with(&format!("{name} ")) && o.stdout.contains(" installed")
@@ -238,12 +241,17 @@ pub async fn check(
     // Newest first: the first verified release with a package for this flavour and OS.
     let mut refused = None;
     let mut chosen = None;
+    let mut mine = None;
     for env in &candidates {
         match release::open(&st.trust, env, st.tenant_id, now) {
             Ok(r) => {
                 if let Some(p) = wanted(&r, &st.update.failed, &flavour, &os) {
                     chosen = Some((r.clone(), p.clone()));
                     break;
+                }
+                // The release this agent came from also lists the desktops' own apps.
+                if r.version == AGENT_VERSION {
+                    mine = Some(r);
                 }
             }
             Err(e) => refused = Some(e),
@@ -252,6 +260,9 @@ pub async fn check(
     let Some((r, pkg)) = chosen else {
         if let Some(e) = refused {
             tracing::warn!(error = %e, "an agent release was refused");
+        }
+        if let Some(r) = mine {
+            return crate::desktop_app::check(client, st, sys, state_dir, &r, now, gate).await;
         }
         return Ok(None);
     };
@@ -297,22 +308,7 @@ pub async fn check(
     let d = dir(state_dir);
     let mut files = Vec::new();
     for (name, p) in &wanted_pkgs {
-        let bytes = client
-            .get(&format!("/mdm/agent/{}", p.sha256), None)
-            .await?
-            .ok()?
-            .body;
-        if hex::encode(Sha256::digest(&bytes)) != p.sha256 || bytes.len() as u64 != p.size {
-            bail!(
-                "downloaded package {} for {} does not match the signed release",
-                p.flavour,
-                r.version
-            );
-        }
-        let ext = p.flavour.split('-').next().unwrap_or("bin");
-        let file = d.join(format!("{name}-{}.{ext}", r.version));
-        crate::state::write_private(&file, &bytes)?;
-        files.push(file);
+        files.push(fetch(client, &d, name, p, &r.version).await?);
     }
     let _ = std::fs::remove_file(d.join("result"));
     start(sys, state_dir, &files, &pkg.flavour, &r.version)?;
@@ -325,6 +321,31 @@ pub async fn check(
         "updating the agent {AGENT_VERSION} -> {}",
         r.version
     )))
+}
+
+/// Download a package of a signed release into `d`, checked against its hash and size there.
+pub async fn fetch(
+    client: &Client,
+    d: &Path,
+    name: &str,
+    p: &release::ReleasePackage,
+    version: &str,
+) -> Result<PathBuf> {
+    let bytes = client
+        .get(&format!("/mdm/agent/{}", p.sha256), None)
+        .await?
+        .ok()?
+        .body;
+    if hex::encode(Sha256::digest(&bytes)) != p.sha256 || bytes.len() as u64 != p.size {
+        bail!(
+            "downloaded package {} for {version} does not match the signed release",
+            p.flavour
+        );
+    }
+    let ext = p.flavour.split('-').next().unwrap_or("bin");
+    let file = d.join(format!("{name}-{version}.{ext}"));
+    crate::state::write_private(&file, &bytes)?;
+    Ok(file)
 }
 
 /// The package to install, if this release applies: newer than this agent, not failed here, with
@@ -429,7 +450,7 @@ fn start(
 }
 
 /// Single-quote a path for sh.
-fn sq(p: &Path) -> String {
+pub fn sq(p: &Path) -> String {
     format!("'{}'", p.to_string_lossy().replace('\'', "'\\''"))
 }
 

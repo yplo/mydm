@@ -97,7 +97,8 @@ under `mdm` in `android.applications@1`). The list only draws what is on screen,
 with thousands of apps. Where **Let people list unapproved apps** is on (`mdm.agent_ui@1`), a
 **Show unapproved apps** switch lists F-Droid apps from your feeds that the phone isn't offered; the
 user can only **Request** one, with a reason, and sees your answer there (see
-[App store management](APP-STORE.md#what-users-see)).
+[App store management](APP-STORE.md#what-users-see)). **History** lists what was installed, updated and
+removed in the last year.
 
 <p>
 <img src="images/android-store.png" alt="The app store with four approved apps" width="24%">
@@ -547,7 +548,7 @@ An hour before the pause ends the phone shows **Downloads resume soon** with the
 ## Not available yet
 
 Pausing compliance while a work profile is turned off, Wi-Fi for work apps only, sign-in with
-single sign-on during work profile setup, an online
-streets on the location map, the Launcher3-based kiosk, AMAPI mode (with silent
-installs from managed Google Play and searching Google Play in the console). See README phases 3, 4
-and 13.
+single sign-on during work profile setup, offline
+streets on the location map, and AMAPI mode (with silent
+installs from managed Google Play and searching Google Play in the console). The plan is in
+[`PLAN.md`](../PLAN.md), phases 4 and 13.

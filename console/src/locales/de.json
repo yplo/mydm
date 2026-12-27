@@ -1,4 +1,8 @@
 {
+  "Installed for": "Installiert für",
+  "Only the person who installed it": "Nur die Person, die sie installiert hat",
+  "Only the system account: nobody can open it": "Nur das Systemkonto: niemand kann sie öffnen",
+  "Link {name} to a package": "{name} mit einem Paket verknüpfen",
   "… and {n} more": "… und {n} weitere",
   ".deb (Debian, Ubuntu)": ".deb (Debian, Ubuntu)",
   ".rpm (RHEL, Rocky, Fedora)": ".rpm (RHEL, Rocky, Fedora)",
@@ -123,6 +127,7 @@
     "{n} Apps wurden ausgelassen:"
   ],
   "{n} apps": "{n} Apps",
+  "{n} behind {version}": "{n} hinter {version}",
   "{n} call": [
     "{n} Aufruf",
     "{n} Aufrufe"
@@ -984,6 +989,7 @@
   "All groups": "Alle Gruppen",
   "All launchers": "Alle Launcher",
   "All memory figures are estimates: idle use measured in a lab container plus room for peaks, scaled by the number of devices. Where a feature's service runs, its measured memory is shown and used when higher. The toggles only change the estimate; the How line says where each feature is switched.": "Alle Speicherwerte sind Schätzungen: im Labor-Container gemessener Leerlaufverbrauch plus Reserve für Spitzen, skaliert nach Anzahl der Geräte. Läuft der Dienst einer Funktion, wird sein gemessener Speicher angezeigt und verwendet, wenn er höher ist. Die Schalter ändern nur die Schätzung; die Zeile „So geht's“ sagt, wo jede Funktion geschaltet wird.",
+  "all on {version}": "alle auf {version}",
   "All platforms": "Alle Plattformen",
   "All policies": "Alle Richtlinien",
   "All profiles": "Alle Profile",
@@ -1406,6 +1412,9 @@
   "Body": "Inhalt",
   "Body (optional)": "Inhalt (optional)",
   "Books and documentation": "Bücher und Dokumentation",
+  "File transfer": "Dateiübertragung",
+  "Cloud storage": "Cloudspeicher",
+  "Remote control": "Fernsteuerung",
   "Boot image": "Boot-Image",
   "Boot images": "Boot-Images",
   "Boot profile": "Startprofil",
@@ -3528,6 +3537,7 @@
   "Not in a policy": "In keiner Richtlinie",
   "Not in any feed for this release: {packages}. Devices that lack them need their own repositories, or add a feed that has them.": "In keinem Feed für diese Version: {packages}. Geräte, denen sie fehlen, brauchen ihre eigenen Repositorys, oder Sie fügen einen Feed hinzu, der sie enthält.",
   "Not in MyDM's service catalogue: check what depends on it before you turn it off.": "Nicht im Dienstkatalog von MyDM: Prüfen Sie, was davon abhängt, bevor Sie ihn abschalten.",
+  "Not in the catalog": "Nicht im Katalog",
   "Not in the catalogue": "Nicht im Katalog",
   "Not in use yet": "Noch nicht in Gebrauch",
   "Not in your feeds": "Nicht in Ihren Feeds",
@@ -3582,6 +3592,7 @@
   "Not the right one": "Nicht das richtige",
   "Not the same signer as before": "Nicht derselbe Signierer wie zuvor",
   "Not tracked": "Nicht verfolgt",
+  "Not tracked yet": "Noch nicht nachverfolgt",
   "Not used in time": "Nicht rechtzeitig verwendet",
   "Not used with your own WSUS server": "Mit Ihrem eigenen WSUS-Server nicht verwendet",
   "Not within a year at the present growth": "Beim jetzigen Wachstum nicht innerhalb eines Jahres",
@@ -3727,7 +3738,6 @@
   "Only an Owner can approve a version the malware scan detected": "Nur ein Owner kann eine Version freigeben, in der der Malware-Scan etwas gefunden hat",
   "Only approved scripts from the library can be run this way.": "So lassen sich nur freigegebene Skripte aus der Bibliothek ausführen.",
   "Only apps MyDM installed": "Nur von MyDM installierte Apps",
-  "Only apps not tracked yet": "Nur noch nicht nachverfolgte Apps",
   "Only devices in the policy's groups are checked.": "Nur Geräte in den Gruppen der Richtlinie werden geprüft.",
   "Only devices in the policy's groups get the app.": "Nur Geräte in den Gruppen der Richtlinie bekommen die App.",
   "Only devices with downloads held back or paused": "Nur Geräte mit zurückgehaltenen oder pausierten Downloads",
@@ -4643,7 +4653,6 @@
     "In den letzten {n} Tagen gesehen"
   ],
   "Seen on at least {devices} devices ({percent} %) for {days} days, with no warning flags": "Auf mindestens {devices} Geräten ({percent} %) {days} Tage lang gesehen, ohne Warnhinweise",
-  "Seen on devices, not in the catalog": "Auf Geräten gesehen, nicht im Katalog",
   "Seen on many devices": "Auf vielen Geräten gesehen",
   "Seen recently": "Kürzlich gesehen",
   "Select {machine}": "{machine} auswählen",
@@ -4807,6 +4816,7 @@
   "Show settings for": "Einstellungen anzeigen für",
   "Show the devices not compliant": "Nicht konforme Geräte anzeigen",
   "Show the devices that have it": "Geräte anzeigen, die ihn haben",
+  "Show the devices with {version}": "Geräte mit {version} anzeigen",
   "Show the full history ({n} version)": [
     "Ganzen Verlauf zeigen ({n} Version)",
     "Ganzen Verlauf zeigen ({n} Versionen)"
@@ -5465,7 +5475,6 @@
   ],
   "Tracked": "Verfolgt",
   "Tracked app…": "Nachverfolgte App…",
-  "Tracked as": "Nachverfolgt als",
   "Tracked F-Droid apps are downloaded by staging, checked against the signed index (SHA-256 and signing certificate) and offered as android.applications@1 settings. Devices install them from the MDM, without Google Play.": "Verfolgte F-Droid-Apps werden von Staging heruntergeladen, gegen den signierten Index geprüft (SHA-256 und Signaturzertifikat) und als Einstellungen android.applications@1 angeboten. Geräte installieren sie vom MDM, ohne Google Play.",
   "Tracked, no fitting version yet": "Verfolgt, noch keine passende Version",
   "Train one device": "Ein Gerät anlernen",
@@ -6038,5 +6047,22 @@
   "Helm chart repository (Kubernetes apps)": "Helm-Chart-Repository (Kubernetes-Apps)",
   "A chart updates Helm apps that are already installed: open a device that has the app and choose Manage under Inventory.": "Ein Chart aktualisiert Helm-Apps, die schon installiert sind: Öffnen Sie ein Gerät mit der App und wählen Sie unter Inventar „Verwalten“.",
   "Kubernetes (Helm charts)": "Kubernetes (Helm-Charts)",
-  "Helm app: updated with its settings kept": "Helm-App: aktualisiert, Einstellungen bleiben erhalten"
+  "Helm app: updated with its settings kept": "Helm-App: aktualisiert, Einstellungen bleiben erhalten",
+  "This program's uninstaller asks questions": "Das Deinstallationsprogramm dieser App stellt Fragen",
+  "It registered no silent uninstaller, so the program stays unless you say which switches make its own one silent.": "Es ist kein stilles Deinstallationsprogramm registriert. Die App bleibt daher, solange Sie nicht angeben, mit welchen Schaltern ihr eigenes still läuft.",
+  "Run its uninstaller as SYSTEM with these switches": "Ihr Deinstallationsprogramm als SYSTEM mit diesen Schaltern ausführen",
+  "Switches": "Schalter",
+  "Separate switches with spaces; each has only letters, digits and - _ / = . :": "Trennen Sie Schalter mit Leerzeichen; jeder enthält nur Buchstaben, Ziffern und - _ / = . :",
+  "Devices run it only when the program is installed for the whole PC and ordinary users can't change its files. Devices with an older agent report that the program stays.": "Geräte führen es nur aus, wenn die App für den ganzen PC installiert ist und normale Benutzer ihre Dateien nicht ändern können. Geräte mit einem älteren Agent melden, dass die App bleibt.",
+  "{n} device has it without any uninstaller, so it stays there.": [
+    "{n} Gerät hat sie ohne Deinstallationsprogramm, dort bleibt sie.",
+    "{n} Geräte haben sie ohne Deinstallationsprogramm, dort bleibt sie."
+  ],
+  "{maker}'s removal tool": "Entfernungsprogramm von {maker}",
+  "They get a message, open the tool from the MyDM menu and follow it. Windows asks for an administrator first. MyDM then checks that the program is gone.": "Sie erhält eine Nachricht, öffnet das Programm über das MyDM-Menü und folgt ihm. Windows fragt zuerst nach einem Administrator. Danach prüft MyDM, ob die App entfernt ist.",
+  "Uninstalled by the person at the PC": "Deinstallation durch die Person am PC",
+  "This program refuses to be removed silently.": "Diese App lässt sich nicht still entfernen.",
+  "Where it can't be removed silently, ask the person at the PC to uninstall it": "Wo sie sich nicht still entfernen lässt, die Person am PC um die Deinstallation bitten",
+  "They get a message and open the program's own uninstaller from the MyDM menu. Windows asks for an administrator first. MyDM then checks that the program is gone.": "Sie erhält eine Nachricht und öffnet das Deinstallationsprogramm der App über das MyDM-Menü. Windows fragt zuerst nach einem Administrator. Danach prüft MyDM, ob die App entfernt ist.",
+  "Offer {maker}'s own removal tool instead, for when its uninstaller fails": "Stattdessen das Entfernungsprogramm von {maker} anbieten, falls die Deinstallation fehlschlägt"
 }

@@ -4,7 +4,7 @@
 //! The App Store as a native Win32 window, for Windows 7, 8 and 8.1 (and Windows 10 before 1809),
 //! where the WinUI 3 store can't run and the browser may be Internet Explorer (contract §25,
 //! owner 4 Dec 2026). The same `agent_local@1` calls as the other stores (`store_list`,
-//! `store_icon`, `install_app`, `store_catalog`, `store_request`), made on a worker thread; the
+//! `store_history`, `store_icon`, `install_app`, `store_catalog`, `store_request`), made on a worker thread; the
 //! same words (`mdm_ui_core::store::strings`), so every language the store speaks works here.
 //! `MDM_STORE_WEB` forces the web store instead.
 //!
@@ -20,6 +20,7 @@
 use mdm_core::local::{StoreApp, StoreState};
 use mdm_core::store::{CatalogApp, RequestState};
 use mdm_ui_core::i18n::tr;
+use mdm_ui_core::view::AppView;
 
 /// Apps per page.
 pub const PAGE: u32 = 50;
@@ -27,6 +28,8 @@ pub const PAGE: u32 = 50;
 /// What the status column says about an app.
 pub fn app_status(a: &StoreApp) -> String {
     match a.state {
+        _ if a.restart.is_some() => mdm_ui_core::text::restart_state(a),
+        StoreState::Installed if a.kind.as_deref() == Some("windows_update") => tr("Installed"),
         StoreState::Installed if a.required => tr("Installed by your organization"),
         StoreState::Available if a.required => tr("Waiting to be installed"),
         StoreState::Installed => tr("Installed"),
@@ -35,9 +38,7 @@ pub fn app_status(a: &StoreApp) -> String {
             Some(p) => format!("{} {p} %", tr("Installing…")),
             None => tr("Installing…"),
         },
-        StoreState::Failed => {
-            tr("Failed: {reason}").replace("{reason}", a.detail.as_deref().unwrap_or_default())
-        }
+        StoreState::Failed => mdm_ui_core::text::store_failed(a),
         _ => tr("Not installed"),
     }
 }
@@ -59,6 +60,7 @@ pub fn app_version(a: &StoreApp) -> String {
 /// The action button for an app, `None` while nothing can be done.
 pub fn app_action(a: &StoreApp) -> Option<String> {
     match a.state {
+        _ if a.restart.is_some() => Some(tr("Restart now")),
         _ if a.required => None,
         StoreState::Available => Some(tr("Install")),
         StoreState::UpdateAvailable => Some(tr("Update")),
@@ -96,6 +98,15 @@ pub fn catalog_action(c: &CatalogApp) -> Option<String> {
     }
 }
 
+/// What stands under an app's picture (Large icons) or beside it (List). These views draw no other
+/// column, so how the app stands is part of its name there: a failed app must not look installed.
+fn label_in(view: AppView, name: &str, status: &str) -> String {
+    match view {
+        AppView::Icons | AppView::List if !status.is_empty() => format!("{name} · {status}"),
+        _ => name.to_string(),
+    }
+}
+
 /// "1–50 of 120" under the list.
 pub fn page_text(offset: u32, shown: usize, total: u32) -> String {
     if total == 0 {
@@ -119,7 +130,9 @@ mod ui {
     };
     use anyhow::Result;
     use mdm_core::local::{Op, Response};
-    use mdm_core::store::{CatalogPage, PackageRef, StoreFilter, StorePage};
+    use mdm_core::store::{CatalogPage, HistoryPage, PackageRef, StoreFilter, StorePage};
+    use mdm_ui_core::text;
+    use mdm_ui_core::view::{AppView, Place};
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
     use windows_sys::Win32::Foundation::*;
@@ -154,26 +167,55 @@ mod ui {
     const WM_ICONS: u32 = WM_APP + 2;
     const WM_DONE: u32 = WM_APP + 3;
     const WM_SELECTED: u32 = WM_APP + 4;
-    /// The apps' icon size, by the OS's own store style (owner, 5 Dec 2026): Windows 7 shows a
-    /// mixed list (32 px icons beside name, version, status and publisher), Windows 8 and 8.1
-    /// mainly icons (a grid of 64 px icons with the name under each; the rest is in the details
-    /// pane).
-    fn icon_px() -> i32 {
-        if look() == Look::Metro {
-            64
+    const ID_VIEW: i32 = 117;
+    /// Icon sizes: large for the views Large icons and Tiles, small for List and Details.
+    const LARGE: i32 = 64;
+    const SMALL: i32 = 32;
+    /// The room a small icon takes: rows are as high as this, and icons that fill their picture
+    /// would touch each other without it.
+    const SMALL_CELL: i32 = SMALL + 6;
+
+    /// How the list shows its apps: what the person chose, else the OS's own store style (owner,
+    /// 5 Dec 2026): Windows 7 a list with version, status and publisher beside the name, Windows
+    /// 8 and 8.1 mainly icons (the rest is in the details pane).
+    fn view() -> AppView {
+        *VIEW
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_or_insert_with(|| {
+                mdm_ui_core::view::saved(Place::Store).unwrap_or(if look() == Look::Metro {
+                    AppView::Icons
+                } else {
+                    AppView::Details
+                })
+            })
+    }
+
+    static VIEW: Mutex<Option<AppView>> = Mutex::new(None);
+
+    /// The filter's choices. `History` is the last one and shows no apps.
+    fn filters() -> [String; 5] {
+        [
+            tr("All"),
+            tr("Installed"),
+            tr("Available"),
+            tr("Updates"),
+            tr("History"),
+        ]
+    }
+
+    /// The history is always a table: what happened needs its columns.
+    fn view_now() -> AppView {
+        if model().history {
+            AppView::Details
         } else {
-            32
+            view()
         }
     }
-    /// The room an icon takes in the list: Windows 7's rows are as high as this, and icons that
-    /// fill their picture would touch each other without it.
-    fn icon_cell() -> i32 {
-        if look() == Look::Metro {
-            icon_px()
-        } else {
-            icon_px() + 6
-        }
-    }
+
+    /// An app's picture for both image lists (large, small).
+    type Picture = (Vec<u8>, Vec<u8>);
+
     /// Static text cut with an ellipsis at its end (winuser.h).
     const SS_ENDELLIPSIS: u32 = 0x4000;
 
@@ -184,14 +226,17 @@ mod ui {
         filter: StoreFilter,
         category: Option<String>,
         unapproved: bool,
+        /// The history instead of the apps (the last choice of the filter).
+        history: bool,
         offset: u32,
+        changes: Option<HistoryPage>,
         page: Option<StorePage>,
         catalog: Option<CatalogPage>,
         message: String,
         /// App id -> index in the image list (0 = the MyDM icon).
         icons: HashMap<String, i32>,
         /// Decoded icons waiting to be added to the image list (window thread only).
-        pending: Vec<(String, Vec<u8>)>,
+        pending: Vec<(String, Picture)>,
         /// The categories offered in the combo box, in order.
         categories: Vec<String>,
         loading: bool,
@@ -233,7 +278,7 @@ mod ui {
 
     /// Load the current page on a worker thread; the window repaints on `WM_LOADED`.
     fn load() {
-        let (query, filter, category, unapproved, offset) = {
+        let (query, filter, category, unapproved, history, offset) = {
             let mut m = model();
             m.loading = true;
             (
@@ -241,11 +286,14 @@ mod ui {
                 m.filter,
                 m.category.clone(),
                 m.unapproved,
+                m.history,
                 m.offset,
             )
         };
         std::thread::spawn(move || {
-            let mut req = request(if unapproved {
+            let mut req = request(if history {
+                Op::StoreHistory
+            } else if unapproved {
                 Op::StoreCatalog
             } else {
                 Op::StoreList
@@ -253,7 +301,7 @@ mod ui {
             req.query = (!query.is_empty()).then_some(query);
             req.offset = Some(offset);
             req.limit = Some(PAGE);
-            if !unapproved {
+            if !unapproved && !history {
                 req.filter = Some(filter);
                 req.category = category;
             }
@@ -274,7 +322,19 @@ mod ui {
                         } else {
                             m.message.clear();
                         }
-                        if unapproved {
+                        if history {
+                            if let Some(p) = &a.history {
+                                want_icons = p
+                                    .items
+                                    .iter()
+                                    .map(|x| x.id.clone())
+                                    .filter(|x| !m.icons.contains_key(x))
+                                    .collect();
+                                want_icons.sort();
+                                want_icons.dedup();
+                            }
+                            m.changes = a.history;
+                        } else if unapproved {
                             m.catalog = a.catalog;
                         } else {
                             if let Some(p) = &a.store {
@@ -298,7 +358,7 @@ mod ui {
         });
     }
 
-    /// Icons for apps that have one, decoded to 32x32 BGRA on the worker.
+    /// Icons for apps that have one, decoded to BGRA on the worker.
     fn fetch_icons(ids: Vec<String>) {
         let mut got = vec![];
         for id in ids {
@@ -322,9 +382,9 @@ mod ui {
         }
     }
 
-    /// PNG, JPEG, GIF, ICO or BMP bytes to the store's icon size (`icon_px`), premultiplied BGRA.
-    fn decode_icon(bytes: &[u8]) -> windows::core::Result<Vec<u8>> {
-        decode_icon_at(bytes, icon_px())
+    /// PNG, JPEG, GIF, ICO or BMP bytes to both of the store's icon sizes, premultiplied BGRA.
+    fn decode_icon(bytes: &[u8]) -> windows::core::Result<Picture> {
+        Ok((decode_icon_at(bytes, LARGE)?, decode_icon_at(bytes, SMALL)?))
     }
 
     /// PNG, JPEG, GIF, ICO or BMP bytes to `size` x `size` premultiplied BGRA, through WIC
@@ -377,6 +437,50 @@ mod ui {
         }
     }
 
+    /// **Restart now** for an app that waits for it, after the person said yes; asked once more
+    /// when somebody else is signed in too. On its own thread, so the store keeps drawing.
+    fn restart() {
+        std::thread::spawn(|| {
+            let ask = |others: bool| {
+                let (head, body) = mdm_ui_core::text::restart_question(others);
+                let yes = unsafe {
+                    MessageBoxW(
+                        std::ptr::null_mut(),
+                        wide(&format!("{head}\n\n{body}")).as_ptr(),
+                        wide(&tr("App Store")).as_ptr(),
+                        MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND,
+                    )
+                };
+                yes == IDYES
+            };
+            let send = |others_ok: bool| {
+                let mut req = request(Op::RestartNow);
+                req.others_ok = others_ok;
+                call(req)
+            };
+            if !ask(false) {
+                return;
+            }
+            let mut r = send(false);
+            let others = |a: &mdm_core::local::Response| {
+                a.error.as_ref().is_some_and(|e| e.code == "others")
+            };
+            if r.as_ref().is_ok_and(others) {
+                if !ask(true) {
+                    return;
+                }
+                r = send(true);
+            }
+            model().message = match r {
+                Ok(a) if a.error.is_none() => tr("Restarting…"),
+                Ok(a) => tr("Failed: {reason}")
+                    .replace("{reason}", &a.error.map(|e| e.message).unwrap_or_default()),
+                Err(_) => tr("The store can't reach the MyDM agent."),
+            };
+            post(WM_DONE);
+        });
+    }
+
     /// Install, update or try again (`install_app`), or ask for an unapproved app.
     fn act(index: usize, reason: String) {
         let (unapproved, app, cat) = {
@@ -387,6 +491,9 @@ mod ui {
                 m.catalog.as_ref().and_then(|c| c.items.get(index).cloned()),
             )
         };
+        if !unapproved && app.as_ref().is_some_and(|a| a.restart.is_some()) {
+            return restart();
+        }
         std::thread::spawn(move || {
             let msg = if unapproved {
                 let Some(c) = cat else { return };
@@ -517,12 +624,9 @@ mod ui {
         }
         let Some(u) = ui() else { return };
         if let Ok(px) = decode_icon(&crate::store::kind_icon("apps", set).1) {
-            let bmp = bitmap(&px);
-            if !bmp.is_null() {
-                ImageList_Replace(u.images, 0, bmp, std::ptr::null_mut());
-                DeleteObject(bmp as _);
-                InvalidateRect(u.list, std::ptr::null(), 0);
-            }
+            put_image(u.large, 0, &px.0, LARGE, LARGE);
+            put_image(u.small, 0, &px.1, SMALL, SMALL_CELL);
+            InvalidateRect(u.list, std::ptr::null(), 0);
         }
     }
 
@@ -558,13 +662,13 @@ mod ui {
         }
     }
 
-    /// A BGRA picture of `icon_px` as a bitmap of the image list's size, in the middle of its cell
-    /// (the caller deletes it).
-    unsafe fn bitmap(px: &[u8]) -> HBITMAP {
+    /// A BGRA picture of `size` pixels as a bitmap of `cell` pixels, in its middle (the caller
+    /// deletes it).
+    unsafe fn bitmap(px: &[u8], size: i32, cell: i32) -> HBITMAP {
         let mut bi: BITMAPINFO = std::mem::zeroed();
         bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
-        bi.bmiHeader.biWidth = icon_cell();
-        bi.bmiHeader.biHeight = -icon_cell();
+        bi.bmiHeader.biWidth = cell;
+        bi.bmiHeader.biHeight = -cell;
         bi.bmiHeader.biPlanes = 1;
         bi.bmiHeader.biBitCount = 32;
         let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
@@ -574,7 +678,7 @@ mod ui {
         if bmp.is_null() || bits.is_null() {
             return std::ptr::null_mut();
         }
-        let (size, cell) = (icon_px() as usize, icon_cell() as usize);
+        let (size, cell) = (size as usize, cell as usize);
         let edge = (cell - size) / 2;
         for (y, row) in px.chunks_exact(size * 4).take(size).enumerate() {
             let at = ((y + edge) * cell + edge) * 4;
@@ -583,49 +687,137 @@ mod ui {
         bmp
     }
 
-    /// A BGRA picture as an image list entry.
-    unsafe fn add_image(il: HIMAGELIST, px: &[u8]) -> i32 {
-        let bmp = bitmap(px);
-        if bmp.is_null() {
-            return 0;
+    /// A picture as an entry of both image lists, at the same place in each. A bitmap that can't
+    /// be made leaves an empty entry, so the lists never drift apart.
+    unsafe fn add_image(u: &Ui, px: &Picture) -> i32 {
+        let i = ImageList_GetImageCount(u.large);
+        for (il, px, size, cell) in [
+            (u.large, &px.0, LARGE, LARGE),
+            (u.small, &px.1, SMALL, SMALL_CELL),
+        ] {
+            ImageList_SetImageCount(il, i as u32 + 1);
+            put_image(il, i, px, size, cell);
         }
-        let i = ImageList_Add(il, bmp, std::ptr::null_mut());
-        DeleteObject(bmp as _);
-        i.max(0)
+        i
+    }
+
+    unsafe fn put_image(il: HIMAGELIST, i: i32, px: &[u8], size: i32, cell: i32) {
+        let bmp = bitmap(px, size, cell);
+        if !bmp.is_null() {
+            ImageList_Replace(il, i, bmp, std::ptr::null_mut());
+            DeleteObject(bmp as _);
+        }
     }
 
     struct Ui {
         list: HWND,
-        images: HIMAGELIST,
+        large: HIMAGELIST,
+        small: HIMAGELIST,
     }
 
-    static UI: Mutex<Option<(isize, isize)>> = Mutex::new(None);
+    static UI: Mutex<Option<(isize, isize, isize)>> = Mutex::new(None);
 
     fn ui() -> Option<Ui> {
         UI.lock()
             .unwrap_or_else(|e| e.into_inner())
-            .map(|(l, i)| Ui {
+            .map(|(l, large, small)| Ui {
                 list: l as HWND,
-                images: i as HIMAGELIST,
+                large: large as HIMAGELIST,
+                small: small as HIMAGELIST,
             })
+    }
+
+    /// Put the list into the chosen view.
+    unsafe fn show_view(h: HWND) {
+        let Some(u) = ui() else { return };
+        let v = view_now();
+        // Large icons and Tiles take the large pictures, the other two the small ones.
+        SendMessageW(
+            u.list,
+            LVM_SETVIEW,
+            match v {
+                AppView::Icons => LV_VIEW_ICON,
+                AppView::Tiles => LV_VIEW_TILE,
+                AppView::List => LV_VIEW_LIST,
+                AppView::Details => LV_VIEW_DETAILS,
+            } as WPARAM,
+            0,
+        );
+        match v {
+            // Room for the icon and two lines: its name and how it stands.
+            AppView::Icons => {
+                SendMessageW(u.list, LVM_SETICONSPACING, 0, ((112 << 16) | 144) as LPARAM);
+            }
+            // The name with its status and version under it.
+            AppView::Tiles => {
+                let mut t: LVTILEVIEWINFO = std::mem::zeroed();
+                t.cbSize = std::mem::size_of::<LVTILEVIEWINFO>() as u32;
+                t.dwMask = LVTVIM_TILESIZE | LVTVIM_COLUMNS;
+                t.dwFlags = LVTVIF_FIXEDSIZE;
+                t.sizeTile = SIZE { cx: 290, cy: 76 };
+                t.cLines = 2;
+                SendMessageW(u.list, LVM_SETTILEVIEWINFO, 0, &t as *const _ as LPARAM);
+            }
+            _ => {}
+        }
+        layout(h);
+        InvalidateRect(u.list, std::ptr::null(), 1);
+    }
+
+    /// What a tile says under the name: the status, then the version.
+    unsafe fn tile_lines(list: HWND, row: i32) {
+        let mut columns = [2u32, 1u32];
+        let t = LVTILEINFO {
+            cbSize: std::mem::size_of::<LVTILEINFO>() as u32,
+            iItem: row,
+            cColumns: columns.len() as u32,
+            puColumns: columns.as_mut_ptr(),
+            piColFmt: std::ptr::null_mut(),
+        };
+        SendMessageW(list, LVM_SETTILEINFO, 0, &t as *const _ as LPARAM);
     }
 
     /// Fill the list, combo boxes and labels from the model.
     unsafe fn refresh(h: HWND) {
         let Some(u) = ui() else { return };
         let m = model();
+        let v = view();
         // The row selected before the refresh stays selected (installs refresh every 2 s).
         let prev = selected(u.list);
         SendMessageW(u.list, WM_SETREDRAW, 0, 0);
         SendMessageW(u.list, LVM_DELETEALLITEMS, 0, 0);
-        let (shown, total, offset) = if m.unapproved {
+        let (shown, total, offset) = if m.history {
+            let items = m
+                .changes
+                .as_ref()
+                .map(|p| p.items.as_slice())
+                .unwrap_or(&[]);
+            for (i, e) in items.iter().enumerate() {
+                let i = i as i32;
+                let img = m.icons.get(&e.id).copied().unwrap_or(0);
+                add_row(u.list, i, &e.name, img);
+                set_cell(u.list, i, 1, &text::history_version(e));
+                set_cell(u.list, i, 2, &text::history_action(e));
+                set_cell(u.list, i, 3, &text::history_time(e.at));
+            }
+            (
+                items.len(),
+                m.changes.as_ref().map(|p| p.total).unwrap_or(0),
+                m.changes.as_ref().map(|p| p.offset).unwrap_or(0),
+            )
+        } else if m.unapproved {
             let items = m
                 .catalog
                 .as_ref()
                 .map(|c| c.items.as_slice())
                 .unwrap_or(&[]);
             for (i, c) in items.iter().enumerate() {
-                add_row(u.list, i as i32, &c.name, 0);
+                add_row(
+                    u.list,
+                    i as i32,
+                    &label_in(v, &c.name, &catalog_status(c)),
+                    0,
+                );
                 set_cell(
                     u.list,
                     i as i32,
@@ -639,6 +831,7 @@ mod ui {
                     .map(|s| tr("From {source}").replace("{source}", s))
                     .unwrap_or_default();
                 set_cell(u.list, i as i32, 3, &src);
+                tile_lines(u.list, i as i32);
             }
             (
                 items.len(),
@@ -649,7 +842,7 @@ mod ui {
             let apps = m.page.as_ref().map(|p| p.apps.as_slice()).unwrap_or(&[]);
             for (i, a) in apps.iter().enumerate() {
                 let img = m.icons.get(&a.id).copied().unwrap_or(0);
-                add_row(u.list, i as i32, &a.name, img);
+                add_row(u.list, i as i32, &label_in(v, &a.name, &app_status(a)), img);
                 set_cell(u.list, i as i32, 1, &app_version(a));
                 set_cell(u.list, i as i32, 2, &app_status(a));
                 set_cell(
@@ -658,6 +851,7 @@ mod ui {
                     3,
                     a.publisher.as_deref().unwrap_or_default(),
                 );
+                tile_lines(u.list, i as i32);
             }
             (
                 apps.len(),
@@ -668,6 +862,10 @@ mod ui {
         SendMessageW(u.list, WM_SETREDRAW, 1, 0);
         let empty = if m.loading {
             String::new()
+        } else if m.history && shown > 0 && m.message.is_empty() {
+            tr("What was installed, updated and removed on this device in the last year.")
+        } else if m.history && shown == 0 && m.query.is_empty() && m.message.is_empty() {
+            tr("Nothing was installed, updated or removed yet.")
         } else if shown == 0 && m.query.is_empty() && !m.unapproved && m.page.is_some() {
             tr("Your organization hasn't offered any apps yet.")
         } else if shown == 0 && m.message.is_empty() {
@@ -689,13 +887,13 @@ mod ui {
             let f = item(h, ID_FILTER);
             let sel = SendMessageW(f, CB_GETCURSEL, 0, 0);
             SendMessageW(f, CB_RESETCONTENT, 0, 0);
-            for (label, n) in [
-                (tr("All"), p.counts.all),
-                (tr("Installed"), p.counts.installed),
-                (tr("Available"), p.counts.available),
-                (tr("Updates"), p.counts.updates),
-            ] {
-                combo_add(f, &format!("{label} ({n})"));
+            let c = &p.counts;
+            let counts = [c.all, c.installed, c.available, c.updates];
+            for (i, label) in filters().into_iter().enumerate() {
+                match counts.get(i) {
+                    Some(n) => combo_add(f, &format!("{label} ({n})")),
+                    None => combo_add(f, &label),
+                }
             }
             SendMessageW(f, CB_SETCURSEL, sel.max(0) as WPARAM, 0);
             if let Some(set) = &p.icon_set {
@@ -730,7 +928,7 @@ mod ui {
             SendMessageW(c, CB_RESETCONTENT, 0, 0);
             combo_add(c, &tr("All categories"));
             for n in &names {
-                combo_add(c, n);
+                combo_add(c, &text::category(n));
             }
             let at = cur
                 .and_then(|x| names.iter().position(|n| *n == x))
@@ -748,10 +946,11 @@ mod ui {
         }
         show_detail(h);
         // Keep refreshing while something installs.
-        let installing = model()
-            .page
-            .as_ref()
-            .is_some_and(|p| p.apps.iter().any(|a| a.state == StoreState::Installing));
+        let installing = {
+            let m = model();
+            let apps = m.page.as_ref().filter(|_| !m.history);
+            apps.is_some_and(|p| p.apps.iter().any(|a| a.state == StoreState::Installing))
+        };
         if installing {
             SetTimer(h, TIMER_POLL, 2000, None);
         } else {
@@ -765,11 +964,30 @@ mod ui {
         let sel = selected(u.list);
         let m = model();
         let (text, action) = match (sel, m.unapproved) {
+            (i, _) if m.history => {
+                let e = i.and_then(|i| m.changes.as_ref().and_then(|p| p.items.get(i)));
+                let lines = e.map(|e| {
+                    [
+                        Some(e.name.clone()),
+                        text::update_kind(e.kind.as_deref()),
+                        Some(text::history_action(e)),
+                        Some(text::history_version(e)).filter(|v| !v.is_empty()),
+                        Some(text::history_time(e.at)),
+                        e.required.then(|| tr("Managed by your organization")),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join("\r\n\r\n")
+                });
+                (lines.unwrap_or_default(), None)
+            }
             (Some(i), false) => match m.page.as_ref().and_then(|p| p.apps.get(i)) {
                 Some(a) => (
                     [
                         Some(a.name.clone()),
                         a.publisher.clone(),
+                        text::update_kind(a.kind.as_deref()),
                         a.version
                             .as_ref()
                             .map(|v| tr("Version {version}").replace("{version}", v)),
@@ -877,13 +1095,18 @@ mod ui {
         // Columns fill the list: name, version, state, publisher (no scroll bar sideways).
         if let Some(u) = ui() {
             let inner = (list_w - 26).max(200);
-            for (i, part) in [(0, 40), (1, 22), (2, 20), (3, 18)] {
-                SendMessageW(
-                    u.list,
-                    LVM_SETCOLUMNWIDTH,
-                    i,
-                    (inner * part / 100) as LPARAM,
-                );
+            if view_now() == AppView::List {
+                // Here it is the width of each column of names.
+                SendMessageW(u.list, LVM_SETCOLUMNWIDTH, 0, inner.min(320) as LPARAM);
+            } else {
+                for (i, part) in [(0, 40), (1, 22), (2, 20), (3, 18)] {
+                    SendMessageW(
+                        u.list,
+                        LVM_SETCOLUMNWIDTH,
+                        i,
+                        (inner * part / 100) as LPARAM,
+                    );
+                }
             }
         }
         let dx = pad + list_w + pad;
@@ -915,7 +1138,9 @@ mod ui {
         mv(ID_PREV, pad, y, 90, row);
         mv(ID_PAGE, pad + 100, y + 5, 160, row);
         mv(ID_NEXT, pad + 270, y, 90, row);
-        mv(ID_STATUS, pad + 370, y + 5, w - pad - 380, row);
+        mv(ID_STATUS, pad + 370, y + 5, w - pad - 380 - 220, row);
+        // The view beside the page numbers, where File Explorer has its own switch.
+        mv(ID_VIEW, w - pad - 210, y, 210, 300);
         let y = y + row + pad;
         mv(ID_ABOUT, pad, y + 5, w - 3 * pad - 260, row);
         mv(ID_GITHUB, w - pad - 260, y, 260, row);
@@ -938,7 +1163,7 @@ mod ui {
                 SendMessageW(edit, EM_SETCUEBANNER, 1, cue.as_ptr() as LPARAM);
                 let style = WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST as u32;
                 let f = control(h, "COMBOBOX", "", style, 0, ID_FILTER, font);
-                for s in [tr("All"), tr("Installed"), tr("Available"), tr("Updates")] {
+                for s in filters() {
                     combo_add(f, &s);
                 }
                 SendMessageW(f, CB_SETCURSEL, 0, 0);
@@ -964,17 +1189,17 @@ mod ui {
                     ID_REFRESH,
                     font,
                 );
-                // Windows 8 and 8.1: an icon grid; Windows 7: a list with columns.
-                let view = if look() == Look::Metro {
-                    LVS_ICON | LVS_ALIGNTOP | LVS_AUTOARRANGE
-                } else {
-                    LVS_REPORT | LVS_NOCOLUMNHEADER
-                };
                 let lv = control(
                     h,
                     "SysListView32",
                     "",
-                    WS_TABSTOP | (view | LVS_SINGLESEL | LVS_SHOWSELALWAYS),
+                    WS_TABSTOP
+                        | (LVS_REPORT
+                            | LVS_NOCOLUMNHEADER
+                            | LVS_ALIGNTOP
+                            | LVS_AUTOARRANGE
+                            | LVS_SINGLESEL
+                            | LVS_SHOWSELALWAYS),
                     WS_EX_CLIENTEDGE,
                     ID_LIST,
                     font,
@@ -987,7 +1212,11 @@ mod ui {
                 );
                 let explorer = wide("Explorer");
                 SetWindowTheme(lv, explorer.as_ptr(), std::ptr::null());
-                let il = ImageList_Create(icon_cell(), icon_cell(), ILC_COLOR32, 16, 16);
+                let u = Ui {
+                    list: lv,
+                    large: ImageList_Create(LARGE, LARGE, ILC_COLOR32, 16, 16),
+                    small: ImageList_Create(SMALL_CELL, SMALL_CELL, ILC_COLOR32, 16, 16),
+                };
                 // Slot 0, for apps without an icon of their own (unapproved catalogue apps): the
                 // store's general category icon (mdm_core::store_icons), else the MyDM icon.
                 // The set that suits this Windows until the agent names the policy's choice
@@ -1000,22 +1229,29 @@ mod ui {
                 *ICON_SET.lock().unwrap_or_else(|e| e.into_inner()) = set.to_string();
                 match decode_icon(&crate::store::kind_icon("apps", set).1) {
                     Ok(px) => {
-                        add_image(il, &px);
+                        add_image(&u, &px);
                     }
                     Err(_) => {
-                        let app_icon = crate::classic::app_icon(icon_cell());
-                        if !app_icon.is_null() {
-                            ImageList_ReplaceIcon(il, -1, app_icon);
+                        for (il, size) in [(u.large, LARGE), (u.small, SMALL_CELL)] {
+                            let app_icon = crate::classic::app_icon(size);
+                            if !app_icon.is_null() {
+                                ImageList_ReplaceIcon(il, -1, app_icon);
+                            }
                         }
                     }
                 }
-                if look() == Look::Metro {
-                    SendMessageW(lv, LVM_SETIMAGELIST, LVSIL_NORMAL as WPARAM, il as LPARAM);
-                    // Room for a 64 px icon and two lines of its name.
-                    SendMessageW(lv, LVM_SETICONSPACING, 0, ((112 << 16) | 120) as LPARAM);
-                } else {
-                    SendMessageW(lv, LVM_SETIMAGELIST, LVSIL_SMALL as WPARAM, il as LPARAM);
-                }
+                SendMessageW(
+                    lv,
+                    LVM_SETIMAGELIST,
+                    LVSIL_NORMAL as WPARAM,
+                    u.large as LPARAM,
+                );
+                SendMessageW(
+                    lv,
+                    LVM_SETIMAGELIST,
+                    LVSIL_SMALL as WPARAM,
+                    u.small as LPARAM,
+                );
                 add_column(lv, 0, &tr("App Store"), 300);
                 add_column(
                     lv,
@@ -1027,7 +1263,8 @@ mod ui {
                 );
                 add_column(lv, 2, "", 170);
                 add_column(lv, 3, "", 180);
-                *UI.lock().unwrap_or_else(|e| e.into_inner()) = Some((lv as isize, il as isize));
+                *UI.lock().unwrap_or_else(|e| e.into_inner()) =
+                    Some((lv as isize, u.large as isize, u.small as isize));
                 // The tray may open the store again: a new window starts from the beginning.
                 *model() = Model::default();
                 control(h, "STATIC", "", 0, 0, ID_DETAIL, font);
@@ -1081,6 +1318,12 @@ mod ui {
                     font,
                 );
                 control(h, "STATIC", "", SS_ENDELLIPSIS, 0, ID_STATUS, font);
+                let v = control(h, "COMBOBOX", "", style, 0, ID_VIEW, font);
+                for one in AppView::ALL {
+                    combo_add(v, &format!("{}: {}", tr("View"), one.label()));
+                }
+                let at = AppView::ALL.iter().position(|x| *x == view()).unwrap_or(0);
+                SendMessageW(v, CB_SETCURSEL, at, 0);
                 let about = format!(
                     "{} {} · {} · {}",
                     tr("About MyDM"),
@@ -1099,7 +1342,7 @@ mod ui {
                     font,
                 );
                 set_glass(glass(h));
-                layout(h);
+                show_view(h);
                 load();
                 0
             }
@@ -1150,6 +1393,7 @@ mod ui {
                         let i = SendMessageW(item(h, ID_FILTER), CB_GETCURSEL, 0, 0);
                         {
                             let mut m = model();
+                            m.history = i == 4;
                             m.filter = match i {
                                 1 => StoreFilter::Installed,
                                 2 => StoreFilter::Available,
@@ -1158,6 +1402,11 @@ mod ui {
                             };
                             m.offset = 0;
                         }
+                        let apps = i != 4;
+                        EnableWindow(item(h, ID_CATEGORY), apps as i32);
+                        EnableWindow(item(h, ID_UNAPPROVED), apps as i32);
+                        ShowWindow(item(h, ID_VIEW), if apps { SW_SHOW } else { SW_HIDE });
+                        show_view(h);
                         load();
                     }
                     (ID_CATEGORY, CBN_SELCHANGE) => {
@@ -1183,6 +1432,16 @@ mod ui {
                         EnableWindow(item(h, ID_FILTER), (!on) as i32);
                         EnableWindow(item(h, ID_CATEGORY), (!on) as i32);
                         load();
+                    }
+                    (ID_VIEW, CBN_SELCHANGE) => {
+                        let i = SendMessageW(item(h, ID_VIEW), CB_GETCURSEL, 0, 0);
+                        if let Some(v) = AppView::ALL.get(i.max(0) as usize).copied() {
+                            *VIEW.lock().unwrap_or_else(|e| e.into_inner()) = Some(v);
+                            // Not kept (a read-only profile): it still holds for this window.
+                            let _ = mdm_ui_core::view::save(Place::Store, v);
+                            show_view(h);
+                            refresh(h);
+                        }
                     }
                     (ID_REFRESH, BN_CLICKED) => load(),
                     (ID_PREV, BN_CLICKED) => {
@@ -1277,9 +1536,9 @@ mod ui {
             }
             WM_ICONS => {
                 if let Some(u) = ui() {
-                    let pending: Vec<(String, Vec<u8>)> = std::mem::take(&mut model().pending);
+                    let pending: Vec<(String, Picture)> = std::mem::take(&mut model().pending);
                     for (id, px) in pending {
-                        let i = add_image(u.images, &px);
+                        let i = add_image(&u, &px);
                         model().icons.insert(id, i);
                     }
                     refresh(h);
@@ -1412,6 +1671,10 @@ mod tests {
             Some("Update")
         );
         assert_eq!(app_action(&app(StoreState::Installing)), None);
+        let mut waits = app(StoreState::Installing);
+        waits.restart = Some(mdm_core::local::StoreRestart::Finish);
+        assert_eq!(app_status(&waits), "Restart to finish");
+        assert_eq!(app_action(&waits).as_deref(), Some("Restart now"));
         assert_eq!(
             app_version(&app(StoreState::UpdateAvailable)),
             "Installed 8.6, offered 8.7"
@@ -1441,6 +1704,17 @@ mod tests {
         let mut failed = app(StoreState::Failed);
         failed.detail = Some("disk full".into());
         assert_eq!(app_status(&failed), "Failed: disk full");
+        // In every view it says so: in the name where there are no columns.
+        for v in [AppView::Icons, AppView::List] {
+            assert_eq!(
+                label_in(v, "Notepad++", &app_status(&failed)),
+                "Notepad++ · Failed: disk full"
+            );
+            assert_eq!(label_in(v, "Notepad++", ""), "Notepad++");
+        }
+        for v in [AppView::Tiles, AppView::Details] {
+            assert_eq!(label_in(v, "Notepad++", "Installed"), "Notepad++");
+        }
         assert_eq!(page_text(50, 20, 70), "51–70 of 70");
         assert_eq!(page_text(0, 0, 0), "");
     }

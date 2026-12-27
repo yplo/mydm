@@ -44,7 +44,7 @@ struct MdmTray {
 }
 
 impl MdmTray {
-    /// The information window (a page the tray serves, `info.rs`); the plain details dialog where
+    /// The information window (the desktop's own app, else a page the tray serves, `info.rs`); the plain details dialog where
     /// no browser can be opened.
     fn show_info(&self, tab: &str) {
         let tab = tab.to_string();
@@ -104,6 +104,8 @@ impl MdmTray {
             Action::TroubleshootConnection => {
                 let _ = self.cmds.send(Cmd::NetworkCheck);
             }
+            // Windows only.
+            Action::OpenRemovalTool(_) => {}
             Action::OpenApps(link) => {
                 if menu::safe_link(link) {
                     let _ = std::process::Command::new("xdg-open").arg(link).spawn();
@@ -903,8 +905,12 @@ impl ksni::Tray for MdmTray {
     }
 }
 
-/// `mydm-tray --details` while a tray already runs (the applications menu entry): the dialog only.
+/// `mydm-tray --details` while a tray already runs (the applications menu entry): the
+/// desktop's own app, else the dialog only.
 fn details_once() -> Result<()> {
+    if crate::native::open(&["--info", "status"]).is_ok() {
+        return Ok(());
+    }
     let status = mdm_ui_core::Client::connect()
         .and_then(|mut c| c.status())
         .ok();

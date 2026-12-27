@@ -405,6 +405,7 @@ pub async fn content_by_category(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result
             UNION ALL SELECT file_sha256, 'drivers', 4 FROM firmware_releases WHERE tenant_id = $1
             UNION ALL SELECT sha256, 'agent_packages', 5 FROM agent_releases WHERE tenant_id = $1
             UNION ALL SELECT sha256, 'agent_packages', 5 FROM agent_source_packages WHERE tenant_id = $1
+            UNION ALL SELECT sha256, 'apps', 1 FROM removal_tools WHERE tenant_id = $1
             UNION ALL SELECT sha256, 'boot_images', 6 FROM boot_images WHERE tenant_id = $1
             UNION ALL SELECT sha256, 'boot_images', 6 FROM boot_image_downloads WHERE tenant_id = $1
             UNION ALL SELECT image_sha256, 'boot_images', 6 FROM boot_sessions WHERE tenant_id = $1

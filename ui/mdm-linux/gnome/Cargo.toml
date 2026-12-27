@@ -1,0 +1,19 @@
+[package]
+name = "mdm-gnome"
+description = "MyDM App Store and MyDM window for GNOME (GTK 4, libadwaita)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "mydm-gnome"
+path = "src/main.rs"
+
+[dependencies]
+mdm-core = { path = "../../../server/crates/mdm-core" }
+mdm-ui-core = { path = "../../mdm-ui-core" }
+mdm-linux-common = { path = "../common", features = ["gtk"] }
+# The oldest supported desktop is Debian 12 (GTK 4.8, libadwaita 1.2): nothing newer.
+gtk = { package = "gtk4", version = "0.9", features = ["v4_8"] }
+adw = { package = "libadwaita", version = "0.7", features = ["v1_2"] }

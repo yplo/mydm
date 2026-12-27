@@ -100,6 +100,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `regpol.rs` | The `Registry.pol` file format (Microsoft, "Registry Policy File Format"): the signature `PReg`, version 1 (little-endian u32), then entries `[key;value;type;size;data]` where the brackets, semicolons, key and value name are UTF-16LE … |
 | `release.rs` | `agent_release@1`: a desktop agent release signed offline with the tenant's release key (`mdm-keytool release-sign`), never by the server (PLAN.md, "Key inventory and rotation": release keys; README phase 5, "signed self-update with … |
 | `removal.rs` | Removal requests (docs/design/removal-requests.md): a person asks on the device to take it out of management. |
+| `removal_tools.rs` | Removal tools of antivirus makers, for products that can't be removed silently (docs/design/remove-installed-apps.md, part 3). |
 | `runtimes.rs` | Shared runtimes (`desktop.runtime@1`, docs/design/runtime-templates.md): the Visual C++ redistributable, .NET, ASP.NET Core and .NET Framework. |
 | `scripts.rs` | Remote commands and scripts (docs/design/remote-commands-and-scripts.md): the wire types of the `run_script` command, the `mdm.script@1` setting and the run results, their limits and checks, trigger evaluation (schedules and missed slots), … |
 | `secrets.rs` | High-entropy bearer secrets (enrollment tokens, interim device credentials). |
@@ -113,8 +114,10 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `signin_factor.rs` | Second factors at the OS sign-in (contract §35; docs/design/identity-sso-and-sign-in-security.md, "Second factors at the OS sign-in", "Registering and removing factors", "Lost factors and recovery"): the setting `desktop.signin_factor@1`, … |
 | `storage.rs` | Storage budget, shared by the server and the agents (docs/design/storage-limits-and-logging-controls.md, "Storage budget" and "What goes first"). |
 | `store.rs` | The full-screen app store on devices (PLAN.md, "App lifecycle and internal app store": company app store; "Optional settings view and app store (Windows and Linux)"). |
+| `store_failure.rs` | Why an app didn't install, in words the App Store can translate. |
 | `store_icons.rs` | The App Store's category icons (owner, 5 Dec 2026: premade icons for categories, bundled with the store, in several sets to choose from in the console). |
 | `systemd_units.rs` | Linux systemd units (docs/design/linux-systemd-units.md; docs/contracts/v1.md §52): the setting `linux.systemd_unit@1` (one setting per unit, id = the unit's full name), the inventory section `systemd_units` and the catalogue … |
+| `uninstall.rs` | Uninstalling Windows programs (docs/design/remove-installed-apps.md): how names match, which switches an admin may give an uninstaller, and how an uninstall command is taken apart. |
 | `unlock.rs` | Offline unlock codes `unlock@1` (docs/contracts/v1.md §10; PLAN.md, "Android kiosk mode and QR provisioning" → offline unlock). |
 | `update_schedule.rs` | `mdm.update_schedule@1`: business hours, maintenance windows, activity holds and the deferral limits that decide whether an update or a restart may happen now (docs/design/business-hours-and-activity-aware-updates.md). |
 | `updates.rs` | Agent and server updates (PLAN.md, "Agent and server updates from the console"). |

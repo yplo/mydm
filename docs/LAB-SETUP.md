@@ -1,6 +1,6 @@
 # Lab setup
 
-How the test lab on the development PC is set up: the Podman machine with PostgreSQL and the lab server, the VMware lab VMs, the Android emulator and the container, load and Yocto tests. The rules for using it (one heavy job at a time, build limits, the lab queue, cleaning up after a run) are in [`AGENTS.md`](../AGENTS.md) §5 and rule 3; lab machine addresses and gotchas that change often are in [`MEMORY.md`](../MEMORY.md). Each feature's own lab script and its last result are named in `AGENTS.md` §8 and the user guides.
+How the test lab on the development PC is set up: the Podman machine with PostgreSQL and the lab server, the VMware lab VMs, the Android emulator and the container, load and Yocto tests. The rules for using it (one heavy job at a time, build limits, the lab queue, cleaning up after a run) are in [`AGENTS.md`](../AGENTS.md) §5 and rule 3; lab machine addresses and gotchas that change often are in [`MEMORY.md`](../MEMORY.md). Each feature's own lab script and its last result are named in [`BUILD-NOTES.md`](BUILD-NOTES.md) and the user guides.
 
 <!-- toc:begin -->
 **Contents**
@@ -104,7 +104,7 @@ Network installs and lab runs of the Windows 7, 8 and 8.1 agent (`docs/design/wi
 
 When the Windows 7 and 8.1 follow-ups in `TODO.md` are done, delete the VMs `mdm-pxe-win7`, `mdm-pxe-win81`, `win7-prereq` and `win81-prereq` and their target dirs `E:\BuildCache\mydm-win7-*` and `F:\Development\mydm-cache\win7-nightly-target` (keep the netboot server above).
 
-`mdm-win7` (Windows 7 SP1, VMware Tools and the Aero theme, so windows have real glass) and `mdm-win81` (Windows 8.1 Pro), installed on 25 Dec 2026 without an agent, are kept in `E:\VirtualMachines\mydm-lab` for looking at the older MyDM window and App Store. Their screens are on VNC ports 5921 and 5922 of 127.0.0.1 (`server/deploy/lab-vnc-shot.py`). Shut them down from inside (`shutdown /s /t 0`): a soft stop from VMware hangs.
+`mdm-win7` (Windows 7 SP1, VMware Tools and the Aero theme, so windows have real glass) and `mdm-win81` (Windows 8.1 Pro), installed on 25 Dec 2026 without an agent (`mdm-win7` got what the agent needs on 27 Dec 2026: KB4490628, KB4474419, .NET Framework 4.8 and WMF 5.1), are kept in `E:\VirtualMachines\mydm-lab` for looking at the older MyDM window and App Store. Their screens are on VNC ports 5921 and 5922 of 127.0.0.1 (`server/deploy/lab-vnc-shot.py`). Shut them down from inside (`shutdown /s /t 0`): a soft stop from VMware hangs.
 
 ## Android emulator
 

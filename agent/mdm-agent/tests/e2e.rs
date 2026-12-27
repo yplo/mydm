@@ -1673,6 +1673,21 @@ async fn desktop_app_store_installs_on_request(_: PgPoolOptions, connect: PgConn
     let n = sys.ran().len();
     agent::round(&store, &sys, &plugins).await.unwrap();
     assert!(!sys.ran()[n..].iter().any(|c| c.contains("apt-get")));
+
+    // The history (contract §72) has every change, newest first. The first round failed: this
+    // system said "not installed" right after apt-get ran.
+    let h = local.answer(r#"{"v":1,"op":"store_history"}"#);
+    let h = h.history.unwrap_or_else(|| panic!("{:?}", h.error));
+    use mdm_core::store::HistoryAction::{Failed, Installed, Removed};
+    let got: Vec<_> = h.items.iter().map(|e| (e.action, e.id.as_str())).collect();
+    assert_eq!(
+        got,
+        [(Removed, "htop"), (Installed, "htop"), (Failed, "htop")]
+    );
+    assert_eq!(h.items[0].version.as_deref(), Some("3.3.0-4"));
+    assert!(!h.items[0].required);
+    let r = local.answer(r#"{"v":1,"op":"store_history","query":"vim"}"#);
+    assert_eq!(r.history.unwrap().total, 0);
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&blobs);
 }

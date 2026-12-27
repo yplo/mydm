@@ -62,7 +62,7 @@ A compliance configuration is a versioned set of rules, built from CIS Benchmark
 
 ## Build spec: compliance profiles on Android
 
-Status: approved by the owner 20 Dec 2026, built on `feature/android-compliance` (contract [§55](../contracts/v1.md)). Phase 3 "Compliance checks on Android" in [`TODO.md`](../../TODO.md).
+Status: approved by the owner 20 Dec 2026, built on `feature/android-compliance` (contract [§55](../contracts/v1.md)). What is left is in [`TODO.md`](../../TODO.md) section 5, "Android".
 
 Lab run (21 Dec 2026, `android/scripts/compliance-emulator-test.py` against `lab.sh up acomp`, API 35 emulator): 25/25. The CIS Level 1 template's profile reaches the server with nine rules (debugging and no screen lock fail, the screen timeout passes, verified boot and the locked bootloader `unsupported` on an emulator); audit changes nothing; enforce sets the two restrictions and the timeout, tests again and keeps them in later rounds; a `compliance_check` command tests at once and is answered; a test without a connection waits and is sent once online; back to audit undoes the fixes; dropping the policy leaves nothing and removes the hourly job. Not run: a real phone (verified boot, attestation).
 

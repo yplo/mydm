@@ -43,7 +43,7 @@ pub fn open(url: &str, app: &str, title: &str) -> Result<()> {
 }
 
 /// Start a program and give it `FAILS_WITHIN` to fail. `input` goes to its standard input.
-fn start(c: &mut Command, input: Option<&str>) -> Result<()> {
+pub fn start(c: &mut Command, input: Option<&str>) -> Result<()> {
     c.stdin(if input.is_some() {
         Stdio::piped()
     } else {

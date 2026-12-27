@@ -379,6 +379,8 @@ enum WaitingCmd {
     Delete { id: String },
 }
 
+// Parsed once per run, so its size (`List` has many filters) costs nothing.
+#[allow(clippy::large_enum_variant)]
 #[derive(Subcommand)]
 enum DevicesCmd {
     /// Waiting devices and their pairing codes.
@@ -439,6 +441,15 @@ enum DevicesCmd {
         /// With `--security stale`: signatures older than this many days (default 7).
         #[arg(long)]
         stale_days: Option<u32>,
+        /// Only live devices with this installed app, by its key (`apps installed`).
+        #[arg(long)]
+        app_key: Option<String>,
+        /// With `--app-key`: only this version of the app.
+        #[arg(long, requires = "app_key")]
+        app_version: Option<String>,
+        /// Only active devices whose MyDM agent has this version.
+        #[arg(long)]
+        agent_version: Option<String>,
         #[command(flatten)]
         paging: Paging,
     },
@@ -1201,6 +1212,18 @@ enum AppsCmd {
         /// Windows: also other versions, where the installed name holds the version.
         #[arg(long)]
         other_versions: bool,
+        /// Windows: a switch that makes the program's uninstaller silent where it has no silent
+        /// one, for example --switch=/S (repeat for more).
+        #[arg(long = "switch", allow_hyphen_values = true)]
+        switches: Vec<String>,
+        /// Windows: offer the maker's removal tool to the person at the PC where the program can't
+        /// be removed silently (McAfee).
+        #[arg(long)]
+        removal_tool: bool,
+        /// Windows: have the person at the PC open the program's own uninstaller where it can't be
+        /// removed silently (Norton, Avast, AVG, Kaspersky, ESET, McAfee).
+        #[arg(long)]
+        ask_person: bool,
         /// Take the policy's own entries that install or offer the app out of it.
         #[arg(long)]
         replace: bool,
@@ -1210,6 +1233,14 @@ enum AppsCmd {
         /// Only show what it would do.
         #[arg(long)]
         dry_run: bool,
+    },
+    /// Removal tools of antivirus makers: what MyDM has, or get one.
+    RemovalTools {
+        /// The tool to get, for example mcafee: from its maker, or with --file yours.
+        tool: Option<String>,
+        /// Where the server has no internet: the tool as you downloaded it from its maker.
+        #[arg(long, requires = "tool")]
+        file: Option<PathBuf>,
     },
     /// Put an app devices report into the catalog without a feed (see `installed --not-in-catalog`).
     AddFromDevice {
@@ -4856,6 +4887,9 @@ async fn devices(ctx: &Ctx, cmd: DevicesCmd) -> Result<()> {
             services,
             security,
             stale_days,
+            app_key,
+            app_version,
+            agent_version,
             paging,
         } => {
             let group = match group {
@@ -4882,6 +4916,9 @@ async fn devices(ctx: &Ctx, cmd: DevicesCmd) -> Result<()> {
                 ("services", services),
                 ("security", security),
                 ("stale_days", stale_days.map(|n| n.to_string())),
+                ("app_key", app_key),
+                ("app_version", app_version),
+                ("agent_version", agent_version),
             ]);
             let v = paged(&c, "devices", q, &paging).await?;
             ctx.out.list(&v, None, DEVICE_COLS);
@@ -6750,6 +6787,9 @@ async fn apps(ctx: &Ctx, cmd: AppsCmd) -> Result<()> {
             app_key,
             policy,
             other_versions,
+            switches,
+            removal_tool,
+            ask_person,
             replace,
             move_groups,
             dry_run,
@@ -6759,11 +6799,38 @@ async fn apps(ctx: &Ctx, cmd: AppsCmd) -> Result<()> {
                 .post(
                     "installed-apps/remove",
                     &json!({"platform": platform, "app_key": app_key, "policy_id": pid,
-                            "other_versions": other_versions, "replace": replace,
+                            "other_versions": other_versions, "switches": switches, "removal_tool": removal_tool, "ask_person": ask_person, "replace": replace,
                             "move_groups": move_groups, "dry_run": dry_run}),
                 )
                 .await?;
             ctx.out.object(&v);
+        }
+        AppsCmd::RemovalTools { tool, file } => {
+            if let Some(t) = tool {
+                let sha = match file {
+                    Some(f) => {
+                        let ct = "application/octet-stream";
+                        c.upload("content", &[], &f, ct, &[]).await?["sha256"].clone()
+                    }
+                    None => Value::Null,
+                };
+                let path = format!("removal-tools/{t}");
+                c.call(Method::PUT, &path, &[], Some(&json!({"sha256": sha})))
+                    .await?;
+            }
+            let v = c.get("removal-tools", &[]).await?;
+            ctx.out.list(
+                &v,
+                None,
+                &[
+                    "id",
+                    "maker",
+                    "copy.status",
+                    "copy.stored_at",
+                    "copy.error",
+                    "url",
+                ],
+            );
         }
         AppsCmd::AddFromDevice { platform, app_key } => {
             let v = c

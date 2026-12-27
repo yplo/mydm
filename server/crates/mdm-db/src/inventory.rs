@@ -1062,6 +1062,30 @@ pub async fn installed_apps(
     .await
 }
 
+/// What kind of uninstaller devices report for these Windows programs (`mdm_core::uninstall`), and
+/// how many devices each; `None`: an agent that doesn't report it.
+pub async fn uninstaller_kinds(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    groups: Option<&[Uuid]>,
+    app_keys: &[String],
+) -> sqlx::Result<Vec<(Option<String>, i64)>> {
+    sqlx::query_as(
+        "SELECT e->>'uninstall', count(DISTINCT d.id)
+           FROM device_inventory i JOIN devices d ON d.id = i.device_id
+          CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(i.data) = 'array' THEN i.data ELSE '[]'::jsonb END) e
+          WHERE d.tenant_id = $1 AND d.status <> 'retired' AND d.platform = 'windows' AND i.section = 'apps'
+            AND ($2::uuid[] IS NULL OR d.device_group_id = ANY($2))
+            AND e->>'app_key' = ANY($3)
+          GROUP BY 1",
+    )
+    .bind(tenant_id)
+    .bind(groups)
+    .bind(app_keys)
+    .fetch_all(pool)
+    .await
+}
+
 /// What devices report about one app: its name and publisher, and the version most of them have.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct InstalledIdentity {

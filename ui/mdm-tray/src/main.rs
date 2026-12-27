@@ -33,17 +33,19 @@ mod classic;
 #[cfg(windows)]
 mod crisp;
 #[cfg(windows)]
-mod info_icons;
-#[cfg(windows)]
 mod info_win;
 #[cfg(unix)]
 mod linux;
 #[cfg(windows)]
 mod lockscreen;
 #[cfg(unix)]
+mod native;
+#[cfg(unix)]
 mod open_page;
 #[cfg(windows)]
 mod screensaver;
+#[cfg(windows)]
+mod startup_view;
 #[cfg(windows)]
 mod toast;
 #[cfg(windows)]
@@ -67,6 +69,11 @@ fn main() -> std::process::ExitCode {
         .and_then(|e| screensaver::mode(&e, &args))
     {
         return screensaver::run(m);
+    }
+    // Started by the agent over the sign-in screen, as SYSTEM: before anything else is looked at.
+    #[cfg(windows)]
+    if args.first().map(String::as_str) == Some("--startup-install") {
+        return startup_view::run();
     }
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!("mydm-tray [--print] [--info-json] [--info <tab>] [--info-action sync_now|apply_now|choose:<part>:on|off[:here]] [--show-menu] [--details]\nMyDM status in the notification area / system tray.");
@@ -92,6 +99,17 @@ fn main() -> std::process::ExitCode {
         );
         return std::process::ExitCode::SUCCESS;
     }
+    // An icon set's package on standard output: the native Linux apps carry none themselves
+    // (mdm-core's `packs-from-tray`).
+    #[cfg(unix)]
+    if let Some(i) = args.iter().position(|a| a == "--icon-pack") {
+        use std::io::Write;
+        let pack = args.get(i + 1).and_then(|s| mdm_core::store_icons::pack(s));
+        return match pack.map(|p| std::io::stdout().write_all(p)) {
+            Some(Ok(())) => std::process::ExitCode::SUCCESS,
+            _ => std::process::ExitCode::FAILURE,
+        };
+    }
     // Open the app store (the web store waits here until its page is closed for a while).
     if args.iter().any(|a| a == "--store") {
         return store::run_standalone();
@@ -116,6 +134,14 @@ fn main() -> std::process::ExitCode {
             }
         }
         return std::process::ExitCode::SUCCESS;
+    }
+    // The View menu of the WinUI 3 windows: `store=tiles`, `apps=list`, kept for this person.
+    if let Some(i) = args.iter().position(|a| a == "--view") {
+        let choice = args.get(i + 1).and_then(|v| mdm_ui_core::view::parse(v));
+        return match choice.map(|(place, view)| mdm_ui_core::view::save(place, view)) {
+            Some(Ok(())) => std::process::ExitCode::SUCCESS,
+            _ => std::process::ExitCode::FAILURE,
+        };
     }
     // A button or switch of the WinUI 3 MyDM window: `sync_now`, `apply_now` or
     // `choose:<part>:on|off[:here]`, then exit.

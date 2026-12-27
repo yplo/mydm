@@ -16,10 +16,12 @@ pub mod about;
 pub mod factors;
 pub mod i18n;
 pub mod info;
+pub mod info_icons;
 pub mod menu;
 pub mod prompt;
 pub mod store;
 pub mod text;
+pub mod view;
 
 use anyhow::{bail, Context, Result};
 use mdm_core::local::{
@@ -516,6 +518,17 @@ impl Client {
         req.id = Some(id.to_string());
         req.answer = Some(if later.is_some() { "later" } else { "now" }.to_string());
         req.later = later.map(String::from);
+        req.others_ok = others_ok;
+        Ok(match self.send_req(req)?.error {
+            Some(e) => Err(e),
+            None => Ok(()),
+        })
+    }
+
+    /// Restart the computer for an app of the store that waits for it. The inner error is the
+    /// service's refusal: `others` (ask again, then send `others_ok`), `gone`, `refused`, `failed`.
+    pub fn restart_now(&mut self, others_ok: bool) -> Result<std::result::Result<(), LocalError>> {
+        let mut req = Request::new(self.v, Op::RestartNow);
         req.others_ok = others_ok;
         Ok(match self.send_req(req)?.error {
             Some(e) => Err(e),

@@ -23,8 +23,7 @@ const MARKER: &str = "aero-assessed";
 const QUERY: &str = "$s = (Get-WmiObject Win32_WinSAT).GraphicsScore; \
     $v = Get-WmiObject Win32_VideoController | Select-Object -First 1; \
     [string]$s + '|' + $v.Name + '|' + $v.DriverVersion";
-/// Assess, then restart the Desktop Window Manager so the new rating takes effect. Started
-/// detached: the assessment takes a few minutes.
+/// Assess, then restart the Desktop Window Manager so the new rating takes effect.
 const ASSESS: &str = "winsat formal -restart clean & net stop uxsms & net start uxsms";
 
 static CHECKED: AtomicBool = AtomicBool::new(false);
@@ -64,10 +63,11 @@ pub fn check(sys: &dyn Sys, dir: &Path) {
         return tracing::warn!(error = %e, "recording the graphics assessment");
     }
     tracing::info!(%driver, "rating the graphics so Windows 7 can turn Aero on");
-    if let Err(e) = sys.run(
-        "cmd.exe",
-        &["/c", "start", "MyDM", "/min", "cmd.exe", "/c", ASSESS],
-    ) {
+    // Not waited for: it takes minutes and keeps the output it inherits, hence `run_spawning`.
+    // No window title for `start`: without quotes it takes one for the program, and its error
+    // message, which nobody sees in a service, held up the round for good.
+    let args = ["/c", "start", "/min", "cmd.exe", "/c", ASSESS];
+    if let Err(e) = sys.run_spawning("cmd.exe", &args) {
         tracing::warn!(error = %e, "starting winsat");
     }
 }

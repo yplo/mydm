@@ -60,20 +60,9 @@ The Windows company portal is a WinUI 3 app on the Windows App SDK, using WinRT 
 - **Packaging:** shipped self-contained with the Windows App SDK runtime included, so offline PCs need nothing downloaded; installed with the agent's MSI. Requires Windows 10 1809 or later.
 - **Cloud files:** the Cloud Files API sync provider for `mdm-files` runs in the same user-session process.
 
-**Linux: a native UI agent per desktop environment**
+**Linux: a native app per desktop environment**
 
-On Linux the user-facing app is built natively for each desktop environment, so it looks, behaves and notifies like the rest of that desktop. All of them share one Rust core library (`mdm-ui-core`) that talks to the agent service and provides status, the app catalog, actions and live progress; each front end is a thin native layer on top.
+GNOME, KDE Plasma and Xfce each have an app of their own for the App Store and the MyDM window, in a package of its own (`mydm-agent-gnome`, `mydm-agent-kde`, `mydm-agent-xfce`): [Native Linux apps](native-linux-apps.md). All of them share the Rust library `mdm-ui-core`, which talks to the agent. The tray (`mydm-tray`, StatusNotifierItem) is the same on every desktop, starts the app that fits and opens a page where there is none.
 
-| Desktop | UI agent | Tray / status | Notifications and progress | Dialogs |
-| --- | --- | --- | --- | --- |
-| GNOME | `mdm-ui-gnome`: GTK4 + libadwaita (gtk4-rs) | GNOME has no tray: an optional MDM Shell extension adds a top-bar menu with status and progress; without it, the app runs as a background app | GNOME notifications with actions; progress shown in the Shell extension menu and in the app | libadwaita alert dialogs |
-| KDE Plasma | `mdm-ui-kde`: Qt 6 + Kirigami (cxx-qt) | System tray icon (StatusNotifierItem) | KDE notifications with actions; native job progress in the tray | Kirigami dialogs |
-| Xfce, Cinnamon, MATE, Budgie | `mdm-ui-gnome` app (GTK fits these desktops) | Tray via StatusNotifierItem / AppIndicator | Desktop notifications with actions and a progress value where supported | GTK dialogs |
-| Other desktops and Wayland compositors | `mdm-portal` (Tauri), a cross-desktop fallback | Tray where available | Desktop notifications, percent in text | Portal dialogs |
-| No desktop | None | n/a | `mdm-agent status --watch` and the system journal | n/a |
-
-- **Picking the right one:** a small launcher, `mdm-ui`, starts at login through XDG autostart, reads the session's desktop name, and starts the matching UI agent; admins can force one per group.
-- **Packaging:** separate `mdm-ui-gnome`, `mdm-ui-kde` and `mdm-portal` packages (.deb and .rpm), installed by the agent package according to the desktops present.
-- **Same features everywhere:** settings view, app store, pause, install prompts and progress behave identically; only the look differs. Light/dark mode, accent colors, fonts and language follow the desktop.
+- **Same features everywhere:** store, status, settings and settings sync behave identically; only the look differs. Light and dark mode, accent colours, fonts and language follow the desktop.
 - **Accessibility:** GTK and Qt both expose the UI to screen readers through the standard Linux accessibility bus.
-- **Testing:** the VMware lab gets GNOME, KDE Plasma and Xfce VMs, and every UI change is checked on each.

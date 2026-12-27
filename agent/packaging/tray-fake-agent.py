@@ -6,8 +6,9 @@
 shown on a desktop container without an enrolled agent (agent/packaging/tray-desktop.sh). The tray
 talks to it through MDM_AGENT_SOCKET. install_app turns the offered app into "installing" with download progress, then
 "installed" a few seconds later, as the real agent would after its round. admin_request is
-"requested", then "granted" 5 seconds later (as if an admin approved); admin_end gives it back."""
-import json, os, socket, sys, threading, time, uuid
+"requested", then "granted" 5 seconds later (as if an admin approved); admin_end gives it back.
+With MDM_ICON_PACK (a file of ui/assets/icon-packs) it also answers store_icon."""
+import base64, json, os, socket, sys, threading, time, uuid
 from datetime import datetime, timedelta, timezone
 
 PATH = sys.argv[1] if len(sys.argv) > 1 else '/tmp/mdm-agent.sock'
@@ -18,6 +19,73 @@ apps = [
     {'id': 'htop', 'name': 'htop', 'version': '3.3.0', 'installed_version': '3.3.0',
      'state': 'installed', 'detail': None},
 ]
+# More made-up entries, for screenshots of the store (FAKE_STORE=1).
+if os.environ.get('FAKE_STORE'):
+    apps[1].update(category='Utilities', publisher='htop dev team',
+                   description='Shows running processes and what they use.')
+    for name, version, have, category, publisher, description in [
+            ('LibreOffice', '25.8.4', None, 'Office', 'The Document Foundation',
+             'Documents, spreadsheets and presentations.'),
+            ('GIMP', '3.0.6', '3.0.4', 'Graphics', 'The GIMP Team', 'Edit photos and draw pictures.'),
+            ('Firefox', '146.0', None, 'Internet', 'Mozilla', 'Web browser.'),
+            ('Thunderbird', '146.0', '146.0', 'Communication', 'Mozilla', 'Mail, calendar and contacts.'),
+            ('Visual Studio Code', '1.107.0', None, 'Development', 'Microsoft', 'Code editor.'),
+            ('VLC', '3.0.21', '3.0.21', 'Media', 'VideoLAN', 'Plays video and music files.')]:
+        apps.append({'id': name.lower().replace(' ', '-'), 'name': name, 'version': version,
+                     'installed_version': have, 'detail': None, 'category': category,
+                     'publisher': publisher, 'description': description,
+                     'state': 'available' if not have else
+                     'installed' if have == version else 'update_available'})
+# FAKE_REQUIRED=1: the organization installs two of them.
+if os.environ.get('FAKE_REQUIRED'):
+    for a in apps:
+        a['required'] = a['name'] in ('htop', 'MyDM Lab App')
+# FAKE_RESTART=1: the lab app is installed and waits for a restart (Restart now asks twice).
+if os.environ.get('FAKE_RESTART'):
+    apps[0].update(state='installing', restart='finish')
+
+
+def store_page(req):
+    words = (req.get('query') or '').lower().split()
+    match = [a for a in apps if all(w in a['name'].lower() for w in words)]
+    names = sorted({a['category'] for a in match if a.get('category')})
+    categories = [{'name': n, 'count': sum(a.get('category') == n for a in match)} for n in names]
+    if req.get('category'):
+        match = [a for a in match if a.get('category') == req['category']]
+    kinds = {'all': match, 'installed': [a for a in match if a['installed_version']],
+             'available': [a for a in match if not a['installed_version']],
+             'updates': [a for a in match if a['state'] == 'update_available']}
+    shown = kinds.get(req.get('filter') or 'all', match)
+    at = req.get('offset') or 0
+    return {'total': len(shown), 'offset': at, 'apps': shown[at:at + (req.get('limit') or 48)],
+            'counts': {k: len(v) for k, v in kinds.items()}, 'categories': categories,
+            'unapproved_allowed': bool(os.environ.get('FAKE_STORE')), 'icon_set': 'gnome'}
+
+
+# Unapproved apps (FAKE_STORE=1), 120 of them so the list loads in pages.
+FEED = '01a21df1-0000-7000-8000-0000000000fe'
+catalog = [{'feed_id': FEED, 'package_id': f'sample-{i}', 'name': f'Sample app {i}', 'version': f'1.{i}',
+            'publisher': 'Example Ltd', 'description': 'Not approved for this device.',
+            'source': 'Debian'} for i in range(1, 121)]
+for i, (state, note) in enumerate([('pending', None), ('approved', None), ('denied', 'Use GIMP instead.')]):
+    catalog[i]['request'] = {'id': str(uuid.uuid4()), 'state': state, 'requested_at': now(), 'note': note}
+
+
+def catalog_page(req):
+    words = (req.get('query') or '').lower().split()
+    match = [a for a in catalog if all(w in a['name'].lower() for w in words)]
+    at = req.get('offset') or 0
+    return {'total': len(match), 'offset': at, 'items': match[at:at + (req.get('limit') or 48)]}
+
+
+def ask_for(package):
+    for a in catalog:
+        if a['package_id'] == (package or {}).get('package_id'):
+            a['request'] = {'id': str(uuid.uuid4()), 'state': 'pending', 'requested_at': now()}
+            return True
+    return False
+
+
 settings = [
     {'type': t, 'id': 'default', 'state': 'compliant', 'detail': None}
     for t in ['desktop.firewall@1', 'desktop.password@1', 'desktop.screen_lock@1',
@@ -70,6 +138,43 @@ def admin_end():
     return admin
 
 
+def history():
+    """Changes of the last year, newest first (contract §72)."""
+    def e(ago, action, app_id, name, **more):
+        at = datetime.now(timezone.utc) - timedelta(minutes=ago)
+        return dict(at=at.isoformat().replace('+00:00', 'Z'), action=action, id=app_id, name=name, **more)
+    day = 24 * 60
+    return [
+        e(12, 'updated', 'firefox', 'Firefox', version='146.0', from_version='145.0.2', required=True),
+        e(55, 'installed', 'htop', 'htop', version='3.3.0'),
+        e(day + 30, 'failed', 'mydm-lab-app', 'MyDM Lab App', version='1.0.0',
+          detail='No space left on device (os error 28)'),
+        e(day + 200, 'updated', 'libreoffice', 'LibreOffice', version='25.8.4', from_version='25.8.3'),
+        e(6 * day, 'removed', 'gimp', 'GIMP', version='3.0.6'),
+        e(40 * day, 'updated', 'firmware:sample', 'System Firmware', version='1.24', from_version='1.22',
+          kind='firmware', icon='firmware', required=True),
+        e(120 * day, 'installed', 'gimp', 'GIMP', version='3.0.6'),
+        e(300 * day, 'installed', 'libreoffice', 'LibreOffice', version='25.2.0'),
+    ]
+
+
+def icon(app_id):
+    """A picture of the icon package (docs/design/icon-styles.md, "Packages")."""
+    pack = os.environ.get('MDM_ICON_PACK')
+    if not pack:
+        return None
+    known = {'firefox': 'internet', 'htop': 'utilities', 'libreoffice': 'office', 'gimp': 'graphics',
+             'mydm-lab-app': 'apps', **{e['id']: e['icon'] for e in history() if 'icon' in e}}
+    kind = app_id[5:] if app_id.startswith('kind:') else known.get(app_id)
+    data = open(pack, 'rb').read()
+    n = int.from_bytes(data[11:15], 'little')
+    at = json.loads(data[15:15 + n])['icons'].get(kind)
+    if not at:
+        return None
+    first = 15 + n + at[0]
+    return {'media_type': 'image/png', 'data': base64.b64encode(data[first:first + at[1]]).decode()}
+
+
 def install(app_id):
     for a in apps:
         if a['id'] == app_id and a['state'] in ('available', 'update_available', 'failed'):
@@ -116,10 +221,23 @@ def serve(conn):
             r.update({'install': a} if a else
                      {'error': {'code': 'not_offered', 'message': "this app isn't offered on this device"}})
         elif op == 'store_list':
-            have = [a for a in apps if a['installed_version']]
-            r['store'] = {'total': len(apps), 'offset': 0, 'apps': apps,
-                          'counts': {'all': len(apps), 'installed': len(have),
-                                     'available': len(apps) - len(have), 'updates': 0}}
+            r['store'] = store_page(req)
+        elif op == 'restart_now':
+            if not req.get('others_ok'):
+                r['error'] = {'code': 'others', 'message': 'somebody else is signed in too'}
+        elif op == 'store_catalog':
+            r['catalog'] = catalog_page(req)
+        elif op == 'store_request':
+            if not ask_for(req.get('package')):
+                r['error'] = {'code': 'not_found', 'message': 'no such app'}
+        elif op == 'store_history':
+            q = (req.get('query') or '').lower()
+            hits = [e for e in history() if q in e['name'].lower()]
+            o, n = req.get('offset') or 0, req.get('limit') or 50
+            r['history'] = {'total': len(hits), 'offset': o, 'items': hits[o:o + n], 'days': 365}
+        elif op == 'store_icon':
+            found = icon(req.get('id') or '')
+            r.update({'icon': found} if found else {'error': {'code': 'not_found', 'message': 'no icon'}})
         elif op == 'admin_status':
             r['admin'] = admin
         elif op == 'admin_request':

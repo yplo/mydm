@@ -10,7 +10,7 @@ use mdm_core::admin_access::{GrantState, RemovedReason};
 use mdm_core::app_control::{BlockedItem, BlockedList, RequestState, RequestStatus};
 use mdm_core::local::{
     setting_title, AdminAccess, Compliance, InstallPhase, SettingStatus, Status, StoreApp,
-    StoreState,
+    StoreRestart, StoreState,
 };
 use mdm_core::policy::SettingState;
 
@@ -599,6 +599,7 @@ pub fn store_line(a: &StoreApp) -> String {
         None => a.name.clone(),
     };
     let what = match a.state {
+        _ if a.restart.is_some() => restart_state(a),
         StoreState::Available => tr("Install"),
         StoreState::Installed => tr("Installed"),
         StoreState::UpdateAvailable => tr("Update"),
@@ -610,6 +611,117 @@ pub fn store_line(a: &StoreApp) -> String {
         StoreState::Unknown => tr("Not available"),
     };
     format!("{name}: {what}")
+}
+
+/// What the App Store calls a driver, firmware or Windows update (`kind`); `None` for apps.
+pub fn update_kind(kind: Option<&str>) -> Option<String> {
+    match kind {
+        Some("driver") => Some(tr("Driver update")),
+        Some("firmware") => Some(tr("Firmware update")),
+        Some("windows_update") => Some(tr("Windows update")),
+        _ => None,
+    }
+}
+
+/// A category of the App Store as shown: MyDM's own one is translated, an admin's isn't.
+pub fn category(name: &str) -> String {
+    if name == mdm_core::store::WINDOWS_UPDATES {
+        return tr("Windows updates");
+    }
+    name.to_string()
+}
+
+/// Why an app didn't install: the common reasons in the user's language with what the installer
+/// printed, any other as the agent gives it.
+pub fn failure(detail: &str) -> String {
+    let Some(r) = mdm_core::store_failure::reason(detail) else {
+        return mdm_core::store_failure::tidy(detail)
+            .unwrap_or("?")
+            .to_string();
+    };
+    let vars: Vec<(&str, &dyn std::fmt::Display)> = r
+        .values
+        .iter()
+        .map(|(k, v)| (k.as_str(), v as &dyn std::fmt::Display))
+        .collect();
+    let said = trf(&r.text, &vars);
+    match &r.more {
+        Some(m) => format!("{said}: {m}"),
+        None => said,
+    }
+}
+
+/// The line for an app that didn't install, in the store's list and its history.
+pub fn failed(detail: Option<&str>) -> String {
+    trf(
+        "Failed: {reason}",
+        &[("reason", &failure(detail.unwrap_or_default()))],
+    )
+}
+
+/// What the store's list says about an app that didn't install.
+pub fn store_failed(a: &StoreApp) -> String {
+    let said = failed(a.detail.as_deref());
+    match a.retry_waits {
+        true => format!("{said} · {}", tr("Waiting to try again")),
+        false => said,
+    }
+}
+
+/// What the App Store's history says about a change, without its versions.
+pub fn history_action(e: &mdm_core::store::HistoryEntry) -> String {
+    use mdm_core::store::HistoryAction;
+    match e.action {
+        HistoryAction::Installed => tr("Installed"),
+        HistoryAction::Updated => tr("Updated"),
+        HistoryAction::Removed => tr("Removed"),
+        HistoryAction::Failed => failed(e.detail.as_deref()),
+        HistoryAction::Unknown => String::new(),
+    }
+}
+
+/// The versions of a change: "24.08 → 24.09" for an update, else the one it is about.
+pub fn history_version(e: &mdm_core::store::HistoryEntry) -> String {
+    let v = e.version.as_deref().unwrap_or_default();
+    match (&e.from_version, e.action) {
+        (Some(from), mdm_core::store::HistoryAction::Updated) if !v.is_empty() => {
+            format!("{from} → {v}")
+        }
+        _ => v.to_string(),
+    }
+}
+
+/// When a change happened, in the computer's time zone: "2026-12-25 08:15".
+pub fn history_time(t: DateTime<Utc>) -> String {
+    t.with_timezone(&chrono::Local)
+        .format("%Y-%m-%d %H:%M")
+        .to_string()
+}
+
+/// What a store app that waits for a restart says.
+pub fn restart_state(a: &StoreApp) -> String {
+    match a.restart {
+        Some(StoreRestart::Finish) => tr("Restart to finish"),
+        _ => tr("Restart to continue"),
+    }
+}
+
+/// The question before **Restart now** in the store: title and text.
+pub fn restart_question(others: bool) -> (String, String) {
+    let body = if others {
+        tr("Somebody else is signed in too and would lose unsaved work. Restart anyway?")
+    } else {
+        tr("Save your work first. The installation goes on after the restart.")
+    };
+    (tr("Restart the computer now?"), body)
+}
+
+/// The notification when an app starts to wait for a restart: title and text.
+pub fn restart_notice(a: &StoreApp) -> (String, String) {
+    (
+        trf("{name} needs a restart", &[("name", &a.name)]),
+        tr("Restart the computer when it suits you, or choose Restart now in the App Store. The installation goes on after the restart."),
+    )
 }
 
 /// A size the way GLib's `g_format_size` writes it (decimal units, one decimal place): "45.2 MB".
@@ -844,6 +956,56 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn history_lines() {
+        let _g = english();
+        let e = |v: serde_json::Value| -> mdm_core::store::HistoryEntry {
+            let mut all =
+                serde_json::json!({"at": "2026-12-25T08:15:00Z", "id": "7zip", "name": "7-Zip"});
+            all.as_object_mut()
+                .unwrap()
+                .extend(v.as_object().unwrap().clone());
+            serde_json::from_value(all).unwrap()
+        };
+        let up = e(
+            serde_json::json!({"action": "updated", "version": "24.09", "from_version": "24.08"}),
+        );
+        assert_eq!(history_action(&up), "Updated");
+        assert_eq!(history_version(&up), "24.08 → 24.09");
+        let bad = e(
+            serde_json::json!({"action": "failed", "version": "24.09", "from_version": "24.08", "detail": "disk full"}),
+        );
+        assert_eq!(history_action(&bad), "Failed: disk full");
+        assert_eq!(history_version(&bad), "24.09");
+    }
+
+    #[test]
+    fn failures_in_the_users_language() {
+        let _g = english();
+        assert_eq!(
+            failed(Some("installer exited 1603:")),
+            "Failed: the installer ended with error 1603"
+        );
+        assert_eq!(failed(Some("disk full: ")), "Failed: disk full");
+        assert_eq!(failed(None), "Failed: ?");
+        let waits = StoreApp {
+            state: StoreState::Failed,
+            detail: Some("installer exited 1603".into()),
+            retry_waits: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            store_failed(&waits),
+            "Failed: the installer ended with error 1603 · Waiting to try again"
+        );
+        crate::i18n::set_language("de");
+        assert_eq!(
+            failed(Some("installer exited 1: no such option")),
+            "Fehlgeschlagen: das Installationsprogramm endete mit Fehler 1: no such option"
+        );
+        crate::i18n::set_language("en");
+    }
+
+    #[test]
     fn store_lines() {
         let _g = english();
         let mut a = StoreApp {
@@ -861,6 +1023,10 @@ pub(crate) mod tests {
         assert!(store_can_install(&a));
         a.state = StoreState::Installing;
         assert_eq!(store_line(&a), "7-Zip 24.08: Installing…");
+        a.restart = Some(StoreRestart::Finish);
+        assert_eq!(store_line(&a), "7-Zip 24.08: Restart to finish");
+        assert!(!store_can_install(&a));
+        a.restart = None;
         assert!(!store_can_install(&a));
         assert_eq!(
             install_progress(&a, &format_size),

@@ -1,0 +1,7 @@
+<RCC>
+  <qresource prefix="/mydm">
+    <file>Agent.qml</file>
+    <file>Info.qml</file>
+    <file>Store.qml</file>
+  </qresource>
+</RCC>

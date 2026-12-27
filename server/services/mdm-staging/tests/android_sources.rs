@@ -409,6 +409,90 @@ async fn fdroid_feed_browse_track_convert_and_roll_out(pool: PgPool) {
         .iter()
         .any(|s| s.setting_type == "android.play_app@1"));
 
+    // From the catalog into a policy, without anyone typing the APK's details: to install, to
+    // offer, and several apps at once.
+    for mode in ["install", "store", "bulk"] {
+        let (_, p) = admin(
+            &app,
+            Method::POST,
+            "/api/v1/policies",
+            Some(json!({"name": format!("From the catalog: {mode}")})),
+        )
+        .await;
+        let new = p["id"].as_str().unwrap().to_string();
+        let one = format!("/api/v1/apps/{app_id}/add-to-policy");
+        let several = json!({"policy_id": new, "mode": "store", "apps": [{"app_id": app_id}]});
+        // Modes for PCs are refused in words, not by the schema.
+        let (s, v) = admin(
+            &app,
+            Method::POST,
+            &one,
+            Some(json!({"policy_id": new, "mode": "upgrade"})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+        assert!(v.to_string().contains("mode install or store"), "{v}");
+        let (s, v) = if mode == "bulk" {
+            admin(
+                &app,
+                Method::POST,
+                "/api/v1/apps/add-to-policy",
+                Some(several.clone()),
+            )
+            .await
+        } else {
+            admin(
+                &app,
+                Method::POST,
+                &one,
+                Some(json!({"policy_id": new, "mode": mode})),
+            )
+            .await
+        };
+        assert!(s.is_success(), "{mode}: {v}");
+        assert_eq!(v["version"], 1, "{mode}: {v}");
+        let (_, pv) = admin(
+            &app,
+            Method::GET,
+            &format!("/api/v1/policies/{new}/versions/1"),
+            None,
+        )
+        .await;
+        let list = pv["policy"]["settings"].as_array().unwrap();
+        assert_eq!(list.len(), 1, "{pv}");
+        assert_eq!(list[0]["type"], "android.applications@1");
+        assert_eq!(list[0]["platforms"], json!(["android"]));
+        let value = &list[0]["value"];
+        let want = if mode == "install" {
+            "FORCE_INSTALLED"
+        } else {
+            "AVAILABLE"
+        };
+        assert_eq!(value["installType"], want, "{value}");
+        assert_eq!(value["packageName"], "org.example.hello");
+        assert!(value.get("action").is_none(), "{value}");
+        assert_eq!(value["mdm"]["app_id"], app_id.as_str());
+        assert_eq!(value["mdm"]["sha256"], sha.as_str());
+        assert_eq!(value["mdm"]["versionCode"], 3);
+        // A second time: it is there already.
+        let (s, v) = admin(
+            &app,
+            Method::POST,
+            &one,
+            Some(json!({"policy_id": new, "mode": "install"})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CONFLICT, "{v}");
+        let (_, v) = admin(
+            &app,
+            Method::POST,
+            "/api/v1/apps/add-to-policy",
+            Some(several),
+        )
+        .await;
+        assert_eq!(v["results"][0]["status"], "has", "{v}");
+    }
+
     // Force now (contract §45.2). The app is only offered here: nothing to force, nothing published.
     let force = format!("/api/v1/apps/{app_id}/force-install");
     let (s, v) = admin(&app, Method::POST, &force, None).await;
@@ -694,8 +778,10 @@ async fn fdroid_feed_browse_track_convert_and_roll_out(pool: PgPool) {
 
 #[sqlx::test(migrator = "mdm_db::MIGRATOR")]
 async fn google_play_apps_by_package_name(pool: PgPool) {
-    let state = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()]);
+    let state = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+        .with_kek(Kek::parse(&Kek::generate_spec("kek-1")).unwrap());
     let app = mdm_api::router(state);
+    signing_ready(&app).await;
     let (s, v) = admin(
         &app,
         Method::POST,
@@ -739,6 +825,65 @@ async fn google_play_apps_by_package_name(pool: PgPool) {
         .collect();
     assert_eq!(pk.len(), 3);
     assert!(pk.contains(&"org.mozilla.firefox"));
+    // Into a policy from the catalog: one app to install, then two at once to offer, one of them
+    // there already.
+    let id_of = |pkg: &str| {
+        let a = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["package"] == pkg);
+        a.unwrap()["app"]["id"].as_str().unwrap().to_string()
+    };
+    let (whatsapp, firefox) = (id_of("com.whatsapp"), id_of("org.mozilla.firefox"));
+    let (_, p) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/policies",
+        Some(json!({"name": "Play apps"})),
+    )
+    .await;
+    let pid = p["id"].as_str().unwrap();
+    let (s, v) = admin(
+        &app,
+        Method::POST,
+        &format!("/api/v1/apps/{whatsapp}/add-to-policy"),
+        Some(json!({"policy_id": pid, "mode": "install"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    assert_eq!(v["type"], "android.play_app@1");
+    let (s, v) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/apps/add-to-policy",
+        Some(json!({"policy_id": pid, "mode": "store",
+                    "apps": [{"app_id": whatsapp}, {"app_id": firefox}]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["results"][0]["status"], "has", "{v}");
+    assert_eq!(v["results"][1]["status"], "added", "{v}");
+    let (_, pv) = admin(
+        &app,
+        Method::GET,
+        &format!("/api/v1/policies/{pid}/versions/2"),
+        None,
+    )
+    .await;
+    let types: Vec<_> = pv["policy"]["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| (&s["value"]["packageName"], &s["value"]["installType"]))
+        .collect();
+    assert_eq!(
+        types,
+        [
+            (&json!("com.whatsapp"), &json!("FORCE_INSTALLED")),
+            (&json!("org.mozilla.firefox"), &json!("AVAILABLE"))
+        ]
+    );
     let (_, audit) = admin(&app, Method::GET, "/api/v1/audit?limit=50", None).await;
     assert!(audit.to_string().contains("app.play_added"), "{audit}");
 }

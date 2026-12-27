@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! The App Store's category icons (owner, 5 Dec 2026: premade icons for categories, bundled with
-//! the store, in several sets to choose from in the console). Twenty kinds in every set, drawn by
+//! the store, in several sets to choose from in the console). Twenty-three kinds in every set, drawn by
 //! `ui/assets/make-icon.py` (128 px PNG, bundled per set into `ui/assets/icon-packs/<set>.mdmicons`; the styles are described in docs/design/icon-styles.md):
 //! `win31` (Windows 3.1: 32 x 32 pixels in the 16 VGA colours), `wacky` (a stylised human acting the icons out), `blocks` (a block with the symbol in little
 //! cubes), `comic` (hand-drawn marker
@@ -37,6 +37,10 @@ pub const KINDS: &[&str] = &[
     "weather",
     "sports",
     "books",
+    // Owner, 26 Dec 2026: generic pictures for apps whose own logo may not be used.
+    "file_transfer",
+    "cloud_storage",
+    "remote_control",
 ];
 
 /// Words that put a category into a kind; the first kind with a match wins.
@@ -228,6 +232,17 @@ const AI_PHRASES: &[&str] = &[
     "large language model",
 ];
 
+/// Categories of more than one word, whose single words belong elsewhere ("cloud" is `internet`,
+/// "file" `utilities`): checked before [`WORDS`], with `_` and `-` read as spaces.
+const PHRASES: &[(&str, &[&str])] = &[
+    ("file_transfer", &["file transfer"]),
+    ("cloud_storage", &["cloud storage", "file sync"]),
+    (
+        "remote_control",
+        &["remote control", "remote desktop", "remote access"],
+    ),
+];
+
 /// The kind a category belongs to (`apps` for none or an unknown one).
 pub fn kind_for(category: Option<&str>) -> &'static str {
     let Some(c) = category else { return "apps" };
@@ -243,6 +258,12 @@ pub fn kind_for(category: Option<&str>) -> &'static str {
             .any(|w| AI_WORDS.contains(w) || AI_PREFIXES.iter().any(|p| w.starts_with(p)))
     {
         return "ai";
+    }
+    let spaced = c.replace(['_', '-'], " ");
+    for (kind, phrases) in PHRASES {
+        if phrases.iter().any(|p| spaced.contains(p)) {
+            return kind;
+        }
     }
     for (kind, keys) in WORDS {
         if words.iter().any(|w| keys.iter().any(|k| w.starts_with(k))) {
@@ -491,7 +512,155 @@ pub const EXTRA: &[&str] = &[
     "switch",
     "lock",
     "unlock",
+    // Drivers and firmware ([`kind_for_driver`]).
+    "driver",
+    "graphics_card",
+    "sound",
+    "bluetooth",
+    "printer",
+    "storage",
+    "processor",
+    "firmware",
+    "monitor",
+    "battery",
+    "fingerprint",
+    // Windows updates ([`kind_for_windows_update`]).
+    "windows_update",
+    "security_update",
+    "feature_update",
+    "antivirus",
 ];
+
+/// Driver classes, by the names of Windows' setup classes and of the Microsoft Update Catalog.
+const DRIVER_CLASSES: &[(&str, &[&str])] = &[
+    ("graphics_card", &["display", "video", "graphics"]),
+    ("network", &["net", "networking", "network", "modem"]),
+    ("sound", &["media", "sound", "audio", "audioendpoint"]),
+    ("bluetooth", &["bluetooth"]),
+    ("printer", &["printer", "printers", "printqueue"]),
+    (
+        "storage",
+        &[
+            "scsiadapter",
+            "hdc",
+            "storage",
+            "diskdrive",
+            "cdrom",
+            "volume",
+        ],
+    ),
+    ("firmware", &["firmware"]),
+    ("monitor", &["monitor", "monitors"]),
+    ("battery", &["battery"]),
+    ("fingerprint", &["biometric"]),
+    ("camera", &["camera", "image", "imaging"]),
+    ("mouse", &["mouse"]),
+    ("keyboard", &["keyboard"]),
+    ("usb", &["usb", "usbdevice"]),
+    ("security", &["securitydevices"]),
+    ("processor", &["processor", "computeaccelerator"]),
+];
+
+/// What a driver or firmware is for, by the words of its name; the first match wins. Words of up
+/// to three letters are compared whole, longer ones at the start of a word.
+const DRIVER_WORDS: &[(&str, &[&str])] = &[
+    ("bluetooth", &["bluetooth"]),
+    ("fingerprint", &["fingerprint", "biometric"]),
+    ("camera", &["camera", "webcam"]),
+    ("printer", &["printer"]),
+    (
+        "sound",
+        &["audio", "sound", "speaker", "headset", "microphone"],
+    ),
+    ("mouse", &["mouse", "touchpad", "trackpad", "pointing"]),
+    ("keyboard", &["keyboard"]),
+    ("battery", &["battery"]),
+    ("monitor", &["monitor"]),
+    (
+        "graphics_card",
+        &["graphics", "display", "gpu", "svga", "radeon", "geforce"],
+    ),
+    (
+        "network",
+        &[
+            "ethernet", "network", "lan", "wlan", "wifi", "wi", "wireless", "nic",
+        ],
+    ),
+    (
+        "storage",
+        &[
+            "storage", "raid", "sata", "ahci", "nvme", "ssd", "scsi", "disk",
+        ],
+    ),
+    ("security", &["tpm", "dbx", "trusted"]),
+    ("usb", &["usb", "thunderbolt"]),
+    ("processor", &["chipset", "processor", "cpu"]),
+];
+
+fn driver_kind_by_name(name: &str) -> Option<&'static str> {
+    let words = words_of(name);
+    let is = |w: &String, k: &str| w == k || k.len() > 3 && w.starts_with(k);
+    DRIVER_WORDS
+        .iter()
+        .find(|(_, keys)| keys.iter().any(|k| words.iter().any(|w| is(w, k))))
+        .map(|(kind, _)| *kind)
+}
+
+/// The icon of a driver (owner, 26 Dec 2026: "generic icons mapped to the driver category"): by
+/// its class, else by the words of its name (classes such as `System`, `HIDClass` and
+/// `SoftwareComponent` say little), else `processor` for system devices and `driver`.
+pub fn kind_for_driver(class: Option<&str>, name: &str) -> &'static str {
+    let class = class.unwrap_or_default().trim().to_lowercase();
+    // "Drivers (Networking)" in the catalog, "Net" in Windows.
+    let words = words_of(&class);
+    DRIVER_CLASSES
+        .iter()
+        .find(|(_, names)| words.iter().any(|w| names.contains(&w.as_str())))
+        .map(|(kind, _)| *kind)
+        .or_else(|| driver_kind_by_name(name))
+        .unwrap_or(if class == "system" {
+            "processor"
+        } else {
+            "driver"
+        })
+}
+
+/// The icon of a firmware update: the device it names (an SSD, a camera), else `firmware`.
+pub fn kind_for_firmware(name: &str) -> &'static str {
+    driver_kind_by_name(name).unwrap_or("firmware")
+}
+
+/// The icon of a Windows update by its title, as Microsoft writes it in English
+/// ("2026-12 Cumulative Update for .NET Framework 3.5 and 4.8.1 …"), and whether the catalog
+/// classifies it as a security update.
+pub fn kind_for_windows_update(title: &str, security: bool) -> &'static str {
+    let t = title.to_lowercase();
+    let has = |w: &[&str]| w.iter().any(|w| t.contains(w));
+    if has(&[
+        "defender",
+        "malicious software removal",
+        "security intelligence",
+        "antimalware",
+    ]) {
+        "antivirus"
+    } else if has(&[".net"]) {
+        "development"
+    } else if has(&["servicing stack"]) {
+        "services"
+    } else if has(&["feature update", "enablement package"]) || t.starts_with("upgrade to windows")
+    {
+        "feature_update"
+    } else if security || has(&["security"]) {
+        "security_update"
+    } else {
+        "windows_update"
+    }
+}
+
+/// The name of an icon when there is one ([`KINDS`] or [`EXTRA`]).
+pub fn known(kind: &str) -> Option<&'static str> {
+    KINDS.iter().chain(EXTRA).find(|k| **k == kind).copied()
+}
 
 /// The icon sets, in the order the console offers them.
 pub const SETS: &[&str] = &[
@@ -566,6 +735,7 @@ pub fn for_desktop(choice: &str, desktop: Option<&str>) -> &'static str {
 
 /// The built-in package of a set (`ui/assets/icon-packs/<set>.mdmicons`, made by
 /// make-icon.py; [`crate::icon_pack`]), when this build carries it.
+#[cfg(not(feature = "packs-from-tray"))]
 pub fn pack(set: &str) -> Option<&'static [u8]> {
     Some(match set {
         "ios" => include_bytes!("../../../../ui/assets/icon-packs/ios.mdmicons"),
@@ -593,16 +763,41 @@ pub fn pack(set: &str) -> Option<&'static [u8]> {
     })
 }
 
-/// Every built-in package's index, read once.
-fn indexes() -> &'static std::collections::HashMap<&'static str, crate::icon_pack::Index> {
-    static I: std::sync::OnceLock<
-        std::collections::HashMap<&'static str, crate::icon_pack::Index>,
-    > = std::sync::OnceLock::new();
-    I.get_or_init(|| {
-        SETS.iter()
-            .filter_map(|s| Some((*s, crate::icon_pack::parse(pack(s)?)?)))
-            .collect()
+/// The package of a set as the tray beside this program carries it, asked for once: the native
+/// Linux apps stay 7 MB smaller this way. `None` (the apps then show no
+/// picture) without a tray that knows the option.
+#[cfg(feature = "packs-from-tray")]
+pub fn pack(set: &str) -> Option<&'static [u8]> {
+    use std::sync::{Mutex, OnceLock};
+    type Packs = std::collections::HashMap<&'static str, Option<&'static [u8]>>;
+    static PACKS: OnceLock<Mutex<Packs>> = OnceLock::new();
+    let set = *SETS.iter().find(|s| **s == set)?;
+    let mut packs = PACKS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    *packs.entry(set).or_insert_with(|| {
+        let tray = std::env::current_exe().ok()?.with_file_name("mydm-tray");
+        let out = std::process::Command::new(tray)
+            .args(["--icon-pack", set])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()?;
+        (out.status.success() && !out.stdout.is_empty())
+            .then(|| &*Box::leak(out.stdout.into_boxed_slice()))
     })
+}
+
+/// A set's index, read once for each set.
+fn index(set: &str) -> Option<&'static crate::icon_pack::Index> {
+    use std::sync::OnceLock;
+    static INDEXES: [OnceLock<Option<crate::icon_pack::Index>>; SETS.len()] =
+        [const { OnceLock::new() }; SETS.len()];
+    let i = SETS.iter().position(|s| *s == set)?;
+    INDEXES[i]
+        .get_or_init(|| crate::icon_pack::parse(pack(set)?))
+        .as_ref()
 }
 
 /// The PNG of a kind in a set (128 x 128) from the set's package; unknown names give `apps` and
@@ -614,7 +809,7 @@ pub fn png_in(set: &str, kind: &str) -> &'static [u8] {
     } else {
         "apps"
     };
-    let get = |s: &str, k: &str| indexes().get(s)?.get(pack(s)?, k);
+    let get = |s: &str, k: &str| index(s)?.get(pack(s)?, k);
     get(set, kind)
         .or_else(|| get("windows11", kind))
         .or_else(|| get("windows11", "apps"))
@@ -776,6 +971,10 @@ mod tests {
             "ai only as a whole word"
         );
         assert_eq!(kind_for(Some("Air travel")), "travel");
+        assert_eq!(kind_for(Some("File transfer")), "file_transfer");
+        assert_eq!(kind_for(Some("cloud_storage")), "cloud_storage");
+        assert_eq!(kind_for(Some("Remote Desktop tools")), "remote_control");
+        assert_eq!(kind_for(Some("Cloud")), "internet");
         assert_eq!(kind_for(Some("E-learning")), "education");
         assert_eq!(
             kind_for(Some("Smart home")),
@@ -784,6 +983,92 @@ mod tests {
         );
         assert_eq!(kind_for(Some("")), "apps");
         assert_eq!(kind_for(None), "apps");
+    }
+
+    /// The drivers of VMware Tools 13.1.5, and names of the Microsoft Update Catalog.
+    #[test]
+    fn drivers_show_what_they_are_for() {
+        for (class, name, kind) in [
+            ("Display", "VMware SVGA 3D", "graphics_card"),
+            ("Net", "vmxnet3 Ethernet Adapter", "network"),
+            ("SCSIAdapter", "VMware PVSCSI Controller", "storage"),
+            ("System", "VMware VMCI Bus Device", "processor"),
+            ("Mouse", "VMware Pointing Device", "mouse"),
+            ("MEDIA", "VMware VMaudio (VMAUDIO) (WDM)", "sound"),
+            ("Firmware", "EFI Firmware From Host", "firmware"),
+            (
+                "Video",
+                "Broadcom Inc. - Display - 9.17.11.4",
+                "graphics_card",
+            ),
+            (
+                "Drivers (Networking)",
+                "Intel - Net - 12.19.2.70",
+                "network",
+            ),
+            ("HIDClass", "Precision Touchpad", "mouse"),
+            ("SoftwareComponent", "Realtek Audio Effects", "sound"),
+            ("Biometric", "Goodix sensor", "fingerprint"),
+            ("Extension", "Something else", "driver"),
+            ("", "Intel(R) Wi-Fi 7 BE200", "network"),
+            ("", "", "driver"),
+        ] {
+            let class = Some(class).filter(|c| !c.is_empty());
+            assert_eq!(kind_for_driver(class, name), kind, "{class:?} {name}");
+        }
+        assert_eq!(kind_for_firmware("System Firmware"), "firmware");
+        assert_eq!(kind_for_firmware("Samsung SSD 980 PRO"), "storage");
+        assert_eq!(kind_for_firmware("UEFI dbx"), "security");
+        for (_, k) in DRIVER_CLASSES
+            .iter()
+            .chain(DRIVER_WORDS)
+            .map(|(k, _)| ((), k))
+        {
+            assert!(KINDS.contains(k) || EXTRA.contains(k), "{k}");
+        }
+    }
+
+    #[test]
+    fn windows_updates_show_what_they_are_for() {
+        for (title, security, kind) in [
+            (
+                "2026-12 Cumulative Update for Windows 11 Version 24H2 for x64-based Systems (KB5072033)",
+                true,
+                "security_update",
+            ),
+            (
+                "2026-11 Cumulative Update Preview for Windows 11 Version 24H2 (KB5070311)",
+                false,
+                "windows_update",
+            ),
+            (
+                "2026-12 Cumulative Update for .NET Framework 3.5 and 4.8.1 (KB5066128)",
+                true,
+                "development",
+            ),
+            (
+                "Windows Malicious Software Removal Tool x64 - v5.137 (KB890830)",
+                false,
+                "antivirus",
+            ),
+            (
+                "Security Intelligence Update for Microsoft Defender Antivirus - KB2267602",
+                false,
+                "antivirus",
+            ),
+            (
+                "Feature update to Windows 11, version 25H2",
+                false,
+                "feature_update",
+            ),
+            (
+                "2026-05 Servicing Stack Update for Windows 10 (KB5039334)",
+                true,
+                "services",
+            ),
+        ] {
+            assert_eq!(kind_for_windows_update(title, security), kind, "{title}");
+        }
     }
 
     #[test]

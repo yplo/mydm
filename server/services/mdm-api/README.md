@@ -36,7 +36,7 @@ The end-to-end flows that exercise this API together with the device API are in 
 
 ## Configuration
 
-Main variables: `MDM_DATABASE_URL`, `MDM_API_LISTEN`, `MDM_ADMIN_TOKENS`, `MDM_PUBLIC_URL`, `MDM_BOOTSTRAP_URL`, `MDM_CA_SHA256`, `MDM_KEK`, `MDM_CONSOLE_DIR`, `MDM_CONSOLE_URL`, `MDM_CONTENT_DIR`, `MDM_CONTENT_MAX_MB`, `MDM_VAULT_APPROVAL`, `MDM_FEED_SEAL_KEY`, `MDM_AGENT_INDEX_URL`, `MDM_AGENT_INDEX_KEYS`, `MDM_AGENT_BUNDLE_DIR`, `MDM_APP_UPDATES_TICK_SECS`, `MDM_STAGING_DB_PASSWORD`, `MDM_TRUSTED_PROXIES`, `MDM_DIAGNOSTIC_KEYS`, `MDM_INTERNAL_KEY` (set by the supervisor). Every variable is described in [`AGENTS.md`](../../../AGENTS.md) §5 and [`server/README.md`](../../../server/README.md); numbers an admin may change are server settings (Settings page), not variables.
+Main variables: `MDM_DATABASE_URL`, `MDM_API_LISTEN`, `MDM_ADMIN_TOKENS`, `MDM_PUBLIC_URL`, `MDM_BOOTSTRAP_URL`, `MDM_CA_SHA256`, `MDM_KEK`, `MDM_CONSOLE_DIR`, `MDM_CONSOLE_URL`, `MDM_CONTENT_DIR`, `MDM_CONTENT_MAX_MB`, `MDM_VAULT_APPROVAL`, `MDM_FEED_SEAL_KEY`, `MDM_AGENT_INDEX_URL`, `MDM_AGENT_INDEX_KEYS`, `MDM_AGENT_BUNDLE_DIR`, `MDM_APP_UPDATES_TICK_SECS`, `MDM_STAGING_DB_PASSWORD`, `MDM_TRUSTED_PROXIES`, `MDM_DIAGNOSTIC_KEYS`, `MDM_INTERNAL_KEY` (set by the supervisor). Every variable is described in [`docs/ENVIRONMENT.md`](../../../docs/ENVIRONMENT.md) and [`server/README.md`](../../../server/README.md); numbers an admin may change are server settings (Settings page), not variables.
 
 Setting schemas (`schema/settings`) and policy templates (`schema/templates`) are embedded at build time by `build.rs`.
 
@@ -138,6 +138,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `reconnect.rs` | Letting a device back into its record after its certificate ended longer ago than the recovery path renews by itself (docs/design/expired-certificates-and-reconnecting.md "Build spec: letting a device back into its record"; security path): … |
 | `releases.rs` | Offline release keys and signed agent releases (README phase 5, "signed self-update with rollback"; docs/contracts/v1.md §14). |
 | `removal_requests.rs` | Removal requests in the console (docs/design/removal-requests.md): |
+| `removal_tools.rs` | Removal tools of antivirus makers in policies (docs/design/remove-installed-apps.md, part 3): `windows.remove_apps@1` `removal_tools` names a tool of `mdm_core::removal_tools`, publishing fills in its file. |
 | `replace.rs` | Replace device (docs/contracts/v1.md §43): start a replacement (a one-use token or QR, or a serial to wait for), preview what carries over, list and cancel them, and the background step that wipes the old hardware when its time comes and … |
 | `roles.rs` | Custom roles and the permission catalogue: `/api/v1/roles`, `/api/v1/permissions` (docs/design/role-based-access-control-for-admins.md, "Build spec: custom roles"). |
 | `saml.rs` | SAML 2.0 sign-in for the console, step-up and the sign-in broker page (docs/design/identity-sso-and-sign-in-security.md, "SAML 2.0"). |
@@ -569,6 +570,8 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/app-updates/sources/{id}/add-to-policy` | POST | `app_discovery` | `policy.publish` |
 | `/api/v1/installed-apps/matches` | POST | `installed_match` | `app.view` |
 | `/api/v1/installed-apps/remove` | POST | `app_removal` | `policy.publish` |
+| `/api/v1/removal-tools` | GET | `removal_tools` | `app.view` |
+| `/api/v1/removal-tools/{tool}` | PUT | `removal_tools` | `app.feed.manage` |
 | `/api/v1/installed-apps/lookups` | POST | `app_discovery` | `app.view` (GET), `app.feed.manage` (others) |
 | `/api/v1/installed-apps/lookups/{id}` | GET/DELETE | `app_discovery` | `app.view` (GET), `app.feed.manage` (others) |
 | `/api/v1/services` | GET | `services` | `device.view` |

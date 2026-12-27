@@ -46,6 +46,11 @@ public final class InstallResultReceiver extends BroadcastReceiver {
             String title = intent.getStringExtra("title");
             net.yplo.mydm.agent.ui.InstallNotifications.finished(context, pkg, title == null ? pkg : title,
                     status == PackageInstaller.STATUS_SUCCESS, msg, intent.getBooleanExtra("asked", false));
+            // STATUS_FAILURE_ABORTED: the person said no to Android's question, which is no failure.
+            if (status != PackageInstaller.STATUS_SUCCESS && status != PackageInstaller.STATUS_FAILURE_ABORTED) {
+                StoreHistory.failed(context, pkg, title, intent.getLongExtra("versionCode", -1), msg,
+                        intent.getBooleanExtra("asked", false));
+            }
         }
         if (status == PackageInstaller.STATUS_SUCCESS) {
             Log.i("mdm.apps", (intent.getBooleanExtra("uninstall", false) ? "removed " : "installed ") + pkg);

@@ -144,7 +144,9 @@ pub(crate) fn wanted_by_setting(merged: &MergedPolicy) -> Vec<(String, String, S
         }
         // App store offers are fetched only once someone asks for them (crate::appstore).
         let skip = (crate::appstore::is_offer(m.setting.type_name())
-            && m.setting.value.pointer("/mdm/requested") != Some(&Value::Bool(true)))
+            && m.setting.value.pointer("/mdm/requested") != Some(&Value::Bool(true))
+            // Waits for a restart: installed right after it, also without the server.
+            && m.setting.value.pointer("/mdm/keep") != Some(&Value::Bool(true)))
             // Packages for another processor are never installed here, so never downloaded.
             || !crate::cpu::fits_here(&m.setting.value)
             // Nor are runtimes for another release of the OS (`desktop.runtime@1`).

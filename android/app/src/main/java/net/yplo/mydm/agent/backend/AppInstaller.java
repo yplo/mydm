@@ -290,7 +290,9 @@ public final class AppInstaller {
             KioskInstallBar.drop(pkg);
             throw e; // its turn comes later: nobody needs to hear of it
         } catch (Exception e) {
-            InstallNotifications.finished(ctx, pkg, title, false, net.yplo.mydm.core.DeviceAddress.shownIn(e.getMessage()), asked);
+            String why = net.yplo.mydm.core.DeviceAddress.shownIn(e.getMessage());
+            InstallNotifications.finished(ctx, pkg, title, false, why, asked);
+            StoreHistory.failed(ctx, pkg, title, mdm.optLong("versionCode", -1), why, asked);
             throw e;
         }
     }
@@ -336,7 +338,8 @@ public final class AppInstaller {
                 s.fsync(out);
             }
             Intent i = new Intent(ctx, InstallResultReceiver.class).setAction(ACTION_RESULT).putExtra("package", pkg).putExtra("sha256", sha)
-                    .putExtra("title", title).putExtra("asked", asked).putExtra("lifted", lift);
+                    .putExtra("title", title).putExtra("asked", asked).putExtra("lifted", lift)
+                    .putExtra("versionCode", mdm.optLong("versionCode", -1));
             PendingIntent p = PendingIntent.getBroadcast(ctx, id, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
             if (lift) InstallSourceWindow.open(ctx); // put back by InstallResultReceiver, or after MAX_MS
             try {

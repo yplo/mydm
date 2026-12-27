@@ -62,6 +62,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `content.rs` | Content cache (README phase 5, Core: content cache): packages that desktop, Windows and Linux settings reference by SHA-256 (`value.mdm.sha256`) are downloaded once from `/device/v1/content/{sha256}`, checked against their hash and kept in … |
 | `cpu.rs` | The device's own processor architecture, for packages built for another CPU (`mdm_core::arch`). |
 | `credentials.rs` | Rotating local admin passwords with the credential vault (PLAN.md, "Credential vault: rotating device admin accounts"; docs/contracts/v1.md §13). |
+| `desktop_app.rs` | The App Store and the MyDM window as an app of the desktop itself (docs/design/ native-linux-apps.md): `mydm-agent-gnome`, `mydm-agent-kde` and `mydm-agent-xfce`, each for the desktops found on this machine. |
 | `device_setup.rs` | Automatic setup of what a setting needs (`mdm.device_setup@1`, docs/contracts/v1.md §48; `mdm_core::device_setup`). |
 | `device_sso.rs` | Silent single sign-on, the agent's part (contract §41; docs/design/identity-sso-and-sign-in-security.md, "Silent SSO on managed devices (device-bound)" and "The OS sign-in starts the SSO session"). |
 | `discovery.rs` | The signed discovery document (docs/contracts/v1.md §8; docs/design/versioned-apis-and-backward-compatibility.md "Discovery"). |
@@ -99,6 +100,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `plugins/applications.rs` | `desktop.applications@1`: install, update or remove one application from a package in the content store (PLAN.md, Plugins: apps; README phase 5 exit test "install a catalog app"). |
 | `plugins/applications/components.rs` | What an app needs, installed before it (`mdm.components` of the app setting types, docs/design/app-dependencies.md): the Visual C++ runtime, .NET and other packages the server put into the app's own signed setting, in the order to install … |
 | `plugins/applications/package_set.rs` | Linux apps that bring what they need (`mdm.package_sets`, docs/design/app-dependencies.md "Linux packages"): the server sends, per distribution release, every package the app may need. |
+| `plugins/applications/scope.rs` | Whom a Windows app is installed for: everyone, one person, or only the system account (docs/design/install-scope-mismatch.md, contract §70). |
 | `plugins/archive_apps.rs` | `windows.archive_app@1`: apps that come as a zip file or a single program (docs/design/archive-apps-and-script-packages.md). |
 | `plugins/branding.rs` | `desktop.branding@1`: the organisation's images on Windows and Linux (PLAN.md, "Branding images"): desktop wallpaper, lock screen, a Windows screensaver, a Linux boot splash and the Windows "About" logo and support details. |
 | `plugins/ca_certificates.rs` | `desktop.ca_certificates@1`: CA certificates in the machine trust store (PLAN.md, Plugins: certificates with Windows system and user scopes; this is the machine scope). |
@@ -162,10 +164,17 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `signin_factors.rs` | Second factors at the OS sign-in, the device's part (contract §35; docs/design/identity-sso-and-sign-in-security.md, "Second factors at the OS sign-in", "Lost factors and recovery"). |
 | `state.rs` | What the agent keeps between runs (PLAN.md, "Agent core": local state). |
 | `storage.rs` | The agent's storage budget and log controls (docs/design/storage-limits-and-logging-controls.md, "Agent storage job"; setting `mdm.agent_storage@1`). |
+| `store_history.rs` | The App Store's history: what was installed, updated and removed here in the last year, and what didn't work (`store_history`, docs/contracts/v1.md §72, docs/design/app-lifecycle-and-internal-app-store.md, "History"). |
+| `store_history_tests.rs` | Tests of `store_history.rs`: rounds as the plugins report them, and what the history says. |
 | `store_launcher.rs` | "MyDM App Store" in the Start menu and the Linux app menu (docs/WINDOWS-LINUX.md "App store"). |
+| `store_restart.rs` | App Store installs that need a restart (docs/design/restarts-for-app-store-installs.md): the restart itself, by the person's button or by `desktop.startup_install@1`, and finishing the install after it. |
+| `store_restart_tests.rs` | Tests of `store_restart.rs` with `appstore.rs` and the applications plugin: a store install that needs a restart waits, goes on after it, and always ends. |
+| `store_updates.rs` | Windows updates in the App Store (owner, 26 Dec 2026: "show windows updates in the app store"; docs/contracts/v1.md §72, docs/APP-STORE.md "Windows updates"): the updates of `windows.updates@1` that wait, are being installed or failed, and … |
+| `store_updates_tests.rs` | Tests of `store_updates.rs`: Windows' history as PowerShell prints it, and what the store lists. |
 | `sync.rs` | One sync round (docs/contracts/v1.md §5–7), the Rust twin of the Android `SyncEngine`: verify every envelope against the trust store, refuse downgrades and replays, keep only policies an accepted group manifest references by hash, merge, … |
 | `sys.rs` | The operating system as plugins see it: files, commands and (on Windows) the registry. |
 | `tray_start.rs` | The tray icon on every device with a desktop (owner, 15 Dec 2026; agent/README.md "Tray icon"). |
+| `uninstall_guard.rs` | What the agent checks before it runs a program's own uninstaller as SYSTEM (docs/design/remove-installed-apps.md): only administrators may change the program, its folder, the folders above it and its uninstall entry; then it starts the … |
 | `update.rs` | Signed self-update with rollback (README phase 5; docs/contracts/v1.md §14). |
 | `usb_control/linux.rs` | Linux USB control watcher (contract §59.3): kernel uevents from a netlink socket (no libudev, no udev daemon needed) start a look at the devices present; a look every 30 seconds covers a socket that can't be opened or a missed event. |
 | `usb_control/mod.rs` | USB control on Windows and Linux (docs/design/usb-device-control.md, "Build spec: USB control on Windows and Linux"; setting `desktop.usb_control@1`, contract §59, rules in `mdm_core::usb_control`). |

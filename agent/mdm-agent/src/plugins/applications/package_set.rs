@@ -209,7 +209,7 @@ pub(super) fn install(sys: &dyn Sys, a: &App, file: &str) -> Result<(), String> 
         _ => run("rpm", &["-U", "--replacepkgs"]),
     };
     if !ok {
-        return Err(format!("installer exited {code}: {text}"));
+        return Err(super::exited("installer", code, &text));
     }
     // They go when nothing needs them any more, as if apt had fetched them.
     let new: Vec<&str> = a

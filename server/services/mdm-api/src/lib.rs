@@ -96,6 +96,7 @@ pub mod readiness;
 pub mod reconnect;
 pub mod releases;
 pub mod removal_requests;
+pub mod removal_tools;
 pub mod replace;
 pub mod roles;
 pub mod saml;
@@ -1281,6 +1282,8 @@ fn v1(state: AppState) -> Router<AppState> {
             "/installed-apps/remove",
             post(app_removal::remove_installed),
         )
+        .route("/removal-tools", get(removal_tools::list))
+        .route("/removal-tools/{tool}", put(removal_tools::give))
         .route(
             "/installed-apps/lookups",
             post(app_discovery::request_lookup),

@@ -173,6 +173,75 @@
       ]
     },
     {
+      "flavour": "deb-desktop-gnome_{arch}",
+      "file": "mydm-agent-gnome-{version}-linux-{arch}.deb",
+      "platform": "linux",
+      "arches": ["x86_64", "aarch64"],
+      "supports": [
+        {"id": "debian", "name": "Debian", "min_version": "12"},
+        {"id": "ubuntu", "name": "Ubuntu", "min_version": "24.04"}
+      ]
+    },
+    {
+      "flavour": "deb-desktop-kde_{arch}",
+      "file": "mydm-agent-kde-{version}-linux-{arch}.deb",
+      "platform": "linux",
+      "arches": ["x86_64", "aarch64"],
+      "supports": [
+        {"id": "debian", "name": "Debian", "min_version": "13"},
+        {"id": "ubuntu", "name": "Ubuntu", "min_version": "26.04"}
+      ]
+    },
+    {
+      "flavour": "deb-desktop-xfce_{arch}",
+      "file": "mydm-agent-xfce-{version}-linux-{arch}.deb",
+      "platform": "linux",
+      "arches": ["x86_64", "aarch64"],
+      "supports": [
+        {"id": "debian", "name": "Debian", "min_version": "12"},
+        {"id": "ubuntu", "name": "Ubuntu", "min_version": "24.04"},
+        {"id": "linuxmint", "name": "Linux Mint", "min_version": "22"}
+      ]
+    },
+    {
+      "flavour": "rpm-desktop-gnome_{arch}",
+      "file": "mydm-agent-gnome-{version}-linux-{arch}.rpm",
+      "platform": "linux",
+      "arches": ["x86_64", "aarch64"],
+      "supports": [
+        {"id": "rhel", "name": "Red Hat Enterprise Linux", "min_version": "10"},
+        {"id": "rocky", "name": "Rocky Linux", "min_version": "10"},
+        {"id": "almalinux", "name": "AlmaLinux", "min_version": "10"},
+        {"id": "centos", "name": "CentOS Stream", "min_version": "10"},
+        {"id": "ol", "name": "Oracle Linux", "min_version": "10"},
+        {"id": "fedora", "name": "Fedora", "min_version": "40"},
+        {"id": "opensuse-leap", "name": "openSUSE Leap", "min_version": "16.0"},
+        {"id": "opensuse-tumbleweed", "name": "openSUSE Tumbleweed"}
+      ]
+    },
+    {
+      "flavour": "rpm-desktop-kde_{arch}",
+      "file": "mydm-agent-kde-{version}-linux-{arch}.rpm",
+      "platform": "linux",
+      "arches": ["x86_64", "aarch64"],
+      "supports": [
+        {"id": "fedora", "name": "Fedora", "min_version": "40"},
+        {"id": "opensuse-leap", "name": "openSUSE Leap", "min_version": "16.0"},
+        {"id": "opensuse-tumbleweed", "name": "openSUSE Tumbleweed"}
+      ]
+    },
+    {
+      "flavour": "rpm-desktop-xfce_{arch}",
+      "file": "mydm-agent-xfce-{version}-linux-{arch}.rpm",
+      "platform": "linux",
+      "arches": ["x86_64", "aarch64"],
+      "supports": [
+        {"id": "fedora", "name": "Fedora", "min_version": "40"},
+        {"id": "opensuse-leap", "name": "openSUSE Leap", "min_version": "16.0"},
+        {"id": "opensuse-tumbleweed", "name": "openSUSE Tumbleweed"}
+      ]
+    },
+    {
       "flavour": "static-{arch}",
       "file": "mydm-agent-{version}-linux-{arch}",
       "platform": "linux",

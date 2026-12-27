@@ -122,6 +122,7 @@ pub fn all() -> Vec<Box<dyn Plugin>> {
         Box::new(agent_config::DeviceNaming),
         Box::new(crate::schedule::UpdateSchedulePlugin),
         Box::new(crate::install_prompts::InstallPromptsPlugin),
+        Box::new(crate::store_restart::StoreRestartPlugin),
         Box::new(agent_config::ContentSources),
         Box::new(agent_config::AgentStorage),
         Box::new(server_access::ServerAccessPlugin),
@@ -284,7 +285,9 @@ pub fn apply_all(
             reports.push(report(SettingState::Pending, Some(why)));
             continue;
         }
+        crate::store_restart::starts(&key);
         let a = p.apply(sys, &s.id, &s.value, applied.get(&key));
+        crate::store_restart::ended(&key, a.state, a.detail.as_deref());
         match a.record {
             Some(r) => {
                 applied.insert(key, r);
@@ -321,6 +324,41 @@ pub fn apply_all(
     }
     crate::public_files::repair(sys);
     reports
+}
+
+/// The required apps and Windows updates that are missing here, by the key of their setting: what
+/// a start of the computer installs before the sign-in (`desktop.startup_install@1`). Drivers and
+/// firmware install in the same round, but don't make anyone wait.
+pub fn due(
+    sys: &dyn Sys,
+    merged: &MergedPolicy,
+    applied: &BTreeMap<String, Value>,
+) -> BTreeMap<String, crate::store_restart::Item> {
+    let mut out = BTreeMap::new();
+    for m in &merged.settings {
+        let s = &m.setting;
+        let key = format!("{}#{}", s.type_name(), s.id);
+        let prev = applied.get(&key);
+        let tag = match s.type_name() {
+            "desktop.applications" => applications::due(sys, &s.value, prev),
+            "windows.archive_app" => archive_apps::due(sys, &s.value),
+            "windows.updates" => windows_updates::due(&s.value, prev, chrono::Utc::now()),
+            _ => None,
+        };
+        let Some(tag) = tag else { continue };
+        let sha256 = s.value.pointer("/mdm/sha256").and_then(Value::as_str);
+        let name = match s.type_name() {
+            "windows.updates" => "Windows updates",
+            _ => s.value["name"].as_str().unwrap_or(&s.id),
+        };
+        let item = crate::store_restart::Item {
+            name: name.chars().take(100).collect(),
+            sha256: sha256.map(String::from),
+            tag: format!("{tag} {}", sha256.unwrap_or_default()),
+        };
+        out.insert(key, item);
+    }
+    out
 }
 
 /// The cluster goes last: the apps on it can only be uninstalled while it runs.

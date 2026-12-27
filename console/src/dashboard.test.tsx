@@ -113,10 +113,11 @@ describe("dashboard links", () => {
   });
 
   it("round-trips every filter through its address, and drops values the list doesn't know", () => {
-    const cases: DeviceFilter[] = [{}, { platform: "android" }, { compliance: "pending", seen: "recent" }, { unassigned: true, held: true }];
+    const cases: DeviceFilter[] = [{}, { platform: "android" }, { compliance: "pending", seen: "recent" }, { unassigned: true, held: true }, { platform: "windows", appKey: "win:7-zip 26.05 (x64)", appVersion: "26.05" }, { securityProduct: "defender", appVersion: "" }, { agentVersion: "26.12.27" }];
     for (const f of cases) expect(parseDeviceFilter(devicesHref(f).slice(2))).toEqual(f);
     expect(parseDeviceFilter("devices?compliance=failed&seen=soon&platform=amiga")).toEqual({});
     expect(parseDeviceFilter("devices")).toEqual({});
+    expect(parseDeviceFilter("devices?app_version=1.0&app_source=x")).toEqual({}); // a version of nothing
   });
 });
 

@@ -10,7 +10,8 @@ import { api } from "./api";
 import { describeRule, type Rule } from "./appControl";
 import { fail, Msg, type Flash } from "./pages";
 import { Section, Status } from "./ui";
-import { t, tn } from "./i18n";
+import { fmtNumber, t, tn } from "./i18n";
+import { DevicesLink } from "./onDevices";
 
 /** An allow list that approves the app. */
 export interface AppApproval {
@@ -99,7 +100,16 @@ export function AppApprovalSection({
         <dd>
           {devices === 0
             ? t("Not reported by any device yet")
-            : `${tn(devices, "{n} device", "{n} devices")} (${installs.map((i) => `${i.version || t("unknown version")}: ${i.devices}`).join(", ")})`}
+            : (
+                <>
+                  <DevicesLink filter={{ appId: app.id }}>{tn(devices, "{n} device", "{n} devices")}</DevicesLink>{" "}
+                  {installs.map((i) => (
+                    <DevicesLink key={i.version ?? ""} tag filter={{ appId: app.id, appVersion: i.version ?? "" }}>
+                      {i.version || t("unknown version")} × {fmtNumber(i.devices)}
+                    </DevicesLink>
+                  ))}
+                </>
+              )}
         </dd>
         <dt>{t("Allow lists")}</dt>
         <dd>

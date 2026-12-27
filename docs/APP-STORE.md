@@ -29,6 +29,7 @@ and what users see on each platform while an app installs.
 - [Tracking, approving and offering](#tracking-approving-and-offering)
   - [One app on several platforms](#one-app-on-several-platforms)
   - [What an app needs](#what-an-app-needs)
+  - [Installed for everyone or for one person](#installed-for-everyone-or-for-one-person)
   - [Apps without an installer](#apps-without-an-installer)
   - [Untracking an app](#untracking-an-app)
   - [Application templates](#application-templates)
@@ -41,6 +42,9 @@ and what users see on each platform while an app installs.
   - [Windows 10 and 11](#windows-10-and-11)
   - [Windows 7, 8 and 8.1](#windows-7-8-and-81)
   - [Linux desktops](#linux-desktops)
+  - [Apps that need a restart](#apps-that-need-a-restart)
+  - [Windows updates](#windows-updates)
+  - [History](#history)
   - [Android](#android)
   - [App Store icons](#app-store-icons)
   - [Unapproved apps and requests](#unapproved-apps-and-requests)
@@ -459,6 +463,24 @@ flowchart TD
   A --> D[Devices install what they lack, then the app]
 ```
 
+### Installed for everyone or for one person
+
+An app from a policy is installed for everyone on a Windows PC. Someone may already have the same app
+for themselves, for example from the maker's own launcher, and then sees it twice in the Start menu.
+A device's software list says so under **Installed for**, and the app's setting in the device's report
+mentions the second copy.
+
+To have MyDM remove such copies, turn on **Remove people's own copies** in the app's setting. It is on
+for apps you add to a policy from the console, and off in policies published earlier. MyDM then
+uninstalls copies of the same or an older version:
+
+- only once the app is there for everyone,
+- while that person is signed in, with their own rights,
+- when business hours and activity allow it, as for updates.
+
+A newer copy stays, and so does one whose uninstaller can't run without a window; the report says
+why. Turn the setting off for an app that people may install for themselves as well.
+
 ### Apps without an installer
 
 Some Windows apps, above all command-line tools, come as a zip file or as a single program. MyDM
@@ -631,7 +653,8 @@ the job view on KDE Plasma, and a notification updated in place on GNOME, Xfce a
 Apps the policy installs by itself (**Install everywhere**) are in the store too, marked **Installed by your
 organization**, so people find every app they get from you in one place. They have no button: nobody
 has to ask for them, and nobody can remove them there. Until such an app is on the device it says **Waiting
-to be installed**. Apps set to **Upgrade where installed** are listed on devices that have them. An app
+to be installed**. If the last try failed, it says so with the reason, also while the next try waits (for
+your approval, the allowed hours or a download): then **Waiting to try again** stands behind the reason. Apps set to **Upgrade where installed** are listed on devices that have them. An app
 whose new version still waits in quarantine or for approval stays listed with the version the policy
 has. Each shows its own icon from the start, also while it waits or when the install failed; one that has
 none in the catalog shows the icon for its kind. What the store says about an app the policy
@@ -700,6 +723,64 @@ The store is a page the tray serves on the PC itself, in an app window of the br
 | Cinnamon | <img src="images/linux-cinnamon-store-install.gif" alt="Installing an app from the App Store on Cinnamon, step by step" width="380"> |  |
 | Xfce |  | <img src="images/linux-xfce-install-progress.png" alt="Xfce install progress notification" width="380"> |
 
+### Apps that need a restart
+
+Some installers need the computer to restart, before or after they do their work. The App Store then shows **Restart to finish** on the app, with a **Restart now** button. After the restart the installation goes on by itself, also when the MDM can't be reached. An app that still can't be installed after three restarts shows as failed; people can try it again.
+
+To do this without anybody's help, add **App installs at startup and their restarts** (`desktop.startup_install@1`) to a policy for Windows or Linux:
+
+| Field | What it does |
+| --- | --- |
+| **Restart** | *The person restarts when it suits them* (default), or *Restart by itself, after a warning* |
+| **Warning before an automatic restart** | Minutes to save open work, 5 by default. Business hours and [Ask before updates and restarts](WINDOWS-LINUX.md#ask-before-updates-and-restarts) still come first |
+| **Finish before the sign-in (Windows)** | After the restart a full-screen view covers the sign-in screen until the apps are installed. It shows two progress bars: the app being installed, and all apps |
+| **Install at every start (Windows)** | At every start the computer syncs first and installs the required apps and approved Windows updates that are missing, behind the same view |
+| **Time limit for the progress view** | 30 minutes by default. Then people can sign in, whatever the installation does; it goes on in the background |
+
+- With automatic restarts the computer restarts again while the system still asks for it, at most three more times. Then it stops, and the setting on the device's page says so.
+- The view also goes away when the agent stops answering for a minute, so a failed installation never keeps anyone out.
+- **Install at every start** doesn't hold up a start with nothing to install or without a connection: the sign-in screen stays free. When there is something to install, it installs also during business hours, because nobody works on the computer yet. If someone signs in before the sync is done, nothing covers their desktop and installs go on in the background. What fails at three starts no longer holds up a start.
+- On a computer that signs in by itself the view covers the desktop while it finishes an installation after a restart. Kiosks don't show it.
+- Everything here also works on Windows 7, 8 and 8.1.
+- On Linux the apps finish in the background after the restart. Android apps never need one.
+
+### Windows updates
+
+On Windows the App Store also lists the computer's Windows updates, below the apps and under the category **Windows updates**, so people see what is coming and what was done. The list is for information: an update has no button, and MyDM and Windows install updates as your policies say.
+
+<img src="images/windows-11-store-updates.png" alt="Drivers and Windows updates in the App Store on Windows 11, each with its own icon" width="560">
+
+| It says | Meaning |
+| --- | --- |
+| **Waiting to be installed** | You approved it for this computer (`windows.updates@1`) and it isn't installed yet, for example because its deferral or business hours still hold it |
+| **Installing…** | MyDM downloads or installs it now |
+| **Failed**, with Windows' error number | It didn't work, and wasn't installed since. Shown for 30 days |
+| **Installed** | The 20 updates installed last, by MyDM, Windows Update, WSUS or a person |
+
+- The icon says what an update is for: security, a new version of Windows, .NET, virus protection, a driver, or anything else.
+- The filter **Updates** has the updates that wait or failed. The search finds updates by their name.
+- An update nobody approved isn't listed. The console shows those on the device's page.
+- The agent reads Windows' update history every six hours, and after it installed an update itself.
+
+### History
+
+**History** in the App Store lists what was installed, updated and removed on the device in the last year, newest first, and what didn't work, with the reason. The search box searches it too. Every platform's store has it.
+
+| Windows 10 and 11 | Android |
+| --- | --- |
+| <img src="images/windows-11-store-history.png" alt="The History page of the App Store on Windows 11" width="560"> | <img src="images/android-store-history.png" alt="The History page of the App Store on Android" width="180"> |
+
+The store window for Windows 7 and 8 has it as the last entry of the list beside the search box (seen here on Windows 11):
+
+<img src="images/windows-older-store-history.png" alt="The history in the older App Store window" width="760">
+
+- It has the apps people chose in the store and the apps, drivers and firmware your policies install. Those say **Managed by your organization**. On Windows it also has the Windows updates of the last year, except virus definitions, which come several times a day.
+- It also shows apps that updated themselves or were removed by hand, as long as a policy offers or requires them.
+- The common reasons for a failed install are in the user's language, in the list and in the history: for example no free disk space, another installation running, or the installer's error number. What the installer itself printed follows unchanged, and a rare reason stays in English. The console shows the full English text.
+- It starts when the device gets the agent version that has it. What was installed before is not listed, except Windows updates, which come from Windows' own update history.
+- It stays on the device: the console doesn't show it, and it never says who asked for an app.
+- With **Show settings** off in the policy's **Agent app on the device** setting, it lists only what people chose in the store.
+
 ### Android
 
 The app store screen of the MyDM app. It shows one page for phones and a grid on tablets.
@@ -710,7 +791,9 @@ The app store screen of the MyDM app. It shows one page for phones and a grid on
 
 ### App Store icons
 
-Apps without an icon of their own show their category's icon: MyDM brings twenty (apps, office, development, graphics, media, internet, communication, security, utilities, education, games, science, AI and machine learning, business, health, travel, shopping, weather, sports, books) and picks one from the words of the app's category, so "Developer tools" gets the development icon and an unknown category the general apps icon. They come in six sets, chosen per group under **App Store icon set** in the policy's **Agent app on the device** setting (`mdm.agent_ui@1` `store_icons`), where each set shows sample icons: **iOS** (flat rounded tiles with soft gradients), **iOS classic** (glossy rounded tiles), **Windows 7** (glossy shapes in several colours and gradients), **Metro** (flat square tiles), **Windows 11** (soft Fluent shapes), **Material** (tonal circles, as Android's themed icons), and one set per Linux desktop: **GNOME**, **KDE Plasma**, **Xfce**, **Cinnamon** and **MATE**, each in that desktop's own icon style, **Windows 3.1** (pixel icons in 16 colours) and **Comic** (hand-drawn marker outlines, in the spirit of Comic Sans) **Wacky** (a cartoon person acting the icons out) and **Blocks** (blocks with the symbol built from little cubes). Under **Own icons** in the same setting you can replace any icon with a picture of your own (a square PNG up to 512 KB), for example your company logo as the App Store icon or a category's icon; it applies to the groups the policy is assigned to. **Own icon package** takes a whole set of your own (a `.mdmicons` file): download a built-in set with **Download as a package** under it in the picker, change the pictures you want, and upload the result; publish an updated package to change the icons again. Every icon and its name: [overview](design/icon-styles.md#overview-of-every-icon). **Automatic**, the default, suits each device: the Windows 7 set on Windows 7, Metro on Windows 8 and 8.1, Windows 11 on Windows 10 and 11, on Linux the set of the desktop the person uses (GNOME for desktops without their own), and Material on Android. How each style is drawn: [Icon styles](design/icon-styles.md).
+Apps without an icon of their own show their category's icon: MyDM brings twenty-three (apps, office, development, graphics, media, internet, communication, security, utilities, education, games, science, AI and machine learning, business, health, travel, shopping, weather, sports, books, file transfer, cloud storage, remote control) and picks one from the words of the app's category, so "Developer tools" gets the development icon and an unknown category the general apps icon. They come in six sets, chosen per group under **App Store icon set** in the policy's **Agent app on the device** setting (`mdm.agent_ui@1` `store_icons`), where each set shows sample icons: **iOS** (flat rounded tiles with soft gradients), **iOS classic** (glossy rounded tiles), **Windows 7** (glossy shapes in several colours and gradients), **Metro** (flat square tiles), **Windows 11** (soft Fluent shapes), **Material** (tonal circles, as Android's themed icons), and one set per Linux desktop: **GNOME**, **KDE Plasma**, **Xfce**, **Cinnamon** and **MATE**, each in that desktop's own icon style, **Windows 3.1** (pixel icons in 16 colours) and **Comic** (hand-drawn marker outlines, in the spirit of Comic Sans) **Wacky** (a cartoon person acting the icons out) and **Blocks** (blocks with the symbol built from little cubes). Under **Own icons** in the same setting you can replace any icon with a picture of your own (a square PNG up to 512 KB), for example your company logo as the App Store icon or a category's icon; it applies to the groups the policy is assigned to. **Own icon package** takes a whole set of your own (a `.mdmicons` file): download a built-in set with **Download as a package** under it in the picker, change the pictures you want, and upload the result; publish an updated package to change the icons again. Every icon and its name: [overview](design/icon-styles.md#overview-of-every-icon). **Automatic**, the default, suits each device: the Windows 7 set on Windows 7, Metro on Windows 8 and 8.1, Windows 11 on Windows 10 and 11, on Linux the set of the desktop the person uses (GNOME for desktops without their own), and Material on Android. How each style is drawn: [Icon styles](design/icon-styles.md).
+
+Drivers, firmware and Windows updates show what they are for, in the store and in its history: a graphics card, a network adapter, a loudspeaker, a hard disk, a printer and so on, by the driver's class. Firmware for the computer itself shows a chip. These icons come in every set and carry no maker's logo.
 
 ### Unapproved apps and requests
 

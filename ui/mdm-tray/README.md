@@ -39,11 +39,11 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `factors.rs` | **Sign-in security…**: the person's own second factors at the OS sign-in (contract §35.7). |
 | `icon.rs` | The tray icon, drawn in code at any size: a coloured disc with a white mark. |
 | `info.rs` | The information window's content (owner, 5 Dec 2026): the agent's status over the local socket and the settings sync summary (`mdm_user_sync::summary`, names and counts only), turned into tabs by `mdm_ui_core::info`. |
-| `info_icons.rs` | The icons of the information window's tabs and rows on older Windows, drawn in code from lines and arcs at any size (Windows 7 has no icon font). |
 | `info_win.rs` | The information window on Windows (owner, 5 Dec 2026): tabs **Status**, **Settings**, **Settings sync** and **About** (`mdm_ui_core::info`), opened from the tray's **Device status…** and **About MyDM…**. |
 | `linux.rs` | Linux: a StatusNotifierItem over D-Bus (ksni, pure Rust, no GTK), shown by KDE Plasma, Xfce, Cinnamon, MATE, Budgie, and by GNOME with the AppIndicator extension (Ubuntu turns it on; the packages recommend it elsewhere). |
 | `lockscreen.rs` | The user's lock screen picture for `desktop.branding@1` (PLAN.md, "Branding images"). |
 | `main.rs` | `mydm-tray` (cargo package `mdm-tray`): the MyDM icon in the notification area (Windows) or the StatusNotifierItem tray (Linux: KDE Plasma, Xfce, Cinnamon, MATE, Budgie, and GNOME with the AppIndicator extension) (PLAN.md, "Optional … |
+| `native.rs` | Linux: the App Store and the MyDM window as an app of the desktop itself (`ui/mdm-linux`; packages `mydm-agent-gnome`, `-kde`, `-xfce`). |
 | `open_page.rs` | Linux: show a page of the tray's own server (`store.rs`), the App Store or the MyDM window. |
 | `poll.rs` | Keeps the status current: asks the agent every few seconds (every second while a round or an app install runs), carries out the menu's actions, and says when something worth a notification happened. |
 | `progress.rs` | Install progress of app store apps as notifications (PLAN.md, "Progress and notifications on devices"): which apps are being installed and what changed since the last status, so each desktop only shows, updates and removes its own kind of … |
@@ -51,6 +51,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `sso.rs` | Silent sign-in to work apps, the person's part (docs/contracts/v1.md §41): the tray asks the agent whether this account is signed in to work apps, and keeps a certificate for the browsers in the person's own key store. |
 | `sso_nss.rs` | The work apps certificate on Linux (`crate::sso`): Chrome, Chromium and Edge read the person's own NSS database. |
 | `sso_win.rs` | The work apps certificate on Windows (`crate::sso`): a P-256 key in the person's CNG key store (the TPM through the Platform Crypto Provider, else Windows' software store), never exportable, and its certificate in the person's own … |
+| `startup_view.rs` | `--startup-install`: the full-screen view while the agent finishes app store installs right after a restart (`desktop.startup_install@1` `before_sign_in`; docs/design/restarts-for-app-store-installs.md). |
 | `store.rs` | Opening the full-screen app store from the tray (PLAN.md, "Optional settings view and app store (Windows and Linux)"; `mdm_core::store`). |
 | `store_native.rs` | The App Store as a native Win32 window, for Windows 7, 8 and 8.1 (and Windows 10 before 1809), where the WinUI 3 store can't run and the browser may be Internet Explorer (contract §25, owner 4 Dec 2026). |
 | `sync_runner.rs` | Keeps `mydm-sync watch` running while settings sync is on and open on this device (docs/design/user-settings-sync.md, "Where the code runs"). |

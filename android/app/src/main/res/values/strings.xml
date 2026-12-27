@@ -137,6 +137,7 @@
     <!-- App store -->
     <string name="store_required">Installed by your organization</string>
     <string name="store_required_waiting">Waiting to be installed</string>
+    <string name="store_retry_waiting">Waiting to try again</string>
     <string name="store_intro">Apps your organization offers for this device. They install without a Google account.</string>
     <string name="store_none">No apps are offered to this device right now.</string>
     <string name="store_open">Open</string>
@@ -153,6 +154,14 @@
     <string name="install_running">Running the installer</string>
     <string name="install_done">%1$s is installed</string>
     <string name="install_failed">%1$s didn\'t install</string>
+    <string name="install_why_space">not enough free space</string>
+    <string name="install_why_other_signer">an app of the same name from somebody else is already installed</string>
+    <string name="install_why_older">a newer version is already installed</string>
+    <string name="install_why_too_old">the app is too old for this Android version</string>
+    <string name="install_why_device">it isn\'t made for this device</string>
+    <string name="install_why_blocked">this device\'s rules or Google Play Protect don\'t allow it</string>
+    <string name="install_why_package">the package is damaged or isn\'t the approved one</string>
+    <string name="install_why_busy">the server is busy, try again later</string>
     <string name="kiosk_install_waiting">%1$s is waiting for Wi-Fi</string>
     <string name="store_from_play">From Google Play</string>
     <string name="play_required_title">App required</string>
@@ -219,6 +228,14 @@
     <string name="store_note_from_it">Note from IT: %1$s</string>
     <string name="store_catalog_failed">Unapproved apps can\'t be listed right now: %1$s</string>
     <string name="store_update_available">Update available</string>
+    <string name="store_history">History</string>
+    <string name="store_history_note">What was installed, updated and removed on this device in the last year.</string>
+    <string name="store_history_none">Nothing was installed, updated or removed yet.</string>
+    <string name="store_history_installed">Installed</string>
+    <string name="store_history_updated">Updated</string>
+    <string name="store_history_removed">Removed</string>
+    <string name="store_history_failed">Not installed</string>
+    <string name="store_history_managed">Managed by your organization</string>
     <!-- Attribution and licence (status screen, "This device") -->
     <string name="project_attribution" translatable="false">MyDM, github.com/yplo/mydm</string>
     <string name="project_url" translatable="false">https://github.com/yplo/mydm</string>

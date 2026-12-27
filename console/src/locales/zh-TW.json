@@ -1,4 +1,8 @@
 {
+  "Installed for": "安裝對象",
+  "Only the person who installed it": "僅安裝它的人",
+  "Only the system account: nobody can open it": "僅系統帳戶：沒有人能開啟它",
+  "Link {name} to a package": "將 {name} 連結至套件",
   "… and {n} more": "… 還有 {n} 個",
   ".deb (Debian, Ubuntu)": ".deb（Debian、Ubuntu）",
   ".rpm (RHEL, Rocky, Fedora)": ".rpm（RHEL、Rocky、Fedora）",
@@ -108,6 +112,7 @@
     "{n} 個應用程式未包含："
   ],
   "{n} apps": "{n} 個應用程式",
+  "{n} behind {version}": "{n} 台低於 {version}",
   "{n} call": [
     "{n} 個呼叫"
   ],
@@ -838,6 +843,7 @@
   "All groups": "所有群組",
   "All launchers": "所有啟動器",
   "All memory figures are estimates: idle use measured in a lab container plus room for peaks, scaled by the number of devices. Where a feature's service runs, its measured memory is shown and used when higher. The toggles only change the estimate; the How line says where each feature is switched.": "所有記憶體數字皆為估算：在實驗室容器中量得的閒置用量加上尖峰餘裕，並依裝置數量放大。功能的服務正在執行時，會顯示實測記憶體，若較高則採用實測值。開關只改變估算；「方法」一行說明每個功能在哪裡開關。",
+  "all on {version}": "全部為 {version}",
   "All platforms": "所有平台",
   "All policies": "所有原則",
   "All profiles": "所有設定檔",
@@ -1251,6 +1257,9 @@
   "Body": "本文",
   "Body (optional)": "本文(選填)",
   "Books and documentation": "書籍與文件",
+  "File transfer": "檔案傳輸",
+  "Cloud storage": "雲端儲存空間",
+  "Remote control": "遠端控制",
   "Boot image": "開機映像",
   "Boot images": "開機映像",
   "Boot profile": "開機設定檔",
@@ -3349,6 +3358,7 @@
   "Not in a policy": "不在任何原則中",
   "Not in any feed for this release: {packages}. Devices that lack them need their own repositories, or add a feed that has them.": "此發行版的所有來源中都沒有：{packages}。缺少它們的裝置需要使用自己的套件庫，或新增包含它們的來源。",
   "Not in MyDM's service catalogue: check what depends on it before you turn it off.": "不在 MyDM 的服務目錄中：關閉前請檢查有哪些項目相依於它。",
+  "Not in the catalog": "不在目錄中",
   "Not in the catalogue": "不在目錄中",
   "Not in use yet": "尚未使用",
   "Not in your feeds": "不在您的摘要來源中",
@@ -3402,6 +3412,7 @@
   "Not the right one": "圖示不對",
   "Not the same signer as before": "簽署者與之前不同",
   "Not tracked": "未追蹤",
+  "Not tracked yet": "尚未追蹤",
   "Not used in time": "未及時使用",
   "Not used with your own WSUS server": "使用您自己的 WSUS 伺服器時不使用",
   "Not within a year at the present growth": "依目前的成長速度，一年內不會達到",
@@ -3537,7 +3548,6 @@
   "Only an Owner can approve a version the malware scan detected": "只有 Owner 才能核准惡意軟體掃描偵測到問題的版本",
   "Only approved scripts from the library can be run this way.": "只有程式庫中已核准的指令碼才能這樣執行。",
   "Only apps MyDM installed": "僅 MyDM 安裝的應用程式",
-  "Only apps not tracked yet": "僅尚未追蹤的應用程式",
   "Only devices in the policy's groups are checked.": "只檢查原則所屬群組中的裝置。",
   "Only devices in the policy's groups get the app.": "只有原則所屬群組中的裝置會獲得該應用程式。",
   "Only devices with downloads held back or paused": "僅顯示下載已暫緩或暫停的裝置",
@@ -4437,7 +4447,6 @@
     "最近 {n} 天內上線"
   ],
   "Seen on at least {devices} devices ({percent} %) for {days} days, with no warning flags": "在至少 {devices} 台裝置（{percent} %）上出現 {days} 天，且沒有警告標記",
-  "Seen on devices, not in the catalog": "在裝置上發現，不在目錄中",
   "Seen on many devices": "在許多裝置上出現",
   "Seen recently": "最近上線",
   "Select {machine}": "選取 {machine}",
@@ -4598,6 +4607,7 @@
   "Show settings for": "顯示以下對象的設定",
   "Show the devices not compliant": "顯示不合規的裝置",
   "Show the devices that have it": "顯示有此服務的裝置",
+  "Show the devices with {version}": "顯示裝有 {version} 的裝置",
   "Show the full history ({n} version)": [
     "顯示完整歷史（{n} 個版本）"
   ],
@@ -5245,7 +5255,6 @@
   ],
   "Tracked": "已追蹤",
   "Tracked app…": "已追蹤的應用程式…",
-  "Tracked as": "追蹤為",
   "Tracked F-Droid apps are downloaded by staging, checked against the signed index (SHA-256 and signing certificate) and offered as android.applications@1 settings. Devices install them from the MDM, without Google Play.": "追蹤的 F-Droid 應用程式由 Staging 下載，依已簽署的索引（SHA-256 與簽署憑證）檢查，並以 android.applications@1 設定提供。裝置從 MDM 安裝，無需 Google Play。",
   "Tracked, no fitting version yet": "已追蹤，尚無合適的版本",
   "Train one device": "訓練一台裝置",
@@ -5812,5 +5821,21 @@
   "Helm chart repository (Kubernetes apps)": "Helm Chart 儲存庫（Kubernetes 應用程式）",
   "A chart updates Helm apps that are already installed: open a device that has the app and choose Manage under Inventory.": "Chart 用於更新已安裝的 Helm 應用程式：開啟具有該應用程式的裝置，然後在「清查」下選擇「管理」。",
   "Kubernetes (Helm charts)": "Kubernetes（Helm Chart）",
-  "Helm app: updated with its settings kept": "Helm 應用程式：更新並保留設定"
+  "Helm app: updated with its settings kept": "Helm 應用程式：更新並保留設定",
+  "This program's uninstaller asks questions": "此程式的解除安裝程式會提出問題",
+  "It registered no silent uninstaller, so the program stays unless you say which switches make its own one silent.": "它沒有註冊無訊息解除安裝程式，因此除非您指定讓其自帶解除安裝程式靜默執行的參數，否則程式會保留。",
+  "Run its uninstaller as SYSTEM with these switches": "以 SYSTEM 身分使用這些參數執行其解除安裝程式",
+  "Switches": "參數",
+  "Separate switches with spaces; each has only letters, digits and - _ / = . :": "以空格分隔參數；每個參數只能包含字母、數字和 - _ / = . :",
+  "Devices run it only when the program is installed for the whole PC and ordinary users can't change its files. Devices with an older agent report that the program stays.": "只有在程式是為整台電腦安裝且一般使用者無法變更其檔案時，裝置才會執行它。使用舊版代理程式的裝置會回報程式仍然存在。",
+  "{n} device has it without any uninstaller, so it stays there.": [
+    "{n} 台裝置上沒有任何解除安裝程式，因此程式會保留在那裡。"
+  ],
+  "{maker}'s removal tool": "{maker} 的移除工具",
+  "They get a message, open the tool from the MyDM menu and follow it. Windows asks for an administrator first. MyDM then checks that the program is gone.": "使用者會收到訊息，從 MyDM 選單開啟該工具並依提示操作。Windows 會先要求系統管理員確認。之後 MyDM 會檢查程式是否已移除。",
+  "Uninstalled by the person at the PC": "由電腦前的使用者解除安裝",
+  "This program refuses to be removed silently.": "此程式拒絕無訊息移除。",
+  "Where it can't be removed silently, ask the person at the PC to uninstall it": "無法靜默移除時，請電腦前的使用者解除安裝",
+  "They get a message and open the program's own uninstaller from the MyDM menu. Windows asks for an administrator first. MyDM then checks that the program is gone.": "使用者會收到訊息，從 MyDM 選單開啟程式自帶的解除安裝程式。Windows 會先要求系統管理員確認。之後 MyDM 會檢查程式是否已移除。",
+  "Offer {maker}'s own removal tool instead, for when its uninstaller fails": "改為提供 {maker} 自己的移除工具，用於其解除安裝程式失敗時"
 }

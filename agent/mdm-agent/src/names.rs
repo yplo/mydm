@@ -15,6 +15,10 @@ pub const DESKTOP_PACKAGE: &str = "mydm-agent-desktop";
 pub const PACKAGES: [&str; 1] = [PACKAGE];
 pub const DESKTOP_PACKAGES: [&str; 1] = [DESKTOP_PACKAGE];
 
+/// The App Store and the MyDM window as an app of one desktop (`crate::desktop_app`); each depends
+/// on the desktop add-on.
+pub const DESKTOP_APPS: [&str; 3] = ["mydm-agent-gnome", "mydm-agent-kde", "mydm-agent-xfce"];
+
 pub const UNIT: &str = "mydm-agent.service";
 
 /// FreeBSD: the rc.d service (`service mydm_agent …`, `mydm_agent_enable` in rc.conf) and where

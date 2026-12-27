@@ -36,6 +36,17 @@ export interface DeviceFilter {
   policy?: string;
   /** Only devices in this device group (its id). */
   group?: string;
+  /** Only devices with this installed app (its key), with an app linked to this tracked app, on which
+   * MyDM installed this catalog app, or with this security product: what a version with a number of
+   * devices opens. */
+  appKey?: string;
+  appSource?: string;
+  appId?: string;
+  securityProduct?: string;
+  /** With one of those: only this version of it, empty for devices that report none. */
+  appVersion?: string;
+  /** Only devices whose MyDM agent has this version. */
+  agentVersion?: string;
 }
 
 export const PLATFORMS = ["windows", "linux", "android", "freebsd"];
@@ -48,10 +59,22 @@ export const SERVICES = ["reporting", "finding", "failed", "rolled_back", "pendi
 export const POLICY = ["in_sync", "not_yet_applied", "not_reported"];
 
 /** The keys in the order they are written, so one filter always has one address. */
-const KEYS = ["group", "platform", "compliance", "seen", "unassigned", "held", "noProfileResults", "services", "security", "staleDays", "reconnect", "replacement", "policy"] as const;
+const KEYS = ["group", "platform", "compliance", "seen", "unassigned", "held", "noProfileResults", "services", "security", "staleDays", "reconnect", "replacement", "policy", "appKey", "appSource", "appId", "securityProduct", "appVersion", "agentVersion"] as const;
 
 /** Address names of keys whose own name differs. */
-const PARAM: Partial<Record<(typeof KEYS)[number], string>> = { noProfileResults: "profile_results" };
+const PARAM: Partial<Record<(typeof KEYS)[number], string>> = {
+  noProfileResults: "profile_results",
+  appKey: "app_key",
+  appSource: "app_source",
+  appId: "app_id",
+  securityProduct: "security_product",
+  appVersion: "app_version",
+  agentVersion: "agent_version",
+};
+
+/** The keys that name an installed app or product, and the version that needs one of them. */
+const APP = ["appKey", "appSource", "appId", "securityProduct"] as const;
+const hasApp = (f: DeviceFilter) => APP.some((k) => !!f[k]);
 
 /** The address (`#/devices…`) of the device list with this filter. */
 export function devicesHref(f: DeviceFilter = {}): string {
@@ -62,7 +85,8 @@ export function devicesHref(f: DeviceFilter = {}): string {
     else if ((k === "reconnect" || k === "replacement") && v) q.set(k, "waiting");
     else if (k === "staleDays" && typeof v === "number") q.set("stale_days", String(v));
     else if (v === true) q.set(k, "1");
-    else if (typeof v === "string" && v) q.set(k, v);
+    else if (k === "appVersion" && typeof v === "string") q.set(PARAM[k]!, v);
+    else if (typeof v === "string" && v) q.set(PARAM[k] ?? k, v);
   }
   const s = q.toString();
   return s ? `#/devices?${s}` : "#/devices";
@@ -90,6 +114,11 @@ export function parseDeviceFilter(route: string): DeviceFilter {
   // Which policy a device should hold depends on its group and platform, so it needs both.
   const policy = q.get("policy");
   if (policy && POLICY.includes(policy) && f.group && f.platform) f.policy = policy;
+  const text = (name: string) => (q.get(name) ?? "").slice(0, 300) || undefined;
+  const uuid = (name: string) => (/^[0-9a-f-]{36}$/i.test(q.get(name) ?? "") ? q.get(name)! : undefined);
+  const app: DeviceFilter = { appKey: text("app_key"), appSource: uuid("app_source"), appId: uuid("app_id"), securityProduct: text("security_product"), agentVersion: text("agent_version") };
+  for (const k of [...APP, "agentVersion"] as const) if (app[k]) f[k] = app[k];
+  if (hasApp(f) && q.has("app_version")) f.appVersion = text("app_version") ?? "";
   const services = q.get("services");
   if (services && SERVICES.includes(services)) f.services = services;
   const security = q.get("security");
@@ -117,6 +146,8 @@ export function deviceFilterQuery(f: DeviceFilter): string {
   if (f.services) s += `&services=${encodeURIComponent(f.services)}`;
   if (f.security) s += `&security=${encodeURIComponent(f.security)}`;
   if (f.security === "stale" && f.staleDays) s += `&stale_days=${f.staleDays}`;
+  for (const k of [...APP, "agentVersion"] as const) if (f[k]) s += `&${PARAM[k]}=${encodeURIComponent(f[k])}`;
+  if (hasApp(f) && f.appVersion !== undefined) s += `&app_version=${encodeURIComponent(f.appVersion)}`;
   return s;
 }
 
@@ -184,7 +215,7 @@ export function servicesLabel(key: string): string {
 }
 
 /** Each filter that is set, in words, with the filter left when it is cleared. */
-export function filterChips(f: DeviceFilter, days?: number, groupName?: (id: string) => string | undefined): { key: string; label: string; without: DeviceFilter }[] {
+export function filterChips(f: DeviceFilter, days?: number, groupName?: (id: string) => string | undefined, appName?: string): { key: string; label: string; without: DeviceFilter }[] {
   const out: { key: string; label: string; without: DeviceFilter }[] = [];
   const drop = (k: keyof DeviceFilter): DeviceFilter => {
     const rest = { ...f };
@@ -206,6 +237,16 @@ export function filterChips(f: DeviceFilter, days?: number, groupName?: (id: str
   if (f.services) out.push({ key: "services", label: `${f.platform === "linux" ? t("Linux services") : t("Windows services")}: ${servicesLabel(f.services)}`, without: drop("services") });
   if (f.reconnect) out.push({ key: "reconnect", label: t("Devices asking to come back"), without: drop("reconnect") });
   if (f.replacement) out.push({ key: "replacement", label: t("Replacements to approve"), without: drop("replacement") });
+  if (hasApp(f)) {
+    const name = appName ?? f.appKey ?? f.securityProduct ?? "";
+    const version = f.appVersion === undefined ? "" : f.appVersion || t("unknown version");
+    out.push({
+      key: "app",
+      label: `${f.appId ? t("Installed by MyDM") : t("Installed")}: ${[name, version].filter(Boolean).join(" ")}`,
+      without: { ...f, appKey: undefined, appSource: undefined, appId: undefined, securityProduct: undefined, appVersion: undefined },
+    });
+  }
+  if (f.agentVersion) out.push({ key: "agentVersion", label: t("MyDM agent {version}", { version: f.agentVersion }), without: drop("agentVersion") });
   if (f.noProfileResults) out.push({ key: "noProfileResults", label: t("Without compliance profile results"), without: drop("noProfileResults") });
   return out;
 }

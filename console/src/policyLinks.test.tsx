@@ -29,4 +29,14 @@ describe("the policies of an app", () => {
     expect(wide).toMatch(/\.app-catalog :is\(th, td\):last-child:not\(\[colspan\]\) \{\s*position: sticky;\s*right: 0;/);
     expect(wide).toMatch(/-webkit-line-clamp: \d/);
   });
+
+  it("keep room for themselves in a narrow catalog, so the buttons don't cover them", () => {
+    const css = readFileSync("src/style.css", "utf8");
+    expect(css).toMatch(/\.table-scroll:has\(> \.app-catalog:not\(\.installed-apps\)\) \{\s*container-type: inline-size;/);
+    const narrow = css.slice(css.indexOf("The catalog by the room it has"));
+    expect(narrow).toMatch(/@container \(max-width: 960px\)/);
+    expect(narrow).toMatch(/@container \(max-width: 800px\) \{\s*\.app-catalog \.platform-name/);
+    const apps = readFileSync("src/apps.tsx", "utf8");
+    expect(apps.match(/className="platform-name"/g)).toHaveLength(3);
+  });
 });

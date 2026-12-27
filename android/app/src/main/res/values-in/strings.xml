@@ -105,6 +105,7 @@
     <string name="unlock_not_available">%s belum tersedia di versi agen ini.</string>
     <string name="store_required">Dipasang oleh organisasi Anda</string>
     <string name="store_required_waiting">Menunggu dipasang</string>
+    <string name="store_retry_waiting">Menunggu untuk mencoba lagi</string>
     <string name="store_intro">Aplikasi yang ditawarkan organisasi Anda untuk perangkat ini. Terpasang tanpa akun Google.</string>
     <string name="store_none">Saat ini tidak ada aplikasi yang ditawarkan untuk perangkat ini.</string>
     <string name="store_open">Buka</string>
@@ -121,6 +122,14 @@
     <string name="install_running">Menjalankan penginstal</string>
     <string name="install_done">%1$s sudah terpasang</string>
     <string name="install_failed">%1$s tidak terpasang</string>
+    <string name="install_why_space">ruang kosong tidak cukup</string>
+    <string name="install_why_other_signer">aplikasi bernama sama dari penerbit lain sudah terpasang</string>
+    <string name="install_why_older">versi yang lebih baru sudah terpasang</string>
+    <string name="install_why_too_old">aplikasi ini terlalu lama untuk versi Android ini</string>
+    <string name="install_why_device">ini bukan untuk perangkat ini</string>
+    <string name="install_why_blocked">aturan perangkat ini atau Google Play Protect tidak mengizinkannya</string>
+    <string name="install_why_package">paket rusak atau bukan paket yang disetujui</string>
+    <string name="install_why_busy">server sibuk, coba lagi nanti</string>
     <string name="kiosk_install_waiting">%1$s menunggu Wi-Fi</string>
     <string name="store_from_play">Dari Google Play</string>
     <string name="play_required_title">Aplikasi diperlukan</string>
@@ -186,6 +195,14 @@
     <string name="store_note_from_it">Catatan dari TI: %1$s</string>
     <string name="store_catalog_failed">Aplikasi yang belum disetujui tidak dapat ditampilkan saat ini: %1$s</string>
     <string name="store_update_available">Pembaruan tersedia</string>
+    <string name="store_history">Riwayat</string>
+    <string name="store_history_note">Yang dipasang, diperbarui, dan dihapus di perangkat ini dalam setahun terakhir.</string>
+    <string name="store_history_none">Belum ada yang dipasang, diperbarui, atau dihapus.</string>
+    <string name="store_history_installed">Terpasang</string>
+    <string name="store_history_updated">Diperbarui</string>
+    <string name="store_history_removed">Dihapus</string>
+    <string name="store_history_failed">Tidak terpasang</string>
+    <string name="store_history_managed">Dikelola oleh organisasi Anda</string>
     <!-- Material top app bar -->
     <string name="navigate_up">Kembali</string>
     <string name="key_based_on">Berbasis</string>

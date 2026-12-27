@@ -41,8 +41,10 @@ import net.yplo.mydm.agent.AdminReceiver;
 import net.yplo.mydm.agent.AgentStore;
 import net.yplo.mydm.agent.R;
 import net.yplo.mydm.agent.backend.AppInstaller;
+import net.yplo.mydm.agent.backend.StoreHistory;
 import net.yplo.mydm.agent.backend.WebAppShortcuts;
 import net.yplo.mydm.agent.net.HttpClient;
+import net.yplo.mydm.core.InstallHistory;
 import net.yplo.mydm.core.PolicyMerge;
 import net.yplo.mydm.core.StoreIcons;
 import net.yplo.mydm.core.StoreList;
@@ -102,6 +104,7 @@ public final class StoreActivity extends AgentActivity {
     private StoreList.Filter filter = StoreList.Filter.ALL;
     private String category;
     private boolean showUnapproved;
+    private boolean showHistory;
     private int catalogTotal;
     private int catalogGen;
 
@@ -128,6 +131,7 @@ public final class StoreActivity extends AgentActivity {
         unapproved.setOnCheckedChangeListener((v, on) -> {
             if (on == showUnapproved) return;
             showUnapproved = on;
+            if (on) showHistory = false;
             refresh();
         });
         note = findViewById(R.id.note);
@@ -137,7 +141,7 @@ public final class StoreActivity extends AgentActivity {
         grid = findViewById(R.id.apps);
         adapter = new Adapter();
         grid.setAdapter(adapter);
-        // Lab screenshots and links: --es query, --es filter, --ez unapproved.
+        // Lab screenshots and links: --es query, --es filter, --ez unapproved, --ez history.
         String q = getIntent().getStringExtra("query");
         if (q != null) search.setText(q);
         String f = getIntent().getStringExtra("filter");
@@ -149,6 +153,7 @@ public final class StoreActivity extends AgentActivity {
             }
         }
         showUnapproved = getIntent().getBooleanExtra("unapproved", false);
+        showHistory = !showUnapproved && getIntent().getBooleanExtra("history", false);
     }
 
     private final Runnable refreshSoon = this::refresh;
@@ -248,6 +253,7 @@ public final class StoreActivity extends AgentActivity {
         AgentStore store = AgentStore.get(this);
         PolicyMerge.Result m = StatusActivity.held(store);
         if (m == null) return out;
+        StoreHistory.look(this, m.settings);
         JSONObject kiosk = store.backendState().optJSONObject("kiosk");
         boolean play = net.yplo.mydm.agent.backend.PlayApps.hasPlayStore(this);
         PackageManager pm = getPackageManager();
@@ -285,7 +291,7 @@ public final class StoreActivity extends AgentActivity {
             boolean installed = have >= 0;
             boolean update = installed && !fromPlay && offered > have;
             String category = mdm == null ? null : mdm.optString("category", null);
-            out.add(new StoreList.Item(pkg, AppInstaller.displayName(this, v).toString(), category, installed, update, d, pkg));
+            out.add(new StoreList.Item(pkg, AppInstaller.displayName(this, v).toString(), category, installed, update, d, pkg).required(required(v)));
         }
         return out;
     }
@@ -300,6 +306,10 @@ public final class StoreActivity extends AgentActivity {
         StoreList.Page p = StoreList.page(all, q, category, filter, 0, Integer.MAX_VALUE);
         drawFilters(p);
         drawCategories(p);
+        if (showHistory) {
+            drawHistory(q);
+            return;
+        }
         if (showUnapproved) {
             note.setVisibility(View.VISIBLE);
             note.setText(R.string.store_unapproved_note);
@@ -313,6 +323,27 @@ public final class StoreActivity extends AgentActivity {
         adapter.notifyDataSetChanged();
         empty.setVisibility(rows.isEmpty() ? View.VISIBLE : View.GONE);
         empty.setText(all.isEmpty() ? R.string.store_none : R.string.store_no_match);
+    }
+
+    /** What was installed, updated and removed in the last year (contract §72), newest first. */
+    private void drawHistory(String q) {
+        catalogGen++; // an answer still on its way isn't for this page
+        categories.setVisibility(View.GONE);
+        more.setVisibility(View.GONE);
+        note.setVisibility(View.VISIBLE);
+        note.setText(R.string.store_history_note);
+        AgentStore store = AgentStore.get(this);
+        // Required apps are in the list where the policy lets people see the settings at all.
+        boolean required = !"off".equals(StatusActivity.agentUi(store).optString("show_settings", "basic"));
+        JSONObject kiosk = store.backendState().optJSONObject("kiosk");
+        boolean inKiosk = kiosk != null && !kiosk.optBoolean("suspended");
+        rows.clear();
+        for (InstallHistory.Entry e : StoreHistory.list(this, q, required)) {
+            if (!inKiosk || contains(kiosk.optJSONArray("apps"), e.pkg)) rows.add(e);
+        }
+        adapter.notifyDataSetChanged();
+        empty.setVisibility(rows.isEmpty() ? View.VISIBLE : View.GONE);
+        empty.setText(q.trim().isEmpty() ? R.string.store_history_none : R.string.store_no_match);
     }
 
     private void drawFilters(StoreList.Page p) {
@@ -329,15 +360,28 @@ public final class StoreActivity extends AgentActivity {
             chip.setText((String) x[1]);
             chip.setCheckable(true);
             chip.setCheckedIconVisible(true);
-            chip.setChecked(!showUnapproved && which == filter);
+            chip.setChecked(!showUnapproved && !showHistory && which == filter);
             chip.setOnClickListener(v -> {
                 filter = which;
+                showHistory = false;
                 showUnapproved = false;
                 unapproved.setChecked(false);
                 refresh();
             });
             filters.addView(chip);
         }
+        Chip history = new Chip(this, null, com.google.android.material.R.attr.chipStyle);
+        history.setText(R.string.store_history);
+        history.setCheckable(true);
+        history.setCheckedIconVisible(true);
+        history.setChecked(showHistory);
+        history.setOnClickListener(v -> {
+            showHistory = true;
+            showUnapproved = false;
+            unapproved.setChecked(false);
+            refresh();
+        });
+        filters.addView(history);
     }
 
     private void drawCategories(StoreList.Page p) {
@@ -453,6 +497,7 @@ public final class StoreActivity extends AgentActivity {
         @Override
         public View getView(int i, View convert, ViewGroup parent) {
             Object o = rows.get(i);
+            if (o instanceof InstallHistory.Entry) return historyRow((InstallHistory.Entry) o);
             return o instanceof StoreList.Item ? appRow((StoreList.Item) o) : catalogRow((JSONObject) o);
         }
     }
@@ -515,6 +560,12 @@ public final class StoreActivity extends AgentActivity {
         return rowShell(words, icon, act);
     }
 
+    /** "Not installed: why", the same in the list, the history and the message after a try. */
+    private String notInstalled(String why) {
+        String said = InstallFailures.text(this, why);
+        return said == null ? getString(R.string.store_history_failed) : getString(R.string.store_not_installed, said);
+    }
+
     private void addToHome(WebApps.App app) {
         if (!WebAppShortcuts.pin(this, app)) Snackbar.make(grid, R.string.web_app_not_added, Snackbar.LENGTH_LONG).show();
     }
@@ -546,7 +597,15 @@ public final class StoreActivity extends AgentActivity {
         if (it.update) words.addView(chip(Ui.stateChip(this, getString(R.string.store_update_available), Ui.Tone.ATTENTION)));
         boolean required = required(v);
         if (required) {
-            words.addView(Ui.text(this, getString(it.installed ? R.string.store_required : R.string.store_required_waiting), false));
+            JSONObject mdm = v.optJSONObject("mdm");
+            // The agent tries it again in a later round; until then people see that it failed, and why.
+            InstallHistory.Entry failed = fromPlay || it.installed && !it.update ? null
+                    : StoreHistory.lastFailure(this, pkg, mdm == null ? -1 : mdm.optLong("versionCode", -1));
+            if (failed == null) {
+                words.addView(Ui.text(this, getString(it.installed ? R.string.store_required : R.string.store_required_waiting), false));
+            } else {
+                words.addView(Ui.text(this, notInstalled(failed.detail) + " · " + getString(R.string.store_retry_waiting), true));
+            }
         }
         Intent launch = pm.getLaunchIntentForPackage(pkg);
         MaterialButton act = null;
@@ -572,6 +631,35 @@ public final class StoreActivity extends AgentActivity {
         return rowShell(words, icon, act);
     }
 
+    /** One change: the app, what happened to it with the versions, when, and why it is there. */
+    private View historyRow(InstallHistory.Entry e) {
+        ImageView icon = new ImageView(this);
+        try {
+            icon.setImageDrawable(getPackageManager().getApplicationIcon(e.pkg));
+        } catch (PackageManager.NameNotFoundException gone) {
+            setCategoryIcon(icon, e.name, null);
+        }
+        LinearLayout words = Ui.column(this);
+        TextView title = Ui.title(this, e.name);
+        title.setMaxLines(e.pkg.equals(e.name) ? 1 : 2);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        words.addView(title);
+        String what;
+        switch (e.action) {
+            case InstallHistory.INSTALLED: what = getString(R.string.store_history_installed); break;
+            case InstallHistory.UPDATED: what = getString(R.string.store_history_updated); break;
+            case InstallHistory.REMOVED: what = getString(R.string.store_history_removed); break;
+            default:
+                what = notInstalled(e.detail);
+        }
+        words.addView(Ui.text(this, e.versions().isEmpty() ? what : what + " · " + e.versions(), true));
+        String when = android.text.format.DateUtils.formatDateTime(this, e.at.toEpochMilli(),
+                android.text.format.DateUtils.FORMAT_SHOW_DATE | android.text.format.DateUtils.FORMAT_SHOW_YEAR
+                        | android.text.format.DateUtils.FORMAT_ABBREV_MONTH | android.text.format.DateUtils.FORMAT_SHOW_TIME);
+        words.addView(Ui.text(this, e.required ? when + " · " + getString(R.string.store_history_managed) : when, false));
+        return rowShell(words, icon, null);
+    }
+
     private void install(JSONObject v, String pkg, MaterialButton act, LinearLayout words) {
         AgentStore store = AgentStore.get(this);
         installing.add(pkg);
@@ -592,7 +680,7 @@ public final class StoreActivity extends AgentActivity {
                 if (e2 != null) {
                     act.setText(R.string.store_try_again);
                     act.setEnabled(true);
-                    Snackbar.make(grid, getString(R.string.store_not_installed, e2), Snackbar.LENGTH_LONG).show();
+                    Snackbar.make(grid, notInstalled(e2), Snackbar.LENGTH_LONG).show();
                 } else {
                     all = available();
                     refresh();

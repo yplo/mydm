@@ -371,7 +371,106 @@ async fn installed_apps_are_removed_through_a_policy(pool: PgPool) {
         2
     );
 
+    // An uninstaller that asks questions: the preview suggests its switches, and they can be added to
+    // a removal that is there already.
+    let vlc = json!([
+        {"app_key": "win:VLC media player", "name": "VLC media player", "version": "3", "source": "os", "uninstall": "nsis"},
+        {"app_key": "win:Old", "name": "Old agent's app", "version": "3", "source": "os"}
+    ]);
+    enroll(&l, "windows", office, vlc).await;
+    let vlc = |extra: Value| {
+        let mut b = json!({"platform": "windows", "app_key": "win:VLC media player", "policy_id": cleanup, "move_groups": true});
+        b.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        b
+    };
+    let (_, p) = remove(&l, vlc(json!({"dry_run": true}))).await;
+    assert_eq!(p["uninstallers"]["asks"], 1, "{p}");
+    assert_eq!(p["suggested_switches"], json!(["/S"]));
+    let old =
+        json!({"platform": "windows", "app_key": "win:Old", "policy_id": cleanup, "dry_run": true});
+    let (_, p) = remove(&l, old).await;
+    assert_eq!(p["uninstallers"]["not_reported"], 1, "{p}");
+    let (s, _) = remove(&l, vlc(json!({"switches": ["/S & calc"]}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, r) = remove(&l, vlc(json!({}))).await;
+    assert_eq!(s, StatusCode::CREATED, "{r}");
+    let (s, r) = remove(&l, vlc(json!({"switches": ["/S"]}))).await;
+    assert_eq!(s, StatusCode::CREATED, "{r}");
+    let got = effective(&l, office, "windows", "windows.remove_apps@1").await;
+    let want = json!({"programs": ["VLC media player"], "silent_uninstall": [{"program": "VLC media player", "args": ["/S"]}]});
+    assert!(got.contains(&want), "{got:?}");
+    let (s, _) = remove(&l, vlc(json!({"switches": ["/S"]}))).await;
+    assert_eq!(s, StatusCode::CONFLICT, "nothing new");
+
+    // Only the maker's tool removes McAfee: it is downloaded first, then the policy names its file.
+    let mcafee = json!([{"app_key": "win:McAfee.WPS", "name": "McAfee LiveSafe", "version": "1", "source": "os", "uninstall": "asks"}]);
+    enroll(&l, "windows", office, mcafee).await;
+    let mcafee = |extra: Value| {
+        let mut b = json!({"platform": "windows", "app_key": "win:McAfee.WPS", "policy_id": cleanup, "move_groups": true});
+        b.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        b
+    };
+    let (_, p) = remove(&l, mcafee(json!({"dry_run": true}))).await;
+    assert_eq!(p["removal_tool"], "McAfee", "{p}");
+    let (s, r) = remove(&l, vlc(json!({"removal_tool": true}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{r}");
+    let (s, r) = remove(&l, mcafee(json!({"removal_tool": true}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert!(r.to_string().contains("downloading"), "{r}");
+    let (_, t) = l.admin(Method::GET, "/api/v1/removal-tools", None).await;
+    assert_eq!(t["items"][0]["copy"]["status"], "queued", "{t}");
+    let sha = "ab".repeat(32);
+    let mut c = pool.acquire().await.unwrap();
+    mdm_db::apps::register_blob(&mut c, DEFAULT_TENANT_ID, &sha, 5, "x/y", None, "test")
+        .await
+        .unwrap();
+    mdm_db::removal_tools::set_stored(&mut c, DEFAULT_TENANT_ID, "mcafee", &sha, 5, "test")
+        .await
+        .unwrap();
+    drop(c);
+    // As an entry of its own, then with the tool; a file named by hand is overwritten.
+    let (s, r) = remove(&l, mcafee(json!({}))).await;
+    assert_eq!(s, StatusCode::CREATED, "{r}");
+    let (s, r) = remove(&l, mcafee(json!({"removal_tool": true}))).await;
+    assert_eq!(s, StatusCode::CREATED, "{r}");
+    let got = effective(&l, office, "windows", "windows.remove_apps@1").await;
+    let want = json!({"programs": ["McAfee LiveSafe"], "removal_tools":
+        [{"tool": "mcafee", "files": [{"sha256": sha, "name": "MCPR.exe", "size": 5}]}]});
+    assert!(got.contains(&want), "{got:?}");
+    let (_, p) = remove(&l, mcafee(json!({"dry_run": true}))).await;
+    assert_eq!(p["has_removal_tool"], true, "{p}");
+    // The other way: the person opens the program's own uninstaller.
+    assert_eq!(p["wants_a_person"], true);
+    let (s, r) = remove(&l, mcafee(json!({"ask_person": true}))).await;
+    assert_eq!(s, StatusCode::CREATED, "{r}");
+    let (_, p) = remove(&l, mcafee(json!({"dry_run": true}))).await;
+    assert_eq!(p["asks_person"], true, "{p}");
+    let (s, _) = remove(&l, mcafee(json!({"ask_person": true}))).await;
+    assert_eq!(s, StatusCode::CONFLICT, "nothing new");
+    let got = effective(&l, office, "windows", "windows.remove_apps@1").await;
+    assert!(
+        got.iter()
+            .any(|v| v["ask_person"] == json!(["McAfee LiveSafe"])),
+        "{got:?}"
+    );
+    let forged = json!([{"type": "windows.remove_apps@1", "id": "x", "value": {"programs": ["McAfee*"],
+        "removal_tools": [{"tool": "mcafee", "files": [{"sha256": "cd".repeat(32), "name": "evil.exe"}]}]}}]);
+    let own = new_policy(&l, "Forged").await;
+    publish(&l, &own, forged).await;
+    let (_, v) = l
+        .admin(
+            Method::GET,
+            &format!("/api/v1/policies/{own}/versions"),
+            None,
+        )
+        .await;
+    assert!(!v.to_string().contains(&"cd".repeat(32)), "{v}");
+
     let (_, log) = l.admin(Method::GET, "/api/v1/audit?limit=100", None).await;
     let n = log.to_string().matches("installed_app.remove").count();
-    assert_eq!(n, 4, "one entry per published removal, none for previews");
+    assert_eq!(n, 9, "one entry per published removal, none for previews");
 }

@@ -1,7 +1,7 @@
 # Android work profiles: what is left
 
 Design of one part of MyDM: the follow-ups of the work profile release (docs/design/android-management-modes.md,
-"Not in this release"; TODO.md phase 3 "Modes"). **Status: approved by the owner, 14 Dec 2026**, with
+"Not in this release"). **Status: approved by the owner, 14 Dec 2026**, with
 the opt-in for BYOD Wi-Fi (part 4) and sign-in after Android's setup screens, from inside the profile (part 5).
 Parts 4 and 5 touch enrollment and sign-in (security paths): the built code needs the owner's review before merging.
 

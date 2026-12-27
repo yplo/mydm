@@ -21,6 +21,14 @@ fn signer(c: &common::Chain) -> Signer {
     Signer::new(c.signing.0.clone(), vec![c.ca.clone()], &c.signing.1).unwrap()
 }
 
+/// `cargo test -p mdm-codesign -- --ignored makers_tool` with MDM_SIGNED_FILE and MDM_SIGNED_BY.
+#[test]
+#[ignore = "needs a signed file"]
+fn makers_tool_is_signed() {
+    let file = std::env::var("MDM_SIGNED_FILE").unwrap();
+    mdm_codesign::signed_by(Path::new(&file), &std::env::var("MDM_SIGNED_BY").unwrap()).unwrap();
+}
+
 fn authority(c: &common::Chain) -> tsa::Authority {
     tsa::Authority {
         signer: Signer::new(c.tsa.0.clone(), vec![c.ca.clone()], &c.tsa.1).unwrap(),

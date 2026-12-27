@@ -71,6 +71,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | --- | --- |
 | `build-freebsd-cross.sh` | Cross-build the FreeBSD agent packages on Linux, in a rust:1-bookworm container (CI and the dev PC): dist/mydm-agent-<version>-freebsd-<arch>.pkg for every architecture in ARCHES (default: x86_64 aarch64 i686) docker run --rm -v … |
 | `build-freebsd.sh` | Build the FreeBSD agent package (docs/design/freebsd-agent.md): dist/mydm-agent-<version>-freebsd-<arch>.pkg pkg(8) package: /usr/local/sbin/mydm-agent, the rc.d service mydm_agent, licence texts On FreeBSD: run from the repository root … |
+| `build-linux-apps.sh` | Build the App Store and the MyDM window as an app of each desktop (ui/mdm-linux), for one architecture; build-linux.sh runs this in its container after the agent packages: dist/mydm-agent-<gnome\|kde\|xfce>-<version>-linux-<arch>.deb and … |
 | `build-linux.sh` | Build the Linux agent packages inside a rust:1-bookworm container (see build.sh), for every architecture in ARCHES (default: x86_64 aarch64 i686), cross-compiled from an x86_64 host: dist/mydm-agent-<version>-linux-<arch> static (musl) … |
 | `build-msi.sh` | Build (and optionally Authenticode-sign) the Windows agent MSI inside a debian:bookworm-slim container with msitools' wixl and osslsigncode (see build.sh). |
 | `build-windows-cross.sh` | Cross-build the Windows agent and tray on Linux and wrap them in an unsigned MSI, for each architecture in ARCHES (default: x86_64 i686 aarch64). |

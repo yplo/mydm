@@ -376,7 +376,7 @@ fn asset_tag(sys: &dyn Sys) -> Option<String> {
 pub fn apps(sys: &dyn Sys) -> Vec<Value> {
     let mut apps = vec![];
     if cfg!(windows) {
-        apps = windows_apps();
+        apps = windows_apps(sys);
     } else if sys.platform() == mdm_core::Platform::Freebsd {
         if let Ok(o) = sys.run("pkg", &["query", "%n\t%v\t%m"]) {
             if o.ok() {
@@ -591,8 +591,40 @@ fn parse_tsv(text: &str, kind: &str) -> Vec<Value> {
     v
 }
 
+/// What kind of uninstaller a program of the whole PC has (`mdm_core::uninstall`), so the console
+/// can ask for switches where they are needed and knows them for NSIS. `read` gives the start of
+/// the uninstaller.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn uninstaller_kind(
+    msi: bool,
+    quiet: &str,
+    command: &str,
+    read: impl Fn(&str) -> Option<Vec<u8>>,
+) -> &'static str {
+    use mdm_core::uninstall::{full_path, split, ASKS, NONE, NSIS, SILENT};
+    let lower = command.to_ascii_lowercase();
+    if msi
+        || !quiet.trim().is_empty()
+        || lower.contains("officeclicktorun.exe")
+        || lower.contains("onedrivesetup.exe")
+    {
+        return SILENT;
+    }
+    let Some(c) = split(command) else {
+        return NONE;
+    };
+    let mark = b"Nullsoft.NSIS.exehead";
+    let nsis = full_path(&c.program)
+        && read(&c.program).is_some_and(|b| b.windows(mark.len()).any(|w| w == mark));
+    if nsis {
+        NSIS
+    } else {
+        ASKS
+    }
+}
+
 #[cfg(windows)]
-fn windows_apps() -> Vec<Value> {
+fn windows_apps(sys: &dyn Sys) -> Vec<Value> {
     use winreg::{enums::*, RegKey};
     let mut out = BTreeMap::new();
     for (hive, path) in [
@@ -618,19 +650,36 @@ fn windows_apps() -> Vec<Value> {
             if k.get_value::<u32, _>("SystemComponent").unwrap_or(0) == 1 {
                 continue;
             }
-            out.insert(
-                format!("win:{key}"),
-                json!({"app_key": format!("win:{key}"), "name": name,
-                    "version": k.get_value::<String, _>("DisplayVersion").ok(),
-                    "publisher": k.get_value::<String, _>("Publisher").ok(), "source": "os"}),
+            let text = |n: &str| k.get_value::<String, _>(n).unwrap_or_default();
+            let msi = k.get_value::<u32, _>("WindowsInstaller").unwrap_or(0) == 1;
+            let kind = uninstaller_kind(
+                msi,
+                &text("QuietUninstallString"),
+                &text("UninstallString"),
+                |p| {
+                    use std::io::Read;
+                    let mut b = vec![];
+                    let f = std::fs::File::open(p).ok()?;
+                    f.take(4 << 20).read_to_end(&mut b).ok()?;
+                    Some(b)
+                },
             );
+            let mut app = json!({"app_key": format!("win:{key}"), "name": name,
+                "version": k.get_value::<String, _>("DisplayVersion").ok(),
+                "publisher": k.get_value::<String, _>("Publisher").ok(), "source": "os",
+                "uninstall": kind});
+            // Only what isn't there for everyone says so (contract §70).
+            if let Some(s) = crate::plugins::applications::scope::reported(sys, &key) {
+                app["scope"] = json!(s);
+            }
+            out.insert(format!("win:{key}"), app);
         }
     }
     out.into_values().collect()
 }
 
 #[cfg(not(windows))]
-fn windows_apps() -> Vec<Value> {
+fn windows_apps(_sys: &dyn Sys) -> Vec<Value> {
     vec![]
 }
 
@@ -941,6 +990,24 @@ pub fn changed(
     InventoryReport {
         observed_at: Some(chrono::Utc::now()),
         sections,
+    }
+}
+
+#[cfg(test)]
+mod uninstaller_tests {
+    use super::uninstaller_kind;
+
+    #[test]
+    fn kinds_of_uninstallers() {
+        let nsis = |_: &str| Some(b"MZ..name=\"Nullsoft.NSIS.exehead\"..".to_vec());
+        let other = |_: &str| Some(b"MZ".to_vec());
+        let vlc = r"C:\P\VLC\uninstall.exe";
+        assert_eq!(uninstaller_kind(true, "", "", other), "silent");
+        assert_eq!(uninstaller_kind(false, "x /S", vlc, nsis), "silent");
+        assert_eq!(uninstaller_kind(false, "", vlc, nsis), "nsis");
+        assert_eq!(uninstaller_kind(false, "", vlc, other), "asks");
+        assert_eq!(uninstaller_kind(false, "", "uninstall.exe", nsis), "asks");
+        assert_eq!(uninstaller_kind(false, "", "", nsis), "none");
     }
 }
 

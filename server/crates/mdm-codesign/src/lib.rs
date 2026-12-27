@@ -325,6 +325,28 @@ pub fn check(path: &Path) -> Result<Found, Error> {
     })
 }
 
+/// Whether the file is intact and signed in this name (the organization or common name of the
+/// signer's certificate). The certificate's own chain isn't judged here: Windows does that where
+/// the file is used.
+pub fn signed_by(path: &Path, name: &str) -> Result<(), Error> {
+    let f = check(path)?;
+    let (_, c) = x509_parser::parse_x509_certificate(&f.signer_cert)
+        .map_err(|e| Error::Verify(e.to_string()))?;
+    let s = c.subject();
+    let is = s
+        .iter_organization()
+        .chain(s.iter_common_name())
+        .any(|a| a.as_str().is_ok_and(|v| v == name));
+    if is {
+        Ok(())
+    } else {
+        Err(Error::Verify(format!(
+            "it is signed by {}, not by {name}",
+            f.signer
+        )))
+    }
+}
+
 /// The RFC 3161 counter-signature in a signature's unsigned attributes, checked.
 fn timestamp_of(sig: &[u8], signature_value: &[u8]) -> Result<Option<tsa::TokenInfo>, Error> {
     // ContentInfo -> [0] -> SignedData -> last element SignerInfos -> SignerInfo -> [1]

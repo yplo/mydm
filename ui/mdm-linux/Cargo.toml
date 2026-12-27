@@ -1,0 +1,16 @@
+# The native Linux apps (App Store and MyDM window), one per desktop. A workspace of their own: they
+# link the desktop's GTK or Qt, which the server and agent builds don't have or need.
+[workspace]
+members = ["common", "gnome", "kde", "xfce"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "LGPL-3.0-only"
+publish = false
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = "symbols"

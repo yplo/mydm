@@ -13,7 +13,7 @@ const t = (k, vars) => {
   for (const [n, v] of Object.entries(vars || {})) s = s.split("{" + n + "}").join(String(v));
   return s;
 };
-const view = { query: "", category: null, filter: "all", offset: 0, unapproved: false };
+const view = { query: "", category: null, filter: "all", offset: 0, unapproved: false, history: false };
 let timer = null;
 let lastStore = null;
 /** The icon set the agent picked for this device (`store.icon_set`; older agents send none). */
@@ -81,20 +81,40 @@ function letter(name) {
   return d;
 }
 
+// Why it didn't install: the common reasons in the user's language (an older agent doesn't name
+// them), then what the installer printed.
+function failure(x) {
+  if (!x.reason) return x.detail || "?";
+  const said = t(x.reason.text, x.reason.values || {});
+  return x.reason.more ? said + ": " + x.reason.more : said;
+}
+
 function stateLine(a) {
+  if (a.restart) return [t(a.restart === "finish" ? "Restart to finish" : "Restart to continue"), "warn"];
   switch (a.state) {
     case "installed":
+      if (a.kind === "windows_update") return [t("Installed"), "ok"];
       return [t(a.required ? "Installed by your organization" : "Installed") + (a.installed_version ? " · " + a.installed_version : ""), "ok"];
     case "update_available":
       return [t("Installed {installed}, offered {version}", { installed: a.installed_version || "?", version: a.version || "?" }), "warn"];
     case "installing":
       return [t("Installing…"), ""];
     case "failed":
-      return [t("Failed: {reason}", { reason: a.detail || "?" }), "bad"];
+      return [t("Failed: {reason}", { reason: failure(a) }) + (a.retry_waits ? " · " + t("Waiting to try again") : ""), "bad"];
     default:
       if (a.required) return [t("Waiting to be installed"), ""];
       return [a.version ? t("Version {version}", { version: a.version }) : t("Not installed"), ""];
   }
+}
+
+/** What a driver, firmware or Windows update is called; nothing for apps. */
+function kindLabel(kind) {
+  return { driver: t("Driver update"), firmware: t("Firmware update"), windows_update: t("Windows update") }[kind] || null;
+}
+
+/** A category as shown: MyDM's own one is translated, an admin's isn't. */
+function categoryLabel(name) {
+  return name === "Windows updates" ? t("Windows updates") : name;
 }
 
 function appCard(a) {
@@ -102,10 +122,11 @@ function appCard(a) {
   li.appendChild(iconFor(a));
   const info = el("div", "info");
   info.appendChild(el("p", "name", a.name));
-  const meta = [a.publisher, a.kind === "driver" ? t("Driver update") : a.kind === "firmware" ? t("Firmware update") : null].filter(Boolean).join(" · ");
+  const update = a.kind === "windows_update";
+  const meta = [a.publisher, kindLabel(a.kind), update ? a.version : null].filter(Boolean).join(" · ");
   if (meta || a.category) {
     const m = el("p", "meta", meta);
-    if (a.category) {
+    if (a.category && !update) {
       if (meta) m.append(" ");
       m.appendChild(el("span", "chip", a.category));
     }
@@ -114,7 +135,7 @@ function appCard(a) {
   if (a.description) info.appendChild(el("p", "desc", a.description));
   const [line, tone] = stateLine(a);
   info.appendChild(el("div", "state " + tone, line));
-  if (a.state === "installing") {
+  if (a.state === "installing" && !a.restart) {
     const bar = el("div", "bar");
     const fill = el("span");
     const p = a.progress;
@@ -147,6 +168,10 @@ function appCard(a) {
       load();
     };
     act.appendChild(b);
+  } else if (a.restart) {
+    const b = iconButton("primary", t("Restart now"), "update");
+    b.onclick = restart;
+    act.appendChild(b);
   } else if (a.state === "installing" && !a.required) {
     const b = el("button", "primary", t("Installing…"));
     b.disabled = true;
@@ -154,6 +179,23 @@ function appCard(a) {
   }
   li.appendChild(act);
   return li;
+}
+
+// The person says yes first, and once more when somebody else is signed in too.
+async function restart() {
+  const head = t("Restart the computer now?") + "\n\n";
+  if (!confirm(head + t("Save your work first. The installation goes on after the restart."))) return;
+  try {
+    let r = await api("restart", {});
+    if (r.error && r.error.code === "others") {
+      if (!confirm(head + t("Somebody else is signed in too and would lose unsaved work. Restart anyway?"))) return;
+      r = await api("restart", { others_ok: true });
+    }
+    if (r.error) banner(t("Failed: {reason}", { reason: r.error.message }), true);
+    else banner(t("Restarting…"));
+  } catch (e) {
+    banner(t("The store can't reach the MyDM agent."), true);
+  }
 }
 
 function catalogCard(c) {
@@ -179,6 +221,89 @@ function catalogCard(c) {
   }
   li.appendChild(act);
   return li;
+}
+
+/** The day of a time, and how it is called: today, yesterday or its date. */
+function dayOf(d) {
+  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate());
+  const ago = Math.round((day(new Date()) - day(d)) / 86400000);
+  const lang = document.documentElement.lang || undefined;
+  if (ago === 0) return t("Today");
+  if (ago === 1) return t("Yesterday");
+  return d.toLocaleDateString(lang, { weekday: "long", year: "numeric", month: "long", day: "numeric" });
+}
+
+/** One change of the history: the app, what happened to it, and when. */
+function historyRow(e) {
+  const li = el("li", "change");
+  const img = el("img", "icon");
+  img.alt = "";
+  img.loading = "lazy";
+  img.src = "/api/icon?id=" + encodeURIComponent(e.id);
+  img.onerror = () => img.replaceWith(letter(e.name));
+  li.appendChild(img);
+  const info = el("div", "info");
+  info.appendChild(el("p", "name", e.name));
+  const v = e.version || "";
+  const [words, tone] = {
+    installed: [t("Installed"), "ok"],
+    updated: [t("Updated"), "ok"],
+    removed: [t("Removed"), ""],
+    failed: [t("Failed: {reason}", { reason: failure(e) }), "bad"],
+  }[e.action] || ["", ""];
+  const versions = e.action === "updated" && e.from_version && v ? e.from_version + " → " + v : v;
+  info.appendChild(el("div", "state " + tone, [words, versions].filter(Boolean).join(" · ")));
+  li.appendChild(info);
+  const when = el("div", "when");
+  const at = new Date(e.at);
+  const time = el("time", "", at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+  time.dateTime = e.at;
+  when.appendChild(time);
+  const tag = [
+    kindLabel(e.kind),
+    e.required ? t("Managed by your organization") : null,
+  ].filter(Boolean).join(" · ");
+  if (tag) when.appendChild(el("span", "", tag));
+  li.appendChild(when);
+  return li;
+}
+
+/** What was installed, updated and removed in the last year, newest first, under its day. */
+async function loadHistory() {
+  const apps = $("apps");
+  const empty = $("empty");
+  $("section").hidden = false;
+  $("section").textContent = t("History");
+  $("section-note").hidden = false;
+  $("section-note").textContent = t("What was installed, updated and removed on this device in the last year.");
+  let r;
+  try {
+    r = await api("history", { query: view.query, offset: view.offset, limit: PAGE });
+  } catch (e) {
+    r = { error: { message: t("The store can't reach the MyDM agent.") } };
+  }
+  if (!view.history) return;
+  apps.classList.add("changes");
+  if (r.error) {
+    apps.replaceChildren();
+    empty.hidden = true;
+    $("pager").hidden = true;
+    banner(r.error.message, true);
+    return;
+  }
+  const items = r.history.items || [];
+  const rows = [];
+  let last = null;
+  for (const e of items) {
+    const day = dayOf(new Date(e.at));
+    if (day !== last) rows.push(el("li", "day", day));
+    last = day;
+    rows.push(historyRow(e));
+  }
+  apps.replaceChildren(...rows);
+  empty.hidden = items.length > 0;
+  empty.textContent = view.query ? t("No apps match.") : t("Nothing was installed, updated or removed yet.");
+  pager(r.history.total);
 }
 
 function ask(c) {
@@ -216,23 +341,33 @@ function drawSide(p) {
   f.replaceChildren();
   const c = p ? p.counts : {};
   for (const [key, label] of [["all", "All"], ["installed", "Installed"], ["available", "Available"], ["updates", "Updates"]]) {
-    f.appendChild(navItem(t(label), c[key], !view.unapproved && view.filter === key, () => {
+    f.appendChild(navItem(t(label), c[key], !view.unapproved && !view.history && view.filter === key, () => {
       view.unapproved = false;
+      view.history = false;
       $("unapproved").checked = false;
       view.filter = key;
       view.offset = 0;
       load();
     }));
   }
+  f.appendChild(navItem(t("History"), null, view.history, () => {
+    view.unapproved = false;
+    $("unapproved").checked = false;
+    view.history = true;
+    view.offset = 0;
+    banner(null);
+    load();
+  }));
   const cats = $("cats");
   cats.replaceChildren();
   const list = (p && p.categories) || [];
   $("cat-head").hidden = list.length === 0;
   if (list.length) {
-    cats.appendChild(navItem(t("All categories"), null, !view.category, () => { view.category = null; view.offset = 0; load(); }));
+    cats.appendChild(navItem(t("All categories"), null, !view.category && !view.history, () => { view.category = null; view.history = false; view.offset = 0; load(); }));
     for (const cat of list) {
-      cats.appendChild(navItem(cat.name, cat.count, view.category && view.category.toLowerCase() === cat.name.toLowerCase(), () => {
+      cats.appendChild(navItem(categoryLabel(cat.name), cat.count, !view.history && view.category && view.category.toLowerCase() === cat.name.toLowerCase(), () => {
         view.category = cat.name;
+        view.history = false;
         view.offset = 0;
         load();
       }));
@@ -254,7 +389,7 @@ async function load() {
   clearTimeout(timer);
   let p;
   try {
-    p = await api("list", { query: view.query, category: view.category, filter: view.filter, offset: view.unapproved ? 0 : view.offset, limit: view.unapproved ? 1 : PAGE });
+    p = await api("list", { query: view.query, category: view.category, filter: view.filter, offset: view.unapproved || view.history ? 0 : view.offset, limit: view.unapproved || view.history ? 1 : PAGE });
   } catch (e) {
     banner(t("The store can't reach the MyDM agent."), true);
     return;
@@ -269,6 +404,8 @@ async function load() {
   drawSide(p.store);
   const apps = $("apps");
   const empty = $("empty");
+  if (view.history) return loadHistory();
+  apps.classList.remove("changes");
   if (view.unapproved) {
     $("section").hidden = false;
     $("section").textContent = t("Unapproved apps");
@@ -302,7 +439,7 @@ async function load() {
   empty.textContent = s.counts.all === 0 && !view.query && !view.category ? t("Your organization hasn't offered any apps yet.") : t("No apps match.");
   pager(s.total);
   // Installs in progress: look again shortly so the bars move.
-  if (s.apps.some((a) => a.state === "installing")) timer = setTimeout(load, 2000);
+  if (s.apps.some((a) => a.state === "installing" && !a.restart)) timer = setTimeout(load, 2000);
 }
 
 async function start() {
@@ -335,6 +472,7 @@ async function start() {
   });
   $("unapproved").addEventListener("change", () => {
     view.unapproved = $("unapproved").checked;
+    view.history = false;
     view.offset = 0;
     banner(null);
     load();
@@ -342,11 +480,12 @@ async function start() {
   $("prev").onclick = () => { view.offset = Math.max(0, view.offset - PAGE); load(); main.scrollTo(0, 0); };
   $("next").onclick = () => { view.offset += PAGE; load(); document.querySelector("main").scrollTo(0, 0); };
   $("refresh").onclick = () => { banner(null); load(); };
-  // Lab screenshots and links: ?q=, ?filter=, ?unapproved=1
+  // Lab screenshots and links: ?q=, ?filter=, ?unapproved=1, ?history=1
   const u = new URLSearchParams(location.search);
   if (u.get("q")) { view.query = u.get("q"); $("search").value = view.query; }
   if (u.get("filter")) view.filter = u.get("filter");
-  if (u.get("unapproved") === "1") { view.unapproved = true; $("unapproved").checked = true; }
+  if (u.get("history") === "1") view.history = true;
+  else if (u.get("unapproved") === "1") { view.unapproved = true; $("unapproved").checked = true; }
   load();
   $("search").focus();
 }

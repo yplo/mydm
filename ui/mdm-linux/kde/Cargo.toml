@@ -1,0 +1,22 @@
+[package]
+name = "mdm-kde"
+description = "MyDM App Store and MyDM window for KDE Plasma (Qt 6, Kirigami)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "mydm-kde"
+path = "src/main.rs"
+
+[dependencies]
+mdm-core = { path = "../../../server/crates/mdm-core" }
+mdm-ui-core = { path = "../../mdm-ui-core" }
+mdm-linux-common = { path = "../common" }
+base64 = "0.22"
+serde_json = "1"
+
+[build-dependencies]
+cc = "1"
+pkg-config = "0.3"

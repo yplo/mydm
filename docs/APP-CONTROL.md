@@ -168,11 +168,11 @@ The app's page (**Apps → Catalog**, open the app) shows the chain under **App 
 
 A file name alone never approves anything. Tick **Only files not approved** to see just the deviations.
 
-![Approved files of Firefox on a list, each with its hash, version and signer](images/console-app-control-files.png)
+![Approved files on a list: the programs of 7-Zip, each with its version and hash](images/console-app-control-files.png)
 
 The app's own page (**Apps → Catalog**, then the app) shows the same files as one tree, merged from all devices, under **Files on all devices**, with every version found at each path and how many devices have it:
 
-![The merged file tree of Firefox on its page](images/console-app-files.png)
+![The merged file tree of Notepad++ on its page](images/console-app-files.png)
 
 **Files added or changed after the install** (Windows) are not covered by the app's approval. Devices block them where the list is enforced, and they appear here marked **Added or changed after the install**, usually within about an hour: the agent looks through the folders every hour and reports a new file at once. Click **Approve** to add the file's hash to the list, then publish the list and the policies that use it. **Refuse** keeps it blocked and ends the warning. With the rule **Learned from install traces** (next section), MyDM approves a file itself once enough devices have had it for long enough.
 

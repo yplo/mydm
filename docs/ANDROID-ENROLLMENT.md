@@ -8,7 +8,7 @@ How a phone or tablet joins MyDM, in one of three modes:
 | **Company-owned with a work profile** | The organisation, with personal use allowed | The work profile, plus device-wide security on the personal side (Android 11 or later) | QR code on a factory-reset phone (option A) |
 | **Personal phone with a work profile** (BYOD) | The person | Only the work profile; the personal side stays private | A link or QR code the person opens on their own phone (option C) |
 
-AMAPI mode comes later (README phase 13).
+AMAPI mode comes later (phase 13 of [`PLAN.md`](../PLAN.md)).
 
 <!-- toc:begin -->
 **Contents**

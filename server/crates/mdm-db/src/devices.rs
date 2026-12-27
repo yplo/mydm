@@ -155,13 +155,76 @@ pub struct DeviceFilter<'a> {
     /// Devices that should hold something else than `policy_sha256` (their person's user groups
     /// add policies), and the hash each should hold.
     pub policy_own: (&'a [Uuid], &'a [String]),
+    /// Only live devices with this app or product installed, as the page that counts them does.
+    pub installed: Installed<'a>,
+    /// Only active devices whose agent has this version ([`crate::agent_updates::version_counts`]).
+    pub agent_version: Option<&'a str>,
+}
+
+/// An installed app of the device list's filter: what a version with a number of devices on an
+/// app's page, in the installed apps or in the security tools opens.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Installed<'a> {
+    /// The app as devices report it ([`crate::inventory::installed_apps`]).
+    pub app_key: Option<&'a str>,
+    /// The tracked app that installed apps are linked to.
+    pub source_id: Option<Uuid>,
+    /// The catalog app, where MyDM installed it ([`crate::inventory::installs_of`]).
+    pub app_id: Option<Uuid>,
+    /// The security product ([`crate::security_tools::fleet`]).
+    pub security_product: Option<&'a str>,
+    /// With one of the others: only this version; empty for devices that report none.
+    pub version: Option<&'a str>,
+}
+
+impl Installed<'_> {
+    /// Whether an app or a product is named.
+    pub fn is_set(&self) -> bool {
+        self.app_key.is_some()
+            || self.source_id.is_some()
+            || self.app_id.is_some()
+            || self.security_product.is_some()
+    }
+}
+
+/// The name of the app or product a list is filtered by, as devices of these groups (`None`:
+/// all) report it, or as the catalog has it. `None` when there is none.
+pub async fn installed_name(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    groups: Option<&[Uuid]>,
+    platform: Option<&str>,
+    f: &Installed<'_>,
+) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar(
+        "SELECT coalesce(
+            (SELECT max(a.name) FROM device_apps a JOIN devices d ON d.id = a.device_id
+              WHERE d.tenant_id = $1 AND d.status <> 'retired' AND a.app_key = $4
+                AND ($2::uuid[] IS NULL OR d.device_group_id = ANY($2))
+                AND ($3::text IS NULL OR d.platform = $3)),
+            (SELECT max(t.name) FROM device_security_tools t JOIN devices d ON d.id = t.device_id
+              WHERE d.tenant_id = $1 AND d.status <> 'retired' AND t.product_key = $5
+                AND ($2::uuid[] IS NULL OR d.device_group_id = ANY($2))
+                AND ($3::text IS NULL OR d.platform = $3)),
+            (SELECT c.name FROM apps c WHERE c.tenant_id = $1 AND c.id = coalesce($6,
+                (SELECT s.app_id FROM app_sources s WHERE s.tenant_id = $1 AND s.id = $7))))",
+    )
+    .bind(tenant_id)
+    .bind(groups)
+    .bind(platform)
+    .bind(f.app_key)
+    .bind(f.security_product)
+    .bind(f.app_id)
+    .bind(f.source_id)
+    .fetch_one(pool)
+    .await
 }
 
 /// How a device's reported merged policy compares with the one it should hold. A device that
 /// never reported one is `not_reported`, never out of sync.
 pub const POLICY_HOLD: &[&str] = &["in_sync", "not_yet_applied", "not_reported"];
 
-/// The filter of [`list`] and [`counts`]: `$2`–`$26` bound by [`bind_filter`] (`$5` cursor,
+/// The filter of [`list`] and [`counts`]: `$2`–`$32` bound by [`bind_filter`] (`$5` cursor,
 /// `$6` limit and `$12` offset are used by `list` only). The state and last-contact filters are
 /// the home page's own expressions, so a list opened from a tile counts what the tile counted.
 static FILTER: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
@@ -183,7 +246,23 @@ static FILTER: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
                       WHEN merged_policy_sha256 = coalesce(
                            (SELECT o.sha FROM unnest($25::uuid[], $26::text[]) o(id, sha)
                              WHERE o.id = devices.id), $24) THEN 'in_sync'
-                      ELSE 'not_yet_applied' END))",
+                      ELSE 'not_yet_applied' END))
+            AND (($27::text IS NULL AND $28::uuid IS NULL AND $29::uuid IS NULL)
+                 OR (status <> 'retired' AND EXISTS (
+                     SELECT 1 FROM device_apps a
+                      WHERE a.device_id = devices.id
+                        AND ($27 IS NULL OR a.app_key = $27)
+                        AND ($28 IS NULL OR EXISTS (
+                             SELECT 1 FROM app_inventory_links l
+                              WHERE l.tenant_id = $1 AND l.source_id = $28
+                                AND l.platform = devices.platform AND l.app_key = a.app_key))
+                        AND ($29 IS NULL OR (a.catalog_app_id = $29 AND a.origin = 'mdm'))
+                        AND ($31::text IS NULL OR coalesce(a.version, '') = $31))))
+            AND ($30::text IS NULL OR (status <> 'retired' AND EXISTS (
+                 SELECT 1 FROM device_security_tools t
+                  WHERE t.device_id = devices.id AND t.product_key = $30
+                    AND ($31 IS NULL OR coalesce(t.version, '') = $31))))
+            AND ($32::text IS NULL OR (status = 'active' AND agent_version = $32))",
         crate::dashboard::STATE_SQL,
         crate::dashboard::seen_sql("$15"),
         crate::compliance::NO_RESULTS_SQL,
@@ -242,6 +321,12 @@ fn bind_filter<'q, O>(
         .bind(f.policy_sha256)
         .bind(f.policy_own.0)
         .bind(f.policy_own.1)
+        .bind(f.installed.app_key)
+        .bind(f.installed.source_id)
+        .bind(f.installed.app_id)
+        .bind(f.installed.security_product)
+        .bind(f.installed.version)
+        .bind(f.agent_version)
 }
 
 pub async fn list(

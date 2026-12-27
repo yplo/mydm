@@ -12,7 +12,7 @@
 //! a small page on a loopback port, opened as an app window of Edge or Chromium (`--app`), or in
 //! the default browser, or on Linux without one in a window of its own (`open_page.rs`). The page never talks to the agent: it calls this server, which turns
 //! each call into one `agent_local@1` request of a fixed shape (`store_list`, `store_icon`,
-//! `install_app`, `store_catalog`, `store_request`), so the page can do nothing the tray can't.
+//! `store_history`, `install_app`, `store_catalog`, `store_request`), so the page can do nothing the tray can't.
 //!
 //! Who may use the server: only the browser the tray opened. The tray mints a launch token per
 //! opening (single use, valid for two minutes), the page's first load trades it for a session
@@ -37,6 +37,9 @@ use std::time::{Duration, Instant};
 const PAGE: &str = include_str!("store/store.html");
 const SCRIPT: &str = include_str!("store/store.js");
 const STYLE: &str = include_str!("store/store.css");
+/// The flat MyDM icon, for light and for dark pages.
+const LOGO_LIGHT: &[u8] = include_bytes!("../../assets/mydm-light-56.png");
+const LOGO_DARK: &[u8] = include_bytes!("../../assets/mydm-dark-56.png");
 /// The information window as a page (Linux; `info.rs`).
 const INFO_PAGE: &str = include_str!("store/info.html");
 const INFO_SCRIPT: &str = include_str!("store/info.js");
@@ -122,6 +125,10 @@ fn open_with(cmds: Option<Sender<Cmd>>) -> Result<()> {
         });
         return Ok(());
     }
+    #[cfg(unix)]
+    if crate::native::open(&["--store"]).is_ok() {
+        return Ok(());
+    }
     open_web(cmds)
 }
 
@@ -136,14 +143,18 @@ fn open_web(cmds: Option<Sender<Cmd>>) -> Result<()> {
     open_page(cmds, "/")
 }
 
-/// The information window as a page on this server (Linux), on `tab` (`info::TABS`). On Linux this
-/// and `open` may take a few seconds.
+/// The information window on `tab` (`info::TABS`), on Linux: the desktop's own app, else a page on
+/// this server. This and `open` may take a few seconds there.
 pub fn open_info(cmds: Option<Sender<Cmd>>, tab: &str) -> Result<()> {
     let tab = if crate::info::TABS.contains(&tab) {
         tab
     } else {
         "status"
     };
+    #[cfg(unix)]
+    if crate::native::open(&["--info", tab]).is_ok() {
+        return Ok(());
+    }
     open_page(cmds, &format!("/info?tab={tab}"))
 }
 
@@ -160,7 +171,7 @@ fn open_page(cmds: Option<Sender<Cmd>>, target: &str) -> Result<()> {
 }
 
 /// `mdm-tray --store` (the Start menu's "MyDM App Store"): the WinUI 3 store where it runs,
-/// otherwise the web store, served until it has been idle for 15 minutes.
+/// on Linux the desktop's own app where it is installed (`native.rs`), otherwise the web store, served until it has been idle for 15 minutes.
 pub fn run_standalone() -> std::process::ExitCode {
     #[cfg(windows)]
     if let Some(app) = winui_app() {
@@ -181,6 +192,10 @@ pub fn run_standalone() -> std::process::ExitCode {
                 std::process::ExitCode::FAILURE
             }
         };
+    }
+    #[cfg(unix)]
+    if crate::native::open(&["--store"]).is_ok() {
+        return std::process::ExitCode::SUCCESS;
     }
     if let Err(e) = open_web(None) {
         eprintln!("mdm-tray: {e:#}");
@@ -512,6 +527,8 @@ impl Server {
                 &[],
                 STYLE.as_bytes(),
             ),
+            ("GET", "/logo-light.png") => respond(&mut c, "200 OK", "image/png", &[], LOGO_LIGHT),
+            ("GET", "/logo-dark.png") => respond(&mut c, "200 OK", "image/png", &[], LOGO_DARK),
             ("GET", "/api/strings") => respond(
                 &mut c,
                 "200 OK",
@@ -633,6 +650,13 @@ impl Server {
                 r.limit = num("limit");
                 r
             }
+            "history" => {
+                let mut r = request(Op::StoreHistory);
+                r.query = text("query", mdm_core::store::MAX_QUERY);
+                r.offset = num("offset");
+                r.limit = num("limit");
+                r
+            }
             "catalog" => {
                 let mut r = request(Op::StoreCatalog);
                 r.query = text("query", mdm_core::store::MAX_QUERY);
@@ -643,6 +667,11 @@ impl Server {
             "install" => {
                 let mut r = request(Op::InstallApp);
                 r.id = text("id", 200);
+                r
+            }
+            "restart" => {
+                let mut r = request(Op::RestartNow);
+                r.others_ok = b["others_ok"].as_bool().unwrap_or(false);
                 r
             }
             "request" => {

@@ -1,13 +1,14 @@
 # Changelog
 
 What changed in each MyDM release, newest first. Releases are named by date (`yy.m.d`, Singapore
-time; [`AGENTS.md`](AGENTS.md) §5 "Releases and publishing"). What an admin must do when upgrading
+time; [`docs/RELEASING.md`](docs/RELEASING.md)). What an admin must do when upgrading
 is in [`docs/UPGRADING.md`](docs/UPGRADING.md); the full list of features is in
 [`FEATURES.md`](FEATURES.md). The GitHub Release of each version starts with its section here.
 
 <!-- toc:begin -->
 **Contents**
 
+- [26.12.28](#261228)
 - [26.12.27](#261227)
 - [26.12.26](#261226)
 - [26.12.24](#261224)
@@ -18,6 +19,82 @@ is in [`docs/UPGRADING.md`](docs/UPGRADING.md); the full list of features is in
 - [26.12.16](#261216)
 - [26.12.15](#261215)
 <!-- toc:end -->
+
+## 26.12.28
+
+The App Store on devices has a history of what was installed, updated and removed, lists the computer's
+Windows updates, and finishes installations that need a restart. GNOME, KDE and Xfce get real Linux apps.
+MyDM can remove more Windows programs, antivirus trials included.
+
+Upgrading from 26.12.27 runs by itself, with one database migration. Make new install commands under
+**Enrollment**: commands copied before stop working once the server offers the new agent packages, as
+after every agent update. If you sign agent releases yourself, sign the new Linux app packages with
+them. The details are in
+[`docs/UPGRADING.md`](https://github.com/yplo/mydm/blob/main/docs/UPGRADING.md#261228).
+
+**If you added an F-Droid app by hand** because the catalog refused it (a known problem of 26.12.27): it
+doesn't move to new versions by itself. Publish the policy without that setting, add the app from the
+catalog, and only then move the device groups to the newest version.
+
+**Known problem:** when many devices enroll at the same moment with the same enrollment code, they block each
+other, and most get an error after about 30 seconds. In a test, 75 of 500 simulated devices got through in
+ten minutes. Older releases have this too. Until it is fixed, enroll about ten devices at a time, fewer
+if you lowered `MDM_DB_CONNECTIONS`, and enroll a device that got the error again. Devices that are
+enrolled already aren't affected.
+
+**Known problem:** in a wide or maximized window on Windows 10 and 11, the MyDM window's content isn't
+centred, and it moves sideways when you change the view.
+
+**Known problem:** app icons in the App Store and the MyDM window look blurred on Windows displays scaled
+above 100 %.
+
+**Not tested yet:** removing a real McAfee trial, and the history in the older App Store window on real
+Windows 7 and 8 computers.
+
+**App Store on devices**
+
+- **History:** the App Store on Windows, Linux and Android lists what was installed, updated and removed
+  on the device in the last year. It starts with the agent's update and stays on the device.
+  ([guide](https://github.com/yplo/mydm/blob/main/docs/APP-STORE.md#history))
+- **Apps that need a restart are finished after it:** the App Store shows that the app waits and offers
+  **Restart now**. The new policy setting **App installs at startup and their restarts** can restart by
+  itself after a warning, and on Windows install missing required apps and Windows updates before anyone
+  signs in. Without that setting no computer restarts by itself.
+  ([guide](https://github.com/yplo/mydm/blob/main/docs/APP-STORE.md#apps-that-need-a-restart))
+- **Windows updates are listed** below the apps: those that wait, are being installed or failed, and the
+  latest installed ones. The list is for information only.
+- **Clearer reasons when an install fails,** in the person's language, also while the next try waits.
+- **Choose how apps are shown** on Windows: large icons, tiles, a list or details.
+- **Icons for drivers, firmware** and three more kinds of apps, in every icon set.
+- **Install starts within seconds** (fix): an app asked for within ten seconds of a refresh or of another
+  app could wait up to five minutes.
+
+**Windows**
+
+- **More programs can be removed:** a policy can give the switches for an uninstaller that asks questions.
+  Antivirus trials that refuse a silent removal are offered to the person at the PC, with a policy
+  template for them and McAfee's own removal tool.
+  ([guide](https://github.com/yplo/mydm/blob/main/docs/ANTIVIRUS.md#remove-a-trial-that-came-with-the-pc))
+- **Apps installed for one person instead of everyone** are recognized. An app a policy installs for all
+  users is then installed for everyone, also with policies you already have.
+- **MyDM in the Start menu opens the new window,** as the tray icon does (fix).
+- **Windows 7 devices no longer get stuck after enrolling** (fix): on some computers with a real graphics
+  driver the agent stopped in its first round until the next restart.
+
+**Linux**
+
+- **Apps for GNOME, KDE and Xfce:** the App Store and the MyDM window are now apps of the desktop. Devices
+  with the tray get the one that fits by themselves; KDE needs Plasma 6, and other desktops keep the pages.
+  ([guide](https://github.com/yplo/mydm/blob/main/docs/WINDOWS-LINUX.md#apps-for-gnome-kde-and-xfce))
+
+**Server and console**
+
+- **F-Droid and Google Play apps can be added to a policy from the catalog again** (fix). Both were known
+  problems of 26.12.27.
+- **Installed apps are a view of the catalog:** **Apps → Catalog → On devices** replaces **Apps →
+  Installed**. An app's version opens the devices that have it, and **Track** and **Link to package** are
+  in a device's software list too.
+- **More Linux apps show their icon,** also packages that only bring an old picture format.
 
 ## 26.12.27
 

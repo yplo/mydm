@@ -761,6 +761,7 @@ pub async fn check_settings(
     crate::scripts::stamp(st, &mut settings).await?;
     crate::user_sync_apps::stamp(st, &mut settings).await?;
     let mut problems = crate::cert_names::stamp(&mut settings);
+    problems.extend(crate::removal_tools::stamp(st, &mut settings).await?);
     problems.extend(crate::sso::device::stamp(st, &mut settings));
     problems.extend(helm);
     problems.extend(crate::cert_trust::check(st, id, &settings).await?.problems);

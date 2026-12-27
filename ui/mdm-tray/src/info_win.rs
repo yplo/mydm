@@ -100,6 +100,21 @@ fn code_tone(c: isize) -> Option<&'static str> {
         .filter(|t| !t.is_empty())
 }
 
+/// Windows 10 1809 and later: start the WinUI 3 window of the store app (`--info <tab>`; a second
+/// start brings the open one forward). False where it can't run, so the caller opens this native
+/// one. `MDM_INFO_WIN32` keeps the native window (lab comparisons).
+fn winui(tab: &str) -> bool {
+    if std::env::var_os("MDM_INFO_WIN32").is_some() {
+        return false;
+    }
+    crate::store::winui_app().is_some_and(|app| {
+        std::process::Command::new(app)
+            .args(["--info", tab])
+            .spawn()
+            .is_ok()
+    })
+}
+
 /// Open the window on `tab` (`status`, `settings`, `sync`, `about`), or bring the open one to the
 /// front on that tab: the WinUI 3 window where it runs, else this native one. Returns at once; the
 /// window runs on its own thread. With `MDM_STORE_WEB` set (as for the store) it opens the page
@@ -108,18 +123,8 @@ pub fn show(tab: &str) {
     if std::env::var_os("MDM_STORE_WEB").is_some() && crate::store::open_info(None, tab).is_ok() {
         return;
     }
-    // Windows 10 1809 and later: the WinUI 3 window of the store app (`--info <tab>`; a second
-    // start brings the open one forward). `MDM_INFO_WIN32` keeps this window (lab comparisons).
-    if std::env::var_os("MDM_INFO_WIN32").is_none() {
-        if let Some(app) = crate::store::winui_app() {
-            if std::process::Command::new(app)
-                .args(["--info", tab])
-                .spawn()
-                .is_ok()
-            {
-                return;
-            }
-        }
+    if winui(tab) {
+        return;
     }
     *ASKED.lock().unwrap_or_else(|e| e.into_inner()) = tab.to_string();
     {
@@ -142,7 +147,16 @@ pub fn show(tab: &str) {
     });
 }
 
-/// `mydm-tray --details` / `--about` while a tray already runs: the window alone, until closed.
+/// `mydm-tray --details` while a tray already runs (the Start menu's MyDM entry): the same window
+/// as from the tray's menu, the native one until it is closed.
+pub fn once(tab: &str) -> anyhow::Result<()> {
+    if winui(tab) {
+        return Ok(());
+    }
+    run(tab)
+}
+
+/// The native window alone, until closed (`mydm-tray --info <tab>`, and where WinUI 3 can't run).
 pub fn run(tab: &str) -> anyhow::Result<()> {
     let r = unsafe { open(tab) };
     *WINDOW.lock().unwrap_or_else(|e| e.into_inner()) = 0;
@@ -295,7 +309,7 @@ unsafe fn icons() -> HIMAGELIST {
     let c = GetSysColor(COLOR_HOTLIGHT);
     let rgb = (c as u8, (c >> 8) as u8, (c >> 16) as u8);
     for name in ICONS {
-        let px = crate::info_icons::render(name, size as u32, rgb);
+        let px = mdm_ui_core::info_icons::render(name, size as u32, rgb);
         let (bmp, bits) = dib(size, size);
         if bmp.is_null() {
             continue;

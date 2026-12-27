@@ -110,6 +110,21 @@ pub fn is_desktop_addon(k: &str) -> bool {
     k.contains("-desktop-")
 }
 
+/// The desktops with an app of their own (docs/design/native-linux-apps.md).
+pub const DESKTOP_APPS: [&str; 3] = ["gnome", "kde", "xfce"];
+
+/// A package key of a desktop's own app: `<deb|rpm>-desktop-<gnome|kde|xfce>_<x86_64|aarch64>`.
+/// The install scripts leave these out: the agent installs them once it runs. One token after
+/// `desktop-`, so servers and release tools from before them accept an agent index that lists them
+/// and don't take them for an agent without its desktop add-on.
+pub fn is_desktop_app(k: &str) -> bool {
+    let rest = k
+        .strip_prefix("deb-desktop-")
+        .or_else(|| k.strip_prefix("rpm-desktop-"));
+    rest.and_then(|r| r.split_once('_'))
+        .is_some_and(|(d, arch)| DESKTOP_APPS.contains(&d) && matches!(arch, "x86_64" | "aarch64"))
+}
+
 /// Render both scripts for `packages` (package key → SHA-256 hex). Invalid entries are skipped.
 /// `allow_unsigned_msi`: install.ps1 takes an MSI without an Authenticode signature, with a
 /// warning; its hash must match in any case, and a signature that isn't valid is always refused.
@@ -440,6 +455,17 @@ mod tests {
             "deb-desktop",
         ] {
             assert!(!is_package_key(bad), "{bad}");
+        }
+        for (k, app) in [
+            ("deb-desktop-gnome_x86_64", true),
+            ("rpm-desktop-kde_aarch64", true),
+            ("deb-desktop-xfce_i686", false),
+            ("suse-desktop-gnome_x86_64", false),
+            ("deb-desktop-lxqt_x86_64", false),
+            ("deb-desktop-x86_64", false),
+        ] {
+            assert_eq!(is_desktop_app(k), app, "{k}");
+            assert!(!(app && is_package_key(k)), "{k}");
         }
         assert!(!is_desktop_addon("deb-x86_64"));
         assert!(is_package_key("msi-win7_x86_64") && is_package_key("msi-win7_i686"));

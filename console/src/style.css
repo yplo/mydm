@@ -1094,10 +1094,12 @@ pre {
   margin: 0 4px;
 }
 a.tag {
+  color: var(--accent);
   text-decoration: none;
   margin: 2px;
 }
 a.tag:hover {
+  text-decoration: underline;
   background: var(--hover);
 }
 .impact {
@@ -1243,6 +1245,15 @@ h3 .platforms {
   flex: 1 1 12rem;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+/* What to do with an installed app, one under the other; a narrow table never breaks the words. */
+.app-actions {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+}
+.app-actions button {
+  white-space: nowrap;
 }
 .setting-head {
   display: flex;
@@ -4622,9 +4633,16 @@ td.feed-address {
   .app-catalog .row-actions {
     white-space: normal;
   }
-  .app-catalog .row-actions > button:first-child {
+  .app-catalog .row-actions > button:first-child:not([aria-haspopup]) {
     width: 158px;
     justify-content: center;
+  }
+  .installed-apps td:not(:first-child),
+  .installed-apps .small-text {
+    overflow-wrap: anywhere;
+  }
+  .installed-apps :is(.tag, th) {
+    white-space: nowrap;
   }
   /* Where the table still scrolls sideways, the buttons stay in view. */
   .app-catalog :is(th, td):last-child:not([colspan]) {
@@ -4637,6 +4655,85 @@ td.feed-address {
   }
   .app-catalog tr.click:hover > td:last-child {
     background: linear-gradient(var(--hover), var(--hover)), var(--surface);
+  }
+}
+@media (min-width: 701px) and (max-width: 1200px) {
+  .installed-apps .row-actions > button:first-child:not([aria-haspopup]) {
+    width: 138px;
+  }
+}
+/* The catalog by the room it has, not the window: it gives up space until all columns fit, so the
+   buttons, which stay in place, never cover the policies. */
+.table-scroll:has(> .app-catalog:not(.installed-apps)) {
+  container-type: inline-size;
+}
+@media (min-width: 701px) {
+  @container (max-width: 960px) {
+    .app-catalog:not(.installed-apps) :is(th, td) {
+      padding-inline: 6px;
+    }
+    .app-catalog .version-cell .mono {
+      overflow-wrap: anywhere;
+    }
+    .app-catalog:not(.installed-apps) .device-cell {
+      gap: 6px;
+    }
+    .app-catalog:not(.installed-apps) tr.app-member > td:first-child:not(:has(> input)),
+    .app-catalog:not(.installed-apps) tr.app-member > td:has(> input) + td {
+      padding-left: 80px;
+    }
+    .app-catalog:not(.installed-apps) .row-actions {
+      align-items: center;
+    }
+    .app-catalog:not(.installed-apps) .row-actions > button:first-child:not([aria-haspopup]) {
+      width: 148px;
+      padding-inline: 8px;
+    }
+  }
+  /* Narrower still: platforms as icons (their name is the tooltip), words without
+     icons, and the menu under the button. */
+  @container (max-width: 800px) {
+    .app-catalog .platform-name {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+    .app-catalog:not(.installed-apps) :is(th, td) {
+      padding-inline: 5px;
+    }
+    .app-catalog:not(.installed-apps) .row-icon {
+      width: 24px;
+      height: 24px;
+    }
+    .app-catalog:not(.installed-apps) .entry-toggle {
+      width: 24px;
+      padding-inline: 0;
+    }
+    .app-catalog:not(.installed-apps) tr.app-member > td:first-child:not(:has(> input)),
+    .app-catalog:not(.installed-apps) tr.app-member > td:has(> input) + td {
+      padding-left: 65px;
+    }
+    .app-catalog:not(.installed-apps) thead th {
+      font-size: 0.68rem;
+      letter-spacing: 0;
+    }
+    .app-catalog:not(.installed-apps) :is(.chip, .row-actions > button:first-child:not([aria-haspopup])) > svg {
+      display: none;
+    }
+    .app-catalog:not(.installed-apps) .chips {
+      min-width: 104px;
+    }
+    .app-catalog:not(.installed-apps) .row-actions {
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 6px;
+    }
+    .app-catalog:not(.installed-apps) .row-actions > button:first-child:not([aria-haspopup]) {
+      width: 114px;
+    }
   }
 }
 /* The dialogs for the ticked apps (bulkDialogs.tsx). */

@@ -122,6 +122,10 @@ fn kind_icon(id: &str) -> &'static str {
 pub struct Info {
     pub title: String,
     pub tabs: Vec<Tab>,
+    /// How the apps on the Settings page can be shown (`mydm-tray --info-json` fills it in for
+    /// the WinUI 3 window; the other windows show their rows as they are).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub views: Option<crate::view::ViewMenu>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -336,6 +340,7 @@ pub fn build(status: Option<&Status>, sync: Option<&SyncSummary>, now: DateTime<
     Info {
         title: "MyDM".to_string(),
         tabs,
+        views: None,
     }
 }
 
@@ -560,7 +565,7 @@ fn short(d: &str) -> String {
 /// Why a setting needs attention, or whom to ask where the policy keeps the reason back.
 fn reason(x: &SettingStatus) -> String {
     match &x.detail {
-        Some(d) => short(d),
+        Some(d) => short(&text::failure(d)),
         None => tr("Contact your IT support to find out why."),
     }
 }

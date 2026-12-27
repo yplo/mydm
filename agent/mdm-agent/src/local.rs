@@ -271,6 +271,14 @@ impl Local {
                 },
                 Err(m) => Response::error(v, "unavailable", m),
             },
+            Op::StoreHistory => match self.store_history(&req) {
+                Ok(p) => Response {
+                    v,
+                    history: Some(p),
+                    ..Default::default()
+                },
+                Err(m) => Response::error(v, "unavailable", m),
+            },
             Op::StoreIcon => match self.store_icon(
                 req.id.as_deref().unwrap_or_default(),
                 req.desktop.as_deref(),
@@ -448,6 +456,20 @@ impl Local {
                 },
                 Err(e) => Response::error(v, "not_offered", e),
             },
+            Op::RestartNow => {
+                match crate::store_restart::restart_now(
+                    &self.dir,
+                    self.sys.as_ref(),
+                    caller,
+                    req.others_ok,
+                ) {
+                    Ok(()) => Response {
+                        v,
+                        ..Default::default()
+                    },
+                    Err((code, text)) => Response::error(v, code, text),
+                }
+            }
             Op::SetStartupPin => match self.set_startup_pin(
                 req.pin.as_ref().map(|p| p.0.as_str()),
                 req.passphrase.as_ref().map(|p| p.0.as_str()),
@@ -689,13 +711,7 @@ impl Local {
         let new = crate::appstore::request(&self.dir, &merged, id, caller)?;
         if new {
             tracing::info!(app = id, by = caller, "app store install requested");
-            // Same limit as sync_now: a burst of requests starts one round, the rest wait for it
-            // (each id is recorded once, so requests stay as few as the store's apps).
-            let mut last = self.last_sync_now.lock().unwrap_or_else(|e| e.into_inner());
-            if !last.is_some_and(|t| t.elapsed() < SYNC_NOW_EVERY) {
-                *last = Some(Instant::now());
-                self.nudge.notify_one();
-            }
+            self.nudge_soon();
         }
         Ok(InstallAccepted {
             queued: true,
@@ -953,6 +969,7 @@ impl Local {
         }
         let mut apps = crate::appstore::list(&st, &merged, &crate::appstore::load(&self.dir));
         apps.extend(crate::appstore::list_required(&st, &merged, &self.dir));
+        apps.extend(crate::store_updates::list(&st, &merged));
         let mut p = mdm_core::store::page(
             apps,
             req.query.as_deref().unwrap_or_default(),
@@ -969,6 +986,24 @@ impl Local {
         Ok(p)
     }
 
+    /// `store_history`: one page of what was installed, updated and removed here
+    /// (crate::store_history). Where the policy hides the settings from people, also what it
+    /// installs by itself stays out.
+    fn store_history(&self, req: &Request) -> Result<mdm_core::store::HistoryPage, &'static str> {
+        let (_, merged) = self.held()?;
+        let ui = ui_options(&merged);
+        if !ui.show_app_store {
+            return Err("the app store is turned off on this device");
+        }
+        Ok(mdm_core::store::history_page(
+            crate::store_history::entries(&self.dir, ui.show_settings != "off"),
+            req.query.as_deref().unwrap_or_default(),
+            crate::clock::now(),
+            req.offset.unwrap_or(0),
+            mdm_core::store::page_size(req.limit),
+        ))
+    }
+
     /// An app's icon, or with id `kind:<name>` one of the icons by kind (the policy's own picture
     /// for it, else the set's; added 5 Dec 2026, older agents answer nothing and clients use
     /// their bundled copy).
@@ -976,14 +1011,17 @@ impl Local {
         let (st, merged) = self.held().ok()?;
         let set = self.icon_set(&ui_options(&merged).store_icons, desktop);
         if let Some(kind) = id.strip_prefix("kind:") {
-            let s = mdm_core::store_icons::KINDS
-                .iter()
-                .chain(mdm_core::store_icons::EXTRA)
-                .find(|k| **k == kind)?;
+            let s = mdm_core::store_icons::known(kind)?;
             return Some(crate::appstore::kind_icon(&self.dir, &merged, s, set));
         }
         crate::appstore::icon(&self.dir, &merged, id, set)
             .or_else(|| crate::appstore::required_icon(&self.dir, &st, &merged, id, set))
+            .or_else(|| {
+                // A Windows update, or no longer offered, or never: the history still shows it.
+                let kind = crate::store_updates::icon_of(&st, &merged, id)
+                    .or_else(|| crate::store_history::icon_of(&self.dir, id))?;
+                Some(crate::appstore::kind_icon(&self.dir, &merged, kind, set))
+            })
     }
 
     /// The icon set for this device: on Linux `auto` follows the user's desktop as the tray
@@ -1118,6 +1156,30 @@ impl Local {
         }
     }
 
+    /// A round for a request that must not wait for the next poll. Same limit as `sync_now`: within
+    /// [`SYNC_NOW_EVERY`] of the last one it starts when that time is over, one for all requests
+    /// meanwhile.
+    fn nudge_soon(&self) {
+        let now = Instant::now();
+        let mut last = self.last_sync_now.lock().unwrap_or_else(|e| e.into_inner());
+        let at = match *last {
+            // One is planned already.
+            Some(t) if t > now => return,
+            Some(t) => now.max(t + SYNC_NOW_EVERY),
+            None => now,
+        };
+        *last = Some(at);
+        if at == now {
+            self.nudge.notify_one();
+            return;
+        }
+        let nudge = self.nudge.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(at - now);
+            nudge.notify_one();
+        });
+    }
+
     fn sync_now(&self) -> SyncAccepted {
         if self.syncing.load(Ordering::SeqCst) {
             return SyncAccepted {
@@ -1209,6 +1271,7 @@ impl Local {
                             .unwrap_or(false),
                     last: crate::netcheck::last_report(&self.dir),
                 });
+                s.startup_install = crate::store_restart::running(chrono::Utc::now());
                 s
             }
             Ok(None) => Status {
@@ -1396,8 +1459,16 @@ pub fn status_with(st: &State, syncing: bool, requests: &crate::appstore::Reques
         messages: vec![],
         // Filled by `Local::status_plain`, which knows whether a run is going.
         network_check: None,
+        // Filled by `Local::status_plain`.
+        startup_install: None,
         // Filled by `Local::status_for`.
         removal: None,
+        removal_tools: st
+            .applied
+            .iter()
+            .filter(|(k, _)| k.starts_with("windows.remove_apps"))
+            .flat_map(|(_, r)| crate::plugins::remove_apps::waiting(r))
+            .collect(),
     }
 }
 
@@ -2052,6 +2123,37 @@ pub(crate) mod win {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_install_right_after_a_sync_still_starts_a_round() {
+        let nudge = Arc::new(Notify::new());
+        let l = Local::new(
+            std::env::temp_dir(),
+            nudge.clone(),
+            Arc::new(crate::sys::FakeSys::new(mdm_core::Platform::Linux)),
+        );
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let round = |ms| {
+            rt.block_on(async {
+                tokio::time::timeout(Duration::from_millis(ms), nudge.notified())
+                    .await
+                    .is_ok()
+            })
+        };
+        l.nudge_soon();
+        assert!(round(50), "at once");
+        // As if that was almost ten seconds ago.
+        *l.last_sync_now.lock().unwrap() =
+            Some(Instant::now() - (SYNC_NOW_EVERY - Duration::from_millis(200)));
+        l.nudge_soon();
+        l.nudge_soon();
+        assert!(!round(50), "not so soon again");
+        assert!(round(5000), "but as soon as the time is over");
+        assert!(!round(300), "once for both");
+    }
 
     #[test]
     fn versions_and_bad_input() {

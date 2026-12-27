@@ -19,6 +19,23 @@ pub fn strings() -> Map<String, Value> {
         ("Installed", tr("Installed")),
         ("Available", tr("Available")),
         ("Updates", tr("Updates")),
+        ("History", tr("History")),
+        (
+            "What was installed, updated and removed on this device in the last year.",
+            tr("What was installed, updated and removed on this device in the last year."),
+        ),
+        (
+            "Nothing was installed, updated or removed yet.",
+            tr("Nothing was installed, updated or removed yet."),
+        ),
+        ("Today", tr("Today")),
+        ("Yesterday", tr("Yesterday")),
+        ("Updated", tr("Updated")),
+        ("Removed", tr("Removed")),
+        (
+            "Managed by your organization",
+            tr("Managed by your organization"),
+        ),
         ("Categories", tr("Categories")),
         ("All categories", tr("All categories")),
         ("Show unapproved apps", tr("Show unapproved apps")),
@@ -27,6 +44,19 @@ pub fn strings() -> Map<String, Value> {
         ("Open", tr("Open")),
         ("Installing…", tr("Installing…")),
         ("Try again", tr("Try again")),
+        ("Restart to finish", tr("Restart to finish")),
+        ("Restart to continue", tr("Restart to continue")),
+        ("Restart now", tr("Restart now")),
+        ("Restart the computer now?", tr("Restart the computer now?")),
+        (
+            "Save your work first. The installation goes on after the restart.",
+            tr("Save your work first. The installation goes on after the restart."),
+        ),
+        (
+            "Somebody else is signed in too and would lose unsaved work. Restart anyway?",
+            tr("Somebody else is signed in too and would lose unsaved work. Restart anyway?"),
+        ),
+        ("Restarting…", tr("Restarting…")),
         ("Update available", tr("Update available")),
         ("Not installed", tr("Not installed")),
         (
@@ -35,6 +65,7 @@ pub fn strings() -> Map<String, Value> {
         ),
         ("Waiting to be installed", tr("Waiting to be installed")),
         ("Failed: {reason}", tr("Failed: {reason}")),
+        ("Waiting to try again", tr("Waiting to try again")),
         ("Version {version}", tr("Version {version}")),
         (
             "Installed {installed}, offered {version}",
@@ -42,6 +73,8 @@ pub fn strings() -> Map<String, Value> {
         ),
         ("Driver update", tr("Driver update")),
         ("Firmware update", tr("Firmware update")),
+        ("Windows update", tr("Windows update")),
+        ("Windows updates", tr("Windows updates")),
         ("No apps match.", tr("No apps match.")),
         (
             "Your organization hasn't offered any apps yet.",
@@ -86,6 +119,11 @@ pub fn strings() -> Map<String, Value> {
             tr("The app store is turned off on this device."),
         ),
         ("Refresh", tr("Refresh")),
+        ("View", tr("View")),
+        ("Large icons", tr("Large icons")),
+        ("Tiles", tr("Tiles")),
+        ("List", tr("List")),
+        ("Details", tr("Details")),
         ("About MyDM", tr("About MyDM")),
         (
             "Source code and license on GitHub",
@@ -97,6 +135,10 @@ pub fn strings() -> Map<String, Value> {
         .into_iter()
         .map(|(k, v)| (k.to_string(), Value::String(v)))
         .collect();
+    // Why an app didn't install: the agent names the sentence and the store fills it in.
+    for k in mdm_core::store_failure::SENTENCES {
+        m.insert(k.into(), Value::String(tr(k)));
+    }
     // Not words but the About footer's facts (`crate::about`); keys start with `about.` so the
     // English-key test skips them.
     for (k, v) in [
@@ -106,6 +148,12 @@ pub fn strings() -> Map<String, Value> {
         ("about.url", crate::about::PROJECT_URL),
     ] {
         m.insert(k.into(), Value::String(v.into()));
+    }
+    // The language the words are in, for the dates of the history.
+    m.insert("about.lang".into(), Value::String(crate::i18n::language()));
+    // The person's View choice, when they made one (`crate::view`).
+    if let Some(v) = crate::view::saved(crate::view::Place::Store) {
+        m.insert("view.store".into(), Value::String(v.id().into()));
     }
     m
 }
@@ -119,7 +167,7 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner());
         crate::i18n::set_language("en");
         for (k, v) in super::strings() {
-            if k.starts_with("about.") {
+            if k.starts_with("about.") || k.starts_with("view.") {
                 continue;
             }
             assert_eq!(v.as_str(), Some(k.as_str()));

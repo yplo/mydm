@@ -12,6 +12,7 @@ import { usePaged } from "./readable";
 import { Empty, Note, Platforms, Section, Status } from "./ui";
 import type { Group, Overview, SourcePackage, SupportedOs } from "./updatesPage";
 import { t, tn } from "./i18n";
+import { AgentVersion } from "./onDevices";
 
 export interface StoredRelease {
   platform: string;
@@ -172,9 +173,7 @@ function UpdateAgents({ ov, busy, run, can }: { ov: Overview; busy: boolean; run
         <p className="small-text">
           {t("In use:")}{" "}
           {ov.versions.map((v) => (
-            <span key={`${v.platform}-${v.agent_version}`} className="tag">
-              {v.platform} {v.agent_version ?? "?"}: {tn(v.devices, "{n} device", "{n} devices")}
-            </span>
+            <AgentVersion key={`${v.platform}-${v.agent_version}`} v={v} />
           ))}
         </p>
       )}

@@ -148,7 +148,7 @@
   ],
   "not_yet": {
     "desktop.signin_factor@1": {
-      "freebsd": "the factor line of pam_mydm is written for Linux-PAM; OpenPAM is planned (TODO.md phase 18)"
+      "freebsd": "the factor line of pam_mydm is written for Linux-PAM; OpenPAM is planned (TODO.md, FreeBSD)"
     },
     "mdm.network_recovery@1": {
       "android": "being built on feature/untrusted-template (docs/design/network-troubleshooter.md)"
@@ -1462,6 +1462,22 @@
           "notes": "Asks the person before an update of an installed app and before a restart sent \"when allowed\": now, or later up to a few times, until a deadline with a countdown. Quiet when the device isn't in use (apps only); a computer nobody is signed in to restarts without asking. No restarts on work-profile phones. Linux: desktops only"
         },
         {
+          "type": "desktop.startup_install@1",
+          "title": "app installs at startup and their restarts",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "✓",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "✓",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "An app from the App Store that needs a restart goes on after it; with `automatic` the computer restarts by itself, and again at most three times while the system still asks. Before the sign-in with a full-screen progress view, and required apps and updates at every start, on Windows only; Linux installs in the background. Not lab-run yet"
+        },
+        {
           "type": "mdm.download_rules@1",
           "title": "downloads on roaming and metered networks",
           "support": {
@@ -2374,6 +2390,15 @@
       ],
       "images": [
         "docs/images/android-install-prompt-notification.png"
+      ]
+    },
+    {
+      "section": "Restarts for App Store installs",
+      "types": [
+        "desktop.startup_install@1"
+      ],
+      "guides": [
+        "docs/APP-STORE.md"
       ]
     },
     {

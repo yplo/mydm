@@ -378,7 +378,7 @@ The navigation on the left is a tree of six areas, and shows only what your role
 | **Devices** | All devices, Groups, Enrollment, Network boot (Machines, Hardware, Enrollment codes, Boot profiles, Boot images), Scripts |
 | **People** | Device users, User groups, Admin rights, Settings sync |
 | **Policies** | All policies, Admin Templates |
-| **Apps** | Catalog (all apps, waiting for approval, behind in a group, rollout paused, App Store requests), Feeds, Installed, Games, Web apps, App control (Lists, Training, Events, Requests, Quiet reporting), Agent packages, Driver updates |
+| **Apps** | Catalog (all apps, waiting for approval, behind in a group, rollout paused, App Store requests, on devices), Feeds, Games, Web apps, App control (Lists, Training, Events, Requests, Quiet reporting), Agent packages, Driver updates |
 | **Security** | Compliance (Profiles, By framework, Services, Evidence, Actions, Import), Security tools, Audit log |
 | **Settings** | Everything you configure, with [a tree of its own](#settings) |
 
@@ -1469,11 +1469,9 @@ Everything about apps is on one page, in the order you use it:
    its page, without regard to case, apps without one under **Other**), the feed each app comes from, **Add to tracked apps** (opens **Feeds**, where you
    pick apps to track or upload a package), the policies that use each app, **Add to policy**, and **Block** or
    **Unblock** and **Untrack** in the row's **…** menu. Open an app for its details, versions, quarantine, approval and rollout per group.
-   **Seen on devices, not in the catalog** lists what devices report that no catalog app stands
-   for, with how many devices have it: **Add to catalog** files it without a feed (Windows apps
-   by name, others by package), **Link to package** tracks it from a feed, and **Block** adds it
-   and blocks it. Above the list: what waits for approval, is behind in a group or is paused, and
-   the App Store requests. Tick apps to change [several at once](#several-apps-at-once).
+   Above the list: what waits for approval, is behind in a group or is paused, the App Store
+   requests, and **On devices**, the apps your devices have installed
+   ([below](#installed-apps-on-devices)). Tick apps to change [several at once](#several-apps-at-once).
 4. **Add to policy** (on a catalog row or an app's page): pick a policy and how the app reaches
    devices. This publishes a new signed version of the policy.
 5. **The policy's page**: assign the policy to device groups (**Device groups** section). The
@@ -1569,10 +1567,10 @@ reports show the same name and category everywhere. In the policy editor these f
 package's hash, size, architectures (and on Android its version code and signer), are shown
 read-only with a link to the app's page; they come from the app and the uploaded file.
 
-The other pages under **Apps** are **Feeds** (also the import of a list), **Installed** (what devices report), **Web apps**, **App control** and
+The other pages under **Apps** are **Feeds** (also the import of a list), **Web apps**, **App control** and
 **Agent packages**. The app blocklist is under **Settings → App updates**, and the approval rules for
 Windows updates are under **Settings → Windows update catalog**. Older addresses (`#/app-updates`, which opens **Waiting for
-approval**, `#/packages`, `#/web-apps`, `#/app-control`) open the matching page, and `#/app-update/<id>` opens the app's page.
+approval**, `#/packages`, `#/web-apps`, `#/app-control`) open the matching page, `#/apps/installed` opens the catalog's view **On devices**, and `#/app-update/<id>` opens the app's page.
 
 ![Apps: the catalog](images/console-apps.png)
 
@@ -1605,9 +1603,12 @@ VirusTotal; a feed you add yourself with a credential stays private.
 
 ![App feeds in Settings](images/console-settings-feeds.png)
 
-**Installed apps on devices** lists every app the devices report, collated across the fleet and
-split by platform (tabs), with how many devices have it and in which versions; click an app for the
-devices that have it. Each app shows its own icon once a device has sent it (agents from the next release
+#### Installed apps on devices
+
+**Apps → Catalog → On devices** lists every app the devices report, collated across the fleet,
+with how many devices have it and in which versions. Click a version, or the number of devices, for
+the device list with only those devices; click the app for their names. Search by name, or pick a platform. **Show** narrows the list to the apps
+**Not in the catalog** or **Not tracked yet**. Each app shows its own icon once a device has sent it (agents from the next release
 on; at most 20 new icons are asked for at a time), else MyDM's drawing for its name. Icons come from
 the devices, so they appear only in lists of installed apps, never in the catalog, a policy or an App
 Store; **Settings → Icons of installed apps** turns them off. System packages (the base OS) are hidden unless you tick **Include system
@@ -1618,10 +1619,26 @@ packages. Once an installed app linked to a tracked app has a catalog category, 
 list filters by the category of the catalog app each installed app is linked to; apps not linked
 count as **Other** (`GET /api/v1/installed-apps/links` carries it as `category`).
 
-![Installed apps on devices](images/console-installed-apps.png)
+![The view On devices in the catalog, with the menu of an app](images/console-installed-apps.png)
 
-**Tracked as** links a Windows or Linux app to a Chocolatey, NuGet or winget package, so it becomes a
-tracked app on the App updates page (quarantine, approval and rollout as for any tracked app).
+A version opens the device list with only the devices that have it:
+
+![The devices with one version of an app, opened from that version](images/console-devices-app-version.png)
+
+Each app has the button that fits it best, and the rest in its **…** menu:
+
+| Button | What it does | When it shows |
+| --- | --- | --- |
+| **Track** | Tracks the package MyDM found and links the app to it | A package fits, and you don't track it yet |
+| **Link** | Links the app to a package you track already | The package that fits is tracked |
+| **Add to catalog** | Files the app without a feed (Windows apps by name, others by package) | The catalog doesn't have it |
+| **Link to package**, **Other package** | Searches your feeds for a package | Windows and Linux apps that aren't linked |
+| **Block** | Adds the app to the catalog and blocks it | The catalog doesn't have it |
+| **Remove via policy** | Uninstalls it, see [below](#remove-an-installed-app-through-a-policy) | Apps MyDM can remove |
+
+The column **In the catalog** shows what an app is there. Linking ties a Windows or Linux app to a
+Chocolatey, NuGet or winget package, so it becomes a tracked app (quarantine, approval and rollout
+as for any tracked app).
 MyDM compares each app with your tracked apps and with the package lists of your feeds and shows
 what it found, for example "Looks like 7-Zip" with the package, its feed and version. For winget it also
 compares the key the installer left in Windows and the maker the installer names, so an app is found even
@@ -1634,16 +1651,18 @@ package IDs, since the community repository has no name search) and lists the ma
 with how well each matches. **Track and link** tracks the package with your default approval and
 quarantine (Settings, App updates), named after the installed app; you can also type a package ID,
 or link to an app already tracked (for example the x86 and x64 entries of one app). Once linked,
-the column shows the newest approved version and how many devices run something older. Tick **Only
-apps not tracked yet** to see what is left. Searching and linking need Owner or Admin (not limited
+the column shows the newest approved version and how many devices run something older. Pick **Show: Not tracked yet** to see what is left. Searching and linking need Owner or Admin (not limited
 to some groups) and are audited; on an offline server, type the package ID.
+
+The software list of a device's page (**Inventory**) has the same column for the apps of that device, with
+**Track**, **Link** and **Link to package** in it.
 
 ![Linking an installed app to a feed package](images/console-installed-apps-link.png)
 
 #### Remove an installed app through a policy
 
 **Remove via policy** uninstalls an app from the devices of a policy and keeps it uninstalled. The
-button is in **Apps → Installed**, in the catalog's **Seen on devices, not in the catalog**, and in the
+button is in the **…** menu of an app in **Apps → Catalog → On devices**, and in the
 software list of a device's page. The app needn't be in your catalog or come from a feed.
 
 1. Press **Remove via policy** at the app and choose the policy.
@@ -1658,7 +1677,7 @@ software list of a device's page. The app needn't be in your catalog or come fro
 
 | Devices | How the app is removed | Not removed |
 | --- | --- | --- |
-| Windows 10 and later | Windows Installer, or the quiet uninstaller the program registered | Programs without a quiet uninstaller, such as VLC and Google Chrome: the device reports *no silent uninstaller* |
+| Windows 10 and later | Windows Installer, or the quiet uninstaller the program registered | Programs whose uninstaller asks questions, unless you give switches (below) |
 | Linux | `apt-get`, `dnf`, `yum` or `zypper`; packages that need the app go with it | Parts of the system, see below |
 | FreeBSD | `pkg delete` | Parts of the system, see below |
 | Android | Uninstalled and blocked | Apps that belong to the system |
@@ -1666,7 +1685,41 @@ software list of a device's page. The app needn't be in your catalog or come fro
 On Linux and FreeBSD, MyDM takes a package for an app when it has a program in the desktop's menu, when
 MyDM knows it, or when it is in your catalog. It takes everything else for a part of the system and
 refuses to remove it. To remove a command-line tool, link it to its package
-first, with **Link to package** on **Apps → Installed**; that puts it in the catalog.
+first, with **Link to package** in **Apps → Catalog → On devices**; that puts it in the catalog.
+
+**Windows programs whose uninstaller asks questions**, such as VLC and Google Chrome, stay unless you say
+which switches make their uninstaller silent. The dialog asks for them when a device needs them, and fills
+them in where MyDM knows them (`/S` for the common NSIS uninstallers). Tick **Run its uninstaller as SYSTEM
+with these switches** to confirm. The device then:
+
+- runs it only when the program is installed for the whole PC and ordinary users can't change its files or
+  its entry in the registry. A program that leaves its folder open to everybody, as Steam does, stays, and
+  the device's page says why;
+- stops it after 30 minutes, and tries a failed one again after a day;
+- counts the program as removed only when Windows no longer lists it.
+
+Look the switches up at the program's maker and try them on one device first: a wrong switch can leave the
+uninstaller waiting for an answer nobody sees. To add switches to a program the policy removes already,
+press **Remove via policy** again. Agents older than this release report *no silent uninstaller*.
+
+**Antivirus trials** such as Norton, Avast, AVG, Kaspersky, ESET, Bitdefender and McAfee refuse to be removed silently,
+as a protection against malware. For them, and for any program without switches, tick **Where it can't be
+removed silently, ask the person at the PC to uninstall it**. On each PC:
+
+1. A message says that IT wants the program removed, once a day while it is there.
+2. The person opens **Remove Norton 360…** in the MyDM menu near the clock. Windows asks for an administrator,
+   so somebody without those rights needs IT to type a password.
+3. They follow the program's own uninstaller and restart the PC if it asks.
+4. At the next sync MyDM checks that the program is gone. Until then the policy shows as pending there.
+
+To remove them from many PCs at once, start a policy from the template **Remove antivirus trials (Windows)**.
+[What was tried with each product](ANTIVIRUS.md#remove-a-trial-that-came-with-the-pc) is in the antivirus guide.
+
+If McAfee's uninstaller fails, tick **Offer McAfee's own removal tool instead**. MyDM downloads the tool from
+McAfee and keeps it only when McAfee signed it. The first time, the dialog says that it is downloading; press
+**Remove app** again a minute later. The tool asks the person to type the characters of a picture. Without
+internet on the server, download it on another PC and give it to MyDM with
+`mydmctl apps removal-tools mcafee --file MCPR.exe`.
 
 If the policy installs or updates the app today, that entry is taken out of it. If another policy of the
 same group does, MyDM refuses and names that policy, because devices would install and remove the app in
@@ -1715,7 +1768,7 @@ enough free memory (about 1 GB), for a day at most. While any wait, **Packages w
 **Apps**, and on the app's own page, says which, why, and until when at the latest. **Read now** doesn't
 wait for a quiet server.
 
-![Packages waiting to be read, with the reason for each (here from 5 MB on)](images/console-packages-waiting.png)
+![Packages waiting to be read, with the reason for each (here from 60 MB on)](images/console-packages-waiting.png)
 
 MyDM keeps every size of an icon up to 512 pixels in its database and shows the sharpest one. When an
 app's icon changes, the App Stores on devices follow within minutes: MyDM publishes a new version of the

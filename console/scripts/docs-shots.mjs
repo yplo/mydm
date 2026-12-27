@@ -18,8 +18,9 @@
 //   {"click": "text", "in": "text of the row or section", "exact": true}   button, link, tab, summary or label
 //   {"type": ["label or placeholder", "text"]}   {"select": ["label", "value or text"]}   {"key": "Enter"}   {"focus": "label"}
 //   {"check": ["text of the row", …]}   {"scroll": "heading or text"}   {"top": true}   {"wait": milliseconds or "text to appear"}   {"clip": "heading of a section"}
+//   {"file": ["heading of the section", "file name"]}   a sample file from the folder FILES, for its file field
 import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { openConsole } from "./browser.mjs";
 
 const list = JSON.parse(readFileSync(new URL("./docs-shots.json", import.meta.url), "utf8")).shots;
@@ -99,7 +100,8 @@ async function route(text) {
       const j = await api("GET", `${path}?limit=500`);
       known[kind] = Array.isArray(j) ? j : j.items;
     }
-    const hit = known[kind].find((x) => label(x) === name);
+    // An app that several platforms have is named with its platform: {app:Firefox (windows)}.
+    const hit = known[kind].find((x) => label(x) === name || `${label(x)} (${x.platform})` === name);
     if (!hit) throw new Error(`no ${kind} named ${name} on this server`);
     r = r.replace(whole, hit.id);
   }
@@ -183,7 +185,7 @@ const faults = (see, standIns) => {
     const from = window.__shots[i.src];
     if (!standIns && i.classList.contains("app-icon") && from && !/^(W\/)?"?[0-9a-f]{64}/.test(from.etag) && !/\/content\/images\//.test(from.url)) bad.push(`stand-in icon (${from.etag || "no ETag"}): ${near}`);
   }
-  if (!standIns) for (const s of document.querySelectorAll("svg.lucide-app-window")) if (inSight(s) && s.closest("main, dialog") && s.closest("td, li, h1")) bad.push(`no icon: ${(s.closest("tr, li") ?? s.parentElement).textContent.trim().slice(0, 40)}`);
+  if (!standIns) for (const s of document.querySelectorAll("svg.lucide-app-window")) if (inSight(s) && s.closest("main, dialog") && s.closest("td, li, h1") && !s.closest("li")?.textContent.trim().startsWith("Programs")) bad.push(`no icon: ${(s.closest("tr, li") ?? s.parentElement).textContent.trim().slice(0, 40)}`);
   return [...new Set(bad)];
 };
 
@@ -216,6 +218,15 @@ for (const s of shots) {
       if (step.check) ok = await until(check, step.check);
       if (step.type) ok = await until(field, ...step.type, "input, textarea");
       if (step.select) ok = await until(field, ...step.select, "select");
+      if (step.file) {
+        // A sample file from the folder FILES, into the file field of the section with this heading.
+        const [heading, name] = step.file;
+        const e = await cdp("Runtime.evaluate", {
+          expression: `[...document.querySelectorAll("section, fieldset, dialog, .card")].filter((x) => [...x.querySelectorAll("h1, h2, h3, legend")].some((h) => h.textContent.includes(${JSON.stringify(heading)}))).sort((a, b) => a.textContent.length - b.textContent.length)[0]?.querySelector("input[type=file]")`,
+        });
+        ok = !!e.result?.result?.objectId;
+        if (ok) await cdp("DOM.setFileInputFiles", { files: [resolve(process.env.FILES ?? ".", name)], objectId: e.result.result.objectId });
+      }
       if (step.focus) {
         // A real click, for lists that open when their field is clicked.
         const at = await run((label) => {

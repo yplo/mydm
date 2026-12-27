@@ -26,6 +26,10 @@ public class StoreIconsTest {
         assertEquals("ai", StoreIcons.kindFor("LLM tools"));
         assertEquals("apps", StoreIcons.kindFor("First aid"));
         assertEquals("travel", StoreIcons.kindFor("Air travel"));
+        assertEquals("file_transfer", StoreIcons.kindFor("File transfer"));
+        assertEquals("cloud_storage", StoreIcons.kindFor("cloud_storage"));
+        assertEquals("remote_control", StoreIcons.kindFor("Remote Desktop tools"));
+        assertEquals("internet", StoreIcons.kindFor("Cloud"));
         assertEquals("apps", StoreIcons.kindFor("Smart home"));
         assertEquals("apps", StoreIcons.kindFor(""));
         assertEquals("apps", StoreIcons.kindFor(null));

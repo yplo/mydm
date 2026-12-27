@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
-//! The icons of the information window's tabs and rows on older Windows, drawn in code from lines
-//! and arcs at any size (Windows 7 has no icon font). Names are `mdm_ui_core::info::ICONS`; the
+//! The icons of the information window's tabs and rows on older Windows and Xfce, drawn in code from lines
+//! and arcs at any size (Windows 7 has no icon font, and GTK 4 can't draw every icon of Xfce's themes). Names are `crate::info::ICONS`; the
 //! WinUI 3 window shows the same names from Windows' own icon font.
 
 /// A stroke in a unit square, y down.
@@ -330,7 +330,9 @@ pub fn render(name: &str, size: u32, rgb: (u8, u8, u8)) -> Vec<u8> {
         for x in 0..size {
             let (u, v) = ((x as f32 + 0.5) / s, (y as f32 + 0.5) / s);
             let line = lines.iter().map(|&(a, b)| seg(u, v, a, b) * s - half);
-            let dot = dots.iter().map(|&(a, b, r)| ((u - a).hypot(v - b) - r) * s);
+            // Not `hypot`: it asks for glibc 2.35, and RHEL 9 has 2.34.
+            let far = |x: f32, y: f32| (x * x + y * y).sqrt();
+            let dot = dots.iter().map(|&(a, b, r)| (far(u - a, v - b) - r) * s);
             let d = line.chain(dot).fold(f32::MAX, f32::min);
             let alpha = (0.5 - d).clamp(0.0, 1.0);
             let ch = |c: u8| (c as f32 * alpha).round() as u8;
@@ -347,7 +349,7 @@ mod tests {
     #[test]
     fn every_icon_is_drawn_and_differs() {
         let mut seen = std::collections::HashSet::new();
-        for name in mdm_ui_core::info::ICONS {
+        for name in crate::info::ICONS {
             let px = render(name, 16, (0, 0x66, 0xcc));
             assert_eq!(px.len(), 16 * 16 * 4);
             let inked = px.chunks(4).filter(|p| p[3] > 128).count();

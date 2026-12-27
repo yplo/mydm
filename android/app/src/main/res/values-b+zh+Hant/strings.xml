@@ -105,6 +105,7 @@
     <string name="unlock_not_available">此代理程式版本尚不支援 %s。</string>
     <string name="store_required">由您的組織安裝</string>
     <string name="store_required_waiting">等待安裝</string>
+    <string name="store_retry_waiting">等待重試</string>
     <string name="store_intro">您的組織為此裝置提供的應用程式。無需 Google 帳戶即可安裝。</string>
     <string name="store_none">目前沒有為此裝置提供應用程式。</string>
     <string name="store_open">開啟</string>
@@ -121,6 +122,14 @@
     <string name="install_running">正在執行安裝程式</string>
     <string name="install_done">%1$s 已安裝</string>
     <string name="install_failed">%1$s 未能安裝</string>
+    <string name="install_why_space">可用空間不足</string>
+    <string name="install_why_other_signer">已安裝來自其他發布者的同名應用程式</string>
+    <string name="install_why_older">已安裝較新的版本</string>
+    <string name="install_why_too_old">該應用程式過舊，不支援此 Android 版本</string>
+    <string name="install_why_device">它不適用於此裝置</string>
+    <string name="install_why_blocked">此裝置的規則或 Google Play 安全防護不允許安裝</string>
+    <string name="install_why_package">安裝套件已損壞或不是已核准的套件</string>
+    <string name="install_why_busy">伺服器忙碌中，請稍後再試</string>
     <string name="kiosk_install_waiting">%1$s 正在等待 Wi-Fi</string>
     <string name="store_from_play">來自 Google Play</string>
     <string name="play_required_title">需要安裝應用程式</string>
@@ -186,6 +195,14 @@
     <string name="store_note_from_it">IT 的備註：%1$s</string>
     <string name="store_catalog_failed">目前無法列出未核准的應用程式：%1$s</string>
     <string name="store_update_available">有可用更新</string>
+    <string name="store_history">歷程記錄</string>
+    <string name="store_history_note">過去一年在此裝置上安裝、更新和移除的項目。</string>
+    <string name="store_history_none">尚未安裝、更新或移除任何項目。</string>
+    <string name="store_history_installed">已安裝</string>
+    <string name="store_history_updated">已更新</string>
+    <string name="store_history_removed">已移除</string>
+    <string name="store_history_failed">未安裝</string>
+    <string name="store_history_managed">由您的組織管理</string>
     <!-- Material top app bar -->
     <string name="navigate_up">返回</string>
     <string name="key_based_on">基於</string>

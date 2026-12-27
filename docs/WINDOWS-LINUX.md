@@ -276,13 +276,15 @@ a new install command with `--reenroll` at the end (`-Reenroll` on Windows).
 
 On Windows 10 (1809 and later) and 11 the window has its pages on the left, like the App Store, and
 follows Windows' light or dark mode. Windows 7 to 8.1 have an older window with the same tabs and
-rows in the look of that Windows (Ctrl+Tab switches tabs). On Linux the tray opens it as a page in
-the browser, like the web App Store, or in a window of its own where no browser is installed
+rows in the look of that Windows (Ctrl+Tab switches tabs). On GNOME, KDE Plasma and Xfce it is an
+[app of that desktop](#apps-for-gnome-kde-and-xfce). On other Linux desktops the tray opens it as a
+page in the browser, like the web App Store, or in a window of its own where no browser is installed
 ([Desktops](#desktops)).
 
-![The MyDM window's Status tab on Ubuntu GNOME](images/linux-tray-info-status.png)
+On Windows 10 and 11 the apps on the **Settings** page have the App Store's **View** button: large
+icons, tiles, a list or details. The choice is each person's own, and separate from the store's.
 
-![The Settings sync tab (Linux page, sample data)](images/linux-tray-info-sync.png)
+![The Settings sync tab on a Linux desktop without its own MyDM app (sample data)](images/linux-tray-info-sync.png)
 
 ![The MyDM tray menu on Windows 11](images/windows-11-tray-menu.png)
 
@@ -308,10 +310,11 @@ The tray menu is the same on every desktop: Windows, KDE Plasma, GNOME, Xfce and
 tray area. On GNOME the icon needs the AppIndicator extension (Ubuntu turns it on; the .rpm installs
 it where GNOME is installed, and the .deb suggests it). Without it the tray says once how to turn it
 on, **MyDM App Store** in the applications menu (Start menu on Windows) opens the store, and **MyDM** there opens Device status on every
-desktop. Device status and the App Store open as pages in an app window of the browser. On Cinnamon
-the menu opens with a right-click on the icon.
+desktop. On GNOME, KDE Plasma and Xfce the MyDM window and the App Store are
+[apps of that desktop](#apps-for-gnome-kde-and-xfce); elsewhere they open as pages in an app window of
+the browser. On Cinnamon the menu opens with a right-click on the icon.
 
-**Without a web browser** (for example Ubuntu with its Firefox snap removed) both open in a window of
+**Pages without a web browser** (for example Ubuntu with its Firefox snap removed) open in a window of
 their own, drawn by the desktop's WebKitGTK. That needs `python3-gi` and `gir1.2-webkit2-4.1` on Debian
 and Ubuntu, `python3-gobject` and `webkit2gtk4.1` on Fedora; the Ubuntu 26.04 desktop we checked had
 them. Where they are missing too, Device status is a dialog with **Sync now** (kdialog on KDE, zenity on
@@ -319,9 +322,42 @@ GNOME and others), and the App Store says that it needs a browser.
 
 ![The App Store in its own window on Ubuntu 26.04 without a browser (sample data)](images/linux-store-own-window.png)
 
-The wallpaper in these pictures comes from the demo policy (`desktop.branding@1`), which sets it on
+#### Apps for GNOME, KDE and Xfce
+
+| Desktop | Package | Runs on |
+| --- | --- | --- |
+| GNOME | `mydm-agent-gnome` | libadwaita 1.2 or newer: Ubuntu 24.04, Debian 12, RHEL and Rocky Linux 9, openSUSE Tumbleweed and newer |
+| KDE Plasma 6 | `mydm-agent-kde` | Kirigami for Qt 6: Ubuntu 26.04, Debian 13, Fedora 40, openSUSE Tumbleweed and newer |
+| Xfce | `mydm-agent-xfce` | GTK 4.8 or newer: Ubuntu 24.04, Debian 12, RHEL and Rocky Linux 9, openSUSE Tumbleweed and newer |
+
+Nothing to install by hand: the agent adds the package for each desktop it finds, for x86_64 and
+aarch64, within an hour or two of its own installation or update. The distribution's package manager
+brings the libraries the app needs from its own repositories. Where it can't, for example KDE on Ubuntu
+24.04, the page stays and nothing else changes; the reason is in `/var/lib/mydm/update/update.log`.
+`install.sh --desktop no` leaves the apps out together with the tray.
+
+![The MyDM window on GNOME (sample data)](images/linux-gnome-mydm-status.png)
+
+![The MyDM window on KDE Plasma (sample data)](images/linux-kde-mydm-status.png)
+
+![The MyDM window's Settings page on KDE Plasma (sample data)](images/linux-kde-mydm-settings.png)
+
+![The MyDM window on Xfce (sample data)](images/linux-xfce-mydm-status.png)
+
+![The App Store on GNOME (sample data)](images/linux-gnome-app-store.png)
+
+![The App Store on KDE Plasma (sample data)](images/linux-kde-app-store.png)
+
+![The App Store on Xfce (sample data)](images/linux-xfce-app-store.png)
+
+Each has the store's [**History**](APP-STORE.md#history) page and **Restart now** for an app that waits for a restart:
+
+![The History page on GNOME (sample data)](images/linux-gnome-store-history.png)
+
+The wallpaper in the pictures below comes from the demo policy (`desktop.branding@1`), which sets it on
 GNOME, Cinnamon and MATE, and on KDE Plasma at the next sign-in. The Plasma pictures were taken
-before MyDM set its wallpaper.
+before MyDM set its wallpaper. The step-by-step pictures of GNOME and KDE Plasma show the MyDM window
+as a page, as it opens where the desktop's own app isn't installed.
 
 Ubuntu with GNOME (AppIndicator extension):
 
@@ -336,8 +372,6 @@ Rocky Linux with GNOME:
 KDE Plasma:
 
 ![The MyDM tray menu on KDE Plasma, with helpdesk details](images/linux-kde-tray-menu.png)
-
-![Device status on KDE Plasma](images/linux-kde-tray-details.png)
 
 ![The tray menu, Device status and Settings on KDE Plasma, step by step](images/linux-kde-tray.gif)
 
@@ -355,8 +389,13 @@ short however many apps you offer. Apps reach the store through the **App store 
 
 - **Search** finds any word of an app's name, publisher, description or category.
 - **All, Installed, Available, Updates** narrow the list, each with how many apps it holds.
+  **Available** has only apps the person can install; those the organization installs by itself are
+  under **All** until they are there.
 - **Categories** come from the setting's `category` (Office, Development, Utilities…). The store
   shows them only when apps have one.
+- **View** (Windows) shows the apps as **Large icons**, **Tiles**, a **List** or **Details**, like File
+  Explorer. The store remembers what each person picked. Every view says how an app stands
+  (installed, update available, failed and why).
 - The store shows one page at a time (48 apps) and the agent does the searching, so it stays quick
   with thousands of apps and works without a network connection.
 - Icons and descriptions come from the app catalogue: an app tracked from a feed brings its own,
@@ -378,9 +417,18 @@ Finding one by category or by what is installed:
 
 ![The store's categories and the Installed page, step by step](images/windows-11-store-browse.gif)
 
+Installing one, step by step (sample apps):
+
+![Pick an app, choose Install, and it is installed on Windows 11](images/windows-11-store-install.gif)
+
+The same apps in each view of the **View** button:
+
+![Large icons, tiles, list and details in the App Store on Windows 11](images/windows-11-store-views.gif)
+
 **Which store opens.** On Windows 10 1809 and later the store is a WinUI 3 app installed with the
-agent (`store\MyDM.Store.exe`). On Linux, and on older Windows or when the MSI was built without
-it, the tray serves the same store as a web page on a local address and opens it as an app window
+agent (`store\MyDM.Store.exe`). GNOME, KDE Plasma and Xfce have [an app of their
+own](#apps-for-gnome-kde-and-xfce). On other Linux desktops, and on older Windows or when the MSI was
+built without it, the tray serves the same store as a web page on a local address and opens it as an app window
 of Microsoft Edge or Chromium, in the default browser, or, on Linux without a browser, in
 [a window of its own](#desktops). Only the browser or window the tray opened can use
 that page: each opening carries a one-time address, and the page can only ask the agent for what
@@ -421,6 +469,8 @@ open request for the same app is decided at once. Listing unapproved apps needs 
 the server; agents older than this store ignore the setting.
 
 ![Unapproved apps from the Chocolatey feed on Windows 7, one requested](images/windows-7-store-requested.png)
+
+![The Unapproved apps page on Windows 11, with Git requested (sample apps)](images/windows-11-store-unapproved.png)
 
 ![App store requests in the console](images/console-store-requests.png)
 
@@ -950,6 +1000,8 @@ Closing the notification is no answer: it comes back after 4 hours and when the 
 
 First installs, apps installed from the App Store, apps marked **Critical**, **Force now**, Windows updates, drivers and the agent itself never ask; the restart they need does. What an app needs and shared runtimes follow the schedule only. Kiosks, servers without a desktop and FreeBSD never ask. Where the tray isn't running, updates install when the computer isn't in use, and the restart at the deadline comes with the system's own warning.
 
+Apps from the App Store that need a restart have a setting of their own: [Apps that need a restart](APP-STORE.md#apps-that-need-a-restart).
+
 A policy that already has this setting for Android isn't sent to computers by itself: add Windows and Linux to the setting's platforms and publish. Agents that don't know it report it as not supported, which counts as compliant, and install as before.
 
 ## Managing
@@ -1210,15 +1262,9 @@ sequenceDiagram
   AG->>AG: Remove its own package (unless kept)
 ```
 
-Still planned for phase 5 and later, with the same policies, groups, signed commands, offline unlock
-and console pages as Android:
-
-- Windows: ADMX template sync and a console policy editor, per-user local policies, BitLocker escrow, USB
-  control, updates from the WSUS catalog through the built-in WSUS
-  endpoint (phase 14) or the agent.
-- Linux: files, sysctl, systemd, packages from a local mirror, eBPF-based app and USB control (phase
-  6).
-- User apps: WinUI 3 on Windows, GTK and Qt on Linux.
+Still planned: enrolling a PC by signing in with your organization's account, group policy templates
+taken from your own PCs, user profiles with network home folders, Linux packages and updates from a
+local mirror, and per-app network rules on Linux.
 
 Enrolled Windows and Linux devices show up in **Devices** with their inventory (hardware, OS,
 installed packages or programs, network) and a per-setting compliance report.

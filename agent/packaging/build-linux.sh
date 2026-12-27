@@ -10,6 +10,9 @@
 #   dist/mydm-agent-<version>-linux-<arch>.rpm   RHEL family, Fedora, SUSE: the agent only
 #   dist/mydm-agent-desktop-<version>-linux-<arch>.deb and .rpm
 #                                                desktop add-on: tray, status window, autostart, mydm-sync
+#   dist/mydm-agent-<gnome|kde|xfce>-<version>-linux-<arch>.deb and .rpm
+#                                                the same windows as an app of that desktop
+#                                                (build-linux-apps.sh; x86_64 and aarch64)
 # File names carry the platform and the same <arch> word for every kind (schema/agents/variants.json);
 # inside the packages Debian's and rpm's own names for the architecture stay.
 # Headless machines install only mydm-agent; /mdm/install.sh adds mydm-agent-desktop where it
@@ -92,6 +95,7 @@ Comment=This device's management status, settings and app store
 Exec=/usr/bin/mydm-tray --details
 Icon=mydm
 Terminal=false
+StartupWMClass=io.github.yplo.mydm.Status
 Categories=Settings;System;
 Keywords=MDM;device;policy;compliance;apps;
 DESKTOP
@@ -108,6 +112,7 @@ Exec=/usr/bin/mydm-tray --store
 Icon=mydm
 Terminal=false
 StartupNotify=false
+StartupWMClass=io.github.yplo.mydm.Store
 Categories=System;
 Keywords=MDM;apps;software;install;store;
 DESKTOP
@@ -318,5 +323,14 @@ rm -rf "$R"
 }
 
 for a in $ARCHES; do build_arch "$a"; done
+# The App Store and the MyDM window as an app of each desktop; DESKTOP_APPS=0 leaves them out (a
+# release can't: `index-make --complete` asks for every file of variants.json).
+if [ "${DESKTOP_APPS:-1}" != 0 ]; then
+  for a in $ARCHES; do
+    if [ "$a" != i686 ]; then
+      ARCH=$a VERSION=$VERSION SRC=$SRC OUT=$OUT sh "$SRC/agent/packaging/build-linux-apps.sh"
+    fi
+  done
+fi
 rm -f "$AUTOSTART" "$APPENTRY"
 ls -l "$OUT"

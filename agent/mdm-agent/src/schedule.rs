@@ -66,7 +66,8 @@ impl Gate {
 
     /// For the round: activity is read only when a schedule applies.
     pub fn load(dir: &Path, sys: &dyn Sys, merged: &MergedPolicy) -> Gate {
-        let schedule = schedule(merged);
+        // Before anyone signs in there is nobody to disturb: the policy chose this moment.
+        let schedule = schedule(merged).filter(|_| !crate::store_restart::before_anyone(sys));
         let activity = if schedule.is_some() {
             activity(sys)
         } else {
@@ -533,6 +534,9 @@ pub struct RestartState {
     pub started_at: Option<DateTime<Utc>>,
     #[serde(default)]
     pub started_boot: Option<u64>,
+    /// The warning the asker wants at least (`desktop.startup_install@1`), in minutes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning_minutes: Option<u32>,
 }
 
 fn restart_path(dir: &Path) -> PathBuf {
@@ -556,6 +560,14 @@ fn save_restart(dir: &Path, s: &RestartState) {
 pub fn request_restart(dir: &Path, now: DateTime<Utc>) {
     let mut s = restart_state(dir);
     s.requested_at.get_or_insert(now);
+    save_restart(dir, &s);
+}
+
+/// [`request_restart`] with a longer warning, for apps from the app store.
+pub fn request_restart_warning(dir: &Path, now: DateTime<Utc>, minutes: u32) {
+    let mut s = restart_state(dir);
+    s.requested_at.get_or_insert(now);
+    s.warning_minutes = Some(minutes);
     save_restart(dir, &s);
 }
 
@@ -604,6 +616,7 @@ pub fn restart_round_asking(
     if s.started_boot.is_some() && s.started_boot != boot {
         s.started_boot = None;
         s.requested_at = None;
+        s.warning_minutes = None;
         save_restart(dir, &s);
     }
     if s.started_boot.is_some() {
@@ -639,6 +652,7 @@ pub fn restart_round_asking(
                 .as_ref()
                 .map(|x| x.restart_warning_minutes)
                 .unwrap_or(1)
+                .max(s.warning_minutes.unwrap_or(0))
         }
     };
     let msg = "MyDM: restarting to finish updates. Save your work.";

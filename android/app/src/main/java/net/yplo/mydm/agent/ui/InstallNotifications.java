@@ -90,7 +90,8 @@ public final class InstallNotifications {
                 .setContentTitle(l.getString(ok ? R.string.install_done : R.string.install_failed, title))
                 .setAutoCancel(true)
                 .setCategory(ok ? Notification.CATEGORY_STATUS : Notification.CATEGORY_ERROR);
-        if (!ok && why != null && !why.isEmpty()) b.setContentText(why);
+        String reason = ok ? null : InstallFailures.text(l, why);
+        if (reason != null) b.setContentText(reason);
         show(ctx, pkg, b.build());
     }
 

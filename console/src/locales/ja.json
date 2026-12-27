@@ -1,4 +1,8 @@
 {
+  "Installed for": "インストール対象",
+  "Only the person who installed it": "インストールした本人のみ",
+  "Only the system account: nobody can open it": "システムアカウントのみ：誰も開けません",
+  "Link {name} to a package": "{name} をパッケージにリンク",
   "… and {n} more": "… ほか {n} 件",
   ".deb (Debian, Ubuntu)": ".deb（Debian、Ubuntu）",
   ".rpm (RHEL, Rocky, Fedora)": ".rpm（RHEL、Rocky、Fedora）",
@@ -108,6 +112,7 @@
     "{n} 個のアプリを含めませんでした:"
   ],
   "{n} apps": "{n} 個のアプリ",
+  "{n} behind {version}": "{n} 台が {version} より古い",
   "{n} call": [
     "{n} 件の呼び出し"
   ],
@@ -838,6 +843,7 @@
   "All groups": "すべてのグループ",
   "All launchers": "すべてのランチャー",
   "All memory figures are estimates: idle use measured in a lab container plus room for peaks, scaled by the number of devices. Where a feature's service runs, its measured memory is shown and used when higher. The toggles only change the estimate; the How line says where each feature is switched.": "メモリの数値はすべて見積もりです。ラボのコンテナで計測したアイドル時の使用量にピーク分の余裕を加え、デバイス数に応じて増やしています。機能のサービスが動作中の場合は計測値を表示し、見積もりより大きければそちらを使います。スイッチは見積もりを変えるだけです。各機能の切り替え場所は「方法」の行に示します。",
+  "all on {version}": "すべて {version}",
   "All platforms": "すべてのプラットフォーム",
   "All policies": "すべてのポリシー",
   "All profiles": "すべてのプロファイル",
@@ -1251,6 +1257,9 @@
   "Body": "本文",
   "Body (optional)": "本文 (省略可)",
   "Books and documentation": "書籍とドキュメント",
+  "File transfer": "ファイル転送",
+  "Cloud storage": "クラウドストレージ",
+  "Remote control": "リモート操作",
   "Boot image": "ブート イメージ",
   "Boot images": "ブート イメージ",
   "Boot profile": "ブートプロファイル",
@@ -3349,6 +3358,7 @@
   "Not in a policy": "ポリシーにありません",
   "Not in any feed for this release: {packages}. Devices that lack them need their own repositories, or add a feed that has them.": "このリリース用のどのフィードにもありません: {packages}。これらがないデバイスには独自のリポジトリが必要です。または、これらを含むフィードを追加してください。",
   "Not in MyDM's service catalogue: check what depends on it before you turn it off.": "MyDM のサービスカタログにありません。オフにする前に、依存しているものを確認してください。",
+  "Not in the catalog": "カタログにありません",
   "Not in the catalogue": "カタログにありません",
   "Not in use yet": "まだ使用されていません",
   "Not in your feeds": "お使いのフィードにありません",
@@ -3402,6 +3412,7 @@
   "Not the right one": "違うアイコン",
   "Not the same signer as before": "以前と署名者が異なります",
   "Not tracked": "追跡していません",
+  "Not tracked yet": "未追跡",
   "Not used in time": "期限内に使用されませんでした",
   "Not used with your own WSUS server": "独自の WSUS サーバーでは使用しません",
   "Not within a year at the present growth": "現在の増加ペースでは 1 年以内には到達しません",
@@ -3537,7 +3548,6 @@
   "Only an Owner can approve a version the malware scan detected": "マルウェアスキャンで検出されたバージョンを承認できるのは Owner のみです",
   "Only approved scripts from the library can be run this way.": "この方法で実行できるのは、ライブラリの承認済みスクリプトだけです。",
   "Only apps MyDM installed": "MyDM がインストールしたアプリのみ",
-  "Only apps not tracked yet": "未追跡のアプリのみ",
   "Only devices in the policy's groups are checked.": "ポリシーのグループに属するデバイスだけが確認されます。",
   "Only devices in the policy's groups get the app.": "ポリシーのグループに属するデバイスだけがアプリを受け取ります。",
   "Only devices with downloads held back or paused": "ダウンロードが保留中または一時停止中のデバイスのみ",
@@ -4437,7 +4447,6 @@
     "過去 {n} 日以内に確認"
   ],
   "Seen on at least {devices} devices ({percent} %) for {days} days, with no warning flags": "少なくとも {devices} 台（{percent} %）で {days} 日間見られ、警告がないもの",
-  "Seen on devices, not in the catalog": "デバイスで検出、カタログにない",
   "Seen on many devices": "多くのデバイスで確認",
   "Seen recently": "最近確認済み",
   "Select {machine}": "{machine} を選択",
@@ -4598,6 +4607,7 @@
   "Show settings for": "表示する設定",
   "Show the devices not compliant": "準拠していないデバイスを表示",
   "Show the devices that have it": "このサービスがあるデバイスを表示",
+  "Show the devices with {version}": "{version} のデバイスを表示",
   "Show the full history ({n} version)": [
     "すべての履歴を表示 ({n} バージョン)"
   ],
@@ -5245,7 +5255,6 @@
   ],
   "Tracked": "追跡中",
   "Tracked app…": "追跡中のアプリ…",
-  "Tracked as": "追跡名",
   "Tracked F-Droid apps are downloaded by staging, checked against the signed index (SHA-256 and signing certificate) and offered as android.applications@1 settings. Devices install them from the MDM, without Google Play.": "追跡中の F-Droid アプリは Staging がダウンロードし、署名付きインデックス（SHA-256 と署名証明書）で確認して、android.applications@1 設定として提供します。デバイスは Google Play なしで MDM からインストールします。",
   "Tracked, no fitting version yet": "追跡中、適合するバージョンはまだありません",
   "Train one device": "1 台のデバイスで学習",
@@ -5812,5 +5821,21 @@
   "Helm chart repository (Kubernetes apps)": "Helm チャートリポジトリ (Kubernetes アプリ)",
   "A chart updates Helm apps that are already installed: open a device that has the app and choose Manage under Inventory.": "チャートは、すでにインストールされている Helm アプリを更新します。アプリがあるデバイスを開き、インベントリで「管理」を選択してください。",
   "Kubernetes (Helm charts)": "Kubernetes (Helm チャート)",
-  "Helm app: updated with its settings kept": "Helm アプリ: 設定を維持して更新"
+  "Helm app: updated with its settings kept": "Helm アプリ: 設定を維持して更新",
+  "This program's uninstaller asks questions": "このプログラムのアンインストーラーは質問を表示します",
+  "It registered no silent uninstaller, so the program stays unless you say which switches make its own one silent.": "サイレント アンインストーラーが登録されていないため、独自のアンインストーラーをサイレントにするスイッチを指定しない限り、プログラムは残ります。",
+  "Run its uninstaller as SYSTEM with these switches": "これらのスイッチを付けて、アンインストーラーを SYSTEM として実行する",
+  "Switches": "スイッチ",
+  "Separate switches with spaces; each has only letters, digits and - _ / = . :": "スイッチは空白で区切ります。使えるのは英数字と - _ / = . : だけです",
+  "Devices run it only when the program is installed for the whole PC and ordinary users can't change its files. Devices with an older agent report that the program stays.": "デバイスは、プログラムが PC 全体にインストールされ、一般ユーザーがそのファイルを変更できない場合にのみ実行します。古いエージェントのデバイスは、プログラムが残っていると報告します。",
+  "{n} device has it without any uninstaller, so it stays there.": [
+    "{n} 台のデバイスではアンインストーラーがないため、そのまま残ります。"
+  ],
+  "{maker}'s removal tool": "{maker} の削除ツール",
+  "They get a message, open the tool from the MyDM menu and follow it. Windows asks for an administrator first. MyDM then checks that the program is gone.": "利用者にメッセージが届き、MyDM メニューからツールを開いて指示に従います。最初に Windows が管理者を確認します。その後 MyDM がプログラムの削除を確認します。",
+  "Uninstalled by the person at the PC": "PC の利用者がアンインストール",
+  "This program refuses to be removed silently.": "このプログラムはサイレントに削除できません。",
+  "Where it can't be removed silently, ask the person at the PC to uninstall it": "サイレントに削除できない場合は、PC の利用者にアンインストールを依頼する",
+  "They get a message and open the program's own uninstaller from the MyDM menu. Windows asks for an administrator first. MyDM then checks that the program is gone.": "利用者にメッセージが届き、MyDM メニューからプログラム自体のアンインストーラーを開きます。最初に Windows が管理者を確認します。その後 MyDM がプログラムの削除を確認します。",
+  "Offer {maker}'s own removal tool instead, for when its uninstaller fails": "アンインストーラーが失敗する場合に備え、代わりに {maker} の削除ツールを案内する"
 }

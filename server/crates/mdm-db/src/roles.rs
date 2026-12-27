@@ -39,6 +39,8 @@ const STAGING_WRITE: &[&str] = &[
     "agent_source_packages",
     // Downloads of the Windows update catalog (staging os_catalog.rs).
     "os_catalog_sync",
+    // Removal tools of antivirus makers (staging removal_tools.rs).
+    "removal_tools",
 ];
 
 /// Insert-only for staging (new content, audit rows).
@@ -301,6 +303,7 @@ const DEVICE: &[(&str, &str)] = &[
 /// Tables `mdm-device` has no business with.
 pub const DEVICE_NONE: &[&str] = &[
     "naming_rules",
+    "removal_tools",
     "admin_preferences",
     "admin_sessions",
     "admin_users",
@@ -455,18 +458,19 @@ pub fn latest_migration() -> i64 {
 }
 
 /// Whether the database has every migration this build knows (applied by `mdm-api`), so a
-/// service without schema rights can start.
+/// service without schema rights can start. Every one is looked for, not only the newest: a branch
+/// that merges late can bring a migration with a lower number than one the last release had.
 pub async fn schema_ready(pool: &PgPool) -> sqlx::Result<bool> {
-    let applied: Option<i64> =
-        sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations WHERE success")
-            .fetch_one(pool)
+    let applied: Vec<i64> =
+        sqlx::query_scalar("SELECT version FROM _sqlx_migrations WHERE success")
+            .fetch_all(pool)
             .await
             .or_else(|e| match e {
                 // No migrations table yet: nothing applied.
-                sqlx::Error::Database(d) if d.code().as_deref() == Some("42P01") => Ok(None),
+                sqlx::Error::Database(d) if d.code().as_deref() == Some("42P01") => Ok(vec![]),
                 e => Err(e),
             })?;
-    Ok(applied.is_some_and(|a| a >= latest_migration()))
+    Ok(crate::MIGRATOR.iter().all(|m| applied.contains(&m.version)))
 }
 
 /// The login role the single-container deployment gives `mdm-staging`.

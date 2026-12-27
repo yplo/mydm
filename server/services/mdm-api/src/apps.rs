@@ -783,7 +783,8 @@ pub async fn upload_android_release(
 pub struct DesktopReleaseQuery {
     /// `deb`, `rpm`, `suse`, `static` (Linux) or `msi` (Windows), or `deb-desktop`,
     /// `rpm-desktop`, `suse-desktop` for the Linux desktop add-on (`mdm-agent-desktop`: tray,
-    /// status window). Read from the file when left out (`rpm` for an RPM; `suse` must be given).
+    /// status window), or `<deb|rpm>-desktop-<gnome|kde|xfce>` for a desktop's own app. Read from
+    /// the file when left out (`rpm` for an RPM; `suse` must be given).
     #[serde(default)]
     package: Option<String>,
     /// `x86_64`, `aarch64` or `i686` (32-bit x86). Read from the file when left out.
@@ -855,23 +856,30 @@ pub fn desktop_meta(bytes: &[u8]) -> Result<DesktopMeta, String> {
         });
     }
     let info = mdm_pkginfo::inspect(bytes).map_err(|e| e.to_string())?;
-    // Package names: mydm-agent and mydm-agent-desktop.
-    let addon = info.package_name.as_deref() == Some("mydm-agent-desktop");
-    let package = match (info.format, addon) {
-        ("msi", false) => "msi",
-        ("deb", false) => "deb",
-        ("rpm", false) => "rpm",
-        ("deb", true) => "deb-desktop",
-        ("rpm", true) => "rpm-desktop",
+    // Package names: mydm-agent, mydm-agent-desktop and one per desktop with its own app.
+    let part = match info.package_name.as_deref() {
+        None | Some("mydm-agent") => "",
+        Some(name) => name
+            .strip_prefix("mydm-agent-")
+            .filter(|p| *p == "desktop" || mdm_core::install::DESKTOP_APPS.contains(p))
+            .ok_or_else(|| {
+                format!("the package is {name}, not mydm-agent or mydm-agent-desktop")
+            })?,
+    };
+    let package = match (info.format, part) {
+        ("msi", "") => "msi",
+        ("deb", "") => "deb",
+        ("rpm", "") => "rpm",
+        ("deb", "desktop") => "deb-desktop",
+        ("rpm", "desktop") => "rpm-desktop",
+        ("deb", "gnome") => "deb-desktop-gnome",
+        ("rpm", "gnome") => "rpm-desktop-gnome",
+        ("deb", "kde") => "deb-desktop-kde",
+        ("rpm", "kde") => "rpm-desktop-kde",
+        ("deb", "xfce") => "deb-desktop-xfce",
+        ("rpm", "xfce") => "rpm-desktop-xfce",
         (other, _) => return Err(format!("a {other} file is not an agent package")),
     };
-    if let Some(name) = info.package_name.as_deref() {
-        if name != "mydm-agent" && !addon {
-            return Err(format!(
-                "the package is {name}, not mydm-agent or mydm-agent-desktop"
-            ));
-        }
-    }
     Ok(DesktopMeta {
         package: Some(package),
         arch: info.architecture.as_deref().and_then(norm_arch),
@@ -921,7 +929,7 @@ fn resolve_release(
 
 /// File signatures: a wrong file is refused before any device could be offered it.
 fn looks_like(package: &str, head: &[u8]) -> bool {
-    match package.trim_end_matches("-desktop") {
+    match package.split('-').next().unwrap_or_default() {
         "deb" => head.starts_with(b"!<arch>\n"),
         "rpm" | "suse" => head.starts_with(&[0xED, 0xAB, 0xEE, 0xDB]),
         "static" => head.starts_with(b"\x7fELF"),
@@ -960,6 +968,8 @@ pub async fn upload_desktop_release(
     let meta = meta.map_err(ApiError::BadRequest)?;
     let (package, arch, version) = resolve_release(&q, &meta).map_err(ApiError::BadRequest)?;
     let key = match q.variant.as_deref() {
+        // `deb-desktop-gnome` and the like (`mdm_core::install::is_desktop_app`).
+        None | Some("") if package.contains("-desktop-") => format!("{package}_{arch}"),
         None | Some("") => format!("{package}-{arch}"),
         Some("win7") if package == "msi" => format!("msi-win7_{arch}"),
         Some(_) => {
@@ -968,9 +978,9 @@ pub async fn upload_desktop_release(
             ))
         }
     };
-    if !mdm_core::install::is_package_key(&key) {
+    if !mdm_core::install::is_package_key(&key) && !mdm_core::install::is_desktop_app(&key) {
         return Err(ApiError::BadRequest(
-            "`package` must be deb, rpm, suse, static, msi, pkg, deb-desktop, rpm-desktop or suse-desktop and `arch` x86_64, aarch64 or i686".into(),
+            "`package` must be deb, rpm, suse, static, msi, pkg, deb-desktop, rpm-desktop, suse-desktop or `<deb|rpm>-desktop-<gnome|kde|xfce>` and `arch` x86_64, aarch64 or i686".into(),
         ));
     }
     let version_ok = !version.is_empty()
@@ -1848,7 +1858,7 @@ mod release_meta_tests {
         assert!(resolve_release(&q(Some("deb"), None, None), &addon).is_err());
         let agent = desktop_meta(&mdm_pkginfo::build::deb("mydm-agent", "0.4.0", "arm64")).unwrap();
         assert!(resolve_release(&q(Some("deb-desktop"), None, None), &agent).is_err());
-        // mydm-agent and mydm-agent-desktop are the agent packages.
+        // mydm-agent, mydm-agent-desktop and the desktops' own apps are the agent packages.
         let new = desktop_meta(&mdm_pkginfo::build::deb("mydm-agent", "0.4.0", "arm64")).unwrap();
         assert_eq!(new.package, Some("deb"));
         let new_addon = desktop_meta(&mdm_pkginfo::build::deb(
@@ -1859,6 +1869,18 @@ mod release_meta_tests {
         .unwrap();
         assert_eq!(new_addon.package, Some("deb-desktop"));
         assert!(desktop_meta(&mdm_pkginfo::build::deb("htop", "3.0", "amd64")).is_err());
+        for d in mdm_core::install::DESKTOP_APPS {
+            let name = format!("mydm-agent-{d}");
+            let app = desktop_meta(&mdm_pkginfo::build::deb(&name, "0.4.0", "amd64")).unwrap();
+            assert_eq!(app.package, Some(format!("deb-desktop-{d}").as_str()));
+            let (package, arch, _) = resolve_release(&q(None, None, None), &app).unwrap();
+            let key = format!("{package}_{arch}");
+            assert!(mdm_core::install::is_desktop_app(&key), "{key}");
+            assert!(looks_like(&package, b"!<arch>\n"));
+            assert!(resolve_release(&q(Some("deb-desktop"), None, None), &app).is_err());
+        }
+        let other = mdm_pkginfo::build::deb("mydm-agent-mate", "0.4.0", "amd64");
+        assert!(desktop_meta(&other).is_err());
         let rpm_addon = DesktopMeta {
             package: Some("rpm-desktop"),
             arch: Some("x86_64"),
@@ -1975,7 +1997,8 @@ pub struct AddToPolicy {
     when_approved: bool,
 }
 
-/// The setting that puts an uploaded Android app's newest upload into a policy.
+/// The setting that puts an uploaded Android app's newest upload, or a Google Play app, into a
+/// policy.
 pub(crate) async fn uploaded_setting(
     st: &AppState,
     app: &apps::App,
@@ -1986,11 +2009,23 @@ pub(crate) async fn uploaded_setting(
             "only uploaded Android apps and apps tracked from a feed can be added this way".into(),
         ));
     }
-    let install_type = match mode {
-        "install" => "FORCE_INSTALLED",
-        "store" => "AVAILABLE",
-        _ => return Err(ApiError::BadRequest("mode is install or store".into())),
-    };
+    let install_type = crate::app_discovery::android_install_type(mode)?;
+    // Google Play apps have no file here: phones get them from the Play Store.
+    if let Some(package) = app.identifier.strip_prefix(crate::play::PREFIX) {
+        let mut value = crate::play::suggested_setting(app);
+        value["installType"] = json!(install_type);
+        return Ok(crate::app_discovery::AppSetting {
+            setting: mdm_core::policy::Setting {
+                setting_type: crate::play::SETTING_TYPE.into(),
+                id: package.chars().take(100).collect(),
+                platforms: vec![Platform::Android],
+                scope: Default::default(),
+                value,
+            },
+            package_version: String::new(),
+            missing: vec![],
+        });
+    }
     let newest = apps::versions(&st.pool, st.tenant_id, app.id)
         .await?
         .into_iter()
@@ -2039,9 +2074,7 @@ pub async fn add_to_policy(
         .find(|s| s.app_id == id)
     {
         if b.when_approved && !has_approved(&st, src.id).await? {
-            if !matches!(mode, "install" | "upgrade" | "store" | "vm") {
-                return Err(ApiError::BadRequest(crate::app_discovery::MODES.into()));
-            }
+            crate::app_discovery::check_mode(&src.feed_kind, mode)?;
             let policy = mdm_db::policies::get(&st.pool, st.tenant_id, b.policy_id)
                 .await?
                 .ok_or(ApiError::NotFound)?;
@@ -2099,11 +2132,12 @@ pub async fn add_to_policy(
         return Err(ApiError::Conflict(why.to_string()));
     }
     let setting_id = new.setting.id.clone();
+    let setting_type = new.setting.setting_type.clone();
     settings.push(new.setting);
     let published =
         crate::policy::sign_policy_version(&st, &mut tx, b.policy_id, settings, &actor).await?;
     let out = json!({"policy_id": b.policy_id, "version": published.version,
-                     "type": "android.applications@1", "setting_id": setting_id,
+                     "type": setting_type, "setting_id": setting_id,
                      "package_version": new.package_version});
     audit::append(
         &mut tx,

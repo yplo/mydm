@@ -249,7 +249,10 @@ public final class SyncJobService extends JobService {
         PolicyMerge.Result merged = o.merged != null ? o.merged : PolicyMerge.merge(refs(st), new ArrayList<>(st.policies.values()), "android");
         backend.plan = new net.yplo.mydm.agent.backend.PlanGate(merged.settings, http, st.trust, st.deviceId, merged.sha256());
         for (JSONObject c : o.commands) if ("compliance_check".equals(c.optString("type"))) ComplianceManager.force(store, c);
+        // The store's history: what people or Google Play changed since, then what this round changes.
+        net.yplo.mydm.agent.backend.StoreHistory.look(ctx, merged.settings);
         List<PolicyBackend.Result> results = backend.apply(merged.settings);
+        net.yplo.mydm.agent.backend.StoreHistory.look(ctx, merged.settings);
 
         RemovalManager.remember(ctx, merged.settings);
         if (!o.notModified) {

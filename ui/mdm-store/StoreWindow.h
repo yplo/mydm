@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // The store window: search, state filters with counts, categories, one page of apps at a time,
-// and, where the admin allows it, unapproved apps to request. Mirrors the web store
+// what was installed, updated and removed in the last year, and, where the admin allows it,
+// unapproved apps to request. Mirrors the web store
 // (ui/mdm-tray/src/store/store.js) so both look and behave the same.
 #pragma once
 #include "pch.h"
@@ -22,7 +23,6 @@ namespace MyDMStore
 
         UIElement SearchBox();
         UIElement Build();
-        void Reflow();
         std::wstring Where() const;
         void Go(std::wstring const& tag);
         winrt::Microsoft::UI::Xaml::UIElement About();
@@ -31,13 +31,27 @@ namespace MyDMStore
         void DrawSide(JsonObject const* store);
         void Pager(int64_t total);
         winrt::fire_and_forget Load();
-        winrt::Microsoft::UI::Xaml::Controls::Border AppTile(winrt::Microsoft::UI::Xaml::FrameworkElement picture,
-                                                             winrt::Microsoft::UI::Xaml::Controls::StackPanel what,
-                                                             winrt::Microsoft::UI::Xaml::Controls::StackPanel state,
-                                                             winrt::Microsoft::UI::Xaml::Controls::Button action);
+        // What a card says, whichever view draws it.
+        struct Entry
+        {
+            std::wstring picture, name, meta, about;
+            // How the app stands, with what follows from it (progress, a note), and in one line.
+            winrt::Microsoft::UI::Xaml::Controls::StackPanel state;
+            std::wstring line;
+            winrt::Microsoft::UI::Xaml::Controls::Button action{ nullptr };
+        };
+        UIElement Draw(Entry const& e);
+        UIElement IconCard(Entry const& e);
+        UIElement TileCard(Entry const& e);
+        UIElement RowCard(Entry const& e, bool details);
         UIElement AppCard(JsonObject const& app);
         UIElement CatalogCard(JsonObject const& item);
+        winrt::fire_and_forget LoadHistory(int id);
+        std::wstring UpdateKind(std::wstring const& kind);
+        UIElement HistoryRow(JsonObject const& entry, std::wstring const& time);
+        double Narrowest() const { return showHistory ? 0 : CardWidth(view); }
         winrt::fire_and_forget Install(std::wstring id, winrt::Microsoft::UI::Xaml::Controls::Button b);
+        winrt::fire_and_forget Restart(winrt::Microsoft::UI::Xaml::Controls::Button b);
         winrt::fire_and_forget Ask(JsonObject item);
 
         Text T;
@@ -53,6 +67,7 @@ namespace MyDMStore
         winrt::Microsoft::UI::Xaml::Controls::TextBlock range;
         winrt::Microsoft::UI::Xaml::Controls::StackPanel pager;
         winrt::Microsoft::UI::Xaml::Controls::ScrollViewer scroll;
+        winrt::Microsoft::UI::Xaml::Controls::DropDownButton viewButton{ nullptr };
         winrt::Microsoft::UI::Xaml::DispatcherTimer poll;
         winrt::Microsoft::UI::Xaml::DispatcherTimer typing;
         Pictures pictures;
@@ -65,6 +80,8 @@ namespace MyDMStore
         std::wstring filter = L"all";
         int64_t offset = 0;
         bool showUnapproved = false;
+        bool showHistory = false;
+        AppView view = AppView::Tiles;
         int loadId = 0;
     };
 }

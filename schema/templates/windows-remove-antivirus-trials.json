@@ -1,0 +1,173 @@
+{
+  "template_format": 1,
+  "id": "windows-remove-antivirus-trials",
+  "name": "Remove antivirus trials (Windows)",
+  "description": "Removes the home antivirus products PC makers preinstall: McAfee, Norton, Avast, AVG, Kaspersky, ESET and Bitdefender. They refuse a silent removal, so the person at the PC gets a message and opens the product's own uninstaller from the MyDM menu, with an administrator's consent. Microsoft Defender takes over once a product is gone. Paid licences of these home products are removed too; the makers' business products are left alone. Take out the makers you want to keep.",
+  "category": "Apps",
+  "platforms": [
+    "windows"
+  ],
+  "settings": [
+    {
+      "type": "windows.remove_apps@1",
+      "id": "antivirus-mcafee",
+      "platforms": [
+        "windows"
+      ],
+      "value": {
+        "store_apps": [
+          "5A894077.McAfeeSecurity",
+          "McAfeeWPSSparsePackage"
+        ],
+        "programs": [
+          "McAfee",
+          "McAfee LiveSafe*",
+          "McAfee Total Protection*",
+          "McAfee Security*",
+          "McAfee Personal Security*",
+          "McAfee Internet Security*",
+          "McAfee AntiVirus*",
+          "WebAdvisor by McAfee*"
+        ],
+        "ask_person": [
+          "McAfee",
+          "McAfee LiveSafe*",
+          "McAfee Total Protection*",
+          "McAfee Security*",
+          "McAfee Personal Security*",
+          "McAfee Internet Security*",
+          "McAfee AntiVirus*",
+          "WebAdvisor by McAfee*"
+        ]
+      }
+    },
+    {
+      "type": "windows.remove_apps@1",
+      "id": "antivirus-norton",
+      "platforms": [
+        "windows"
+      ],
+      "value": {
+        "programs": [
+          "Norton 360*",
+          "Norton Security*",
+          "Norton Internet Security*",
+          "Norton AntiVirus*"
+        ],
+        "ask_person": [
+          "Norton 360*",
+          "Norton Security*",
+          "Norton Internet Security*",
+          "Norton AntiVirus*"
+        ]
+      }
+    },
+    {
+      "type": "windows.remove_apps@1",
+      "id": "antivirus-avast",
+      "platforms": [
+        "windows"
+      ],
+      "value": {
+        "programs": [
+          "Avast Free Antivirus*",
+          "Avast Premium Security*",
+          "Avast One*"
+        ],
+        "ask_person": [
+          "Avast Free Antivirus*",
+          "Avast Premium Security*",
+          "Avast One*"
+        ]
+      }
+    },
+    {
+      "type": "windows.remove_apps@1",
+      "id": "antivirus-avg",
+      "platforms": [
+        "windows"
+      ],
+      "value": {
+        "programs": [
+          "AVG AntiVirus*",
+          "AVG Internet Security*"
+        ],
+        "ask_person": [
+          "AVG AntiVirus*",
+          "AVG Internet Security*"
+        ]
+      }
+    },
+    {
+      "type": "windows.remove_apps@1",
+      "id": "antivirus-kaspersky",
+      "platforms": [
+        "windows"
+      ],
+      "value": {
+        "programs": [
+          "Kaspersky",
+          "Kaspersky Free*",
+          "Kaspersky Standard*",
+          "Kaspersky Plus*",
+          "Kaspersky Premium*",
+          "Kaspersky Anti-Virus*",
+          "Kaspersky Internet Security*",
+          "Kaspersky Total Security*"
+        ],
+        "ask_person": [
+          "Kaspersky",
+          "Kaspersky Free*",
+          "Kaspersky Standard*",
+          "Kaspersky Plus*",
+          "Kaspersky Premium*",
+          "Kaspersky Anti-Virus*",
+          "Kaspersky Internet Security*",
+          "Kaspersky Total Security*"
+        ]
+      }
+    },
+    {
+      "type": "windows.remove_apps@1",
+      "id": "antivirus-eset",
+      "platforms": [
+        "windows"
+      ],
+      "value": {
+        "programs": [
+          "ESET Security",
+          "ESET NOD32 Antivirus*",
+          "ESET Internet Security*",
+          "ESET Smart Security*"
+        ],
+        "ask_person": [
+          "ESET Security",
+          "ESET NOD32 Antivirus*",
+          "ESET Internet Security*",
+          "ESET Smart Security*"
+        ]
+      }
+    },
+    {
+      "type": "windows.remove_apps@1",
+      "id": "antivirus-bitdefender",
+      "platforms": [
+        "windows"
+      ],
+      "value": {
+        "programs": [
+          "Bitdefender Total Security*",
+          "Bitdefender Internet Security*",
+          "Bitdefender Antivirus*",
+          "Bitdefender Agent*"
+        ],
+        "ask_person": [
+          "Bitdefender Total Security*",
+          "Bitdefender Internet Security*",
+          "Bitdefender Antivirus*",
+          "Bitdefender Agent*"
+        ]
+      }
+    }
+  ]
+}

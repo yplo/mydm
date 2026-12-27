@@ -599,6 +599,10 @@ unsafe fn command(hwnd: HWND, a: &Action) {
                 }
             }
         }
+        Action::OpenRemovalTool(argv) => {
+            // Windows asks for an administrator; the agent checked who can change the program.
+            shell_runas(argv);
+        }
         Action::SigninSecurity => crate::factors::open(),
         Action::TroubleshootConnection => {
             let _ = app().cmds.lock().unwrap().send(Cmd::NetworkCheck);
@@ -1732,7 +1736,7 @@ unsafe fn details(_hwnd: HWND) {
 
 /// `mydm-tray --details` while a tray already runs: the information window only.
 unsafe fn details_once() {
-    let _ = crate::info_win::run("status");
+    let _ = crate::info_win::once("status");
 }
 
 type TaskDialogIndirectFn = unsafe extern "system" fn(

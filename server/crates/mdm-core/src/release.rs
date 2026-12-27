@@ -176,6 +176,14 @@ impl AgentRelease {
         }
     }
 
+    /// One desktop's own app (`desktop`: `gnome`, `kde`, `xfce`; docs/design/native-linux-apps.md)
+    /// for an agent flavour: `deb-x86_64` → `deb-desktop-gnome_x86_64`; SUSE takes the rpm.
+    pub fn desktop_app(&self, flavour: &str, desktop: &str) -> Option<&ReleasePackage> {
+        let (kind, arch) = flavour.split_once('-')?;
+        let kind = if kind == "suse" { "rpm" } else { kind };
+        self.package(&format!("{kind}-desktop-{desktop}_{arch}"))
+    }
+
     /// Agent flavours of kinds with a desktop add-on (deb, rpm, suse) that this release lists
     /// without their add-on. Release tooling refuses to sign such a release: rollout is per device,
     /// so a desktop device updating from it would lose its tray.
@@ -274,6 +282,20 @@ mod tests {
             "rpm-desktop-aarch64"
         );
         assert!(r.desktop_addon("static-i686").is_none());
+        // A desktop's own app is not the add-on, and may be missing.
+        assert!(r.desktop_app("deb-x86_64", "gnome").is_none());
+        let with = rel(&[
+            "deb-x86_64",
+            "deb-desktop-x86_64",
+            "deb-desktop-gnome_x86_64",
+        ]);
+        assert!(with.missing_desktop_addons().is_empty());
+        assert_eq!(
+            with.desktop_app("deb-x86_64", "gnome").unwrap().flavour,
+            "deb-desktop-gnome_x86_64"
+        );
+        assert!(crate::updates::valid_flavour("deb-desktop-gnome_x86_64"));
+        assert!(!crate::install::is_package_key("deb-desktop-gnome_x86_64"));
         assert!(r.desktop_addon("msi-i686").is_none());
         let bad = rel(&[
             "deb-x86_64",

@@ -167,6 +167,16 @@ x=$(ui)
 ok 'printf %s "$x" | grep -q "text=\"Installed (1)\"" && printf %s "$x" | grep -q "text=\"Open\""' "it shows as installed with Open"
 shot android-store-installed
 
+# The history (contract §72): the install, and nothing that was there before.
+adb_ shell input swipe 900 $(ui | tr '>' '\n' | grep -m1 'text="Installed (1)"' | sed -n 's/.*bounds="\[[0-9]*,\([0-9]*\)\]\[[0-9]*,\([0-9]*\)\]".*/\1 \2/p' | awk '{y=int(($1+$2)/2); print y, 100, y}') || true
+sleep 1
+tap "History" || true
+sleep 2
+x=$(ui)
+ok 'printf %s "$x" | grep -q "text=\"Installed · " && printf %s "$x" | grep -q "text=\"Team Notes\""' "the history has the install"
+ok '! printf %s "$x" | grep -q "text=\"Field Survey\""' "and only what changed"
+shot android-store-history
+
 # Unapproved apps: F-Droid only; a request reaches the server; the approval comes back.
 store
 unapproved_on

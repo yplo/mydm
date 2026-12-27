@@ -2,13 +2,11 @@
 # SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
 # SPDX-License-Identifier: LGPL-3.0-only
 # Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
-"""Tables of contents for every Markdown file, and PLAN.md's progress figures.
+"""Tables of contents for every Markdown file.
 
 Every tracked Markdown file with at least two sections gets a table of contents at the top (before
 its first `##` heading) between `<!-- toc:begin -->` and `<!-- toc:end -->`, listing its `##` and
 `###` headings with GitHub/GitLab anchors. A hand-written "Contents" section is replaced by it.
-PLAN.md's "Progress: N of M work items done" lines are counted from TODO.md's checkboxes under
-the phase of the same name.
 
     python3 scripts/md-toc.py --write    # update the files
     python3 scripts/md-toc.py --check    # CI: fail when a file is out of date
@@ -89,41 +87,12 @@ def with_toc(text):
     return re.sub(rf"{re.escape(BEGIN)}.*?{re.escape(END)}", lambda _: block, text, count=1, flags=re.S)
 
 
-def plan_progress(plan, todo):
-    """Fill PLAN.md's progress lines from TODO.md's checkboxes, phase by phase."""
-    counts, cur = {}, None
-    for line in todo.split("\n"):
-        m = re.match(r"^### (Phase .+)$", line)
-        if m:
-            cur = m.group(1).strip()
-            counts[cur] = [0, 0]
-            continue
-        if line.startswith("## "):
-            cur = None
-        if cur and re.match(r"^- \[[ xX]\] ", line) and not line.startswith(("- [ ] Exit test", "- [x] Exit test")):
-            counts[cur][1] += 1
-            if line[3] in "xX":
-                counts[cur][0] += 1
-    out, cur = [], None
-    for line in plan.split("\n"):
-        m = re.match(r"^### (Phase .+)$", line)
-        if m:
-            cur = m.group(1).strip()
-        if cur in counts and line.startswith("Progress: "):
-            d, t = counts[cur]
-            line = re.sub(r"^Progress: \d+ of \d+", f"Progress: {d} of {t}", line)
-        out.append(line)
-    return "\n".join(out)
-
-
 def main():
     write = "--write" in sys.argv
     stale = []
     for f in files():
         old = f.read_text(encoding="utf-8")
         new = with_toc(old)
-        if f.name == "PLAN.md" and f.parent == ROOT:
-            new = plan_progress(new, (ROOT / "TODO.md").read_text(encoding="utf-8"))
         if new != old:
             stale.append(f.relative_to(ROOT))
             if write:

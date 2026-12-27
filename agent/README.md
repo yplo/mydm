@@ -413,6 +413,11 @@ same transaction as the agent. Self-update installs the add-on with the agent wh
 when `/usr/bin/mydm-tray` or `/usr/bin/mdm-tray` is there (the latter from an older combined package) (`update::wants_desktop_addon`), and
 skips a release that lacks it; `mdm-keytool release-sign` refuses such releases unless `--headless-only`.
 
+`mydm-agent-gnome`, `mydm-agent-kde` and `mydm-agent-xfce` (keys `<deb|rpm>-desktop-<desktop>_<arch>`)
+hold the App Store and the MyDM window as an app of that desktop. The running agent installs them from
+the release it came from, apart from its own update (`src/desktop_app.rs`;
+[design](../docs/design/native-linux-apps.md)).
+
 **Names on devices** (owner, 2 Dec 2026; AGENTS.md "Names on devices"): what devices and admins see is
 `mydm-…`: packages `mydm-agent` and `mydm-agent-desktop`, `/usr/bin/mydm-agent` and `mydm-tray`, the
 unit `mydm-agent.service`, `mydm-agent.exe`, `mydm-tray.exe` and `mydm-credprov.dll` in

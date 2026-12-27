@@ -61,10 +61,12 @@ fn linux(sys: &dyn Sys) -> Result<String, String> {
             .into_iter()
             .find(|p| ok(sys, "rpm", &["-q", p]))
     };
-    // The desktop add-on depends on the agent: both go in one step, or neither can.
+    // The desktops' own apps depend on the desktop add-on, and that on the agent: all go in one
+    // step, or none can.
     let addon = |prog: &str, args: &[&str]| {
-        crate::names::DESKTOP_PACKAGES
+        crate::names::DESKTOP_APPS
             .into_iter()
+            .chain(crate::names::DESKTOP_PACKAGES)
             .filter(|p| ok(sys, prog, &[args, &[*p]].concat()))
             .map(|p| format!("{p} "))
             .collect::<String>()
@@ -191,6 +193,9 @@ mod tests {
             1,
             "no packages found",
         );
+        for app in crate::names::DESKTOP_APPS {
+            sys.answer(&format!("dpkg-query -W -f=${{Status}} {app}"), 1, "");
+        }
         assert!(start(&sys).unwrap().contains("dpkg --purge mydm-agent"));
         let last = sys.ran().last().unwrap().clone();
         assert!(
@@ -202,13 +207,16 @@ mod tests {
         // With the desktop add-on, which depends on the agent, both are removed in one step.
         let desk = FakeSys::new(Platform::Linux);
         desk.answer("dpkg-query", 0, "install ok installed");
+        for app in ["mydm-agent-kde", "mydm-agent-xfce"] {
+            desk.answer(&format!("dpkg-query -W -f=${{Status}} {app}"), 1, "");
+        }
         assert!(start(&desk)
             .unwrap()
-            .ends_with("dpkg --purge mydm-agent-desktop mydm-agent"));
+            .ends_with("dpkg --purge mydm-agent-gnome mydm-agent-desktop mydm-agent"));
 
         let rpm = FakeSys::new(Platform::Linux);
         rpm.answer("dpkg-query", 1, "");
-        rpm.answer("rpm -q mydm-agent-desktop", 1, "not installed");
+        rpm.answer("rpm -q mydm-agent-", 1, "not installed");
         assert!(start(&rpm).unwrap().ends_with("rpm -e mydm-agent"));
 
         let stat = FakeSys::new(Platform::Linux);

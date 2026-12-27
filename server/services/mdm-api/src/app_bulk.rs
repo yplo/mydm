@@ -292,8 +292,9 @@ pub async fn add(State(st): State<AppState>, Json(b): Json<AddApps>) -> ApiResul
         }
         if let Some(src) = src {
             if !crate::apps::has_approved(&st, src.id).await? && b.when_approved {
-                if !matches!(mode, "install" | "upgrade" | "store" | "vm") {
-                    return Err(ApiError::BadRequest(crate::app_discovery::MODES.into()));
+                if let Err(e) = crate::app_discovery::check_mode(&src.feed_kind, mode) {
+                    results.push(AddResult::failed(app.id, &app.name, reason_of(e)?));
+                    continue;
                 }
                 let id = app.id.to_string();
                 results.push(if settings.iter().any(|s| is_for(s, &id, None)) {

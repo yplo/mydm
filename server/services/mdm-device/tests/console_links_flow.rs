@@ -542,3 +542,185 @@ async fn each_security_tools_number_opens_a_list_with_that_many_devices(
     .await;
     assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
 }
+
+async fn has_app(pool: &PgPool, dev: Uuid, key: &str, version: Option<&str>, app: Option<Uuid>) {
+    sqlx::query(
+        "INSERT INTO device_apps (device_id, app_key, name, version, first_seen, last_seen,
+             catalog_app_id, origin)
+         VALUES ($1, $2, 'Seven Zip', $3, now(), now(), $4, CASE WHEN $4 IS NULL THEN NULL ELSE 'mdm' END)",
+    )
+    .bind(dev)
+    .bind(key)
+    .bind(version)
+    .bind(app)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// Each version with a number of devices, of an installed app, a tracked app, an app MyDM
+/// installed, a security product and the agent, opens a list with that many devices.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn each_version_opens_a_list_of_the_devices_that_have_it(
+    opts: PgPoolOptions,
+    connect: PgConnectOptions,
+) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let api = mdm_api::router(mdm_api::AppState::new(
+        pool.clone(),
+        DEFAULT_TENANT_ID,
+        &[ADMIN.to_string()],
+    ));
+    let (feed, app, source) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let lab = mdm_db::tenant_scope::scope(DEFAULT_TENANT_ID, async {
+        let t = DEFAULT_TENANT_ID;
+        for sql in [
+            format!("INSERT INTO app_feeds (id, tenant_id, name, kind, url, created_by) VALUES ('{feed}', '{t}', 'f', 'nuget_v2', 'https://feed.example', 't')"),
+            format!("INSERT INTO apps (id, tenant_id, platform, identifier, name, created_by) VALUES ('{app}', '{t}', 'windows', '7zip', '7-Zip', 't')"),
+            format!("INSERT INTO app_sources (id, tenant_id, feed_id, package_id, app_id, created_by) VALUES ('{source}', '{t}', '{feed}', '7zip', '{app}', 't')"),
+            format!("INSERT INTO app_inventory_links (tenant_id, platform, app_key, source_id, name, created_by) VALUES ('{t}', 'windows', 'win:7-zip', '{source}', '7-Zip', 't'), ('{t}', 'windows', 'win:7-zip x86', '{source}', '7-Zip', 't')"),
+        ] {
+            sqlx::query(&sql).execute(&pool).await.unwrap();
+        }
+        let office = group(&pool, "Office").await;
+        let lab = group(&pool, "Lab").await;
+        for g in [office, lab] {
+            // Both editions of one version: one device.
+            let a = device(&pool, "windows", g).await;
+            has_app(&pool, a, "win:7-zip", Some("26.05"), Some(app)).await;
+            has_app(&pool, a, "win:7-zip x86", Some("26.05"), None).await;
+            let b = device(&pool, "windows", g).await;
+            has_app(&pool, b, "win:7-zip", Some("26.02"), None).await;
+            let c = device(&pool, "windows", g).await;
+            has_app(&pool, c, "win:7-zip", None, None).await; // no version
+            has_app(&pool, c, "win:other", Some("26.05"), None).await;
+            // The same key on Linux is another app.
+            let d = device(&pool, "linux", g).await;
+            has_app(&pool, d, "win:7-zip", Some("26.05"), None).await;
+            let gone = device(&pool, "windows", g).await;
+            has_app(&pool, gone, "win:7-zip", Some("26.05"), Some(app)).await;
+            for (dev, v) in [(a, "4.18"), (b, "4.17"), (gone, "4.18")] {
+                tool(&pool, dev, "defender", &["antimalware"], true, 1).await;
+                sqlx::query("UPDATE device_security_tools SET version = $2 WHERE device_id = $1")
+                    .bind(dev)
+                    .bind(v)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+                sqlx::query("UPDATE devices SET agent_version = $2, status = 'active' WHERE id = $1")
+                    .bind(dev)
+                    .bind(v)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+            retire(&pool, gone).await;
+        }
+        lab
+    })
+    .await;
+
+    let lab_token = token(&api, "helpdesk", Some(vec![lab])).await;
+    for (who, caller, groups) in [("owner", ADMIN, 2), ("lab helpdesk", lab_token.as_str(), 1)] {
+        // What to open, the number it was opened from, and the name the list shows for it.
+        let mut checks: Vec<(String, i64, Value)> = vec![];
+        for a in get(&api, "/api/v1/installed-apps?include_os=true", caller)
+            .await
+            .as_array()
+            .unwrap()
+        {
+            let q = format!(
+                "platform={}&app_key={}",
+                a["platform"].as_str().unwrap(),
+                a["app_key"].as_str().unwrap().replace(' ', "%20")
+            );
+            checks.push((
+                q.clone(),
+                a["devices"].as_i64().unwrap(),
+                json!("Seven Zip"),
+            ));
+            for v in a["versions"].as_array().unwrap() {
+                checks.push((
+                    format!("{q}&app_version={}", v["version"].as_str().unwrap()),
+                    v["devices"].as_i64().unwrap(),
+                    json!("Seven Zip"),
+                ));
+            }
+        }
+        assert_eq!(checks.len(), 4 + 6, "{who}: {checks:?}");
+        let o = get(&api, "/api/v1/security-tools", caller).await;
+        for p in o["products"].as_array().unwrap() {
+            for v in p["versions"].as_array().unwrap() {
+                checks.push((
+                    format!(
+                        "platform=windows&security_product=defender&app_version={}",
+                        v["version"].as_str().unwrap()
+                    ),
+                    v["devices"].as_i64().unwrap(),
+                    json!("defender"),
+                ));
+            }
+        }
+        checks.push((format!("app_source={source}"), 3 * groups, json!("7-Zip")));
+        checks.push((
+            format!("app_source={source}&app_version=26.05"),
+            groups,
+            json!("7-Zip"),
+        ));
+        checks.push((
+            format!("app_source={source}&app_version="),
+            groups,
+            json!("7-Zip"),
+        ));
+        checks.push((
+            format!("app_id={app}&app_version=26.05"),
+            groups,
+            json!("7-Zip"),
+        ));
+        checks.push((format!("app_id={app}&app_version=26.02"), 0, json!("7-Zip")));
+        checks.push(("agent_version=4.18".into(), groups, Value::Null));
+        checks.push(("app_key=win:none".into(), 0, Value::Null));
+        for (q, want, name) in checks {
+            let uri = format!("/api/v1/devices?hide_retired=true&counts=true&limit=500&{q}");
+            let l = get(&api, &uri, caller).await;
+            assert_eq!(l["counts"]["total"], want, "{who} {uri}: {l}");
+            assert_eq!(
+                l["items"].as_array().unwrap().len() as i64,
+                want,
+                "{who} {uri}"
+            );
+            assert_eq!(l["app_name"], name, "{who} {uri}");
+        }
+    }
+    // The tracked app's own page counts the same devices.
+    let d = get(
+        &api,
+        &format!("/api/v1/app-updates/sources/{source}"),
+        ADMIN,
+    )
+    .await;
+    let by: Vec<(&str, i64)> = d["installed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| {
+            (
+                i["version"].as_str().unwrap(),
+                i["devices"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(by, [("26.05", 2), ("26.02", 2), ("", 2)], "{d}");
+    let (s, v) = call(
+        &api,
+        Method::GET,
+        "/api/v1/devices?app_version=26.05",
+        ADMIN,
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+}

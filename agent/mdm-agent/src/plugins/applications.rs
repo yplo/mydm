@@ -19,6 +19,7 @@
 
 pub(crate) mod components;
 pub(crate) mod package_set;
+pub(crate) mod scope;
 
 use super::{Applied, Plugin};
 use crate::app_origin::{carried, Installed};
@@ -283,6 +284,15 @@ fn out_text(r: std::io::Result<crate::sys::Output>) -> (bool, i32, String) {
     match r {
         Ok(o) => (o.ok(), o.code, o.text()),
         Err(e) => (false, -1, e.to_string()),
+    }
+}
+
+/// What a failed (un)installer says; most Windows installers print nothing. The store tells the
+/// common ones apart by this text (`mdm_core::store_failure`).
+fn exited(what: &str, code: i32, text: &str) -> String {
+    match text.trim() {
+        "" => format!("{what} exited {code}"),
+        t => format!("{what} exited {code}: {t}"),
     }
 }
 
@@ -798,9 +808,107 @@ fn run_alone(sys: &dyn Sys, a: &App, file: &str) -> Result<Option<String>, Strin
     match (ok, code) {
         (true, _) => Ok(None),
         // MSI and most EXE installers: success, a restart finishes it.
-        (false, 3010) | (false, 1641) => Ok(Some("installed; a restart completes it".into())),
-        _ => Err(format!("installer exited {code}: {text}")),
+        _ if RESTART_FINISHES.contains(&code) && windows_installer(&a.format) => {
+            Ok(Some(RESTART_COMPLETES.into()))
+        }
+        _ if RESTART_BEFORE.contains(&code) && windows_installer(&a.format) => {
+            Err(format!("{RESTART_FIRST} (installer exited {code})"))
+        }
+        _ => Err(exited("installer", code, &text)),
     }
+}
+
+fn windows_installer(format: &str) -> bool {
+    matches!(format, "msi" | "exe")
+}
+
+/// Installed, a restart finishes it: ERROR_SUCCESS_REBOOT_REQUIRED, _INITIATED and
+/// ERROR_SUCCESS_RESTART_REQUIRED, also as the HRESULTs that WiX bundles exit with.
+const RESTART_FINISHES: [i32; 6] = [
+    3010,
+    1641,
+    3011,
+    0x8007_0BC2_u32 as i32,
+    0x8007_0669_u32 as i32,
+    0x8007_0BC3_u32 as i32,
+];
+/// Not installed, because a restart has to come first: ERROR_FAIL_NOACTION_REBOOT,
+/// ERROR_INSTALL_SUSPEND, ERROR_FAIL_REBOOT_REQUIRED, ERROR_FAIL_REBOOT_INITIATED.
+const RESTART_BEFORE: [i32; 6] = [
+    350,
+    1604,
+    3017,
+    3018,
+    0x8007_0BC9_u32 as i32,
+    0x8007_0BCA_u32 as i32,
+];
+const RESTART_FIRST: &str = "the computer has to restart before this can be installed";
+const RESTART_COMPLETES: &str = "installed; a restart completes it";
+
+/// Whether an app's report says that it needs a restart.
+pub(crate) fn asks_for_restart(detail: &str) -> bool {
+    detail.contains(RESTART_FIRST) || detail.contains(RESTART_COMPLETES)
+}
+
+/// The version of a required app that is to be installed here and isn't there: what the next round
+/// installs (`crate::store_restart`).
+pub(super) fn due(sys: &dyn Sys, value: &Value, prev: Option<&Value>) -> Option<String> {
+    let mut a = parse(value).ok().filter(|a| a.install && !a.offer)?;
+    if fits(sys, &a.format).is_err() || crate::cpu::mismatch(sys, value).is_some() {
+        return None;
+    }
+    if a.format == "msi" && a.display_name.is_none() {
+        a.display_name = prev.and_then(|p| opt(&p["msi_display_name"]));
+        a.display_prefix = false;
+        // Run once and never found: the round only reports it.
+        if a.sha256.is_some()
+            && prev.and_then(|p| p["msi_unregistered"].as_str()) == a.sha256.as_deref()
+        {
+            return None;
+        }
+    }
+    let found = detect(sys, &a);
+    match (&found, &a.version) {
+        (Some(_), None) => return None,
+        (Some(v), Some(w)) if same_version(v, w) => return None,
+        // It updated itself: its older version isn't put back.
+        (Some(v), Some(w)) if version_older(w, v) => {
+            let own = prev.is_some_and(|p| !p["origin"].is_null());
+            let app = crate::app_origin::catalog_app(value);
+            if !own && app.is_some_and(crate::app_control::updates_itself) {
+                return None;
+            }
+        }
+        _ => {}
+    }
+    Some(a.version.unwrap_or_default())
+}
+
+/// `restart` in an app's record, only after the round that found out: a restart finishes the
+/// install, or it is tried again after one (crate::appstore).
+pub const RESTART: &str = "restart";
+pub const FINISH: &str = "finish";
+pub const RETRY: &str = "retry";
+
+/// A failed install that someone asked for in the store: when the installer said so, or Windows
+/// already waits for a restart, it waits for the restart and is then tried again.
+fn retry_after_restart(sys: &dyn Sys, a: &App, mut r: Applied) -> Applied {
+    if !a.requested || sys.platform() != Platform::Windows || r.state != SettingState::Failed {
+        return r;
+    }
+    let why = r.detail.take().unwrap_or_default();
+    if !why.contains(RESTART_FIRST) && !crate::schedule::restart_pending(sys) {
+        r.detail = Some(why);
+        return r;
+    }
+    r.state = SettingState::Pending;
+    r.detail = Some(format!(
+        "waits for a restart, then it is tried again: {why}"
+    ));
+    if let Some(rec) = r.record.as_mut() {
+        rec[RESTART] = json!(RETRY);
+    }
+    r
 }
 
 fn uninstall(sys: &dyn Sys, a: &App) -> Result<(), String> {
@@ -861,7 +969,7 @@ fn uninstall(sys: &dyn Sys, a: &App) -> Result<(), String> {
         };
     match (ok, code) {
         (true, _) | (false, 3010) | (false, 1641) | (false, 1605) => Ok(()),
-        _ => Err(format!("uninstall exited {code}: {text}")),
+        _ => Err(exited("uninstall", code, &text)),
     }
 }
 
@@ -890,6 +998,64 @@ impl Plugin for Applications {
         &[Platform::Windows, Platform::Linux]
     }
     fn apply(&self, sys: &dyn Sys, id: &str, value: &Value, prev: Option<&Value>) -> Applied {
+        with_user_copies(sys, id, value, prev, self.apply_app(sys, id, value, prev))
+    }
+    fn remove(&self, sys: &dyn Sys, record: &Value) -> Result<(), String> {
+        self.remove_app(sys, record)
+    }
+}
+
+/// Adds what the report says about people's own copies of an app that is there for everyone, and
+/// removes them where the setting asks for it ([`scope`]). The app itself is in order either way.
+fn with_user_copies(
+    sys: &dyn Sys,
+    id: &str,
+    value: &Value,
+    prev: Option<&Value>,
+    mut r: Applied,
+) -> Applied {
+    if sys.platform() != Platform::Windows
+        || !matches!(r.state, SettingState::Applied | SettingState::Compliant)
+    {
+        return r;
+    }
+    let Ok(a) = parse(value) else { return r };
+    let installed = r.record.as_ref().and_then(|x| opt(&x["installed_version"]));
+    let wanted = match (&installed, &a.version) {
+        (Some(v), Some(w)) => same_version(v, w),
+        (Some(_), None) => true,
+        (None, _) => false,
+    };
+    if !a.install || !wanted || !scope::is_for_everyone(sys, &a) {
+        return r;
+    }
+    let t = scope::tidy(
+        sys,
+        &a,
+        installed.as_deref().unwrap_or_default(),
+        value["remove_user_copies"].as_bool() == Some(true),
+        prev.map(|p| &p["user_copies_tried"]),
+        crate::clock::now().timestamp(),
+        || {
+            let item = format!("{id}:user-copy");
+            crate::schedule::check(mdm_core::update_schedule::Kind::App, &item, false).goes()
+        },
+    );
+    if let (Some(rec), false) = (r.record.as_mut(), t.tried.is_null()) {
+        rec["user_copies_tried"] = t.tried;
+    }
+    if t.removed > 0 {
+        r.state = SettingState::Applied;
+    }
+    r.detail = match (r.detail.take(), t.detail) {
+        (Some(d), Some(t)) => Some(format!("{d}; {t}")),
+        (d, t) => d.or(t),
+    };
+    r
+}
+
+impl Applications {
+    fn apply_app(&self, sys: &dyn Sys, id: &str, value: &Value, prev: Option<&Value>) -> Applied {
         let mut a = match parse(value) {
             Ok(a) => a,
             Err(e) => return Applied::failed(e, prev.cloned()),
@@ -935,7 +1101,8 @@ impl Plugin for Applications {
             rec["msi_display_name"] = json!(n);
             rec["display_name_match"] = Value::Null;
         }
-        let found = detect(sys, &a);
+        // Installed for one person or only for the system account isn't installed for everyone.
+        let found = detect(sys, &a).filter(|_| !a.install || !scope::misses_everyone(sys, &a));
         rec["installed_version"] = json!(found);
         rec["origin"] = carried(prev, found.as_deref(), origin(value, &a));
         keep_components(&mut rec, prev);
@@ -1027,17 +1194,33 @@ impl Plugin for Applications {
         }
         // What the app needs comes first (docs/design/app-dependencies.md).
         let parts_note = match with_components(sys, id, value, prev, &mut rec) {
-            Err(waits) => return waits,
+            Err(waits) => return retry_after_restart(sys, &a, waits),
             Ok((_, note)) => note,
         };
+        // Linux packages don't say it themselves: the system starts to ask for a restart.
+        let asked_before = a.requested
+            && sys.platform() == Platform::Linux
+            && crate::schedule::restart_pending(sys);
         let desktop = (a.remove_shortcuts && sys.platform() == Platform::Windows)
             .then(|| public_desktop(sys));
         let before = desktop.as_deref().map(|d| shortcuts(sys, d));
         let arp_before = (a.format == "msi" && !named && sys.platform() == Platform::Windows)
             .then(|| arp_entries(sys))
             .flatten();
-        match install(sys, &a) {
+        match scope::install(sys, &a) {
             Ok(mut note) => {
+                let mut restart = note.is_some();
+                if a.requested
+                    && !asked_before
+                    && sys.platform() == Platform::Linux
+                    && crate::schedule::restart_pending(sys)
+                {
+                    restart = true;
+                    note = Some(RESTART_COMPLETES.into());
+                }
+                if a.requested && (restart || parts_note.is_some()) {
+                    rec[RESTART] = json!(FINISH);
+                }
                 if let (Some(d), Some(before)) = (&desktop, &before) {
                     let added: Vec<String> = shortcuts(sys, d)
                         .into_iter()
@@ -1050,11 +1233,10 @@ impl Plugin for Applications {
                         note = Some(format!("removed desktop shortcut {}", added.join(", ")));
                     }
                 }
-                let restart = note.is_some();
                 note = note.or(parts_note);
                 rec["installed_by_agent"] =
                     json!(found.is_none() || rec["installed_by_agent"] == json!(true));
-                let mut after = detect(sys, &a);
+                let mut after = detect(sys, &a).filter(|_| !scope::misses_everyone(sys, &a));
                 if after.is_none() {
                     let learned = arp_before.as_ref().and_then(|b| {
                         learned_msi_name(&a.name, b, &arp_entries(sys).unwrap_or_default())
@@ -1094,6 +1276,12 @@ impl Plugin for Applications {
                         r.detail = note;
                         r
                     }
+                    // The files in use are replaced by the restart.
+                    Some(_) if restart && a.requested => {
+                        let mut r = Applied::ok(true, Some(rec));
+                        r.detail = note;
+                        r
+                    }
                     Some(v) => Applied::failed(
                         format!(
                             "installed, but the version is {v} (wanted {})",
@@ -1115,10 +1303,10 @@ impl Plugin for Applications {
                     ),
                 }
             }
-            Err(e) => Applied::failed(e, Some(rec)),
+            Err(e) => retry_after_restart(sys, &a, Applied::failed(e, Some(rec))),
         }
     }
-    fn remove(&self, sys: &dyn Sys, record: &Value) -> Result<(), String> {
+    fn remove_app(&self, sys: &dyn Sys, record: &Value) -> Result<(), String> {
         if record["uninstall_on_removal"].as_bool() != Some(true)
             || record["installed_by_agent"].as_bool() != Some(true)
         {
@@ -1315,6 +1503,21 @@ impl Plugin for AppUpgrade {
         &[Platform::Windows, Platform::Linux]
     }
     fn apply(&self, sys: &dyn Sys, id: &str, value: &Value, prev: Option<&Value>) -> Applied {
+        let r = self.upgrade(sys, id, value, prev);
+        let mut v = value.clone();
+        if let Some(o) = v.as_object_mut() {
+            o.insert("action".into(), json!("install"));
+        }
+        with_user_copies(sys, id, &v, prev, r)
+    }
+    fn remove(&self, _sys: &dyn Sys, _record: &Value) -> Result<(), String> {
+        // Dropping the setting stops upgrades; the application stays.
+        Ok(())
+    }
+}
+
+impl AppUpgrade {
+    fn upgrade(&self, sys: &dyn Sys, id: &str, value: &Value, prev: Option<&Value>) -> Applied {
         let mut v = value.clone();
         if let Some(o) = v.as_object_mut() {
             o.insert("action".into(), json!("install"));
@@ -1364,7 +1567,11 @@ impl Plugin for AppUpgrade {
             Some(v) => v,
         };
         // An unknown installed version is left alone: upgrading it could be a downgrade.
-        if installed.is_empty() || !version_older(&installed, &target) {
+        // One nobody can open is installed again for everyone, also at the right version.
+        let unusable = !installed.is_empty()
+            && !version_older(&target, &installed)
+            && scope::misses_everyone(sys, &a);
+        if !unusable && (installed.is_empty() || !version_older(&installed, &target)) {
             return Applied::ok(false, Some(rec));
         }
         if a.local_path.is_none() {
@@ -1380,7 +1587,7 @@ impl Plugin for AppUpgrade {
         if let Err(waits) = with_components(sys, id, value, prev, &mut rec) {
             return waits;
         }
-        match install(sys, &a) {
+        match scope::install(sys, &a) {
             Ok(note) => {
                 let after = find_existing(sys, &a, detect);
                 rec["installed_version"] = json!(after);
@@ -1414,10 +1621,6 @@ impl Plugin for AppUpgrade {
             }
             Err(e) => Applied::failed(e, Some(rec)),
         }
-    }
-    fn remove(&self, _sys: &dyn Sys, _record: &Value) -> Result<(), String> {
-        // Dropping the setting stops upgrades; the application stays.
-        Ok(())
     }
 }
 
@@ -1933,7 +2136,7 @@ mod tests {
     #[test]
     fn the_agent_itself_is_never_removed() {
         let sys = FakeSys::new(Platform::Linux);
-        for p in ["mydm-agent", "mydm-agent-desktop"] {
+        for p in ["mydm-agent", "mydm-agent-desktop", "mydm-agent-gnome"] {
             let v = json!({"name": "x", "action": "remove", "format": "deb", "package_name": p});
             let r = Applications.apply(&sys, "x", &v, None);
             assert_eq!(r.state, SettingState::Failed, "{p}");

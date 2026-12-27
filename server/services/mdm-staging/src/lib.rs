@@ -33,6 +33,7 @@ pub mod package_sets;
 pub mod pass_through;
 pub mod remote;
 mod remote_https;
+pub mod removal_tools;
 pub mod scan;
 pub mod web_app_icons;
 

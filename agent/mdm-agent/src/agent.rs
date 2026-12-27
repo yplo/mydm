@@ -485,6 +485,7 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
         // Driver offers and downloads depend on this PC's hardware: read it once per process.
         crate::drivers::ensure_read(sys, &m);
         crate::fwupd::ensure_read(sys, &m);
+        crate::store_restart::required(&store.dir, sys, &m, &st.applied);
         let marked = crate::appstore::mark(&store.dir, &mut m);
         plugins::applications::components::mark(sys, &mut m, &st.applied);
         plugins::applications::package_set::mark(sys, &mut m);
@@ -494,6 +495,12 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
         out.problems.extend(fetched.problems);
         out.retry_download = fetched.retry_after;
         crate::content::attach(&store.dir, &mut m);
+        crate::appstore::starting(
+            &store.dir,
+            &mut m,
+            &marked,
+            &crate::store_restart::boot(sys),
+        );
         crate::compliance_profile::prepare(&mut m, &st.device_id.to_string(), &st.applied);
         plugins::services::set_context(plugins::services::Context {
             online: true,
@@ -515,6 +522,8 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
             crate::install_plan::Gate::prepare(&client, &st, &store.dir, &m).await,
         );
         crate::app_control::before_installs(&store.dir, sys, &m);
+        let versions =
+            crate::store_history::Before::note(sys, &m, &st.applied, crate::clock::now());
         {
             let _current = crate::schedule::enter(gate.clone());
             let _plan = crate::install_plan::enter(plan.clone());
@@ -534,6 +543,7 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
         }
         plan.settle(&out.settings);
         schedule_report(&mut out.settings, &gate);
+        crate::store_restart::after_apply(&store.dir, &m, &st.applied, &marked);
         if let Some(r) =
             crate::schedule::restart_round_asking(&store.dir, sys, &gate, Some(&prompts))
         {
@@ -541,6 +551,7 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
         }
         prompts.finish();
         prompts.report(&mut out.settings);
+        crate::store_restart::report(&store.dir, sys, &mut out.settings);
         round_gate = Some(gate);
         // MyDM's own service: recovery, service SID, state folder (contract §26.2).
         let p = crate::protection::setting(&m);
@@ -583,6 +594,18 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
         // the server (safe apply, contract §26.1). The store reads the saved state too: between the
         // two an app just installed would show as not installed.
         store.save(&st)?;
+        crate::store_history::record(
+            &store.dir,
+            sys,
+            crate::store_history::Round {
+                before: versions,
+                merged: &m,
+                applied: &st.applied,
+                reports: &out.settings,
+                marked: &marked,
+            },
+            crate::clock::now(),
+        );
         crate::appstore::settle(&store.dir, &m, &out.settings, &marked);
         if let Err(e) = crate::signin_factors::note_setting(
             &store.dir,
@@ -1451,6 +1474,12 @@ pub fn enforce_offline(
     plugins::applications::components::mark(sys, &mut merged, &st.applied);
     plugins::applications::package_set::mark(sys, &mut merged);
     crate::content::attach(&store.dir, &mut merged);
+    crate::appstore::starting(
+        &store.dir,
+        &mut merged,
+        &marked,
+        &crate::store_restart::boot(sys),
+    );
     crate::compliance_profile::prepare(&mut merged, &st.device_id.to_string(), &st.applied);
     plugins::services::set_context(plugins::services::Context {
         online: false,
@@ -1468,6 +1497,8 @@ pub fn enforce_offline(
     // Install plans offline: `require` holds new versions, `prefer` installs them (contract §38).
     let plan = std::sync::Arc::new(crate::install_plan::Gate::offline(&store.dir, &merged));
     crate::app_control::before_installs(&store.dir, sys, &merged);
+    let versions =
+        crate::store_history::Before::note(sys, &merged, &st.applied, crate::clock::now());
     let mut reports = {
         let _current = crate::schedule::enter(gate.clone());
         let _plan = crate::install_plan::enter(plan.clone());
@@ -1488,11 +1519,13 @@ pub fn enforce_offline(
     };
     plan.settle(&reports);
     schedule_report(&mut reports, &gate);
+    crate::store_restart::after_apply(&store.dir, &merged, &st.applied, &marked);
     if let Some(r) = crate::schedule::restart_round_asking(&store.dir, sys, &gate, Some(&prompts)) {
         tracing::info!(restart = %r, "update schedule");
     }
     prompts.finish();
     prompts.report(&mut reports);
+    crate::store_restart::report(&store.dir, sys, &mut reports);
     gate.save();
     let p = crate::protection::setting(&merged);
     for problem in crate::protection::baseline(
@@ -1528,6 +1561,18 @@ pub fn enforce_offline(
     st.last_checked_at = Some(Utc::now());
     // Before the requests end, so the store never shows an app just installed as not installed.
     store.save(&st)?;
+    crate::store_history::record(
+        &store.dir,
+        sys,
+        crate::store_history::Round {
+            before: versions,
+            merged: &merged,
+            applied: &st.applied,
+            reports: &reports,
+            marked: &marked,
+        },
+        crate::clock::now(),
+    );
     crate::appstore::settle(&store.dir, &merged, &reports, &marked);
     Ok(reports)
 }
@@ -1634,6 +1679,12 @@ pub async fn run(store: &Store, sys: &dyn Sys) -> Result<()> {
             }
         });
     }
+    // App store installs that waited for this restart, before the sign-in where the policy says so.
+    // At every start also what the policy requires (`at_every_start`).
+    if crate::store_restart::at_start(store, sys, &plugins, false).await {
+        tracing::info!("unenrolled; stopping");
+        return Ok(());
+    }
     loop {
         // Installed before enrollment (packages start the service): wait for `mydm-agent enroll`.
         if store.load().ok().flatten().is_none() {
@@ -1731,6 +1782,12 @@ pub async fn run(store: &Store, sys: &dyn Sys) -> Result<()> {
             _ = nudge.notified() => {}
             _ = crate::network::changed(&mut networks), if unreached => failures = 0,
             _ = &mut push => {}
+            _ = crate::store_restart::woken(store, sys) => {
+                if crate::store_restart::at_start(store, sys, &plugins, true).await {
+                    tracing::info!("unenrolled; stopping");
+                    return Ok(());
+                }
+            }
         }
     }
 }

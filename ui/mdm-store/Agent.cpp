@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // Client of the agent's local pipe (agent_local@1, mdm_core::local): one JSON object per line each
-// way. Only the store's requests are sent: store_list, store_icon, install_app, store_catalog and
-// store_request. The pipe server must run in session 0 (the agent service), as mdm-ui-core checks
+// way. Only the store's requests are sent: store_list, store_history, store_icon, install_app,
+// restart_now, store_catalog and store_request. The pipe server must run in session 0 (the agent service), as mdm-ui-core checks
 // for the tray, so another user's program can't pose as it.
 #include "pch.h"
 #include "Agent.h"

@@ -39,11 +39,14 @@ fn apps_of(settings: &[Setting]) -> BTreeSet<Uuid> {
 fn install(src: &app_updates::Source, version: &app_updates::Upstream) -> Option<Setting> {
     let mut value = version.setting.clone()?;
     mdm_core::msi::for_all_users(&mut value);
-    value
-        .as_object_mut()?
-        .insert("action".into(), json!("install"));
     let setting_type = crate::app_discovery::version_setting_type(&src.feed_kind, &value)
         .unwrap_or("desktop.applications@1");
+    // Android's own value says to install it (`installType`).
+    if setting_type != crate::app_arch::ANDROID_TYPE {
+        value
+            .as_object_mut()?
+            .insert("action".into(), json!("install"));
+    }
     Some(Setting {
         setting_type: setting_type.into(),
         id: format!("train-{}", src.app_id),

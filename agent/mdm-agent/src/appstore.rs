@@ -17,6 +17,12 @@
 //! in the store and can be asked for again. Offered apps that are installed are left alone: an
 //! offered newer version is shown as an update, installed when asked for.
 //!
+//! An install that needs a restart keeps its request ([`note_restarts`]): the store says so, the
+//! package stays in the cache, and the first round after the restart carries on
+//! ([`restarted`], `crate::store_restart`, docs/design/restarts-for-app-store-installs.md). So
+//! does one the computer went off in the middle of. An installer that never gets done is given up
+//! after [`MAX_STARTS`] starts of the computer, so it can't restart a device for ever.
+//!
 //! The store also lists the apps the policy installs by itself ([`list_required`]; owner, 26 Dec
 //! 2026: "apps in policy should still be listed"), so people see every app they get from their
 //! organization in one place. Nobody can ask for those: `offered` alone decides what a request
@@ -25,7 +31,7 @@
 use crate::state::State;
 use chrono::{DateTime, Utc};
 use mdm_core::api::SettingReport;
-use mdm_core::local::{StoreApp, StoreState};
+use mdm_core::local::{StoreApp, StoreRestart, StoreState};
 use mdm_core::policy::{MergedPolicy, SettingState};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -46,12 +52,24 @@ fn file(dir: &Path) -> PathBuf {
     dir.join("app_requests.json")
 }
 
+/// Starts of the computer in which an installer may run for one request.
+const MAX_STARTS: usize = 3;
+
 /// One request: when and by whom (`uid:<n>` on Linux, `session:<n>` on Windows).
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Request {
     pub at: DateTime<Utc>,
     #[serde(default)]
     pub by: String,
+    /// It waits for a restart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restart: Option<StoreRestart>,
+    /// The starts of the computer (`Sys::boot_id`) in which its installer ran.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub starts: Vec<String>,
+    /// It didn't get done in [`MAX_STARTS`] of them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gave_up: bool,
 }
 
 /// Setting id → its request.
@@ -145,6 +163,12 @@ pub fn driver_offers(merged: &MergedPolicy) -> Vec<(String, Value)> {
     out
 }
 
+/// The icon of a driver of the policy, by its class.
+pub fn driver_icon(d: &Value) -> &'static str {
+    let name = d["title"].as_str().unwrap_or_default();
+    mdm_core::store_icons::kind_for_driver(d["class"].as_str(), name)
+}
+
 /// Optional firmware that fits this PC: (store id, firmware, version it runs).
 fn firmware_offers(merged: &MergedPolicy) -> Vec<(String, mdm_core::fwupd::Item, String)> {
     let Some(devices) = crate::fwupd::last_read() else {
@@ -185,7 +209,7 @@ pub fn request(
     }
     let _w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
     let mut r = load(dir);
-    if r.contains_key(id) {
+    if r.get(id).is_some_and(|x| !x.gave_up) {
         return Ok(false);
     }
     // Only offered ids are kept, so the file stays as small as the store.
@@ -195,10 +219,104 @@ pub fn request(
         Request {
             at: Utc::now(),
             by: by.chars().take(40).collect(),
+            ..Default::default()
         },
     );
     save(dir, &r).map_err(|_| "the request couldn't be saved")?;
     Ok(true)
+}
+
+/// When the agent starts: requests that waited for a restart, or whose installer was cut short by
+/// one, go on now that the computer has restarted. Returns their ids.
+pub fn restarted(dir: &Path, boot: &str) -> Vec<String> {
+    let _w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut r = load(dir);
+    let mut out = vec![];
+    for (id, req) in r.iter_mut() {
+        // Only the agent itself restarted, or a request that never got as far as its installer.
+        if req.gave_up || req.starts.last().is_none_or(|s| s == boot) {
+            continue;
+        }
+        req.restart = None;
+        out.push(id.clone());
+    }
+    if !out.is_empty() {
+        tracing::info!(apps = ?out, "app store installs go on after the restart");
+        let _ = save(dir, &r);
+    }
+    out
+}
+
+/// Just before the settings are applied, with the packages attached: remembers which installers
+/// run in this start of the computer, before they do, since one may restart it. A request that
+/// had its starts is given up and unmarked.
+pub fn starting(dir: &Path, merged: &mut MergedPolicy, marked: &[String], boot: &str) {
+    if marked.is_empty() {
+        return;
+    }
+    let _w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut r = load(dir);
+    let mut changed = false;
+    for m in merged.settings.iter_mut() {
+        let id = m.setting.id.clone();
+        if !is_offer(m.setting.type_name())
+            || !marked.contains(&id)
+            || m.setting.value.pointer("/mdm/local_path").is_none()
+        {
+            continue;
+        }
+        let Some(req) = r.get_mut(&id) else { continue };
+        if req.starts.last().is_some_and(|s| s == boot) {
+            continue;
+        }
+        changed = true;
+        if req.starts.len() >= MAX_STARTS {
+            tracing::warn!(app = %id, "app store install given up after several restarts");
+            req.gave_up = true;
+            if let Some(o) = m.setting.value["mdm"].as_object_mut() {
+                o.remove("requested");
+            }
+        } else {
+            req.starts.push(boot.to_string());
+        }
+    }
+    if changed {
+        let _ = save(dir, &r);
+    }
+}
+
+/// After the settings were applied: which of the marked apps now wait for a restart, from the
+/// records the applications plugin left. Returns whether one came new.
+pub fn note_restarts(dir: &Path, applied: &BTreeMap<String, Value>, marked: &[String]) -> bool {
+    use crate::plugins::applications::{FINISH, RESTART, RETRY};
+    let _w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut r = load(dir);
+    let mut new = false;
+    for id in marked {
+        let Some(req) = r.get_mut(id).filter(|x| !x.gave_up) else {
+            continue;
+        };
+        let found = applied
+            .get(&format!("{TYPE}#{id}"))
+            .and_then(|rec| rec[RESTART].as_str());
+        let wait = match found {
+            Some(FINISH) => StoreRestart::Finish,
+            Some(RETRY) => StoreRestart::Retry,
+            _ => continue,
+        };
+        tracing::info!(app = %id, ?wait, "app store install waits for a restart");
+        req.restart = Some(wait);
+        new = true;
+    }
+    if new {
+        let _ = save(dir, &r);
+    }
+    new
+}
+
+/// Whether an app waits for a restart.
+pub fn restart_waits(dir: &Path) -> bool {
+    load(dir).values().any(|r| r.restart.is_some())
 }
 
 /// Mark requested offers so the content cache fetches them and the plugin installs them. Returns
@@ -249,14 +367,22 @@ pub fn mark(dir: &Path, merged: &mut MergedPolicy) -> Vec<String> {
             }
             continue;
         }
-        if !is_offer(m.setting.type_name()) || !r.contains_key(&m.setting.id) {
+        if !is_offer(m.setting.type_name()) {
             continue;
         }
+        let Some(req) = r.get(&m.setting.id).filter(|x| !x.gave_up) else {
+            continue;
+        };
         if let Some(o) = m.setting.value.as_object_mut() {
             let mdm = o
                 .entry("mdm")
                 .or_insert_with(|| Value::Object(Default::default()));
             if let Some(mdm) = mdm.as_object_mut() {
+                if req.restart.is_some() {
+                    // Nothing to do before the restart but to keep the package.
+                    mdm.insert("keep".into(), Value::Bool(true));
+                    continue;
+                }
                 mdm.insert("requested".into(), Value::Bool(true));
                 marked.push(m.setting.id.clone());
             }
@@ -280,7 +406,7 @@ pub fn settle(dir: &Path, merged: &MergedPolicy, reports: &[SettingReport], mark
         if !offers.contains(id) {
             return false;
         }
-        if !marked.contains(id) {
+        if !marked.contains(id) || req.restart.is_some() || req.gave_up {
             return true;
         }
         let (kind, sid) = if id.starts_with(DRIVER) {
@@ -351,6 +477,7 @@ fn list_firmware(st: &State, merged: &MergedPolicy, requests: &Requests) -> Vec<
                 detail: why.map(|t| t.chars().take(200).collect()),
                 state,
                 kind: Some("firmware".into()),
+                has_icon: true,
                 id,
                 ..Default::default()
             }
@@ -415,6 +542,7 @@ fn list_drivers(st: &State, merged: &MergedPolicy, requests: &Requests) -> Vec<S
                 },
                 state,
                 kind: Some("driver".into()),
+                has_icon: true,
                 id,
                 ..Default::default()
             }
@@ -483,6 +611,7 @@ fn required<'a>(st: &State, merged: &'a MergedPolicy) -> Vec<(&'static str, &'a 
 /// The apps the policy installs by itself, as the store shows them (`store_list` only: the
 /// status, and the tray's notifications that come from it, stay with what is offered).
 pub fn list_required(st: &State, merged: &MergedPolicy, dir: &Path) -> Vec<StoreApp> {
+    let history = crate::store_history::entries(dir, true);
     required(st, merged)
         .into_iter()
         .map(|(t, id, v)| {
@@ -505,9 +634,13 @@ pub fn list_required(st: &State, merged: &MergedPolicy, dir: &Path) -> Vec<Store
                 .pointer("/mdm/sha256")
                 .and_then(Value::as_str)
                 .and_then(crate::progress::get);
+            // The next try waits, so the last report no longer says that one failed.
+            let retry = (progress.is_none() && is(SettingState::Pending))
+                .then(|| crate::store_history::last_failure(&history, id, version.as_deref()))
+                .flatten();
             let state = if progress.is_some() {
                 StoreState::Installing
-            } else if is(SettingState::Failed) {
+            } else if is(SettingState::Failed) || retry.is_some() {
                 StoreState::Failed
             } else if installed.is_none() {
                 StoreState::Available
@@ -523,10 +656,14 @@ pub fn list_required(st: &State, merged: &MergedPolicy, dir: &Path) -> Vec<Store
                 id: id.to_string(),
                 name: v["name"].as_str().unwrap_or(id).chars().take(100).collect(),
                 version,
-                detail: (state == StoreState::Failed)
-                    .then(|| report?.detail.as_ref())
-                    .flatten()
-                    .map(|d| d.chars().take(200).collect()),
+                detail: match retry {
+                    Some(e) => e.detail.clone(),
+                    None => (state == StoreState::Failed)
+                        .then(|| report?.detail.as_ref())
+                        .flatten()
+                        .map(|d| d.chars().take(200).collect()),
+                },
+                retry_waits: retry.is_some(),
                 has_icon: icon_of(v).is_some() || installed.is_some() && own_icon(dir, v).is_some(),
                 installed_version: installed,
                 state,
@@ -595,12 +732,14 @@ fn list_apps(st: &State, merged: &MergedPolicy, requests: &Requests) -> Vec<Stor
                 .as_str()
                 .filter(|s| !s.is_empty())
                 .map(String::from);
+            let request = requests.get(id);
+            let gave_up = request.is_some_and(|r| r.gave_up);
             let failed = report.is_some_and(|x| x.state == SettingState::Failed);
-            let state = if requests.contains_key(id)
-                || report.is_some_and(|x| x.state == SettingState::Pending)
+            let state = if request.is_some_and(|r| !r.gave_up)
+                || report.is_some_and(|x| x.state == SettingState::Pending) && !gave_up
             {
                 StoreState::Installing
-            } else if failed {
+            } else if failed || gave_up && installed.is_none() {
                 StoreState::Failed
             } else {
                 match (&installed, &version) {
@@ -620,7 +759,10 @@ fn list_apps(st: &State, merged: &MergedPolicy, requests: &Requests) -> Vec<Stor
                 name: v["name"].as_str().unwrap_or(id).chars().take(100).collect(),
                 version,
                 installed_version: installed,
-                progress: if state == StoreState::Installing {
+                restart: request.and_then(|r| r.restart),
+                progress: if request.is_some_and(|r| r.restart.is_some()) {
+                    None
+                } else if state == StoreState::Installing {
                     // Waiting for the round until the download starts.
                     Some(
                         v.pointer("/mdm/sha256")
@@ -636,9 +778,13 @@ fn list_apps(st: &State, merged: &MergedPolicy, requests: &Requests) -> Vec<Stor
                     report
                         .and_then(|x| x.detail.as_ref())
                         .map(|d| d.chars().take(200).collect())
+                } else if state == StoreState::Failed {
+                    Some("it wasn't done after several restarts".into())
                 } else {
                     None
                 },
+                reason: None,
+                retry_waits: false,
                 kind: None,
                 category: v["category"]
                     .as_str()
@@ -828,6 +974,22 @@ fn cached_icon(dir: &Path, v: &Value) -> Option<(String, Vec<u8>)> {
 /// The icon of an offered app, read from the content cache: (media type, bytes). None when the
 /// app has none, isn't offered here or its icon isn't downloaded yet.
 pub fn icon(dir: &Path, merged: &MergedPolicy, id: &str, set: &str) -> Option<(String, Vec<u8>)> {
+    // Drivers and firmware have no logo: a picture of what they are for.
+    let generic = if id.starts_with(DRIVER) {
+        let found = driver_offers(merged).into_iter().find(|(i, _)| i == id);
+        Some(driver_icon(&found?.1))
+    } else if id.starts_with(FIRMWARE) {
+        let found = firmware_offers(merged)
+            .into_iter()
+            .find(|(i, _, _)| i == id);
+        let name = found?.1.name.unwrap_or_default();
+        Some(mdm_core::store_icons::kind_for_firmware(&name))
+    } else {
+        None
+    };
+    if let Some(kind) = generic {
+        return Some(kind_icon(dir, merged, kind, set));
+    }
     let (_, v) = offered(merged).into_iter().find(|(i, _)| *i == id)?;
     let own = cached_icon(dir, v);
     // No icon of its own (or not downloaded yet): its category's, or by its
@@ -967,12 +1129,13 @@ mod tests {
         let _l = crate::drivers::TEST_LOCK
             .lock()
             .unwrap_or_else(|e| e.into_inner());
+        // The drivers of VMware's network adapter and display, as VMware Tools 13 brings them.
         crate::drivers::set_last_read(Some(mdm_core::drivers::PnpDevices {
             devices: vec![mdm_core::drivers::PnpDevice {
-                instance_id: "PCI\\VEN_8086&DEV_15BB\\1".into(),
-                hardware_ids: vec!["PCI\\VEN_8086&DEV_15BB".into()],
+                instance_id: "PCI\\VEN_15AD&DEV_07B0\\1".into(),
+                hardware_ids: vec!["PCI\\VEN_15AD&DEV_07B0".into()],
                 driver: Some(mdm_core::drivers::DriverInUse {
-                    version: Some("12.19.2.66".into()),
+                    version: Some("1.9.14.0".into()),
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -982,7 +1145,7 @@ mod tests {
         std::fs::create_dir_all(&tmp).unwrap();
         let dir = TmpDir(tmp);
         let d = |id: &str, action: &str, hw: &str| {
-            json!({"update_id": id, "title": format!("Driver {id}"), "version": "12.19.2.68", "action": action,
+            json!({"update_id": id, "title": "vmxnet3 Ethernet Adapter", "version": "1.9.21.0", "action": action, "class": "Net",
                    "hardware_ids": [hw], "sha256": "ab".repeat(32)})
         };
         let fits = "11111111-aaaa-4bbb-8ccc-000000000001";
@@ -992,9 +1155,9 @@ mod tests {
             "windows.driver_updates@1",
             "default",
             json!({"drivers": [
-                d(fits, "optional", "PCI\\VEN_8086&DEV_15BB"),
-                d(other, "optional", "PCI\\VEN_1234&DEV_0001"),
-                d(required, "install", "PCI\\VEN_8086&DEV_15BB"),
+                d(fits, "optional", "PCI\\VEN_15AD&DEV_07B0"),
+                d(other, "optional", "PCI\\VEN_15AD&DEV_0405"),
+                d(required, "install", "PCI\\VEN_15AD&DEV_07B0"),
             ]}),
         )]);
         let offers = driver_offers(&m);
@@ -1010,8 +1173,14 @@ mod tests {
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].kind.as_deref(), Some("driver"));
         assert_eq!(listed[0].state, StoreState::Installing);
-        assert_eq!(listed[0].installed_version.as_deref(), Some("12.19.2.66"));
-        assert_eq!(listed[0].version.as_deref(), Some("12.19.2.68"));
+        assert_eq!(listed[0].installed_version.as_deref(), Some("1.9.14.0"));
+        assert_eq!(listed[0].version.as_deref(), Some("1.9.21.0"));
+        // It has no logo: the picture of its category.
+        let (_, picture) = icon(dir.path(), &m, &id, "windows11").unwrap();
+        let network = mdm_core::store_icons::png_in("windows11", "network");
+        assert_eq!(picture, network);
+        let not_here = format!("driver:{other}");
+        assert!(icon(dir.path(), &m, &not_here, "windows11").is_none());
 
         let marked = mark(dir.path(), &mut m);
         assert_eq!(marked, vec![id.clone()]);

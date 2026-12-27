@@ -1,4 +1,8 @@
 {
+  "Installed for": "설치 대상",
+  "Only the person who installed it": "설치한 사람만",
+  "Only the system account: nobody can open it": "시스템 계정만: 아무도 열 수 없음",
+  "Link {name} to a package": "{name}을(를) 패키지에 연결",
   "… and {n} more": "… 외 {n}개",
   ".deb (Debian, Ubuntu)": ".deb(Debian, Ubuntu)",
   ".rpm (RHEL, Rocky, Fedora)": ".rpm(RHEL, Rocky, Fedora)",
@@ -108,6 +112,7 @@
     "앱 {n}개가 제외됨:"
   ],
   "{n} apps": "앱 {n}개",
+  "{n} behind {version}": "{n}대가 {version}보다 이전",
   "{n} call": [
     "호출 {n}개"
   ],
@@ -838,6 +843,7 @@
   "All groups": "모든 그룹",
   "All launchers": "모든 런처",
   "All memory figures are estimates: idle use measured in a lab container plus room for peaks, scaled by the number of devices. Where a feature's service runs, its measured memory is shown and used when higher. The toggles only change the estimate; the How line says where each feature is switched.": "모든 메모리 수치는 추정치입니다. 랩 컨테이너에서 측정한 유휴 사용량에 최대 사용량을 위한 여유를 더하고 기기 수에 맞춰 늘렸습니다. 기능의 서비스가 실행 중이면 측정값을 표시하고 더 크면 그 값을 사용합니다. 스위치는 추정치만 바꾸며, 각 기능을 켜고 끄는 곳은 '방법' 줄에 있습니다.",
+  "all on {version}": "모두 {version}",
   "All platforms": "모든 플랫폼",
   "All policies": "모든 정책",
   "All profiles": "모든 프로필",
@@ -1251,6 +1257,9 @@
   "Body": "본문",
   "Body (optional)": "본문(선택)",
   "Books and documentation": "도서 및 문서",
+  "File transfer": "파일 전송",
+  "Cloud storage": "클라우드 저장소",
+  "Remote control": "원격 제어",
   "Boot image": "부팅 이미지",
   "Boot images": "부팅 이미지",
   "Boot profile": "부팅 프로필",
@@ -3349,6 +3358,7 @@
   "Not in a policy": "정책에 없음",
   "Not in any feed for this release: {packages}. Devices that lack them need their own repositories, or add a feed that has them.": "이 릴리스용 피드에 없음: {packages}. 해당 패키지가 없는 기기는 자체 저장소가 필요합니다. 또는 이를 포함하는 피드를 추가하세요.",
   "Not in MyDM's service catalogue: check what depends on it before you turn it off.": "MyDM 서비스 카탈로그에 없습니다. 끄기 전에 이 서비스에 의존하는 항목을 확인하세요.",
+  "Not in the catalog": "카탈로그에 없음",
   "Not in the catalogue": "카탈로그에 없음",
   "Not in use yet": "아직 사용되지 않음",
   "Not in your feeds": "피드에 없음",
@@ -3402,6 +3412,7 @@
   "Not the right one": "맞지 않음",
   "Not the same signer as before": "이전과 서명자가 다름",
   "Not tracked": "추적 안 함",
+  "Not tracked yet": "아직 추적 안 함",
   "Not used in time": "제시간에 사용되지 않음",
   "Not used with your own WSUS server": "자체 WSUS 서버에서는 사용하지 않음",
   "Not within a year at the present growth": "현재 증가 속도로는 1년 안에 도달하지 않음",
@@ -3537,7 +3548,6 @@
   "Only an Owner can approve a version the malware scan detected": "악성코드 검사에서 탐지된 버전은 Owner만 승인할 수 있습니다",
   "Only approved scripts from the library can be run this way.": "라이브러리의 승인된 스크립트만 이 방법으로 실행할 수 있습니다.",
   "Only apps MyDM installed": "MyDM이 설치한 앱만",
-  "Only apps not tracked yet": "아직 추적하지 않는 앱만",
   "Only devices in the policy's groups are checked.": "정책의 그룹에 속한 기기만 검사합니다.",
   "Only devices in the policy's groups get the app.": "정책의 그룹에 속한 기기만 앱을 받습니다.",
   "Only devices with downloads held back or paused": "다운로드가 보류되었거나 일시 중지된 기기만",
@@ -4437,7 +4447,6 @@
     "최근 {n}일 이내 확인"
   ],
   "Seen on at least {devices} devices ({percent} %) for {days} days, with no warning flags": "최소 {devices}대({percent} %)에서 {days}일 동안 확인되고 경고 표시가 없음",
-  "Seen on devices, not in the catalog": "장치에서 발견, 카탈로그에 없음",
   "Seen on many devices": "여러 기기에서 확인됨",
   "Seen recently": "최근 확인됨",
   "Select {machine}": "{machine} 선택",
@@ -4598,6 +4607,7 @@
   "Show settings for": "다음의 설정 표시",
   "Show the devices not compliant": "규정을 준수하지 않는 기기 보기",
   "Show the devices that have it": "이 서비스가 있는 기기 표시",
+  "Show the devices with {version}": "{version}이(가) 있는 기기 보기",
   "Show the full history ({n} version)": [
     "전체 기록 표시 (버전 {n}개)"
   ],
@@ -5245,7 +5255,6 @@
   ],
   "Tracked": "추적 중",
   "Tracked app…": "추적 중인 앱…",
-  "Tracked as": "추적 이름",
   "Tracked F-Droid apps are downloaded by staging, checked against the signed index (SHA-256 and signing certificate) and offered as android.applications@1 settings. Devices install them from the MDM, without Google Play.": "추적 중인 F-Droid 앱은 Staging이 다운로드하고 서명된 인덱스(SHA-256 및 서명 인증서)로 확인한 뒤 android.applications@1 설정으로 제공합니다. 기기는 Google Play 없이 MDM에서 설치합니다.",
   "Tracked, no fitting version yet": "추적 중, 맞는 버전 아직 없음",
   "Train one device": "기기 한 대 학습",
@@ -5812,5 +5821,21 @@
   "Helm chart repository (Kubernetes apps)": "Helm 차트 저장소(Kubernetes 앱)",
   "A chart updates Helm apps that are already installed: open a device that has the app and choose Manage under Inventory.": "차트는 이미 설치된 Helm 앱을 업데이트합니다. 앱이 있는 장치를 열고 인벤토리에서 관리를 선택하세요.",
   "Kubernetes (Helm charts)": "Kubernetes(Helm 차트)",
-  "Helm app: updated with its settings kept": "Helm 앱: 설정을 유지하며 업데이트"
+  "Helm app: updated with its settings kept": "Helm 앱: 설정을 유지하며 업데이트",
+  "This program's uninstaller asks questions": "이 프로그램의 제거 프로그램은 질문을 표시합니다",
+  "It registered no silent uninstaller, so the program stays unless you say which switches make its own one silent.": "자동 제거 프로그램이 등록되어 있지 않으므로, 자체 제거 프로그램을 조용히 실행하는 스위치를 지정하지 않으면 프로그램이 남습니다.",
+  "Run its uninstaller as SYSTEM with these switches": "이 스위치로 제거 프로그램을 SYSTEM으로 실행",
+  "Switches": "스위치",
+  "Separate switches with spaces; each has only letters, digits and - _ / = . :": "스위치는 공백으로 구분하며, 영문자, 숫자, - _ / = . : 만 사용할 수 있습니다",
+  "Devices run it only when the program is installed for the whole PC and ordinary users can't change its files. Devices with an older agent report that the program stays.": "기기는 프로그램이 PC 전체에 설치되어 있고 일반 사용자가 해당 파일을 변경할 수 없을 때만 실행합니다. 이전 에이전트를 사용하는 기기는 프로그램이 남아 있다고 보고합니다.",
+  "{n} device has it without any uninstaller, so it stays there.": [
+    "기기 {n}대에는 제거 프로그램이 없어 그대로 남습니다."
+  ],
+  "{maker}'s removal tool": "{maker} 제거 도구",
+  "They get a message, open the tool from the MyDM menu and follow it. Windows asks for an administrator first. MyDM then checks that the program is gone.": "사용자는 메시지를 받고 MyDM 메뉴에서 도구를 열어 안내를 따릅니다. 먼저 Windows에서 관리자를 요청합니다. 그런 다음 MyDM이 프로그램이 제거되었는지 확인합니다.",
+  "Uninstalled by the person at the PC": "PC 사용자가 제거",
+  "This program refuses to be removed silently.": "이 프로그램은 자동 제거를 거부합니다.",
+  "Where it can't be removed silently, ask the person at the PC to uninstall it": "자동으로 제거할 수 없으면 PC 사용자에게 제거를 요청",
+  "They get a message and open the program's own uninstaller from the MyDM menu. Windows asks for an administrator first. MyDM then checks that the program is gone.": "사용자는 메시지를 받고 MyDM 메뉴에서 프로그램의 자체 제거 프로그램을 엽니다. 먼저 Windows에서 관리자를 요청합니다. 그런 다음 MyDM이 프로그램이 제거되었는지 확인합니다.",
+  "Offer {maker}'s own removal tool instead, for when its uninstaller fails": "제거 프로그램이 실패할 때를 위해 대신 {maker}의 제거 도구를 제공"
 }

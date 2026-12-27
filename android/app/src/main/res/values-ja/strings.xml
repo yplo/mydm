@@ -105,6 +105,7 @@
     <string name="unlock_not_available">このエージェントのバージョンでは %s はまだ使えません。</string>
     <string name="store_required">組織によってインストール済み</string>
     <string name="store_required_waiting">インストール待ち</string>
+    <string name="store_retry_waiting">再試行を待っています</string>
     <string name="store_intro">組織がこのデバイス向けに提供しているアプリです。Google アカウントなしでインストールできます。</string>
     <string name="store_none">現在、このデバイスに提供されているアプリはありません。</string>
     <string name="store_open">開く</string>
@@ -121,6 +122,14 @@
     <string name="install_running">インストーラーを実行しています</string>
     <string name="install_done">%1$s がインストールされました</string>
     <string name="install_failed">%1$s をインストールできませんでした</string>
+    <string name="install_why_space">空き容量が足りません</string>
+    <string name="install_why_other_signer">別の発行元の同名アプリが既にインストールされています</string>
+    <string name="install_why_older">新しいバージョンが既にインストールされています</string>
+    <string name="install_why_too_old">アプリが古すぎるため、この Android バージョンでは使えません</string>
+    <string name="install_why_device">このデバイスには対応していません</string>
+    <string name="install_why_blocked">このデバイスのルールまたは Google Play プロテクトで許可されていません</string>
+    <string name="install_why_package">パッケージが壊れているか、承認されたものではありません</string>
+    <string name="install_why_busy">サーバーが混み合っています。後でもう一度お試しください</string>
     <string name="kiosk_install_waiting">%1$s は Wi-Fi を待っています</string>
     <string name="store_from_play">Google Play から</string>
     <string name="play_required_title">アプリが必要です</string>
@@ -186,6 +195,14 @@
     <string name="store_note_from_it">IT からのメモ: %1$s</string>
     <string name="store_catalog_failed">未承認のアプリを今は一覧表示できません: %1$s</string>
     <string name="store_update_available">更新があります</string>
+    <string name="store_history">履歴</string>
+    <string name="store_history_note">過去 1 年間にこのデバイスでインストール、更新、削除されたものです。</string>
+    <string name="store_history_none">まだ何もインストール、更新、削除されていません。</string>
+    <string name="store_history_installed">インストール済み</string>
+    <string name="store_history_updated">更新済み</string>
+    <string name="store_history_removed">削除済み</string>
+    <string name="store_history_failed">インストールされませんでした</string>
+    <string name="store_history_managed">組織によって管理されています</string>
     <!-- Material top app bar -->
     <string name="navigate_up">戻る</string>
     <string name="key_based_on">ベース</string>

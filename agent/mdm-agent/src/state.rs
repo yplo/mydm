@@ -302,6 +302,7 @@ impl Store {
     pub fn clear(&self) -> Result<()> {
         crate::password_reset::clear(&self.dir);
         crate::removal::clear(&self.dir);
+        crate::store_history::clear(&self.dir);
         for p in [self.state_path(), self.key_path()] {
             match std::fs::remove_file(&p) {
                 Ok(()) => {}

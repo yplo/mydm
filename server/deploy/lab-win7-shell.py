@@ -6,10 +6,11 @@ Tools (lab-win7-vm.sh, lab-win7-setup.ps1). The VM polls this server for command
 SYSTEM in Windows PowerShell and posts the output back. Every guest request carries the token from
 the VM's config ISO; commands are queued only from this host (loopback).
 
-    python server/deploy/lab-win7-shell.py serve <listen ip> <token file> <log file>
+    python server/deploy/lab-win7-shell.py serve <listen ip>[:port] <token file> <log file>
     python server/deploy/lab-win7-shell.py run "<PowerShell command>" [timeout seconds]
 
-`serve` listens on <listen ip>:8098 for the VM (the VMware NAT host address, e.g. 192.168.243.1)
+`serve` listens on <listen ip>:8098 for the VM (the VMware NAT host address, e.g. 192.168.243.1; the
+port is the one in the setup.ps1 on its config ISO, 8096 for mdm-win81)
 and on 127.0.0.1:8097 for `run`, which prints the command's output (ending in `exit=<code>`).
 Progress lines the setup script posts go to <log file>.
 """
@@ -46,6 +47,9 @@ def serve(listen, token_file, log_file):
                 return self.send_error(404)
             try:
                 jid, cmd = jobs.get(timeout=20)
+                # Nobody waits any more for what was asked while the VM restarted.
+                while jid not in done:
+                    jid, cmd = jobs.get(timeout=20)
                 self._send(f"{jid}\n{cmd}".encode())
             except queue.Empty:
                 self._send()
@@ -62,9 +66,10 @@ def serve(listen, token_file, log_file):
                     f.write(body.rstrip() + "\n")
             elif path == "/result":
                 jid = int(q.get("id", ["0"])[0])
-                results[jid] = body
-                if jid in done:
-                    done[jid].set()
+                waiter = done.get(jid)
+                if waiter:
+                    results[jid] = body
+                    waiter.set()
             self._send()
 
         def log_message(self, *a):
@@ -81,6 +86,7 @@ def serve(listen, token_file, log_file):
             done[jid] = threading.Event()
             jobs.put((jid, cmd))
             ok = done[jid].wait(timeout)
+            done.pop(jid, None)
             body = (results.pop(jid, "") if ok else "TIMEOUT\nexit=-2").encode()
             self.send_response(200)
             self.send_header("Content-Length", str(len(body)))
@@ -90,7 +96,8 @@ def serve(listen, token_file, log_file):
         def log_message(self, *a):
             pass
 
-    g = http.server.ThreadingHTTPServer((listen, GUEST_PORT), Guest)
+    ip, _, port = listen.partition(":")
+    g = http.server.ThreadingHTTPServer((ip, int(port or GUEST_PORT)), Guest)
     c = http.server.ThreadingHTTPServer(("127.0.0.1", CONTROL_PORT), Control)
     threading.Thread(target=c.serve_forever, daemon=True).start()
     g.serve_forever()

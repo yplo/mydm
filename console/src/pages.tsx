@@ -38,7 +38,6 @@ import {
   History,
   Info,
   KeyRound,
-  Link2,
   Laptop,
   LockKeyhole,
   LogIn,
@@ -114,8 +113,8 @@ import { saveSheets } from "./sheet";
 import { DeviceLinks, GroupLink, groupsPath } from "./deviceLinks";
 import { filterGroups, TreeLayout, type SideGroup, type SideNode } from "./sideTree";
 import { usePackageJob } from "./packageJobs";
-import { InstalledIcon, PackageIcon } from "./appIcon";
-import { RemoveAppButton } from "./removeApp";
+import { PackageIcon } from "./appIcon";
+import { type AppRef } from "./trackedAs";
 import { EffectivePolicyView } from "./effectivePolicyView";
 import { appModeLabel, appOfSetting, inPolicyLabel, PolicyApps, PolicyGroups, WaitingAppRow, waitingApps, waitingCounts } from "./policyApps";
 import { PolicyAppRow } from "./policyAppRow";
@@ -123,8 +122,7 @@ import type { CatalogApp } from "./apps";
 import { GroupPacing } from "./groupPacing";
 import { OTHER, SettingPicker } from "./settingPicker";
 import { PolicyReadiness } from "./readinessView";
-import { SearchProgress, typingPause, useSearch } from "./feedSearch";
-import { appCategoryKey, appCategoryLabel, categoryCounts, ofCategory } from "./packageCategories";
+import { SearchProgress, useSearch } from "./feedSearch";
 
 /** The note on MyDM's roots policy (`root_policy`). */
 const ROOT_POLICY_NOTE = () =>
@@ -232,7 +230,7 @@ export function Devices({ go, route = "devices" }: { go: Go; route?: string }) {
     return () => clearTimeout(t);
   }, [q]);
   // Server pages; the tiles count every device the filter matches, not just this page.
-  const paged = useServerPage<Device, { items: Device[]; counts?: DeviceCounts; not_seen_days?: number }>(
+  const paged = useServerPage<Device, { items: Device[]; counts?: DeviceCounts; not_seen_days?: number; app_name?: string }>(
     `/devices?hide_retired=true&counts=true${search ? `&q=${encodeURIComponent(search)}` : ""}${deviceFilterQuery(filter)}`,
     "devices",
     (p) => p.counts?.total,
@@ -243,7 +241,7 @@ export function Devices({ go, route = "devices" }: { go: Go; route?: string }) {
   const [groups] = useLoad<Group[]>("/device-groups");
   const gname = (id?: string) => groups?.find((g) => g.id === id)?.name ?? "—";
   const count = (k: keyof DeviceCounts) => (counts ? counts[k] : "…");
-  const chips = filterChips(filter, days, (id) => groups?.find((g) => g.id === id)?.name);
+  const chips = filterChips(filter, days, (id) => groups?.find((g) => g.id === id)?.name, paged.data?.app_name);
   const pick = (k: "platform" | "compliance" | "seen") => (e: { target: { value: string } }) => setFilter({ ...filter, [k]: e.target.value || undefined });
   return (
     <>
@@ -2656,6 +2654,9 @@ export function AgentUploads({ after }: { after: () => void }) {
           <option value="deb-desktop">mydm-agent-desktop .deb</option> {/* i18n-ignore */}
           <option value="rpm-desktop">mydm-agent-desktop .rpm</option> {/* i18n-ignore */}
           <option value="suse-desktop">mydm-agent-desktop .rpm (SUSE)</option> {/* i18n-ignore */}
+          {["gnome", "kde", "xfce"].flatMap((d) => ["deb", "rpm"].map((k) => (
+            <option key={d + k} value={`${k}-desktop-${d}`}>{`mydm-agent-${d} .${k}`}</option>
+          )))}
         </select>
       </label>
       <label className="field">
@@ -2700,303 +2701,6 @@ export interface InstalledApp {
   icon?: string | null;
 }
 
-/** What `POST /installed-apps/matches` says an installed app is: a feed package, a catalog app, or neither. */
-export interface InstalledMatch {
-  platform: string;
-  app_key: string;
-  package: { feed_id: string; feed_name: string; package_id: string; name: string; version?: string | null; score: number; certainty?: "sure" | "likely" | "name"; source_id?: string | null; blocked?: string | null } | null;
-  catalog: { app_id: string; name: string } | null;
-}
-
-const appRef = (a: { platform: string; app_key: string }) => `${a.platform}/${a.app_key}`;
-
-/** The matches of the rows on screen, asked for 100 at a time; `null` until they are there. */
-function useMatches(rows: InstalledApp[], enabled: boolean): [Map<string, InstalledMatch> | null, () => void] {
-  const [found, setFound] = useState<Map<string, InstalledMatch> | null>(null);
-  const [round, setRound] = useState(0);
-  const keys = enabled ? rows.map(appRef).join("\n") : "";
-  useEffect(() => {
-    if (!keys) return;
-    let live = true;
-    const apps = rows.map((a) => ({ platform: a.platform, app_key: a.app_key }));
-    const parts = Array.from({ length: Math.ceil(apps.length / 100) }, (_, i) => apps.slice(i * 100, i * 100 + 100));
-    Promise.all(parts.map((p) => api.post<InstalledMatch[]>("/installed-apps/matches", { apps: p })))
-      .then((r) => live && setFound(new Map(r.flat().map((m) => [appRef(m), m]))))
-      // Without matches the list still works: **Link to package** searches the feeds.
-      .catch(() => live && setFound(new Map()));
-    return () => {
-      live = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [keys, round]);
-  return [found, () => setRound((n) => n + 1)];
-}
-
-/** Every app installed across the fleet, by platform (from device inventory), with the tracked app or
- * feed package each one is, so it can be tracked from here. */
-export function InstalledApps(_: { go?: Go }) {
-  const [platform, setPlatform] = useState("");
-  const [q, setQ] = useState("");
-  const [search, setSearch] = useState("");
-  const [os, setOs] = useState(false);
-  const [open, setOpen] = useState<string | null>(null);
-  useEffect(() => {
-    const t = setTimeout(() => setSearch(q.trim()), typingPause(q, 300));
-    return () => clearTimeout(t);
-  }, [q]);
-  const params = new URLSearchParams();
-  if (platform) params.set("platform", platform);
-  if (search) params.set("q", search);
-  if (os) params.set("include_os", "true");
-  const [rows, err] = useLoad<InstalledApp[]>(`/installed-apps?${params}`);
-  // Links to tracked apps (PLAN.md, "Installed apps linked to feed packages"); not shown to
-  // callers without app.view.
-  const [links, , reloadLinks] = useLoad<AppLink[]>("/installed-apps/links");
-  const [untracked, setUntracked] = useState(false);
-  const [category, setCategory] = useState("");
-  const [linking, setLinking] = useState<InstalledApp | null>(null);
-  const linkOf = (a: InstalledApp) => links?.find((l) => l.platform === a.platform && l.app_key === a.app_key);
-  const linkable = (a: InstalledApp) => a.platform === "windows" || a.platform === "linux";
-  // Category: the linked catalog app's (installed apps carry none of their own); unlinked = Other.
-  const categoryOf = (a: InstalledApp) => appCategoryKey(linkOf(a)?.category);
-  const categories = rows && links?.some((l) => appCategoryKey(l.category)) ? categoryCounts(rows, categoryOf, appCategoryLabel(links, (l) => l.category)) : [];
-  const shown = ofCategory(rows?.filter((a) => !untracked || (linkable(a) && !linkOf(a))) ?? [], categories.length > 0 ? category : "", categoryOf);
-  const [holders] = useLoad<{ device_id: string; hostname?: string; platform: string; version?: string }[]>(open ? `/installed-apps/devices?app_key=${encodeURIComponent(open)}` : null);
-  const paged = usePaged(shown, "installedApps");
-  const [matches, reloadMatches] = useMatches(paged.page, !!links);
-  const [busy, setBusy] = useState("");
-  const [msg, setMsg] = useState<Flash>(null);
-  // Nothing to show: say so when devices did report packages, only none that counts as an app.
-  const [system] = useLoad<InstalledApp[]>(rows?.length === 0 && !os && !search ? `/installed-apps?include_os=true&limit=1${platform ? `&platform=${platform}` : ""}` : null);
-  const track = async (a: InstalledApp, body: Record<string, unknown>) => {
-    setBusy(appRef(a));
-    try {
-      const r = await api.post<{ source: { name: string }; tracked_now: boolean }>("/installed-apps/links", { platform: a.platform, app_key: a.app_key, ...body });
-      setMsg(r.tracked_now ? t("Now tracking {name}: new versions wait out the quarantine, then follow its approval setting.", { name: r.source.name }) : t("Linked to {name}.", { name: r.source.name }));
-      reloadLinks();
-      reloadMatches();
-    } catch (e) {
-      setMsg(fail(e));
-    } finally {
-      setBusy("");
-    }
-  };
-  const platforms = ["", "android", "windows", "linux"];
-  const counts = (p: string) => rows?.filter((r) => !p || r.platform === p).length ?? 0;
-  return (
-    <Section title={t("Installed apps on devices")} icon={Package}>
-      <div className="tabs">
-        {platforms.map((p) => (
-          <button key={p} className={platform === p ? "tab active" : "tab"} onClick={() => setPlatform(p)}>
-            {p ? (
-              <>
-                <PlatformIcon platform={p} /> {platformLabel(p)}
-              </>
-            ) : (
-              <>
-                <Laptop size={16} aria-hidden="true" /> {t("All platforms")}
-              </>
-            )}{" "}
-            {platform === p && rows ? <span className="count">{counts(p)}</span> : ""}
-          </button>
-        ))}
-      </div>
-      <div className="row">
-        <div className="searchbox">
-          <Search size={16} aria-hidden="true" />
-          <input className="search" placeholder={t("Search app name, package or publisher")} value={q} onChange={(e) => setQ(e.target.value)} />
-        </div>
-        <label className="check">
-          <input type="checkbox" checked={os} onChange={(e) => setOs(e.target.checked)} /> {t("Include system packages")}
-        </label>
-        {links && (
-          <label className="check">
-            <input type="checkbox" checked={untracked} onChange={(e) => setUntracked(e.target.checked)} /> {t("Only apps not tracked yet")}
-          </label>
-        )}
-        {categories.length > 0 && (
-          <select aria-label={t("Category")} value={category} onChange={(e) => setCategory(e.target.value)} title={t("The category of the catalog app an installed app is linked to; apps not linked count as Other.")}>
-            <option value="">{t("All categories")}</option>
-            {categories.map((c) => (
-              <option key={c.category} value={c.category}>
-                {c.label} ({c.count})
-              </option>
-            ))}
-          </select>
-        )}
-      </div>
-      <Err msg={err} />
-      <Msg msg={msg} />
-      <div className="table-scroll">
-      <table>
-        <thead>
-          <tr>
-            <th>{t("App")}</th>
-            <th>{t("Platform")}</th>
-            <th>{t("Devices")}</th>
-            <th>{t("Versions")}</th>
-            {links && <th>{t("Tracked as")}</th>}
-            <th />
-          </tr>
-        </thead>
-        <tbody>
-          {paged.page.map((a) => (
-            <Fragment key={a.platform + a.app_key}>
-              <tr className="click" onClick={() => setOpen(open === a.app_key ? null : a.app_key)}>
-                <td>
-                  <span className="device-cell">
-                    <InstalledIcon platform={a.platform} name={a.name} icon={a.icon} />
-                    <strong>{a.name}</strong>
-                  </span>
-                  <div className="muted small-text">
-                    {a.publisher ? `${a.publisher} · ` : ""}
-                    <span className="mono">{a.app_key}</span>
-                  </div>
-                </td>
-                <td>
-                  <Platforms list={[a.platform]} />
-                </td>
-                <td>{a.devices}</td>
-                <td>
-                  {a.versions.slice(0, 4).map((v) => (
-                    <span key={v.version} className="tag" title={`${v.devices} device(s)`}>
-                      {v.version || "unknown"} × {v.devices}
-                    </span>
-                  ))}
-                  {a.versions.length > 4 && <span className="muted">+{a.versions.length - 4} {t("more")}</span>}
-                </td>
-                {links && (
-                  <td onClick={(e) => e.stopPropagation()}>
-                    {(() => {
-                      const l = linkOf(a);
-                      if (l)
-                        return (
-                          <>
-                            <a href={`#/app-update/${l.source_id}`}>{l.tracked_name}</a>
-                            <div className="small-text muted">
-                              {l.package_id} · {l.feed_name}
-                            </div>
-                            {l.newest_approved && (
-                              <div className={l.behind ? "small-text bad-text" : "small-text"}>
-                                {l.behind ? `${l.behind} behind ${l.newest_approved}` : `all on ${l.newest_approved}`}
-                              </div>
-                            )}
-                          </>
-                        );
-                      const m = matches?.get(appRef(a));
-                      const pkg = m?.package;
-                      const inCatalog = m?.catalog && (
-                        <div className="small-text">
-                          {tj("In the catalog as {name}", { name: <a href={`#/app/${m.catalog.app_id}`}>{m.catalog.name}</a> })}
-                        </div>
-                      );
-                      if (!linkable(a)) return inCatalog || <span className="muted">—</span>;
-                      return (
-                        <>
-                          {pkg ? (
-                            <div className="small-text">
-                              {pkg.source_id ? tj("Same as the tracked app {name}", { name: <strong>{pkg.name}</strong> }) : tj("Looks like {name}", { name: <strong>{pkg.name}</strong> })}
-                              <div className="muted">
-                                {pkg.package_id} · {pkg.feed_name}
-                                {pkg.version ? ` · ${pkg.version}` : ""}
-                              </div>
-                              {pkg.certainty === "likely" && <div className="muted">{t("Probably the same app: the name and version are the same, but the feed names another maker.")}</div>}
-                            </div>
-                          ) : (
-                            inCatalog
-                          )}
-                          <div className="row">
-                            {pkg?.blocked ? (
-                              <span className="muted" title={t("Blocklist: {blocked}", { blocked: pkg.blocked })}>
-                                {t("Blocked")}
-                              </span>
-                            ) : (
-                              pkg && (
-                                <button
-                                  className="primary"
-                                  disabled={busy === appRef(a)}
-                                  onClick={() => void track(a, pkg.source_id ? { source_id: pkg.source_id } : { feed_id: pkg.feed_id, package_id: pkg.package_id })}
-                                >
-                                  {pkg.source_id ? t("Link") : t("Track")}
-                                </button>
-                              )
-                            )}
-                            <button onClick={() => setLinking(linking && appRef(linking) === appRef(a) ? null : a)}>
-                              <Link2 size={16} aria-hidden="true" /> {pkg ? t("Other package") : t("Link to package")}
-                            </button>
-                          </div>
-                        </>
-                      );
-                    })()}
-                  </td>
-                )}
-                <td onClick={(e) => e.stopPropagation()}>
-                  <RemoveAppButton app={a} />
-                </td>
-              </tr>
-              {linking && linking.platform === a.platform && linking.app_key === a.app_key && (
-                <tr>
-                  <td colSpan={6}>
-                    <LinkPanel
-                      app={a}
-                      onDone={() => {
-                        setLinking(null);
-                        reloadLinks();
-                        reloadMatches();
-                      }}
-                    />
-                  </td>
-                </tr>
-              )}
-              {open === a.app_key && (
-                <tr>
-                  <td colSpan={links ? 6 : 5}>
-                    {holders?.map((h) => (
-                      <InnerLink key={h.device_id} className="tag" href={`#/device/${h.device_id}`}>
-                        {h.hostname ?? h.device_id.slice(0, 8)} {h.version ? `(${h.version})` : ""}
-                      </InnerLink>
-                    ))}
-                  </td>
-                </tr>
-              )}
-            </Fragment>
-          ))}
-        </tbody>
-      </table>
-      </div>
-      {paged.pager}
-      {rows?.length === 0 && (
-        <Empty icon={Package}>
-          {system?.length ? (
-            <>
-              {t("Devices report only system packages here.")} <button onClick={() => setOs(true)}>{t("Include system packages")}</button>
-            </>
-          ) : search ? (
-            t("No apps match.")
-          ) : (
-            t("No apps reported yet.")
-          )}
-        </Empty>
-      )}
-      {!!rows?.length && shown.length === 0 && <Empty icon={Package}>{t("No apps match.")}</Empty>}
-    </Section>
-  );
-}
-
-interface AppLink {
-  platform: string;
-  app_key: string;
-  source_id: string;
-  tracked_name: string;
-  package_id: string;
-  feed_name: string;
-  newest_approved?: string;
-  devices: number;
-  behind?: number | null;
-  /** The tracked app's catalog category (free text), if it has one. */
-  category?: string | null;
-}
-
 interface FoundPackage {
   feed_id: string;
   feed_name: string;
@@ -3011,7 +2715,7 @@ interface FoundPackage {
 }
 
 /** Find the feed package for an installed app (staging searches the feeds) and link it. */
-export function LinkPanel({ app, onDone }: { app: InstalledApp; onDone: () => void }) {
+export function LinkPanel({ app, onDone }: { app: AppRef; onDone: () => void }) {
   const [query, setQuery] = useState("");
   // What was asked for last; empty: the app's own name.
   const [asked, setAsked] = useState("");

@@ -39,6 +39,16 @@ namespace MyDMStore
             return at == std::wstring::npos ? title : title.substr(0, at);
         }
 
+        bool HasApps(JsonObject const& tab)
+        {
+            for (auto const& s : Arr(tab, L"sections"))
+                if (s.ValueType() == JsonValueType::Object)
+                    for (auto const& r : Arr(s.GetObject(), L"rows"))
+                        if (r.ValueType() == JsonValueType::Object && !Str(r.GetObject(), L"picture").empty())
+                            return true;
+            return false;
+        }
+
         FrameworkElement RowIcon(std::wstring const& name)
         {
             auto i = Icon(name);
@@ -111,6 +121,9 @@ namespace MyDMStore
         // Redraw only when something changed, so a reload doesn't move the person's scroll.
         if (info && info.Stringify() == o.Stringify())
             co_return;
+        // Nor under an open View menu, which would close: the next reload draws it.
+        if (look && look.Flyout().IsOpen())
+            co_return;
         info = o;
         Draw();
     }
@@ -169,9 +182,31 @@ namespace MyDMStore
         page.MaxWidth(1000);
 
         auto title = Words(Str(tab, L"title"), L"MyTitle");
-        title.Margin(ThicknessHelper::FromLengths(0, 0, 0, 16));
         Automation::AutomationProperties::SetHeadingLevel(title, Automation::Peers::AutomationHeadingLevel::Level1);
-        page.Children().Append(title);
+        Grid head;
+        head.Margin(ThicknessHelper::FromLengths(0, 0, 0, 16));
+        head.ColumnDefinitions().Append(Column(1));
+        head.ColumnDefinitions().Append(Column(0));
+        head.Children().Append(title);
+        bool folds = current == L"settings";
+        auto views = Obj(info, L"views");
+        if (!viewed)
+            view = ViewOf(Str(views, L"current"), AppView::Details);
+        if (folds && views && HasApps(tab))
+        {
+            std::vector<ViewOption> options;
+            for (auto const& v : Arr(views, L"options"))
+                if (v.ValueType() == JsonValueType::Object)
+                    options.push_back({ ViewOf(Str(v.GetObject(), L"id"), AppView::Details), Str(v.GetObject(), L"label") });
+            look = ViewButton(Str(views, L"label"), options, view, L"apps", [this](AppView v) {
+                view = v;
+                viewed = true;
+                ShowTab();
+            });
+            Grid::SetColumn(look, 1);
+            head.Children().Append(look);
+        }
+        page.Children().Append(head);
         page.Children().Append(Hero(tab));
 
         // The box that makes the next switch apply only to this PC (settings sync).
@@ -187,20 +222,38 @@ namespace MyDMStore
             page.Children().Append(box);
         }
 
-        bool folds = current == L"settings";
         for (auto const& sv : Arr(tab, L"sections"))
         {
             if (sv.ValueType() != JsonValueType::Object)
                 continue;
             auto sec = sv.GetObject();
             StackPanel rows;
+            // Apps in the view the person chose; what else is in the section stays a row.
+            Grid apps;
+            apps.ColumnSpacing(8);
+            apps.RowSpacing(8);
+            apps.Padding(ThicknessHelper::FromUniformLength(12));
             bool first = true;
             for (auto const& rv : Arr(sec, L"rows"))
             {
                 if (rv.ValueType() != JsonValueType::Object)
                     continue;
+                if (view != AppView::Details && !Str(rv.GetObject(), L"picture").empty())
+                {
+                    apps.Children().Append(AppCell(rv.GetObject()));
+                    continue;
+                }
                 rows.Children().Append(Row(rv.GetObject(), first && !folds));
                 first = false;
+            }
+            if (apps.Children().Size() > 0)
+            {
+                double width = view == AppView::Icons ? 130 : view == AppView::List ? 210 : 270;
+                apps.SizeChanged([width](winrt::Windows::Foundation::IInspectable const& s, SizeChangedEventArgs const& e) {
+                    if (e.NewSize().Width != e.PreviousSize().Width)
+                        Reflow(s.as<Grid>(), width);
+                });
+                rows.Children().InsertAt(0, apps);
             }
             auto name = Str(sec, L"title");
             if (folds && !name.empty())
@@ -286,6 +339,54 @@ namespace MyDMStore
             g.Children().Append(bar);
         }
         return Card(g, 20);
+    }
+
+    // An app in one of the closer views: Large icons (picture over the name), Tiles (its state
+    // beside the picture) or List (one line, the state in the tip).
+    UIElement InfoWindow::AppCell(JsonObject const& row)
+    {
+        auto label = Str(row, L"label"), value = Str(row, L"value"), tone = Str(row, L"tone"), picture = Str(row, L"picture");
+        auto name = Words(label, view == AppView::List ? L"MyBody" : L"MyStrong");
+        name.TextTrimming(TextTrimming::CharacterEllipsis);
+        name.VerticalAlignment(VerticalAlignment::Center);
+        auto state = Words(value, Toned(L"MyState", tone));
+        state.TextTrimming(TextTrimming::CharacterEllipsis);
+        state.MaxLines(2);
+        Grid g;
+        g.Padding(ThicknessHelper::FromUniformLength(8));
+        // Without a colour of its own the tip would only show over the text.
+        g.Background(SolidColorBrush(Colors::Transparent()));
+        ToolTipService::SetToolTip(g, box_value(label + L"\n" + value));
+        if (view == AppView::Icons)
+        {
+            StackPanel all;
+            all.Spacing(6);
+            auto image = pictures.Get(picture, label, 48);
+            image.HorizontalAlignment(HorizontalAlignment::Center);
+            all.Children().Append(image);
+            name.TextAlignment(TextAlignment::Center);
+            name.MaxLines(2);
+            all.Children().Append(name);
+            state.TextAlignment(TextAlignment::Center);
+            all.Children().Append(state);
+            g.Children().Append(all);
+            return g;
+        }
+        name.TextWrapping(TextWrapping::NoWrap);
+        g.ColumnSpacing(12);
+        g.ColumnDefinitions().Append(Column(0));
+        g.ColumnDefinitions().Append(Column(1));
+        g.Children().Append(pictures.Get(picture, label, view == AppView::List ? 24 : 40));
+        StackPanel text;
+        text.VerticalAlignment(VerticalAlignment::Center);
+        text.Children().Append(name);
+        // One line in a list.
+        if (view == AppView::List)
+            state.TextWrapping(TextWrapping::NoWrap);
+        text.Children().Append(state);
+        Grid::SetColumn(text, 1);
+        g.Children().Append(text);
+        return g;
     }
 
     // One line of a card: an app as the App Store shows it (picture, name, state under it), else

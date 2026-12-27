@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
 # SPDX-License-Identifier: LGPL-3.0-only
 # Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
-# Lab run of the QR provisioning spike (TODO.md phase 0, docs/design/android-kiosk-mode-and-qr-provisioning.md
+# Lab run of the QR provisioning spike (docs/design/android-kiosk-mode-and-qr-provisioning.md
 # "Spike results"): the console's QR payload, with Wi-Fi and a plain-HTTP download location on the
 # lab network, provisions a wiped API 35 emulator as fully managed (part 1) and as a company-owned
 # work profile (part 2), and the agent enrolls from the QR's admin extras by itself.

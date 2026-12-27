@@ -51,7 +51,7 @@ commit what it writes.
 
 ## Small sizes
 
-Small icons must be recognisable at 100 % scaling (owner, 25 Dec 2026), so nothing is just scaled down to 32 pixels or less. The glossy program icon's small sizes are drawn by hand (`SMALL` in `make-icon.py`), and the flat one is drawn anew for every size (`flat_mark`; `python ui/assets/make-icon.py program` writes only the program icon). The pictures of every set, an admin's own package included, are cut to their solid part and sharpened when a Windows menu or list shows them small (`ui/mdm-tray/src/crisp.rs`). The older MyDM window's line icons lie on the pixel grid (`info_icons.rs`), and the tray icon's mark is at least two pixels wide (`icon.rs`).
+Small icons must be recognisable at 100 % scaling (owner, 25 Dec 2026), so nothing is just scaled down to 32 pixels or less. The glossy program icon's small sizes are drawn by hand (`SMALL` in `make-icon.py`), and the flat one is drawn anew for every size (`flat_mark`; `python ui/assets/make-icon.py program` writes only the program icon). The pictures of every set, an admin's own package included, are cut to their solid part and sharpened when a Windows menu or list shows them small (`ui/mdm-tray/src/crisp.rs`). The line icons of the older MyDM window and the Xfce app lie on the pixel grid (`ui/mdm-ui-core/src/info_icons.rs`), and the tray icon's mark is at least two pixels wide (`icon.rs`).
 
 ## What there is
 
@@ -61,8 +61,9 @@ Small icons must be recognisable at 100 % scaling (owner, 25 Dec 2026), so nothi
 | The MyDM program icon on Windows 7 to 8.1 and Linux | `ui/assets/mydm.ico` (16 to 256 px), `mydm-{48,128}.png` | Windows 7, the mark's own shape without a background box, filling the picture from edge to edge; up to 32 px the same drawing on whole pixels, slightly exaggerated (`small_mark`; owner, 25 Dec 2026) |
 | The "Sign in with your work account" tile | `ui/assets/mydm-tile.bmp` (192 px, 24-bit) | iOS classic, filling the square (Windows shows it in a frame) |
 | Account pictures of the accounts the sign-in makes | `ui/assets/mydm-account-{48,192,448}.png`, `mydm-account-admin-*.png` | iOS classic, filling the square; administrators add a glossy gold shield badge |
-| App Store category icons: apps, office, development, graphics, media, internet, communication, security, utilities, education, games, science, ai, business, health, travel, shopping, weather, sports, books | `ui/assets/icon-packs/<set>.mdmicons` (one package per set, 128 px PNGs) | every set |
+| App Store category icons: apps, office, development, graphics, media, internet, communication, security, utilities, education, games, science, ai, business, health, travel, shopping, weather, sports, books, file_transfer (a folder with an arrow each way), cloud_storage (a cloud with a folder), remote_control (a screen with a pointer) | `ui/assets/icon-packs/<set>.mdmicons` (one package per set, 128 px PNGs) | every set |
 | Status and app icons: store, compliant, noncompliant, warning, error, info, notification, message, settings (sliders, so it isn't mistaken for the utilities gear), camera, payment (a card), phone (a flip phone, for calls; the speech bubble is the communication category), password (a key), calendar, maps, news, photo, support (a headset), contacts (an address book), calculator, notes (a sticky note), iot (a chip with antenna waves), network (linked nodes), files (a folder), mail (the envelope; message is two chat bubbles), user, admin (a person with a shield badge), install, uninstall, delete (a bin), permission (a padlock), request (a paper plane), elevate (admin rights: a shield with an arrow up), update (two turning arrows), music, share, microphone, clipboard, text, add (plus), keyboard, mouse, usb (the USB trident, for device hardening), services (two gears), emoji (a smiley), switch (a toggle, on), lock and unlock (padlocks closed and open; permission is the closed padlock too); internet is the internet category's globe; media is the media category's play button | `ui/assets/icon-packs/<set>.mdmicons` | every set |
+| Drivers, firmware and Windows updates (owner, 26 Dec 2026), without any maker's logo: driver (a card with a gear, for any other), graphics_card, sound, bluetooth (a device with waves, not the Bluetooth mark), printer, storage (a hard disk), processor (also chipsets and system devices), firmware (a chip with an arrow into it), monitor, battery, fingerprint, windows_update (an app window with an arrow down), security_update (a shield with an arrow down), feature_update (a window with a star), antivirus (a shield with a bug). `kind_for_driver`, `kind_for_firmware` and `kind_for_windows_update` pick one; network, camera, mouse, keyboard, usb, security, development (.NET) and services are shared with the rows above | `ui/assets/icon-packs/<set>.mdmicons` | every set |
 
 The sets are `ios`, `ios_classic`, `windows7`, `metro`, `windows11` and `material`. `mdm_core::store_icons`
 embeds every set (`SETS`, `KINDS`, `EXTRA`, `png_in`); the Android app carries the category icons
@@ -245,12 +246,14 @@ with sample icons (`console/src/iconSets.tsx`, from `GET /api/v1/store-icons/{se
 4. Add its name to `mdm_core::store_icons` (`KINDS` with its words in `WORDS`, or `EXTRA`) and to
    the `png_in` table; a category also goes into Java `StoreIcons` and `CategoryIcons` and is copied
    to `android/app/src/main/res/drawable-nodpi/icons_<set>_<kind>.png`.
+   A symbol whose thin parts get lost between the 12 x 12 cubes of the `blocks` set gets its own
+   cubes in `VOXELS` (make-icon.py).
 5. Run the `store_icons` tests (Rust and Java): every name must have its own picture in every set.
 
 ## Packages
 
 Every set is bundled into one file before it is distributed (owner, 5 Dec 2026):
-`ui/assets/icon-packs/<set>.mdmicons`, written by `make-icon.py` with all 67 pictures (128 px
+`ui/assets/icon-packs/<set>.mdmicons`, written by `make-icon.py` with all 86 pictures (128 px
 PNG). The format: `MYDMICONS1` and a newline, a 4-byte little-endian index length, a JSON index
 `{"format": 1, "set": "<name>", "icons": {"<kind>": [offset, length]}}`, then the pictures in name
 order (offsets from the end of the index), so a package is reproducible. Readers:

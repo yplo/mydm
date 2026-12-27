@@ -136,6 +136,25 @@ fn approved(value: &Value, now: DateTime<Utc>) -> (Vec<Approved>, Vec<String>, V
     (ready, waiting, deferred)
 }
 
+/// The approved updates past their deferral that the last scan found missing and that weren't
+/// installed since: `None` without any, also before the first scan.
+pub(super) fn due(value: &Value, prev: Option<&Value>, now: DateTime<Utc>) -> Option<String> {
+    let prev = prev?;
+    let missing = as_list(&prev["missing"]);
+    let installed = as_list(&prev["installed"]);
+    let (ready, waiting, _) = approved(value, now);
+    let mut ids: Vec<String> = ready.into_iter().map(|(id, _)| id).chain(waiting).collect();
+    ids.retain(|id| {
+        let is = |x: &Value| x["id"].as_str() == Some(id.as_str());
+        missing.iter().any(is)
+            && !installed
+                .iter()
+                .any(|x| is(x) && matches!(x["result"].as_i64(), Some(2 | 3)))
+    });
+    ids.sort();
+    (!ids.is_empty()).then(|| ids.join(","))
+}
+
 /// `<content cache's parent>\update-stage` from the catalog's cached path, with the separator
 /// that path uses. Built from the string rather than `Path::parent`, which doesn't split on `\`
 /// off Windows, so the Windows-path tests behave the same on Linux CI.
@@ -430,6 +449,8 @@ impl Plugin for WindowsUpdates {
             }
             install.insert(id.clone(), Value::Array(paths));
         }
+        // The App Store says that they are being installed.
+        let _installing = crate::store_updates::installing(install.keys());
         let script = format!(
             "$env:MDM_CATALOG = '{}'\n$env:MDM_INSTALL = '{}'\n{SCAN_INSTALL}",
             path.replace('\'', "''"),

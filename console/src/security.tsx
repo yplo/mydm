@@ -12,7 +12,8 @@ import { mayOpen } from "./navTree";
 import { devicesHref, SECURITY_CATEGORIES, securityLabel, type DeviceFilter } from "./deviceFilters";
 import { Empty, InnerLink, LinkStat, nice, Note, PlatformIcon, Platforms, platformLabel, Section, Status } from "./ui";
 
-import { t, tn, tj, fmtDate } from "./i18n";
+import { fmtDate, fmtNumber, t, tj, tn } from "./i18n";
+import { DevicesLink } from "./onDevices";
 type Go = (route: string) => void;
 
 export interface SecurityTool {
@@ -371,9 +372,9 @@ export function SecurityToolsPage({ go }: { go: Go }) {
                     </td>
                     <td>
                       {p.versions.slice(0, 3).map((v) => (
-                        <span key={v.version} className="tag" title={`${v.devices} device(s)`}>
-                          {v.version || "unknown"} × {v.devices}
-                        </span>
+                        <DevicesLink key={v.version} tag filter={{ platform: p.platform, securityProduct: p.product_key, appVersion: v.version }} title={t("Show the devices with {version}", { version: v.version || t("unknown version") })}>
+                          {v.version || t("unknown")} × {fmtNumber(v.devices)}
+                        </DevicesLink>
                       ))}
                       {p.versions.length > 3 && <span className="muted">+{p.versions.length - 3} {t("more")}</span>}
                     </td>

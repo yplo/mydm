@@ -118,6 +118,7 @@
 
     <string name="store_required">Von Ihrer Organisation installiert</string>
     <string name="store_required_waiting">Wartet auf die Installation</string>
+    <string name="store_retry_waiting">Wartet auf den nächsten Versuch</string>
     <string name="store_intro">Apps, die Ihre Organisation für dieses Gerät anbietet. Sie werden ohne Google-Konto installiert.</string>
     <string name="store_none">Für dieses Gerät werden gerade keine Apps angeboten.</string>
     <string name="store_open">Öffnen</string>
@@ -134,6 +135,14 @@
     <string name="install_running">Installationsprogramm läuft</string>
     <string name="install_done">%1$s ist installiert</string>
     <string name="install_failed">%1$s wurde nicht installiert</string>
+    <string name="install_why_space">nicht genug freier Speicherplatz</string>
+    <string name="install_why_other_signer">eine gleichnamige App eines anderen Herausgebers ist bereits installiert</string>
+    <string name="install_why_older">eine neuere Version ist bereits installiert</string>
+    <string name="install_why_too_old">die App ist zu alt für diese Android-Version</string>
+    <string name="install_why_device">sie ist nicht für dieses Gerät gemacht</string>
+    <string name="install_why_blocked">die Regeln dieses Geräts oder Google Play Protect lassen es nicht zu</string>
+    <string name="install_why_package">das Paket ist beschädigt oder nicht das freigegebene</string>
+    <string name="install_why_busy">der Server ist ausgelastet, versuchen Sie es später erneut</string>
     <string name="kiosk_install_waiting">%1$s wartet auf WLAN</string>
     <string name="store_from_play">Aus Google Play</string>
     <string name="play_required_title">App erforderlich</string>
@@ -200,6 +209,14 @@
     <string name="store_note_from_it">Hinweis der IT: %1$s</string>
     <string name="store_catalog_failed">Nicht freigegebene Apps können gerade nicht angezeigt werden: %1$s</string>
     <string name="store_update_available">Update verfügbar</string>
+    <string name="store_history">Verlauf</string>
+    <string name="store_history_note">Was auf diesem Gerät im letzten Jahr installiert, aktualisiert und entfernt wurde.</string>
+    <string name="store_history_none">Bisher wurde nichts installiert, aktualisiert oder entfernt.</string>
+    <string name="store_history_installed">Installiert</string>
+    <string name="store_history_updated">Aktualisiert</string>
+    <string name="store_history_removed">Entfernt</string>
+    <string name="store_history_failed">Nicht installiert</string>
+    <string name="store_history_managed">Von Ihrer Organisation verwaltet</string>
     <!-- Material top app bar -->
     <string name="navigate_up">Zurück</string>
     <string name="key_based_on">Basiert auf</string>

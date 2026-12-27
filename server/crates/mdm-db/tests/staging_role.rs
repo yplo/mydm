@@ -33,6 +33,30 @@ async fn provisioned_staging_role_connects_with_limited_rights(pool: PgPool) {
         .unwrap();
     let staging = connect("first-password-0123456789").await.unwrap();
     assert!(mdm_db::roles::schema_ready(&staging).await.unwrap());
+    // One that is older than the newest is still to come: a branch that merged late brings a lower
+    // number, and the service has to wait for it too.
+    let (older, sum): (i64, Vec<u8>) = sqlx::query_as(
+        "SELECT version, checksum FROM _sqlx_migrations ORDER BY version DESC OFFSET 1 LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query("DELETE FROM _sqlx_migrations WHERE version = $1")
+        .bind(older)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(!mdm_db::roles::schema_ready(&staging).await.unwrap());
+    sqlx::query(
+        "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)
+         VALUES ($1, 'put back', true, $2, 0)",
+    )
+    .bind(older)
+    .bind(sum)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(mdm_db::roles::schema_ready(&staging).await.unwrap());
     sqlx::query("SELECT count(*) FROM app_feeds")
         .execute(&staging)
         .await

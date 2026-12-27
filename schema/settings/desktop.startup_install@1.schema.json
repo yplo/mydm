@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/desktop.startup_install@1",
+  "title": "App installs at startup and their restarts (Windows, Linux)",
+  "description": "What happens when an app that someone installs from the App Store needs a restart, and whether a Windows PC installs required apps and updates at every start, before the sign-in. Without this setting the App Store says that a restart is needed and offers Restart now, and the installation goes on after the restart.",
+  "x-category": "Apps",
+  "x-platforms": [
+    "windows",
+    "linux"
+  ],
+  "x-impact": "With automatic restarts, a computer restarts after an app store install that needs it, with a warning first; open work that isn't saved is lost. Business hours, activity and the questions of Ask before updates and restarts still come first. With \"Finish before the sign-in\", nobody can sign in at the computer until the apps are installed or the time limit is over. \"Install at every start\" does the same at every start with something to install, also during business hours, since nobody works on the computer yet.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not applicable"
+  },
+  "type": "object",
+  "properties": {
+    "restart": {
+      "type": "string",
+      "enum": [
+        "ask",
+        "automatic"
+      ],
+      "x-enum-descriptions": {
+        "ask": "The person restarts when it suits them",
+        "automatic": "Restart by itself, after a warning"
+      },
+      "default": "ask",
+      "title": "Restart",
+      "description": "Automatic also restarts again when the system still asks for a restart after the installation, at most three more times; then it stops and this setting's report says so. It also covers what is installed at every start."
+    },
+    "warning_minutes": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 60,
+      "default": 5,
+      "x-unit": "minutes",
+      "title": "Warning before an automatic restart",
+      "description": "Time to save open work. Where Ask before updates and restarts applies, its own question and countdown are used instead."
+    },
+    "before_sign_in": {
+      "type": "boolean",
+      "default": false,
+      "title": "Finish before the sign-in (Windows)",
+      "description": "After the restart a full-screen progress view covers the sign-in screen until the apps are installed, so the desktop doesn't open before that. On a computer that signs in by itself the view covers the desktop. Not used in a kiosk. Linux finishes in the background."
+    },
+    "at_every_start": {
+      "type": "boolean",
+      "default": false,
+      "title": "Install at every start (Windows)",
+      "description": "When the computer starts, it syncs first and installs the required apps and Windows updates that are missing, behind the same progress view. Without a connection, or with nothing to install, the sign-in screen stays free. Where someone signs in before the sync is done, installs go on in the background as usual. What fails at three starts no longer holds up a start. Linux installs in the background."
+    },
+    "max_minutes": {
+      "type": "integer",
+      "minimum": 5,
+      "maximum": 120,
+      "default": 30,
+      "x-unit": "minutes",
+      "title": "Time limit for the progress view",
+      "description": "Then the sign-in screen is free again, whatever the installation does; it goes on in the background."
+    }
+  }
+}

@@ -6,13 +6,15 @@
 // Objects become key-value lists, lists of objects become tables (searched and paged when long),
 // sizes, dates and yes/no values are formatted, and every view can switch to the raw JSON.
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Braces, Check, Copy, Cpu, Table2 } from "lucide-react";
 import { InstalledIcon, keyPlatform } from "./appIcon";
 import { fmtDateTime, fmtNumber, locale, t, tn } from "./i18n";
 import { PAGE_SIZES, Pager } from "./pager";
 import { Empty, Status, nice } from "./ui";
 import { RemoveAppButton } from "./removeApp";
+import { LinkDialog, TrackedAs, useAppLinks, useTracking } from "./trackedAs";
+import { Msg } from "./pages";
 import { machineLabel } from "./virtualMachines";
 
 type Obj = Record<string, unknown>;
@@ -299,7 +301,7 @@ export interface Column {
 }
 
 /** A list of objects as a table, with a search box and pages once it is long. */
-export function DataTable({ rows, columns, pageKey = "table", searchable }: { rows: Obj[]; columns?: Column[]; pageKey?: string; searchable?: boolean }) {
+export function DataTable({ rows, columns, pageKey = "table", searchable, onPage }: { rows: Obj[]; columns?: Column[]; pageKey?: string; searchable?: boolean; onPage?: (rows: Obj[]) => void }) {
   const [q, setQ] = useState("");
   const [offset, setOffset] = useState(0);
   const [limit, setLimit] = usePageSize(pageKey);
@@ -307,6 +309,11 @@ export function DataTable({ rows, columns, pageKey = "table", searchable }: { ro
   const shown = filterRows(rows, q);
   const search = searchable ?? rows.length > PAGE_SIZES[0];
   const page = shown.slice(offset, offset + limit);
+  // The rows on screen, for columns that ask the server about them.
+  useEffect(() => {
+    onPage?.(page);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, q, offset, limit]);
   return (
     <div className="data-table">
       {search && (
@@ -510,36 +517,86 @@ function Network({ data }: { data: Obj }) {
   );
 }
 
+/** Whom a Windows app is installed for (contract §70); nothing said means everyone or not reported. */
+function scopeLabel(scope: unknown): string {
+  if (scope === "user") return t("Only the person who installed it");
+  if (scope === "system") return t("Only the system account: nobody can open it");
+  return "";
+}
+
 function Software({ data }: { data: unknown }) {
-  if (!isRows(data)) return <Readable value={data} name="apps" />;
-  const extra = columnsOf(data).filter((k) => !["name", "version", "publisher", "source", "app_key", "origin", "icon"].includes(k));
+  return isRows(data) ? <SoftwareTable data={data} /> : <Readable value={data} name="apps" />;
+}
+
+const softwareRef = (a: Obj) => ({ platform: keyPlatform(String(a.app_key ?? "")), app_key: String(a.app_key ?? ""), name: String(a.name ?? a.app_key ?? "") });
+
+function SoftwareTable({ data }: { data: Obj[] }) {
+  const [page, setPage] = useState<Obj[]>([]);
+  const [links, reloadLinks] = useAppLinks();
+  const tracking = useTracking(page.filter((a) => a.app_key).map(softwareRef), links, reloadLinks);
+  const [linking, setLinking] = useState<ReturnType<typeof softwareRef> | null>(null);
+  const extra = columnsOf(data).filter((k) => !["name", "version", "publisher", "source", "app_key", "origin", "icon", "scope"].includes(k));
   return (
     <>
       <p className="hint">{tn(data.length, "{n} app installed.", "{n} apps installed.")}</p>
+      <Msg msg={tracking.msg} />
       <DataTable
         rows={data}
         pageKey="inventoryApps"
         searchable
+        onPage={setPage}
         columns={[
           {
             key: "name",
             render: (a) => (
-              <span className="device-cell">
-                <InstalledIcon platform={keyPlatform(String(a.app_key ?? ""))} name={String(a.name ?? "")} icon={typeof a.icon === "string" ? a.icon : null} />
-                <strong>{String(a.name ?? a.app_key ?? "—")}</strong>
-              </span>
+              <>
+                <span className="device-cell">
+                  <InstalledIcon platform={keyPlatform(String(a.app_key ?? ""))} name={String(a.name ?? "")} icon={typeof a.icon === "string" ? a.icon : null} />
+                  <strong>{String(a.name ?? a.app_key ?? "—")}</strong>
+                </span>
+                <div className="muted small-text">
+                  {typeof a.publisher === "string" && a.publisher ? `${a.publisher} · ` : ""}
+                  <span className="mono">{String(a.app_key ?? "")}</span>
+                </div>
+              </>
             ),
           },
           { key: "version" },
-          { key: "publisher" },
           { key: "source" },
           // Older agents don't report it: no empty column then.
           ...(data.some((a) => a.origin) ? [{ key: "origin", label: t("Installed by"), render: (a: Obj) => originCell(a.origin) }] : []),
-          { key: "app_key" },
+          // Only apps that aren't there for everyone say so.
+          ...(data.some((a) => a.scope) ? [{ key: "scope", label: t("Installed for"), render: (a: Obj) => scopeLabel(a.scope) }] : []),
           ...extra.map((key) => ({ key })),
-          { key: "actions", label: "", render: (a: Obj) => <RemoveAppButton app={{ platform: keyPlatform(String(a.app_key ?? "")), app_key: String(a.app_key ?? ""), name: String(a.name ?? ""), source: typeof a.source === "string" ? a.source : null }} /> },
+          {
+            key: "actions",
+            label: links ? t("In the catalog") : "",
+            render: (a: Obj) => (
+              <div className="app-actions">
+                {links && !!a.app_key && (
+                  <TrackedAs
+                    app={softwareRef(a)}
+                    tracking={tracking}
+                    onLink={() => setLinking(softwareRef(a))}
+                    approved={(l) => l.newest_approved && <div className="small-text">{t("Approved version: {version}", { version: l.newest_approved })}</div>}
+                  />
+                )}
+                <RemoveAppButton app={{ ...softwareRef(a), name: String(a.name ?? ""), source: typeof a.source === "string" ? a.source : null }} />
+              </div>
+            ),
+          },
         ]}
       />
+      {linking && (
+        <LinkDialog
+          app={linking}
+          onClose={() => setLinking(null)}
+          onDone={() => {
+            setLinking(null);
+            tracking.reload();
+          }}
+        />
+      )}
     </>
   );
 }

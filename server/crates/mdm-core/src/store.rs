@@ -207,10 +207,25 @@ pub fn clean_category(c: &str) -> Option<String> {
     (!c.is_empty()).then_some(c)
 }
 
+/// The category of the Windows updates in the store (added 26 Dec 2026). Clients translate this
+/// one; an admin's categories are shown as they are.
+pub const WINDOWS_UPDATES: &str = "Windows updates";
+
+/// A Windows update, which is listed for information (`kind` `windows_update`).
+fn is_windows_update(a: &crate::local::StoreApp) -> bool {
+    a.kind.as_deref() == Some("windows_update")
+}
+
 /// Whether an app counts as installed for the filters.
 fn installed(a: &crate::local::StoreApp) -> bool {
     use crate::local::StoreState::*;
     matches!(a.state, Installed | UpdateAvailable) || a.installed_version.is_some()
+}
+
+/// Whether a person can still install the app here. The organization installs required apps by itself,
+/// so one that waits or failed is only under All.
+fn available(a: &crate::local::StoreApp) -> bool {
+    !a.required && !installed(a)
 }
 
 fn passes(a: &crate::local::StoreApp, f: StoreFilter) -> bool {
@@ -218,13 +233,16 @@ fn passes(a: &crate::local::StoreApp, f: StoreFilter) -> bool {
     match f {
         StoreFilter::All | StoreFilter::Unknown => true,
         StoreFilter::Installed => installed(a),
-        StoreFilter::Available => !installed(a),
-        StoreFilter::Updates => a.state == StoreState::UpdateAvailable,
+        StoreFilter::Available => available(a),
+        StoreFilter::Updates => {
+            a.state == StoreState::UpdateAvailable || is_windows_update(a) && !installed(a)
+        }
     }
 }
 
 /// One page of the store from every app it offers: those matching `query` (name, publisher,
-/// description, category), `category` and `filter`, sorted by name, from `offset`. Counts per
+/// description, category), `category` and `filter`, sorted by name, from `offset`. Windows
+/// updates come after the apps, in the order they were given. Counts per
 /// filter and categories ignore the filter (and categories also the category) so the tabs can
 /// show them. The same logic is mirrored by the Android agent (`android/core` `StorePage`).
 pub fn page(
@@ -264,7 +282,7 @@ pub fn page(
     let counts = StoreCounts {
         all: hits.len() as u32,
         installed: hits.iter().filter(|a| installed(a)).count() as u32,
-        available: hits.iter().filter(|a| !installed(a)).count() as u32,
+        available: hits.iter().filter(|a| available(a)).count() as u32,
         updates: hits
             .iter()
             .filter(|a| passes(a, StoreFilter::Updates))
@@ -272,6 +290,9 @@ pub fn page(
     };
     hits.retain(|a| passes(a, filter));
     hits.sort_by(|a, b| {
+        if is_windows_update(a) || is_windows_update(b) {
+            return is_windows_update(a).cmp(&is_windows_update(b));
+        }
         a.name
             .to_lowercase()
             .cmp(&b.name.to_lowercase())
@@ -282,6 +303,12 @@ pub fn page(
         .into_iter()
         .skip(offset as usize)
         .take(page_size(Some(limit)) as usize)
+        .map(|mut a| {
+            if a.state == crate::local::StoreState::Failed {
+                a.reason = crate::store_failure::explain(&mut a.detail);
+            }
+            a
+        })
         .collect();
     StorePage {
         total,
@@ -294,6 +321,109 @@ pub fn page(
             .collect(),
         unapproved_allowed: false,
         icon_set: None,
+    }
+}
+
+/// How long the App Store's history goes back.
+pub const HISTORY_DAYS: i64 = 365;
+
+/// What happened to an app (`store_history`, docs/contracts/v1.md §72).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HistoryAction {
+    Installed,
+    Updated,
+    Removed,
+    /// An install or update that didn't work (`detail` says why).
+    Failed,
+    #[serde(other)]
+    Unknown,
+}
+
+/// One line of the history. It never says who asked for the app: everyone who uses the device
+/// sees the same history.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryEntry {
+    pub at: DateTime<Utc>,
+    pub action: HistoryAction,
+    /// What `store_icon` takes; the app itself may no longer be in the store.
+    pub id: String,
+    pub name: String,
+    /// The version installed, removed or tried.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// The version there was before an update.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// `detail` in words a store can translate, for the common reasons. Only in answers
+    /// ([`history_page`]); it isn't kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<crate::store_failure::Reason>,
+    /// `driver`, `firmware` or `windows_update`; absent for apps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// For all of these, the `store_icons` name of its picture (added 26 Dec 2026), so
+    /// `store_icon` still knows it once no policy names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// The policy asks for it: nobody chose it in the store.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub required: bool,
+}
+
+/// One page of the history (`store_history`), newest first.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryPage {
+    /// Entries matching the search.
+    pub total: u32,
+    pub offset: u32,
+    pub items: Vec<HistoryEntry>,
+    /// How far back the history goes.
+    #[serde(default)]
+    pub days: u32,
+}
+
+/// The oldest moment the history still shows.
+pub fn history_since(now: DateTime<Utc>) -> DateTime<Utc> {
+    now - chrono::Duration::days(HISTORY_DAYS)
+}
+
+/// One page of `entries` (oldest first, as they are kept): newest first, none older than
+/// [`HISTORY_DAYS`], those whose name or version matches `query`. Mirrored by the Android agent
+/// (`android/core` `InstallHistory`).
+pub fn history_page(
+    entries: Vec<HistoryEntry>,
+    query: &str,
+    now: DateTime<Utc>,
+    offset: u32,
+    limit: u32,
+) -> HistoryPage {
+    let q = clean_query(query);
+    let since = history_since(now);
+    let mut hits: Vec<HistoryEntry> = entries
+        .into_iter()
+        .rev()
+        .filter(|e| {
+            e.at >= since && matches(&q, &[&e.name, e.version.as_deref().unwrap_or_default()])
+        })
+        .collect();
+    // Stable: what came in the same moment stays newest first.
+    hits.sort_by_key(|e| std::cmp::Reverse(e.at));
+    HistoryPage {
+        total: hits.len() as u32,
+        offset,
+        items: hits
+            .into_iter()
+            .skip(offset as usize)
+            .take(page_size(Some(limit)) as usize)
+            .map(|mut e| {
+                e.reason = crate::store_failure::explain(&mut e.detail);
+                e
+            })
+            .collect(),
+        days: HISTORY_DAYS as u32,
     }
 }
 
@@ -405,6 +535,58 @@ mod tests {
     }
 
     #[test]
+    fn windows_updates_come_after_the_apps() {
+        let app = |id: &str, kind: Option<&str>, state: StoreState| StoreApp {
+            id: id.into(),
+            name: id.into(),
+            state,
+            kind: kind.map(String::from),
+            ..Default::default()
+        };
+        let win = Some("windows_update");
+        let all = || {
+            vec![
+                app("2026-12", win, StoreState::Available),
+                app("2026-11", win, StoreState::Installed),
+                app("7-Zip", None, StoreState::Available),
+                app("Git", None, StoreState::UpdateAvailable),
+            ]
+        };
+        let names = |f| -> Vec<String> {
+            let p = page(all(), "", None, f, 0, 50);
+            p.apps.into_iter().map(|a| a.id).collect()
+        };
+        assert_eq!(
+            names(StoreFilter::All),
+            ["7-Zip", "Git", "2026-12", "2026-11"]
+        );
+        // One that waits is an update.
+        assert_eq!(names(StoreFilter::Updates), ["Git", "2026-12"]);
+    }
+
+    #[test]
+    fn required_apps_are_never_available_to_install() {
+        let mut apps = vec![
+            app("Offered", None, StoreState::Available),
+            app("Offered, failed", None, StoreState::Failed),
+            app("Waiting", None, StoreState::Available),
+            app("Required, failed", None, StoreState::Failed),
+            app("Required, there", None, StoreState::Installed),
+        ];
+        for a in &mut apps[2..] {
+            a.required = true;
+        }
+        let p = page(apps, "", None, StoreFilter::Available, 0, 50);
+        assert_eq!(
+            (p.counts.all, p.counts.installed, p.counts.available),
+            (5, 1, 2)
+        );
+        // The filter shows what its number says.
+        assert_eq!(p.total, 2);
+        assert!(p.apps.iter().all(|a| !a.required));
+    }
+
+    #[test]
     fn pages_filters_and_categories() {
         let mut apps = vec![
             app("VLC", Some("Media"), StoreState::Installed),
@@ -484,5 +666,49 @@ mod tests {
         )
         .unwrap();
         assert!(c.request.is_none());
+    }
+
+    #[test]
+    fn history_is_newest_first_and_a_year_long() {
+        let now: DateTime<Utc> = "2026-12-25T12:00:00Z".parse().unwrap();
+        let e = |days: i64, name: &str, version: &str| HistoryEntry {
+            at: now - chrono::Duration::days(days),
+            action: HistoryAction::Installed,
+            id: name.to_lowercase(),
+            name: name.into(),
+            version: Some(version.into()),
+            from_version: None,
+            detail: None,
+            reason: None,
+            kind: None,
+            icon: None,
+            required: false,
+        };
+        let all = vec![
+            e(366, "Old", "1"),
+            e(365, "Edge", "2"),
+            e(3, "7-Zip", "24.08"),
+            e(3, "Git", "2.47"),
+            e(0, "7-Zip", "24.09"),
+        ];
+        let names = |p: &HistoryPage| {
+            p.items
+                .iter()
+                .map(|x| x.name.clone())
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        let p = history_page(all.clone(), "", now, 0, 50);
+        assert_eq!((p.total, p.days), (4, 365));
+        assert_eq!(names(&p), "7-Zip,Git,7-Zip,Edge");
+        let p = history_page(all.clone(), " 7-zip ", now, 1, 1);
+        assert_eq!((p.total, p.offset, names(&p).as_str()), (2, 1, "7-Zip"));
+        assert_eq!(names(&history_page(all, "2.47", now, 0, 50)), "Git");
+        // A newer agent's action doesn't break an older store.
+        let odd: HistoryEntry = serde_json::from_str(
+            r#"{"at":"2026-12-25T12:00:00Z","action":"moved","id":"a","name":"A","new":1}"#,
+        )
+        .unwrap();
+        assert_eq!(odd.action, HistoryAction::Unknown);
     }
 }

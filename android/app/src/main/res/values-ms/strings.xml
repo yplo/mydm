@@ -105,6 +105,7 @@
     <string name="unlock_not_available">%s belum tersedia dalam versi ejen ini.</string>
     <string name="store_required">Dipasang oleh organisasi anda</string>
     <string name="store_required_waiting">Menunggu untuk dipasang</string>
+    <string name="store_retry_waiting">Menunggu untuk mencuba lagi</string>
     <string name="store_intro">Aplikasi yang ditawarkan oleh organisasi anda untuk peranti ini. Ia dipasang tanpa akaun Google.</string>
     <string name="store_none">Tiada aplikasi ditawarkan untuk peranti ini sekarang.</string>
     <string name="store_open">Buka</string>
@@ -121,6 +122,14 @@
     <string name="install_running">Menjalankan pemasang</string>
     <string name="install_done">%1$s telah dipasang</string>
     <string name="install_failed">%1$s tidak dapat dipasang</string>
+    <string name="install_why_space">ruang kosong tidak mencukupi</string>
+    <string name="install_why_other_signer">apl dengan nama sama daripada penerbit lain sudah dipasang</string>
+    <string name="install_why_older">versi lebih baharu sudah dipasang</string>
+    <string name="install_why_too_old">aplikasi ini terlalu lama untuk versi Android ini</string>
+    <string name="install_why_device">ia bukan untuk peranti ini</string>
+    <string name="install_why_blocked">peraturan peranti ini atau Google Play Protect tidak membenarkannya</string>
+    <string name="install_why_package">pakej rosak atau bukan pakej yang diluluskan</string>
+    <string name="install_why_busy">pelayan sibuk, cuba lagi kemudian</string>
     <string name="kiosk_install_waiting">%1$s sedang menunggu Wi-Fi</string>
     <string name="store_from_play">Daripada Google Play</string>
     <string name="play_required_title">Aplikasi diperlukan</string>
@@ -186,6 +195,14 @@
     <string name="store_note_from_it">Nota daripada IT: %1$s</string>
     <string name="store_catalog_failed">Aplikasi yang belum diluluskan tidak dapat disenaraikan sekarang: %1$s</string>
     <string name="store_update_available">Kemas kini tersedia</string>
+    <string name="store_history">Sejarah</string>
+    <string name="store_history_note">Perkara yang dipasang, dikemas kini dan dialih keluar pada peranti ini dalam tempoh setahun yang lalu.</string>
+    <string name="store_history_none">Belum ada apa-apa yang dipasang, dikemas kini atau dialih keluar.</string>
+    <string name="store_history_installed">Dipasang</string>
+    <string name="store_history_updated">Dikemas kini</string>
+    <string name="store_history_removed">Dialih keluar</string>
+    <string name="store_history_failed">Tidak dipasang</string>
+    <string name="store_history_managed">Diurus oleh organisasi anda</string>
     <!-- Material top app bar -->
     <string name="navigate_up">Kembali</string>
     <string name="key_based_on">Berasaskan</string>

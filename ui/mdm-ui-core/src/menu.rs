@@ -64,6 +64,9 @@ pub enum Action {
     RequestRemoval,
     /// Take the waiting request back.
     WithdrawRemoval,
+    /// Windows: open this uninstaller or removal tool, with its parameters, with Windows'
+    /// administrator prompt (`Status::removal_tools`).
+    OpenRemovalTool(Vec<String>),
     /// The answer to `Status::prompt` (its `id`): go ahead, or `later` (the kind of one of its
     /// choices; contract §56.6).
     AnswerPrompt {
@@ -94,7 +97,7 @@ pub fn picture(e: &Entry) -> Option<&'static str> {
             Action::SigninSecurity | Action::SsoSignin | Action::SsoSignout => Some("permission"),
             Action::OpenApps(_) => Some("store"),
             Action::TroubleshootConnection => Some("support"),
-            Action::BlockedApp(_) => Some("noncompliant"),
+            Action::BlockedApp(_) | Action::OpenRemovalTool(_) => Some("noncompliant"),
             Action::Hide | Action::SetLanguage(_) | Action::AnswerPrompt { .. } => None,
         },
         Entry::Submenu { icon, .. } => match *icon {
@@ -423,6 +426,17 @@ pub fn build_with(
             default: false,
         });
     }
+    for w in status.iter().flat_map(|s| &s.removal_tools) {
+        m.push(Entry::Item {
+            label: trf("Remove {program}…", &[("program", &w.program)]),
+            enabled: true,
+            icon: "edit-delete",
+            action: Action::OpenRemovalTool(
+                std::iter::once(&w.path).chain(&w.args).cloned().collect(),
+            ),
+            default: false,
+        });
+    }
     if let Some(r) = status.and_then(|s| s.removal.as_ref()) {
         m.extend(removal(r));
     }
@@ -559,6 +573,7 @@ mod tests {
             Action::TroubleshootConnection,
             Action::OpenApps("https://mdm.example.org/sso/account".into()),
             Action::BlockedApp("x".into()),
+            Action::OpenRemovalTool(vec!["x".into()]),
         ]
         .map(|action| Entry::Item {
             label: String::new(),
@@ -836,5 +851,24 @@ mod tests {
                 "Hide until next sign-in"
             ]
         );
+    }
+
+    #[test]
+    fn a_program_only_its_maker_can_remove_gets_an_entry() {
+        let s = Status {
+            enrolled: true,
+            removal_tools: vec![mdm_core::removal_tools::Waiting {
+                program: "McAfee LiveSafe".into(),
+                maker: "McAfee".into(),
+                path: "C:\\x\\MCPR.exe".into(),
+                args: vec!["/x".into()],
+            }],
+            ..Default::default()
+        };
+        let m = build(Some(&s), None, Utc::now());
+        assert!(m.iter().any(
+            |e| matches!(e, Entry::Item { label, action: Action::OpenRemovalTool(p), .. }
+            if label == "Remove McAfee LiveSafe…" && p[0].ends_with("MCPR.exe") && p[1] == "/x")
+        ));
     }
 }

@@ -14,7 +14,7 @@ import java.util.Iterator;
 import org.json.JSONObject;
 
 /**
- * Lab tool for the QR provisioning spike (TODO.md phase 0): hands the provisioning JSON a QR code
+ * Lab tool for the QR provisioning spike: hands the provisioning JSON a QR code
  * carries to Android's managed provisioning exactly as the setup wizard does after scanning it,
  * as the trusted-source intent with typed extras, the admin extras as a PersistableBundle and the
  * QR trigger. Emulator images have no setup wizard with the six-tap QR scanner, so this stands in

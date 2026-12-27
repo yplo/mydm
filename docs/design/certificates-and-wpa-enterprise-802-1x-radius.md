@@ -66,7 +66,7 @@ On Windows, CA and client certificates can go into the machine's stores (system)
 
 ## Build spec: company Wi-Fi and time on Android
 
-Status: approved by the owner and built 20 Dec 2026 (branch `feature/android-network`, migration `20261220000100`, [contract §54](../contracts/v1.md)); the code waits for the owner's review. Phase 3 "Configuration" in [`TODO.md`](../../TODO.md). Windows and Linux follow later with the same server part.
+Status: approved by the owner and built 20 Dec 2026 (branch `feature/android-network`, migration `20261220000100`, [contract §54](../contracts/v1.md)); the code waits for the owner's review. What is left is in [`TODO.md`](../../TODO.md) section 5, "Android". Windows and Linux follow later with the same server part.
 
 **What an admin gets.** A Wi-Fi network with security "WPA2/WPA3 enterprise" works on Android. Phones sign in with a certificate MyDM issues (EAP-TLS), or with a user name and password (PEAP, EAP-TTLS).
 

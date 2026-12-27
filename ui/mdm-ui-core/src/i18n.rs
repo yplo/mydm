@@ -192,30 +192,44 @@ pub fn settings_file() -> Option<PathBuf> {
     dir.map(|d| d.join("tray.json"))
 }
 
-/// The user's saved choice: a tag, or `None` for "follow the system".
-pub fn saved_choice() -> Option<String> {
+/// One of the person's own choices in [`settings_file`].
+pub(crate) fn saved(key: &str) -> Option<Value> {
     let text = std::fs::read_to_string(settings_file()?).ok()?;
     let v: Value = serde_json::from_str(&text).ok()?;
-    v.get("language")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(String::from)
+    v.get(key).cloned()
 }
 
-/// Save the user's choice (`None` = follow the system) and switch to it now.
-pub fn choose(tag: Option<&str>) -> std::io::Result<()> {
+/// Keep one of the person's own choices; the others in the file stay.
+pub(crate) fn save(key: &str, value: Value) -> std::io::Result<()> {
     if let Some(path) = settings_file() {
         let mut v: Value = std::fs::read_to_string(&path)
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())
             .filter(Value::is_object)
             .unwrap_or_else(|| Value::Object(Map::new()));
-        v["language"] = tag.map(|t| Value::String(t.into())).unwrap_or(Value::Null);
+        v[key] = value;
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
         std::fs::write(&path, serde_json::to_vec_pretty(&v).unwrap_or_default())?;
     }
+    Ok(())
+}
+
+/// The user's saved choice: a tag, or `None` for "follow the system".
+pub fn saved_choice() -> Option<String> {
+    saved("language")?
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+}
+
+/// Save the user's choice (`None` = follow the system) and switch to it now.
+pub fn choose(tag: Option<&str>) -> std::io::Result<()> {
+    save(
+        "language",
+        tag.map(|t| Value::String(t.into())).unwrap_or(Value::Null),
+    )?;
     set_language(&resolve());
     Ok(())
 }
@@ -473,6 +487,7 @@ pub(crate) mod tests {
             include_str!("info.rs"),
             include_str!("store.rs"),
             include_str!("../../mdm-tray/src/store.rs"),
+            include_str!("../../mdm-tray/src/startup_view.rs"),
             include_str!("../../mdm-credprov/src/text.rs"),
             include_str!("../../mdm-credprov/src/signin_text.rs"),
             include_str!("../../mdm-credprov/src/factor_text.rs"),
@@ -486,6 +501,7 @@ pub(crate) mod tests {
         for t in desktop_setting_types() {
             keys.insert(mdm_core::local::setting_title(&t));
         }
+        keys.extend(mdm_core::store_failure::SENTENCES.map(String::from));
         assert!(keys.len() > 60, "found {} strings", keys.len());
         for tag in CATALOG_TAGS {
             let cat = catalog(tag).unwrap();

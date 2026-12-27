@@ -3,7 +3,7 @@
 Design of one part of MyDM (moved from `PLAN.md` on 4 Dec 2026). The order in which work is done is in [`PLAN.md`](../../PLAN.md); the open work items, with checkboxes, are in [`TODO.md`](../../TODO.md).
 
 
-**Release versions** (owner, 2 Dec 2026): releases are named by date, `yy.m.d` in Singapore time without leading zeros (`26.12.2`, tag `v26.12.2`), one per day; the agent, every package, the signed index and the image carry it, and versions compare part by part as numbers (`mdm_core::release::parse_version`). The first release, `v26.12.2`, was published on GitHub on 2 Dec 2026 with images on GHCR (`ghcr.io/yplo/mydm`) and Docker Hub (`yplo/mydm`). How to cut one: AGENTS.md §5 "Releases and publishing".
+**Release versions** (owner, 2 Dec 2026): releases are named by date, `yy.m.d` in Singapore time without leading zeros (`26.12.2`, tag `v26.12.2`), one per day; the agent, every package, the signed index and the image carry it, and versions compare part by part as numbers (`mdm_core::release::parse_version`). The first release, `v26.12.2`, was published on GitHub on 2 Dec 2026 with images on GHCR (`ghcr.io/yplo/mydm`) and Docker Hub (`yplo/mydm`). How to cut one: `docs/RELEASING.md`.
 
 Owner's request (1 Dec 2026): update the MyDM server and the agents from the web admin, either automatically or on demand, and in container deployments download agent packages automatically when they are first needed instead of shipping every build in the image. Built on branch `feature/agent-server-updates`.
 

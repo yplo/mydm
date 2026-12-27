@@ -36,7 +36,7 @@ impl Tracker {
             .map(|s| s.apps.as_slice())
             .unwrap_or_default()
             .iter()
-            .filter(|a| a.state == StoreState::Installing)
+            .filter(|a| a.state == StoreState::Installing && a.restart.is_none())
         {
             let (title, line, percent) = text::install_progress(a, size);
             now.insert(
@@ -93,6 +93,14 @@ mod tests {
         assert_eq!(c.len(), 1);
         assert_eq!(c[0].1.as_ref().unwrap().percent, Some(50));
         assert!(t.changes(Some(&s), &text::format_size).is_empty());
+        s.apps[0].restart = Some(mdm_core::local::StoreRestart::Finish);
+        assert_eq!(
+            t.changes(Some(&s), &text::format_size),
+            vec![("7zip".to_string(), None)],
+            "no bar while it waits for a restart"
+        );
+        s.apps[0].restart = None;
+        t.changes(Some(&s), &text::format_size);
         s.apps[0].state = StoreState::Installed;
         assert_eq!(
             t.changes(Some(&s), &text::format_size),

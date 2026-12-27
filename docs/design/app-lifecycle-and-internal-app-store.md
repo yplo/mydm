@@ -13,6 +13,32 @@ Apps uploaded to the MDM become a per-platform catalog. Admins can make an app r
 - Store fields: description, category, screenshots, release notes, and whether installing needs admin approval.
 - **Full-screen store** (2 Dec 2026, branch `feature/store-app`, owner's request; contract §25): the tray menu has one **Open App Store** entry and never lists apps (a store may offer thousands). The store is a full-screen app with search, All / Installed / Available / Updates filters with counts, categories (`category` on `desktop.store_app@1`, `mdm.category` on `android.applications@1`) and one page at a time: the agent pages and searches what the held policy offers (`agent_local@1` `store_list`), so it stays quick and works offline. It always shows installed and available apps, and since 26 Dec 2026 also those the policy installs by itself (`required`, without a button; contract §25). Windows 10 1809 and later: a WinUI 3 app in C++/WinRT (`ui/mdm-store`, unpackaged and self-contained, no .NET; owner asked for WinUI 3 wherever possible and chose C++ on 2 Dec 2026); Linux and older Windows: the web store the tray serves on loopback (`ui/mdm-tray/src/store.rs`), opened as an Edge or Chromium app window or in the default browser; Android: `StoreActivity`. Icons come from the app catalogue (`mdm.icon`, stamped at publish, fetched ahead into the content cache). **Unapproved apps:** only approved (offered) apps are listed by default; `mdm.agent_ui@1` `store_show_unapproved` adds a **Show unapproved apps** switch that searches the server's cached feed catalogues for the device's platform (`GET /device/v1/store/catalog`); such apps can only be requested (`POST /device/v1/store/requests`, with a reason), and the console's **App store requests** (Apps & updates page) approves (tracks the package: quarantine, version approval, Add to a policy) or denies with a note the device shows. Processor filtering is unchanged (packages for another CPU are never listed).
 
+### History
+
+Request of the owner, 25 Dec 2026: the App Store shows what was installed and updated, up to one year back. Built on `feature/store-history`; contract §72.
+
+After every round the agent compares the versions its detection found with those it knew before. That way the history also has apps that updated themselves, that a person removed, or that a restart finished, without every installer having to report.
+
+```mermaid
+flowchart LR
+    B[Versions known before] --> C{Compare after the round}
+    N[Versions found now] --> C
+    C -->|new| I[installed]
+    C -->|another version| U[updated]
+    C -->|gone| R[removed]
+    F[The round reports a failure] --> X[failed]
+    I & U & R & X --> S[(store_history.json, one year)]
+    S -->|store_history| A[App Store: History]
+```
+
+- **What is in it:** apps from the store, apps a policy requires or removes, and on PCs the drivers and firmware MyDM installs. Windows updates aren't: Windows has its own list of them.
+- **What was there before MyDM looked for the first time** is no entry, because nobody knows when it came. So the history starts with the agent version that has it.
+- **Failures:** a required app is tried again in every round; the same failure is one entry. An app a person chose gets an entry for each try.
+- **An app in two settings** (offered and required, or one that moved to another package) is one app: its catalogue id tells, else its name.
+- **Privacy:** it stays on the device, isn't in inventory or reports, and never says who asked for an app, because a PC may have several users. With `show_settings` `off`, required apps are left out.
+- **Limits:** one year and 2,000 entries, whichever is less.
+- **Where:** Windows and Linux `<state dir>/store_history.json` (`agent/mdm-agent/src/store_history.rs`); Android `install_history.json` in the app's no-backup storage (`core/InstallHistory`, `backend/StoreHistory`). Both are deleted when the device leaves MyDM.
+
 **Windows apps from Chocolatey and NuGet feeds:**
 
 Besides uploading installers, admins can add Windows apps from the Chocolatey community repository or any NuGet-format feed (a company Chocolatey repo on Nexus, ProGet, Azure Artifacts or GitHub Packages). The packages are pulled on the staging side and served offline like any other app.

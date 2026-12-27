@@ -14,6 +14,7 @@ Writes:
   without a background box;
 - mydm-dark.ico, mydm-light.ico: the flat version for Windows 10 and 11 (`flat_mark`). The dark-mode one
   is also the icon of the program files, which can't follow the mode;
+- mydm-dark-56.png, mydm-light-56.png: the same at 56 px, the logo of the web store's pages;
 - mydm-48.png, mydm-128.png: the glossy mark for Linux (`make-icon.py program` draws only the
   program icons);
 - mydm-tile.bmp: the "Sign in with your work account" tile (mdm-credprov), 192 px, 24-bit;
@@ -958,6 +959,213 @@ def unlock(g):
     g.rrect(13, 21, 15, 25.5, 0.8, fill=g.accent)
 
 
+# Drivers and firmware (owner, 26 Dec 2026): an update of a driver shows its category's icon, by
+# the driver class Windows and the update catalogue use (mdm_core::store_icons::kind_for_driver).
+def driver(g):
+    # Any other driver: a plug-in card, its connector below, and a gear on it.
+    g.paint("pins")
+    for x in (8, 12, 16, 20, 24):
+        g.line([(x, 24), (x, 28.5)], 2.0)
+    g.paint("card")
+    g.rrect(3.5, 5, 28.5, 25, 3, fill=WHITE)
+    for i in range(8):
+        a = math.radians(i * 45)
+        g.line([(16 + 3 * math.cos(a), 15 + 3 * math.sin(a)),
+                (16 + 6.6 * math.cos(a), 15 + 6.6 * math.sin(a))], 2.6, fill=part("cog"))
+    g.circle(16, 15, 4.9, fill=part("cog"))
+
+
+def graphics_card(g):
+    # A graphics card from the side: the slot bracket, the board, two fans and the connector.
+    g.paint("bracket")
+    g.line([(2, 6), (4, 6), (4, 27.5)], 2.2)
+    g.paint("connector")
+    g.rrect(8, 22, 19, 26.5, 0.6, fill=WHITE)
+    g.paint("board")
+    g.rrect(4.6, 8, 30.5, 23, 2, fill=WHITE)
+    for x in (11.6, 23.4):
+        g.circle(x, 15.5, 4.9, fill=part("fan"))
+        g.circle(x, 15.5, 1.7, fill=WHITE)
+
+
+def sound(g):
+    # A loudspeaker with two waves.
+    g.paint("speaker")
+    g.rrect(2.5, 11.5, 9.5, 20.5, 1.2, fill=WHITE)
+    g.poly([(8, 11.8), (17, 4), (17, 28), (8, 20.2)])
+    g.paint("waves")
+    g.line(arc_pts(16.5, 16, 6.2, -42, 42), 2.4)
+    g.line(arc_pts(16.5, 16, 11.4, -45, 45), 2.4)
+
+
+def bluetooth(g):
+    # A wireless link of our own (not the Bluetooth mark): a small device with waves on both sides.
+    g.paint("device")
+    g.rrect(12, 5, 20, 27, 3, fill=WHITE)
+    g.circle(16, 22.5, 1.5, fill=part("button"))
+    g.rrect(14, 8.4, 18, 17.5, 0.8, fill=part("button"))
+    g.paint("waves")
+    for a0, a1, cx in ((-42, 42, 18.5), (138, 222, 13.5)):
+        g.line(arc_pts(cx, 16, 5.6, a0, a1), 2.0)
+        g.line(arc_pts(cx, 16, 10.2, a0, a1), 2.0)
+
+
+def printer(g):
+    # Paper in, the body, and a printed sheet out.
+    g.paint("paper")
+    g.rrect(8.5, 3, 23.5, 13, 1, fill=WHITE)
+    g.paint("body")
+    g.rrect(2.5, 11, 29.5, 23.5, 2.6, fill=WHITE)
+    g.circle(25, 14.8, 1.2, fill=part("lamp"))
+    g.rrect(6.8, 17.4, 25.2, 24, 0.8, fill=part("slot"))
+    g.paint("sheet")
+    g.rrect(8.5, 19, 23.5, 29.5, 1, fill=WHITE)
+    g.line([(11.5, 22.6), (20.5, 22.6)], 1.5, fill=g.accent)
+    g.line([(11.5, 26), (18, 26)], 1.5, fill=g.accent)
+
+
+def storage(g):
+    # A hard disk: the case, the platter with its hub, and the arm.
+    g.paint("case")
+    g.rrect(5, 2.5, 27, 29.5, 3, fill=WHITE)
+    g.circle(16, 12.8, 8.2, fill=part("platter"))
+    g.circle(16, 12.8, 2.4, fill=WHITE)
+    g.line([(22.6, 25), (18.4, 15.4)], 2.4, fill=part("arm"))
+    g.circle(22.6, 25, 2.3, fill=part("arm"))
+    g.line([(8.5, 25.8), (14.5, 25.8)], 1.7, fill=g.accent)
+
+
+def _chip(g, x0, y0, x1, y1, at, ends):
+    g.paint("pins")
+    for v in at:
+        g.line([(v, ends[0]), (v, ends[1])], 2.0)
+        g.line([(ends[0], v), (ends[1], v)], 2.0)
+    g.paint("chip")
+    g.rrect(x0, y0, x1, y1, 2.4, fill=WHITE)
+
+
+def processor(g):
+    # A processor: pins on all four sides and its square core (chipsets and system devices).
+    _chip(g, 6.5, 6.5, 25.5, 25.5, (11, 16, 21), (3, 29))
+    g.rrect(11, 11, 21, 21, 1.4, fill=part("core"))
+
+
+def firmware(g):
+    # A chip that is written to: an arrow down into it.
+    _chip(g, 6.5, 6.5, 25.5, 25.5, (11, 16, 21), (3, 29))
+    g.line([(16, 9.8), (16, 17.5)], 2.8, fill=part("arrow"))
+    g.poly([(10.8, 15.4), (21.2, 15.4), (16, 21.2)], fill=part("arrow"))
+    g.line([(11.2, 22.8), (20.8, 22.8)], 1.7, fill=part("arrow"))
+
+
+def monitor(g):
+    g.paint("stand")
+    g.rrect(13.6, 22, 18.4, 27.5, 0.5, fill=WHITE)
+    g.line([(10, 28), (22, 28)], 2.6)
+    g.paint("frame")
+    g.rrect(2, 4, 30, 23.5, 2.6, fill=WHITE)
+    g.rrect(4.6, 6.6, 27.4, 20.9, 1, fill=part("screen"))
+
+
+def battery(g):
+    g.paint("cap")
+    g.rrect(26.5, 12, 30.5, 20, 1.4, fill=WHITE)
+    g.paint("case")
+    g.rrect(2, 8, 28, 24, 3, fill=WHITE)
+    for i in range(3):
+        g.rrect(5 + i * 7, 11, 10.6 + i * 7, 21, 1, fill=part("charge"))
+
+
+def fingerprint(g):
+    # Ridges of a finger, one inside the other.
+    g.paint("ridges")
+    g.line(arc_pts(16, 14.5, 11.4, 180, 360) + [(27.4, 19), (26.4, 23.5)], 2.1)
+    g.line([(4.6, 14.5), (4.6, 19.5)], 2.1)
+    g.line([(8.7, 24.5), (8.7, 14.5)] + arc_pts(16, 14.5, 7.3, 180, 360) + [(23.3, 20), (21.6, 26.5)], 2.1)
+    g.line([(12.8, 27.6), (12.8, 14.5)] + arc_pts(16, 14.5, 3.2, 180, 360) + [(19.2, 20), (17.4, 28.6)], 2.1)
+
+
+# Categories of apps (owner, 26 Dec 2026: generic icons for apps whose own logo may not be used).
+def file_transfer(g):
+    # Two sheets' worth of traffic: a folder with an arrow each way.
+    g.paint("folder")
+    g.rrect(2.5, 5, 14, 12, 2, fill=WHITE)
+    g.rrect(2.5, 8, 29.5, 27, 2.6, fill=WHITE)
+    for x, tip, tail in ((11, 11.4, 23.4), (21, 23.6, 11.6)):
+        s = 1 if tip > tail else -1
+        g.line([(x, tail), (x, tip - s * 3)], 2.5, fill=part("arrows"))
+        g.poly([(x - 4.2, tip - s * 4.6), (x + 4.2, tip - s * 4.6), (x, tip)], fill=part("arrows"))
+
+
+def cloud_storage(g):
+    # A cloud with a folder in it (the weather's cloud has a sun, the internet is a globe).
+    g.paint("cloud")
+    g.circle(9.2, 19, 6.7, fill=WHITE)
+    g.circle(16, 12.2, 8, fill=WHITE)
+    g.circle(23.2, 18.4, 7.2, fill=WHITE)
+    g.rrect(9, 17, 23.5, 25.6, 1, fill=WHITE)
+    g.rrect(10.6, 12.2, 15.8, 16, 1, fill=part("folder"))
+    g.rrect(10.6, 13.8, 21.4, 22, 1.3, fill=part("folder"))
+
+
+def remote_control(g):
+    # A screen with a pointer that someone else moves.
+    g.paint("stand")
+    g.rrect(13.6, 21, 18.4, 26.5, 0.5, fill=WHITE)
+    g.line([(10, 27), (22, 27)], 2.4)
+    g.paint("frame")
+    g.rrect(2, 3.5, 30, 22.5, 2.6, fill=WHITE)
+    x, y, k = 11.6, 6.2, 0.86
+    g.poly([(x + a * k, y + b * k) for a, b in
+            ((0, 0), (0, 13.4), (3.2, 10.4), (5.4, 15.4), (8, 14.2), (5.8, 9.4), (10, 9.2))],
+           fill=part("pointer"))
+
+
+# Windows updates (owner, 26 Dec 2026), by what they are for; no mark of Microsoft's.
+def windows_update(g):
+    # Any other update of the system: an app window with an arrow down into it.
+    g.paint("window")
+    g.rrect(2.5, 4, 29.5, 28, 3, fill=WHITE)
+    g.rrect(2.5, 9.2, 29.5, 11, 0, fill=part("bar"))
+    g.circle(6.4, 6.8, 1.1, fill=part("bar"))
+    g.circle(10, 6.8, 1.1, fill=part("bar"))
+    g.line([(16, 13.6), (16, 20)], 3.0, fill=part("arrow"))
+    g.poly([(10.4, 18), (21.6, 18), (16, 24.4)], fill=part("arrow"))
+
+
+def security_update(g):
+    # A shield with an arrow down in it.
+    g.paint("shield")
+    g.poly([(5 + x * 22, 3 + y * 26) for x, y in shield_unit()])
+    g.line([(16, 8.6), (16, 16)], 3.2, fill=part("arrow"))
+    g.poly([(9.8, 14.2), (22.2, 14.2), (16, 21.6)], fill=part("arrow"))
+
+
+def feature_update(g):
+    # A new version: an app window with a star.
+    g.paint("window")
+    g.rrect(2.5, 4, 29.5, 28, 3, fill=WHITE)
+    g.rrect(2.5, 9.2, 29.5, 11, 0, fill=part("bar"))
+    g.circle(6.4, 6.8, 1.1, fill=part("bar"))
+    g.circle(10, 6.8, 1.1, fill=part("bar"))
+    star = []
+    for i in range(10):
+        a, r = math.radians(-90 + i * 36), (7.2 if i % 2 == 0 else 3.2)
+        star.append((16 + r * math.cos(a), 19.4 + r * math.sin(a)))
+    g.poly(star, fill=part("star"))
+
+
+def antivirus(g):
+    # A shield with a bug on it (malware definitions).
+    g.paint("shield")
+    g.poly([(5 + x * 22, 3 + y * 26) for x, y in shield_unit()])
+    for y, dy in ((11.6, -1.8), (15, 0), (18.4, 1.8)):
+        g.line([(16, y), (9.6, y + dy)], 1.5, fill=part("bug"))
+        g.line([(16, y), (22.4, y + dy)], 1.5, fill=part("bug"))
+    g.oval(12, 10, 20, 21, fill=part("bug"))
+    g.circle(16, 8.9, 2.4, fill=part("bug"))
+
+
 # Status and app icons in the same sets (owner, 5 Dec 2026): the App Store itself, compliant and
 # not compliant, warning, error and information, notifications and messages, settings, camera,
 # payment and phone (communications: calls; the speech bubble is the communication category).
@@ -1011,6 +1219,24 @@ EXTRA = {
     "switch": ("#74dd86", "#1e8e3e", switch),
     "lock": ("#62b8ff", "#1565c0", lock),
     "unlock": ("#74dd86", "#1e8e3e", unlock),
+    "file_transfer": ("#4fd6b0", "#0f8a5f", file_transfer),
+    "cloud_storage": ("#5fd0ff", "#0277bd", cloud_storage),
+    "remote_control": ("#8c6bff", "#4527a0", remote_control),
+    "driver": ("#8fb3d9", "#37587a", driver),
+    "graphics_card": ("#ff7ab4", "#c2185b", graphics_card),
+    "sound": ("#ff9e6b", "#e64a19", sound),
+    "bluetooth": ("#62b8ff", "#1565c0", bluetooth),
+    "printer": ("#9aa8b6", "#46566a", printer),
+    "storage": ("#7c8b9a", "#37474f", storage),
+    "processor": ("#5ee6d0", "#00695c", processor),
+    "firmware": ("#a77bff", "#4d22b5", firmware),
+    "monitor": ("#5fd0ff", "#0277bd", monitor),
+    "battery": ("#74dd86", "#1e8e3e", battery),
+    "fingerprint": ("#ffb547", "#d9600e", fingerprint),
+    "windows_update": ("#62b8ff", "#1565c0", windows_update),
+    "security_update": ("#ffd75a", "#e08700", security_update),
+    "feature_update": ("#8c6bff", "#311b92", feature_update),
+    "antivirus": ("#ff7a6b", "#c62828", antivirus),
 }
 
 
@@ -1198,6 +1424,37 @@ WIN7 = {
     "network": {"links": ("metal", "#e6ebef", "#6d7b86"), "node0": ("radial", "#8fd3ff", "#1450b8"),
                 "node1": ("radial", "#8ce59a", "#1e8e3e"), "node2": ("radial", "#ffc061", "#d9600e")},
     "files": {"back": ("linear", "#f5c242", "#b87d00"), "front": ("split", "#ffe68a", "#f0a000")},
+    "file_transfer": {"folder": ("split", "#ffe68a", "#f0a000"), "arrows": ("split", "#6fb7ff", "#1450b8")},
+    "cloud_storage": {"cloud": ("split", "#ffffff", "#8fc3f0"), "folder": ("split", "#ffd75a", "#e08700")},
+    "remote_control": {"stand": ("metal", "#dfe4e9", "#7b8794"), "frame": ("split", "#6fb7ff", "#1450b8"),
+                       "pointer": ("linear", "#ffffff", "#d3dbe5")},
+    "driver": {"pins": ("metal", "#ffe8a3", "#c99a2e"), "card": ("split", "#6fd6aa", "#0f8a5f"),
+               "cog": ("metal", "#f4f6f8", "#8c99a6")},
+    "graphics_card": {"bracket": ("metal", "#eef2f5", "#6d7b86"), "connector": ("metal", "#ffe8a3", "#c99a2e"),
+                      "board": ("split", "#6fd6aa", "#0f8a5f"), "fan": ("radial", "#5a6573", "#1c232c")},
+    "sound": {"speaker": ("metal", "#eef2f5", "#5a6573"), "waves": ("split", "#8fd3ff", "#1450b8")},
+    "bluetooth": {"device": ("metal", "#6b7684", "#1c232c"), "button": ("radial", "#8fd3ff", "#1450b8"),
+                  "waves": ("split", "#8fd3ff", "#1450b8")},
+    "printer": {"paper": ("linear", "#ffffff", "#d3dbe5"), "body": ("metal", "#dfe4e9", "#6d7b86"),
+                "lamp": ("radial", "#8ce59a", "#1e8e3e"), "slot": ("linear", "#3b4450", "#1c232c"),
+                "sheet": ("linear", "#ffffff", "#d3dbe5"), "detail": "#1c5ccc"},
+    "storage": {"case": ("metal", "#aab4be", "#4f5c68"), "platter": ("radial", "#ffffff", "#dfe5eb"),
+                "arm": ("linear", "#5a6573", "#26303a"), "detail": "#1e8e3e"},
+    "processor": {"pins": ("metal", "#ffe8a3", "#c99a2e"), "chip": ("metal", "#5a6573", "#1c232c"),
+                  "core": ("metal", "#f4f6f8", "#8c99a6")},
+    "firmware": {"pins": ("metal", "#ffe8a3", "#c99a2e"), "chip": ("metal", "#5a6573", "#1c232c"),
+                 "arrow": ("split", "#8ce59a", "#1e8e3e")},
+    "monitor": {"stand": ("metal", "#dfe4e9", "#7b8794"), "frame": ("metal", "#6b7684", "#1c232c"),
+                "screen": ("radial", "#8fd3ff", "#1450b8")},
+    "battery": {"cap": ("metal", "#dfe4e9", "#6d7b86"), "case": ("metal", "#6b7684", "#1c232c"),
+                "charge": ("split", "#8ce59a", "#1e8e3e")},
+    "fingerprint": {"ridges": ("split", "#8fd3ff", "#1450b8")},
+    "windows_update": {"window": ("linear", "#ffffff", "#c6dcf5"), "bar": ("split", "#8fd3ff", "#1450b8"),
+                       "arrow": ("split", "#8ce59a", "#1e8e3e")},
+    "security_update": {"shield": ("split", "#ffe27a", "#e09100"), "arrow": ("split", "#8ce59a", "#1e8e3e")},
+    "feature_update": {"window": ("linear", "#ffffff", "#dcd2f7"), "bar": ("split", "#b896ff", "#4d22b5"),
+                       "star": ("radial", "#fff3a0", "#f0a000")},
+    "antivirus": {"shield": ("split", "#8fd3ff", "#1450b8"), "bug": ("radial", "#ff8a7a", "#c62828")},
 }
 
 
@@ -1579,11 +1836,13 @@ def comic_icon(colour, sym, kind=None):
 # Wacky (owner, 5 Dec 2026): stick figures acting out each icon and poking fun at it.
 INK = (34, 34, 34)
 POSES = {
-    "kick": {"delete", "uninstall", "error", "noncompliant", "warning", "games", "sports"},
+    "kick": {"delete", "uninstall", "error", "noncompliant", "warning", "games", "sports", "antivirus"},
     "push": {"install", "add", "update", "request", "share", "elevate", "travel", "shopping",
-             "files", "network", "services"},
+             "files", "network", "services", "driver", "firmware", "file_transfer", "windows_update",
+             "security_update", "feature_update"},
     "lift": {"store", "apps", "media", "music", "emoji", "photo", "camera", "graphics", "books",
-             "education", "science", "ai", "business", "payment", "compliant", "weather"},
+             "education", "science", "ai", "business", "payment", "compliant", "weather", "sound",
+             "monitor", "graphics_card", "battery", "cloud_storage"},
     "hug": {"lock", "unlock", "password", "permission", "security", "health", "contacts", "user",
             "admin", "phone", "message", "mail", "communication", "support"},
 }
@@ -1733,6 +1992,221 @@ def wacky_icon(colour, sym, kind=None):
 
 
 # Blocks (owner, 5 Dec 2026): every icon a small block, its symbol built from little cubes.
+# Symbols whose thin parts fall between the little cubes: which of the 12 x 12 cubes they show.
+VOXELS = {
+    "file_transfer": (
+        "............",
+        "#####.......",
+        "###########.",
+        "##.####..##.",
+        "#...###..##.",
+        "##.####..##.",
+        "##.####..##.",
+        "##.###....#.",
+        "##.####..##.",
+        "###########.",
+        "............",
+        "............",
+    ),
+    "cloud_storage": (
+        "............",
+        "....####....",
+        "...######...",
+        "..########..",
+        ".##...#####.",
+        "###.....####",
+        "###.....####",
+        "###.....####",
+        "############",
+        ".##########.",
+        "............",
+        "............",
+    ),
+    "remote_control": (
+        "############",
+        "#.........##",
+        "#..#......##",
+        "#..##.....##",
+        "#..###....##",
+        "#..####...##",
+        "#..##.....##",
+        "#....#....##",
+        "############",
+        ".....##.....",
+        "...######...",
+        "............",
+    ),
+    "driver": (
+        "............",
+        ".##########.",
+        ".##.#..#.##.",
+        ".###....###.",
+        ".#...##...#.",
+        ".#...##...#.",
+        ".###....###.",
+        ".##.#..#.##.",
+        ".##########.",
+        "..#.#..#.#..",
+        "..#.#..#.#..",
+        "............",
+    ),
+    "graphics_card": (
+        "............",
+        "##..........",
+        ".#..........",
+        ".###########",
+        ".##...#...##",
+        ".##.#.#.#.##",
+        ".##...#...##",
+        ".###########",
+        ".#.#####....",
+        ".#..........",
+        ".#..........",
+        "............",
+    ),
+    "bluetooth": (
+        "............",
+        "..#..##..#..",
+        ".#..####..#.",
+        "#..#....#..#",
+        "#.#.#..#.#.#",
+        "#.#.####.#.#",
+        "#.#.####.#.#",
+        "#.#.####.#.#",
+        "#..#.##.#..#",
+        ".#..####..#.",
+        "..#..##..#..",
+        "............",
+    ),
+    "storage": (
+        "..########..",
+        "..##....##..",
+        "..#......#..",
+        "..#..##..#..",
+        "..#..##..#..",
+        "..#......#..",
+        "..##....##..",
+        "..######.#..",
+        "..#####.##..",
+        "..#..##..#..",
+        "..########..",
+        "............",
+    ),
+    "processor": (
+        "...#.##.#...",
+        "...#.##.#...",
+        "..########..",
+        "###......###",
+        "..#.####.#..",
+        "###.####.###",
+        "###.####.###",
+        "..#.####.#..",
+        "###......###",
+        "..########..",
+        "...#.##.#...",
+        "...#.##.#...",
+    ),
+    "firmware": (
+        "...#.##.#...",
+        "..########..",
+        "..########..",
+        "#####..#####",
+        "..###..###..",
+        "#####..#####",
+        "###......###",
+        "..##....##..",
+        "#####..#####",
+        "..########..",
+        "..########..",
+        "...#.##.#...",
+    ),
+    "monitor": (
+        "............",
+        "############",
+        "#..........#",
+        "#..........#",
+        "#..........#",
+        "#..........#",
+        "#..........#",
+        "############",
+        ".....##.....",
+        "...######...",
+        "............",
+        "............",
+    ),
+    "battery": (
+        "............",
+        "............",
+        "###########.",
+        "#.........#.",
+        "#.##.##...##",
+        "#.##.##...##",
+        "#.##.##...##",
+        "#.##.##...##",
+        "#.........#.",
+        "###########.",
+        "............",
+        "............",
+    ),
+    "windows_update": (
+        "............",
+        "############",
+        "############",
+        "#..........#",
+        "#....##....#",
+        "#....##....#",
+        "#..######..#",
+        "#...####...#",
+        "#....##....#",
+        "############",
+        "............",
+        "............",
+    ),
+    "security_update": (
+        ".....##.....",
+        ".##########.",
+        ".####..####.",
+        ".####..####.",
+        ".####..####.",
+        ".##......##.",
+        ".###....###.",
+        "..###..###..",
+        "..########..",
+        "...######...",
+        ".....##.....",
+        "............",
+    ),
+    "feature_update": (
+        "............",
+        "############",
+        "############",
+        "#....##....#",
+        "#....##....#",
+        "#.########.#",
+        "#..######..#",
+        "#..##..##..#",
+        "#..........#",
+        "############",
+        "............",
+        "............",
+    ),
+    "antivirus": (
+        ".....##.....",
+        ".##########.",
+        ".#.##..##.#.",
+        ".##.#..#.##.",
+        ".###....###.",
+        ".#........#.",
+        ".###....###.",
+        "..#......#..",
+        "..###..###..",
+        "...######...",
+        ".....##.....",
+        "............",
+    ),
+}
+
+
 def blocks_icon(colour, sym, kind=None):
     """Blocks: a cube seen at a slant (front face square, the top face above it and the right face
     beside it, both receding up and to the right), the front in the kind's colour with a gentle
@@ -1783,6 +2257,8 @@ def blocks_icon(colour, sym, kind=None):
     gap, dv = c * 0.045, c * 0.2
     vd = ImageDraw.Draw(out)
     cells = [(i, j) for j in range(n) for i in range(n) if shape[i, j] >= 110 and detail[i, j] < 45]
+    if kind in VOXELS:
+        cells = [(i, j) for j in range(n) for i in range(n) if VOXELS[kind][j][i] == "#"]
     on = set(cells)
     # Back to front, so each cube's top and side are covered by the next one.
     for i, j in sorted(cells, key=lambda t: (-t[1], t[0])):
@@ -2208,6 +2684,8 @@ def flat_icons():
         flat_mark(mode, 256).save(out, format="ICO", sizes=[(s, s) for s in FLAT_SIZES],
                                   append_images=[flat_mark(mode, s) for s in FLAT_SIZES[:-1]])
         print("wrote", out, os.path.getsize(out), "bytes")
+        # The web store's logo: 28 pixels, drawn at twice that for sharp screens.
+        flat_mark(mode, 56).save(os.path.join(HERE, f"mydm-{mode}-56.png"), optimize=True)
 
 
 def program_icon():

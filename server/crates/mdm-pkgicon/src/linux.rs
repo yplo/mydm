@@ -33,7 +33,7 @@ impl Kept {
     fn offer(&mut self, path: &str, size: u64, r: &mut dyn Read) -> std::io::Result<()> {
         let path = path.trim_start_matches('.').trim_start_matches('/');
         let desktop = path.starts_with("usr/share/applications/") && path.ends_with(".desktop");
-        let picture = (path.ends_with(".png") || path.ends_with(".svg"))
+        let picture = [".png", ".svg", ".xpm"].iter().any(|e| path.ends_with(e))
             && (path.starts_with("usr/share/pixmaps/")
                 || path.starts_with("opt/")
                 || (path.starts_with("usr/share/icons/hicolor/") && path.contains("/apps/")));
@@ -79,6 +79,7 @@ impl Kept {
         let stem = name
             .strip_suffix(".png")
             .or_else(|| name.strip_suffix(".svg"))
+            .or_else(|| name.strip_suffix(".xpm"))
             .unwrap_or(name);
         let mut found: Vec<(u32, &String)> = self
             .pictures
@@ -108,7 +109,8 @@ fn worth(path: &str) -> u32 {
         .and_then(|p| p.split(['x', '/']).next())
         .and_then(|n| n.parse::<u32>().ok())
         .filter(|n| *n <= raster::MAX_PX)
-        .unwrap_or(40)
+        // XPMs beside the theme are for old menus, 32 pixels at most.
+        .unwrap_or(if path.ends_with(".xpm") { 31 } else { 40 })
 }
 
 /// The icon a desktop file names, unless it is hidden from menus.
@@ -294,6 +296,35 @@ mod tests {
             None
         );
         assert_eq!(named_icon("Icon=a\n"), None);
+    }
+
+    #[test]
+    fn an_xpm_is_used_when_there_is_nothing_better() {
+        let row = "\"................................\",\n".repeat(32);
+        let xpm =
+            format!("/* XPM */\nstatic char *a[] = {{\n\"32 32 1 1\",\n\". c #00A040\",\n{row}}};");
+        let mut kept = Kept::default();
+        let offer = |kept: &mut Kept, path: &str, b: &[u8]| {
+            kept.offer(path, b.len() as u64, &mut &b[..]).unwrap();
+        };
+        offer(
+            &mut kept,
+            "./usr/share/applications/a.desktop",
+            b"[Desktop Entry]\nIcon=a\n",
+        );
+        offer(&mut kept, "./usr/share/pixmaps/a.xpm", xpm.as_bytes());
+        let found = kept.icon();
+        assert_eq!(found.len(), 1);
+        let c = found[0].pixel(5, 5).unwrap();
+        assert_eq!((c.red(), c.green(), c.blue()), (0, 160, 64));
+        // A picture of the icon theme goes first.
+        let png = Pixmap::new(48, 48).unwrap().encode_png().unwrap();
+        offer(
+            &mut kept,
+            "./usr/share/icons/hicolor/48x48/apps/a.png",
+            &png,
+        );
+        assert_eq!(kept.icon()[0].width(), 48);
     }
 
     #[test]

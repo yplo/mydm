@@ -1,4 +1,8 @@
 {
+  "Installed for": "Dipasang untuk",
+  "Only the person who installed it": "Hanya orang yang memasangnya",
+  "Only the system account: nobody can open it": "Hanya akaun sistem: tiada sesiapa boleh membukanya",
+  "Link {name} to a package": "Pautkan {name} ke pakej",
   "… and {n} more": "… dan {n} lagi",
   ".deb (Debian, Ubuntu)": ".deb (Debian, Ubuntu)",
   ".rpm (RHEL, Rocky, Fedora)": ".rpm (RHEL, Rocky, Fedora)",
@@ -108,6 +112,7 @@
     "{n} aplikasi ditinggalkan:"
   ],
   "{n} apps": "{n} aplikasi",
+  "{n} behind {version}": "{n} di belakang {version}",
   "{n} call": [
     "{n} panggilan"
   ],
@@ -838,6 +843,7 @@
   "All groups": "Semua kumpulan",
   "All launchers": "Semua pelancar",
   "All memory figures are estimates: idle use measured in a lab container plus room for peaks, scaled by the number of devices. Where a feature's service runs, its measured memory is shown and used when higher. The toggles only change the estimate; the How line says where each feature is switched.": "Semua angka memori ialah anggaran: penggunaan melahu yang diukur dalam bekas makmal ditambah ruang untuk puncak, mengikut bilangan peranti. Jika perkhidmatan sesuatu ciri berjalan, memori yang diukur ditunjukkan dan digunakan jika lebih tinggi. Suis hanya mengubah anggaran; baris Cara menunjukkan di mana setiap ciri dihidupkan.",
+  "all on {version}": "semua pada {version}",
   "All platforms": "Semua platform",
   "All policies": "Semua dasar",
   "All profiles": "Semua profil",
@@ -1251,6 +1257,9 @@
   "Body": "Kandungan",
   "Body (optional)": "Kandungan (pilihan)",
   "Books and documentation": "Buku dan dokumentasi",
+  "File transfer": "Pemindahan fail",
+  "Cloud storage": "Storan awan",
+  "Remote control": "Kawalan jauh",
   "Boot image": "Imej but",
   "Boot images": "Imej but",
   "Boot profile": "Profil but",
@@ -3349,6 +3358,7 @@
   "Not in a policy": "Tiada dalam dasar",
   "Not in any feed for this release: {packages}. Devices that lack them need their own repositories, or add a feed that has them.": "Tiada dalam mana-mana suapan untuk keluaran ini: {packages}. Peranti yang tiada pakej ini memerlukan repositorinya sendiri, atau tambah suapan yang memilikinya.",
   "Not in MyDM's service catalogue: check what depends on it before you turn it off.": "Tiada dalam katalog perkhidmatan MyDM: semak apa yang bergantung padanya sebelum mematikannya.",
+  "Not in the catalog": "Tiada dalam katalog",
   "Not in the catalogue": "Tiada dalam katalog",
   "Not in use yet": "Belum digunakan",
   "Not in your feeds": "Tiada dalam suapan anda",
@@ -3402,6 +3412,7 @@
   "Not the right one": "Bukan yang betul",
   "Not the same signer as before": "Penandatangan tidak sama seperti sebelum ini",
   "Not tracked": "Tidak dijejak",
+  "Not tracked yet": "Belum dijejaki",
   "Not used in time": "Tidak digunakan dalam masa",
   "Not used with your own WSUS server": "Tidak digunakan dengan pelayan WSUS anda sendiri",
   "Not within a year at the present growth": "Tidak dalam masa setahun pada kadar pertumbuhan sekarang",
@@ -3537,7 +3548,6 @@
   "Only an Owner can approve a version the malware scan detected": "Hanya Owner boleh meluluskan versi yang dikesan oleh imbasan perisian hasad",
   "Only approved scripts from the library can be run this way.": "Hanya skrip yang diluluskan daripada pustaka boleh dijalankan dengan cara ini.",
   "Only apps MyDM installed": "Hanya apl yang dipasang MyDM",
-  "Only apps not tracked yet": "Hanya aplikasi yang belum dijejak",
   "Only devices in the policy's groups are checked.": "Hanya peranti dalam kumpulan dasar diperiksa.",
   "Only devices in the policy's groups get the app.": "Hanya peranti dalam kumpulan dasar mendapat aplikasi itu.",
   "Only devices with downloads held back or paused": "Hanya peranti dengan muat turun yang ditahan atau dijeda",
@@ -4437,7 +4447,6 @@
     "Dilihat dalam {n} hari lalu"
   ],
   "Seen on at least {devices} devices ({percent} %) for {days} days, with no warning flags": "Dilihat pada sekurang-kurangnya {devices} peranti ({percent} %) selama {days} hari, tanpa tanda amaran",
-  "Seen on devices, not in the catalog": "Dilihat pada peranti, tiada dalam katalog",
   "Seen on many devices": "Dilihat pada banyak peranti",
   "Seen recently": "Dilihat baru-baru ini",
   "Select {machine}": "Pilih {machine}",
@@ -4598,6 +4607,7 @@
   "Show settings for": "Tunjukkan tetapan untuk",
   "Show the devices not compliant": "Tunjukkan peranti yang tidak patuh",
   "Show the devices that have it": "Tunjukkan peranti yang memilikinya",
+  "Show the devices with {version}": "Tunjukkan peranti dengan {version}",
   "Show the full history ({n} version)": [
     "Tunjukkan sejarah penuh ({n} versi)"
   ],
@@ -5245,7 +5255,6 @@
   ],
   "Tracked": "Dijejaki",
   "Tracked app…": "Aplikasi dijejak…",
-  "Tracked as": "Dijejak sebagai",
   "Tracked F-Droid apps are downloaded by staging, checked against the signed index (SHA-256 and signing certificate) and offered as android.applications@1 settings. Devices install them from the MDM, without Google Play.": "Aplikasi F-Droid yang dijejak dimuat turun oleh staging, disemak dengan indeks bertandatangan (SHA-256 dan sijil tandatangan) dan ditawarkan sebagai tetapan android.applications@1. Peranti memasangnya daripada MDM, tanpa Google Play.",
   "Tracked, no fitting version yet": "Dijejak, belum ada versi yang sesuai",
   "Train one device": "Latih satu peranti",
@@ -5812,5 +5821,21 @@
   "Helm chart repository (Kubernetes apps)": "Repositori chart Helm (aplikasi Kubernetes)",
   "A chart updates Helm apps that are already installed: open a device that has the app and choose Manage under Inventory.": "Chart mengemas kini aplikasi Helm yang sudah dipasang: buka peranti yang mempunyai aplikasi itu dan pilih Urus di bawah Inventori.",
   "Kubernetes (Helm charts)": "Kubernetes (chart Helm)",
-  "Helm app: updated with its settings kept": "Aplikasi Helm: dikemas kini dengan tetapan dikekalkan"
+  "Helm app: updated with its settings kept": "Aplikasi Helm: dikemas kini dengan tetapan dikekalkan",
+  "This program's uninstaller asks questions": "Penyahpasang program ini bertanya soalan",
+  "It registered no silent uninstaller, so the program stays unless you say which switches make its own one silent.": "Program ini tidak mendaftarkan penyahpasang senyap, jadi ia kekal melainkan anda menyatakan suis yang menjadikan penyahpasangnya sendiri senyap.",
+  "Run its uninstaller as SYSTEM with these switches": "Jalankan penyahpasangnya sebagai SYSTEM dengan suis ini",
+  "Switches": "Suis",
+  "Separate switches with spaces; each has only letters, digits and - _ / = . :": "Asingkan suis dengan ruang; setiap satu hanya mengandungi huruf, digit dan - _ / = . :",
+  "Devices run it only when the program is installed for the whole PC and ordinary users can't change its files. Devices with an older agent report that the program stays.": "Peranti menjalankannya hanya apabila program dipasang untuk seluruh PC dan pengguna biasa tidak dapat mengubah failnya. Peranti dengan ejen lama melaporkan bahawa program itu kekal.",
+  "{n} device has it without any uninstaller, so it stays there.": [
+    "{n} peranti memilikinya tanpa penyahpasang, jadi ia kekal di sana."
+  ],
+  "{maker}'s removal tool": "Alat pembuang {maker}",
+  "They get a message, open the tool from the MyDM menu and follow it. Windows asks for an administrator first. MyDM then checks that the program is gone.": "Mereka menerima mesej, membuka alat itu daripada menu MyDM dan mengikutinya. Windows meminta pentadbir dahulu. MyDM kemudian menyemak sama ada program itu sudah tiada.",
+  "Uninstalled by the person at the PC": "Dinyahpasang oleh orang di PC",
+  "This program refuses to be removed silently.": "Program ini enggan dibuang secara senyap.",
+  "Where it can't be removed silently, ask the person at the PC to uninstall it": "Jika tidak dapat dibuang secara senyap, minta orang di PC menyahpasangnya",
+  "They get a message and open the program's own uninstaller from the MyDM menu. Windows asks for an administrator first. MyDM then checks that the program is gone.": "Mereka menerima mesej dan membuka penyahpasang program itu daripada menu MyDM. Windows meminta pentadbir dahulu. MyDM kemudian menyemak sama ada program itu sudah tiada.",
+  "Offer {maker}'s own removal tool instead, for when its uninstaller fails": "Tawarkan alat pembuang {maker} sebagai ganti, jika penyahpasangnya gagal"
 }

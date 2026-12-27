@@ -1,6 +1,6 @@
 # FreeBSD devices
 
-**Status: lab-tested** (phase 18). The agent, its settings and the one-line install ran on
+**Status: lab-tested.** The agent, its settings and the one-line install ran on
 FreeBSD 14.3 (5 Dec 2026) and 14.5 (13 Dec 2026, with self-update and rollback, scripts, signed time,
 business hours and packages from FreeBSD repositories); CI builds the packages for x86_64 and
 aarch64. There are no screenshots, since FreeBSD devices have no tray. How it works inside: [`docs/design/freebsd-agent.md`](design/freebsd-agent.md).

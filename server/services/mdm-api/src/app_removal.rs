@@ -17,6 +17,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::Json;
 use mdm_core::policy::Setting;
+use mdm_core::uninstall::{self, like};
 use mdm_core::Platform;
 use mdm_db::inventory::InstalledApp;
 use mdm_db::{audit, policies};
@@ -30,28 +31,6 @@ const ANDROID_AGENT: &str = "net.yplo.mydm.agent";
 
 fn bad(m: impl Into<String>) -> ApiError {
     ApiError::BadRequest(m.into())
-}
-
-/// Whether a name matches a pattern of `windows.remove_apps@1`: `*` is any text, case ignored
-/// (PowerShell's `-like` on the device; the schema allows none of its other wildcards).
-pub(crate) fn like(name: &str, pattern: &str) -> bool {
-    let (name, pattern) = (name.to_lowercase(), pattern.to_lowercase());
-    let mut parts = pattern.split('*');
-    let first = parts.next().unwrap_or_default();
-    let Some(mut rest) = name.strip_prefix(first) else {
-        return false;
-    };
-    let parts: Vec<&str> = parts.collect();
-    let Some((last, middle)) = parts.split_last() else {
-        return rest.is_empty();
-    };
-    for p in middle {
-        match rest.find(p) {
-            Some(i) => rest = &rest[i + p.len()..],
-            None => return false,
-        }
-    }
-    rest.ends_with(last)
 }
 
 /// Whether a word of an installed name is (the start of) one of the app's versions:
@@ -262,14 +241,19 @@ fn removal(
     app: &InstalledApp,
     platform: Platform,
     pattern: Option<&str>,
+    switches: &[String],
 ) -> ApiResult<(&'static str, Value)> {
     let name: String = app.name.trim().chars().take(100).collect();
     let package = package_of(app);
     Ok(match (platform, app.app_key.split(':').next()) {
-        (Platform::Windows, _) => (
-            "windows.remove_apps@1",
-            json!({"programs": [pattern.unwrap_or_default()]}),
-        ),
+        (Platform::Windows, _) => ("windows.remove_apps@1", {
+            let p = pattern.unwrap_or_default();
+            let mut v = json!({"programs": [p]});
+            if !switches.is_empty() {
+                v["silent_uninstall"] = json!([{"program": p, "args": switches}]);
+            }
+            v
+        }),
         (Platform::Android, _) => (
             "android.applications@1",
             json!({"packageName": package, "installType": "BLOCKED"}),
@@ -284,6 +268,77 @@ fn removal(
         ),
         _ => return Err(bad("MyDM can't remove this kind of package")),
     })
+}
+
+/// The switches a policy's setting gives this program's uninstaller.
+fn switches_of(s: &Setting, name: &str) -> Vec<String> {
+    s.value["silent_uninstall"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|e| e["program"].as_str().is_some_and(|p| like(name, p)))
+        .map(|e| strings(&e["args"]).map(String::from).collect())
+        .unwrap_or_default()
+}
+
+/// Give the setting that removes the program already these switches for it.
+fn set_switches(s: &mut Setting, name: &str, pattern: &str, switches: &[String]) {
+    let mut list: Vec<Value> = s.value["silent_uninstall"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    list.retain(|e| !e["program"].as_str().is_some_and(|p| like(name, p)));
+    list.push(json!({"program": pattern, "args": switches}));
+    s.value["silent_uninstall"] = json!(list);
+}
+
+/// Whether a setting offers this tool, and offering it.
+fn has_tool(s: &Setting, id: &str) -> bool {
+    s.value["removal_tools"]
+        .as_array()
+        .is_some_and(|l| l.iter().any(|e| e["tool"] == id))
+}
+
+fn add_tool(s: &mut Setting, id: &str) {
+    if !has_tool(s, id) {
+        let mut l = s.value["removal_tools"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        l.push(json!({"tool": id}));
+        s.value["removal_tools"] = json!(l);
+    }
+}
+
+/// Whether a setting has the person at the PC remove this program, and asking them to.
+fn asks_person(s: &Setting, name: &str) -> bool {
+    strings(&s.value["ask_person"]).any(|p| like(name, p))
+}
+
+fn ask_person(s: &mut Setting, pattern: &str) {
+    let mut l = s.value["ask_person"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    l.push(json!(pattern));
+    s.value["ask_person"] = json!(l);
+}
+
+/// Switches known to make an uninstaller silent that registered none for it: every NSIS one, and
+/// a short list of programs with an installer of their own.
+fn known_switches(name: &str, nsis: bool) -> Vec<String> {
+    const KNOWN: &[(&str, &str)] = &[("Google Chrome", "--force-uninstall")];
+    if let Some((_, s)) = KNOWN
+        .iter()
+        .find(|(n, _)| n.eq_ignore_ascii_case(name.trim()))
+    {
+        return vec![s.to_string()];
+    }
+    if nsis {
+        vec!["/S".into()]
+    } else {
+        vec![]
+    }
 }
 
 /// The package behind an app key: `deb:htop` is htop; Android keys are the package itself.
@@ -329,6 +384,18 @@ pub struct RemoveInstalled {
     /// Windows: also other versions, where the installed name holds the version.
     #[serde(default)]
     other_versions: bool,
+    /// Windows: switches that make the program's uninstaller silent where it registered no silent
+    /// one. For an app the policy removes already, they are added to that setting.
+    #[serde(default)]
+    switches: Vec<String>,
+    /// Windows: offer the maker's removal tool to the person at the PC where the program can't be
+    /// removed silently. For an app the policy removes already, it is added to that setting.
+    #[serde(default)]
+    removal_tool: bool,
+    /// Windows: have the person at the PC open the program's own uninstaller where it can't be
+    /// removed silently. For an app the policy removes already, it is added to that setting.
+    #[serde(default)]
+    ask_person: bool,
     /// Take the policy's own settings that install or offer the app out of it.
     #[serde(default)]
     replace: bool,
@@ -371,6 +438,20 @@ pub struct Conflict {
     group_name: String,
 }
 
+/// The kinds of uninstaller the program has, on devices with this policy (on all devices while
+/// none of them has it).
+#[derive(Debug, Default, Serialize)]
+pub struct Uninstallers {
+    /// Devices where it registered a silent one.
+    silent: i64,
+    /// Devices where it asks questions unless switches are given.
+    asks: i64,
+    /// Devices where it registered none.
+    none: i64,
+    /// Devices whose agent doesn't report it.
+    not_reported: i64,
+}
+
 /// What `POST /api/v1/installed-apps/remove` did, or with `dry_run` would do.
 #[derive(Debug, Serialize)]
 pub struct Removal {
@@ -392,6 +473,23 @@ pub struct Removal {
     /// The setting that removes the app already, if any; publishing is refused then.
     #[serde(skip_serializing_if = "Option::is_none")]
     already: Option<String>,
+    /// Windows: what kind of uninstaller devices report.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    uninstallers: Option<Uninstallers>,
+    /// Switches for an uninstaller that asks questions: the policy's own, else known ones.
+    suggested_switches: Vec<String>,
+    /// Windows: the maker with a removal tool somebody at the PC can open.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    removal_tool: Option<&'static str>,
+    /// Whether the policy offers that tool already.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    has_removal_tool: bool,
+    /// Windows: a program known to refuse a silent removal, so `ask_person` is the way.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    wants_a_person: bool,
+    /// Whether the policy asks the person at the PC already.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    asks_person: bool,
     groups: Vec<PolicyGroup>,
     /// Groups that got the new version.
     moved: usize,
@@ -455,6 +553,31 @@ pub async fn remove_installed(
             app.name
         )));
     }
+    if !b.switches.is_empty() {
+        if b.platform != Platform::Windows {
+            return Err(bad("switches are for Windows programs"));
+        }
+        if b.switches.len() > uninstall::MAX_SWITCHES
+            || !b.switches.iter().all(|s| uninstall::valid_switch(s))
+        {
+            return Err(bad(format!(
+                "at most {} switches, each one word of letters, digits and - _ / = . : ({} characters at most)",
+                uninstall::MAX_SWITCHES,
+                uninstall::MAX_SWITCH_LEN
+            )));
+        }
+    }
+    let tool = (b.platform == Platform::Windows)
+        .then(|| mdm_core::removal_tools::for_program(app.name.trim()))
+        .flatten();
+    if b.removal_tool && tool.is_none() {
+        return Err(bad("MyDM knows no removal tool for this program"));
+    }
+    if b.ask_person && b.platform != Platform::Windows {
+        return Err(bad(
+            "only Windows programs are left to the person at the PC",
+        ));
+    }
     let versions: Vec<String> = app
         .versions
         .as_array()
@@ -470,7 +593,7 @@ pub async fn remove_installed(
         }
         _ => None,
     };
-    let (setting_type, value) = removal(&app, b.platform, pattern.as_deref())?;
+    let (setting_type, value) = removal(&app, b.platform, pattern.as_deref(), &b.switches)?;
     let reached = |a: &InstalledApp| match &pattern {
         Some(p) => like(a.name.trim(), p),
         None => a.app_key == b.app_key,
@@ -603,6 +726,52 @@ pub async fn remove_installed(
                 .map_or(0, |p| p.devices),
         })
         .collect();
+    let own_name = device_name(&app, b.platform);
+    let old_switches = already
+        .as_ref()
+        .and_then(|id| settings.iter().find(|s| s.id == *id))
+        .map(|s| switches_of(s, &own_name))
+        .unwrap_or_default();
+    let has_removal_tool = tool.is_some_and(|t| {
+        settings
+            .iter()
+            .any(|s| Some(&s.id) == already.as_ref() && has_tool(s, t.id))
+    });
+    let asks = settings
+        .iter()
+        .any(|s| Some(&s.id) == already.as_ref() && asks_person(s, &own_name));
+    let (mut uninstallers, mut suggested_switches) = (None, vec![]);
+    if b.platform == Platform::Windows {
+        let keys: Vec<String> = everywhere.iter().map(|a| a.app_key.clone()).collect();
+        let here = reaches.iter().any(|r| r.policy_devices > 0);
+        let scope = if here {
+            Some(group_ids.as_slice())
+        } else {
+            mine.as_deref()
+        };
+        let mut u = Uninstallers::default();
+        let mut nsis = false;
+        for (kind, n) in
+            mdm_db::inventory::uninstaller_kinds(&st.pool, st.tenant_id, scope, &keys).await?
+        {
+            match kind.as_deref() {
+                Some(uninstall::SILENT) => u.silent += n,
+                Some(uninstall::NSIS) => {
+                    nsis = true;
+                    u.asks += n;
+                }
+                Some(uninstall::ASKS) => u.asks += n,
+                Some(uninstall::NONE) => u.none += n,
+                _ => u.not_reported += n,
+            }
+        }
+        suggested_switches = if old_switches.is_empty() {
+            known_switches(&app.name, nsis)
+        } else {
+            old_switches.clone()
+        };
+        uninstallers = Some(u);
+    }
     let mut out = Removal {
         policy_id: b.policy_id,
         policy_name: policy.name,
@@ -614,6 +783,12 @@ pub async fn remove_installed(
         replaces,
         conflicts,
         already,
+        uninstallers,
+        suggested_switches,
+        removal_tool: tool.map(|t| t.maker),
+        has_removal_tool,
+        wants_a_person: b.platform == Platform::Windows && uninstall::wants_a_person(&app.name),
+        asks_person: asks,
         groups,
         moved: 0,
     };
@@ -621,7 +796,15 @@ pub async fn remove_installed(
         out.setting_id = setting_id(&app.name, &settings);
         return Ok((StatusCode::OK, Json(out)));
     }
-    if let Some(id) = &out.already {
+    // New switches, a tool, or asking the person, for a program the policy removes already go into that setting.
+    let new_switches = !b.switches.is_empty() && b.switches != old_switches;
+    let new_tool = tool.filter(|_| b.removal_tool && !out.has_removal_tool);
+    let new_ask = b.ask_person && !out.asks_person;
+    let adds_to_it = (new_switches || new_tool.is_some() || new_ask)
+        && settings
+            .iter()
+            .any(|s| Some(&s.id) == out.already.as_ref() && s.type_name() == "windows.remove_apps");
+    if let Some(id) = out.already.as_ref().filter(|_| !adds_to_it) {
         return Err(ApiError::Conflict(format!(
             "this policy removes {} already (setting {id})",
             app.name
@@ -642,14 +825,37 @@ pub async fn remove_installed(
         }
         settings.retain(|s| !brings_it(s));
     }
-    out.setting_id = setting_id(&app.name, &settings);
-    settings.push(Setting {
-        setting_type: setting_type.into(),
-        id: out.setting_id.clone(),
-        platforms: vec![b.platform],
-        scope: Default::default(),
-        value,
-    });
+    if adds_to_it {
+        out.setting_id = out.already.take().unwrap_or_default();
+        for s in settings.iter_mut().filter(|s| s.id == out.setting_id) {
+            let p = out.pattern.as_deref().unwrap_or_default();
+            if new_switches {
+                set_switches(s, &own_name, p, &b.switches);
+            }
+            if let Some(t) = new_tool {
+                add_tool(s, t.id);
+            }
+            if new_ask {
+                ask_person(s, p);
+            }
+        }
+    } else {
+        out.setting_id = setting_id(&app.name, &settings);
+        let mut new = Setting {
+            setting_type: setting_type.into(),
+            id: out.setting_id.clone(),
+            platforms: vec![b.platform],
+            scope: Default::default(),
+            value,
+        };
+        if let Some(t) = new_tool {
+            add_tool(&mut new, t.id);
+        }
+        if new_ask {
+            ask_person(&mut new, out.pattern.as_deref().unwrap_or_default());
+        }
+        settings.push(new);
+    }
     let published =
         crate::policy::sign_policy_version(&st, &mut tx, b.policy_id, settings, &me).await?;
     if b.move_groups {
@@ -685,7 +891,7 @@ pub async fn remove_installed(
         &format!("policy:{}", b.policy_id),
         json!({"platform": platform, "app_key": b.app_key, "name": app.name,
                "version": published.version, "type": setting_type, "setting_id": out.setting_id,
-               "pattern": out.pattern, "replaced": out.replaces, "groups_moved": out.moved}),
+               "pattern": out.pattern, "switches": b.switches, "removal_tool": b.removal_tool, "ask_person": b.ask_person, "replaced": out.replaces, "groups_moved": out.moved}),
     )
     .await?;
     tx.commit().await?;
@@ -704,18 +910,6 @@ fn device_name(app: &InstalledApp, platform: Platform) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn patterns_match_like_the_device() {
-        assert!(like("Notepad++ (64-bit x64)", "notepad++ (64-bit x64)"));
-        assert!(!like("Notepad++ (64-bit x64)", "Notepad++"));
-        assert!(like("WinMerge 2.16.60.2 x64", "WinMerge * x64"));
-        assert!(!like("WinMerge 2.16.60.2 x86", "WinMerge * x64"));
-        assert!(like("Tool", "Tool*"));
-        assert!(like("a b c b d", "a*b*d"));
-        // The end must come after what the middle used.
-        assert!(!like("abc", "abc*bc"));
-    }
 
     #[test]
     fn names_become_patterns() {
@@ -819,6 +1013,34 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn switches_for_a_program() {
+        assert_eq!(known_switches("VLC media player", true), ["/S"]);
+        assert_eq!(
+            known_switches("google chrome", false),
+            ["--force-uninstall"]
+        );
+        assert!(known_switches("Bitdefender Total Security", false).is_empty());
+        assert!(known_switches("Steam", false).is_empty());
+        let mut one = s(
+            "windows.remove_apps@1",
+            Platform::Windows,
+            json!({"programs": ["VLC*", "Other"], "silent_uninstall": [{"program": "Other", "args": ["/q"]}]}),
+        );
+        assert!(switches_of(&one, "VLC media player").is_empty());
+        for sw in ["/x", "/S"] {
+            set_switches(
+                &mut one,
+                "VLC media player",
+                "VLC media player",
+                &[sw.into()],
+            );
+            assert_eq!(switches_of(&one, "VLC media player"), [sw]);
+        }
+        assert_eq!(switches_of(&one, "Other"), ["/q"]);
+        assert_eq!(one.value["silent_uninstall"].as_array().unwrap().len(), 2);
     }
 
     #[test]

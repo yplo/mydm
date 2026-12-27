@@ -47,6 +47,8 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `Envelope.java` | Signed envelope `envelope@1` (docs/contracts/v1.md §3). |
 | `Helpdesk.java` | Helpdesk details from `mdm.helpdesk@1` (schema/settings/mdm.helpdesk@1.schema.json), the twin of what the Windows and Linux tray show: name, phone, email, website and hours, each shown only when set. |
 | `IconPack.java` | An icon package (`.mdmicons`; owner, 5 Dec 2026), mirroring `mdm_core::icon_pack`: `MYDMICONS1\n`, a 4-byte little-endian index length, a JSON index `{"format": 1, "set": ..., "icons": {"<kind>": [offset, length]`}} and the pictures, … |
+| `InstallFailure.java` | Why an app didn't install, sorted into the common reasons the app store tells in the user's language. |
+| `InstallHistory.java` | The app store's history: what was installed, updated and removed here in the last year, and what didn't work. |
 | `InstallPlan.java` | Install plans and short-lived approvals (docs/contracts/v1.md §38), the Java twin of `mdm_core::install_plan`: `#namedItems` says which installable items a merged policy names (the same rule as the server's check), `#verify` checks a … |
 | `InstallPrompts.java` | `mdm.install_prompts@1`: asking the person before an app update closes an app or the device restarts, with <b>Later</b> a few times and a deadline (docs/contracts/v1.md §56). |
 | `Jcs.java` | RFC 8785 JSON canonicalization (docs/contracts/v1.md §2). |
@@ -68,7 +70,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `ServerTrust.java` | The signed list of root CAs a device trusts its server by (`server_trust@1`, docs/contracts/v1.md §50), the Java twin of `mdm_core::server_trust`. |
 | `SignedTime.java` | Signed server time and wrong device clocks (docs/contracts/v1.md §33), the Java twin of `mdm_core::signed_time`: the `timestamp` envelope is checked at the payload's own time, for this device and nonce, never before the last-known-good … |
 | `Storage.java` | Storage budget and pruning plan, the Java twin of `mdm_core::storage` (docs/design/storage-limits-and-logging-controls.md, "Storage budget" and "Agent storage job"). |
-| `StoreIcons.java` | The App Store's category kinds (owner, 5 Dec 2026), mirroring `mdm_core::store_icons`: a store category (free text) maps to one of twenty kinds by its words; without one that says a kind, a well-known app's name does (`schema/app-icons`); … |
+| `StoreIcons.java` | The App Store's category kinds (owner, 5 Dec 2026), mirroring `mdm_core::store_icons`: a store category (free text) maps to one of twenty-three kinds by its words; without one that says a kind, a well-known app's name does … |
 | `StoreList.java` | One page of the app store, the Android twin of `mdm_core::store::page` (PLAN.md, "App lifecycle and internal app store": full-screen store). |
 | `SyncEngine.java` | One HTTPS sync round (docs/contracts/v1.md §5-7): fetch, verify every envelope against the trust store, refuse downgrades and replays, merge the group policies and hand back what to apply and which commands to run. |
 | `TrustStore.java` | Roots from enrollment plus the newest accepted key manifest (docs/contracts/v1.md §3-4). |

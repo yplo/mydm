@@ -10,6 +10,7 @@ PCs don't have to run Microsoft Defender. MyDM reads which antivirus protects ea
 - [Suites with their own firewall](#suites-with-their-own-firewall)
 - [ClamAV](#clamav)
 - [When a product stops MyDM](#when-a-product-stops-mydm)
+- [Remove a trial that came with the PC](#remove-a-trial-that-came-with-the-pc)
 - [Tested products](#tested-products)
 - [Limits](#limits)
 <!-- toc:end -->
@@ -82,6 +83,19 @@ MyDM's agent installs software, changes settings and runs as a system service, w
 3. Report the file to the product's maker as a false alarm.
 
 MyDM never adds exclusions or turns protection off by itself.
+
+## Remove a trial that came with the PC
+
+Start a policy from the template **Remove antivirus trials (Windows)**, take out the makers you want to keep, and give it to a device group. It also removes paid licences of these home products; the makers' business products are left alone. Microsoft Defender takes over once a product is gone.
+
+| Product | How it is removed |
+| --- | --- |
+| Norton 360, Avast, AVG, Kaspersky, ESET, Bitdefender with its Bitdefender Agent (home products) | They refuse a silent removal. The person at the PC gets a message, opens the product's own uninstaller from the MyDM menu and confirms Windows' administrator prompt |
+| McAfee (home products, WebAdvisor) | The same way; its Store app goes silently. If the uninstaller fails, MyDM can offer McAfee's removal tool |
+
+Tried on Windows 11 on 25 December 2026, except McAfee, for which no trial was at hand. A single product can be removed from **Apps → Catalog → On devices** as well ([guide](WEB-ADMIN.md#remove-an-installed-app-through-a-policy)).
+
+MyDM never switches off a product's protection of itself, never deletes its files and never gets around a question the maker asks. A new PC without any trial comes from a [network installation](NETBOOT.md).
 
 ## Tested products
 

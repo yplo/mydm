@@ -304,7 +304,7 @@ For network boot add `-e MDM_NETBOOT_URL=http://<host>:8081 -e MDM_NETBOOT_TFTP_
 
 Releases are named by date (`yy.m.d`) and published on the [GitHub releases page](https://github.com/yplo/mydm/releases) with the images `ghcr.io/yplo/mydm` and `yplo/mydm` on Docker Hub. Installations from **26.12.15** (the baseline release) on upgrade in place: [`docs/UPGRADING.md`](docs/UPGRADING.md); what changed in each release is in [`CHANGELOG.md`](CHANGELOG.md).
 
-Where the build plan stands (21 Dec 2026; the figures in [`PLAN.md`](PLAN.md) "Build plan" are counted from [`TODO.md`](TODO.md)):
+Where the build plan stands (27 Dec 2026; [`PLAN.md`](PLAN.md) lists only the phases that still have open work):
 
 - **Built and tested in the lab:** the core platform, the admin console, the Android agent (fully managed, personal and company-owned work profiles, kiosk, company Wi-Fi, compliance checks, install prompts), the Windows and Linux agent with the App Store and the tray, the FreeBSD agent, network boot installs, and the compliance engine with CIS, NIST, PCI DSS, STIG and Microsoft baseline templates.
 - **Partly built:** updates and app feeds (Windows updates through the built-in WSUS endpoint, driver updates, Chocolatey, winget, apt, dnf, Alpine and F-Droid feeds), branch-site edges and remote staging.
@@ -319,11 +319,13 @@ What is being built now, what waits on a review and every open item: [`TODO.md`]
 | [`FEATURES.md`](FEATURES.md) | What MyDM does, feature by feature |
 | [`OPERATING-SYSTEMS.md`](OPERATING-SYSTEMS.md) | What MyDM does on each operating system and release |
 | [`SETTING-TYPES.md`](SETTING-TYPES.md) | Every setting type a policy can carry and the operating systems that carry it out |
-| [`PLAN.md`](PLAN.md) | The build plan: goals, phases in order, working rules |
+| [`PLAN.md`](PLAN.md) | The build plan: goals, the phases with open work, working rules |
 | [`docs/design/`](docs/design/README.md) | How each part works: one design document per area |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | Components, trust boundaries, flows, resolved and open decisions |
-| [`TODO.md`](TODO.md) | Every work item with a checkbox, by phase; branches waiting to merge |
+| [`TODO.md`](TODO.md) | Every open work item, by phase and area; branches waiting to merge |
 | [`AGENTS.md`](AGENTS.md) | Rules and conventions for the AI agents that build MyDM |
+| [`docs/BUILD-NOTES.md`](docs/BUILD-NOTES.md) | What was built, feature by feature, with lab results |
+| [`docs/ENVIRONMENT.md`](docs/ENVIRONMENT.md) | Every environment variable of the server, agent and tray |
 | [`LICENSE`](LICENSE) | Licence: GNU LGPL version 3 only |
 | [`LICENSE.GPL-3.0`](LICENSE.GPL-3.0) | The GNU GPL version 3, which the LGPL version 3 builds on |
 | [`NOTICE`](NOTICE) | Copyright, the additional attribution terms (GPL v3 section 7(b)) every copy must keep, third-party material |

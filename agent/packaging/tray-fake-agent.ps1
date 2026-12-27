@@ -7,12 +7,16 @@
 # skips its server check). install_app (or -AutoInstallSecs) runs the app through the phases the real
 # agent reports: queued, downloading 48.6 MB over -DownloadSecs, checking, installing, installed.
 #
-#   powershell -ExecutionPolicy Bypass -File tray-fake-agent.ps1 [-Pipe MyDM.Fake] [-DownloadSecs 40] [-AutoInstallSecs 0]
+# The drivers are those of VMware Tools 13.1.5, by the names, versions and classes in their INF files.
+# With -IconPack (a file of ui/assets/icon-packs) it also answers store_icon.
+#
+#   powershell -ExecutionPolicy Bypass -File tray-fake-agent.ps1 [-Pipe MyDM.Fake] [-DownloadSecs 40] [-AutoInstallSecs 0] [-IconPack windows11.mdmicons]
 #   set MDM_AGENT_SOCKET=\\.\pipe\MyDM.Fake & mdm-tray.exe
 param(
     [string]$Pipe = 'MyDM.Fake',
     [int]$DownloadSecs = 40,
-    [int]$AutoInstallSecs = 0
+    [int]$AutoInstallSecs = 0,
+    [string]$IconPack = ''
 )
 $ErrorActionPreference = 'Stop'
 $started = Get-Date
@@ -56,6 +60,61 @@ function Status {
     }
 }
 
+# Changes of the last year, newest first (contract section 72).
+function Change([int]$Ago, [string]$Action, [string]$Id, [string]$Name, [hashtable]$More = @{}) {
+    $e = [ordered]@{ at = (Get-Date).ToUniversalTime().AddMinutes(-$Ago).ToString('yyyy-MM-ddTHH:mm:ssZ'); action = $Action; id = $Id; name = $Name }
+    foreach ($k in $More.Keys) { $e[$k] = $More[$k] }
+    return $e
+}
+
+function Store-History {
+    $day = 24 * 60
+    Change 12 'updated' '7zip' '7-Zip' @{ version = '26.6.0'; from_version = '25.1.0'; required = $true }
+    Change 55 'installed' 'npp' 'Notepad++' @{ version = '8.8' }
+    Change ($day + 30) 'failed' 'mydm-lab-app' 'MyDM Lab App' @{ version = '1.0.0'; detail = 'the download was interrupted' }
+    Change ($day + 200) 'updated' 'driver:svga' 'VMware SVGA 3D' @{ version = '9.17.11.4'; from_version = '9.17.9.7'; kind = 'driver'; icon = 'graphics_card'; required = $true }
+    Change ($day + 203) 'updated' 'driver:pvscsi' 'VMware PVSCSI Controller' @{ version = '1.3.29.0'; from_version = '1.3.26.0'; kind = 'driver'; icon = 'storage'; required = $true }
+    Change ($day + 206) 'updated' 'driver:pointer' 'VMware Pointing Device' @{ version = '12.5.15.0'; from_version = '12.5.12.0'; kind = 'driver'; icon = 'mouse' }
+    Change (3 * $day) 'installed' 'update:kb890830' 'Windows Malicious Software Removal Tool x64' @{ version = 'KB890830'; kind = 'windows_update'; icon = 'antivirus' }
+    Change (6 * $day) 'removed' 'gimp' 'GIMP' @{ version = '3.0.6' }
+    Change (40 * $day) 'updated' 'driver:efi' 'EFI Firmware From Host' @{ version = '1.0.0.3'; kind = 'driver'; icon = 'firmware'; required = $true }
+    Change (120 * $day) 'installed' 'gimp' 'GIMP' @{ version = '3.0.6' }
+    Change (300 * $day) 'installed' '7zip' '7-Zip' @{ version = '25.1.0' }
+}
+
+$icons = @{ '7zip' = 'utilities'; 'npp' = 'development'; 'gimp' = 'graphics'; 'mydm-lab-app' = 'apps'; 'driver:vmxnet3' = 'network' }
+Store-History | Where-Object { $_.icon } | ForEach-Object { $icons[$_.id] = $_.icon }
+
+# A picture of the icon package, base64 (docs/design/icon-styles.md, "Packages").
+function Icon([string]$Id) {
+    if (-not $IconPack) { return $null }
+    $kind = if ($Id.StartsWith('kind:')) { $Id.Substring(5) } else { $icons[$Id] }
+    if (-not $kind) { return $null }
+    $b = [IO.File]::ReadAllBytes($IconPack)
+    $n = [BitConverter]::ToInt32($b, 11)
+    $at = ([Text.Encoding]::UTF8.GetString($b, 15, $n) | ConvertFrom-Json).icons.$kind
+    if (-not $at) { return $null }
+    $first = 15 + $n + $at[0]
+    return [ordered]@{ media_type = 'image/png'; data = [Convert]::ToBase64String($b, $first, $at[1]) }
+}
+
+# Titles as Microsoft writes them (crate::store_updates).
+function Windows-Updates {
+    @(
+        @('kb5072033', '2026-12 Cumulative Update for Windows 11 Version 24H2 for x64-based Systems', 'available', 'security_update'),
+        @('kb5066128', '2026-12 Cumulative Update for .NET Framework 3.5 and 4.8.1 for Windows 11', 'failed', 'development'),
+        @('kb2267602', 'Security Intelligence Update for Microsoft Defender Antivirus', 'installed', 'antivirus'),
+        @('kb890830', 'Windows Malicious Software Removal Tool x64', 'installed', 'antivirus'),
+        @('kb5054156', 'Feature Update to Windows 11, version 25H2 via Enablement Package', 'installed', 'feature_update'),
+        @('kb5070311', '2026-11 Cumulative Update Preview for Windows 11 Version 24H2', 'installed', 'windows_update')
+    ) | ForEach-Object {
+        $icons["update:$($_[0])"] = $_[3]
+        $u = [ordered]@{ id = "update:$($_[0])"; name = $_[1]; version = $_[0].ToUpper(); state = $_[2]; kind = 'windows_update'; category = 'Windows updates'; has_icon = $true; required = $true }
+        if ($_[2] -eq 'failed') { $u.detail = 'Windows Update error 0x80070643' }
+        $u
+    }
+}
+
 function Answer($line) {
     $r = [ordered]@{ v = 1 }
     try { $req = $line | ConvertFrom-Json } catch { $req = $null }
@@ -69,8 +128,18 @@ function Answer($line) {
         }
         'store_list' {
             $apps = @((App-State), [ordered]@{ id = '7zip'; name = '7-Zip'; publisher = 'Igor Pavlov'; category = 'Tools'; version = '26.6.0'; installed_version = '26.6.0'; state = 'installed' },
-                [ordered]@{ id = 'npp'; name = 'Notepad++'; category = 'Editors'; version = '8.9'; installed_version = '8.8'; state = 'update_available' })
-            $r.store = [ordered]@{ apps = $apps; total = 3; counts = [ordered]@{ all = 3; installed = 1; available = 1; updates = 1 }; categories = @(); unapproved_allowed = $true }
+                [ordered]@{ id = 'npp'; name = 'Notepad++'; category = 'Editors'; version = '8.9'; installed_version = '8.8'; state = 'update_available' },
+                [ordered]@{ id = 'driver:vmxnet3'; name = 'vmxnet3 Ethernet Adapter'; publisher = 'Broadcom Inc.'; kind = 'driver'; has_icon = $true; version = '1.9.21.0'; installed_version = '1.9.14.0'; state = 'update_available' })
+            # As the real agent: below the apps, in this order.
+            $updates = @(Windows-Updates)
+            $apps += $updates
+            $r.store = [ordered]@{ apps = $apps; total = $apps.Count; offset = 0; counts = [ordered]@{ all = $apps.Count; installed = 5; available = 3; updates = 4 }; categories = @([ordered]@{ name = 'Windows updates'; count = $updates.Count }); unapproved_allowed = $true }
+        }
+        'store_history' {
+            $all = @(Store-History | Where-Object { -not $req.query -or $_.name -like "*$($req.query)*" })
+            $from = [int]$req.offset
+            $n = if ($req.limit) { [int]$req.limit } else { 50 }
+            $r.history = [ordered]@{ total = $all.Count; offset = $from; items = @($all | Select-Object -Skip $from -First $n); days = 365 }
         }
         'store_catalog' {
             $item = [ordered]@{ feed_id = 'lab'; package_id = 'WinMerge'; name = 'WinMerge'; publisher = 'Thingamahoochie Software'; version = '2.16.44'; source = 'winget'; description = 'Compares files and folders.' }
@@ -78,6 +147,10 @@ function Answer($line) {
             $r.catalog = [ordered]@{ items = @($item); total = 1 }
         }
         'store_request' { $script:asked = $true; $r.request = [ordered]@{ state = 'pending' } }
+        'store_icon' {
+            $icon = Icon $req.id
+            if ($icon) { $r.icon = $icon } else { $r.error = [ordered]@{ code = 'not_found'; message = 'no icon' } }
+        }
         'admin_status' { $r.admin = [ordered]@{ available = $false; unavailable_reason = 'not offered in this lab run' } }
         default { $r.error = [ordered]@{ code = 'unsupported'; message = 'unknown operation' } }
     }

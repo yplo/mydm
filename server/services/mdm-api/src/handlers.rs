@@ -476,6 +476,25 @@ pub struct DeviceQuery {
     /// them (added 23 Dec 2026).
     #[serde(default)]
     policy: Option<String>,
+    /// Only live devices with this installed app, by its key in the installed apps.
+    #[serde(default)]
+    app_key: Option<String>,
+    /// Only live devices with an installed app that is linked to this tracked app.
+    #[serde(default)]
+    app_source: Option<Uuid>,
+    /// Only live devices on which MyDM installed this app of the catalog.
+    #[serde(default)]
+    app_id: Option<Uuid>,
+    /// Only live devices with this product, by its key in the security tools.
+    #[serde(default)]
+    security_product: Option<String>,
+    /// With `app_key`, `app_source`, `app_id` or `security_product`: only this version of it;
+    /// empty for devices that report no version.
+    #[serde(default)]
+    app_version: Option<String>,
+    /// Only active devices whose MyDM agent has this version.
+    #[serde(default)]
+    agent_version: Option<String>,
 }
 
 /// One of `allowed`, or a 400 naming them.
@@ -504,6 +523,9 @@ pub struct DevicePage {
     /// filter can be put in words.
     #[serde(skip_serializing_if = "Option::is_none")]
     not_seen_days: Option<i64>,
+    /// With `counts` and a filter by an installed app or a security product: its name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    app_name: Option<String>,
 }
 
 pub async fn list_devices(
@@ -567,6 +589,26 @@ pub async fn list_devices(
         }
     };
     let (own_ids, own_shas): (Vec<Uuid>, Vec<String>) = own.into_iter().unzip();
+    let installed = devices::Installed {
+        app_key: q.app_key.as_deref(),
+        source_id: q.app_source,
+        app_id: q.app_id,
+        security_product: q.security_product.as_deref(),
+        version: q.app_version.as_deref(),
+    };
+    for (name, v) in [
+        ("app_key", installed.app_key),
+        ("security_product", installed.security_product),
+        ("app_version", installed.version),
+        ("agent_version", q.agent_version.as_deref()),
+    ] {
+        check_len(name, v, 300)?;
+    }
+    if installed.version.is_some() && !installed.is_set() {
+        return Err(ApiError::BadRequest(
+            "app_version needs app_key, app_source, app_id or security_product".into(),
+        ));
+    }
     let filter = devices::DeviceFilter {
         platform: q.platform.map(Platform::as_str),
         status: q.status.map(DeviceStatus::as_str),
@@ -595,6 +637,8 @@ pub async fn list_devices(
         policy,
         policy_sha256: policy_sha256.as_deref(),
         policy_own: (&own_ids, &own_shas),
+        installed,
+        agent_version: q.agent_version.as_deref(),
     };
     let items = devices::list(&st.pool, st.tenant_id, &filter).await?;
     let counts = if q.counts {
@@ -602,10 +646,23 @@ pub async fn list_devices(
     } else {
         None
     };
+    let app_name = if q.counts && installed.is_set() {
+        devices::installed_name(
+            &st.pool,
+            st.tenant_id,
+            groups.as_deref(),
+            filter.platform,
+            &installed,
+        )
+        .await?
+    } else {
+        None
+    };
     let next_cursor = (items.len() as i64 == limit)
         .then(|| items.last().map(|d| d.id.to_string()))
         .flatten();
     Ok(Json(DevicePage {
+        app_name,
         items,
         next_cursor,
         not_seen_days: counts.is_some().then_some(setting).flatten(),

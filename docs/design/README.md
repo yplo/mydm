@@ -21,9 +21,11 @@ One file per part of MyDM: what it does, how it works, its rules and decisions. 
 | [Windows updates from the WSUS catalog](windows-updates-from-the-wsus-catalog.md) | [Distribution through the WSUS channel](windows-updates-from-the-wsus-catalog.md#distribution-through-the-wsus-channel) · [Driver updates from Windows Update (planned 1 Dec 2026; built on branch `feature/driver-updates`, 2 Dec 2026, Windows 11 lab VM 10/10)](windows-updates-from-the-wsus-catalog.md#driver-updates-from-windows-update-planned-1-dec-2026-built-on-branch-featuredriver-updates-2-dec-2026-windows-11-lab-vm-1010) |
 | [Linux firmware updates (fwupd)](linux-firmware-updates-fwupd.md) | Planned (8 Dec 2026): firmware from the LVFS approved per group and installed with `fwupdmgr`; building approved by the owner 24 Dec 2026, built on `feature/linux-firmware` |
 | [App lifecycle and internal app store](app-lifecycle-and-internal-app-store.md) | — |
+| [Apps installed for everyone or for one person](install-scope-mismatch.md) | Built on `feature/scope-mismatch` (25 Dec 2026), approved, lab run left: tells whom a Windows app is installed for and removes people's own copies |
 | [Apps from archives and script packages](archive-apps-and-script-packages.md) | Spec of 24 Dec 2026, awaiting the owner's approval: zip files and single programs from Chocolatey and winget unpacked by the agent, scripts only of the organization's own |
+| [Restarts for App Store installs](restarts-for-app-store-installs.md) | Built on `feature/store-restart` (25 Dec 2026), lab runs open: installs that need a restart go on after it, optionally by themselves and before the sign-in |
 | [App dependencies](app-dependencies.md) | Spec of 12 Dec 2026, being built: what an app needs is tracked, approved and installed with it (Chocolatey, winget, apt, dnf) |
-| [Remove installed apps](remove-installed-apps.md) | Part 1 built: an installed app removed through a policy. Part 2, Windows programs without a silent uninstaller, waits for the owner's approval |
+| [Remove installed apps](remove-installed-apps.md) | An installed app removed through a policy; Windows programs without a silent uninstaller with switches the admin confirms (approved 25 Dec 2026) |
 | [Application templates (pre-approved app bundles)](application-templates-pre-approved-app-bundles.md) | — |
 | [Runtime templates (Visual C++, .NET)](runtime-templates.md) | — |
 | [Container hosts and build runners](container-hosts-and-build-runners.md) | Built on `feature/container-hosts` (13 Dec 2026): k3s, Helm charts, GitLab Runner, Docker and build tools |
@@ -75,6 +77,7 @@ One file per part of MyDM: what it does, how it works, its rules and decisions. 
 | [Linux BPF LSM spike](linux-bpf-lsm-spike.md) | Phase 0 spike, 14 Dec 2026: works on Ubuntu 24.04 and Rocky 9 with Secure Boot on and off; off by default on Ubuntu |
 | [Google Android Management API (AMAPI) compatibility](google-android-management-api-amapi-compatibility.md) | — |
 | [Client agents](client-agents.md) | — |
+| [Native Linux apps](native-linux-apps.md) | Built on `feature/linux-native-apps` (25 Dec 2026): the App Store and the MyDM window as GNOME, KDE and Xfce apps, one agent package per desktop |
 | [Embedded Linux (Yocto Project)](embedded-linux-yocto-project.md) | — |
 | [Linux enforcement with eBPF](linux-enforcement-with-ebpf.md) | — |
 | [Progress and notifications on devices](progress-and-notifications-on-devices.md) | — |

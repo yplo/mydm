@@ -29,6 +29,8 @@ public final class StoreList {
         public final boolean installed;
         public final boolean update;
         public final Object data;
+        /** The organization installs it by itself: nobody can install it here. */
+        public boolean required;
 
         public Item(String id, String name, String category, boolean installed, boolean update, Object data, String... searchable) {
             this.id = id;
@@ -38,6 +40,16 @@ public final class StoreList {
             this.update = update;
             this.data = data;
             this.searchable = searchable;
+        }
+
+        public Item required(boolean required) {
+            this.required = required;
+            return this;
+        }
+
+        /** Whether a person can still install it; a required app that waits is only under ALL. */
+        boolean available() {
+            return !installed && !required;
         }
     }
 
@@ -78,7 +90,7 @@ public final class StoreList {
     private static boolean passes(Item it, Filter f) {
         switch (f) {
             case INSTALLED: return it.installed;
-            case AVAILABLE: return !it.installed;
+            case AVAILABLE: return it.available();
             case UPDATES: return it.update;
             default: return true;
         }
@@ -96,7 +108,8 @@ public final class StoreList {
         }
         for (Item it : hits) {
             p.all++;
-            if (it.installed) p.installed++; else p.available++;
+            if (it.installed) p.installed++;
+            if (it.available()) p.available++;
             if (it.update) p.updates++;
         }
         List<Item> shown = new ArrayList<>();

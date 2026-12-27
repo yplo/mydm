@@ -1,7 +1,7 @@
 # Upgrading MyDM
 
 What to do when you move an existing installation to a newer release. Releases are named by date
-(`yy.m.d`, see [`AGENTS.md`](../AGENTS.md) §5 "Releases and publishing"). To move from the plain
+(`yy.m.d`, see [`RELEASING.md`](RELEASING.md)). To move from the plain
 image to the one that carries the agent packages, see
 [Switch to the image with the agents inside](UPDATES.md#switch-to-the-image-with-the-agents-inside).
 
@@ -9,6 +9,7 @@ image to the one that carries the agent packages, see
 **Contents**
 
 - [Next release (not released yet)](#next-release-not-released-yet)
+- [26.12.28](#261228)
 - [26.12.27](#261227)
 - [26.12.26](#261226)
 - [26.12.24](#261224)
@@ -24,6 +25,84 @@ image to the one that carries the agent packages, see
 ## Next release (not released yet)
 
 Nothing yet.
+
+## 26.12.28
+
+- **History in the App Store** ([guide](APP-STORE.md#history), contract §72). The stores on Windows, Linux and Android list what was installed, updated and removed on the device in the last year. No migration, variable, secret or port.
+  - **Runs by itself:** each device starts its history with the agent's update. What was installed before is not listed.
+  - **By hand:** nothing. The history stays on the device and is not sent to the server.
+  - **Failed installs:** the stores give the common reasons in the user's language, and an app your policy installs keeps saying why it failed while the next try waits (Android's store said only that it waits). In the console, the text of an installer that printed nothing no longer ends in a colon ("installer exited 1603" instead of "installer exited 1603: "): adjust a script or search of yours that looks for the old text.
+  - **Rolling back:** an older agent ignores the history and doesn't add to it. After the next update it goes on, for as long as the entries are younger than a year.
+
+- **App Store installs go on after a restart** ([guide](APP-STORE.md#apps-that-need-a-restart), contract §71). An app whose installer needs a restart waits for it, shows that in the App Store with **Restart now**, and is finished afterwards. The new setting type `desktop.startup_install@1` can do the restart by itself, finish before the sign-in on Windows, and install missing required apps and Windows updates at every start before the sign-in. No migration, variable, secret or port.
+  - **Runs by itself:** with the agent's update, for apps asked for afterwards. The computer never restarts by itself unless a policy has the setting.
+  - **By hand:** nothing. Add the setting to a policy if you want automatic restarts.
+  - **Older agents:** report the setting as not supported and stay compliant.
+  - **Rolling back:** an older agent drops requests that wait for a restart; ask for the app again in the App Store. An older server refuses to publish policies with the new setting type: take it out first.
+
+- **Icons for drivers and firmware in the App Store** ([guide](APP-STORE.md#app-store-icons)). They show the category of the driver, such as graphics card, sound or network, in the App Store and its history. There are also icons for apps for file transfer, cloud storage and remote control. All 18 new icons are in every icon set. No migration, variable, secret or port.
+  - **Runs by itself:** with the agent's update.
+  - **By hand:** nothing. Your own icon package or pictures can replace the new icons too (**Own icons** in the policy's **Agent app on the device** setting); until they do, the set's own are shown.
+  - **Rolling back:** an older server refuses to publish a policy that replaces one of the new icons: take that picture out first.
+
+- **Windows updates in the App Store** ([guide](APP-STORE.md#windows-updates), contract §72). On Windows the App Store lists the computer's Windows updates below the apps: those that wait, are being installed or failed, and the ones installed last. Its history has those of the last year. No migration, variable, secret or port.
+  - **Runs by itself:** with the agent's update. Nobody can start or stop an update there.
+  - **By hand:** nothing.
+  - **Rolling back:** an older agent doesn't list them; entries already in the history stay until they are a year old.
+
+- **Choose how apps are shown** ([guide](WINDOWS-LINUX.md#app-store)). On Windows the App Store has a **View** button with large icons, tiles, a list and details, and on Windows 10 and 11 so do the apps in the MyDM window. Each person's choice is kept in their own profile (`tray.json`). No migration, variable, secret or port.
+  - **Runs by itself:** until somebody picks a view, both windows look as before. **Available** in every store, Android's too, no longer counts apps that only the organization installs.
+  - **By hand:** nothing.
+  - **Rolling back:** the older programs ignore the choice.
+
+- **Windows programs whose uninstaller asks questions** can be removed with switches you give ([guide](WEB-ADMIN.md#remove-an-installed-app-through-a-policy)): new optional field `silent_uninstall` of **Remove apps**.
+  - **Runs by itself:** devices report what kind of uninstaller each program has. Before running a program's quiet uninstall command as SYSTEM, they now check that ordinary users can't change it. **Remove apps** can therefore report a program as failed that it removed before, with the reason.
+  - **By hand:** nothing.
+  - **Older agents:** ignore the switches and report *no silent uninstaller*, as before.
+  - **Rolling back:** an older server keeps the switches in published policies, and devices keep using them.
+
+- **Antivirus trials and other programs that refuse a silent removal** ([guide](ANTIVIRUS.md#remove-a-trial-that-came-with-the-pc)): new optional field `ask_person` of **Remove apps**, and the policy template **Remove antivirus trials (Windows)**.
+  - **Runs by itself:** nothing until a policy uses it. The person at the PC then gets a message and opens the program's own uninstaller from the MyDM menu.
+  - **By hand:** nothing.
+  - **Older agents:** ignore the field and report the program as not removed.
+  - **Rolling back:** published policies keep the field, and devices keep using it.
+
+- **McAfee's removal tool for the person at the PC** ([guide](WEB-ADMIN.md#remove-an-installed-app-through-a-policy)): new optional field `removal_tools` of **Remove apps**, for antivirus programs that can't be removed silently.
+  - **Runs by itself:** migration `20261230000100` adds the table `removal_tools`. Staging downloads the tool from `download.mcafee.com` when a policy first names it, and again after 30 days when such a policy is published; nothing is downloaded before.
+  - **By hand:** where the server has no internet, or staging runs on a machine of its own, download the tool from McAfee and run `mydmctl apps removal-tools mcafee --file MCPR.exe`.
+  - **Older agents:** ignore the field and report *no silent uninstaller*.
+  - **Rolling back:** an older server ignores the new table; published policies keep offering the tool.
+
+- **Installed apps are a view of the catalog** ([guide](WEB-ADMIN.md#installed-apps-on-devices)). The page **Apps → Installed** is now **Apps → Catalog → On devices**, and the catalog's filter **Seen on devices, not in the catalog** is there too, as **Show: Not in the catalog**. Each app has the button that fits it best, and the rest in its **…** menu.
+  - **Runs by itself:** with the server's update. Bookmarks of the old page open the new view.
+  - **By hand:** nothing.
+  - **Rolling back:** the page **Installed** is back. Nothing stored changes.
+
+- **A version opens the devices that have it** ([guide](WEB-ADMIN.md#installed-apps-on-devices)). Versions with a number of devices, in the installed apps, on an app's page, under **Security tools** and of the MyDM agent, open the device list with only those devices.
+  - **API:** `GET /api/v1/devices` takes `app_key`, `app_source`, `app_id` or `security_product`, each also with `app_version`, and `agent_version`; with `counts=true` it answers the app's name as `app_name`. `mydmctl devices list` gains `--app-key`, `--app-version` and `--agent-version`.
+  - **Runs by itself:** with the server's update.
+  - **By hand:** nothing.
+  - **Rolling back:** the versions are plain text again. Nothing stored changes.
+
+- **Android apps from the catalog into a policy** ([guide](ANDROID-MANAGEMENT.md)). Adding an app tracked from F-Droid to a policy failed (`"format" is a required property`), alone or with others, and Google Play apps were refused too. Both can now be added to be installed or to be offered in the App Store.
+  - **Runs by itself:** with the server's update. No agent change.
+  - **By hand, if you used the workaround:** an F-Droid app you added with **Managed app (Android)** doesn't move to new versions by itself. Publish the policy without that setting, add the app from the catalog, and only then move the device groups to the newest version.
+  - **Rolling back:** policies keep the apps; the older console can't add more of them.
+
+- **MyDM in the Windows Start menu opens the new window** (fix, [guide](WINDOWS-LINUX.md#desktops)). The entry opened the older window while the tray icon opened the new one. On Windows before 10 1809 it stays the older window. No migration, variable, secret, port or setting.
+  - **Runs by itself:** with the agent's update.
+  - **Rolling back:** the older agent opens the older window again.
+
+- **Linux apps for GNOME, KDE and Xfce** ([guide](WINDOWS-LINUX.md#apps-for-gnome-kde-and-xfce)). The App Store and the MyDM window are now apps of the desktop, each in a package of its own: `mydm-agent-gnome`, `mydm-agent-kde` and `mydm-agent-xfce` (.deb and .rpm, x86_64 and aarch64). The release page and the offline bundles hold these 12 files more. No migration, variable, secret, port or setting.
+  - **Runs by itself:** devices with the tray update as always. The new agent then installs the package for each desktop it finds, within an hour or two, with the distribution's package manager. That downloads the libraries the app needs from the distribution's repositories. Update times you set for devices count for this too.
+  - **By hand:** if you sign agent releases yourself, sign the new packages with them ([server/README.md](../server/README.md)); without them devices keep the pages. Sites without internet access need the distribution's packages in their mirror.
+  - **Not everywhere:** KDE needs Plasma 6 (Ubuntu 26.04, Debian 13 or Fedora 40 and newer). Where a library is missing, the page opens as before, and the reason is in `/var/lib/mydm/update/update.log`.
+  - **Rolling back:** the older agent leaves the packages installed and opens the pages. Remove them with `apt remove` or `dnf remove` and the package's name.
+
+- **Apps installed for one person instead of everyone** ([design](design/install-scope-mismatch.md)). The new agent tells whom a Windows app is installed for, and shows it in a device's software list.
+  - **Runs by itself:** an app that a policy installs for all users, but that is there only for one person or the system account, is installed for everyone; the system account's copy is removed first. That also holds for policies published earlier. Apps you add to a policy from now on also remove people's own copies of the same or an older version.
+  - **By hand:** for apps already in your policies, turn on **Remove people's own copies** in the app's setting and publish, if you want that.
+  - **Rolling back:** older agents ignore the setting. Copies that were removed don't come back.
 
 ## 26.12.27
 

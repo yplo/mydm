@@ -34,6 +34,8 @@ pub mod svg;
 #[cfg(feature = "packages")]
 mod vector;
 #[cfg(feature = "packages")]
+mod xpm;
+#[cfg(feature = "packages")]
 mod zipped;
 
 use std::io::{Read, Seek, SeekFrom};
@@ -82,7 +84,8 @@ pub fn of_file<R: Read + Seek>(mut r: R, max_px: u32) -> Result<Option<Vec<u8>>,
 
 /// Goes up when packages may give another icon than before; the server then reads them again.
 /// 1: one picture of at most 256 pixels. 2: every size, up to 512 pixels.
-pub const READER: i32 = 2;
+/// 3: XPM icons of Linux packages.
+pub const READER: i32 = 3;
 
 /// One size of an icon.
 #[derive(Debug, Clone, PartialEq, Eq)]

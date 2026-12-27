@@ -66,6 +66,7 @@ What MyDM does today: everything below is built and on `main`. What is planned, 
   - [Driver updates](#driver-updates)
   - [Business hours and update timing](#business-hours-and-update-timing)
   - [Ask before updates and restarts](#ask-before-updates-and-restarts)
+  - [Restarts for App Store installs](#restarts-for-app-store-installs)
   - [Roaming, metered networks and pauses](#roaming-metered-networks-and-pauses)
   - [Nightly cleanup](#nightly-cleanup)
   - [Storage budget](#storage-budget)
@@ -641,7 +642,7 @@ Your organization's wallpaper, lock screen, Windows screensaver, Windows "About"
 
 ### Icon styles
 
-MyDM's own icons in six sets: modern iOS (flat squircles), iOS classic (glossy tiles), Windows 7 (glossy shapes in several colours and gradients, no box), Metro (flat square tiles), Windows 11 (soft Fluent shapes) and Material (tonal circles, as Android's themed icons), plus one set per Linux desktop: GNOME (Adwaita), KDE Plasma (Breeze), Xfce (Tango), Cinnamon (Mint-Y) and MATE (Menta), picked automatically from the desktop each person runs, a retro Windows 3.1 set (32 x 32 pixels in 16 colours), a hand-drawn Comic set, a Wacky set with a cartoon person acting the icons out and a Blocks set of blocks with the symbol built from little cubes. Each set ships as one icon package; an overview of every icon is in the style guide. An admin can also replace any icon with a picture of their own, or the whole set with an icon package of their own, for the groups a policy reaches. The App Store's category icons (apps, office, development, graphics, media, internet, communication, security, utilities, education, games, science, AI and machine learning, business, health, travel, shopping, weather, sports, books) and status and app icons (store, compliant, not compliant, warning, error, information, notification, message, settings, camera, payment, phone, password, calendar, maps, news, photo, support, contacts, calculator, notes, IoT, network, files, mail, user, admin, install, uninstall, delete, permission, request, admin elevation, update, music, share, microphone, clipboard, text, add, keyboard, mouse, USB, services, emoji, switch, lock, unlock) come in every set, and the Windows tray menu, the native Windows 7/8/8.1 store (a list on 7, an icon grid on 8 and 8.1, as each OS's own store) and the sign-in account pictures use them; an admin picks the set per device group with a preview in the console, and the automatic choice suits each device. Rules for every style and for adding icons: [Icon styles](docs/design/icon-styles.md).
+MyDM's own icons in six sets: modern iOS (flat squircles), iOS classic (glossy tiles), Windows 7 (glossy shapes in several colours and gradients, no box), Metro (flat square tiles), Windows 11 (soft Fluent shapes) and Material (tonal circles, as Android's themed icons), plus one set per Linux desktop: GNOME (Adwaita), KDE Plasma (Breeze), Xfce (Tango), Cinnamon (Mint-Y) and MATE (Menta), picked automatically from the desktop each person runs, a retro Windows 3.1 set (32 x 32 pixels in 16 colours), a hand-drawn Comic set, a Wacky set with a cartoon person acting the icons out and a Blocks set of blocks with the symbol built from little cubes. Each set ships as one icon package; an overview of every icon is in the style guide. An admin can also replace any icon with a picture of their own, or the whole set with an icon package of their own, for the groups a policy reaches. The App Store's category icons (apps, office, development, graphics, media, internet, communication, security, utilities, education, games, science, AI and machine learning, business, health, travel, shopping, weather, sports, books) and status and app icons (store, compliant, not compliant, warning, error, information, notification, message, settings, camera, payment, phone, password, calendar, maps, news, photo, support, contacts, calculator, notes, IoT, network, files, mail, user, admin, install, uninstall, delete, permission, request, admin elevation, update, music, share, microphone, clipboard, text, add, keyboard, mouse, USB, services, emoji, switch, lock, unlock) come in every set, and the Windows tray menu, the native Windows 7/8/8.1 store (a list on 7, an icon grid on 8 and 8.1, as each OS's own store) and the sign-in account pictures use them; an admin picks the set per device group with a preview in the console, and the automatic choice suits each device. Rules for every style and for adding icons: [Icon styles](docs/design/icon-styles.md). Drivers, firmware and Windows updates in the App Store show the icon of their category (graphics card, sound, network, printer, security update and so on).
 
 <!-- os:icon-styles:begin -->
 Runs on the server: works the same for devices of every operating system.
@@ -651,7 +652,7 @@ Runs on the server: works the same for devices of every operating system.
 
 ### App store and install progress
 
-A full-screen company app store on every device (WinUI 3 on Windows, a web store from the tray on Linux, the agent app on Android), opened from **Open App Store** in the tray: every offered app, installed or not, with search, filters, categories and paging for thousands of apps; optionally unapproved apps from your feeds that people can request for an admin to approve. Install progress shows in each desktop's own notifications (Windows progress toast, KDE Plasma job view, GNOME, Xfce and Android notifications updated in place). Apps built for another processor (an x64-only package on an Arm64 Linux PC, an Arm APK on an x86 tablet) are left out of the store and never installed; the server reads each package's architecture when it publishes the policy. Guide with screenshots for every platform: [App store management](docs/APP-STORE.md#what-users-see).
+A full-screen company app store on every device (WinUI 3 on Windows, a web store from the tray on Linux, the agent app on Android), opened from **Open App Store** in the tray: every offered app, installed or not, with search, filters, categories and paging for thousands of apps; optionally unapproved apps from your feeds that people can request for an admin to approve. Install progress shows in each desktop's own notifications (Windows progress toast, KDE Plasma job view, GNOME, Xfce and Android notifications updated in place). Apps built for another processor (an x64-only package on an Arm64 Linux PC, an Arm APK on an x86 tablet) are left out of the store and never installed; the server reads each package's architecture when it publishes the policy. Guide with screenshots for every platform: [App store management](docs/APP-STORE.md#what-users-see). **History** lists what was installed, updated and removed on the device in the last year.
 
 <!-- os:app-store-and-install-progress:begin -->
 | Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
@@ -665,7 +666,7 @@ A full-screen company app store on every device (WinUI 3 on Windows, a web store
 
 ### Remove installed apps
 
-**Remove via policy** at any installed app, in the list of installed apps and on a device's page, also for apps that aren't in your catalog: choose the policy, see which devices it reaches, and its devices uninstall the app and keep it uninstalled. On Windows it covers programs with a silent uninstaller, on Linux and FreeBSD packages, on Android everything but system apps. MyDM's own agent can't be removed this way. Guide: [Remove an installed app through a policy](docs/WEB-ADMIN.md#remove-an-installed-app-through-a-policy).
+**Remove via policy** at any installed app, in the list of installed apps and on a device's page, also for apps that aren't in your catalog: choose the policy, see which devices it reaches, and its devices uninstall the app and keep it uninstalled. On Windows it covers programs with a silent uninstaller and, with switches you confirm once, those whose uninstaller asks questions; antivirus trials that refuse that (Norton, Avast, AVG, Kaspersky, ESET, McAfee) are left to the person at the PC, who opens the uninstaller from the MyDM menu; a policy template covers them all. On Linux and FreeBSD it covers packages, on Android everything but system apps. MyDM's own agent can't be removed this way. Guide: [Remove an installed app through a policy](docs/WEB-ADMIN.md#remove-an-installed-app-through-a-policy).
 
 <!-- os:remove-installed-apps:begin -->
 | Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
@@ -834,6 +835,18 @@ The device asks before an update closes an app somebody may be using, and before
 
 ![Ask before updates and restarts](docs/images/android-install-prompt-notification.png)
 <!-- os:ask-before-updates-and-restarts:end -->
+
+### Restarts for App Store installs
+
+An app from the App Store whose installer needs a restart waits for it and goes on after it. A setting makes the computer restart by itself after a warning, again while the system still asks for it (at most three more times), and on Windows, from Windows 7 on, finish before the sign-in, behind a full-screen view with a progress bar for the app and one for all apps. The same setting can sync at every start and install missing required apps and Windows updates before anyone signs in; a start with nothing to install isn't held up. The view always ends by itself. Design: [docs/design/restarts-for-app-store-installs.md](docs/design/restarts-for-app-store-installs.md); contract §71.
+
+<!-- os:restarts-for-app-store-installs:begin -->
+| Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
+| :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | — | — |
+
+**Guide:** [App store management](docs/APP-STORE.md) · **Setting types:** `desktop.startup_install@1`
+<!-- os:restarts-for-app-store-installs:end -->
 
 ### Roaming, metered networks and pauses
 

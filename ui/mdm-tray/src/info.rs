@@ -18,7 +18,12 @@ pub fn collect() -> Info {
         .and_then(|mut c| c.status())
         .ok();
     let sync = mdm_user_sync::summary::collect();
-    build(status.as_ref(), sync.as_ref(), chrono::Utc::now())
+    let mut info = build(status.as_ref(), sync.as_ref(), chrono::Utc::now());
+    info.views = Some(mdm_ui_core::view::menu(
+        mdm_ui_core::view::Place::Apps,
+        mdm_ui_core::view::AppView::Details,
+    ));
+    info
 }
 
 /// The tab to open for a requested id: that tab when the window has it, else the first.

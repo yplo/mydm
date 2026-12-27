@@ -46,9 +46,10 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `msi_icon.rs` | The icon of an MSI is that of a program it installs, out of the cabinet inside it: the one with the most different icons, which is the app itself rather than a tool beside it. |
 | `nsis.rs` | Installers made with NSIS: after the program comes a header and then every file, each behind its length, either packed together in one stream or one by one. |
 | `pe.rs` | The first icon group of a Windows program, put together as an `.ico` file, and how many different icons the program has. |
-| `raster.rs` | Pictures from packages and sites: PNG, WebP, `.ico`, bitmaps and SVG read into pixels, with every size checked before anything is decoded, and the finished icon written as a new PNG. |
+| `raster.rs` | Pictures from packages and sites: PNG, WebP, `.ico`, bitmaps, XPM and SVG read into pixels, with every size checked before anything is decoded, and the finished icon written as a new PNG. |
 | `sevenz.rs` | 7-Zip archives: a header at the end says how the files were packed. |
 | `svg.rs` | The gate every SVG passes before it is drawn. |
 | `vector.rs` | Android's vector drawings written as SVG, so resvg can draw them: groups, paths, clip paths and gradients. |
+| `xpm.rs` | XPM pictures, the older icon format of Linux desktops: C source text with a size line, a line per colour and a line per row, each in quotes. |
 | `zipped.rs` | Zip archives and APKs. |
 <!-- modules:end -->

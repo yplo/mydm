@@ -61,6 +61,13 @@ variables:
   - schema/app-icons/**/*
   - ui/assets/icon-packs/**/*
 
+# The native Linux apps (ui/mdm-linux, a workspace of their own that links GTK and Qt).
+.changes-linux-apps: &changes-linux-apps
+  - .gitlab-ci.yml
+  - ui/mdm-linux/**/*
+  - ui/mdm-ui-core/**/*
+  - server/crates/mdm-core/**/*
+
 # Web console (the image build also copies schema/ into its console stage).
 .changes-console: &changes-console
   - .gitlab-ci.yml
@@ -180,6 +187,25 @@ android:
   artifacts:
     paths: [android/app/build/outputs/apk/offline/debug/*.apk]
     expire_in: 2 weeks
+
+linux-apps:
+  stage: test
+  image: docker.io/library/rust:1-bookworm
+  rules:
+    - if: $CI_COMMIT_TAG
+    - changes: *changes-linux-apps
+  cache:
+    key: rust-linux-apps-$CI_COMMIT_REF_SLUG
+    fallback_keys: [rust-linux-apps-$CI_DEFAULT_BRANCH]
+    paths: *cargo-registry-paths
+  script:
+    - apt-get update -qq
+    - apt-get install -y -qq --no-install-recommends libgtk-4-dev libadwaita-1-dev qt6-base-dev qt6-declarative-dev >/dev/null
+    - rustup component add rustfmt clippy
+    - cd ui/mdm-linux
+    - cargo fmt --all -- --check
+    - cargo clippy --all-targets --locked -- -D warnings
+    - cargo test --locked
 
 console:
   stage: test

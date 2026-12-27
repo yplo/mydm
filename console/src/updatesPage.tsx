@@ -12,6 +12,7 @@ import { api } from "./api";
 import { Err, useLoad } from "./pages";
 import { Empty, Note, Section, Status } from "./ui";
 import { fmtDate, fmtDateTime, t, tn } from "./i18n";
+import { AgentVersion } from "./onDevices";
 import { Picker } from "./picker";
 import { once } from "./knownPicker";
 
@@ -246,9 +247,7 @@ function ReleasesSection({ ov, groups, busy, run }: { ov: Overview; groups: Grou
         <p className="small-text">
           {t("In use:")}{" "}
           {ov.versions.map((v) => (
-            <span key={`${v.platform}-${v.agent_version}`} className="tag">
-              {v.platform} {v.agent_version ?? "?"}: {tn(v.devices, "{n} device", "{n} devices")}
-            </span>
+            <AgentVersion key={`${v.platform}-${v.agent_version}`} v={v} />
           ))}
         </p>
       )}

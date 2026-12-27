@@ -66,6 +66,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `backend/SigninManager.java` | `android.user_signin@1` in offline mode (PLAN.md, "User sign-in on enrolled devices and kiosk hardening"). |
 | `backend/StorageJob.java` | The agent's storage job on Android, `mdm.agent_storage@1` (docs/design/storage-limits-and-logging-controls.md, "Agent storage job", "Android"). <p>Runs at the end of a round, at most once an hour. |
 | `backend/StoreAppIcons.java` | The icons policies name for their apps (`android.applications@1` `mdm.icon`, filled in by the server), so the store shows an app's own icon before it is installed (owner, 26 Dec 2026). |
+| `backend/StoreHistory.java` | Keeps the app store's history (`InstallHistory`) of the apps the policies name: `android.applications@1` and `android.play_app@1`. |
 | `backend/StoreIconOverrides.java` | The admin's own icon pictures and icon package (owner, 5 Dec 2026; `mdm.agent_ui@1 store_icon_overrides` and `store_icon_pack`): each is downloaded by its SHA-256 from the content store during the sync (checked by `HttpClient#download`) … |
 | `backend/TimeSettings.java` | `android.time@1` (docs/design/certificates-and-wpa-enterprise-802-1x-radius.md, "Build spec"): automatic date and time, and a fixed time zone. |
 | `backend/UpdateGate.java` | Business hours and activity holds on Android (`mdm.update_schedule@1`; docs/design/business-hours-and-activity-aware-updates.md). |
@@ -102,6 +103,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `ui/AgentActivity.java` | Base of the agent's screens: Material 3 (AppCompat, which Material Components need), dynamic colour from the wallpaper on Android 12+ where the device offers it (the brand colours otherwise), and the top app bar wired up. |
 | `ui/IconPacks.java` | The built-in icon sets, shipped as packages in the APK's assets (`icon-packs/<set>.mdmicons`, copied from `ui/assets/icon-packs` by the build; owner, 5 Dec 2026), read once per set and decoded per icon with a small memory cache. |
 | `ui/InstallConfirmActivity.java` | Shows Android's question whether to install an app in the work profile, opened by the agent's notification. |
+| `ui/InstallFailures.java` | Why an app didn't install, as the store, its history and the notifications say it. |
 | `ui/InstallNotifications.java` | App installs as a notification with a progress bar (PLAN.md, "Progress and notifications on devices"): downloading with sizes from Android's own `Formatter`, then checking and installing with an indeterminate bar, and a short result for … |
 | `ui/InstallPromptActivity.java` | Which app updates wait and whether the phone restarts, with <b>now</b>, <b>Later</b> and the deadline (`mdm.install_prompts@1`, contract §56). |
 | `ui/KioskActivity.java` | Kiosk home screen of single-app kiosks, and the basic grid of multi-app kiosks whose Launcher3 home screen kept crashing (docs/design/android-kiosk-launcher3.md, "Fallback to the basic grid"). |

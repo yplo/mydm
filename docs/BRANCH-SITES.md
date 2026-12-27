@@ -77,7 +77,7 @@ podman run -d --name mydm-edge --env-file edge.env -p 8081:8081 \
   -v mydm-edge:/var/lib/mdm/edge ghcr.io/yplo/mydm:latest
 ```
 
-At its first start the edge makes a key, sends a certificate request with the token and gets an edge certificate (or a bearer credential where the server has no edge CA yet). It then signs in with it, renews it at 70 % of its life, and checks the server for its site's files every 10 minutes (`MDM_EDGE_SYNC_SECS`). The token is only read at the first start; remove it from the env file afterwards. All edge variables are in [AGENTS.md §5](../AGENTS.md#5-build-run-and-test) and [server/README.md](../server/README.md).
+At its first start the edge makes a key, sends a certificate request with the token and gets an edge certificate (or a bearer credential where the server has no edge CA yet). It then signs in with it, renews it at 70 % of its life, and checks the server for its site's files every 10 minutes (`MDM_EDGE_SYNC_SECS`). The token is only read at the first start; remove it from the env file afterwards. All edge variables are in [ENVIRONMENT.md](ENVIRONMENT.md) and [server/README.md](../server/README.md).
 
 ### Moving off the old edge
 

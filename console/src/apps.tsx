@@ -3,19 +3,20 @@
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // Apps: the catalog and everything about apps in one place (docs/design/app-lifecycle-and-internal-app-store.md,
 // "Console flow"): Catalog (every app with its versions, approval rule and policies, and the views of what
-// waits for a person: versions to approve, groups behind, paused rollouts, App Store requests), Add apps (what
-// the feeds offer, the former Package browser), Installed, Web apps, App control and the agent packages.
+// waits for a person: versions to approve, groups behind, paused rollouts, App Store requests; and the apps
+// installed on devices, installedApps.tsx), Add apps (what
+// the feeds offer, the former Package browser), Web apps, App control and the agent packages.
 // Each app has its own page (#/app/<id>) with its uploaded versions, the feeds it is kept up to date from
 // (versions, approval, rollout) and the policies that use it.
 import { GamesPage } from "./games";
 import { ForceInstall } from "./forceInstall";
 import { Fragment, useEffect, useState } from "react";
-import { AppWindow, ChevronDown, ChevronRight, CircleSlash, CloudDownload, ExternalLink, FileMinus, FileSliders, Info, Link2, ListChecks, Pencil, Plus, RefreshCw, Save, Send, ShieldBan, ShieldCheck, Split, X, Zap } from "lucide-react";
+import { AppWindow, ChevronDown, ChevronRight, CircleSlash, CloudDownload, ExternalLink, FileMinus, FileSliders, Info, Pencil, Plus, RefreshCw, Save, Send, ShieldBan, ShieldCheck, Split, X, Zap } from "lucide-react";
 import { api } from "./api";
-import { AppIcon, InstalledIcon } from "./appIcon";
+import { AppIcon } from "./appIcon";
 import { ModeChoice } from "./policyAppRow";
 import { AgentPackagesPage } from "./agentPackages";
-import { ApkUpload, DesktopPackages, fail, InstalledApps, LinkPanel, Msg, useLoad, type Flash, type InstalledApp } from "./pages";
+import { ApkUpload, DesktopPackages, fail, Msg, useLoad, type Flash } from "./pages";
 import { Empty, Note, PlatformIcon, platformLabel, Section, Status } from "./ui";
 import { mayOpen } from "./navTree";
 import { fmtDateTime, t, tj, tn } from "./i18n";
@@ -44,7 +45,7 @@ import { catalogEntries, type Entry, type Family } from "./appFamilies";
 import { RowMenu, type MenuItem } from "./rowMenu";
 import { OtherPlatforms, PackageChoiceDialog, UntrackDialog } from "./trackedApps";
 import { isGuestTools } from "./virtualMachines";
-import { RemoveAppButton } from "./removeApp";
+import { InstalledApps } from "./installedApps";
 import { WaitingPackages } from "./packageJobs";
 
 type Go = (r: string) => void;
@@ -94,10 +95,10 @@ export interface CatalogApp {
 }
 
 /** The parts of Apps that are not the catalog (navTree.ts lists them in the sidebar). */
-const APP_PARTS = ["add", "installed", "games", "web", "control", "agent"];
+const APP_PARTS = ["add", "games", "web", "control", "agent"];
 
-/** The views of the catalog, at `#/apps/<view>`: what waits for a person. */
-const VIEWS = ["waiting", "behind", "paused", "requests"] as const;
+/** The views of the catalog, at `#/apps/<view>`: what devices have installed, and what waits for a person. */
+const VIEWS = ["installed", "waiting", "behind", "paused", "requests"] as const;
 type View = "" | (typeof VIEWS)[number];
 
 /** Old addresses of pages that moved under Apps, and where they go now (`null` = not an old one). */
@@ -125,8 +126,6 @@ export function AppsPage({ args, go, can }: { args: string[]; go: Go; can: (perm
   switch (APP_PARTS.find((x) => x === args[0])) {
     case "add":
       return <AddApps go={go} />;
-    case "installed":
-      return <InstalledApps go={go} />;
     case "games":
       return <GamesPage can={can} />;
     case "web":
@@ -137,7 +136,7 @@ export function AppsPage({ args, go, can }: { args: string[]; go: Go; can: (perm
     case "agent":
       return <AgentPackagesPage can={can} />;
     default:
-      return <Catalog go={go} can={can} view={VIEWS.find((v) => v === args[0]) ?? ""} />;
+      return <Catalog go={go} can={can} view={VIEWS.find((v) => v === args[0]) ?? ""} part={args[1]} />;
   }
 }
 
@@ -212,7 +211,7 @@ export interface AppBlock {
   published: boolean;
 }
 
-interface Moved {
+export interface Moved {
   id: string;
   name: string;
   version: number;
@@ -301,7 +300,7 @@ function VersionCell({ apps, open, outdated }: { apps: CatalogApp[]; open: OpenV
 
 /** The catalog: every app once, with its versions, approval rule and policies, filters, and actions for one app
  * or all that are ticked. The buttons on top open the lists of what waits for a person. */
-function Catalog({ go, can, view }: { go: Go; can: (perm: string) => boolean; view: View }) {
+function Catalog({ go, can, view, part }: { go: Go; can: (perm: string) => boolean; view: View; part?: string }) {
   const [apps, err, reloadApps] = useLoad<CatalogApp[]>("/apps");
   const [open, , reloadOpen] = useLoad<{ items: OpenVersion[] }>("/app-updates/versions?status=unapproved&limit=1000");
   const [outdated, , reloadOutdated] = useLoad<{ items: OutdatedApp[] }>("/app-updates/outdated");
@@ -486,7 +485,7 @@ function Catalog({ go, can, view }: { go: Go; can: (perm: string) => boolean; vi
       </td>
       <td>
         <span className="device-cell">
-          <PlatformIcon platform={a.platform} size={16} /> {platformLabel(a.platform)}
+          <PlatformIcon platform={a.platform} size={16} /> <span className="platform-name">{platformLabel(a.platform)}</span>
         </span>
       </td>
       <td>
@@ -556,7 +555,7 @@ function Catalog({ go, can, view }: { go: Go; can: (perm: string) => boolean; vi
           <td>
             {[...new Set(g.members.map((m) => m.platform))].map((p) => (
               <span key={p} className="device-cell">
-                <PlatformIcon platform={p} size={16} /> {platformLabel(p)}
+                <PlatformIcon platform={p} size={16} /> <span className="platform-name">{platformLabel(p)}</span>
               </span>
             ))}
           </td>
@@ -587,6 +586,7 @@ function Catalog({ go, can, view }: { go: Go; can: (perm: string) => boolean; vi
   const halted = (apps ?? []).flatMap((a) => a.sources ?? []).filter((s) => s.halted_reason).length;
   const count = {
     "": apps ? entries.length : undefined,
+    installed: undefined,
     waiting: open?.items.filter((v) => v.status === "ready" || v.status === "needs_review").length,
     behind: outdated?.items.length,
     paused: apps ? halted : undefined,
@@ -597,6 +597,7 @@ function Catalog({ go, can, view }: { go: Go; can: (perm: string) => boolean; vi
       {(
         [
           ["", t("All apps")],
+          ...(can("device.view") ? [["installed", t("On devices")]] : []),
           ["waiting", t("Waiting for approval")],
           ["behind", t("Behind in a group")],
           ["paused", t("Rollout paused")],
@@ -613,6 +614,7 @@ function Catalog({ go, can, view }: { go: Go; can: (perm: string) => boolean; vi
     return (
       <>
         {strip}
+        {view === "installed" && <InstalledApps go={go} can={can} start={part} onAdded={reload} />}
         {view === "waiting" && <WaitingVersions onChanged={reload} />}
         {view === "behind" && (outdated?.items.length === 0 ? <Section title={t("Behind the approved version")} icon={Send}><Empty icon={ShieldCheck}>{t("Every device group has the newest approved versions.")}</Empty></Section> : <OutdatedApps stamp={null} onChanged={reload} />)}
         {view === "paused" && <PausedRollouts sources={apps?.flatMap((a) => a.sources ?? []) ?? null} />}
@@ -639,20 +641,20 @@ function Catalog({ go, can, view }: { go: Go; can: (perm: string) => boolean; vi
         }
       >
         <Err msg={err} />
-        {apps && (apps.length > 0 || show === "seen") && (
+        {apps && apps.length > 0 && (
           <div className="row filters">
             <input aria-label={t("Filter apps")} placeholder={t("Filter by name or package")} value={q} onChange={(e) => setQ(e.target.value)} />
-            {(platforms.length > 1 || show === "seen") && (
+            {platforms.length > 1 && (
               <select aria-label={t("Platform")} value={platform} onChange={(e) => setPlatform(e.target.value)}>
                 <option value="">{t("All platforms")}</option>
-                {(show === "seen" ? ALL_PLATFORMS : platforms).map((p) => (
+                {platforms.map((p) => (
                   <option key={p} value={p}>
                     {platformLabel(p)}
                   </option>
                 ))}
               </select>
             )}
-            {show !== "seen" && (apps ?? []).some((a) => appCategoryKey(a.category)) && (
+            {(apps ?? []).some((a) => appCategoryKey(a.category)) && (
               <select aria-label={t("Category")} value={category} onChange={(e) => setCategory(e.target.value)}>
                 <option value="">{t("All categories")}</option>
                 {categoryCounts(apps ?? [], (a) => appCategoryKey(a.category), appCategoryLabel(apps ?? [], (a) => a.category)).map((c) => (
@@ -662,7 +664,7 @@ function Catalog({ go, can, view }: { go: Go; can: (perm: string) => boolean; vi
                 ))}
               </select>
             )}
-            {show !== "seen" && policiesUsed.length > 0 && (
+            {policiesUsed.length > 0 && (
               <select aria-label={t("Policy")} value={policy} onChange={(e) => setPolicy(e.target.value)}>
                 <option value="">{t("All policies")}</option>
                 {policiesUsed.map(([id, name]) => (
@@ -676,43 +678,39 @@ function Catalog({ go, can, view }: { go: Go; can: (perm: string) => boolean; vi
               <option value="">{t("All apps")}</option>
               <option value="blocked">{t("Blocked")}</option>
               <option value="unused">{t("Not in a policy")}</option>
-              <option value="seen">{t("Seen on devices, not in the catalog")}</option>
             </select>
           </div>
         )}
         <Msg msg={msg} />
-        {show === "seen" && <SeenOnDevices q={q} platform={platform} go={go} onAdded={reload} />}
-        {show !== "seen" && (
-          <SelectionBar
-            count={ticked.length}
-            onPage={ticked.filter((e) => paged.page.some((g) => g.key === e.key)).length}
-            onClear={() => setPicked(new Map())}
-            matching={groups.length}
-            onAll={isPicked(pageApps) ? () => pick(groups.flatMap((g) => g.members), true) : undefined}
-          >
-            {mayPublish && (
-              <>
-                <button className="primary" onClick={() => setBulk("add")}>
-                  <Plus size={16} aria-hidden="true" /> {t("Add to policy")}
-                </button>
-                <button onClick={() => setBulk("remove")}>
-                  <FileMinus size={16} aria-hidden="true" /> {t("Remove from policy")}
-                </button>
-              </>
-            )}
-            {mayRule && (
-              <button onClick={() => setBulk("rule")}>
-                <ShieldCheck size={16} aria-hidden="true" /> {t("Approval rule")}
+        <SelectionBar
+          count={ticked.length}
+          onPage={ticked.filter((e) => paged.page.some((g) => g.key === e.key)).length}
+          onClear={() => setPicked(new Map())}
+          matching={groups.length}
+          onAll={isPicked(pageApps) ? () => pick(groups.flatMap((g) => g.members), true) : undefined}
+        >
+          {mayPublish && (
+            <>
+              <button className="primary" onClick={() => setBulk("add")}>
+                <Plus size={16} aria-hidden="true" /> {t("Add to policy")}
               </button>
-            )}
-            {mayUrgent && (
-              <button className="danger" onClick={() => setBulk("urgent")}>
-                <Zap size={16} aria-hidden="true" /> {t("Urgent deployment")}
+              <button onClick={() => setBulk("remove")}>
+                <FileMinus size={16} aria-hidden="true" /> {t("Remove from policy")}
               </button>
-            )}
-          </SelectionBar>
-        )}
-        {show !== "seen" && groups.length > 0 && (
+            </>
+          )}
+          {mayRule && (
+            <button onClick={() => setBulk("rule")}>
+              <ShieldCheck size={16} aria-hidden="true" /> {t("Approval rule")}
+            </button>
+          )}
+          {mayUrgent && (
+            <button className="danger" onClick={() => setBulk("urgent")}>
+              <Zap size={16} aria-hidden="true" /> {t("Urgent deployment")}
+            </button>
+          )}
+        </SelectionBar>
+        {groups.length > 0 && (
           <div className="table-scroll">
             <table className="app-catalog">
               <thead>
@@ -723,7 +721,9 @@ function Catalog({ go, can, view }: { go: Go; can: (perm: string) => boolean; vi
                     </th>
                   )}
                   <th>{t("App")}</th>
-                  <th>{t("Platform")}</th>
+                  <th>
+                    <span className="platform-name">{t("Platform")}</span>
+                  </th>
                   <th>{t("Versions")}</th>
                   <th>{t("Approval of new versions")}</th>
                   <th>{t("Policies")}</th>
@@ -736,8 +736,8 @@ function Catalog({ go, can, view }: { go: Go; can: (perm: string) => boolean; vi
             </table>
           </div>
         )}
-        {show !== "seen" && paged.pager}
-        {apps?.length === 0 && show !== "seen" && (
+        {paged.pager}
+        {apps?.length === 0 && (
           <Empty icon={AppWindow}>
             {tj("No apps yet. {add} from your feeds or upload a package.", {
               add: (
@@ -748,10 +748,10 @@ function Catalog({ go, can, view }: { go: Go; can: (perm: string) => boolean; vi
             })}
           </Empty>
         )}
-        {apps && apps.length > 0 && show !== "seen" && groups.length === 0 && <Empty icon={AppWindow}>{t("No apps match.")}</Empty>}
-        {apps?.length === 0 && show !== "seen" && (
+        {apps && apps.length > 0 && groups.length === 0 && <Empty icon={AppWindow}>{t("No apps match.")}</Empty>}
+        {apps?.length === 0 && (
           <p className="hint">
-            <button className="link" onClick={() => setShow("seen")}>
+            <button className="link" onClick={() => go("apps/installed/new")}>
               {t("Show apps seen on devices")}
             </button>
           </p>
@@ -791,134 +791,6 @@ function Catalog({ go, can, view }: { go: Go; can: (perm: string) => boolean; vi
   );
 }
 
-const ALL_PLATFORMS = ["windows", "linux", "android", "freebsd"];
-
-/** The catalog's "Seen on devices" filter: apps devices report that no catalog app stands for and
- * no feed package is linked to (`GET /api/v1/installed-apps?not_in_catalog=true`). **Add to catalog**
- * files one without a feed (`POST /api/v1/installed-apps/catalog`), **Link to package** tracks it from a
- * feed, and **Block** adds it and puts it on its platform's block list. */
-function SeenOnDevices({ q, platform, go, onAdded }: { q: string; platform: string; go: Go; onAdded: () => void }) {
-  const [search, setSearch] = useState("");
-  useEffect(() => {
-    const id = setTimeout(() => setSearch(q.trim()), 300);
-    return () => clearTimeout(id);
-  }, [q]);
-  const params = new URLSearchParams({ not_in_catalog: "true" });
-  if (platform) params.set("platform", platform);
-  if (search) params.set("q", search);
-  const [rows, err, reload] = useLoad<InstalledApp[]>(`/installed-apps?${params}`);
-  const paged = usePaged(rows, "seenApps");
-  const [linking, setLinking] = useState<string | null>(null);
-  const [busy, setBusy] = useState("");
-  const [msg, setMsg] = useState<Flash>(null);
-  const key = (a: InstalledApp) => `${a.platform}/${a.app_key}`;
-  const toCatalog = (a: InstalledApp) => api.post<{ app: CatalogApp }>("/installed-apps/catalog", { platform: a.platform, app_key: a.app_key });
-  const add = async (a: InstalledApp) => {
-    setBusy(key(a));
-    try {
-      const r = await toCatalog(a);
-      onAdded();
-      go(`app/${r.app.id}`);
-    } catch (e) {
-      setMsg(fail(e));
-      setBusy("");
-    }
-  };
-  const block = async (a: InstalledApp) => {
-    if (!confirm(t("Block {name} on {platform} devices? It goes on a block list, and the policies that use the list get a new version.", { name: a.name, platform: platformLabel(a.platform) }))) return;
-    setBusy(key(a));
-    try {
-      const { app } = await toCatalog(a);
-      const r = await api.post<{ list_name: string; published: boolean; policies: Moved[] }>(`/apps/${app.id}/block`, {});
-      setMsg(blockResult(app.name, r.list_name, r.published, r.policies, true));
-      onAdded();
-      reload();
-    } catch (e) {
-      setMsg(fail(e));
-    } finally {
-      setBusy("");
-    }
-  };
-  return (
-    <>
-      <p className="hint">{t("Apps devices report that the catalog doesn't hold yet. Add one to give it details, put it in a policy or block it; link it to a feed package to keep it up to date.")}</p>
-      <Err msg={err} />
-      <Msg msg={msg} />
-      {rows && rows.length === 0 && <Empty icon={ListChecks}>{t("Every app devices report is in the catalog.")}</Empty>}
-      {rows && rows.length > 0 && (
-        <div className="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>{t("App")}</th>
-                <th>{t("Platform")}</th>
-                <th>{t("Devices")}</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {paged.page.map((a) => (
-                <Fragment key={key(a)}>
-                  <tr>
-                    <td>
-                      <span className="device-cell">
-                        <InstalledIcon platform={a.platform} name={a.name} icon={a.icon} />
-                        <strong>{a.name}</strong>
-                      </span>
-                      {a.publisher && <div className="muted small-text">{a.publisher}</div>}
-                      <div className="mono small-text">{a.app_key}</div>
-                    </td>
-                    <td>
-                      <span className="device-cell">
-                        <PlatformIcon platform={a.platform} size={16} /> {platformLabel(a.platform)}
-                      </span>
-                    </td>
-                    <td>
-                      {a.devices}
-                      {a.versions.length > 1 && <div className="muted small-text">{tn(a.versions.length, "{n} version", "{n} versions")}</div>}
-                    </td>
-                    <td>
-                      <div className="row">
-                        <button disabled={busy === key(a)} onClick={() => void add(a)}>
-                          <Plus size={16} aria-hidden="true" /> {t("Add to catalog")}
-                        </button>
-                        {(a.platform === "windows" || a.platform === "linux") && (
-                          <button onClick={() => setLinking(linking === key(a) ? null : key(a))}>
-                            <Link2 size={16} aria-hidden="true" /> {t("Link to package")}
-                          </button>
-                        )}
-                        <button disabled={busy === key(a)} onClick={() => void block(a)} title={t("Stop this app from running on devices")}>
-                          <ShieldBan size={16} aria-hidden="true" /> {t("Block")}
-                        </button>
-                        <RemoveAppButton app={a} />
-                      </div>
-                    </td>
-                  </tr>
-                  {linking === key(a) && (
-                    <tr>
-                      <td colSpan={4}>
-                        <LinkPanel
-                          app={a}
-                          onDone={() => {
-                            setLinking(null);
-                            onAdded();
-                            reload();
-                          }}
-                        />
-                      </td>
-                    </tr>
-                  )}
-                </Fragment>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {paged.pager}
-    </>
-  );
-}
-
 /** Add apps: from the feeds, from an application template, or by uploading a package. */
 function AddApps({ go }: { go: Go }) {
   const [feeds] = useLoad<Feed[]>("/app-feeds");
@@ -943,10 +815,11 @@ function Err({ msg }: { msg: string | null }) {
 export function AddToPolicyDialog({ app, go, onClose, onDone }: { app: CatalogApp; go: Go; onClose: () => void; onDone: () => void }) {
   const [policies] = useLoad<{ id: string; name: string; managed_group_id?: string | null }[]>("/policies");
   const src = app.sources?.[0];
-  const installOnly = installOnlyKind(src?.feed_kind) || app.platform === "android";
+  const installOnly = installOnlyKind(src?.feed_kind);
+  const android = app.platform === "android";
   const [policy, setPolicy] = useState("");
-  const guest = !installOnly && isGuestTools(app.name, src?.package_id);
-  const [mode, setMode] = useState(installOnly ? "install" : guest ? "vm" : "upgrade");
+  const guest = !installOnly && !android && isGuestTools(app.name, src?.package_id);
+  const [mode, setMode] = useState(installOnly || android ? "install" : guest ? "vm" : "upgrade");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<Flash>(null);
   const [added, setAdded] = useState<{ id: string; name: string } | null>(null);
@@ -1001,7 +874,7 @@ export function AddToPolicyDialog({ app, go, onClose, onDone }: { app: CatalogAp
           </select>
         </label>
         {!installOnly && (
-          <ModeChoice modes={guest ? ["upgrade", "install", "store", "vm"] : ["upgrade", "install", "store"]} value={mode} onChange={setMode} />
+          <ModeChoice modes={android ? ["install", "store"] : guest ? ["upgrade", "install", "store", "vm"] : ["upgrade", "install", "store"]} value={mode} onChange={setMode} />
         )}
         <div className="row">
           <button className="primary" disabled={!policy || busy} onClick={add}>

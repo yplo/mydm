@@ -11,7 +11,7 @@ use mdm_core::local::{AdminAccess, Compliance, Status, StoreState, UpdatePrompt}
 use mdm_core::removal::{RemovalStatus, RequestState};
 use mdm_ui_core::i18n::{tr, trf};
 use mdm_ui_core::{prompt, text, Client};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
@@ -103,6 +103,9 @@ const ACTIVITY_EVERY: Duration = Duration::from_secs(60);
 /// How often the admin rights state is asked for (the agent runs a check each time).
 const ADMIN_EVERY: Duration = Duration::from_secs(30);
 
+/// How often the person is reminded of a program only its maker's tool can remove.
+const TOOLS_EVERY: Duration = Duration::from_secs(24 * 3600);
+
 /// A sync the user asked for, and what the status looked like then.
 struct Asked {
     at: Instant,
@@ -125,6 +128,8 @@ pub fn run(cmds: Receiver<Cmd>, emit: impl Fn(Event)) {
     let mut seen_blocks: BTreeSet<String> = BTreeSet::new();
     // Messages from IT already shown (ids), in case the service can't record it.
     let mut seen_messages: BTreeSet<String> = BTreeSet::new();
+    // Programs to remove with their maker's tool: when each was last mentioned.
+    let mut tools_told: BTreeMap<String, Instant> = BTreeMap::new();
     // The question before updates and restarts: when it was shown, and which one is on screen.
     let mut prompts = prompt::Shown::default();
     let mut prompt_open: Option<String> = None;
@@ -144,6 +149,25 @@ pub fn run(cmds: Receiver<Cmd>, emit: impl Fn(Event)) {
                 if let Some(c) = client.as_mut() {
                     let _ = c.message_shown(&m.id);
                 }
+            }
+        }
+        for w in now.iter().flat_map(|s| &s.removal_tools) {
+            if tools_told
+                .get(&w.program)
+                .is_none_or(|t| t.elapsed() >= TOOLS_EVERY)
+            {
+                tools_told.insert(w.program.clone(), Instant::now());
+                let names: [(&str, &dyn std::fmt::Display); 2] =
+                    [("program", &w.program), ("maker", &w.maker)];
+                emit(Event::Notify {
+                    title: trf("Your IT department wants {program} removed", &names),
+                    body: if w.maker.is_empty() {
+                        trf("Choose \"Remove {program}\" in the MyDM menu and follow its uninstaller. Windows asks for an administrator first.", &names)
+                    } else {
+                        trf("Choose \"Remove {program}\" in the MyDM menu and follow {maker}'s removal tool. Windows asks for an administrator first.", &names)
+                    },
+                    warning: true,
+                });
             }
         }
         blocked_changes(last.as_ref(), now.as_ref(), &mut seen_blocks, first, &emit);
@@ -249,10 +273,12 @@ pub fn run(cmds: Receiver<Cmd>, emit: impl Fn(Event)) {
             }
         }
         // Every second while a round or an install runs, so progress bars move smoothly.
-        let busy = now
-            .as_ref()
-            .is_some_and(|s| s.syncing || s.apps.iter().any(|a| a.state == StoreState::Installing))
-            || asked.is_some()
+        let busy = now.as_ref().is_some_and(|s| {
+            s.syncing
+                || s.apps
+                    .iter()
+                    .any(|a| a.state == StoreState::Installing && a.restart.is_none())
+        }) || asked.is_some()
             || std::mem::take(&mut installing_asked);
         last = now;
         match cmds.recv_timeout(if busy { EVERY_BUSY } else { EVERY }) {
@@ -670,8 +696,17 @@ fn notify_changes(
     // App store installs that finished.
     if let Some(b) = before {
         for a in &now.apps {
-            let was = b.apps.iter().find(|x| x.id == a.id).map(|x| x.state);
-            if was != Some(StoreState::Installing) {
+            let before = b.apps.iter().find(|x| x.id == a.id);
+            if a.restart.is_some() && before.is_some_and(|x| x.restart.is_none()) {
+                let (title, body) = text::restart_notice(a);
+                emit(Event::Notify {
+                    title,
+                    body,
+                    warning: false,
+                });
+                continue;
+            }
+            if before.map(|x| x.state) != Some(StoreState::Installing) {
                 continue;
             }
             match a.state {

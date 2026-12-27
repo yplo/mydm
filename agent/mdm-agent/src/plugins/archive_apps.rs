@@ -105,6 +105,14 @@ pub(super) fn installed(sys: &dyn Sys, entry: &str) -> Option<String> {
     }
 }
 
+/// The version of a required app that isn't there in that version.
+pub(super) fn due(sys: &dyn Sys, value: &Value) -> Option<String> {
+    let s = Spec::parse(value).ok().filter(|s| !s.removes())?;
+    let v = value["version"].as_str().unwrap_or_default();
+    let there = installed(sys, &entry(&s.folder));
+    (there.as_deref() != Some(v)).then(|| v.to_string())
+}
+
 fn key(sha: &str, s: &Spec) -> String {
     let what = match s.kind {
         Kind::Zip => format!("zip:{}", s.root),

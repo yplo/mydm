@@ -96,7 +96,7 @@ pub struct Request {
     /// `request_approval`: the block (`BlockedItem::id`) the user asks to be allowed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub block_id: Option<String>,
-    /// `store_list`, `store_catalog`: search text (every word must match).
+    /// `store_list`, `store_catalog`, `store_history`: search text (every word must match).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub query: Option<String>,
     /// `store_list`: only apps of this category.
@@ -105,10 +105,10 @@ pub struct Request {
     /// `store_list`: which apps (default all).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filter: Option<crate::store::StoreFilter>,
-    /// `store_list`, `store_catalog`: first item of the page.
+    /// `store_list`, `store_catalog`, `store_history`: first item of the page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offset: Option<u32>,
-    /// `store_list`, `store_catalog`: page size (`store::MAX_PAGE` at most).
+    /// `store_list`, `store_catalog`, `store_history`: page size (`store::MAX_PAGE` at most).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
     /// `store_request`: the unapproved package asked for.
@@ -246,6 +246,9 @@ pub enum Op {
     SyncNow,
     /// Install (or update) an app the policy offers in the app store; `id` names it.
     InstallApp,
+    /// Restart the computer now, while an app of the store waits for it (`StoreApp::restart`;
+    /// `others_ok` once the person was told that others are signed in). Added 25 Dec 2026.
+    RestartNow,
     /// Temporary admin rights: what the calling user may ask for and their current request.
     AdminStatus,
     /// Ask for temporary admin rights for the calling user (`minutes`, `reason`).
@@ -280,6 +283,9 @@ pub enum Op {
     /// The app store, one page (`query`, `category`, `filter`, `offset`, `limit`): apps the
     /// policy offers, installed or not (crate::store).
     StoreList,
+    /// What was installed, updated and removed in the last year, one page (`query`, `offset`,
+    /// `limit`; contract §72, added 26 Dec 2026). Older services answer `unsupported`.
+    StoreHistory,
     /// Unapproved apps from the server's feed catalogues (`query`, `offset`, `limit`), only while
     /// the policy lets this device list them. Needs the server; answers `unavailable` offline.
     StoreCatalog,
@@ -394,6 +400,9 @@ pub struct Response {
     /// `store_list`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub store: Option<crate::store::StorePage>,
+    /// `store_history`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history: Option<crate::store::HistoryPage>,
     /// `store_catalog`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub catalog: Option<crate::store::CatalogPage>,
@@ -603,6 +612,15 @@ pub struct StoreApp {
     pub state: StoreState,
     #[serde(default)]
     pub detail: Option<String>,
+    /// `failed`: `detail` in words a store can translate, for the common reasons (added 27 Dec
+    /// 2026, only in `store_list`; older agents leave it out and clients show `detail`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<crate::store_failure::Reason>,
+    /// `failed`: nothing tries it at the moment, because the next try waits (for the server's
+    /// approval, the allowed hours or a download); `detail` is why the last one failed (added 27
+    /// Dec 2026, only for `required` apps).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub retry_waits: bool,
     /// While `installing`: how far the agent got (added 1 Dec 2026; older agents leave it out and
     /// clients then show an indeterminate bar).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -625,10 +643,57 @@ pub struct StoreApp {
     /// The catalogue app (`mdm.app_id`), so unapproved listings can leave out what is offered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_id: Option<String>,
+    /// Asked for, and the computer has to restart (added 25 Dec 2026). The state stays
+    /// `installing`, which is what older clients show.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restart: Option<StoreRestart>,
     /// The organization installs it by itself (added 26 Dec 2026, only in `store_list`): shown so
     /// people see what they have, without a button. `install_app` refuses it. While it isn't
     /// installed its state is `available`, or `installing` with the progress.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub required: bool,
+}
+
+/// What a restart does for an app of the store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StoreRestart {
+    /// It is installed; the restart finishes it.
+    Finish,
+    /// It can't be installed before a restart; the agent tries again after it.
+    Retry,
+    #[serde(other)]
+    Unknown,
+}
+
+/// Apps being installed right after a restart, before anyone signs in
+/// (`desktop.startup_install@1`): what the full-screen view shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartupInstall {
+    /// The apps' names.
+    pub names: Vec<String>,
+    /// The view closes then at the latest; the installation goes on behind it.
+    pub until: DateTime<Utc>,
+    /// How many of `names` are done.
+    #[serde(default)]
+    pub done: u32,
+    /// The app being installed now, how far it is, and for how many seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<InstallProgress>,
+    #[serde(default)]
+    pub seconds: u64,
+    /// The installs are through: the agent looks whether Windows still asks for a restart.
+    #[serde(default)]
+    pub checking: bool,
+    /// The computer restarts again now: which of at most `restarts_max` further restarts it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restarting: Option<u32>,
+    #[serde(default)]
+    pub restarts_max: u32,
+    /// Apps and updates the policy requires are among them, not only what someone asked for.
+    #[serde(default)]
     pub required: bool,
 }
 
@@ -791,6 +856,14 @@ pub struct Status {
     /// while the policy doesn't allow them, and from older agents).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub removal: Option<crate::removal::RemovalStatus>,
+    /// The agent finishes app store installs before the sign-in (added 25 Dec 2026).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub startup_install: Option<StartupInstall>,
+    /// Windows: programs the policy removes that only their maker's removal tool can, opened by
+    /// the person here (`windows.remove_apps@1` `removal_tools`, added 25 Dec 2026; older
+    /// services leave it out).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removal_tools: Vec<crate::removal_tools::Waiting>,
 }
 
 /// A message from IT waiting for the person (contract §60).
@@ -1140,6 +1213,7 @@ pub fn setting_title(setting_type: &str) -> String {
         "desktop.time" => "Time and time zone",
         "desktop.applications" => "Managed apps",
         "desktop.store_app" => "App store",
+        "desktop.startup_install" => "Restarts for App Store installs",
         "desktop.app_upgrade" => "App upgrades",
         "desktop.credential_rotation" => "Local admin password",
         "linux.directory_signin" => "Sign-in with directory accounts",

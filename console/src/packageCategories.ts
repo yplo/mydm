@@ -28,6 +28,9 @@ export function categoryLabel(kind: string): string {
     case "weather": return t("Weather");
     case "sports": return t("Sports");
     case "books": return t("Books and documentation");
+    case "file_transfer": return t("File transfer");
+    case "cloud_storage": return t("Cloud storage");
+    case "remote_control": return t("Remote control");
     case "none": return t("Other");
     default: return kind;
   }

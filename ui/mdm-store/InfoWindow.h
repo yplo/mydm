@@ -28,17 +28,22 @@ namespace MyDMStore
         void ShowTab();
         winrt::Microsoft::UI::Xaml::UIElement Hero(JsonObject const& tab);
         winrt::Microsoft::UI::Xaml::UIElement Row(JsonObject const& row, bool first);
+        winrt::Microsoft::UI::Xaml::UIElement AppCell(JsonObject const& row);
         winrt::fire_and_forget Act(std::wstring action, std::wstring link);
 
         winrt::Microsoft::UI::Xaml::Window window;
         winrt::Microsoft::UI::Xaml::Controls::NavigationView nav{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::ScrollViewer scroll;
+        winrt::Microsoft::UI::Xaml::Controls::DropDownButton look{ nullptr };
         winrt::Microsoft::UI::Xaml::DispatcherTimer refresh;
         JsonObject info{ nullptr };
         std::wstring current;
         Pictures pictures;
         // The sections of the Settings page the person folded.
         std::set<std::wstring> folded;
+        // How the apps are shown, and whether the person chose it in this window.
+        AppView view = AppView::Details;
+        bool viewed = false;
         bool busy = false;
         // **Only on this PC** is ticked: switches apply to this device only.
         bool here = false;

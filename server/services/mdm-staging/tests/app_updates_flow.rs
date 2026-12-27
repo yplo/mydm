@@ -1908,6 +1908,7 @@ async fn installed_app_linked_to_a_feed_package(pool: PgPool) {
         up.value
     );
     assert_eq!(up.value["version"], "1.3.0");
+    assert_eq!(up.value["remove_user_copies"], true, "{}", up.value);
     assert!(up.value.get("action").is_none());
     assert!(up.value["mdm"]["sha256"].is_string());
     // Twice is refused; another mode in another policy is fine.
@@ -2012,6 +2013,21 @@ async fn installed_app_linked_to_a_feed_package(pool: PgPool) {
     assert_eq!(
         names(&a),
         ["Early", "Everyone", "Keep apps current", "Store"]
+    );
+    // Installed on every device, an app for everyone also replaces people's own copies (§70).
+    let (_, pv) = admin(
+        &app,
+        Method::GET,
+        &format!(
+            "/api/v1/policies/{}/versions/1",
+            pol3["id"].as_str().unwrap()
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(
+        pv["policy"]["settings"][0]["value"]["remove_user_copies"], true,
+        "{pv}"
     );
     // Guest tools for virtual machines only (contract §49.4): MyDM knows the hypervisor from the
     // package, and refuses to guess for any other app.

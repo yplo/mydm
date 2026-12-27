@@ -11,8 +11,8 @@ written into the lab's own database where a real machine would be needed (boot s
 items, bans, last-seen dates). Names, serials and addresses are made up.
     LAB=<folder> API=… DEVICE_API=… DB=mdm_docs_lab python server/deploy/lab-docs-more-seed.py [part …]
 Parts (default all but the last two): names inventory locations usb people sync netboot bans reports
-idle, ransomware (just before its pictures: open incidents put a warning on every page) and
-ransomware_closed; apps and office_apps
+drivers firmware idle, ransomware (just before its pictures: open incidents put a warning on every page) and
+ransomware_closed; apps, office_apps and rpm_app
 (the Apps pages; staging needs a few minutes to fetch the new versions afterwards).
 """
 import datetime
@@ -344,14 +344,102 @@ def office_apps():
 
 def drivers():
     """Hardware the Microsoft Update Catalog knows: staging finds real drivers for it."""
-    def pci(vendor, device, name, cls, provider, version, date):
+    def pci(vendor, device, name, cls, provider, version, date, rev=""):
         hw = f"PCI\\VEN_{vendor}&DEV_{device}"
-        return {"instance_id": hw + r"\3&11583659&0&FE", "name": name, "class": cls, "hardware_ids": [hw],
+        return {"instance_id": hw + r"\3&11583659&0&FE", "name": name, "class": cls, "hardware_ids": [hw + rev, hw] if rev else [hw],
                 "driver": {"inf": "oem7.inf", "provider": provider, "version": version, "date": date, "signer": "Microsoft Windows Hardware Compatibility Publisher"}}
     net = pci("8086", "15BC", "Intel(R) Ethernet Connection (7) I219-V", "Net", "Intel", "12.18.9.23", "2021-10-05")
-    lan = pci("10EC", "8168", "Realtek PCIe GbE Family Controller", "Net", "Realtek", "10.50.511.2021", "2021-05-11")
+    lan = pci("10EC", "8168", "Realtek PCIe GbE Family Controller", "Net", "Realtek", "10.50.511.2021", "2021-05-11", "&REV_15")
     for host, devices in {"FIN-LT-014": [net], "ENG-WS-022": [net, lan], "HR-DT-008": [lan], "LOBBY-KIOSK-01": [lan], "SALES-LT-031": [net]}.items():
         dev(host, "POST", "/inventory", {"sections": {"pnp_devices": {"devices": devices}}})
+
+
+def firmware():
+    """Made-up parts and releases: the Linux Vendor Firmware Service has none for them, so the list
+    counts as just read and staging leaves it alone for a day."""
+    dock, laptop = str(uuid.uuid5(uuid.NAMESPACE_DNS, "dock.example")), str(uuid.uuid5(uuid.NAMESPACE_DNS, "laptop.example"))
+    sql(f"""INSERT INTO firmware_catalog_status (tenant_id, checked_at, ok_at, newest_release_at, components, signer)
+            VALUES ('{TENANT}', now(), now(), now() - interval '1 day', 1482, 'Linux Vendor Firmware Service')
+            ON CONFLICT (tenant_id) DO UPDATE SET checked_at = now(), ok_at = now(), error = NULL;""")
+    def rel(rid, name, vendor, guid, version, urgency, days, size, notes):
+        sql(f"""INSERT INTO firmware_releases (tenant_id, release_id, component_id, name, vendor, guids, version, version_format,
+                    urgency, released_at, notes, cab_digest, size)
+                VALUES ('{TENANT}', '{rid}', '{rid}', '{name}', '{vendor}', '{{{guid}}}', '{version}', 'triplet', '{urgency}',
+                    now() - interval '{days} days', '{notes}', '{sha(rid)}', {size}) ON CONFLICT (tenant_id, release_id) DO UPDATE SET listed = true;""")
+    rel("com.example.dock100", "Example Dock 100", "Example Peripherals", dock, "1.2.4", "high", 25, 1_887_436,
+        "Fixes displays that stay dark after sleep.")
+    rel("com.example.laptop", "Laptop system firmware", "Example Computers", laptop, "1.19.1", "critical", 39, 18_874_368,
+        "Security fixes for the start of the computer.")
+    def part(name, vendor, guid, version, restart):
+        return {"name": name, "vendor": vendor, "guids": [guid], "version": version, "version_format": "triplet",
+                "updatable": True, "needs_restart": restart}
+    d = part("Example Dock 100", "Example Peripherals", dock, "1.2.2", False)
+    l = part("Laptop system firmware", "Example Computers", laptop, "1.18.0", True)
+    for host, parts in {"eng-lt-07": [d, l], "eng-build-03": [d], "web-rocky-01": [d]}.items():
+        dev(host, "POST", "/inventory", {"sections": {"firmware": {"answered": True, "devices": parts}}})
+    group = next(x["device_group_id"] for x in items("/devices?limit=200") if x["hostname"] == "eng-lt-07")
+    # Approving needs an address; without one afterwards, staging never tries to fetch it.
+    sql("UPDATE firmware_releases SET url = 'https://firmware.invalid/dock.cab' WHERE release_id = 'com.example.dock100';")
+    adm("POST", "/firmware/approve", {"release_id": "com.example.dock100", "group_id": group, "action": "install"})
+    sql("UPDATE firmware_releases SET url = NULL;")
+
+
+def rpm_app():
+    """htop from EPEL 9, tracked, approved, in a policy of its own and applied by the Rocky server.
+    Run it twice: staging needs a few minutes to fetch the package in between."""
+    feed = next(f for f in items("/app-feeds") if f["name"].startswith("EPEL 9"))
+    src = next((s for s in items("/app-updates/sources") if s["package_id"] == "htop" and s["feed_id"] == feed["id"]), None)
+    if not src:
+        adm("POST", "/app-updates/sources", {"feed_id": feed["id"], "package_id": "htop", "name": "htop", "approval": "automatic",
+                                             "quarantine_days": 0, "min_watch_hours": 0})
+        return
+    if not src["approved_version"]:
+        return print("  htop has no approved version yet")
+    if any(p["name"] == "Server tools" for p in items("/policies")):
+        return
+    group = adm("POST", "/device-groups", {"name": "Rocky servers"})["id"]
+    policy = adm("POST", "/policies", {"name": "Server tools", "description": "Tools every Rocky server gets."})["id"]
+    adm("POST", f"/app-updates/sources/{src['id']}/add-to-policy", {"policy_id": policy, "mode": "install"})
+    latest = next(p["latest_version"] for p in items("/policies") if p["id"] == policy)
+    assign(group, policy, latest)
+    # A device's group comes with its enrollment; here it changes afterwards.
+    sql(f"UPDATE devices SET device_group_id = '{group}' WHERE id = '{FLEET['web-rocky-01']['id']}';")
+
+
+def packages_waiting():
+    """Large packages of the catalog, back in the queue as on a busy server (just before the picture:
+    the reasons are the server's own, their next turn is a day away)."""
+    adm("PATCH", "/settings", {"values": {"app_icons.large_mb": 60}})
+    pick = """SELECT DISTINCT ON (a.name) a.name, v.sha256 FROM app_upstream_versions v JOIN app_sources s ON s.id = v.source_id
+              JOIN apps a ON a.id = s.app_id JOIN content_blobs b ON b.sha256 = v.sha256
+              WHERE a.name IN ('LibreOffice', 'Wireshark', 'GIMP', 'Nextcloud') AND b.size > 60000000 ORDER BY a.name, b.size DESC"""
+    sql(f"""DELETE FROM package_jobs;
+            INSERT INTO package_jobs (tenant_id, package, state, queued_at, not_before)
+            SELECT '{TENANT}', p.sha256, CASE p.name WHEN 'LibreOffice' THEN 'memory' WHEN 'GIMP' THEN 'busy' ELSE 'queued' END,
+                   now() - CASE p.name WHEN 'LibreOffice' THEN interval '95 minutes' WHEN 'GIMP' THEN interval '40 minutes'
+                                ELSE interval '12 minutes' END, now() + interval '1 day' FROM ({pick}) p;
+            UPDATE package_icons SET checked_at = NULL WHERE package IN (SELECT package FROM package_jobs);""")
+
+
+def packages_waiting_closed():
+    adm("PATCH", "/settings", {"values": {"app_icons.large_mb": None}})
+    sql("UPDATE package_icons SET checked_at = now() WHERE package IN (SELECT package FROM package_jobs); DELETE FROM package_jobs;")
+
+
+def break_glass():
+    """The emergency account, used last night: a warning on every page until break_glass_closed."""
+    user = str(uuid.uuid5(uuid.NAMESPACE_DNS, "break-glass.example"))
+    sql(f"""INSERT INTO admin_users (id, tenant_id, username, display, password_hash, role, require_phishing_resistant, created_by,
+                                     break_glass, password_set_at)
+            VALUES ('{user}', '{TENANT}', 'emergency', 'Emergency account', 'none', 'owner', false, 'user:grace.lim', true,
+                    now() - interval '60 days') ON CONFLICT DO NOTHING;
+            INSERT INTO break_glass_uses (id, tenant_id, user_id, username, session_id, session_expires_at, address, used_at)
+            VALUES (gen_random_uuid(), '{TENANT}', '{user}', 'emergency', gen_random_uuid(), now() - interval '7 hours', '192.0.2.40',
+                    now() - interval '8 hours');""")
+
+
+def break_glass_closed():
+    sql("DELETE FROM break_glass_uses; DELETE FROM admin_users WHERE break_glass;")
 
 
 def idle():
@@ -396,9 +484,10 @@ def ransomware_closed():
         adm("POST", f"/devices/{i['device_id']}/ransomware/incidents/{i['id']}/resolve", {"resolution": "test"})
 
 
-PARTS = [names, inventory, locations, usb, people, sync, netboot, bans, reports, drivers, idle]
+PARTS = [names, inventory, locations, usb, people, sync, netboot, bans, reports, drivers, firmware, idle]
 # Open incidents put a warning on every page, so these run only when named, for their own pictures.
-LATER = [apps, office_apps, android_agent, approval, approval_closed, reinstall, ransomware, ransomware_closed]
+LATER = [apps, office_apps, rpm_app, android_agent, approval, approval_closed, reinstall, ransomware, ransomware_closed,
+         packages_waiting, packages_waiting_closed, break_glass, break_glass_closed]
 wanted = sys.argv[1:]
 for part in PARTS + LATER:
     if part.__name__ in wanted or (not wanted and part in PARTS):

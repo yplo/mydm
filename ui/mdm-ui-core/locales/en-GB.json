@@ -22,5 +22,6 @@
   "{name} is blocked by your organization.": "{name} is blocked by your organisation.",
   "{name} isn't on your organization's list of allowed apps.": "{name} isn't on your organisation's list of allowed apps.",
   "This device has not reached your organization since {date}. Connect it to the internet, or ask your IT department. Your settings stay in force.": "This device has not reached your organisation since {date}. Connect it to the internet, or ask your IT department. Your settings stay in force.",
-  "Everything your organization set up is in place": "Everything your organisation set up is in place"
+  "Everything your organization set up is in place": "Everything your organisation set up is in place",
+  "Managed by your organization": "Managed by your organisation"
 }

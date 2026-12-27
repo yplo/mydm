@@ -9,7 +9,8 @@ branch test server of `lab.sh up removeapps`. Lab VMs only: it uninstalls progra
 A second agent copy with its own state folder enrolls through an SSH reverse tunnel. Windows: staging
 gets Notepad++ (EXE) and PuTTY (MSI) from winget, a policy installs them, then each is removed through
 `POST /installed-apps/remove`; a made-up program with a quiet uninstall command is removed again after it
-came back, and one without stays and is reported. Also checks that the settings in the signed-in user's
+came back, and one without stays and is reported. For a made-up McAfee program its maker's removal tool
+is downloaded, checked and offered, never started. Also checks that the settings in the signed-in user's
 `%APPDATA%\\Notepad++` survive an uninstaller run by the agent. Linux: the package `tree`, installed from
 the distribution, removed, put back by hand and removed again. Prints PASS / FAIL lines and a total, and
 cleans up whatever happened.
@@ -113,10 +114,10 @@ def installed(name):
     return vm(f"Get-ItemProperty '{UN}\\*','{UN32}\\*' -ErrorAction SilentlyContinue | Where-Object DisplayName -like '{name}' | ForEach-Object {{ $_.DisplayName }}")
 
 
-def seen(name):
-    """The app as the server lists it: its key and full name."""
+def seen(name, kind=""):
+    """The app as the server lists it: its key and full name. Other lab VMs may have it as another kind."""
     for a in get(f"/installed-apps?platform={osname}&include_os=true&q=" + urllib.parse.quote(name)):
-        if a["name"].lower().startswith(name.lower()):
+        if a["name"].lower().startswith(name.lower()) and a["app_key"].startswith(kind):
             return a
     return None
 
@@ -129,13 +130,13 @@ def remove(app, **extra):
     return api("/installed-apps/remove", {"platform": osname, "app_key": app["app_key"], "policy_id": pol, "move_groups": True, **extra})
 
 
-def fake(key, name, quiet):
+def fake(key, name, quiet, uninstall=r"C:\Windows\System32\whoami.exe"):
     """A made-up program: its uninstaller is a command that deletes its own entry."""
     k = UN.replace("HKLM:", "HKLM") + "\\" + key
-    q = f"New-ItemProperty $k -Name QuietUninstallString -Value 'reg.exe delete {k} /f' | Out-Null; " if quiet else ""
+    q = f"New-ItemProperty $k -Name QuietUninstallString -Value 'C:\\Windows\\System32\\reg.exe delete {k} /f' | Out-Null; " if quiet else ""
     vm(f"$k = '{UN}\\{key}'; New-Item $k -Force | Out-Null; New-ItemProperty $k -Name DisplayName -Value '{name}' | Out-Null; "
        f"New-ItemProperty $k -Name DisplayVersion -Value '1.0' | Out-Null; {q}"
-       "New-ItemProperty $k -Name UninstallString -Value 'C:\\Windows\\System32\\whoami.exe' | Out-Null")
+       f"New-ItemProperty $k -Name UninstallString -Value '{uninstall}' | Out-Null")
 
 
 def track(package, name):
@@ -183,10 +184,74 @@ def windows():
     ok(not installed("PuTTY*"), "PuTTY (MSI, found without its version) is gone")
     ok(not installed("Lab Quiet Tool*"), "the program with a quiet command is gone")
     ok(installed("Lab Loud Tool*") and "no silent uninstaller" in out, "the one without stays, and the agent says why")
+    asks()
+    tool()
     ok(vm("Get-Content $env:APPDATA\\Notepad++\\mine.txt") == "keep", "the user's Notepad++ settings are still there")
     fake("LabQuietTool", "Lab Quiet Tool 1.0", True)
     sync()
     ok(not installed("Lab Quiet Tool*"), "put back, it is removed at the next sync")
+
+
+# VLC's EXE installer as winget lists it. Installed by hand: winget's own choice for the policy is the MSI.
+VLC = ("https://download.videolan.org/pub/videolan/vlc/3.0.24/win64/vlc-3.0.24-win64.exe",
+       "D711E1E1FE52052748C39080C7DCE63F6B7E4C315EFEDF1774A3F1957B782FF3")
+
+
+def asks():
+    """Programs whose uninstaller asks questions (design, Part 2): VLC with /S, and two that must stay."""
+    got = vm(f"$f = Join-Path $env:TEMP 'vlc-setup.exe'; Invoke-WebRequest -UseBasicParsing '{VLC[0]}' -OutFile $f; "
+             f"if ((Get-FileHash $f).Hash -eq '{VLC[1]}') {{ Start-Process $f -ArgumentList '/S' -Wait; 'installed' }} else {{ 'another file' }}; Remove-Item $f")
+    if not ok("installed" in got and installed("VLC media player"), f"VLC's own installer put it on the PC ({got[-60:]})"):
+        return
+    vm(r"New-Item -ItemType Directory -Force C:\LabOpen | Out-Null; Copy-Item C:\Windows\System32\whoami.exe C:\LabOpen\uninstall.exe; "
+       r"icacls C:\LabOpen /grant '*S-1-5-32-545:(OI)(CI)M' | Out-Null; New-Item -ItemType Directory -Force 'C:\Program Files\LabDeaf' | Out-Null; "
+       r"Copy-Item C:\Windows\System32\whoami.exe 'C:\Program Files\LabDeaf\uninstall.exe'")
+    fake("LabOpenTool", "Lab Open Tool", False, r"C:\LabOpen\uninstall.exe")
+    fake("LabDeafTool", "Lab Deaf Tool", False, r"C:\Program Files\LabDeaf\uninstall.exe")
+    enroll(group)
+    s, r = remove(seen("VLC media player"), dry_run=True)
+    ok(r["uninstallers"]["asks"] == 1 and r["suggested_switches"] == ["/S"], f"the preview asks for switches and knows them: {r['suggested_switches']}")
+    s, r = remove(seen("VLC media player"))
+    sync()
+    ok(s == 201 and installed("VLC media player"), "without switches VLC stays")
+    s, r = remove(seen("VLC media player"), switches=["/S"])
+    ok(s == 201, "the switches are added to that removal")
+    for name in ("Lab Open Tool", "Lab Deaf Tool"):
+        remove(seen(name), switches=["/S"])
+    t = time.time()
+    out = sync()
+    ok(not installed("VLC*"), f"VLC is gone ({int(time.time() - t)} s)")
+    ok(vm(r"Test-Path 'C:\Program Files\VideoLAN\VLC\vlc.exe'") == "False", "and its files")
+    ok("ordinary users can change" in out and installed("Lab Open Tool"), "an uninstaller people can change is refused")
+    ok("still installed" in out and installed("Lab Deaf Tool"), "one that ignores the switch is reported")
+    ok("tried again after a day" in sync(), "and not run again in the next round")
+
+
+def tool():
+    """McAfee's real removal tool is fetched, checked and offered for a made-up program; nobody opens it."""
+    path = r"C:\Program Files\MyDM\RemovalTools\MCPR.exe"
+    fake("LabMcAfee", "McAfee Lab Test", False)
+    enroll(group)
+    a = seen("McAfee Lab Test")
+    s, r = remove(a, dry_run=True)
+    ok(r.get("removal_tool") == "McAfee", f"the preview offers McAfee's tool: {r.get('removal_tool')}")
+    if not any(t["copy"] for t in get("/removal-tools")["items"]):  # the lab server may hold it from an earlier run
+        s, r = remove(a, removal_tool=True)
+        ok(s == 400 and "downloading" in str(r), f"the first time, the server says it is downloading ({s})")
+    c = wait("McAfee's tool", lambda: next((t["copy"] for t in get("/removal-tools")["items"] if t["copy"] and t["copy"]["status"] in ("stored", "failed")), None), 10)
+    if not ok(c and c["status"] == "stored", f"staging downloaded it from McAfee: {c}"):
+        return
+    s, r = remove(a, removal_tool=True)
+    ok(s == 201, f"then the policy takes it ({s})")
+    out = sync()
+    ok("removal tool" in out and "pending" in out.lower(), "the setting is pending: somebody has to finish the tool")
+    ok(vm(f"(Get-FileHash '{path}').Hash").lower() == c["sha256"], "the tool is on the PC, the very file the server has")
+    acl = vm(f"(Get-Acl '{path}').Access | Where-Object {{ $_.IdentityReference -match 'Users|Everyone|Authenticated' }} | ForEach-Object {{ $_.FileSystemRights }}")
+    ok("Write" not in acl and "Modify" not in acl and "FullControl" not in acl, f"ordinary users can't change it: {acl!r}")
+    ok(not vm("(Get-Process MCPR -ErrorAction SilentlyContinue).Id"), "and nothing started it")
+    vm(f"Remove-Item '{UN}\\LabMcAfee'")
+    sync()
+    ok(vm(f"Test-Path '{path}'") == "False", "once the program is gone, the tool is deleted")
 
 
 def linux():
@@ -199,7 +264,8 @@ def linux():
     try:
         ok(vm(has) == "1", "tree installed from the distribution")
         enroll(group)
-        a = seen("tree")
+        kind = "deb:" if apt else "rpm:"
+        a = seen("tree", kind)
         ok(remove(a, dry_run=True)[0] == 409, "a command-line tool counts as a part of the system")
         get("/installed-apps/catalog", {"platform": osname, "app_key": a["app_key"]})
         s, r = remove(a, dry_run=True)
@@ -212,7 +278,7 @@ def linux():
         ok(vm(has) == "1", "put back by hand")
         sync()
         ok(vm(has) == "0", "and removed at the next sync")
-        lib = seen("libc6" if apt else "glibc")
+        lib = seen("libc6" if apt else "glibc", kind)
         ok(lib and remove(lib, dry_run=True)[0] == 409, "a system package is refused")
     finally:
         vm(("sudo apt-get remove -y -q" if apt else "sudo dnf remove -y -q") + " tree >/dev/null 2>&1")
@@ -238,11 +304,11 @@ try:
 finally:
     try:
         if WIN:
-            vm(f"Get-ItemProperty '{UN}\\*','{UN32}\\*' -ErrorAction SilentlyContinue | Where-Object {{ $_.DisplayName -like 'Notepad++*' -or $_.DisplayName -like 'PuTTY release*' }} | "
+            vm(f"Get-ItemProperty '{UN}\\*','{UN32}\\*' -ErrorAction SilentlyContinue | Where-Object {{ $_.DisplayName -like 'Notepad++*' -or $_.DisplayName -like 'PuTTY release*' -or $_.DisplayName -like 'VLC media player*' }} | "
                "ForEach-Object { if ($_.QuietUninstallString) { cmd.exe /c $_.QuietUninstallString } elseif ($_.PSChildName -like '{*') { "
-               "Start-Process msiexec.exe -ArgumentList '/x', $_.PSChildName, '/qn', '/norestart' -Wait } }; "
-               f"Remove-Item '{UN}\\LabQuietTool','{UN}\\LabLoudTool' -ErrorAction SilentlyContinue; "
-               f"Remove-Item -Recurse -Force '{DIR}','{BIN}',\"$env:APPDATA\\Notepad++\" -ErrorAction SilentlyContinue")
+               "Start-Process msiexec.exe -ArgumentList '/x', $_.PSChildName, '/qn', '/norestart' -Wait } elseif ($_.DisplayName -like 'VLC*') { Start-Process $_.UninstallString.Trim('\"') -ArgumentList '/S' -Wait } }; "
+               f"Remove-Item '{UN}\\LabQuietTool','{UN}\\LabLoudTool','{UN}\\LabOpenTool','{UN}\\LabDeafTool','{UN}\\LabMcAfee' -ErrorAction SilentlyContinue; "
+               f"Remove-Item -Recurse -Force '{DIR}','{BIN}','C:\\LabOpen','C:\\Program Files\\LabDeaf',\"$env:APPDATA\\Notepad++\" -ErrorAction SilentlyContinue")
             print("  left:", installed("Notepad++*") or "-", installed("PuTTY*") or "-", installed("Lab * Tool*") or "-", flush=True)
         else:
             vm(f"sudo rm -rf {DIR} {BIN} /run/mdm-removeapps.sock")

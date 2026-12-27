@@ -8,6 +8,7 @@
 //! search makes staging reach the internet, and a tracked app is tenant-wide. Reading needs
 //! `app.view`; device counts follow the caller's device-group scope.
 
+use crate::app_arch::ANDROID_TYPE;
 use crate::AppState;
 use axum::{
     extract::{Path, Query, State},
@@ -1204,13 +1205,44 @@ fn rpm_list_name(id: &str) -> &str {
 
 /// Alpine and FreeBSD packages have their own setting types (older agents report them unsupported
 /// rather than failing on an unknown package format), with no app store or upgrade-only variant.
+/// Android's covers installing and offering, by its `installType`.
 pub(crate) fn own_setting_type(feed_kind: &str) -> Option<&'static str> {
     match mdm_feeds::FeedKind::parse(feed_kind) {
         mdm_feeds::FeedKind::Alpine => Some("linux.apk_package@1"),
         mdm_feeds::FeedKind::Freebsd => Some("freebsd.pkg_package@1"),
+        mdm_feeds::FeedKind::Fdroid => Some(ANDROID_TYPE),
         _ => None,
     }
 }
+
+/// How an Android app lands on phones in each mode; the other modes are for PCs.
+pub(crate) fn android_install_type(mode: &str) -> ApiResult<&'static str> {
+    match mode {
+        "install" => Ok("FORCE_INSTALLED"),
+        "store" => Ok("AVAILABLE"),
+        _ => Err(ApiError::BadRequest(
+            "an Android app goes into a policy to be installed or offered in the App Store \
+             (mode install or store)"
+                .into(),
+        )),
+    }
+}
+
+/// Refuse a mode that no version of a feed's apps can take, before an app waits for its first one.
+pub(crate) fn check_mode(feed_kind: &str, mode: &str) -> ApiResult<()> {
+    if !matches!(mode, "install" | "upgrade" | "store" | "vm") {
+        return Err(ApiError::BadRequest(MODES.into()));
+    }
+    match own_setting_type(feed_kind) {
+        Some(ANDROID_TYPE) => android_install_type(mode).map(|_| ()),
+        Some(_) if mode != "install" => Err(ApiError::BadRequest(INSTALL_ONLY.into())),
+        _ => Ok(()),
+    }
+}
+
+const INSTALL_ONLY: &str =
+    "Alpine and FreeBSD packages, zip files and single programs can only be \
+                            added to install (mode install)";
 
 /// The setting type of a version that `desktop.applications@1` can't carry: by its feed, or
 /// because it has no installer.
@@ -1225,6 +1257,10 @@ pub(crate) fn version_setting_type(feed_kind: &str, value: &Value) -> Option<&'s
 pub(crate) fn platforms_of(value: &Value) -> Vec<mdm_core::platform::Platform> {
     if crate::archive_apps::is_archive(value) {
         return vec![mdm_core::platform::Platform::Windows];
+    }
+    // Only Android values name their package this way (`android.applications@1`).
+    if value.get("packageName").is_some() {
+        return vec![mdm_core::platform::Platform::Android];
     }
     platforms_for_format(value.get("format").and_then(Value::as_str))
 }
@@ -1297,10 +1333,11 @@ impl std::fmt::Display for Refused {
 /// Whether a setting of a policy is about this catalog app: it installs, offers, upgrades or (a
 /// blocked Android package) keeps it away.
 pub(crate) fn is_for(s: &mdm_core::policy::Setting, app_id: &str, package: Option<&str>) -> bool {
-    (crate::app_updates::ROLLOUT_TYPES.contains(&s.setting_type.as_str())
+    ((crate::app_updates::ROLLOUT_TYPES.contains(&s.setting_type.as_str())
+        || s.setting_type == crate::play::SETTING_TYPE)
         && s.value.pointer("/mdm/app_id").and_then(Value::as_str) == Some(app_id))
         || (package.is_some()
-            && s.setting_type == "android.applications@1"
+            && s.setting_type == ANDROID_TYPE
             && s.value.get("packageName").and_then(Value::as_str) == package)
 }
 
@@ -1310,11 +1347,20 @@ pub(crate) fn refused(
     app_id: Uuid,
     new: &mdm_core::policy::Setting,
 ) -> Option<Refused> {
-    let package = (new.setting_type == "android.applications@1")
+    // One setting per Android package, whether its APK comes from here or from Google Play.
+    let android = |s: &mdm_core::policy::Setting| {
+        [ANDROID_TYPE, crate::play::SETTING_TYPE].contains(&s.setting_type.as_str())
+    };
+    let package = android(new)
         .then(|| new.value.get("packageName").and_then(Value::as_str))
         .flatten();
     let app_id = app_id.to_string();
-    if settings.iter().any(|s| is_for(s, &app_id, package)) {
+    if settings.iter().any(|s| {
+        is_for(s, &app_id, None)
+            || (package.is_some()
+                && android(s)
+                && s.value.get("packageName").and_then(Value::as_str) == package)
+    }) {
         return Some(Refused::Has);
     }
     // Installed and removed in turns otherwise (docs/design/remove-installed-apps.md).
@@ -1368,13 +1414,12 @@ pub(crate) async fn app_setting(
     // Versions converted before staging did this itself.
     mdm_core::msi::for_all_users(&mut value);
     let own = version_setting_type(&src.feed_kind, &value);
+    let android = own == Some(ANDROID_TYPE);
+    let install_type = android.then(|| android_install_type(mode)).transpose()?;
     let setting_type = match mode {
+        _ if android => ANDROID_TYPE,
         "upgrade" | "store" | "vm" | "runtime" if own.is_some() => {
-            return Err(ApiError::BadRequest(
-                "Alpine and FreeBSD packages, zip files and single programs can only be added to \
-                 install (mode install)"
-                    .into(),
-            ))
+            return Err(ApiError::BadRequest(INSTALL_ONLY.into()))
         }
         "install" => own.unwrap_or("desktop.applications@1"),
         "upgrade" => "desktop.app_upgrade@1",
@@ -1386,7 +1431,21 @@ pub(crate) async fn app_setting(
     let o = value
         .as_object_mut()
         .ok_or_else(|| ApiError::Internal(anyhow::anyhow!("setting is not an object")))?;
+    // An app for everyone replaces people's own copies (docs/design/install-scope-mismatch.md).
+    if matches!(mode, "install" | "upgrade")
+        && matches!(o.get("format").and_then(Value::as_str), Some("msi" | "exe"))
+    {
+        o.insert("remove_user_copies".into(), json!(true));
+    }
     match mode {
+        // The app's category is filled in at publish, else the template's.
+        _ if android => {
+            o.insert("installType".into(), json!(install_type));
+            let mdm = o.get_mut("mdm").and_then(Value::as_object_mut);
+            if let (Some(m), Some(c)) = (mdm, category.filter(|c| !c.is_empty())) {
+                m.entry("category").or_insert(json!(c));
+            }
+        }
         "install" => {
             o.insert("action".into(), json!("install"));
         }
@@ -1539,6 +1598,26 @@ pub(crate) async fn add_app_setting(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_mode_fits_the_feeds_packages() {
+        for (feed, mode, ok) in [
+            ("fdroid", "install", true),
+            ("fdroid", "store", true),
+            ("fdroid", "upgrade", false),
+            ("fdroid", "vm", false),
+            ("alpine", "install", true),
+            ("alpine", "store", false),
+            ("winget_github", "upgrade", true),
+            ("winget_github", "runtime", false),
+        ] {
+            assert_eq!(super::check_mode(feed, mode).is_ok(), ok, "{feed} {mode}");
+        }
+        assert_eq!(
+            super::platforms_of(&serde_json::json!({"packageName": "org.x"})),
+            vec![mdm_core::platform::Platform::Android]
+        );
+    }
+
     #[test]
     fn dnf_list_lines_give_package_names() {
         assert_eq!(super::rpm_list_name("htop.x86_64"), "htop");

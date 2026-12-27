@@ -1,0 +1,20 @@
+[package]
+name = "mdm-linux-common"
+description = "What the native Linux apps share: the agent calls and the words for an app's state"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# What the GTK 4 apps (GNOME, Xfce) share on top.
+gtk = ["dep:gtk"]
+
+[dependencies]
+# The oldest supported desktop is Debian 12 (GTK 4.8): nothing newer.
+gtk = { package = "gtk4", version = "0.9", features = ["v4_8"], optional = true }
+mdm-core = { path = "../../../server/crates/mdm-core", features = ["packs-from-tray"] }
+mdm-ui-core = { path = "../../mdm-ui-core" }
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+serde_json = "1"

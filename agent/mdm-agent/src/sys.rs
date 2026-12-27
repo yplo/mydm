@@ -178,6 +178,18 @@ pub trait Sys: Send + Sync {
     fn boot_time(&self) -> Option<u64> {
         Some(sysinfo::System::boot_time())
     }
+    /// Names this start of the computer: the same until it really restarts. Never the boot time,
+    /// which moves when the clock is set. Windows overrides this with a key that lives only as
+    /// long as the running kernel (so a fast startup, which finishes nothing, keeps it).
+    fn boot_id(&self) -> Option<String> {
+        let kernel = self
+            .read_string(Path::new("/proc/sys/kernel/random/boot_id"))
+            .ok()
+            .flatten()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        kernel.or_else(|| self.boot_time().map(|t| t.to_string()))
+    }
     /// Set the system clock (contract §33.3). Windows overrides this with `SetSystemTime`; on
     /// Unix systems `date` sets it (GNU `-s @secs`, BSD `-f %s secs`) and `hwclock` writes it to
     /// the hardware clock where there is one (FreeBSD's kernel does that itself).
@@ -247,6 +259,21 @@ pub trait Sys: Send + Sync {
     fn run_env(&self, program: &str, args: &[&str], env: &[(&str, &str)]) -> io::Result<Output> {
         let _ = (program, args, env);
         Err(io::Error::new(io::ErrorKind::Unsupported, "run_env"))
+    }
+    /// Whether only administrators can change a program, the folders above it and its uninstall
+    /// entry (crate::uninstall_guard); the error is written for the admin.
+    fn admins_only(&self, _program: &str, _entry: &str) -> Result<(), String> {
+        Err("this can only be checked on Windows".into())
+    }
+    /// Start a program's uninstaller directly and wait until it ended and `gone` says its entry is
+    /// away, or its time is up; everything it started ends with it (crate::uninstall_guard).
+    fn run_uninstaller(
+        &self,
+        _program: &str,
+        _args: &[String],
+        _gone: &dyn Fn() -> bool,
+    ) -> io::Result<crate::uninstall_guard::Ended> {
+        Err(io::Error::new(io::ErrorKind::Unsupported, "Windows only"))
     }
     /// `key` like `HKLM\SOFTWARE\Policies\…`.
     fn reg_get(&self, key: &str, name: &str) -> io::Result<Option<RegValue>>;
@@ -558,6 +585,10 @@ impl Sys for OsSys {
         crate::script_exec::signed_in_sessions()
     }
     #[cfg(windows)]
+    fn boot_id(&self) -> Option<String> {
+        crate::store_restart::windows_boot_id()
+    }
+    #[cfg(windows)]
     fn battery_percent(&self) -> Option<u32> {
         use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
         let mut s: SYSTEM_POWER_STATUS = unsafe { std::mem::zeroed() };
@@ -837,6 +868,19 @@ impl Sys for OsSys {
             trace,
             helpers,
         ))
+    }
+    #[cfg(windows)]
+    fn admins_only(&self, program: &str, entry: &str) -> Result<(), String> {
+        crate::uninstall_guard::check(program, entry)
+    }
+    #[cfg(windows)]
+    fn run_uninstaller(
+        &self,
+        program: &str,
+        args: &[String],
+        gone: &dyn Fn() -> bool,
+    ) -> io::Result<crate::uninstall_guard::Ended> {
+        crate::uninstall_guard::run(program, args, gone)
     }
     fn run_spawning(&self, program: &str, args: &[&str]) -> io::Result<Output> {
         use std::io::{Read, Seek};
@@ -1147,6 +1191,8 @@ pub struct FakeSys {
     /// The Windows domain the PC is in, and the computer name set for the next start.
     pub domain: Mutex<Option<String>>,
     pub computer_name: Mutex<Option<String>>,
+    /// Programs ordinary users can change ([`Sys::admins_only`]).
+    pub changeable: Mutex<Vec<String>>,
 }
 
 impl FakeSys {
@@ -1204,6 +1250,7 @@ impl FakeSys {
             busy: Default::default(),
             domain: Default::default(),
             computer_name: Default::default(),
+            changeable: Default::default(),
         }
     }
     /// A local HTTP API at `endpoint` answers `path` with `body`.
@@ -1253,6 +1300,24 @@ impl FakeSys {
 }
 
 impl Sys for FakeSys {
+    fn admins_only(&self, program: &str, _entry: &str) -> Result<(), String> {
+        if self.changeable.lock().unwrap().iter().any(|p| p == program) {
+            return Err(format!("ordinary users can change {program}"));
+        }
+        Ok(())
+    }
+    fn run_uninstaller(
+        &self,
+        program: &str,
+        args: &[String],
+        _gone: &dyn Fn() -> bool,
+    ) -> io::Result<crate::uninstall_guard::Ended> {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        Ok(crate::uninstall_guard::Ended {
+            code: self.run(program, &args)?.code,
+            timed_out: false,
+        })
+    }
     fn desktop_sessions(&self) -> Vec<u32> {
         self.desktops.lock().unwrap().clone()
     }

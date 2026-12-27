@@ -1441,12 +1441,12 @@ export function AppUpdateDetail({ id, embedded, go }: { id: string; embedded?: b
       {s.feed_kind === "helm" ? (
         <p className="hint">{t("A chart updates Helm apps that are already installed: open a device that has the app and choose Manage under Inventory.")}</p>
       ) : (
-        <AddToPolicy sourceId={s.id} name={s.name} packageId={s.package_id} onDone={done} installOnly={installOnlyKind(s.feed_kind) || isArchive(d.versions.find((v) => v.setting)?.setting)} go={go} />
+        <AddToPolicy sourceId={s.id} name={s.name} packageId={s.package_id} onDone={done} android={s.feed_kind === "fdroid"} installOnly={installOnlyKind(s.feed_kind) || isArchive(d.versions.find((v) => v.setting)?.setting)} go={go} />
       )}
       {deps && <NeedsSection id={id} name={s.name} d={deps} onDone={done} />}
       {d.installed && d.installed.length > 0 && (
         <Section title={t("On devices")} icon={Users} fold={{ id: "app-devices", closed: true, summary: tn(d.installed.reduce((n, x) => n + x.devices, 0), "{n} device", "{n} devices") }}>
-          <OnDevices installed={d.installed} />
+          <OnDevices installed={d.installed} sourceId={id} />
         </Section>
       )}
       {d.rollouts.length > 0 && (
@@ -2232,11 +2232,11 @@ export function Blocklist() {
 }
 
 /** Put a tracked app in a policy: on every device, only where installed, or in the app store. */
-function AddToPolicy({ sourceId, name, packageId, onDone, installOnly, go }: { sourceId: string; name: string; packageId?: string; onDone: (m: Flash) => void; installOnly?: boolean; go?: (r: string) => void }) {
+function AddToPolicy({ sourceId, name, packageId, onDone, installOnly, android, go }: { sourceId: string; name: string; packageId?: string; onDone: (m: Flash) => void; installOnly?: boolean; android?: boolean; go?: (r: string) => void }) {
   const [policies] = useLoad<{ id: string; name: string }[]>("/policies");
   const [policy, setPolicy] = useState("");
-  const guest = !installOnly && isGuestTools(name, packageId);
-  const [mode, setMode] = useState(installOnly ? "install" : guest ? "vm" : "upgrade");
+  const guest = !installOnly && !android && isGuestTools(name, packageId);
+  const [mode, setMode] = useState(installOnly || android ? "install" : guest ? "vm" : "upgrade");
   const [added, setAdded] = useState<{ id: string; name: string } | null>(null);
   const add = async () => {
     try {
@@ -2262,7 +2262,7 @@ function AddToPolicy({ sourceId, name, packageId, onDone, installOnly, go }: { s
             ))}
           </select>
         </label>
-        <ModeChoice modes={installOnly ? ["install"] : guest ? ["upgrade", "install", "store", "vm"] : ["upgrade", "install", "store"]} value={mode} onChange={setMode} />
+        <ModeChoice modes={installOnly ? ["install"] : android ? ["install", "store"] : guest ? ["upgrade", "install", "store", "vm"] : ["upgrade", "install", "store"]} value={mode} onChange={setMode} />
       </div>
       <button className="primary" disabled={!policy} onClick={add}>
         <Plus size={16} aria-hidden="true" /> {t("Add the newest approved version")}

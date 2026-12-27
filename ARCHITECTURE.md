@@ -402,6 +402,7 @@ Routes per service and path area. Every route with its methods, handler and perm
 | `mdm-api` | `/api/v1/readiness` | 1 | `readiness` |
 | `mdm-api` | `/api/v1/recovery-keys` | 1 | `vault` |
 | `mdm-api` | `/api/v1/removal-requests` | 4 | `removal_requests` |
+| `mdm-api` | `/api/v1/removal-tools` | 2 | `removal_tools` |
 | `mdm-api` | `/api/v1/replacements` | 5 | `replace` |
 | `mdm-api` | `/api/v1/roles` | 3 | `roles` |
 | `mdm-api` | `/api/v1/saml` | 8 | `saml` |
@@ -714,14 +715,14 @@ Every setting type (one schema in `schema/settings/`), the agent code that appli
 | Setting type | Platforms | Applied by | Server side (`mdm-api`) |
 | --- | --- | --- | --- |
 | `android.app_control@1` | Android | Android `DpcBackend`, `Labels` | `app_control` |
-| `android.applications@1` | Android | Android `DpcBackend`, `InstallSource`, `StoreAppIcons`, `Labels`, `StoreActivity` | `app_arch`, `app_details`, `app_discovery`, `app_force`, `app_removal`, `app_updates`, `store_requests` |
+| `android.applications@1` | Android | Android `DpcBackend`, `InstallSource`, `StoreAppIcons`, `StoreHistory`, `Labels`, `StoreActivity` | `app_arch`, `app_details`, `app_discovery`, `app_force`, `app_removal`, `app_updates`, `store_requests`, `training` |
 | `android.branding@1` | Android | Android `DpcBackend`, `Labels` | `policy`, `setup` |
 | `android.ca_certificate@1` | Android | Android `DpcBackend`, `Labels` | `cert_names`, `cert_trust`, `default_policies` |
 | `android.compliance_profile@1` | Android | Android `DpcBackend`, `Labels` | schema validation only |
 | `android.kiosk@1` | Android | Android `DpcBackend`, `PromptGate`, `Labels`, `SigninActivity` | schema validation only |
 | `android.kiosk_home@1` | Android | Android `DpcBackend`, `Labels` | `policy` |
 | `android.password@1` | Android | Android `DpcBackend`, `Labels` | `setup` |
-| `android.play_app@1` | Android | Android `DpcBackend`, `InstallSource`, `Labels`, `StoreActivity` | `app_removal`, `play` |
+| `android.play_app@1` | Android | Android `DpcBackend`, `InstallSource`, `StoreHistory`, `Labels`, `StoreActivity` | `app_discovery`, `app_removal`, `play` |
 | `android.restrictions@1` | Android | Android `DpcBackend`, `Labels` | `setup` |
 | `android.screen_lock@1` | Android | Android `DpcBackend`, `Labels` | `setup` |
 | `android.system_update@1` | Android | Android `DpcBackend`, `Labels` | schema validation only |
@@ -749,6 +750,7 @@ Every setting type (one schema in `schema/settings/`), the agent code that appli
 | `desktop.screen_lock@1` | Windows, Linux | Rust agent `plugins/screen_lock.rs` (`ScreenLock`) | `setup` |
 | `desktop.serial_console@1` | Windows, Linux | Rust agent `plugins/serial_console.rs` (`SerialConsolePlugin`) | schema validation only |
 | `desktop.signin_factor@1` | Windows, Linux, Freebsd | Rust agent `plugins/signin_factor.rs` (`SigninFactor`) | schema validation only |
+| `desktop.startup_install@1` | Windows, Linux | Rust agent `store_restart.rs` (`StoreRestartPlugin`) | schema validation only |
 | `desktop.store_app@1` | Windows, Linux | Rust agent `plugins/applications.rs` (`StoreApps`) | `app_arch`, `app_details`, `app_discovery`, `app_removal`, `app_updates`, `store_requests` |
 | `desktop.temporary_admin@1` | Windows, Linux | Rust agent `admin_access.rs` (`TemporaryAdmin`) | `setup` |
 | `desktop.time@1` | Windows, Linux, Freebsd | Rust agent `plugins/time.rs` (`Time`) | schema validation only |
@@ -802,7 +804,7 @@ Every setting type (one schema in `schema/settings/`), the agent code that appli
 | `windows.kiosk@1` | Windows | Rust agent `plugins/kiosk.rs` (`WindowsKiosk`) | schema validation only |
 | `windows.pinned_apps@1` | Windows | Rust agent `plugins/pinned_apps.rs` (`PinnedApps`) | schema validation only |
 | `windows.registry@1` | Windows | Rust agent `plugins/registry.rs` (`Registry`) | schema validation only |
-| `windows.remove_apps@1` | Windows | Rust agent `plugins/remove_apps.rs` (`RemoveApps`) | `app_removal` |
+| `windows.remove_apps@1` | Windows | Rust agent `plugins/remove_apps.rs` (`RemoveApps`) | `app_removal`, `removal_tools` |
 | `windows.security_policy@1` | Windows | Rust agent `plugins/security_policy.rs` (`SecurityPolicy`) | schema validation only |
 | `windows.service@1` | Windows | Rust agent `plugins/services.rs` (`Services`) | `policy` |
 | `windows.update_source@1` | Windows | Rust agent `plugins/update_source.rs` (`UpdateSource`) | `agent_settings`, `windows_update` |

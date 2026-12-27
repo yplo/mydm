@@ -88,7 +88,6 @@ export const NAV: NavNode[] = [
     children: [
       { ...part("apps", t("Catalog"), AppWindow), details: ["app", "app-update"], waiting: { path: "/app-updates/versions?status=ready,needs_review&limit=1" } },
       part("apps/add", t("Feeds"), PackageSearch),
-      part("apps/installed", t("Installed"), ListChecks),
       { ...part("apps/games", t("Games"), Gamepad2), perm: "device.view" },
       part("apps/web", t("Web apps"), Globe),
       {

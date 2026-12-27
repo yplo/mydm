@@ -734,8 +734,9 @@ mod tests {
             if !f.download_only {
                 assert!(valid_flavour(&f.flavour), "{}", f.flavour);
                 assert!(
-                    crate::install::is_package_key(&f.flavour),
-                    "the install scripts don't know {}",
+                    crate::install::is_package_key(&f.flavour)
+                        || crate::install::is_desktop_app(&f.flavour),
+                    "neither the install scripts nor the agent know {}",
                     f.flavour
                 );
                 assert_eq!(flavour_platform(&f.flavour), f.platform);

@@ -31,10 +31,110 @@
       "maxItems": 100,
       "uniqueItems": true,
       "title": "Desktop programs",
-      "description": "Names as Settings > Apps > Installed apps shows them, e.g. Microsoft OneDrive. A * matches any text, e.g. Microsoft 365 - *. Each is removed with its silent uninstaller (Windows Installer, Office Click-to-Run, OneDrive, or the program's own quiet uninstall command); one without a silent uninstaller is reported as failed.",
+      "description": "Names as Settings > Apps > Installed apps shows them, e.g. Microsoft OneDrive. A * matches any text, e.g. Microsoft 365 - *. Each is removed with its silent uninstaller (Windows Installer, Office Click-to-Run, OneDrive, or the program's own quiet uninstall command); one without a silent uninstaller is reported as failed, unless its switches are below.",
       "items": {
         "type": "string",
         "pattern": "^[A-Za-z0-9()_+,&-]{3}[A-Za-z0-9 ().,_+&*-]{0,197}$"
+      }
+    },
+    "silent_uninstall": {
+      "type": "array",
+      "maxItems": 100,
+      "title": "Switches for uninstallers that ask questions",
+      "description": "For programs above that registered no silent uninstaller: the switches that make theirs silent, such as /S. The device runs the program's own uninstaller with them as SYSTEM, only when it is installed for the whole PC and ordinary users can't change its files. Devices with an older agent report such a program as failed.",
+      "items": {
+        "type": "object",
+        "title": "Program",
+        "required": [
+          "program",
+          "args"
+        ],
+        "properties": {
+          "program": {
+            "type": "string",
+            "title": "Program",
+            "description": "Its name, written as above.",
+            "pattern": "^[A-Za-z0-9()_+,&-]{3}[A-Za-z0-9 ().,_+&*-]{0,197}$"
+          },
+          "args": {
+            "type": "array",
+            "title": "Switches",
+            "description": "One per line, for example /S or --force-uninstall.",
+            "minItems": 1,
+            "maxItems": 10,
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_/=.:-]{1,64}$"
+            }
+          }
+        }
+      }
+    },
+    "ask_person": {
+      "type": "array",
+      "maxItems": 100,
+      "uniqueItems": true,
+      "title": "Programs the person at the PC removes",
+      "description": "For programs above that can't be removed silently, such as the Norton, Avast and Kaspersky trials on new PCs; names written as above. The person at the PC sees a message once a day, opens the program's own uninstaller from the MyDM menu and confirms Windows' administrator prompt. Devices with an older agent report the program as failed.",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9()_+,&-]{3}[A-Za-z0-9 ().,_+&*-]{0,197}$"
+      }
+    },
+    "removal_tools": {
+      "type": "array",
+      "maxItems": 10,
+      "title": "Removal tools for antivirus programs",
+      "description": "For antivirus programs above that can't be removed silently, such as the McAfee trials on new PCs. The person at the PC sees a message, opens the maker's own removal tool from the MyDM menu and confirms Windows' administrator prompt. MyDM downloads the tool from its maker and checks who signed it. Devices with an older agent report the program as failed.",
+      "items": {
+        "type": "object",
+        "title": "Tool",
+        "required": [
+          "tool"
+        ],
+        "properties": {
+          "tool": {
+            "type": "string",
+            "title": "Maker",
+            "enum": [
+              "mcafee"
+            ],
+            "x-enum-descriptions": {
+              "mcafee": "McAfee (asks the person to type characters from a picture)"
+            }
+          },
+          "files": {
+            "type": "array",
+            "maxItems": 1,
+            "title": "File",
+            "description": "Filled in when the policy is published.",
+            "readOnly": true,
+            "items": {
+              "type": "object",
+              "required": [
+                "sha256",
+                "name"
+              ],
+              "properties": {
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$",
+                  "title": "SHA-256"
+                },
+                "name": {
+                  "type": "string",
+                  "maxLength": 100,
+                  "title": "Name"
+                },
+                "size": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "title": "Size (bytes)"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "onedrive_for_new_users": {

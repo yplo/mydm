@@ -90,6 +90,16 @@ fn start(_: &dyn Sys) {
     win::start();
 }
 
+/// The tray program with an argument on a person's desktop, as that person: its process handle,
+/// which the caller closes.
+#[cfg(windows)]
+pub fn start_with(
+    session: u32,
+    arg: &str,
+) -> std::io::Result<windows_sys::Win32::Foundation::HANDLE> {
+    win::start_with(session, arg, false)
+}
+
 #[cfg(not(windows))]
 fn start(sys: &dyn Sys) {
     linux_start(sys);
@@ -197,16 +207,23 @@ mod win {
 
     /// With the person's ordinary token (for an administrator the one without those rights).
     fn start_in(session: u32) -> io::Result<()> {
+        let process = start_with(session, "", true)?;
+        unsafe { CloseHandle(process) };
+        Ok(())
+    }
+
+    /// `tray`: the tray itself, which the person may have switched off.
+    pub fn start_with(session: u32, arg: &str, tray: bool) -> io::Result<HANDLE> {
         let exe = crate::names::beside_agent(crate::names::TRAY_EXE);
         let app = wide(&exe);
-        let mut cmd = wide(&format!("\"{exe}\""));
+        let mut cmd = wide(format!("\"{exe}\" {arg}").trim_end());
         let mut desktop = wide("winsta0\\default");
         unsafe {
             let mut token: HANDLE = null_mut();
             if WTSQueryUserToken(session, &mut token) == 0 {
                 return Err(io::Error::last_os_error());
             }
-            if crate::script_exec::token_sid(token).is_some_and(|sid| off(Some(&sid))) {
+            if tray && crate::script_exec::token_sid(token).is_some_and(|sid| off(Some(&sid))) {
                 CloseHandle(token);
                 return Err(io::Error::other("switched off under Startup apps"));
             }
@@ -240,9 +257,8 @@ mod win {
                 return Err(e);
             }
             CloseHandle(pi.hThread);
-            CloseHandle(pi.hProcess);
+            Ok(pi.hProcess)
         }
-        Ok(())
     }
 }
 

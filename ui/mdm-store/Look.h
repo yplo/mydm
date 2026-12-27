@@ -32,6 +32,27 @@ namespace MyDMStore
     // A bordered card around `child`.
     winrt::Microsoft::UI::Xaml::Controls::Border Card(winrt::Microsoft::UI::Xaml::UIElement const& child, double padding = 16);
 
+    // How a list of apps is shown, as File Explorer's View menu has it (mdm_ui_core::view).
+    enum class AppView { Icons, Tiles, List, Details };
+    AppView ViewOf(std::wstring const& id, AppView otherwise);
+    // The narrowest a card gets in a view before one less fits beside another; 0: one per row.
+    double CardWidth(AppView view);
+
+    struct ViewOption
+    {
+        AppView view;
+        std::wstring label;
+    };
+    // The View button with its menu. `chosen` runs with the person's choice, which is also kept
+    // for them under `place` (`mydm-tray --view`).
+    winrt::Microsoft::UI::Xaml::Controls::DropDownButton ViewButton(std::wstring const& label, std::vector<ViewOption> const& options,
+                                                                    AppView now, std::wstring const& place,
+                                                                    std::function<void(AppView)> chosen);
+
+    // Places the cards of `list` beside each other, as many as fit at `cardWidth`, all of a row
+    // equally high.
+    void Reflow(winrt::Microsoft::UI::Xaml::Controls::Grid const& list, double cardWidth);
+
     // The window's frame. The caller fills `nav` and sets its content.
     struct Frame
     {

@@ -131,6 +131,16 @@ public final class AgentStore {
         writeAtomic("lost_mode.json", s.toString().getBytes(StandardCharsets.UTF_8));
     }
 
+    /** The app store's history (contract §72, core {@code InstallHistory}); empty before the first look. */
+    public synchronized JSONObject installHistory() {
+        JSONObject s = readJson("install_history.json");
+        return s == null ? new JSONObject() : s;
+    }
+
+    public synchronized void saveInstallHistory(JSONObject s) {
+        writeAtomic("install_history.json", s.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
     /** The time since the last contact (contract §57, core {@code ContactLoss}); empty before the first look. */
     public synchronized JSONObject contactLoss() {
         JSONObject s = readJson("contact_loss.json");
@@ -252,7 +262,7 @@ public final class AgentStore {
 
     /** Forget everything (after unenroll). */
     public synchronized void clear() {
-        for (String n : new String[]{"config.json", "state.json", "backend.json", "credential.bin", "offline_secret.bin", "breakglass.bin", "pending_enroll.json", "pending_token.bin", "events.json", "status.json", "app-provenance.json", "locations.json", "lost_mode.json", "contact_loss.json", "removal.json"}) {
+        for (String n : new String[]{"config.json", "state.json", "backend.json", "credential.bin", "offline_secret.bin", "breakglass.bin", "pending_enroll.json", "pending_token.bin", "events.json", "status.json", "app-provenance.json", "locations.json", "lost_mode.json", "contact_loss.json", "removal.json", "install_history.json"}) {
             //noinspection ResultOfMethodCallIgnored
             new File(dir, n).delete();
         }

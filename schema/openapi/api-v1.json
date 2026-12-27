@@ -684,7 +684,7 @@
       "name": "package",
       "in": "query",
       "required": false,
-      "description": "`deb`, `rpm`, `suse`, `static` (Linux) or `msi` (Windows), or `deb-desktop`, `rpm-desktop`, `suse-desktop` for the Linux desktop add-on (`mdm-agent-desktop`: tray, status window).",
+      "description": "`deb`, `rpm`, `suse`, `static` (Linux) or `msi` (Windows), or `deb-desktop`, `rpm-desktop`, `suse-desktop` for the Linux desktop add-on (`mdm-agent-desktop`: tray, status window), or `<deb|rpm>-desktop-<gnome|kde|xfce>` for a desktop's…",
       "schema": {
        "type": "string"
       }
@@ -10477,6 +10477,62 @@
       "schema": {
        "type": "string"
       }
+     },
+     {
+      "name": "app_key",
+      "in": "query",
+      "required": false,
+      "description": "Only live devices with this installed app, by its key in the installed apps.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "app_source",
+      "in": "query",
+      "required": false,
+      "description": "Only live devices with an installed app that is linked to this tracked app.",
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "app_id",
+      "in": "query",
+      "required": false,
+      "description": "Only live devices on which MyDM installed this app of the catalog.",
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "security_product",
+      "in": "query",
+      "required": false,
+      "description": "Only live devices with this product, by its key in the security tools.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "app_version",
+      "in": "query",
+      "required": false,
+      "description": "With `app_key`, `app_source`, `app_id` or `security_product`: only this version of it; empty for devices that report no version.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "agent_version",
+      "in": "query",
+      "required": false,
+      "description": "Only active devices whose MyDM agent has this version.",
+      "schema": {
+       "type": "string"
+      }
      }
     ],
     "responses": {
@@ -20006,6 +20062,98 @@
      }
     },
     "x-mydm-permission": "device.wipe"
+   }
+  },
+  "/api/v1/removal-tools": {
+   "get": {
+    "operationId": "removal_tools.list",
+    "summary": "The tools MyDM knows and whether it has them.",
+    "tags": [
+     "/api/v1/removal-tools"
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "description": "A whole list, without paging.",
+         "type": "object",
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/api.removal_tools.RemovalTool"
+           }
+          }
+         },
+         "required": [
+          "items"
+         ]
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "app.view"
+   }
+  },
+  "/api/v1/removal-tools/{tool}": {
+   "put": {
+    "operationId": "removal_tools.give",
+    "summary": "Use an uploaded file, or have staging download the newest.",
+    "tags": [
+     "/api/v1/removal-tools"
+    ],
+    "parameters": [
+     {
+      "name": "tool",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.removal_tools.GiveTool"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Success, no body."
+     },
+     "204": {
+      "description": "Success, no body."
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "app.feed.manage"
    }
   },
   "/api/v1/replacements": {
@@ -32297,6 +32445,43 @@
       ],
       "description": "The setting that removes the app already, if any; publishing is refused then."
      },
+     "uninstallers": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/api.app_removal.Uninstallers"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Windows: what kind of uninstaller devices report."
+     },
+     "suggested_switches": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Switches for an uninstaller that asks questions: the policy's own, else known ones."
+     },
+     "removal_tool": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Windows: the maker with a removal tool somebody at the PC can open."
+     },
+     "has_removal_tool": {
+      "type": "boolean",
+      "description": "Whether the policy offers that tool already."
+     },
+     "wants_a_person": {
+      "type": "boolean",
+      "description": "Windows: a program known to refuse a silent removal, so `ask_person` is the way."
+     },
+     "asks_person": {
+      "type": "boolean",
+      "description": "Whether the policy asks the person at the PC already."
+     },
      "groups": {
       "type": "array",
       "items": {
@@ -32317,6 +32502,7 @@
      "reaches",
      "replaces",
      "conflicts",
+     "suggested_switches",
      "groups",
      "moved"
     ]
@@ -32339,6 +32525,21 @@
       "type": "boolean",
       "description": "Windows: also other versions, where the installed name holds the version."
      },
+     "switches": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Windows: switches that make the program's uninstaller silent where it registered no silent one."
+     },
+     "removal_tool": {
+      "type": "boolean",
+      "description": "Windows: offer the maker's removal tool to the person at the PC where the program can't be removed silently."
+     },
+     "ask_person": {
+      "type": "boolean",
+      "description": "Windows: have the person at the PC open the program's own uninstaller where it can't be removed silently."
+     },
      "replace": {
       "type": "boolean",
       "description": "Take the policy's own settings that install or offer the app out of it."
@@ -32356,6 +32557,34 @@
      "platform",
      "app_key",
      "policy_id"
+    ]
+   },
+   "api.app_removal.Uninstallers": {
+    "description": "The kinds of uninstaller the program has, on devices with this policy (on all devices while none of them has it).",
+    "type": "object",
+    "properties": {
+     "silent": {
+      "type": "integer",
+      "description": "Devices where it registered a silent one."
+     },
+     "asks": {
+      "type": "integer",
+      "description": "Devices where it asks questions unless switches are given."
+     },
+     "none": {
+      "type": "integer",
+      "description": "Devices where it registered none."
+     },
+     "not_reported": {
+      "type": "integer",
+      "description": "Devices whose agent doesn't report it."
+     }
+    },
+    "required": [
+     "silent",
+     "asks",
+     "none",
+     "not_reported"
     ]
    },
    "api.app_templates.AppTemplate": {
@@ -39083,6 +39312,13 @@
        "null"
       ],
       "description": "With `counts`: the setting `devices.not_seen_days` that `seen=not_seen` uses, so the filter can be put in words."
+     },
+     "app_name": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "With `counts` and a filter by an installed app or a security product: its name."
      }
     },
     "required": [
@@ -42528,6 +42764,60 @@
     "required": [
      "items",
      "total"
+    ]
+   },
+   "api.removal_tools.GiveTool": {
+    "description": "Body of `PUT /api/v1/removal-tools/{tool}`.",
+    "type": "object",
+    "properties": {
+     "sha256": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "An uploaded file's SHA-256."
+     }
+    }
+   },
+   "api.removal_tools.RemovalTool": {
+    "description": "A maker's removal tool, and MyDM's copy of it.",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "maker": {
+      "type": "string"
+     },
+     "programs": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Installed names it is for."
+     },
+     "url": {
+      "type": "string",
+      "description": "Where the maker offers it."
+     },
+     "copy": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/db.removal_tools.Stored"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "MyDM's copy; absent while nothing asked for it."
+     }
+    },
+    "required": [
+     "id",
+     "maker",
+     "programs",
+     "url",
+     "copy"
     ]
    },
    "api.replace.ReplaceRequest": {
@@ -60160,6 +60450,59 @@
      "decided_at",
      "decided_by",
      "finished_at"
+    ]
+   },
+   "db.removal_tools.Stored": {
+    "type": "object",
+    "properties": {
+     "tool": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string"
+     },
+     "sha256": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "size": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "stored_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "error": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "requested_by": {
+      "type": "string"
+     },
+     "updated_at": {
+      "type": "string",
+      "format": "date-time"
+     }
+    },
+    "required": [
+     "tool",
+     "status",
+     "sha256",
+     "size",
+     "stored_at",
+     "error",
+     "requested_by",
+     "updated_at"
     ]
    },
    "db.saml.SamlProvider": {
