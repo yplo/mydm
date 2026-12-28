@@ -48,8 +48,10 @@ centred, and it moves sideways when you change the view.
 **Known problem:** app icons in the App Store and the MyDM window look blurred on Windows displays scaled
 above 100 %.
 
-**Not tested yet:** removing a real McAfee trial, and the history in the older App Store window on real
-Windows 7 and 8 computers.
+**Not tested yet:** removing a real McAfee trial, the history in the older App Store window on real
+Windows 7 and 8 computers, and this release's agent on a FreeBSD computer. Its packages may be built with
+the files of FreeBSD 14.4 instead of 14.0, whose download server was down; the build checks that the agent
+needs nothing 14.0 lacks.
 
 **App Store on devices**
 
