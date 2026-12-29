@@ -1238,8 +1238,14 @@ h3 .platforms {
 .table-scroll:has(.mode-table) + .hint {
   margin-bottom: 0;
 }
-.policy-app-row > .mode-hint {
+.policy-app-row > .mode-hint,
+.policy-app-row > .leave-copies {
   flex-basis: 100%;
+}
+.leave-copies {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
 }
 .policy-app-name {
   flex: 1 1 12rem;
@@ -3294,6 +3300,14 @@ td.history-changed {
   background: var(--surface);
 }
 /* A feed's refresh progress in the feed list (Settings, App feeds). */
+/* One download on Apps > Feeds > From an address. */
+.app-download {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
 .refresh-progress {
   display: flex;
   align-items: center;
@@ -3729,8 +3743,22 @@ table.too-wide > tbody > tr > td:last-child:has(button) {
   .narrow-fold:not(.open) > .narrow-fold-body {
     display: none;
   }
+  /* Never the whole window: what the page shows stays in sight under the open list. */
   .narrow-fold.open > .narrow-fold-body {
     margin-top: 8px;
+    max-height: min(40vh, 420px);
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .narrow-fold-body > * {
+    flex: none;
+  }
+  .narrow-fold-body > .searchbox {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--surface);
   }
   .settings-layout {
     grid-template-columns: minmax(0, 1fr);
@@ -4838,4 +4866,59 @@ td.feed-address {
 }
 .note-list .note-list > li {
   margin: 4px 0;
+}
+
+/* Application templates of one's own (ownTemplatesView.tsx). */
+.own-template-picker {
+  max-height: 320px;
+  overflow-y: auto;
+}
+.own-template-app {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.own-template-app .stacked {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.own-template-windows {
+  display: flex;
+  gap: 4px;
+}
+.own-template-windows input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* What an app is, under its name in the catalog: two lines, as wide as the name and feeds make the
+   column, never wider. */
+.entry-about {
+  width: 0;
+  min-width: 100%;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+/* What a version of an app changed. */
+.release {
+  margin: 0 0 10px;
+}
+.release > summary {
+  cursor: pointer;
+  margin-bottom: 4px;
+}
+.release > summary > * + * {
+  margin-left: 10px;
+}
+.release-text {
+  max-width: 80ch;
+  max-height: 24em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }

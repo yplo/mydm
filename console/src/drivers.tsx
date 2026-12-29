@@ -13,7 +13,7 @@ import { api } from "./api";
 import { AddDriver } from "./driverAdd";
 import { BlockForm, BlockList, type Block, type BlockedDriver } from "./driverBlocks";
 import { formatBytes, usePaged } from "./readable";
-import { Empty, InnerLink, Note, Section, Stat, Status } from "./ui";
+import { Empty, InnerLink, Note, ObjLink, Section, Stat, Status } from "./ui";
 import { useLoad } from "./pages";
 import { can, type Me } from "./access";
 import { t, tn } from "./i18n";
@@ -113,7 +113,7 @@ function NeedingDevices({ id, groupName }: { id: string; groupName: (id: string)
               <td>
                 <InnerLink href={`#/device/${d.device_id}`}>{d.hostname || d.device_id.slice(0, 8)}</InnerLink>
               </td>
-              <td>{d.device_group_id ? groupName(d.device_group_id) : "—"}</td>
+              <td>{d.device_group_id ? <ObjLink kind="group" id={d.device_group_id}>{groupName(d.device_group_id)}</ObjLink> : "—"}</td>
               <td>{d.hardware?.name ?? d.hardware?.instance_id ?? "—"}</td>
               <td>{d.hardware?.driver?.version ?? "—"}</td>
             </tr>

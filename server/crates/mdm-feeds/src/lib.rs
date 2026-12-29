@@ -45,6 +45,7 @@ pub mod nuget_v3;
 pub mod oci;
 pub mod presets;
 pub mod progress;
+pub mod releases;
 pub mod resume;
 pub mod rpm;
 pub mod scan;
@@ -118,7 +119,7 @@ async fn rate_limited(url: &str, wait: u64, attempt: &mut u32) -> Result<()> {
 pub type Result<T> = std::result::Result<T, FeedError>;
 
 /// Feed protocols. Stored as text; unknown values from a newer server map to `Unknown`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FeedKind {
     /// NuGet v2 OData: the Chocolatey community repository and Chocolatey feeds on Nexus,
@@ -281,6 +282,9 @@ pub enum Format {
     /// A zip file or single program without an installer, for `windows.archive_app@1`
     /// ([`InstallerPlan::archive`]).
     Archive,
+    /// An MSIX or APPX package or bundle, for `windows.msix_app@1`. The plan's `product_code` is
+    /// its package family name, its `display_name` who signed it, once the file was read.
+    Msix,
     /// A format a newer staging wrote that this one doesn't know (must-ignore): never installed,
     /// always reviewed.
     #[serde(other)]
@@ -389,6 +393,11 @@ pub struct Resolved {
     /// packages themselves are in the setting (`mdm.package_sets`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub package_sets: Vec<PackageSetNote>,
+    /// Who signed the EXE or MSI as downloaded (staging reads it from the file, before anything
+    /// else touches it). None: not known, because an older staging converted it or it is another
+    /// kind of package; that is not the same as unsigned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signer: Option<mdm_codesign::publisher::Publisher>,
     /// Container images: digest, platforms and what the image says about itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<oci::ImageDetails>,

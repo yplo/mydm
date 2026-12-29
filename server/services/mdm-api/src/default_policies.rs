@@ -541,7 +541,7 @@ pub async fn sync_roots(st: &AppState) -> anyhow::Result<()> {
 
 /// A policy's newest version, read on the caller's connection (inside a transaction, a second
 /// connection from the pool could wait for one that only this transaction's end frees).
-async fn latest_version(
+pub(crate) async fn latest_version(
     conn: &mut sqlx::PgConnection,
     tenant_id: Uuid,
     policy_id: Uuid,

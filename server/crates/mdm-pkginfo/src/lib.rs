@@ -10,24 +10,30 @@
 //! An MSI also says whether it installs for all users (`ALLUSERS=1`), per user (no `ALLUSERS`) or
 //! either (`ALLUSERS=2`, dual-purpose). An EXE is read for its version resource (ProductName,
 //! ProductVersion, CompanyName) and recognised as an NSIS, Inno Setup or WiX bundle installer,
-//! whose silent switches are known; other EXEs need their switches from the admin.
+//! whose silent switches are known; other EXEs need their switches from the admin. MSIX and APPX
+//! packages and bundles: see [`msix`].
 
 pub mod build;
 pub mod inf;
+pub mod msix;
 use serde::Serialize;
 use std::io::{Cursor, Read, Seek, SeekFrom};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("not a package this server can read (MSI, EXE, .deb or .rpm)")]
+    #[error("not a package this server can read (MSI, EXE, MSIX, .deb or .rpm)")]
     Unknown,
     #[error("damaged {0}: {1}")]
     Damaged(&'static str, String),
+    /// Readable, but not one to install.
+    #[error("{0}")]
+    Refused(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PkgInfo {
-    /// `msi`, `exe`, `deb` or `rpm` (the `format` of desktop.applications@1).
+    /// `msi`, `exe`, `deb` or `rpm` (the `format` of desktop.applications@1), or `msix`
+    /// (windows.msix_app@1).
     pub format: &'static str,
     /// Display name: ProductName, or the package name.
     pub name: Option<String>,
@@ -44,6 +50,9 @@ pub struct PkgInfo {
     pub install_scope: Option<&'static str>,
     /// EXE only: `nsis`, `inno` or `wix-burn` when recognised.
     pub installer: Option<&'static str>,
+    /// MSIX only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub msix: Option<msix::Msix>,
 }
 
 impl PkgInfo {
@@ -59,6 +68,7 @@ impl PkgInfo {
             architecture: None,
             install_scope: None,
             installer: None,
+            msix: None,
         }
     }
 }
@@ -74,9 +84,29 @@ pub fn inspect(bytes: &[u8]) -> Result<PkgInfo, Error> {
         rpm_info(bytes)
     } else if bytes.starts_with(b"MZ") {
         Ok(exe_info(bytes, bytes))
+    } else if bytes.starts_with(ZIP) && msix::is_msix(Cursor::new(bytes)) {
+        msix_info(Cursor::new(bytes))
     } else {
         Err(Error::Unknown)
     }
+}
+
+/// The start of a zip file.
+const ZIP: &[u8] = b"PK\x03\x04";
+
+fn msix_info<R: Read + Seek>(r: R) -> Result<PkgInfo, Error> {
+    let m = msix::read(r)?;
+    let mut info = PkgInfo::new("msix");
+    info.name = Some(m.display_name.clone().unwrap_or_else(|| m.name.clone()));
+    info.package_name = Some(m.name.clone());
+    info.version = Some(m.version.clone());
+    info.manufacturer = m.publisher_display_name.clone();
+    info.architecture = match m.architectures.as_slice() {
+        [one] => Some(one.clone()),
+        _ => None,
+    };
+    info.msix = Some(m);
+    Ok(info)
 }
 
 /// Most of an EXE or .rpm that is read into memory. An .rpm's header and an EXE installer's own
@@ -98,6 +128,13 @@ pub fn inspect_path(path: &std::path::Path) -> Result<PkgInfo, Error> {
     }
     if head.starts_with(b"!<arch>\n") {
         return deb_info(f);
+    }
+    if head.starts_with(ZIP) {
+        return if msix::is_msix(&f) {
+            msix_info(f)
+        } else {
+            Err(Error::Unknown)
+        };
     }
     let mut start = Vec::new();
     f.by_ref()

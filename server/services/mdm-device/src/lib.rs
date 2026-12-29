@@ -21,11 +21,13 @@ mod app_icons;
 pub mod boot;
 pub mod busy;
 mod byod;
+pub mod catalog_icons;
 pub mod certs;
 mod compliance;
 mod content;
 mod discovery;
 mod edge;
+mod erase;
 mod factors;
 pub mod ingest;
 mod install_plans;
@@ -112,6 +114,8 @@ pub struct AppState {
     pub ingest: std::sync::Arc<ingest::IngestState>,
     /// Package downloads running now, per group.
     pub pacer: pacing::Pacer,
+    /// Icons for unapproved apps in the store (`MDM_APP_LOGOS_DIR`); default none.
+    pub catalog_icons: std::sync::Arc<catalog_icons::CatalogIcons>,
 }
 
 impl AppState {
@@ -132,6 +136,7 @@ impl AppState {
             proxy_certs: Default::default(),
             ingest: Default::default(),
             pacer: Default::default(),
+            catalog_icons: Default::default(),
         }
     }
     pub fn with_pass_through(mut self, p: pass_through::PassThrough) -> Self {
@@ -168,6 +173,11 @@ impl AppState {
     /// Believe device certificates passed on by this reverse proxy.
     pub fn with_proxy_certs(mut self, p: mdm_http::proxy_cert::ProxyCerts) -> Self {
         self.proxy_certs = std::sync::Arc::new(p);
+        self
+    }
+    /// The icons that come with MyDM for well-known apps.
+    pub fn with_app_logos(mut self, set: mdm_app_logos::Set) -> Self {
+        self.catalog_icons = std::sync::Arc::new(catalog_icons::CatalogIcons::new(set));
         self
     }
     pub fn with_kek(mut self, kek: mdm_signer::Kek) -> Self {
@@ -303,6 +313,8 @@ async fn device_gate(
             if let Some(d) = certs::device_by_cert(&st, &c.0).await? {
                 return Ok(Some(d));
             }
+            // Revoked: was this computer being erased? It stays refused either way.
+            erase::notice(&st, &c.0).await?;
         }
         match &credential {
             Some(credential) => Ok(devices::find_by_credential(
@@ -546,10 +558,21 @@ fn v1(state: AppState) -> Router<AppState> {
             get(recover::commands_).layer(enroll_limit()),
         )
         .route("/recover/acks", post(recover::acks).layer(enroll_limit()))
+        .route(
+            "/recover/erase/start",
+            post(erase::recover_start).layer(enroll_limit()),
+        )
+        .route(
+            "/recover/erase/{command_id}/{file}",
+            get(erase::recover_file).layer(enroll_limit()),
+        )
         // Signed server time for wrong device clocks (docs/contracts/v1.md §33).
         .route("/time", post(time::time))
         // Install plans and short-lived approvals (docs/contracts/v1.md §38).
         .route("/install-plans", post(install_plans::plan))
+        // A computer about to erase itself (docs/contracts/v1.md §53.3).
+        .route("/erase/start", post(erase::start))
+        .route("/erase/{command_id}/{file}", get(erase::file))
         // A person asks to take the device out of management (docs/design/removal-requests.md).
         .route(
             "/removal-request",

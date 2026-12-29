@@ -474,3 +474,110 @@ async fn installed_apps_are_removed_through_a_policy(pool: PgPool) {
     let n = log.to_string().matches("installed_app.remove").count();
     assert_eq!(n, 9, "one entry per published removal, none for previews");
 }
+
+/// `GET /apps/{id}/outcomes`: what the devices whose policies have an app say about it.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn an_apps_outcomes_come_from_the_latest_reports(pool: PgPool) {
+    let l = setup(&pool).await;
+    let app = uuid::Uuid::now_v7();
+    let sha = "ab".repeat(32);
+    sqlx::query("INSERT INTO apps (id, tenant_id, platform, identifier, name, created_by) VALUES ($1, $2, 'windows', 'firefox', 'Firefox', 't')")
+        .bind(app)
+        .bind(DEFAULT_TENANT_ID)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO content_blobs (sha256, tenant_id, size, media_type, created_by) VALUES ($1, $2, 1, 'application/octet-stream', 't')")
+        .bind(&sha)
+        .bind(DEFAULT_TENANT_ID)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (_, g) = l
+        .admin(
+            Method::POST,
+            "/api/v1/device-groups",
+            Some(json!({"name": "Office"})),
+        )
+        .await;
+    let office = g["id"].as_str().unwrap().to_string();
+    let uri = format!("/api/v1/apps/{app}/outcomes");
+    let (s, o) = l.admin(Method::GET, &uri, None).await;
+    assert_eq!(s, StatusCode::OK, "{o}");
+    assert_eq!(
+        (&o["installed"], &o["not_reported"]),
+        (&json!(0), &json!(0))
+    );
+
+    let pid = new_policy(&l, "Apps").await;
+    let value = json!({"name": "Firefox", "format": "exe", "version": "1", "install_args": ["/S"],
+        "display_name": "Firefox", "mdm": {"sha256": sha, "app_id": app}});
+    publish(
+        &l,
+        &pid,
+        json!([{"type": "desktop.store_app@1", "id": "ff", "platforms": ["windows"], "value": value}]),
+    )
+    .await;
+    assign(
+        &l,
+        &office,
+        json!([{"policy_id": pid, "version": 1, "priority": 5}]),
+    )
+    .await;
+    let mut pcs = vec![];
+    for _ in 0..6 {
+        pcs.push(enroll(&l, "windows", &office, json!([])).await);
+    }
+    // Another platform in the group doesn't count.
+    enroll(&l, "linux", &office, json!([])).await;
+    let report = |pc: usize, state: &'static str, detail: &'static str| {
+        let (device, credential) = (l.device.clone(), pcs[pc].clone());
+        async move {
+            let body = json!({"settings": [
+                {"type": "desktop.store_app@1", "id": "other", "state": "failed", "detail": "not this one"},
+                {"type": "desktop.store_app@1", "id": "ff", "state": state, "detail": detail}], "events": []});
+            let (s, v) = call(
+                &device,
+                Method::POST,
+                "/device/v1/reports",
+                Some(&credential),
+                Some(body),
+            )
+            .await;
+            assert_eq!(s, StatusCode::OK, "{v}");
+        }
+    };
+    let why = "the installer finished but Firefox is not detected";
+    report(0, "failed", "an old reason").await;
+    report(0, "compliant", "").await;
+    report(1, "failed", why).await;
+    // Tried from the store: the next round only offers it again.
+    report(2, "failed", why).await;
+    report(2, "compliant", "offered in the app store").await;
+    report(3, "compliant", "offered in the app store").await;
+    report(4, "pending", "waiting for the business hours to end").await;
+    let (s, o) = l.admin(Method::GET, &uri, None).await;
+    assert_eq!(s, StatusCode::OK, "{o}");
+    let n = |k: &str| o[k].as_i64().unwrap();
+    assert_eq!(
+        (n("installed"), n("failed"), n("waiting")),
+        (1, 2, 1),
+        "{o}"
+    );
+    assert_eq!((n("not_asked"), n("not_reported")), (1, 1), "{o}");
+    let f = o["failures"].as_array().unwrap();
+    assert_eq!(f.len(), 1, "{o}");
+    assert_eq!(
+        (&f[0]["detail"], &f[0]["devices"]),
+        (&json!(why), &json!(2))
+    );
+    assert_eq!(f[0]["on"].as_array().unwrap().len(), 2);
+    let (s, _) = l
+        .admin(
+            Method::GET,
+            &format!("/api/v1/apps/{}/outcomes", uuid::Uuid::now_v7()),
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}

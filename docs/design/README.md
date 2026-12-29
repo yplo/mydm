@@ -17,13 +17,16 @@ One file per part of MyDM: what it does, how it works, its rules and decisions. 
 | [Plugin modules](plugin-modules.md) | — |
 | [Dependency checks and automatic setup](dependency-checks-and-automatic-setup.md) | — |
 | [Offline content](offline-content.md) | [Pass-through downloads (proxy instead of storing)](offline-content.md#pass-through-downloads-proxy-instead-of-storing) |
+| [Driver cleanup on Windows](driver-cleanup.md) | Driver packages a PC no longer needs: what may go, how the agent removes it, why not on Linux (25 Dec 2026) |
 | [Driver updates on every platform](driver-updates-on-every-platform.md) | Linux and FreeBSD hardware and driver packages, rules per platform (spec awaiting approval, 21 Dec 2026) |
 | [Windows updates from the WSUS catalog](windows-updates-from-the-wsus-catalog.md) | [Distribution through the WSUS channel](windows-updates-from-the-wsus-catalog.md#distribution-through-the-wsus-channel) · [Driver updates from Windows Update (planned 1 Dec 2026; built on branch `feature/driver-updates`, 2 Dec 2026, Windows 11 lab VM 10/10)](windows-updates-from-the-wsus-catalog.md#driver-updates-from-windows-update-planned-1-dec-2026-built-on-branch-featuredriver-updates-2-dec-2026-windows-11-lab-vm-1010) |
 | [Linux firmware updates (fwupd)](linux-firmware-updates-fwupd.md) | Planned (8 Dec 2026): firmware from the LVFS approved per group and installed with `fwupdmgr`; building approved by the owner 24 Dec 2026, built on `feature/linux-firmware` |
 | [App lifecycle and internal app store](app-lifecycle-and-internal-app-store.md) | — |
+| [Leave copies installed by hand alone](leave-manual-copies.md) | Built on `feature/leave-manual-copies` (25 Dec 2026), approved by the owner on 26 Dec 2026: a choice for apps in a policy, off by default |
 | [Apps installed for everyone or for one person](install-scope-mismatch.md) | Built on `feature/scope-mismatch` (25 Dec 2026), approved, lab run left: tells whom a Windows app is installed for and removes people's own copies |
 | [Apps from archives and script packages](archive-apps-and-script-packages.md) | Spec of 24 Dec 2026, awaiting the owner's approval: zip files and single programs from Chocolatey and winget unpacked by the agent, scripts only of the organization's own |
 | [Restarts for App Store installs](restarts-for-app-store-installs.md) | Built on `feature/store-restart` (25 Dec 2026), lab runs open: installs that need a restart go on after it, optionally by themselves and before the sign-in |
+| [Windows app packages (MSIX)](msix-apps.md) | Built 27 Dec 2026, approved by the owner, Windows 11 16/16: MSIX and APPX packages and bundles from winget or an upload, checked on the server and installed for everyone by Windows |
 | [App dependencies](app-dependencies.md) | Spec of 12 Dec 2026, being built: what an app needs is tracked, approved and installed with it (Chocolatey, winget, apt, dnf) |
 | [Remove installed apps](remove-installed-apps.md) | An installed app removed through a policy; Windows programs without a silent uninstaller with switches the admin confirms (approved 25 Dec 2026) |
 | [Application templates (pre-approved app bundles)](application-templates-pre-approved-app-bundles.md) | — |
@@ -38,6 +41,7 @@ One file per part of MyDM: what it does, how it works, its rules and decisions. 
 | [Device inventory and change history](device-inventory-and-change-history.md) | — |
 | [Third-party antivirus](third-party-antivirus.md) | — |
 | [Replace device](replace-device.md) | — |
+| [Erase Windows and Linux devices](erase-windows-and-linux-devices.md) | Approved 19 Dec 2026, being built: Reset this PC on Windows, reinstall on Linux (spec, 19 Dec 2026) |
 | [Device names](device-names.md) | Built on `feature/rename-device` (24 Dec 2026): a name of the admin's own in MyDM, and changing the computer's host name |
 | [Device naming rules](device-naming-rules.md) | Built on `feature/device-naming` (24 Dec 2026): templates such as user and model that name devices by themselves |
 | [Unenrollment: user requests and remote unenroll](unenrollment-user-requests-and-remote-unenroll.md) | — |
@@ -45,6 +49,7 @@ One file per part of MyDM: what it does, how it works, its rules and decisions. 
 | [Roaming, metered networks and user pause](roaming-metered-networks-and-user-pause.md) | — |
 | [Policy model](policy-model.md) | [Compare and merge policies](policy-model.md#compare-and-merge-policies) |
 | [Built-in default policy per platform](default-agent-policies.md) | Built 14 Dec 2026 on `feature/default-agent-policies`: a default group and agent policy per platform that devices enrolled without a group join |
+| [Policies on every device group](policies-on-every-device-group.md) | Built 27 Dec 2026 on `feature/policy-all-groups`, approved by the owner: an admin's policy on every device group, future ones included, with exceptions |
 | [Company administrator and MyDM sign-in by default](company-admin-and-default-sign-in.md) | Spec approved by the owner (15 Dec 2026), not built yet: a local administrator named after the company, with its password in the vault, and sign-in with a MyDM username in the default policies and network installs |
 | [Several apps at once](several-apps-at-once.md) | Building approved 26 Dec 2026, on branch `feature/bulk-policy-apps`: add, remove, approval rule and urgent deployment for the ticked apps; Catalog and Updates as one page |
 | [Policy drafts and install plans](policy-drafts-and-install-plans.md) | Approved 6 Dec 2026: unpublished drafts of a policy (built); signed short-lived approvals of a device's install plan (built on `feature/install-plans`, contract §38 awaiting review) |
@@ -121,3 +126,4 @@ One file per part of MyDM: what it does, how it works, its rules and decisions. 
 | [Root CA rotation](root-ca-rotation.md) | Built 15 Dec 2026: cross-signed next root and a signed list of roots (contract §50) |
 | [Native Windows MDM: MS-MDE2 enrollment and MS-MDM (OMA-DM)](native-windows-mdm-ms-mde2-enrollment-and-ms-mdm-oma-dm.md) | — |
 | [Agent and server updates from the console](agent-and-server-updates-from-the-console.md) | — |
+| [Automatic agent releases](automatic-agent-releases.md) | — |

@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/windows.mapped_drives@1",
+  "title": "Network drives (Windows)",
+  "description": "Connects shared folders to drive letters for everyone who signs in. The MyDM tray connects them in the person's own session with the person's own Windows sign-in: MyDM never stores or sends a password. For a share that needs another account, people save that account in Windows' Credential Manager themselves.",
+  "x-category": "Network",
+  "x-platforms": [
+    "windows"
+  ],
+  "x-impact": "The drives appear in Explorer shortly after sign-in. A letter that a disk or the person's own network drive uses is left alone and reported. A share that can't be reached is tried again later and doesn't make the device non-compliant. Removing the setting disconnects only the drives MyDM connected, once no file on them is open. Programs started as administrator don't see the drives. Windows signs in to the servers named here by itself, so name only servers you trust.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android"
+  },
+  "type": "object",
+  "required": [
+    "drives"
+  ],
+  "properties": {
+    "drives": {
+      "type": "array",
+      "title": "Drives",
+      "minItems": 1,
+      "maxItems": 23,
+      "x-key": [
+        "letter"
+      ],
+      "items": {
+        "type": "object",
+        "required": [
+          "letter",
+          "path"
+        ],
+        "properties": {
+          "letter": {
+            "type": "string",
+            "title": "Drive letter",
+            "description": "D to Z. A letter a disk uses on a PC is skipped there, so prefer letters late in the alphabet.",
+            "enum": [
+              "D",
+              "E",
+              "F",
+              "G",
+              "H",
+              "I",
+              "J",
+              "K",
+              "L",
+              "M",
+              "N",
+              "O",
+              "P",
+              "Q",
+              "R",
+              "S",
+              "T",
+              "U",
+              "V",
+              "W",
+              "X",
+              "Y",
+              "Z"
+            ]
+          },
+          "path": {
+            "type": "string",
+            "title": "Network address",
+            "description": "The share, or a folder below it, for example \\\\files.example.com\\team. Variables such as %USERNAME% aren't filled in.",
+            "pattern": "^\\\\\\\\[A-Za-z0-9._-]+(\\\\[^\\\\/:*?\"<>|%]+)+$",
+            "maxLength": 240
+          },
+          "label": {
+            "type": "string",
+            "title": "Name in Explorer",
+            "description": "Empty: Windows' own name for the share. People can rename the drive afterwards.",
+            "minLength": 1,
+            "maxLength": 32
+          },
+          "reconnect": {
+            "type": "boolean",
+            "title": "Keep connected",
+            "description": "Connects the drive again when it was disconnected during the session. Off: once at each sign-in.",
+            "default": true
+          }
+        }
+      }
+    }
+  }
+}

@@ -61,8 +61,8 @@ musl_cc() {
 }
 
 cd "$SRC/server"
-# MDM_AGENT_VERSION (lab builds) sets the package and agent version instead of Cargo.toml's.
-VERSION=${MDM_AGENT_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)}
+# MDM_AGENT_VERSION and VERSION (version.sh).
+. "$SRC/agent/packaging/version.sh"
 mkdir -p "$OUT"
 # Licence texts and NOTICE go into every package: NOTICE's GPL-3.0 section 7(b) terms ask for it
 # in every copy in object code form.

@@ -120,6 +120,7 @@ pub async fn request_lookup(
             platform: b.platform.as_deref(),
             app_key: b.app_key.as_deref(),
             feed_id: b.feed_id,
+            source_id: None,
             skip,
             live_only: b.live_only,
         },
@@ -193,6 +194,60 @@ pub async fn cancel_lookup(
     .await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+// ---------- release notes ----------
+
+/// How long an answer about release notes is used again.
+const RELEASES_HOURS: i64 = 12;
+
+/// `POST /api/v1/app-updates/sources/{id}/releases`: ask staging what each version of a tracked
+/// app changed. Answered in the background like a package search (`GET
+/// /api/v1/installed-apps/lookups/{id}`, `results.releases`); an answer of the last 12 hours is
+/// returned at once. `429` while 20 questions already wait.
+pub async fn request_releases(
+    State(st): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<(StatusCode, Json<db::Lookup>)> {
+    let src = app_updates::any_source(&st.pool, st.tenant_id, id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let since = chrono::Utc::now() - chrono::Duration::hours(RELEASES_HOURS);
+    if let Some(l) = db::release_lookup(&st.pool, st.tenant_id, id, since).await? {
+        return Ok((StatusCode::OK, Json(l)));
+    }
+    let actor = crate::rbac::actor();
+    let mut tx = st.pool.begin().await?;
+    let row = db::request_lookup(
+        &mut tx,
+        st.tenant_id,
+        &db::NewLookup {
+            query: &src.package_id.chars().take(100).collect::<String>(),
+            publisher: None,
+            platform: None,
+            app_key: None,
+            feed_id: Some(src.feed_id),
+            source_id: Some(id),
+            skip: 0,
+            live_only: false,
+        },
+        &actor,
+    )
+    .await?
+    .ok_or(ApiError::TooManyRequests(
+        "20 questions are already waiting for staging; try again shortly".into(),
+    ))?;
+    audit::append(
+        &mut tx,
+        st.tenant_id,
+        &actor,
+        "app_source.releases_requested",
+        &format!("app_source:{id}"),
+        json!({"package": src.package_id, "feed": src.feed_name}),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok((StatusCode::ACCEPTED, Json(row)))
 }
 
 // ---------- package indexes (apt) and suggestions ----------
@@ -1160,10 +1215,24 @@ pub struct AddToPolicy {
     mode: String,
     #[serde(default)]
     setting_id: Option<String>,
+    /// `install` and `upgrade` of a Windows or Linux package: copies on devices that MyDM didn't
+    /// install stay as they are.
+    #[serde(default)]
+    leave_manual_copies: bool,
 }
 
 /// What `mode` may be, for an answer.
 pub(crate) const MODES: &str = "mode is install, upgrade, store or vm";
+
+/// Whether `mode` can leave copies alone that MyDM didn't install; `400` where it can't.
+pub(crate) fn check_leave(mode: &str, leave: bool) -> ApiResult<()> {
+    if leave && !matches!(mode, "install" | "upgrade") {
+        return Err(ApiError::BadRequest(
+            "leave_manual_copies goes with mode install or upgrade".into(),
+        ));
+    }
+    Ok(())
+}
 
 /// The hypervisor a tracked app's guest tools are for, by the app's known name.
 fn vm_environment(
@@ -1228,8 +1297,20 @@ pub(crate) fn android_install_type(mode: &str) -> ApiResult<&'static str> {
     }
 }
 
-/// Refuse a mode that no version of a feed's apps can take, before an app waits for its first one.
-pub(crate) fn check_mode(feed_kind: &str, mode: &str) -> ApiResult<()> {
+/// Refuse what no version of a feed's apps can take, before an app waits for its first one: it would
+/// wait for good.
+pub(crate) fn check_waiting(feed_kind: &str, mode: &str, leave: bool) -> ApiResult<()> {
+    check_mode(feed_kind, mode)?;
+    check_leave(mode, leave)?;
+    if leave && own_setting_type(feed_kind).is_some() {
+        return Err(ApiError::BadRequest(NO_LEAVE.into()));
+    }
+    Ok(())
+}
+
+const NO_LEAVE: &str = "leave_manual_copies is for MSI, EXE, .deb and .rpm packages";
+
+fn check_mode(feed_kind: &str, mode: &str) -> ApiResult<()> {
     if !matches!(mode, "install" | "upgrade" | "store" | "vm") {
         return Err(ApiError::BadRequest(MODES.into()));
     }
@@ -1241,21 +1322,24 @@ pub(crate) fn check_mode(feed_kind: &str, mode: &str) -> ApiResult<()> {
 }
 
 const INSTALL_ONLY: &str =
-    "Alpine and FreeBSD packages, zip files and single programs can only be \
+    "Alpine and FreeBSD packages, MSIX packages, zip files and single programs can only be \
                             added to install (mode install)";
 
 /// The setting type of a version that `desktop.applications@1` can't carry: by its feed, or
-/// because it has no installer.
+/// because it comes without an installer or as an MSIX package.
 pub(crate) fn version_setting_type(feed_kind: &str, value: &Value) -> Option<&'static str> {
     if crate::archive_apps::is_archive(value) {
         return Some(mdm_core::archive_app::SETTING_TYPE);
+    }
+    if crate::msix_apps::is_msix(value) {
+        return Some(mdm_core::msix_app::SETTING_TYPE);
     }
     own_setting_type(feed_kind)
 }
 
 /// The platforms a version's value installs on.
 pub(crate) fn platforms_of(value: &Value) -> Vec<mdm_core::platform::Platform> {
-    if crate::archive_apps::is_archive(value) {
+    if crate::archive_apps::is_archive(value) || crate::msix_apps::is_msix(value) {
         return vec![mdm_core::platform::Platform::Windows];
     }
     // Only Android values name their package this way (`android.applications@1`).
@@ -1291,6 +1375,7 @@ pub async fn add_to_policy(
         b.setting_id.clone(),
         None,
         None,
+        b.leave_manual_copies,
         &crate::rbac::actor(),
     )
     .await?;
@@ -1383,6 +1468,7 @@ pub(crate) fn free_id(settings: &[mdm_core::policy::Setting], new: &mut mdm_core
 }
 
 /// The setting that puts a tracked app's newest approved package into a policy.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn app_setting(
     st: &AppState,
     index: &crate::app_dependencies::Index,
@@ -1391,7 +1477,9 @@ pub(crate) async fn app_setting(
     setting_id: Option<String>,
     category: Option<&str>,
     runtime: Option<&mdm_core::runtimes::Runtime>,
+    leave_manual_copies: bool,
 ) -> ApiResult<AppSetting> {
+    check_leave(mode, leave_manual_copies)?;
     if matches!(
         mdm_feeds::FeedKind::parse(&src.feed_kind),
         mdm_feeds::FeedKind::Helm | mdm_feeds::FeedKind::Oci
@@ -1431,8 +1519,14 @@ pub(crate) async fn app_setting(
     let o = value
         .as_object_mut()
         .ok_or_else(|| ApiError::Internal(anyhow::anyhow!("setting is not an object")))?;
+    if leave_manual_copies {
+        // docs/design/leave-manual-copies.md
+        if own.is_some() {
+            return Err(ApiError::BadRequest(NO_LEAVE.into()));
+        }
+        o.insert("leave_manual_copies".into(), json!(true));
     // An app for everyone replaces people's own copies (docs/design/install-scope-mismatch.md).
-    if matches!(mode, "install" | "upgrade")
+    } else if matches!(mode, "install" | "upgrade")
         && matches!(o.get("format").and_then(Value::as_str), Some("msi" | "exe"))
     {
         o.insert("remove_user_copies".into(), json!(true));
@@ -1540,6 +1634,7 @@ pub(crate) async fn add_app_setting(
     setting_id: Option<String>,
     category: Option<&str>,
     runtime: Option<&mdm_core::runtimes::Runtime>,
+    leave_manual_copies: bool,
     actor: &str,
 ) -> ApiResult<AppAdded> {
     let src = app_updates::source(&st.pool, st.tenant_id, id)
@@ -1551,7 +1646,17 @@ pub(crate) async fn add_app_setting(
         mut setting,
         package_version,
         missing,
-    } = app_setting(st, &index, &src, mode, setting_id, category, runtime).await?;
+    } = app_setting(
+        st,
+        &index,
+        &src,
+        mode,
+        setting_id,
+        category,
+        runtime,
+        leave_manual_copies,
+    )
+    .await?;
     let mut tx = st.pool.begin().await?;
     mdm_db::policies::get(&st.pool, st.tenant_id, policy_id)
         .await?
@@ -1611,6 +1716,19 @@ mod tests {
             ("winget_github", "runtime", false),
         ] {
             assert_eq!(super::check_mode(feed, mode).is_ok(), ok, "{feed} {mode}");
+        }
+        // An app that waits must be able to go in later as asked.
+        for (feed, mode, ok) in [
+            ("winget_github", "install", true),
+            ("winget_github", "store", false),
+            ("fdroid", "install", false),
+            ("alpine", "install", false),
+        ] {
+            assert_eq!(
+                super::check_waiting(feed, mode, true).is_ok(),
+                ok,
+                "{feed} {mode}"
+            );
         }
         assert_eq!(
             super::platforms_of(&serde_json::json!({"packageName": "org.x"})),

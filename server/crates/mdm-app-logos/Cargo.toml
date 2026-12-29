@@ -1,0 +1,19 @@
+[package]
+name = "mdm-app-logos"
+description = "The sharp icons that come with MyDM for well-known apps (schema/app-logos): the list, its packages and drawing them"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+hex.workspace = true
+mdm-feeds.workspace = true
+mdm-pkgicon = { workspace = true, features = ["packages"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+mdm-core.workspace = true

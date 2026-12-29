@@ -161,6 +161,7 @@ pub async fn enroll_with(
         disk_pin_change: None,
         accounts_checked_at: None,
         round_version: None,
+        manifest_again: false,
         server,
         ca_sha256: a.ca_sha256,
         root_cas: roots,
@@ -198,6 +199,9 @@ pub async fn enroll_with(
         allow_http: a.allow_http,
         vault: Default::default(),
     };
+    if sys.platform() == mdm_core::Platform::Windows {
+        plugins::shortcuts::release(sys);
+    }
     store.save(&st)?;
     Ok(st)
 }
@@ -213,6 +217,8 @@ pub struct Round {
     /// The unenroll command asked for the agent itself to be removed (the default).
     pub remove_agent: bool,
     pub reboot_requested: bool,
+    /// This computer is being erased (contract §53).
+    pub erasing: bool,
     /// Only the recovery path answered: the held policy was not applied in this round.
     pub recovery_only: bool,
     /// Credential vault rotations this round: (account, new version, reason).
@@ -309,6 +315,12 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
         signed_time(store, sys, &mut st, key.as_deref(), &sanity, &mut out).await;
     }
     let now = crate::clock::now();
+    // A one-time start from the network that was used or ran out: the console shows it now.
+    crate::network_boot::tick(sys, &store.dir, now);
+    let ended = crate::network_boot::ended(&store.dir);
+    if crate::network_boot::changed(sys, &store.dir) || ended {
+        st.inventory_at = None;
+    }
     // Renew the device certificate at 70 % of its lifetime, with a new key.
     if key.is_some() && cert::renewal_due(&st.cert_chain, now) {
         let client = net::client_for(&st, key.as_deref())?;
@@ -326,7 +338,8 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
 
     let path = format!(
         "/device/v1/sync?km={}&st={}",
-        st.trust.manifest_version(),
+        // One back: the held manifest comes again (`update::new_version`).
+        st.trust.manifest_version() - i64::from(st.manifest_again),
         st.server_trust_done
     );
     let resp = match client.get(&path, st.etag.as_deref()).await {
@@ -386,8 +399,16 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
 
     // Commands.
     let mut acks: Vec<CommandResult> = o.acks;
+    let mut erase = None;
     for c in &o.commands {
-        let (status, detail) = run_command(sys, plugins, &store.dir, &mut st, c, &mut out);
+        let (status, detail) = if c.command_type == CommandType::Wipe {
+            match wipe(&client, "/device/v1", sys, &mut st, c, &mut erase, &mut out).await {
+                Some(r) => r,
+                None => continue,
+            }
+        } else {
+            run_command(sys, plugins, &store.dir, &mut st, c, &mut out)
+        };
         if status == CommandStatus::Pending {
             continue; // a removal notice runs: acknowledged when it is carried out
         }
@@ -404,10 +425,11 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
     // Keep the seen-command list before acking, so a crash never runs a command twice.
     store.save(&st)?;
     if !acks.is_empty() {
-        client
-            .post("/device/v1/acks", &AckRequest { results: acks })
-            .await?
-            .ok()?;
+        let sent = send_acks(&client, "/device/v1/acks", acks).await;
+        if let Some(p) = erase {
+            return finish_erase(store, sys, st, p, sent, out);
+        }
+        sent?;
     }
     if out.unenrolled {
         out.problems
@@ -534,6 +556,11 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
             let _setup = crate::device_setup::enter(setup);
             let _vault = crate::credentials::enter(&m, &st.vault);
             crate::plugins::server_access::note_own_server(sys, &st.server);
+            // Driver packages nothing needs any more (contract §76), before new ones come.
+            if crate::driver_store::round(&store.dir, sys, &m, &mut st.applied, now) {
+                st.inventory_at = None;
+            }
+            crate::app_origin::remember_own(&store.dir);
             out.settings = plugins::apply_all(plugins, sys, &m, &mut st.applied);
             crate::content::say_waiting(&mut out.settings, &m, &fetched.waiting);
             if crate::device_setup::settle(&store.dir, sys, &m, &st.applied, now) || setup_changed {
@@ -683,6 +710,7 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
     // Offline codes used or refused since the last report (contract §27).
     let offline_events = crate::kiosk_unlock::pending_events(&store.dir);
     let prompt_events = crate::install_prompts::pending_events(&store.dir);
+    let driver_events = crate::driver_store::pending_events(&store.dir);
     let report = ComplianceReport {
         observed_at: Some(now),
         merged_policy_sha256: st.merged_sha256.clone(),
@@ -698,10 +726,12 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
             .chain(update_events)
             .chain(offline_events.iter().cloned())
             .chain(prompt_events.iter().cloned())
+            .chain(driver_events.iter().cloned())
             .collect(),
     };
     client.post("/device/v1/reports", &report).await?.ok()?;
     crate::install_prompts::events_sent(&store.dir, &prompt_events);
+    crate::driver_store::events_sent(&store.dir, &driver_events);
     if let Err(e) = crate::kiosk_unlock::events_sent(&store.dir, offline_events.len()) {
         out.problems.push(format!("offline code events: {e:#}"));
     }
@@ -776,6 +806,9 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
         }
         if let Some(s) = crate::device_setup::section(&store.dir, sys) {
             all.insert(mdm_core::device_setup::SECTION.into(), s);
+        }
+        if let Some(s) = crate::driver_store::section(&store.dir, sys, &merged, &st.applied, now) {
+            all.insert(mdm_core::driver_store::SECTION.into(), s);
         }
         crate::usb_control::take_inventory_due();
         if let Some(s) = crate::usb_control::inventory(&store.dir) {
@@ -902,6 +935,7 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
     st.last_ok_started = Some(now.timestamp());
     st.last_error = None;
     st.round_version = Some(net::AGENT_VERSION.into());
+    st.manifest_again = false;
     st.reenroll_since = None;
     crate::contact_loss::contact(&store.dir);
     out.next_secs = st
@@ -969,12 +1003,21 @@ async fn recover(
         out.problems.push(format!("removal notice: {e:#}"));
     }
     let mut acks = o.acks;
+    let mut erase = None;
     for c in o
         .commands
         .iter()
         .filter(|c| matches!(c.command_type, CommandType::Unenroll | CommandType::Wipe))
     {
-        let (status, detail) = run_command(sys, plugins, &store.dir, &mut st, c, &mut out);
+        let (status, detail) = if c.command_type == CommandType::Wipe {
+            let api = "/device/v1/recover";
+            match wipe(client, api, sys, &mut st, c, &mut erase, &mut out).await {
+                Some(r) => r,
+                None => continue,
+            }
+        } else {
+            run_command(sys, plugins, &store.dir, &mut st, c, &mut out)
+        };
         if status == CommandStatus::Pending {
             continue; // a removal notice runs: acknowledged when it is carried out
         }
@@ -983,10 +1026,11 @@ async fn recover(
     }
     store.save(&st)?;
     if !acks.is_empty() {
-        client
-            .post("/device/v1/recover/acks", &AckRequest { results: acks })
-            .await?
-            .ok()?;
+        let sent = send_acks(client, "/device/v1/recover/acks", acks).await;
+        if let Some(p) = erase {
+            return finish_erase(store, sys, st, p, sent, out);
+        }
+        sent?;
     }
     if out.unenrolled {
         out.problems
@@ -1035,9 +1079,13 @@ fn remove_agent(sys: &dyn Sys, out: &mut Round) {
     if !out.remove_agent {
         return;
     }
+    crate::tray_watch::hold(true);
     match crate::selfremove::start(sys) {
         Ok(m) => tracing::info!("{m}"),
-        Err(e) => out.problems.push(format!("self-uninstall: {e}")),
+        Err(e) => {
+            crate::tray_watch::hold(false);
+            out.problems.push(format!("self-uninstall: {e}"))
+        }
     }
 }
 
@@ -1240,6 +1288,26 @@ fn run_command(
             }
             (status, detail)
         }
+        // An approved reinstall over the network: the firmware starts from it once.
+        CommandType::NetworkBootOnce => {
+            let (status, mut detail, restart) =
+                crate::network_boot::command(sys, dir, &c.params, Utc::now());
+            if status == CommandStatus::Done {
+                // The console shows what the next start does.
+                st.inventory_at = None;
+            }
+            if restart {
+                let mut now = c.clone();
+                now.command_type = CommandType::Reboot;
+                now.params = serde_json::json!({});
+                let (r, why) = run_command(sys, plugins, dir, st, &now, out);
+                detail = match r {
+                    CommandStatus::Done => format!("{detail}; it restarts in a minute"),
+                    _ => format!("{detail}; the restart failed: {why}"),
+                };
+            }
+            (status, detail)
+        }
         // An admin approved setting up missing dependencies (contract §48): done in this round.
         CommandType::DeviceSetup => crate::device_setup::approve(
             dir,
@@ -1248,6 +1316,21 @@ fn run_command(
             &c.params,
             Utc::now(),
         ),
+        // An admin chose driver packages to remove (contract §76).
+        CommandType::DriverCleanup => {
+            let merged = held_merged(st, sys.platform());
+            let r = crate::driver_store::command(
+                dir,
+                sys,
+                &merged,
+                &mut st.applied,
+                &c.params,
+                crate::clock::now(),
+            );
+            // The device's page shows what is left.
+            st.inventory_at = None;
+            r
+        }
         // Queued for the script watcher; the final ack follows with the result
         // (docs/design/remote-commands-and-scripts.md).
         CommandType::RunScript => crate::scripts::accept(dir, sys, c),
@@ -1310,6 +1393,10 @@ fn run_command(
                     )
                 }
             };
+            // Nobody is left to approve a reinstall.
+            if let Err(e) = crate::network_boot::clear(sys, dir) {
+                out.problems.push(e);
+            }
             out.unenrolled = true;
             out.remove_agent = !c
                 .params
@@ -1509,6 +1596,10 @@ pub fn enforce_offline(
         let _setup = crate::device_setup::enter(setup);
         let _vault = crate::credentials::enter(&merged, &st.vault);
         crate::plugins::server_access::note_own_server(sys, &st.server);
+        if crate::driver_store::round(&store.dir, sys, &merged, &mut st.applied, now) {
+            st.inventory_at = None;
+        }
+        crate::app_origin::remember_own(&store.dir);
         let mut reports = plugins::apply_all(plugins, sys, &merged, &mut st.applied);
         if crate::device_setup::settle(&store.dir, sys, &merged, &st.applied, now) || setup_changed
         {
@@ -1595,6 +1686,8 @@ pub async fn run(store: &Store, sys: &dyn Sys) -> Result<()> {
         Store::new(store.dir.clone()),
         os,
     ));
+    // The tray of everyone signed in, started again when it stops.
+    tokio::spawn(crate::tray_watch::watch(store.dir.clone()));
     // Scripts: triggers (once, startup, sign-in, schedule) and the run queue.
     tokio::spawn(crate::scripts::watch(store.dir.clone(), nudge.clone()));
     crate::ransomware::on_incident(&store.dir, nudge.clone());
@@ -1652,6 +1745,10 @@ pub async fn run(store: &Store, sys: &dyn Sys) -> Result<()> {
                     // Messages from IT no tray showed (contract §60).
                     crate::user_messages::tick(&d, &crate::sys::OsSys::new(), Utc::now());
                     crate::removal::tick(&d);
+                    // A one-time start from the network that was used or ran out.
+                    if crate::network_boot::tick(&crate::sys::OsSys::new(), &d, Utc::now()) {
+                        n.notify_one();
+                    }
                     // How long the server hasn't answered (contract §57): counted in days, so
                     // every ten minutes is often enough to read the held policy for it.
                     if tenth {
@@ -1748,6 +1845,15 @@ pub async fn run(store: &Store, sys: &dyn Sys) -> Result<()> {
                     let _ = store.save(&st);
                 }
                 drop(lock);
+                // Refused because it was being erased, and still here: finish that.
+                match crate::erase::again(sys, &store.dir, Utc::now()) {
+                    Ok(true) => {
+                        tokio::time::sleep(Duration::from_secs(300)).await;
+                        continue;
+                    }
+                    Ok(false) => {}
+                    Err(e) => tracing::warn!(error = %format!("{e:#}"), "erase"),
+                }
                 match enforce_offline(store, sys, &plugins) {
                     Ok(r) => tracing::info!(settings = r.len(), "held policy enforced offline"),
                     Err(e) => {
@@ -1819,6 +1925,66 @@ fn rand_u64() -> u64 {
         .wrapping_add(1442695040888963407)
 }
 
+async fn send_acks(client: &net::Client, path: &str, acks: Vec<CommandResult>) -> Result<()> {
+    client
+        .post(path, &AckRequest { results: acks })
+        .await?
+        .ok()?;
+    Ok(())
+}
+
+/// A `wipe` (contract §53): everything up to the point of no return. `None`: the server couldn't
+/// be reached, so the command stays open for the next round.
+async fn wipe(
+    client: &net::Client,
+    api: &str,
+    sys: &dyn Sys,
+    st: &mut State,
+    c: &Command,
+    erase: &mut Option<crate::erase::Prepared>,
+    out: &mut Round,
+) -> Option<(CommandStatus, String)> {
+    if erase.is_some() {
+        return Some((CommandStatus::Done, "the erase is starting already".into()));
+    }
+    match crate::erase::prepare(client, api, sys, c).await {
+        Ok(p) => {
+            *erase = Some(p);
+            Some((CommandStatus::Done, "the erase is starting".into()))
+        }
+        Err(crate::erase::Refused::No(why)) => Some((CommandStatus::Failed, why)),
+        Err(crate::erase::Refused::Later(why)) => {
+            st.seen_commands.remove(&c.command_id);
+            // The next sync must carry the command again, not `304`.
+            st.etag = None;
+            out.problems
+                .push(format!("erase not started, next round tries again: {why}"));
+            None
+        }
+    }
+}
+
+/// The server answered, or didn't: begin only when it did.
+fn finish_erase(
+    store: &Store,
+    sys: &dyn Sys,
+    mut st: State,
+    p: crate::erase::Prepared,
+    sent: Result<()>,
+    mut out: Round,
+) -> Result<Round> {
+    if let Err(e) = sent {
+        crate::erase::undo(sys);
+        st.seen_commands.remove(&p.command_id());
+        st.etag = None;
+        store.save(&st)?;
+        return Err(e.context("the erase didn't start: the server didn't confirm it"));
+    }
+    crate::erase::begin(sys, &store.dir, &p, Utc::now())?;
+    out.erasing = true;
+    out.next_secs = 600;
+    Ok(out)
+}
 #[cfg(test)]
 mod wait_tests {
     use super::*;

@@ -16,12 +16,14 @@
 //! let out = p.write(&input, &output, token)?;                   // writes the signed copy
 //! ```
 
+pub mod appx;
 pub mod cms;
 pub mod der;
 mod key;
 mod msi;
 pub mod oids;
 mod pe;
+pub mod publisher;
 pub mod testing;
 pub mod tsa;
 pub mod verify;
@@ -68,6 +70,9 @@ impl Format {
         }
     }
 }
+
+/// The largest signature read into memory (real ones are some 10 KB).
+pub(crate) const MAX_SIGNATURE: u64 = 16 << 20;
 
 const CFB_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 

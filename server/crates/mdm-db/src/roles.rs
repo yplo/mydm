@@ -32,6 +32,8 @@ const STAGING_WRITE: &[&str] = &[
     "file_lookups",
     "content_pass_through_state",
     "boot_image_downloads",
+    // Installers fetched by their address (staging app_downloads.rs).
+    "app_downloads",
     // Icons of web apps read from their sites (staging web_app_icons.rs).
     "web_app_icon_lookups",
     // The publisher's agent index and its packages (staging agent_source.rs).
@@ -39,6 +41,8 @@ const STAGING_WRITE: &[&str] = &[
     "agent_source_packages",
     // Downloads of the Windows update catalog (staging os_catalog.rs).
     "os_catalog_sync",
+    // Downloads of approved updates' files (staging update_files.rs).
+    "os_update_downloads",
     // Removal tools of antivirus makers (staging removal_tools.rs).
     "removal_tools",
 ];
@@ -66,6 +70,8 @@ const STAGING_READ: &[&str] = &[
     "setup_steps",
     "agent_releases",
     "os_update_catalogs",
+    // The files of approved updates (`os_update_downloads`).
+    "os_update_files",
     // Part of the columns of tracked apps (`app_updates::sources`).
     "package_icons",
     "app_versions",
@@ -95,6 +101,8 @@ pub fn staging_grants(role: &str) -> Result<Vec<String>, String> {
         // a new row, and the flavour's current release moves to it. Nothing else changes there.
         format!("GRANT INSERT ON agent_releases TO {r}"),
         format!("GRANT UPDATE (is_current) ON agent_releases TO {r}"),
+        // Which stored file is which update file (`os_updates::set_content`).
+        format!("GRANT UPDATE (content_sha256) ON os_update_files TO {r}"),
         // The first start's internet check (mdm-api setup.rs `internet_check`).
         format!("GRANT UPDATE (outcome) ON setup_steps TO {r}"),
         format!("GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO {r}"),
@@ -194,6 +202,7 @@ const DEVICE: &[(&str, &str)] = &[
     ("device_commands", "SU"),
     ("device_compliance", "SIU"),
     ("device_credentials", "SIU"),
+    ("device_erases", "SIU"),
     ("device_groups", "S"),
     ("device_hardware", "SIU"),
     ("device_install_plans", "SIU"),
@@ -256,6 +265,8 @@ const DEVICE: &[(&str, &str)] = &[
     ("script_runs", "SIU"),
     ("script_versions", "S"),
     ("scripts", "S"),
+    // The certificate it shows (served_certs.rs), its own rows and those of services gone.
+    ("served_certs", "SIUD"),
     ("server_settings", "S"),
     ("server_trust_versions", "S"),
     ("signed_agent_releases", "S"),
@@ -327,8 +338,10 @@ pub const DEVICE_NONE: &[&str] = &[
     "approval_rules",
     "backups",
     "boot_image_downloads",
+    "app_downloads",
     "break_glass_uses",
     "cleanup_runs",
+    "cli_sign_ins",
     "compliance_action_plans",
     "compliance_daily",
     "compliance_ref_indexed",
@@ -339,21 +352,30 @@ pub const DEVICE_NONE: &[&str] = &[
     "custom_roles",
     "device_noncompliance",
     "device_sso_tickets",
+    "directory_group_checks",
     "driver_blocks",
     "driver_managed_policies",
     "driver_package_links",
     "driver_package_options",
+    "environment_keys",
     "file_lookups",
     "icon_pictures",
     "icon_sizes",
     "identity_providers",
+    "key_requests",
     "login_challenges",
     "oidc_logins",
     "os_catalog_sync",
+    "os_update_downloads",
+    "own_app_template_groups",
+    "own_app_templates",
     "package_icons",
     "package_jobs",
+    "policy_all_groups",
+    "policy_all_groups_exceptions",
     "policy_drafts",
     "policy_stack_bases",
+    "role_requests",
     "saml_assertions_seen",
     "secret_keys",
     "server_setting_override_versions",
@@ -381,7 +403,7 @@ pub const DEVICE_NONE: &[&str] = &[
 ];
 
 /// What `mdm-broker` may do: know a device by its certificate or credential, issue its own server
-/// certificate, pass commands on and hand their results to `mdm-device` through the ingest queue.
+/// certificate and report which one it shows, pass commands on and hand their results to `mdm-device` through the ingest queue.
 const BROKER: &[(&str, &str)] = &[
     ("_sqlx_migrations", "S"),
     ("cert_authorities", "S"),
@@ -390,6 +412,7 @@ const BROKER: &[(&str, &str)] = &[
     ("end_users", "S"),
     ("ingest_queue", "I"),
     ("issued_certs", "S"),
+    ("served_certs", "SIUD"),
     ("tenants", "S"),
 ];
 

@@ -144,6 +144,7 @@ async fn device_certificates_and_mtls(opts: PgPoolOptions, connect: PgConnectOpt
     // Upgrade checks need this start recorded.
     mdm_api::upgrade::record_start(&ast).await.unwrap();
     let admin = mdm_api::router(ast);
+    let small_kek = kek.clone();
     let dstate = mdm_device::AppState::new(mdm_db::roles::as_device(&pool)).with_kek(kek);
     let device = mdm_device::router(dstate.clone());
 
@@ -446,6 +447,38 @@ async fn device_certificates_and_mtls(opts: PgPoolOptions, connect: PgConnectOpt
         )));
     let resp = device.clone().oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
+
+    // Many devices with one token on a pool of one connection: each request must do with the one it
+    // holds, or they wait for each other until the pool gives up (load test, 27 Dec 2026).
+    let small = mdm_db::tenant_scope::guard(PgPoolOptions::new())
+        .max_connections(1)
+        .acquire_timeout(std::time::Duration::from_secs(20))
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap();
+    let tight = mdm_device::router(mdm_device::AppState::new(small).with_kek(small_kek));
+    let (_, tok) = call(
+        &admin,
+        Method::POST,
+        "/api/v1/enrollment-tokens",
+        Some(ADMIN),
+        Some(json!({"platform": "linux", "max_uses": 8})),
+    )
+    .await;
+    let mut asked = tokio::task::JoinSet::new();
+    for i in 0..8 {
+        let (tight, csr, token) = (tight.clone(), csr.clone(), tok["token"].clone());
+        asked.spawn(async move {
+            let body = json!({"token": token, "platform": "linux", "csr": csr,
+                "hostname": format!("many-{i}")});
+            call(&tight, Method::POST, "/device/v1/enroll", None, Some(body)).await
+        });
+    }
+    while let Some(r) = asked.join_next().await {
+        let (s, e) = r.unwrap();
+        assert_eq!(s, StatusCode::CREATED, "{e}");
+        assert_eq!(e["certificate_chain"].as_array().unwrap().len(), 2);
+    }
 
     // Revocation (retire, compromise) takes effect at once.
     let mut c = pool.acquire().await.unwrap();

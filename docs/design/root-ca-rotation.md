@@ -80,7 +80,7 @@ A root can be registered without a cross-signed certificate when the old key is 
 
 ### Two admins
 
-With `settings.two_admin` on, the admin who registers a root can't be the one who switches to it, and the emergency account can do neither as the second person. All steps need `key.manage` (Owner) and are audited: `pki.root.register`, `pki.root.activate`, `pki.root.retire`, `pki.server_trust.publish`.
+With `settings.two_admin` on, the admin who registers a root can't be the one who switches to it, and the emergency account can do neither as the second person. With `keys.two_admin` on, every step waits for a different Owner instead, except retiring a leaked root ([two admins for key operations](key-inventory-and-rotation.md#build-spec-two-admins-for-key-operations)). All steps need `key.manage` (Owner) and are audited: `pki.root.register`, `pki.root.activate`, `pki.root.retire`, `pki.server_trust.publish`.
 
 ## Pieces
 
@@ -106,7 +106,7 @@ With `settings.two_admin` on, the admin who registers a root can't be the one wh
 
 - Making the next root in the browser: see "Build spec: the next root in the browser" below.
 - Rotation of the corporate-root option. (Reminders before a root ends came later: "Certificate health" below.)
-- A two-admin request queue like the one for settings.
+- A two-admin request queue: built later as `keys.two_admin` ("Two admins" above).
 
 ## Certificate health
 
@@ -117,12 +117,41 @@ within the setting `pki.ca_warn_days`, default 180, `ended`, `no_certificate` fo
 waiting for its signature), and `warn` for an active or next CA that ends soon or has ended (a
 retiring one is already being replaced). `issued` counts, per kind of holder (`device`, `edge`,
 `staging`), each holder's newest certificate that isn't revoked, of holders still in use, as valid,
-ending within `pki.cert_warn_days` (default 30) or ended (`mdm_db::pki::issued_health`). Server
-certificates from `MDM_TLS_NAMES` aren't stored anywhere; the answer gives the days before their end
-at which every service renews its own (`mdm_http::tls::RENEW_BEFORE_DAYS`). The console shows it on
+ending within `pki.cert_warn_days` (default 30) or ended (`mdm_db::pki::issued_health`). The
+services' own certificates are in `server_certs` (below). The console shows it on
 **Settings → Signing keys and certificates → Certificate authorities** and puts a banner on every page for callers with `key.view`
 while a CA warns (`console/src/certAuthorities.tsx` `CertHealth`, `CertHealthBanner`; the banner asks once and then at most hourly, since the answer counts every issued certificate; the kept answer belongs to the session that asked, so signing in as someone else in the same tab, or acting as another account, asks again); `mydmctl pki
 health` prints it. Test: `mdm-device/tests/pki_health_flow.rs`.
+
+**The server's own certificates** (branch `feature/server-cert-health`, 27 Dec 2026; security path:
+certificates, needs the owner's review). Services go on issuing and renewing their certificate in
+memory (`mdm_http::tls::keep_issued`); no key leaves the process or is stored. Each only reports
+public facts about the certificate it shows (`mdm_http::served::Reporter`, table `served_certs`,
+migration `20270101000300`): names, issuer, key family, SHA-256, start and end, the next renewal,
+and, while getting or replacing it fails, the reason and since when.
+
+- **Who reports:** `device_api` (`mdm-device`'s TLS listener), `mqtt` (`mdm-broker`), `device_sso`
+  (the certificate address of silent sign-in, `mdm-api`) and `reverse_proxy` (the files
+  `mdm-device` writes to `MDM_DEVICE_PROXY_CERT_DIR`, a row per name). `source` is `ca` or `file`
+  (`MDM_TLS_CERT`, `MDM_SSO_DEVICE_CERT`). `mdm-device` reads its files once, so the row shows the
+  certificate in use until a restart, not a newer file on the disk; `mdm-api` reads its files again
+  every minute. A service still waiting for the server TLS CA reports that it has none, and why.
+- **When:** at the start, on every change, and every five minutes. A row not reported for 15 minutes
+  belongs to a service that is gone: it is no longer shown, and the next report of any service
+  deletes it. After a container is made again under another name, its old row shows until then.
+- **Several instances:** a row's key is service, host name, listen address and chain (`main`, `rsa`),
+  so each instance has rows of its own. Two containers given the same host name and the same address
+  would share them and show the one that reported last.
+- **Never in the way:** a report runs in the background loop, gives up after 10 seconds, and its
+  failure is only logged (once).
+- **States** (`mdm-api/src/pki.rs` `served_state`): `ok`; `failing` (warns once it has lasted an
+  hour, since services try every minute); `ended` (warns); `ending_soon` (warns) only for one from
+  files, within `pki.cert_warn_days` but not before the last quarter of its lifetime, so that a
+  short-lived certificate somebody renews on time never warns; `no_certificate` (warns after an hour,
+  and only when there is an active server TLS CA or the certificate should come from files, so a new
+  server before its key setup is no fault).
+- **Rights:** `mdm-device` and `mdm-broker` may write the whole table (`mdm_db::roles`). It is for
+  showing only: nothing trusts, serves or renews a certificate because of a row there.
 
 ## Tests
 
@@ -192,7 +221,7 @@ needed. `kit-open` writes the added ones as `root-ca-2.json` and so on.
 - The tab drops the keys when the step ends or fails, after 10 minutes without a click, and by reloading.
 - The server checks what it is sent as today (`mdm_pki::check_next_root`), so a faulty browser can't
   register a root with another subject or a wrong cross-signature.
-- With `settings.two_admin` on, the admin who registers can't be the one who switches, as today.
+- With `settings.two_admin` on, the admin who registers can't be the one who switches, as today; with `keys.two_admin` on, both wait for a second Owner.
 
 **No agent, device API or database change.** Older agents and existing installations are not affected.
 

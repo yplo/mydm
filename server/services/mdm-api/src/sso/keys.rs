@@ -304,30 +304,3 @@ pub async fn emergency(st: &AppState, tenant: Uuid, alg: &str) -> ApiResult<Stri
     tx.commit().await?;
     add_key(st, tenant, alg, "active", Utc::now()).await
 }
-
-/// Re-wrap keys sealed under an older KEK (at start).
-pub async fn rewrap(pool: &sqlx::PgPool, kek: &mdm_signer::Kek) -> anyhow::Result<usize> {
-    let tenants: Vec<Uuid> =
-        sqlx::query_scalar("SELECT DISTINCT tenant_id FROM secret_keys WHERE purpose = 'sso_oidc'")
-            .fetch_all(pool)
-            .await?;
-    let mut n = 0;
-    for t in tenants {
-        for k in db::signing_keys(pool, t).await? {
-            let Some(w) = k.wrapped_key.as_ref() else {
-                continue;
-            };
-            let sealed = String::from_utf8(w.clone())?;
-            if !kek.needs_rewrap(&sealed) {
-                continue;
-            }
-            let plain = kek
-                .open(&aad(t, &k.kid), &sealed)
-                .map_err(|e| anyhow::anyhow!("{e}"))?;
-            let again = kek.seal(&aad(t, &k.kid), &plain);
-            db::rewrap_signing_key(pool, k.id, again.as_bytes(), kek.current_kid()).await?;
-            n += 1;
-        }
-    }
-    Ok(n)
-}

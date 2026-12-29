@@ -158,14 +158,16 @@ export function CompanyAdminReview({ canPublish, canDecide }: { canPublish: bool
       {err && <Note tone="bad">{err}</Note>}
       {r.policies.length === 0 && <Note>{t("The default policies are not published yet: finish Key setup first.")}</Note>}
       {r.policies.length > 0 && !open && <Note>{t("The default policies have both already.")}</Note>}
-      {open && r.policies.length > 0 && (
+      {r.policies.length > 0 && (
         <>
-          <label className="field">
-            <span className="label">{t("Account name")}</span>
-            <input value={name} maxLength={20} spellCheck={false} autoComplete="off" onChange={(e) => setName(e.target.value.toLowerCase())} />
-          </label>
-          {checked && r.name_problem && <p className="error">{r.name_problem}</p>}
-          {r.users.length > 0 && <Note tone="bad">{t("These device users would get the same account name and couldn't sign in: {users}. Choose another name.", { users: r.users.join(", ") })}</Note>}
+          {open && (
+            <label className="field">
+              <span className="label">{t("Account name")}</span>
+              <input value={name} maxLength={20} spellCheck={false} autoComplete="off" onChange={(e) => setName(e.target.value.toLowerCase())} />
+            </label>
+          )}
+          {open && checked && r.name_problem && <p className="error">{r.name_problem}</p>}
+          {open && r.users.length > 0 && <Note tone="bad">{t("These device users would get the same account name and couldn't sign in: {users}. Choose another name.", { users: r.users.join(", ") })}</Note>}
           {r.policies.map((p) => (
             <fieldset key={p.platform}>
               <legend>
@@ -227,12 +229,12 @@ export function CompanyAdminReview({ canPublish, canDecide }: { canPublish: bool
               ))}
             </fieldset>
           )}
-          {canPublish && (
+          {open && canPublish && (
             <button className="primary" disabled={busy || !something || !checked || (admins && !!r.name_problem)} onClick={publish}>
               {t("Publish")}
             </button>
           )}
-          {canDecide && !r.decided && (
+          {open && canDecide && !r.decided && (
             <button disabled={busy} onClick={notNow}>
               {t("Not now")}
             </button>

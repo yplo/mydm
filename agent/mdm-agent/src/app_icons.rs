@@ -70,14 +70,8 @@ pub fn installed(dir: &Path, key: Option<&str>, names: &[&str]) -> Option<Vec<u8
                 with_icon().find(|(_, k)| k.name.as_deref().is_some_and(|x| fits(x, n)))
             })
         };
-        named(&|x, n| x.eq_ignore_ascii_case(n)).or_else(|| {
-            named(&|x, n| {
-                let (x, n) = (x.to_lowercase(), n.to_lowercase());
-                !n.is_empty()
-                    && x.strip_prefix(&n)
-                        .is_some_and(|r| r.starts_with([' ', '(']))
-            })
-        })
+        named(&|x, n| x.eq_ignore_ascii_case(n))
+            .or_else(|| named(&|x, n| mdm_core::installed_name::is(n, true, x)))
     };
     let (_, k) = by_key.or_else(by_name)?;
     std::fs::read(picture(dir, k.icon.as_deref()?)).ok()

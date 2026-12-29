@@ -67,6 +67,8 @@ export interface EffectivePolicy {
   /** Device view: the user groups of its user, and whether its agent gets their policies. */
   user_groups?: { id: string; name: string }[];
   user_groups_supported?: boolean;
+  /** Device group view: the user groups merged in, as picked from `devices.expected`. */
+  with_user_groups?: { id: string; name: string }[];
   /** Group view: active devices per platform. */
   device_counts?: Record<string, number>;
   /** Group view: which merged policy the group's devices of this platform hold. */
@@ -80,8 +82,56 @@ export interface Holding {
   in_sync: number;
   not_yet_applied: number;
   not_reported: number;
-  /** One entry per reported hash: the current one first, then the most held; no hash last. */
+  /** One entry per reported hash: current ones first, then the most held; no hash last. */
   held: HeldHash[];
+  /** The different merged policies these devices should hold (missing from an older server). */
+  expected?: ExpectedPolicy[];
+}
+
+/** The groups some devices get policies from: their device group and their person's user groups. */
+export interface GroupSet {
+  device_group: { id: string; name: string } | null;
+  user_groups: { id: string; name: string }[];
+  count: number;
+}
+
+/** A merged policy that some of the devices should hold, and the sets of groups that add up to it. */
+export interface ExpectedPolicy {
+  sha256: string | null;
+  count: number;
+  in_sync: number;
+  not_yet_applied: number;
+  not_reported: number;
+  groups: GroupSet[];
+}
+
+/** Whether user groups change what some of the devices should hold, or in a user group's view
+ * which device groups its policies meet. One set of a device group alone has nothing to explain. */
+export function hasSets(h: Holding): boolean {
+  return (h.expected ?? []).some((e) => e.groups.some((g) => g.user_groups.length > 0));
+}
+
+/** "Office, with user groups Finance, Sales": the groups a set of devices gets policies from. */
+export function setLabel(s: GroupSet): string {
+  const group = s.device_group?.name ?? t("Devices without a group");
+  if (s.user_groups.length === 0) return t("{group} only", { group });
+  return t("{group}, with user groups {names}", { group, names: s.user_groups.map((g) => g.name).join(", ") });
+}
+
+/** The groups behind a hash that is right for the devices holding it, when there is more than one
+ * right hash to tell apart. */
+export function heldSets(h: HeldHash, all: Holding): GroupSet[] {
+  if (!h.current || (all.expected?.length ?? 0) < 2) return [];
+  return all.expected!.find((e) => e.sha256 === h.merged_policy_sha256)?.groups ?? [];
+}
+
+/** Where the effective policy of a device, user group or device group is read; `withGroups`: the
+ * user groups to merge into a device group's. */
+export function effectivePath(of: { deviceId?: string; userGroupId?: string; groupId?: string }, platform: string | null, withGroups: string[] = []): string {
+  if (of.deviceId) return `/devices/${of.deviceId}/effective-policy`;
+  if (of.userGroupId) return `/user-groups/${of.userGroupId}/effective-policy?platform=${platform ?? "windows"}`;
+  const query = [platform ? `platform=${platform}` : "", withGroups.length > 0 ? `user_groups=${withGroups.join(",")}` : ""].filter(Boolean).join("&");
+  return `/device-groups/${of.groupId}/effective-policy${query ? `?${query}` : ""}`;
 }
 
 export interface HeldHash {

@@ -13,6 +13,23 @@ base {
 // Release builds take their version from the tag (MDM_AGENT_VERSION=yy.m.d, AGENTS.md "Releases"):
 // versionName as it is, versionCode yy*10000 + m*100 + d, so every release is an update of the last.
 def releaseVersion = System.getenv("MDM_AGENT_VERSION") ?: ""
+// Any other build shows its commit's date in the form of a release (26.12.12); its
+// versionCode stays 1, so a lab phone takes every such build over the last. 0.1.0: no git.
+def commitVersion = {
+    if (!new File(rootDir, "../.git").exists()) return "0.1.0"
+    try {
+        def git = providers.exec {
+            workingDir rootDir
+            environment "TZ", "UTC-8"
+            commandLine "git", "-c", "safe.directory=*", "log", "-1",
+                    "--date=format-local:%y.%m.%d", "--format=%cd"
+            ignoreExitValue = true
+        }
+        return git.standardOutput.asText.get().trim().replace(".0", ".") ?: "0.1.0"
+    } catch (Exception ignored) {
+        return "0.1.0"
+    }
+}
 def releaseCode = { String v ->
     def m = (v =~ /^(\d{2})\.(\d{1,2})\.(\d{1,2})$/)
     m.matches() ? (m.group(1) as int) * 10000 + (m.group(2) as int) * 100 + (m.group(3) as int) : 1
@@ -28,7 +45,7 @@ android {
         minSdk 26
         targetSdk 35
         versionCode releaseCode(releaseVersion)
-        versionName releaseVersion ?: "0.1.0"
+        versionName releaseVersion ?: commitVersion()
         // Device API majors this build speaks, newest first (Mdm-Agent-Version header).
         buildConfigField "String", "DEVICE_API", "\"1\""
     }

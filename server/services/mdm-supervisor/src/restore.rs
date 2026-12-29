@@ -14,6 +14,10 @@
 //! PostgreSQL data folder that recovers to that time (`mdm_backup::restore_pitr`: the newest base
 //! backup before it and the WAL of every backup after it) and restores the content those backups
 //! need. The admin then starts PostgreSQL on that folder (owned by its user), and MyDM against it.
+//!
+//! `mdm-supervisor mark-restored` tells a MyDM database that it is an older copy, where MyDM can't
+//! notice that itself (a copied disk or virtual machine): `mdm-api` then signs every group's
+//! policies again with numbers devices accept (`mdm_api::restored`). A restore marks it by itself.
 
 use anyhow::{bail, Context, Result};
 use std::path::PathBuf;
@@ -33,25 +37,11 @@ pub fn run(args: &[String]) -> Result<()> {
     let content = arg(args, "--content-dir")
         .or_else(|| std::env::var("MDM_CONTENT_DIR").ok())
         .map(PathBuf::from);
-    let url = std::env::var("MDM_DATABASE_URL").context("MDM_DATABASE_URL is not set")?;
-    let (url, password) = split_password(&url)?;
+    let (url, password) = database()?;
     let ids = mdm_backup::read_identities(
         &std::fs::read_to_string(&identity).with_context(|| format!("reading {identity}"))?,
     )?;
-    let psql = |sql: &str| -> Result<String> {
-        let mut c = std::process::Command::new("psql");
-        c.args(["--no-password", "-tAc", sql, "--dbname", &url]);
-        if let Some(p) = &password {
-            c.env("PGPASSWORD", p);
-        }
-        let o = c
-            .output()
-            .context("psql (is the PostgreSQL client installed?)")?;
-        if !o.status.success() {
-            bail!("psql: {}", String::from_utf8_lossy(&o.stderr).trim());
-        }
-        Ok(String::from_utf8_lossy(&o.stdout).trim().to_string())
-    };
+    let psql = |sql: &str| psql(&url, password.as_deref(), sql);
     let tables = psql("SELECT count(*) FROM pg_tables WHERE schemaname = 'public'")?;
     if tables != "0" {
         bail!("the database already has {tables} tables: restore only into an empty database");
@@ -96,8 +86,57 @@ pub fn run(args: &[String]) -> Result<()> {
         bail!("pg_restore: {}", String::from_utf8_lossy(&o.stderr).trim());
     }
     let tables = psql("SELECT count(*) FROM pg_tables WHERE schemaname = 'public'")?;
-    eprintln!("database restored ({tables} tables); start the container normally now");
+    match psql(MARK) {
+        Ok(_) => {}
+        // Backups of a release without this table: MyDM's start makes it, too late for the mark.
+        Err(e) => eprintln!(
+            "could not mark the database as restored ({e:#}); after MyDM's first start run \
+             `mdm-supervisor mark-restored`"
+        ),
+    }
+    eprintln!(
+        "database restored ({tables} tables); make sure the old server never starts again, then \
+         start the container normally"
+    );
     Ok(())
+}
+
+/// Marks every tenant's database as restored now (`mdm_db::restored::RESTORED` and `PENDING`).
+const MARK: &str = "INSERT INTO setup_steps (tenant_id, step, outcome) \
+     SELECT id, 'database_restored', 'pending' FROM tenants \
+     ON CONFLICT (tenant_id, step) DO UPDATE SET outcome = EXCLUDED.outcome, done_at = now()";
+
+/// `mdm-supervisor mark-restored`.
+pub fn mark_restored() -> Result<()> {
+    let (url, password) = database()?;
+    psql(&url, password.as_deref(), MARK)?;
+    eprintln!(
+        "marked as restored: MyDM signs every group's policies again within a minute (at its \
+         start when it isn't running)"
+    );
+    Ok(())
+}
+
+/// `MDM_DATABASE_URL` without its password, and the password.
+fn database() -> Result<(String, Option<String>)> {
+    let url = std::env::var("MDM_DATABASE_URL").context("MDM_DATABASE_URL is not set")?;
+    split_password(&url)
+}
+
+/// One statement through `psql`, its answer trimmed.
+fn psql(url: &str, password: Option<&str>, sql: &str) -> Result<String> {
+    let mut c = std::process::Command::new("psql");
+    c.args(["--no-password", "-tAc", sql, "--dbname", url]);
+    if let Some(p) = password {
+        c.env("PGPASSWORD", p);
+    }
+    let o = c
+        .output()
+        .context("psql (is the PostgreSQL client installed?)")?;
+    if !o.status.success() {
+        bail!("psql: {}", String::from_utf8_lossy(&o.stderr).trim());
+    }
+    Ok(String::from_utf8_lossy(&o.stdout).trim().to_string())
 }
 
 /// `--at`: a data folder that recovers to that time.
@@ -142,7 +181,7 @@ fn run_at(args: &[String], at: &str) -> Result<()> {
     eprintln!(
         "next: give the folder to PostgreSQL's user (chown -R 999:999 for the postgres image), start \
          PostgreSQL 17 on it with an empty WAL archive, wait for it to finish recovery (it promotes \
-         itself), then start MyDM against it"
+         itself), make sure the old server never starts again, then start MyDM against it"
     );
     Ok(())
 }

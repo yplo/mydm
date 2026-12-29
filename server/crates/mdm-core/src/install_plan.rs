@@ -349,6 +349,7 @@ pub fn named_items<'a>(settings: impl IntoIterator<Item = &'a Setting>) -> Vec<P
             | "linux.apk_package@1"
             | "freebsd.pkg_package@1"
             | "windows.archive_app@1"
+            | "windows.msix_app@1"
                 if !removing && hash(&mdm).is_some() =>
             {
                 out.insert(app(Kind::App, text(v, "version")));

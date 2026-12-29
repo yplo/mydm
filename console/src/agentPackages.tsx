@@ -105,8 +105,9 @@ export function versionToSign(ov: Pick<Overview, "releases" | "packages">): stri
   return newest && !signed.has(newest) ? newest : null;
 }
 
-export function signCommand(version: string, tenant?: string | null): string {
-  return `mydmctl keytool release-sign --key release-1.json --tenant ${tenant ?? "<tenant id>"} --version ${version} --from-index agent-index.json --index-keys "<publisher keys>" --out release.json`;
+/** `pqKey`: the server pins an ML-DSA publisher key, so the index's second signature is checked too. */
+export function signCommand(version: string, tenant?: string | null, pqKey = false): string {
+  return `mydmctl keytool release-sign --key release-1.json --tenant ${tenant ?? "<tenant id>"} --version ${version} --from-index agent-index.json --index-keys "<publisher keys>"${pqKey ? ' --index-pq-keys "<ML-DSA publisher keys>"' : ""} --out release.json`;
 }
 
 const ALL = "*";
@@ -206,7 +207,7 @@ function UpdateAgents({ ov, busy, run, can }: { ov: Overview; busy: boolean; run
       ) : (
         <Note>{t("Devices can't be updated yet: they install only a release signed with your own offline release key, and there is none.")}</Note>
       )}
-      {toSign && can("agent_release.upload") && <SignRelease version={toSign} canKeys={can("key.view")} />}
+      {toSign && can("agent_release.upload") && <SignRelease version={toSign} canKeys={can("key.view")} pqKey={!!ov.settings.source_pq_keys_set} />}
       <div className="buttons">
         {can("agent_release.upload") && (
           <label className="button">
@@ -234,10 +235,10 @@ function UpdateAgents({ ov, busy, run, can }: { ov: Overview; busy: boolean; run
 }
 
 /** How to sign the newest listed version; first the release key, when there is none. */
-function SignRelease({ version, canKeys }: { version: string; canKeys: boolean }) {
+function SignRelease({ version, canKeys, pqKey }: { version: string; canKeys: boolean; pqKey: boolean }) {
   const [keys] = useLoad<{ role: string; status: string }[]>(canKeys ? "/keys" : null);
   const [draft] = useLoad<{ tenant_id: string }>(canKeys ? "/key-manifests/draft" : null);
-  const command = signCommand(version, draft?.tenant_id);
+  const command = signCommand(version, draft?.tenant_id, pqKey);
   const noKey = !!keys && !keys.some((k) => k.role === "release" && k.status === "active");
   return (
     <details open={noKey || undefined}>
@@ -249,7 +250,10 @@ function SignRelease({ version, canKeys }: { version: string; canKeys: boolean }
             <pre className="mono">mydmctl keytool release-key-new --version 1 --out release-1.json</pre> {/* i18n-ignore */}
           </li>
         )}
-        <li>{t("Download agent-index.json and agent-index.json.sig from the publisher's release page.")}</li>
+        <li>
+          {t("Download agent-index.json and agent-index.json.sig from the publisher's release page.")}
+          {pqKey && <> {t("Take agent-index.json.pq.sig as well: this server also requires the ML-DSA signature.")}</>}
+        </li>
         <li>
           {t("Sign the version on the offline machine. The publisher keys are under Settings, Agent packages.")}
           <pre className="mono">{command}</pre>

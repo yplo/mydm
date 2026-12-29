@@ -371,6 +371,53 @@ pub async fn old_files(
     .await
 }
 
+/// A policy version some live group has.
+#[derive(Debug, Clone, FromRow)]
+pub struct InUse {
+    pub policy_id: Uuid,
+    pub name: String,
+    pub version: i64,
+    pub envelope: serde_json::Value,
+    /// The stack it was resolved from; none for a plain policy.
+    pub stack: Option<serde_json::Value>,
+    /// It is the policy's newest version.
+    pub newest: bool,
+    /// Someone has unpublished changes of the policy.
+    pub has_draft: bool,
+    /// The groups, by name; the two lists go together.
+    pub group_ids: Vec<Uuid>,
+    pub group_names: Vec<String>,
+}
+
+/// Every assigned version of the policies that aren't deleted, for the caller to look for update
+/// catalogs in (they are inside the signed payloads).
+pub async fn versions_in_use(conn: &mut PgConnection, tenant_id: Uuid) -> sqlx::Result<Vec<InUse>> {
+    sqlx::query_as(
+        "WITH used AS (
+             SELECT a.policy_id, a.version, array_agg(g.id ORDER BY g.name, g.id) AS group_ids,
+                    array_agg(g.name ORDER BY g.name, g.id) AS group_names
+               FROM group_policy_assignments a
+               JOIN device_groups g ON g.tenant_id = a.tenant_id AND g.id = a.group_id
+                    AND g.deleted_at IS NULL
+              WHERE a.tenant_id = $1 GROUP BY a.policy_id, a.version)
+         SELECT v.policy_id, p.name, v.version, v.envelope, v.stack,
+                v.version = (SELECT max(w.version) FROM policy_versions w
+                              WHERE w.tenant_id = v.tenant_id AND w.policy_id = v.policy_id) AS newest,
+                EXISTS (SELECT 1 FROM policy_drafts d WHERE d.tenant_id = v.tenant_id
+                         AND d.policy_id = v.policy_id) AS has_draft,
+                u.group_ids, u.group_names
+           FROM used u
+           JOIN policy_versions v ON v.tenant_id = $1 AND v.policy_id = u.policy_id
+                AND v.version = u.version
+           JOIN policies p ON p.tenant_id = v.tenant_id AND p.id = v.policy_id
+          WHERE p.deleted_at IS NULL
+          ORDER BY p.name, v.policy_id, v.version DESC",
+    )
+    .bind(tenant_id)
+    .fetch_all(conn)
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

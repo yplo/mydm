@@ -26,6 +26,9 @@ pub struct Policy {
     /// MyDM's roots policy (`root_policies`): kept by the server on every group, read-only.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub root_policy: bool,
+    /// Put on every device group by an admin (`all_groups.rs`): ordinary otherwise.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub all_groups: bool,
     /// Set when the policy was deleted (archived); its versions stay readable.
     pub deleted_at: Option<DateTime<Utc>>,
     /// The unpublished draft, when there is one: `updated_by`, `updated_at`, `base_version`
@@ -39,6 +42,7 @@ const POLICY_COLS: &str = "p.id, p.name, p.description, p.created_by, p.created_
     (SELECT m.device_group_id FROM settings_managed_policies m WHERE m.tenant_id = p.tenant_id AND m.policy_id = p.id) AS managed_group_id,
     (SELECT dp.platform FROM default_policies dp WHERE dp.tenant_id = p.tenant_id AND dp.policy_id = p.id) AS default_platform,
     EXISTS (SELECT 1 FROM root_policies rp WHERE rp.tenant_id = p.tenant_id AND rp.policy_id = p.id) AS root_policy,
+    EXISTS (SELECT 1 FROM policy_all_groups ag WHERE ag.tenant_id = p.tenant_id AND ag.policy_id = p.id) AS all_groups,
     (SELECT jsonb_build_object('updated_by', d.updated_by, 'updated_at', d.updated_at, 'base_version', d.base_version)
        FROM policy_drafts d WHERE d.tenant_id = p.tenant_id AND d.policy_id = p.id) AS draft";
 
@@ -101,10 +105,15 @@ pub async fn next_version(
         return Ok(None);
     }
     let v: i64 = sqlx::query_scalar(
-        "SELECT COALESCE(MAX(version), 0) + 1 FROM policy_versions WHERE tenant_id = $1 AND policy_id = $2",
+        "SELECT GREATEST(COALESCE(MAX(v.version), 0) + 1, COALESCE((
+                SELECT to_char(s.done_at AT TIME ZONE 'UTC', 'YYMMDDHH24MI')::bigint
+                  FROM setup_steps s JOIN policies p ON p.tenant_id = s.tenant_id
+                 WHERE s.tenant_id = $1 AND s.step = $3 AND p.id = $2 AND p.created_at < s.done_at), 0))
+           FROM policy_versions v WHERE v.tenant_id = $1 AND v.policy_id = $2",
     )
     .bind(tenant_id)
     .bind(policy_id)
+    .bind(crate::restored::RESTORED)
     .fetch_one(conn)
     .await?;
     Ok(Some(v))
@@ -206,7 +215,9 @@ pub async fn lock_group(
 }
 
 /// Replace a group's assignments and return the next manifest revision.
-/// Locks the group so concurrent edits serialise.
+/// Locks the group so concurrent edits serialise. The revision follows the clock (seconds since
+/// 1970), like the signed group list's counter: agents never go back to a lower one, and a server
+/// restored from a backup would otherwise count on below what they hold (`crate::restored`).
 pub async fn replace_assignments(
     conn: &mut PgConnection,
     tenant_id: Uuid,
@@ -232,7 +243,8 @@ pub async fn replace_assignments(
         .await?;
     }
     let rev: i64 = sqlx::query_scalar(
-        "SELECT COALESCE(MAX(revision), 0) + 1 FROM group_manifests WHERE tenant_id = $1 AND group_id = $2",
+        "SELECT GREATEST(COALESCE(MAX(revision), 0) + 1, floor(extract(epoch FROM clock_timestamp()))::bigint)
+           FROM group_manifests WHERE tenant_id = $1 AND group_id = $2",
     )
     .bind(tenant_id)
     .bind(group_id)

@@ -30,6 +30,9 @@ jobs:
       CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
+      # A fixed version: with the commit's (ui/assets/version.rs) the cached agent and desktop
+      # apps would be built again for every push.
+      MDM_AGENT_VERSION: '0.1.0'
       # The previous commit of the push (pull requests: their base), for scripts/ci-affected.py.
       GITHUB_BEFORE: ${{ github.event.before }}
       GITHUB_BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -94,10 +97,12 @@ jobs:
           targets: ${{ matrix.target }}
       # Release tags are dates, yy.m.d without leading zeros (v26.12.2; AGENTS.md "Releases"): the
       # agent, its packages and the index all carry that version.
-      - name: Version from the tag
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Version (the tag's, else the commit's date)
         shell: bash
-        run: echo "MDM_AGENT_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+        run: |
+          version=$(sh scripts/server-version.sh)
+          version=${version%%+*}
+          echo "MDM_AGENT_VERSION=${version:?no version}" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: server
@@ -135,10 +140,12 @@ jobs:
         with:
           toolchain: ${{ env.MDM_WIN7_TOOLCHAIN }}
           components: rust-src
-      - name: Version from the tag
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Version (the tag's, else the commit's date)
         shell: bash
-        run: echo "MDM_AGENT_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+        run: |
+          version=$(sh scripts/server-version.sh)
+          version=${version%%+*}
+          echo "MDM_AGENT_VERSION=${version:?no version}" >> "$GITHUB_ENV"
       - name: Target folder
         shell: bash
         run: echo "MDM_WIN7_TARGET_DIR=$GITHUB_WORKSPACE\\server\\target-win7" >> "$GITHUB_ENV"
@@ -262,6 +269,8 @@ jobs:
       # FEATURES.md and OPERATING-SYSTEMS.md from docs/os-support.json, checked against the agents.
       - run: python3 scripts/os-support.py --check
       - run: python3 scripts/md-toc.py --check
+      # Every kind of key in the code has a row in the rotation drill's table.
+      - run: python3 scripts/check-key-drill.py
 
   # The agent's BPF LSM programs (agent/mdm-ebpf): agent/dist/mdm-ebpf.o, which the Linux packages
   # embed in the x86_64 and aarch64 agents (feature `ebpf`).
@@ -315,10 +324,12 @@ jobs:
           path: agent/dist/win7-${{ matrix.arch }}
       # Release tags are dates, yy.m.d without leading zeros (v26.12.2; AGENTS.md "Releases"): the
       # agent, its packages and the index all carry that version.
-      - name: Version from the tag
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Version (the tag's, else the commit's date)
         shell: bash
-        run: echo "MDM_AGENT_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+        run: |
+          version=$(sh scripts/server-version.sh)
+          version=${version%%+*}
+          echo "MDM_AGENT_VERSION=${version:?no version}" >> "$GITHUB_ENV"
       # Azure Artifact Signing signs in with GitHub's OpenID Connect token: the app registration has a
       # federated credential for the environment release-signing, so no secret is stored. Only when the
       # fallback secret MDM_AZURE_SIGNING_CLIENT_SECRET is unset.
@@ -524,6 +535,7 @@ jobs:
           build-args: |
             MDM_AGENT_INDEX_URL=https://github.com/${{ github.repository }}/releases/latest/download/agent-index.json
             MDM_AGENT_INDEX_KEYS=${{ vars.MDM_AGENT_INDEX_KEYS }}
+            MDM_AGENT_INDEX_PQ_KEYS=${{ vars.MDM_AGENT_INDEX_PQ_KEYS }}
             MDM_AGENT_VERSION=${{ env.MDM_AGENT_VERSION }}
           load: true
           tags: mydm/mdm:ci
@@ -592,6 +604,7 @@ jobs:
           build-args: |
             MDM_AGENT_INDEX_URL=https://github.com/${{ github.repository }}/releases/latest/download/agent-index.json
             MDM_AGENT_INDEX_KEYS=${{ vars.MDM_AGENT_INDEX_KEYS }}
+            MDM_AGENT_INDEX_PQ_KEYS=${{ vars.MDM_AGENT_INDEX_PQ_KEYS }}
             MDM_AGENT_VERSION=${{ env.MDM_AGENT_VERSION }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}

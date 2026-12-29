@@ -24,7 +24,7 @@ if [ "$(uname -s)" = FreeBSD ]; then
 elif [ -z "${AGENT:-}" ] || [ -z "${ARCH:-}" ] || [ -z "${ABI:-}" ]; then
   echo "build-freebsd.sh: on Linux run build-freebsd-cross.sh" >&2; exit 1
 fi
-VERSION=${MDM_AGENT_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' "$SRC/server/Cargo.toml" | head -1)}
+. "$SRC/agent/packaging/version.sh"
 ABI=${ABI:-$(pkg config abi)}
 if [ -z "${AGENT:-}" ]; then
   (cd "$SRC/server" && CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --release -j "${MDM_BUILD_JOBS:-4}" -p mdm-agent)

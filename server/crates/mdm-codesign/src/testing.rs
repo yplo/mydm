@@ -1,7 +1,10 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
-//! Files for tests elsewhere in the workspace (a program to sign without a Windows toolchain).
+//! Files, certificates and signatures for tests elsewhere in the workspace (without a Windows
+//! toolchain).
+
+use crate::{cms, der, oids, SignKey, Signer};
 
 /// The smallest PE32+ program Windows will load: headers, one `.text` section with `ret`, and
 /// `extra` bytes after it (like an installer's payload). Length deliberately not a multiple of 8.
@@ -48,4 +51,86 @@ pub fn tiny_exe(extra: &[u8]) -> Vec<u8> {
     f[0x200] = 0xc3; // ret
     f.extend_from_slice(extra);
     f
+}
+
+/// A signer with a certificate of its own, made here: `subject` as (OID, value) in the order of
+/// the certificate; `code_signing` false gives one for web servers.
+pub fn self_signed(subject: &[(&str, &str)], code_signing: bool) -> Signer {
+    let key = p256::ecdsa::SigningKey::random(&mut rand::rngs::OsRng);
+    let point = p256::ecdsa::VerifyingKey::from(&key).to_encoded_point(false);
+    let bits = |b: &[u8]| der::tlv(0x03, &[&[0u8], b].concat());
+    let parts: Vec<Vec<u8>> = subject
+        .iter()
+        .map(|(oid, v)| {
+            der::set_of(vec![der::seq(&[
+                &der::oid(oid),
+                &der::tlv(0x0c, v.as_bytes()),
+            ])])
+        })
+        .collect();
+    let parts: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
+    let name = der::seq(&parts);
+    let alg = der::seq(&[&der::oid(oids::ECDSA_SHA256)]);
+    let now = chrono::Utc::now();
+    let validity = der::seq(&[
+        &der::utc_time(now - chrono::Duration::days(1)),
+        &der::utc_time(now + chrono::Duration::days(365)),
+    ]);
+    let spki = der::seq(&[
+        &der::seq(&[
+            &der::oid("1.2.840.10045.2.1"),
+            &der::oid("1.2.840.10045.3.1.7"),
+        ]),
+        &bits(point.as_bytes()),
+    ]);
+    let purpose = if code_signing {
+        "1.3.6.1.5.5.7.3.3"
+    } else {
+        "1.3.6.1.5.5.7.3.1"
+    };
+    let extensions = der::seq(&[&der::seq(&[
+        &der::oid("2.5.29.37"),
+        &der::octets(&der::seq(&[&der::oid(purpose)])),
+    ])]);
+    let tbs = der::seq(&[
+        &der::ctx(0, &der::int(2)),
+        &der::int(rand::random::<u32>() as u64 + 1),
+        &alg,
+        &name,
+        &validity,
+        &name,
+        &spki,
+        &der::ctx(3, &extensions),
+    ]);
+    let key = SignKey::P256(key);
+    let signature = key.sign(&tbs).expect("signing in memory");
+    let cert = der::seq(&[&tbs, &alg, &bits(&signature)]);
+    Signer {
+        cert,
+        chain: vec![],
+        key,
+    }
+}
+
+/// `AppxSignature.p7x` of a package whose block map has this SHA-256.
+pub fn appx_signature(signer: &Signer, block_map: &[u8; 32]) -> Vec<u8> {
+    let mut digests = b"APPX".to_vec();
+    for (tag, hash) in [
+        (b"AXPC", &[1u8; 32]),
+        (b"AXCD", &[2u8; 32]),
+        (b"AXCT", &[3u8; 32]),
+        (b"AXBM", block_map),
+    ] {
+        digests.extend_from_slice(tag);
+        digests.extend_from_slice(hash);
+    }
+    let idc = der::seq(&[
+        &der::seq(&[&der::oid(oids::SPC_SIPINFO)]),
+        &der::seq(&[&der::alg_null(oids::SHA256), &der::octets(&digests)]),
+    ]);
+    let content = der::one(&idc).expect("just made").content.to_vec();
+    let encap = der::seq(&[&der::oid(oids::SPC_INDIRECT_DATA), &der::ctx(0, &idc)]);
+    let signed = cms::sign(signer, 1, oids::SPC_INDIRECT_DATA, encap, &content, vec![])
+        .expect("signing in memory");
+    [b"PKCX".to_vec(), signed.finish(vec![])].concat()
 }

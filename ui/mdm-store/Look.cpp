@@ -7,6 +7,7 @@
 #include <commctrl.h>
 #include <shcore.h>
 #include <shlwapi.h>
+#include <cmath>
 #include <winrt/Microsoft.UI.Composition.SystemBackdrops.h>
 
 #pragma comment(lib, "comctl32.lib")
@@ -394,27 +395,59 @@ namespace MyDMStore
         host.Height(size);
         host.VerticalAlignment(VerticalAlignment::Top);
         host.Children().Append(tile);
+        std::erase_if(shown, [](Shown const& s) { return !s.host.get(); });
+        shown.push_back({ make_weak(host), id, size });
+        host.Loaded([this](winrt::Windows::Foundation::IInspectable const& sender, RoutedEventArgs const&) {
+            auto root = sender.as<Grid>().XamlRoot();
+            if (!root)
+                return;
+            if (!watching)
+            {
+                watching = true;
+                root.Changed([this](XamlRoot const& r, XamlRootChangedEventArgs const&) { Scaled(r); });
+            }
+            Scaled(root);
+        });
         Fill(host, id, size);
         return host;
+    }
+
+    void Pictures::Put(std::wstring const& id, std::vector<uint8_t> data)
+    {
+        files.insert_or_assign(id, std::move(data));
+    }
+
+    double Pictures::Scale(Grid const& host)
+    {
+        auto root = host.XamlRoot();
+        return root ? root.RasterizationScale() : scale;
+    }
+
+    // Pictures already there are drawn again for another scaling; one still on its way sees it itself.
+    void Pictures::Scaled(XamlRoot const& root)
+    {
+        if (root.RasterizationScale() == scale)
+            return;
+        scale = root.RasterizationScale();
+        held.clear();
+        for (auto const& s : std::vector<Shown>(shown))
+            if (auto host = s.host.get(); host && files.contains(s.id))
+                Fill(host, s.id, s.size);
     }
 
     fire_and_forget Pictures::Fill(Grid host, std::wstring id, double size)
     {
         apartment_context ui;
-        // Kept per size: a picture decoded for a list would be coarse as a large icon.
-        auto key = id + L"@" + std::to_wstring(static_cast<int>(size));
-        auto it = held.find(key);
-        BitmapImage bmp{ nullptr };
-        if (it != held.end())
+        std::vector<uint8_t> data;
+        if (auto it = files.find(id); it != files.end())
         {
-            bmp = it->second;
+            data = it->second;
         }
         else
         {
             Json req;
             req.SetNamedValue(L"op", JsonValue::CreateStringValue(L"store_icon"));
             req.SetNamedValue(L"id", JsonValue::CreateStringValue(id));
-            std::vector<uint8_t> data;
             co_await resume_background();
             bool answered = false;
             {
@@ -443,7 +476,24 @@ namespace MyDMStore
                 turns.release();
             }
             co_await ui;
-            if (!data.empty())
+            if (answered)
+                files.insert_or_assign(id, data);
+        }
+        if (data.empty())
+            co_return;
+        // Again when the scaling changed while the picture was made.
+        for (int px = 0; px != static_cast<int>(std::lround(size * Scale(host)));)
+        {
+            // Scaled once, to exactly these pixels. Not DecodePixelType::Logical: that takes every
+            // screen for one at 100 %, and Windows then stretches the small picture.
+            px = static_cast<int>(std::lround(size * Scale(host)));
+            auto key = id + L"@" + std::to_wstring(px);
+            BitmapImage bmp{ nullptr };
+            if (auto it = held.find(key); it != held.end())
+            {
+                bmp = it->second;
+            }
+            else
             {
                 try
                 {
@@ -454,21 +504,18 @@ namespace MyDMStore
                     w.DetachStream();
                     ms.Seek(0);
                     bmp = BitmapImage();
-                    // Scaled once, for this size on this screen: stays clear at 100 % scaling.
-                    bmp.DecodePixelType(DecodePixelType::Logical);
-                    bmp.DecodePixelWidth(static_cast<int>(size));
+                    bmp.DecodePixelType(DecodePixelType::Physical);
+                    bmp.DecodePixelWidth(px);
                     co_await bmp.SetSourceAsync(ms);
                 }
                 catch (hresult_error const&)
                 {
                     bmp = nullptr;
                 }
+                held.insert_or_assign(key, bmp);
             }
-            if (answered)
-                held.emplace(key, bmp);
-        }
-        if (bmp)
-        {
+            if (!bmp)
+                co_return;
             Image img;
             img.Source(bmp);
             img.Width(size);

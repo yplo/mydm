@@ -9,6 +9,7 @@
 //! audited; a caller limited to device groups can only send machines into, and reinstall
 //! devices of, those groups.
 
+use crate::policy::issue_command;
 use crate::rbac;
 use crate::AppState;
 use axum::{
@@ -16,9 +17,11 @@ use axum::{
     http::StatusCode,
     Json,
 };
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, Utc};
+use mdm_core::network_boot::{self, Action, Obstacle, Restart};
+use mdm_core::policy::CommandType;
 use mdm_core::secrets;
-use mdm_db::{apps, audit, boot, devices, groups};
+use mdm_db::{apps, audit, boot, commands, devices, groups};
 use mdm_http::{check_len, ApiError, ApiResult};
 use mdm_netboot::render::{self, ProfileSettings};
 use rand::Rng;
@@ -280,7 +283,11 @@ pub async fn update_image(
 }
 
 /// Refuse a profile whose image doesn't fit a machine's reported architecture.
-async fn check_arch(st: &AppState, host: &boot::Host, profile: &boot::Profile) -> ApiResult<()> {
+pub(crate) async fn check_arch(
+    st: &AppState,
+    host: &boot::Host,
+    profile: &boot::Profile,
+) -> ApiResult<()> {
     let image = boot::image(&st.pool, st.tenant_id, profile.image_id).await?;
     if let Some(why) = mdm_netboot::arch::mismatch(
         image.as_ref().and_then(|i| i.arch.as_deref()),
@@ -423,12 +430,7 @@ pub async fn create_profile(
         &actor,
     )
     .await
-    .map_err(|e| match &e {
-        sqlx::Error::Database(d) if d.is_unique_violation() => {
-            ApiError::Conflict("a boot profile with that name exists".into())
-        }
-        _ => e.into(),
-    })?;
+    .map_err(profile_name_taken)?;
     audit::append(
         &mut tx,
         st.tenant_id,
@@ -440,6 +442,15 @@ pub async fn create_profile(
     .await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(p)))
+}
+
+fn profile_name_taken(e: sqlx::Error) -> ApiError {
+    match &e {
+        sqlx::Error::Database(d) if d.is_unique_violation() => {
+            ApiError::Conflict("a boot profile with that name exists".into())
+        }
+        _ => e.into(),
+    }
 }
 
 pub async fn update_profile(
@@ -458,7 +469,8 @@ pub async fn update_profile(
         b.device_group_id,
         &settings,
     )
-    .await?
+    .await
+    .map_err(profile_name_taken)?
     .ok_or(ApiError::NotFound)?;
     audit::append(
         &mut tx,
@@ -816,9 +828,16 @@ pub async fn delete_host(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> ApiResult<StatusCode> {
+    let device = boot::host(&st.pool, st.tenant_id, id)
+        .await?
+        .and_then(|h| h.device_id);
     let mut tx = st.pool.begin().await?;
     if !boot::delete_host(&mut tx, st.tenant_id, id).await? {
         return Err(ApiError::NotFound);
+    }
+    // Its armed reinstall went with it.
+    if let Some(d) = device {
+        take_back_network_start(&st, &mut tx, d).await?;
     }
     audit::append(
         &mut tx,
@@ -1127,7 +1146,7 @@ async fn installable_device(st: &AppState, id: Uuid) -> ApiResult<devices::Devic
 
 /// The machine of a device: the one it was installed from, one that booted from the network with
 /// its serial number, or a new entry made from that serial.
-async fn host_of_device(
+pub(crate) async fn host_of_device(
     conn: &mut PgConnection,
     tenant_id: Uuid,
     dev: &devices::Device,
@@ -1167,7 +1186,11 @@ async fn host_of_device(
 }
 
 /// A device keeps its record when it is reinstalled, so its profile must be for its own OS family.
-async fn check_same_os(st: &AppState, p: &boot::Profile, platform: &str) -> ApiResult<()> {
+pub(crate) async fn check_same_os(
+    st: &AppState,
+    p: &boot::Profile,
+    platform: &str,
+) -> ApiResult<()> {
     let os = boot::image(&st.pool, st.tenant_id, p.image_id)
         .await?
         .map(|i| i.os_family)
@@ -1189,6 +1212,14 @@ pub struct Reinstall {
     /// How long the arm lasts (default 24, at most 168).
     #[serde(default)]
     hours: Option<i64>,
+    /// Also have the agent start the computer from the network once (UEFI). Refused, with nothing
+    /// armed, when `GET` on this path names an `obstacle`. Also needs `device.wipe`. Default: somebody starts it by hand.
+    #[serde(default)]
+    network_start: bool,
+    /// With `network_start`: `now` restarts the computer in a minute; `never` (default) waits
+    /// until somebody restarts it.
+    #[serde(default)]
+    restart: Restart,
 }
 
 /// `POST /api/v1/devices/{id}/reinstall`: the device's next network boot reinstalls it and
@@ -1200,6 +1231,17 @@ pub async fn arm_reinstall(
 ) -> ApiResult<Json<boot::Host>> {
     let dev = installable_device(&st, id).await?;
     in_scope(dev.device_group_id)?;
+    // Without a person at the computer this is a remote wipe, so it needs the same right.
+    if b.network_start
+        && !rbac::PRINCIPAL
+            .try_with(|p| p.role.grants("device.wipe"))
+            .unwrap_or(false)
+    {
+        return Err(ApiError::Forbidden {
+            code: "forbidden",
+            message: "your role can arm a reinstall, but not start it remotely: that erases the device, which needs the permission to wipe devices",
+        });
+    }
     let hours = b.hours.unwrap_or(24);
     if !(1..=168).contains(&hours) {
         return Err(ApiError::BadRequest("`hours` must be 1-168".into()));
@@ -1226,6 +1268,14 @@ pub async fn arm_reinstall(
         .ok_or_else(|| ApiError::BadRequest("unknown boot profile".into()))?;
     check_arch(&st, &host, &p).await?;
     check_same_os(&st, &p, &dev.platform).await?;
+    if b.network_start {
+        if let Some(o) = network_start_facts(&st, id).await?.obstacle {
+            return Err(ApiError::Conflict(format!(
+                "MyDM can't start this computer from the network: {}",
+                o.text()
+            )));
+        }
+    }
     let actor = rbac::actor();
     let until = Utc::now() + Duration::hours(hours);
     let h = boot::set_reinstall(
@@ -1244,11 +1294,173 @@ pub async fn arm_reinstall(
         &actor,
         "boot.reinstall.armed",
         &format!("device:{id}"),
-        json!({"host_id": h.id, "profile_id": profile_id, "until": until}),
+        json!({"host_id": h.id, "profile_id": profile_id, "until": until,
+            "network_start": b.network_start, "restart": b.network_start.then_some(b.restart)}),
     )
     .await?;
+    if b.network_start {
+        // The new command replaces one from an earlier arm.
+        commands::withdraw_network_start(&mut tx, id).await?;
+        let params = json!(network_boot::Params {
+            action: Action::Set,
+            until: Some(until),
+            restart: b.restart,
+        });
+        let ty = CommandType::NetworkBootOnce;
+        issue_command(&st, &mut tx, id, ty, &params, hours * 3600).await?;
+    } else {
+        take_back_network_start(&st, &mut tx, id).await?;
+    }
     tx.commit().await?;
     Ok(Json(h))
+}
+
+/// What the agent last reported about starting from the network, and what stands in the way.
+struct NetworkStartFacts {
+    report: Option<network_boot::Report>,
+    reported_at: Option<DateTime<Utc>>,
+    obstacle: Option<Obstacle>,
+}
+
+async fn network_start_facts(st: &AppState, device_id: Uuid) -> ApiResult<NetworkStartFacts> {
+    let rows: Vec<(String, Value, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT i.section, i.data, i.updated_at FROM device_inventory i JOIN devices d ON d.id = i.device_id
+          WHERE d.tenant_id = $1 AND i.device_id = $2 AND i.section IN ('mdm', $3)",
+    )
+    .bind(st.tenant_id)
+    .bind(device_id)
+    .bind(network_boot::SECTION)
+    .fetch_all(&st.pool)
+    .await?;
+    let able = rows.iter().any(|(s, v, _)| {
+        s == "mdm"
+            && v["capabilities"]
+                .as_array()
+                .is_some_and(|c| c.iter().any(|c| c == network_boot::CAPABILITY))
+    });
+    // An agent that went back to an older release leaves its last report behind.
+    let own = rows
+        .into_iter()
+        .find(|(s, _, _)| able && s == network_boot::SECTION);
+    let reported_at = own.as_ref().map(|(_, _, at)| *at);
+    let report = own.and_then(|(_, v, _)| serde_json::from_value(v).ok());
+    Ok(NetworkStartFacts {
+        obstacle: network_boot::obstacle(report.as_ref()),
+        report,
+        reported_at,
+    })
+}
+
+/// The reinstall is off: a command the device hasn't fetched is withdrawn, and one it may have
+/// carried out is undone.
+async fn take_back_network_start(
+    st: &AppState,
+    tx: &mut PgConnection,
+    device_id: Uuid,
+) -> ApiResult<()> {
+    let Some(until) = commands::network_start_until(tx, device_id).await? else {
+        return Ok(());
+    };
+    commands::withdraw_network_start(tx, device_id).await?;
+    let params = json!(network_boot::Params {
+        action: Action::Clear,
+        until: None,
+        restart: Restart::Never,
+    });
+    // After that time the agent takes the entry out by itself.
+    let ttl = (until - Utc::now()).num_seconds().max(60);
+    let ty = CommandType::NetworkBootOnce;
+    issue_command(st, tx, device_id, ty, &params, ttl).await?;
+    Ok(())
+}
+
+/// Where the one-time start from the network stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartState {
+    /// The agent hasn't fetched it yet.
+    Waiting,
+    /// The computer's next start is from the network.
+    Set,
+    /// The start was used, but the computer didn't reach MyDM's boot menu.
+    Missed,
+    /// The agent could not set it; `detail` says why.
+    Failed,
+}
+
+#[derive(Debug, Serialize)]
+pub struct NetworkStart {
+    state: StartState,
+    restart: Restart,
+    detail: Option<String>,
+    asked_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ReinstallView {
+    /// The reinstall waits for the next network boot until then; `null`: none is armed.
+    armed_until: Option<DateTime<Utc>>,
+    /// Why MyDM can't start this computer from the network; `null`: it can.
+    obstacle: Option<Obstacle>,
+    /// The same in words.
+    obstacle_text: Option<String>,
+    /// The firmware's network entry the agent would use.
+    entry: Option<network_boot::Entry>,
+    reported_at: Option<DateTime<Utc>>,
+    /// The one-time start asked for with this reinstall.
+    network_start: Option<NetworkStart>,
+}
+
+/// `GET /api/v1/devices/{id}/reinstall`: whether a reinstall is armed, and whether MyDM can start
+/// the computer from the network for it.
+pub async fn reinstall_view(
+    State(st): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<ReinstallView>> {
+    let dev = installable_device(&st, id).await?;
+    in_scope(dev.device_group_id)?;
+    let facts = network_start_facts(&st, id).await?;
+    let mut conn = st.pool.acquire().await?;
+    let armed_until = boot::host_for_device(&mut conn, st.tenant_id, id)
+        .await?
+        .and_then(|h| h.reinstall_until)
+        .filter(|u| *u > Utc::now());
+    drop(conn);
+    let last = match armed_until {
+        Some(_) => commands::last_network_start(&st.pool, st.tenant_id, id).await?,
+        None => None,
+    };
+    let set_until = facts.report.as_ref().and_then(|r| r.set_until);
+    let network_start = last.and_then(|c| {
+        let params: network_boot::Params = serde_json::from_value(c.params).ok()?;
+        // Taken back: this reinstall was armed without one.
+        if params.action != Action::Set {
+            return None;
+        }
+        let state = match c.status.as_str() {
+            "queued" | "pending" => StartState::Waiting,
+            // The agent sends its report in the round that sets the start, and again once the
+            // firmware has used it.
+            "done" if set_until.is_none() && facts.reported_at > c.acked_at => StartState::Missed,
+            "done" => StartState::Set,
+            "expired" => return None,
+            _ => StartState::Failed,
+        };
+        Some(NetworkStart {
+            state,
+            restart: params.restart,
+            detail: c.result_detail,
+            asked_at: c.issued_at,
+        })
+    });
+    Ok(Json(ReinstallView {
+        armed_until,
+        obstacle: facts.obstacle,
+        obstacle_text: facts.obstacle.map(|o| o.text().into()),
+        entry: facts.report.and_then(|r| r.entry),
+        reported_at: facts.reported_at,
+        network_start,
+    }))
 }
 
 pub async fn disarm_reinstall(
@@ -1262,6 +1474,7 @@ pub async fn disarm_reinstall(
     let mut tx = st.pool.begin().await?;
     if let Some(h) = boot::host_for_device(&mut tx, st.tenant_id, id).await? {
         boot::set_reinstall(&mut tx, st.tenant_id, h.id, None, None, None).await?;
+        take_back_network_start(&st, &mut tx, id).await?;
         audit::append(
             &mut tx,
             st.tenant_id,

@@ -8,6 +8,7 @@ A policy is a document with a name, a version number and a list of typed setting
 - **Settings are typed:** `password`, `screen_lock`, `firewall`, `wifi`, `app`, `os_update`, `registry` (Windows), `sysctl` and `file` (Linux), `restriction` (Android). Each type has a JSON Schema, so the console validates it before saving.
 - **Platform filters:** each setting says which OS it applies to, so one policy can cover a mixed group.
 - **Assignment:** policies attach to device groups and user groups with a priority. When two policies set the same value, the higher priority wins and the console shows the conflict.
+- **Every device group:** an admin can put a policy on every device group, also those made later, with exceptions ([design](policies-on-every-device-group.md)).
 - **Signing:** on publish, the server signs each policy version once with the tenant's policy signing key, naming the key version (`kid`); devices merge their groups' signed policies locally and the server verifies the result by hash (see Scalability). Agents refuse anything unsigned or older than what they already hold, which blocks downgrade attacks.
 - **Staged rollout:** publish to a pilot ring first, then broad. Rollback means reassigning the previous version, which is just another signed publish.
 - **Deleting:** a policy no device group has assigned can be deleted (`DELETE /api/v1/policies/{id}`, 3 Dec 2026). It is archived, not removed: its signed versions stay readable for group manifests, rollouts and history, its name is freed by renaming, and it can't be published, renamed or assigned again. The managed `Settings:` and `Drivers:` policies can't be deleted.
@@ -122,8 +123,24 @@ flowchart LR
   no table, no migration, no device or contract change.
 - The group answer's `devices` says which merged policy the group's devices of that platform hold
   (11 Dec 2026): counts `in_sync`, `not_yet_applied` and `not_reported`, and `held`, one entry per
-  reported `merged_policy_sha256` (the current one first, then the most held, no hash last) with
+  reported `merged_policy_sha256` (current ones first, then the most held, no hash last) with
   its count and, with `device.view`, up to 50 devices (id, host name, last report). The server
   knows only the current merge, so an older hash is shown as older, not traced to a version.
-  Not yet: user-group assignments (when they come, they join the same merge as further
-  manifests).
+- **Devices with user groups** (27 Dec 2026, [User groups](user-groups.md)): each device is
+  measured against the merge of every group it gets policies from, its device group and its
+  person's user groups. `devices.expected` lists the different merged policies the devices should
+  hold (`sha256`, how many hold it, don't yet, or haven't reported) with the sets of groups that
+  add up to each (`groups`: `device_group`, `user_groups`, `count`). User groups without policies,
+  and people of agents older than 26.12.17, lead to the device group's own.
+  - A hash can be right for one device and out of date for another whose person left a user group.
+    `held` then has two entries for it, one with `current: true`.
+  - `?user_groups=<id>,<id>` on the group view merges those user groups in, so each setting names
+    the user group it comes from. Only a set that a device of the group and platform has is
+    answered, everything else is a `404`: a caller limited to some device groups can't use it to
+    read a user group that reaches none of their devices.
+  - `GET /api/v1/user-groups/{id}/effective-policy` has the same `devices` for the devices the user
+    group reaches, across device groups. Its `sha256` is that of the group alone, which no device
+    with policies of its own should hold; `devices.expected` has theirs.
+  - **Cost:** one query for the devices and their groups, one read of each group's manifest and
+    policy versions, and one merge per different set of groups that have policies (`Merges` in
+    `effective.rs`), however many devices there are. Nothing is stored.

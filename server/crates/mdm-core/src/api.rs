@@ -209,6 +209,9 @@ pub const CAP_UNENROLL_KEEP_SETTINGS: &str = "unenroll_keep_settings";
 /// Capability: the agent understands the `update_agent` command (contract §14). Older agents get
 /// a `sync` instead and find the update at their next hourly check.
 pub const CAP_UPDATE_AGENT_COMMAND: &str = "update_agent_command";
+/// Takes agent versions from the publisher's index itself, when the key manifest lists the
+/// publisher's key (docs/contracts/v1.md §14.1).
+pub const CAP_PUBLISHER_RELEASES: &str = "publisher_releases";
 
 /// Capability: the agent knows `existing` and `disable_builtin` in `desktop.credential_rotation@1`.
 /// Older agents ignore both, so they would take over an account of the name that is already there
@@ -273,7 +276,7 @@ fn default_id() -> String {
     "default".into()
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DeviceEvent {
     #[serde(rename = "type")]
     pub event_type: String,

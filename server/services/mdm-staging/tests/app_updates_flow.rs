@@ -55,6 +55,8 @@ struct Feed {
     versions: Arc<Mutex<Vec<(String, MockVersion)>>>,
     /// Search terms received.
     searches: Arc<Mutex<Vec<String>>>,
+    /// Installers of single versions, at `/files/v/<version>/app-setup.exe`.
+    installers: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     /// What `/pictures/icon` answers.
     icon: Arc<Mutex<Vec<u8>>>,
 }
@@ -180,6 +182,13 @@ async fn package(
     }
 }
 
+async fn installer_of(State(f): State<Feed>, Path(v): Path<String>) -> impl IntoResponse {
+    match f.installers.lock().unwrap().get(&v) {
+        Some(b) => (StatusCode::OK, b.clone()).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
 async fn start_feed() -> Feed {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
@@ -196,6 +205,7 @@ async fn start_feed() -> Feed {
             get(|State(f): State<Feed>| async move { f.icon.lock().unwrap().clone() }),
         )
         .route("/files/app-setup.exe", get(|| async { INSTALLER.to_vec() }))
+        .route("/files/v/{version}/app-setup.exe", get(installer_of))
         .route(
             "/files/tool/{names}",
             get(|Path(names): Path<String>| async move { tool_zip(&names) }),
@@ -216,6 +226,18 @@ impl Feed {
                 script,
             },
         ));
+    }
+    /// A version with an installer of its own.
+    fn add_installer(&self, v: &str, published: DateTime<Utc>, installer: Vec<u8>) {
+        self.add(v, published);
+        let script = script_for(&self.base)
+            .replace("/files/", &format!("/files/v/{v}/"))
+            .replace(
+                &hex::encode(sha2::Sha256::digest(INSTALLER)),
+                &hex::encode(sha2::Sha256::digest(&installer)),
+            );
+        self.set_script(v, &script);
+        self.installers.lock().unwrap().insert(v.into(), installer);
     }
     fn set_script(&self, v: &str, script: &str) {
         for (x, m) in self.versions.lock().unwrap().iter_mut() {
@@ -1842,6 +1864,32 @@ async fn installed_app_linked_to_a_feed_package(pool: PgPool) {
         "Early",
         "{list}"
     );
+    // Leaving copies alone that MyDM didn't install is remembered while the app waits, and goes with
+    // the modes that change such copies (docs/design/leave-manual-copies.md).
+    let (_, by_hand) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/policies",
+        Some(json!({"name": "By hand"})),
+    )
+    .await;
+    let hand_id = by_hand["id"].as_str().unwrap().to_string();
+    for (mode, want) in [
+        ("store", StatusCode::BAD_REQUEST),
+        ("upgrade", StatusCode::ACCEPTED),
+    ] {
+        let (s, v) = admin(
+            &app,
+            Method::POST,
+            &format!("/api/v1/apps/{app0}/add-to-policy"),
+            Some(
+                json!({"policy_id": hand_id, "mode": mode, "when_approved": true,
+                        "leave_manual_copies": true}),
+            ),
+        )
+        .await;
+        assert_eq!(s, want, "{v}");
+    }
     // Staging records 1.2.0 as the baseline; the next version is approved automatically.
     staging.poll_due(t0).await.unwrap();
     feed.add("1.3.0", t0 - Duration::hours(2));
@@ -1863,6 +1911,16 @@ async fn installed_app_linked_to_a_feed_package(pool: PgPool) {
         pv["policy"]["settings"][0]["type"], "desktop.store_app@1",
         "{pv}"
     );
+    let (_, pv) = admin(
+        &app,
+        Method::GET,
+        &format!("/api/v1/policies/{hand_id}/versions/1"),
+        None,
+    )
+    .await;
+    let v = &pv["policy"]["settings"][0]["value"];
+    assert_eq!(v["leave_manual_copies"], true, "{pv}");
+    assert!(v.get("remove_user_copies").is_none(), "{pv}");
     let (_, links) = admin(&app, Method::GET, "/api/v1/installed-apps/links", None).await;
     assert_eq!(links[0]["newest_approved"], "1.3.0", "{links}");
     // Upgrade only where installed: added to a policy as desktop.app_upgrade@1, found on
@@ -1909,6 +1967,7 @@ async fn installed_app_linked_to_a_feed_package(pool: PgPool) {
     );
     assert_eq!(up.value["version"], "1.3.0");
     assert_eq!(up.value["remove_user_copies"], true, "{}", up.value);
+    assert!(up.value.get("leave_manual_copies").is_none());
     assert!(up.value.get("action").is_none());
     assert!(up.value["mdm"]["sha256"].is_string());
     // Twice is refused; another mode in another policy is fine.
@@ -1963,7 +2022,10 @@ async fn installed_app_linked_to_a_feed_package(pool: PgPool) {
     };
     let (s, a) = admin(&app, Method::GET, &format!("/api/v1/apps/{app_id}"), None).await;
     assert_eq!(s, StatusCode::OK, "{a}");
-    assert_eq!(names(&a), ["Early", "Keep apps current", "Store"]);
+    assert_eq!(
+        names(&a),
+        ["By hand", "Early", "Keep apps current", "Store"]
+    );
     assert_eq!(a["sources"][0]["id"], sid.as_str(), "{a}");
     let (_, list) = admin(&app, Method::GET, "/api/v1/apps", None).await;
     let row = list
@@ -1973,7 +2035,10 @@ async fn installed_app_linked_to_a_feed_package(pool: PgPool) {
         .find(|x| x["id"] == app_id.as_str())
         .unwrap()
         .clone();
-    assert_eq!(names(&row), ["Early", "Keep apps current", "Store"]);
+    assert_eq!(
+        names(&row),
+        ["By hand", "Early", "Keep apps current", "Store"]
+    );
     let (_, pol3) = admin(
         &app,
         Method::POST,
@@ -2012,7 +2077,7 @@ async fn installed_app_linked_to_a_feed_package(pool: PgPool) {
     let (_, a) = admin(&app, Method::GET, &format!("/api/v1/apps/{app_id}"), None).await;
     assert_eq!(
         names(&a),
-        ["Early", "Everyone", "Keep apps current", "Store"]
+        ["By hand", "Early", "Everyone", "Keep apps current", "Store"]
     );
     // Installed on every device, an app for everyone also replaces people's own copies (§70).
     let (_, pv) = admin(
@@ -3653,6 +3718,156 @@ async fn older_version_deploys_until_newer_passes_and_urgent_skips(pool: PgPool)
     let _ = std::fs::remove_dir_all(&content);
 }
 
+/// A program signed by `org`, with a new certificate from "Test CA" each time.
+fn signed_exe(org: &str, payload: &str) -> Vec<u8> {
+    use rcgen::{CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair};
+    let params = |org: &str| {
+        let mut p = CertificateParams::default();
+        p.distinguished_name.push(DnType::OrganizationName, org);
+        p
+    };
+    let mut ca = params("Test CA");
+    ca.is_ca = IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+    let issuer = Issuer::new(ca, KeyPair::generate().unwrap());
+    let mut leaf = params(org);
+    leaf.extended_key_usages = vec![ExtendedKeyUsagePurpose::CodeSigning];
+    let key = KeyPair::generate().unwrap();
+    let cert = leaf.signed_by(&key, &issuer).unwrap();
+    let signer =
+        mdm_codesign::Signer::new(cert.der().to_vec(), vec![], &key.serialize_der()).unwrap();
+    let dir = std::env::temp_dir().join(format!("mdm-signed-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (input, output) = (dir.join("in.exe"), dir.join("out.exe"));
+    std::fs::write(&input, unsigned_exe(payload)).unwrap();
+    mdm_codesign::prepare(&input, &signer, &Default::default())
+        .unwrap()
+        .write(&input, &output, None)
+        .unwrap();
+    let signed = std::fs::read(&output).unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+    signed
+}
+
+fn unsigned_exe(payload: &str) -> Vec<u8> {
+    mdm_codesign::testing::tiny_exe(payload.as_bytes())
+}
+
+/// With automatic approval, a new version is approved while the same company signs it; signed by
+/// somebody else or by nobody, it waits for an admin ("Signer continuity").
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn another_signer_waits_for_an_admin(pool: PgPool) {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let content = std::env::temp_dir().join(format!("mdm-staging-test-{}", uuid::Uuid::now_v7()));
+    let state = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+        .with_kek(Kek::parse(&Kek::generate_spec("kek-1")).unwrap())
+        .with_content(mdm_content::ContentStore::new(&content));
+    let app = mdm_api::router(state.clone());
+    let staging = mdm_staging::Staging {
+        pool: common::staging_role_pool(&pool).await,
+        tenant_id: DEFAULT_TENANT_ID,
+        store: mdm_content::ContentStore::new(&content),
+        feed_keys: vec![],
+        egress: Default::default(),
+        max_bytes: 10 << 20,
+    };
+    let feed = start_feed().await;
+    let mut now = Utc::now();
+    let old = now - Duration::days(30);
+    feed.add_installer("1.0.0", old, signed_exe("Example, Inc.", "one"));
+    let (s, f) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/app-feeds",
+        Some(
+            json!({"name": "Mirror", "kind": "nuget_v2", "url": format!("{}/api/v2/", feed.base)}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{f}");
+    let (s, src) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/app-updates/sources",
+        Some(json!({
+        "feed_id": f["id"], "package_id": "testapp", "name": "Test App", "approval": "automatic",
+        "quarantine_days": 0, "min_watch_hours": 0})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{src}");
+    let sid = src["id"].as_str().unwrap().to_string();
+    let row = || async {
+        mdm_db::app_updates::source(&pool, DEFAULT_TENANT_ID, sid.parse().unwrap())
+            .await
+            .unwrap()
+            .unwrap()
+    };
+
+    // The first version: recorded, nothing to compare with.
+    staging.poll_source(&row().await, now).await.unwrap();
+    now += Duration::hours(1);
+    mdm_api::app_updates::run_engine(&state, now).await.unwrap();
+    let v = version_status(&app, &sid, "1.0.0").await;
+    assert_eq!(v["status"], "approved", "{v}");
+    assert_eq!(v["resolved"]["signer"]["state"], "signed", "{v}");
+    assert_eq!(v["resolved"]["signer"]["name"], "Example, Inc.");
+    assert_eq!(v["resolved"]["signer"]["issuer"], "Test CA");
+
+    // Each next version against the last approved one, 1.1.0 from here on.
+    for (version, installer, status, note) in [
+        ("1.1.0", signed_exe("Example Inc", "two"), "approved", ""),
+        (
+            "1.2.0",
+            signed_exe("Somebody Else", "three"),
+            "needs_review",
+            "now signed by Somebody Else instead of Example Inc (approved version 1.1.0)",
+        ),
+        (
+            "1.3.0",
+            unsigned_exe("four"),
+            "needs_review",
+            "no longer signed: approved version 1.1.0 was signed by Example Inc",
+        ),
+    ] {
+        feed.add_installer(version, now, installer);
+        staging.poll_source(&row().await, now).await.unwrap();
+        now += Duration::hours(1);
+        mdm_api::app_updates::run_engine(&state, now).await.unwrap();
+        let v = version_status(&app, &sid, version).await;
+        assert_eq!(v["status"], status, "{v}");
+        assert!(v["review"].to_string().contains(note), "{v}");
+    }
+
+    // Converted while nothing was known about the approved version's signer, then found to
+    // differ: the engine compares again before it approves.
+    let known = version_status(&app, &sid, "1.1.0").await["resolved"].clone();
+    let set = |resolved: Value| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query("UPDATE app_upstream_versions SET resolved = $1 WHERE version = '1.1.0'")
+                .bind(resolved)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+    };
+    let mut unknown = known.clone();
+    unknown.as_object_mut().unwrap().remove("signer");
+    set(unknown).await;
+    feed.add_installer("1.4.0", now, signed_exe("Somebody Else", "five"));
+    staging.poll_source(&row().await, now).await.unwrap();
+    let v = version_status(&app, &sid, "1.4.0").await;
+    assert_eq!(v["review"], json!([]), "not known is not unsigned: {v}");
+    set(known).await;
+    now += Duration::hours(1);
+    mdm_api::app_updates::run_engine(&state, now).await.unwrap();
+    let v = version_status(&app, &sid, "1.4.0").await;
+    assert_eq!(v["status"], "needs_review", "{v}");
+    assert!(
+        v["review"].to_string().contains("signed by Somebody Else"),
+        "{v}"
+    );
+}
+
 /// Several apps of one maker, added to one policy before any version is approved: all wait, and
 /// each goes in as it is approved, beside the others (owner, 24 Dec 2026).
 #[sqlx::test(migrator = "mdm_db::MIGRATOR")]
@@ -4205,4 +4420,49 @@ async fn several_apps_at_once(pool: PgPool) {
     let r = ok(post("apps/remove-from-policies", json!({"app_ids": all})).await);
     assert_eq!(r["policies"], json!([]), "{r}");
     assert_eq!(r["in_no_policy"].as_array().unwrap().len(), 3, "{r}");
+
+    // Copies installed by hand stay: for all, but not for an app that says otherwise.
+    let own = ok(post("policies", json!({"name": "By hand"})).await)["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let r = ok(post(
+        "apps/add-to-policy",
+        json!({"policy_id": own, "mode": "upgrade", "when_approved": true,
+               "leave_manual_copies": true,
+               "apps": [{"app_id": ids[0].0}, {"app_id": ids[1].0, "leave_manual_copies": false},
+                        {"app_id": ids[2].0}]}),
+    )
+    .await);
+    assert_eq!(status(&r), ["added", "added", "waiting"], "{r}");
+    let (_, pv) = admin(
+        &app,
+        Method::GET,
+        &format!("/api/v1/policies/{own}/versions/1"),
+        None,
+    )
+    .await;
+    let left: Vec<bool> = pv["policy"]["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["value"]["leave_manual_copies"] == true)
+        .collect();
+    assert_eq!(left, [true, false]);
+    let waits: bool = sqlx::query_scalar(
+        "SELECT leave_manual_copies FROM app_policy_adds WHERE policy_id = $1::uuid",
+    )
+    .bind(&own)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(waits);
+    // The App Store has no such choice.
+    let r = ok(post(
+        "apps/add-to-policy",
+        json!({"policy_id": pid, "mode": "store", "leave_manual_copies": true,
+               "when_approved": true, "apps": [{"app_id": ids[2].0}]}),
+    )
+    .await);
+    assert_eq!(status(&r), ["failed"], "{r}");
 }

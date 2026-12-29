@@ -412,6 +412,18 @@ async fn manages_a_server_end_to_end(opts: PgPoolOptions, connect: PgConnectOpti
     .await;
     let pols = lab.admin(&["-o", "json", "policies", "list"]).await.json();
     assert!(pols.as_array().unwrap().iter().any(|p| p["name"] == "Base"));
+    // On every device group: not yet, and not before it is published.
+    let all = lab
+        .admin(&["-o", "json", "policies", "all-groups", "Base"])
+        .await
+        .json();
+    assert_eq!(all["enabled"], false, "{all}");
+    for args in [
+        &["policies", "all-groups-set", "Base", "--yes"][..],
+        &["policies", "all-groups-end", "Base", "--yes"][..],
+    ] {
+        assert_ne!(lab.run(Some(ADMIN), args, None).await.code, 0, "{args:?}");
+    }
     let tpl = lab
         .admin(&["-o", "json", "policies", "templates"])
         .await
@@ -994,6 +1006,39 @@ async fn manages_app_feeds(opts: PgPoolOptions, connect: PgConnectOptions) {
     assert_eq!(r["results"][0]["status"], "changed", "{r}");
     let r = run(&["urgent-many", app, "--dry-run"]).await;
     assert_ne!(r["results"][0]["status"], "deployed", "{r}");
+    // A template of our own: copied, changed through a file, imported, deleted. An Android app
+    // can't go into one.
+    let templates = async |args: &[&str]| {
+        lab.admin(&[&["-o", "json", "app-templates"], args].concat())
+            .await
+    };
+    let t = templates(&["copy", "office-oss", "--name", "Our office"]).await;
+    let t = t.json();
+    assert_eq!(t["id"], "own-our-office", "{t}");
+    let file = std::env::temp_dir().join(format!("mdmctl-tpl-{}.json", uuid::Uuid::new_v4()));
+    let path = file.to_str().unwrap();
+    templates(&["export", "own-our-office", "--out", path])
+        .await
+        .ok();
+    let t = templates(&["update", "own-our-office", path]).await.json();
+    assert_eq!(t["revision"], 2, "{t}");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, text.replace("\"Our office\"", "\"Second office\"")).unwrap();
+    let t = templates(&["import", path]).await.json();
+    assert_eq!(t["id"], "own-second-office", "{t}");
+    let g = templates(&["groups", "own-second-office"]).await.json();
+    assert_eq!(g, json!([]));
+    templates(&["delete", "own-our-office", "--yes"]).await.ok();
+    let r = lab
+        .run(
+            Some(ADMIN),
+            &["app-templates", "from-apps", source, "--name", "Phones"],
+            None,
+        )
+        .await;
+    assert_ne!(r.code, 0);
+    assert!(r.stderr.contains("feed_kind"), "{}", r.stderr);
+    std::fs::remove_file(&file).ok();
     lab.admin(&["apps", "untrack", source]).await.ok();
     let l = lab.admin(&["-o", "json", "apps", "sources"]).await.json();
     assert_eq!(l.as_array().map(Vec::len), Some(0), "{l}");
@@ -1012,6 +1057,44 @@ async fn manages_app_feeds(opts: PgPoolOptions, connect: PgConnectOptions) {
         .await;
     assert_ne!(r.code, 0);
     std::fs::remove_file(&config).ok();
+}
+
+/// An installer fetched by its address: queued, listed and cancelled. (Downloading and adding are
+/// tested with a mock server in mdm-staging's `app_downloads.rs`.)
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn fetches_an_installer_by_its_address(opts: PgPoolOptions, connect: PgConnectOptions) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let id = uuid::Uuid::new_v4();
+    let dir = std::env::temp_dir().join(format!("mdmctl-content-{id}"));
+    let api = serve(mdm_api::router(
+        mdm_api::AppState::new(pool, DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+            .with_content(mdm_content::ContentStore::new(&dir)),
+    ))
+    .await;
+    let config = std::env::temp_dir().join(format!("mdmctl-test-{id}.json"));
+    let lab = Lab {
+        server: api,
+        config: config.clone(),
+    };
+    let url = "https://dl.example.com/tool.msi";
+    let d = lab
+        .admin(&["-o", "json", "apps", "fetch-url", url])
+        .await
+        .json();
+    let download = d["id"].as_str().expect("an id").to_string();
+    let l = lab.admin(&["-o", "json", "apps", "downloads"]).await.json();
+    assert!(l.to_string().contains(&download), "{l}");
+    lab.admin(&["apps", "cancel-download", &download]).await;
+    let r = lab
+        .run(Some(ADMIN), &["apps", "add-download", &download], None)
+        .await;
+    assert_ne!(r.code, 0);
+    std::fs::remove_file(&config).ok();
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 /// Scripts (docs/contracts/v1.md §32): a library script created from `-c`, a new version from
@@ -1453,6 +1536,445 @@ async fn replaces_the_root_ca(opts: PgPoolOptions, connect: PgConnectOptions) {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// Drafts the next key manifest, signs it offline with `root` and publishes it, file to file.
+async fn publish_manifest(lab: &Lab, dir: &std::path::Path, root: &str, n: u32) {
+    let file = |what: &str| dir.join(format!("{what}-{n}.json")).display().to_string();
+    let (draft, signed) = (file("draft"), file("signed"));
+    lab.admin(&["keys", "manifest", "draft", "--out", &draft])
+        .await;
+    lab.run(
+        None,
+        &[
+            "keytool",
+            "manifest-sign",
+            "--key",
+            root,
+            "--in",
+            &draft,
+            "--out",
+            &signed,
+        ],
+        None,
+    )
+    .await
+    .ok();
+    let v = lab
+        .admin(&["-o", "json", "keys", "manifest", "upload", &signed])
+        .await
+        .json();
+    assert_eq!(v["version"], n);
+}
+
+async fn new_key(lab: &Lab, args: &[&str]) -> String {
+    let all = [&["-o", "json", "keys", "create"][..], args].concat();
+    let k = lab.admin(&all).await.json();
+    assert_eq!(k["status"], "next", "{k}");
+    k["kid"].as_str().unwrap().to_string()
+}
+
+/// `mydmctl keys` (docs/design/key-inventory-and-rotation.md): a whole rotation from the command
+/// line. The first keys, then a new vault key, an ML-DSA-65 key and a leaked command key replaced.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn rotates_the_signing_keys(opts: PgPoolOptions, connect: PgConnectOptions) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
+    let server = serve(mdm_api::router(
+        mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()]).with_kek(kek),
+    ))
+    .await;
+    let dir = std::env::temp_dir().join(format!("mdmctl-keys-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let lab = Lab {
+        server,
+        config: dir.join("config.json"),
+    };
+    let root = dir.join("root-1.json").display().to_string();
+    let public = lab
+        .run(
+            None,
+            &["keytool", "root-new", "--version", "1", "--out", &root],
+            None,
+        )
+        .await
+        .ok()
+        .stdout;
+    lab.admin(&[
+        "api",
+        "POST",
+        "key-manifests/trust-roots",
+        "-d",
+        public.trim(),
+    ])
+    .await;
+
+    let policy = new_key(&lab, &["policy"]).await;
+    let command = new_key(&lab, &["command", "--lifetime-days", "90"]).await;
+    let vault = new_key(&lab, &["vault"]).await;
+    // Nothing signs before a published manifest lists it.
+    let early = lab
+        .run(Some(ADMIN), &["keys", "activate", &policy], None)
+        .await;
+    assert_ne!(early.code, 0);
+    assert!(early.stderr.contains("manifest"), "{}", early.stderr);
+    publish_manifest(&lab, &dir, &root, 1).await;
+    for kid in [&policy, &command, &vault] {
+        lab.admin(&["keys", "activate", kid]).await;
+    }
+
+    // Neither a draft nor the root's private key is uploaded, and no file is overwritten.
+    let draft = dir.join("draft-1.json").display().to_string();
+    for (args, why) in [
+        (["keys", "manifest", "upload", &draft], "is the draft"),
+        (["keys", "manifest", "upload", &root], "private key"),
+    ] {
+        let r = lab.run(Some(ADMIN), &args, None).await;
+        assert_ne!(r.code, 0);
+        assert!(r.stderr.contains(why), "{}", r.stderr);
+    }
+    let r = lab
+        .run(
+            Some(ADMIN),
+            &["keys", "manifest", "draft", "--out", &root],
+            None,
+        )
+        .await;
+    assert_ne!(r.code, 0);
+    assert!(std::fs::read_to_string(&root).unwrap().contains("seed"));
+
+    let vault2 = new_key(&lab, &["vault"]).await;
+    let command2 = new_key(&lab, &["command"]).await;
+    let pq = new_key(&lab, &["policy", "--algorithm", "ml-dsa-65"]).await;
+    publish_manifest(&lab, &dir, &root, 2).await;
+    lab.admin(&["keys", "activate", &vault2]).await;
+    lab.admin(&["keys", "activate", &pq]).await;
+
+    // The old vault key's overlap ends, after a confirmation.
+    let r = lab
+        .run(Some(ADMIN), &["keys", "retire", &vault], None)
+        .await;
+    assert_ne!(r.code, 0);
+    assert!(r.stderr.contains("--yes"), "{}", r.stderr);
+    lab.admin(&["keys", "retire", &vault, "--yes"]).await;
+
+    // The active command key goes only with a replacement.
+    let revoke = ["keys", "revoke", command.as_str(), "--reason", "leaked"];
+    let r = lab.run(Some(ADMIN), &revoke, None).await;
+    assert!(r.code != 0 && r.stderr.contains("--yes"), "{}", r.stderr);
+    let alone = [&revoke[..], &["--yes"]].concat();
+    assert_ne!(lab.run(Some(ADMIN), &alone, None).await.code, 0);
+    lab.admin(&[&revoke[..], &["--replacement", &command2, "--yes"]].concat())
+        .await;
+    publish_manifest(&lab, &dir, &root, 3).await;
+
+    let keys = lab.admin(&["-o", "json", "keys", "list"]).await.json();
+    let status = |kid: &str| {
+        let k = keys.as_array().unwrap().iter().find(|k| k["kid"] == kid);
+        k.unwrap()["status"].as_str().unwrap().to_string()
+    };
+    for (kid, want) in [
+        (&policy, "active"),
+        (&pq, "active"),
+        (&command, "revoked"),
+        (&command2, "active"),
+        (&vault, "retired"),
+        (&vault2, "active"),
+    ] {
+        assert_eq!(status(kid), want, "{kid}");
+    }
+    let m = lab
+        .admin(&["-o", "json", "keys", "manifest", "show"])
+        .await
+        .json();
+    assert_eq!(m["version"], 3);
+    assert_eq!(m["manifest"]["revoked"], json!([command]));
+    let listed = m["manifest"]["keys"].as_array().unwrap();
+    assert!(listed.iter().any(|k| k["kid"] == json!(vault2)));
+    assert!(!listed.iter().any(|k| k["kid"] == json!(vault)));
+    let t = lab.admin(&["keys", "manifest", "show"]).await;
+    assert!(
+        t.stdout.contains("trust_root") && t.stdout.contains(&pq),
+        "{}",
+        t.stdout
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// `mydmctl agent-updates` (docs/UPDATES.md): halt and resume, a group's rule changed one part at
+/// a time, Update now and roll out to everyone.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn steers_the_agent_rollout(opts: PgPoolOptions, connect: PgConnectOptions) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let server = serve(mdm_api::router(mdm_api::AppState::new(
+        pool.clone(),
+        DEFAULT_TENANT_ID,
+        &[ADMIN.to_string()],
+    )))
+    .await;
+    let config = std::env::temp_dir().join(format!("mdmctl-test-{}.json", uuid::Uuid::new_v4()));
+    let lab = Lab {
+        server,
+        config: config.clone(),
+    };
+    let mut conn = pool.acquire().await.unwrap();
+    for version in ["1.1.0", "1.2.0"] {
+        mdm_db::releases::insert(
+            &mut conn,
+            DEFAULT_TENANT_ID,
+            &mdm_db::releases::NewRelease {
+                version,
+                kid: "release-1-test",
+                envelope: &json!({}),
+                payload_sha256: &"0".repeat(64),
+                expires_at: "2099-01-01T00:00:00Z".parse().unwrap(),
+                created_by: "test",
+            },
+        )
+        .await
+        .unwrap();
+    }
+    drop(conn);
+    lab.admin(&["groups", "create", "Office"]).await;
+    lab.admin(&["settings", "set", "agent_updates.delay_hours=48"])
+        .await;
+
+    let halted = || async {
+        let v = lab
+            .admin(&["-o", "json", "agent-updates", "status"])
+            .await
+            .json();
+        let list = v["releases"].as_array().unwrap().clone();
+        list.iter().filter(|r| !r["halted_at"].is_null()).count()
+    };
+    lab.admin(&["agent-updates", "halt", "1.1.0"]).await;
+    assert_eq!(halted().await, 1);
+    let r = lab
+        .run(Some(ADMIN), &["agent-updates", "halt", "--all"], None)
+        .await;
+    assert!(r.code != 0 && r.stderr.contains("--yes"), "{}", r.stderr);
+    lab.admin(&["agent-updates", "halt", "--all", "--yes"])
+        .await;
+    assert_eq!(halted().await, 2);
+    // Nothing goes out while a release is halted.
+    let now = ["agent-updates", "update-now", "1.2.0", "--group", "office"];
+    assert_ne!(lab.run(Some(ADMIN), &now, None).await.code, 0);
+    lab.admin(&["agent-updates", "resume", "1.2.0"]).await;
+    assert_eq!(halted().await, 1);
+    lab.admin(&now).await;
+    let r = lab
+        .run(Some(ADMIN), &["agent-updates", "halt", "9.9.9"], None)
+        .await;
+    assert_ne!(r.code, 0, "an unknown release");
+
+    let set = |args: &'static [&'static str]| {
+        let all = [&["agent-updates", "set-group", "Office"][..], args].concat();
+        let lab = &lab;
+        async move {
+            lab.admin(&all).await;
+            let g = lab
+                .admin(&["-o", "json", "agent-updates", "groups"])
+                .await
+                .json();
+            assert_eq!(g[0]["group_name"], "Office", "{g}");
+            (
+                g[0]["mode"].clone(),
+                g[0]["extra_delay_hours"].clone(),
+                g[0]["pin_version"].clone(),
+            )
+        }
+    };
+    assert_eq!(
+        set(&["--mode", "manual", "--extra-delay-hours", "24"]).await,
+        (json!("manual"), json!(24), Value::Null)
+    );
+    assert_eq!(
+        set(&["--pin", "1.1.0"]).await,
+        (json!("manual"), json!(24), json!("1.1.0")),
+        "the pin leaves the rest"
+    );
+    assert_eq!(
+        set(&["--no-pin", "--mode", "default"]).await,
+        (Value::Null, json!(24), Value::Null)
+    );
+
+    let r = lab
+        .run(
+            Some(ADMIN),
+            &["agent-updates", "rollout-now", "1.2.0"],
+            None,
+        )
+        .await;
+    assert!(r.code != 0 && r.stderr.contains("--yes"), "{}", r.stderr);
+    let v = lab
+        .admin(&[
+            "-o",
+            "json",
+            "agent-updates",
+            "rollout-now",
+            "1.2.0",
+            "--yes",
+        ])
+        .await
+        .json();
+    assert_eq!(v["phase"], "complete", "{v}");
+    let t = lab.admin(&["agent-updates", "status"]).await;
+    assert!(t.stdout.contains("complete"), "{}", t.stdout);
+    std::fs::remove_file(&config).ok();
+}
+
+/// Pause, move and roll back a tracked app's version (docs/WEB-ADMIN.md, "Pause and roll back").
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn rolls_an_app_back(opts: PgPoolOptions, connect: PgConnectOptions) {
+    use mdm_db::app_updates as db;
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
+    let server = serve(mdm_api::router(
+        mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()]).with_kek(kek),
+    ))
+    .await;
+    let config = std::env::temp_dir().join(format!("mdmctl-test-{}.json", uuid::Uuid::new_v4()));
+    let lab = Lab {
+        server,
+        config: config.clone(),
+    };
+    let post = |path: &'static str, body: Value| {
+        let lab = &lab;
+        async move {
+            lab.admin(&["-o", "json", "api", "POST", path, "-d", &body.to_string()])
+                .await
+                .json()
+        }
+    };
+    let f = post(
+        "app-feeds",
+        json!({"name": "lab", "kind": "nuget_v2", "url": "https://feed.example/api/v2/"}),
+    )
+    .await;
+    let s = post(
+        "app-updates/sources",
+        json!({"feed_id": f["id"], "package_id": "testapp"}),
+    )
+    .await;
+    let source = s["id"].as_str().unwrap();
+    let id: uuid::Uuid = source.parse().unwrap();
+    // Two approved versions, as staging and the engine leave them.
+    let mut conn = pool.acquire().await.unwrap();
+    for (version, hash) in [("1.0.0", "a"), ("1.1.0", "b")] {
+        let sha = hash.repeat(64);
+        // A version names a file of the content store.
+        mdm_db::apps::register_blob(
+            &mut conn,
+            DEFAULT_TENANT_ID,
+            &sha,
+            10,
+            "application/octet-stream",
+            None,
+            "test",
+        )
+        .await
+        .unwrap();
+        let setting = json!({"name": "Test App", "format": "exe", "version": version,
+                             "mdm": {"app_id": s["app_id"], "sha256": sha, "size": 10}});
+        db::insert_seen(
+            &mut conn,
+            DEFAULT_TENANT_ID,
+            id,
+            version,
+            None,
+            "2026-12-01T00:00:00Z".parse().unwrap(),
+            false,
+            true,
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+        db::set_converted(
+            &mut conn,
+            DEFAULT_TENANT_ID,
+            id,
+            version,
+            &json!({}),
+            &json!([]),
+            Some(&setting),
+            Some(&sha),
+            Some(10),
+            None,
+        )
+        .await
+        .unwrap();
+        db::set_status(
+            &mut conn,
+            DEFAULT_TENANT_ID,
+            id,
+            version,
+            "approved",
+            None,
+            None,
+            Some("test"),
+            Some("manual"),
+        )
+        .await
+        .unwrap();
+    }
+    drop(conn);
+
+    lab.admin(&["apps", "halt", source, "--reason", "helpdesk calls"])
+        .await;
+    let t = lab.admin(&["apps", "rollout-status", source]).await;
+    assert!(t.stderr.contains("helpdesk calls"), "{}", t.stderr);
+    lab.admin(&["apps", "resume", source]).await;
+
+    // No policy carries the app here, so an explicit move has nothing to change.
+    lab.admin(&["groups", "create", "Office"]).await;
+    let v = lab
+        .admin(&[
+            "-o",
+            "json",
+            "apps",
+            "rollout",
+            source,
+            "--group",
+            "office",
+            "--version",
+            "1.0.0",
+        ])
+        .await
+        .json();
+    assert_eq!(v["moved"], json!([]), "{v}");
+
+    let back = ["-o", "json", "apps", "rollback", source, "1.1.0"];
+    let r = lab.run(Some(ADMIN), &back, None).await;
+    assert!(r.code != 0 && r.stderr.contains("--yes"), "{}", r.stderr);
+    let v = lab
+        .admin(&[&back[..], &["--reason", "crashes", "--yes"]].concat())
+        .await
+        .json();
+    assert_eq!(
+        (&v["to"], &v["paused"]),
+        (&json!("1.0.0"), &json!(true)),
+        "{v}"
+    );
+    let v = lab
+        .admin(&["-o", "json", "apps", "rollout-status", source])
+        .await
+        .json();
+    let versions = v["versions"].as_array().unwrap();
+    let new = versions.iter().find(|x| x["version"] == "1.1.0").unwrap();
+    assert_eq!(new["status"], "rejected");
+    assert!(v["source"]["halted_reason"].is_string(), "{v}");
+    std::fs::remove_file(&config).ok();
+}
+
 /// `mydmctl sso` and `mydmctl saml` (docs/design/identity-sso-and-sign-in-security.md, steps 6
 /// and 10): an SSO web app with its client secret shown once, an update that keeps what isn't
 /// given, a second secret, signing keys; the SAML provider saved from a metadata file, changed
@@ -1807,4 +2329,118 @@ async fn stores_pass_through_files_again(opts: PgPoolOptions, connect: PgConnect
     .unwrap();
     assert_eq!(audited, 2);
     let _ = std::fs::remove_file(&config);
+}
+
+/// One request to the admin API, as a browser would send it.
+async fn http(method: &str, url: &str, bearer: Option<&str>, body: Value) -> (u16, Value) {
+    let m = reqwest::Method::from_bytes(method.as_bytes()).unwrap();
+    let mut r = reqwest::Client::new().request(m, url).json(&body);
+    if let Some(b) = bearer {
+        r = r.bearer_auth(b);
+    }
+    let r = r.send().await.unwrap();
+    let s = r.status().as_u16();
+    let b = r.bytes().await.unwrap();
+    (s, serde_json::from_slice(&b).unwrap_or(Value::Null))
+}
+
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn signs_in_through_the_console(opts: PgPoolOptions, connect: PgConnectOptions) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
+    let server = serve(mdm_api::router(
+        mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()]).with_kek(kek),
+    ))
+    .await;
+    let lab = Lab {
+        server: server.clone(),
+        config: std::env::temp_dir().join(format!("mdmctl-test-{}.json", uuid::Uuid::new_v4())),
+    };
+    let api = format!("{server}/api/v1");
+
+    // Ana is signed in to the console in a browser.
+    let off = json!({"values": {"auth.require_second_factor": false}});
+    let (s, v) = http("PATCH", &format!("{api}/settings"), Some(ADMIN), off).await;
+    assert_eq!(s, 200, "{v}");
+    let ana = json!({"username": "ana", "role": "auditor", "password": "correct horse battery"});
+    let (s, v) = http("POST", &format!("{api}/users"), Some(ADMIN), ana.clone()).await;
+    assert_eq!(s, 201, "{v}");
+    let (_, l) = http("POST", &format!("{api}/auth/login"), None, ana).await;
+    let skip = json!({"challenge": l["challenge"], "kind": "skip", "code": ""});
+    let (s, v) = http("POST", &format!("{api}/auth/login/verify"), None, skip).await;
+    assert_eq!(s, 200, "{v}");
+    let console = v["token"].as_str().unwrap().to_string();
+
+    for approve in [false, true] {
+        let args = [
+            "--server",
+            server.as_str(),
+            "login",
+            "--sso",
+            "--no-browser",
+        ];
+        let decide = async {
+            // The code is what the terminal shows; here it is read from the database.
+            let code: String = loop {
+                let c: Option<String> =
+                    sqlx::query_scalar("SELECT code FROM cli_sign_ins WHERE status = 'pending'")
+                        .fetch_optional(&pool)
+                        .await
+                        .unwrap();
+                match c {
+                    Some(c) => break c,
+                    None => tokio::time::sleep(std::time::Duration::from_millis(100)).await,
+                }
+            };
+            let url = format!("{api}/me/command-line/requests/{code}");
+            let (s, v) = http("POST", &url, Some(&console), json!({"approve": approve})).await;
+            assert_eq!(s, 204, "{v}");
+            code
+        };
+        let (run, code) = tokio::join!(lab.run(None, &args, None), decide);
+        let shown = format!("{}-{}", &code[..4], &code[4..]);
+        assert!(run.stderr.contains(&shown), "{}", run.stderr);
+        assert!(
+            run.stderr
+                .contains(&format!("{server}/#/command-line/{shown}")),
+            "{}",
+            run.stderr
+        );
+        if approve {
+            assert_eq!(run.code, 0, "{}", run.stderr);
+            assert!(run.stderr.contains("Signed in"), "{}", run.stderr);
+        } else {
+            assert_eq!(run.code, 3, "{}", run.stderr);
+            assert!(run.stderr.contains("denied"), "{}", run.stderr);
+        }
+        // The session itself is never printed.
+        assert!(!run.stderr.contains("mdmses_") && !run.stdout.contains("mdmses_"));
+    }
+
+    // Saved like every sign-in: later commands use it, and logout ends it at the server.
+    let me = lab
+        .run(None, &["-o", "json", "whoami"], None)
+        .await
+        .ok()
+        .json();
+    assert_eq!(me["actor"], "user:ana");
+    assert_eq!(me["role"], "auditor");
+    lab.run(None, &["logout"], None).await.ok();
+    let (_, l) = http(
+        "GET",
+        &format!("{api}/me/command-line"),
+        Some(&console),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(l["items"], json!([]));
+
+    // It stands alone.
+    let both = ["--server", server.as_str(), "login", "--sso", "-u", "ana"];
+    assert_eq!(lab.run(None, &both, None).await.code, 2);
+    std::fs::remove_file(&lab.config).ok();
 }

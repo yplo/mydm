@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/windows.driver_cleanup@1",
+  "title": "Driver cleanup",
+  "description": "Removes driver packages from other makers that Windows keeps and the PC no longer needs: older versions of a driver whose newer version is in use, and older drivers of hardware that has been gone for a while. The PC decides for each package. It keeps every driver a connected device, a printer or a service uses, what Windows needs to start, firmware, drivers MyDM approves or needs to roll back, the previous version, and every package it can't tell about. Windows' own drivers are never touched. What would go is listed on each device's page under Unneeded drivers, also without this setting.",
+  "x-user-groups": false,
+  "x-category": "Updates",
+  "x-platforms": [
+    "windows"
+  ],
+  "x-impact": "Nothing changes on the PC until \"What to do\" is set to remove. Removed packages don't come back by themselves: hardware connected again later gets its driver from Windows Update, MyDM or the maker, as on a new PC. With \"Also remove Windows' record of that hardware\", such a device is set up as new and may lose its own settings.",
+  "x-requires": [
+    {
+      "id": "windows-10",
+      "title": "Windows 10 or later",
+      "where": "device",
+      "check": {
+        "kind": "os_min",
+        "min": {
+          "windows": "10240"
+        }
+      },
+      "fix": "Update the PC to Windows 10 or later"
+    }
+  ],
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android"
+  },
+  "type": "object",
+  "properties": {
+    "mode": {
+      "type": "string",
+      "enum": [
+        "report",
+        "remove"
+      ],
+      "default": "report",
+      "title": "What to do",
+      "x-enum-descriptions": {
+        "report": "Only report what could be removed",
+        "remove": "Remove it, once a day"
+      },
+      "description": "Look at the lists on the devices' pages first, then switch to removing."
+    },
+    "superseded": {
+      "type": "boolean",
+      "default": true,
+      "title": "Older versions of a driver in use",
+      "description": "Versions older than the one a connected device uses."
+    },
+    "keep_previous": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 5,
+      "default": 1,
+      "title": "Older versions to keep",
+      "description": "The newest of the older versions of each driver stay, so Windows can go back to them."
+    },
+    "absent_hardware": {
+      "type": "boolean",
+      "default": true,
+      "title": "Drivers of hardware that is gone",
+      "description": "Versions of a driver whose devices haven't been connected for the time below. Windows keeps the version it last used for such a device while it remembers the device, so usually only older versions go."
+    },
+    "absent_days": {
+      "type": "integer",
+      "minimum": 30,
+      "maximum": 730,
+      "default": 90,
+      "x-unit": "days",
+      "title": "Hardware counts as gone after",
+      "description": "Counted from the last time it was connected. Docks and devices used only now and then need a longer time."
+    },
+    "remove_device_records": {
+      "type": "boolean",
+      "default": false,
+      "title": "Also remove Windows' record of that hardware",
+      "description": "Windows keeps the driver of an unplugged device as long as it remembers the device. This removes that memory for monitors, sound, cameras, input devices, graphics cards and the like that have been gone for the time above, so their driver can go too. A device plugged in again is set up as new and may lose its own settings, such as a name, volume or COM port. Never for system, storage, network or Bluetooth devices, or any the PC can't judge. Needs \"Drivers of hardware that is gone\"."
+    }
+  },
+  "additionalProperties": false
+}

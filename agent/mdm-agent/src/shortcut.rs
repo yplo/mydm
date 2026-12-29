@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
-//! Windows shortcuts (`.lnk`) for web apps (docs/contracts/v1.md §28.4): the Shell's own
-//! `IShellLinkW`, with the AppUserModelID set through its property store so the app's window can
-//! group under its own taskbar icon. Runs on a thread of its own so COM is set up and torn down
-//! there, whatever the caller's thread did.
+//! Windows shortcuts (`.lnk`) for web apps (docs/contracts/v1.md §28.4) and
+//! `windows.shortcuts@1` (§74): the Shell's own `IShellLinkW`, with the AppUserModelID, where
+//! there is one, set through its property store so the app's window can group under its own
+//! taskbar icon. Runs on a thread of its own so COM is set up and torn down there, whatever the
+//! caller's thread did.
 
 use crate::sys::Shortcut;
 use std::io;
@@ -37,17 +38,24 @@ fn write_here(s: &Shortcut) -> io::Result<()> {
             let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
             link.SetPath(&HSTRING::from(s.target.as_str()))?;
             link.SetArguments(&HSTRING::from(s.arguments.as_str()))?;
-            link.SetIconLocation(&HSTRING::from(s.icon.as_os_str()), 0)?;
+            if !s.icon.as_os_str().is_empty() {
+                link.SetIconLocation(&HSTRING::from(s.icon.as_os_str()), i32::from(s.icon_index))?;
+            }
+            if !s.working_dir.is_empty() {
+                link.SetWorkingDirectory(&HSTRING::from(s.working_dir.as_str()))?;
+            }
             if !s.description.is_empty() {
                 let d: String = s.description.chars().take(259).collect();
                 link.SetDescription(&HSTRING::from(d))?;
             }
-            let store: IPropertyStore = link.cast()?;
-            store.SetValue(
-                &PKEY_AppUserModel_ID,
-                &PROPVARIANT::from(s.app_user_model_id.as_str()),
-            )?;
-            store.Commit()?;
+            if !s.app_user_model_id.is_empty() {
+                let store: IPropertyStore = link.cast()?;
+                store.SetValue(
+                    &PKEY_AppUserModel_ID,
+                    &PROPVARIANT::from(s.app_user_model_id.as_str()),
+                )?;
+                store.Commit()?;
+            }
             let file: IPersistFile = link.cast()?;
             file.Save(&HSTRING::from(s.path.as_os_str()), true)?;
         }
@@ -77,6 +85,7 @@ mod tests {
             icon: r"C:\Windows\System32\shell32.dll".into(),
             app_user_model_id: "MyDM.WebApp.test".into(),
             description: "A test".into(),
+            ..Default::default()
         };
         write(&s).unwrap();
         let b = std::fs::read(&s.path).unwrap();

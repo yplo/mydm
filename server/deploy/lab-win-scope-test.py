@@ -10,7 +10,8 @@ A second agent copy runs its rounds as SYSTEM, like the service, through an SSH 
 test MSI goes into SYSTEM's profile first and must come out for everyone, from a setting that leaves
 the choice to the package. Then the lab user, signed in on the screen, installs an older copy: said
 in the report, removed with `remove_user_copies`; it waits while they are signed out, and a newer
-copy stays. Signs the lab user in automatically for the run (the VM restarts twice) and turns that
+copy stays. A second part has copies installed by hand and `leave_manual_copies` (contract §73): they
+stay with the option, are taken over or upgraded without it, and MyDM's own keep following. Signs the lab user in automatically for the run (the VM restarts twice) and turns that
 off again. Prints PASS / FAIL lines and a total, and cleans up whatever happened.
 """
 import base64
@@ -34,7 +35,7 @@ GIT = r"C:\Program Files\Git\usr\bin"
 SSH = [GIT + r"\ssh.exe", *OPTS, "-o", "ServerAliveInterval=15", f"lab@{ip}"]
 DIR, BIN = r"C:\ProgramData\MDM-scope", r"C:\Program Files\MDM-scope"
 WL = r"HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
-CODE = {v: open(os.path.join(msis, f"scope-{v}.txt")).read().strip() for v in ("1.0.0", "2.0.0", "3.0.0")}
+CODE = {v: open(os.path.join(msis, f"scope-{v}.txt")).read().strip() for v in ("1.0.0", "2.0.0", "3.0.0", "4.0.0")}
 passed = failed = 0
 
 
@@ -84,8 +85,9 @@ def run_as(who, cmd):
               "Remove-Item C:\\Users\\Public\\scope-out.txt -ErrorAction SilentlyContinue")
 
 
-def msi(who, op, what):
-    return run_as(who, f"(Start-Process msiexec.exe -ArgumentList '{op}','{what}','/qn','/norestart' -Wait -PassThru).ExitCode").split()[-1:]
+def msi(who, op, what, *more):
+    extra = "".join(f",'{m}'" for m in more)
+    return run_as(who, f"(Start-Process msiexec.exe -ArgumentList '{op}','{what}','/qn','/norestart'{extra} -Wait -PassThru).ExitCode").split()[-1:]
 
 
 def where():
@@ -110,8 +112,8 @@ def sync(what):
     return s.get("state"), s.get("detail") or ""
 
 
-def publish(**extra):
-    v = api(f"/policies/{pol}/versions", {"settings": [{"type": "desktop.applications@1", "id": "scope-app", "value": {**setting, **extra}}]})["version"]
+def publish(base=None, kind="desktop.applications@1", **extra):
+    v = api(f"/policies/{pol}/versions", {"settings": [{"type": kind, "id": "scope-app", "value": {**(base or setting), **extra}}]})["version"]
     api(f"/device-groups/{group}/policies", {"assignments": [{"policy_id": pol, "version": v, "priority": 10}]}, "PUT")
 
 
@@ -175,6 +177,60 @@ def enroll():
     return api(f"/devices?device_group_id={group}&hide_retired=true")["items"][0]["id"]
 
 
+def upload(v):
+    return api("/apps/desktop?scope=package", open(os.path.join(msis, f"scope-{v}.msi"), "rb").read(), ctype="application/octet-stream")["setting"]
+
+
+def by_hand(person):
+    """No copy MyDM knows of: everything gone, the agent's memory too, then 2.0.0 for everyone by hand."""
+    for c in CODE.values():
+        msi("lab", "/x", c)
+        msi("SYSTEM", "/x", c)
+    vm(f"Remove-Item -Recurse -Force '{DIR}'; New-Item -ItemType Directory -Force '{DIR}' | Out-Null")
+    msi("SYSTEM", "/i", r"C:\Users\Public\scope\scope-2.0.0.msi", "ALLUSERS=1")
+    if person:
+        msi("lab", "/i", r"C:\Users\Public\scope\scope-1.0.0.msi")
+    want = {"everyone": "2.0.0", **({"person": "1.0.0"} if person else {})}
+    ok(where() == want, f"installed by hand: {where()}")
+    return want
+
+
+def manual_copies():
+    global dev
+    three, four = upload("3.0.0"), upload("4.0.0")
+    there = by_hand(person=True)
+    publish(three, leave_manual_copies=True, remove_user_copies=True)
+    dev = enroll()
+    state, detail = sync("by hand, option on")
+    ok(state == "compliant" and "left alone" in detail and "2.0.0 wasn't installed by MyDM (the policy has 3.0.0)" in detail, "it says what it left alone")
+    ok(where() == there, f"both copies stay, though people's own copies are to be removed: {where()}")
+    sync("next round")
+    ok(where() == there, "and in the next round")
+    publish(three, leave_manual_copies=False, remove_user_copies=True)
+    sync("option off")
+    ok(where().get("everyone") == "3.0.0", f"without the option it is taken over: {where()}")
+    sync("next round")
+    ok(where() == {"everyone": "3.0.0"}, f"and the person's older copy is removed: {where()}")
+    publish(three, leave_manual_copies=True, remove_user_copies=True)
+    msi("lab", "/i", r"C:\Users\Public\scope\scope-1.0.0.msi")
+    sync("MyDM's copy, option on")
+    ok(where() == {"everyone": "3.0.0", "person": "1.0.0"}, f"with the option a person's own copy stays beside MyDM's: {where()}")
+    publish(four, leave_manual_copies=True)
+    sync("new version, option on")
+    ok(where() == {"everyone": "4.0.0", "person": "1.0.0"}, f"a copy MyDM installed still gets the new version: {where()}")
+
+    there = by_hand(person=False)
+    up = {k: v for k, v in three.items() if k not in ("action", "uninstall_on_removal")}
+    up["detect"] = {"display_names": ["MyDM Scope Test"], "match": "prefix"}
+    publish(up, "desktop.app_upgrade@1", leave_manual_copies=True)
+    dev = enroll()
+    state, detail = sync("upgrade only, option on")
+    ok(state == "compliant" and "left alone" in detail and where() == there, f"upgrade only: the copy stays: {where()}")
+    publish(up, "desktop.app_upgrade@1", leave_manual_copies=False)
+    sync("upgrade only, option off")
+    ok(where() == {"everyone": "3.0.0"}, f"upgrade only, without the option: upgraded: {where()}")
+
+
 start_tunnel()
 try:
     stamp = time.strftime("%d %H:%M:%S")
@@ -221,6 +277,9 @@ try:
     msi("lab", "/i", r"C:\Users\Public\scope\scope-3.0.0.msi")
     state, detail = sync("newer copy")
     ok(state == "compliant" and "newer and stays" in detail and where().get("person") == "3.0.0", f"a newer copy stays: {where()}")
+
+    print("== copies installed by hand", flush=True)
+    manual_copies()
 except Exception as e:  # noqa: BLE001
     ok(False, f"the run stopped: {type(e).__name__}: {e}")
 finally:

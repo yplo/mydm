@@ -1,6 +1,6 @@
 # mdm-keytool: offline keys
 
-The keys that never live on a server, as a library run through `mydmctl keytool <command>` (the `mdm-keytool` binary stays as an alias for scripts): the Ed25519 trust root (`root-new`, `manifest-show`, `manifest-sign`), the release key and signed agent releases (`release-key-new`, `release-sign`, with OS limits or `--from-index`), the agent index key and index (`index-key-new`, `index-make`, `index-sign`) and the X.509 root CA (`ca-root-new`, `ca-sign-intermediate`). Run it on an offline machine; it needs no sign-in and sends nothing.
+The keys that never live on a server, as a library run through `mydmctl keytool <command>` (the `mdm-keytool` binary stays as an alias for scripts): the Ed25519 trust root (`root-new`, `manifest-show`, `manifest-sign`), the release key and signed agent releases (`release-key-new`, `release-sign`, with OS limits or `--from-index`), the agent index keys (Ed25519 and ML-DSA-65) and index (`index-key-new`, `index-make`, `index-sign`, `index-verify`) and the X.509 root CA (`ca-root-new`, `ca-sign-intermediate`). Run it on an offline machine; it needs no sign-in and sends nothing.
 
 <!-- toc:begin -->
 **Contents**

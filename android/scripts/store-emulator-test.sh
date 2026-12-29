@@ -149,6 +149,23 @@ ok 'printf %s "$x" | grep -q "text=\"All (4)\"" && printf %s "$x" | grep -q "tex
 ok 'printf %s "$x" | grep -q "Show unapproved apps"' "the unapproved switch is offered"
 shot android-store
 
+# The apps' own icons (mdm.icon): the server reads them from the packages and publishes them by
+# itself, the phone keeps them for apps that aren't installed. Each file is one the policy names.
+pol=$(sed -n 's/.*"policy": *"\([^"]*\)".*/\1/p' "$LAB/seed.json")
+icons_in_policy() {
+  n=$(api "$API/api/v1/policies/$pol" | tr ',{' '\n\n' | sed -n 's/^"version": *\([0-9]*\).*/\1/p' | sort -n | tail -n1)
+  api "$API/api/v1/policies/$pol/versions/$n" | tr '{}' '\n\n' | grep '"media_type"' | sed -n 's/.*"sha256": *"\([0-9a-f]*\)".*/\1/p'
+}
+icons_on_phone() { adb_ shell run-as "$PKG" ls files/store-app-icons 2>/dev/null | tr -d '\r' | sed -n 's/\.img$//p'; }
+have=""
+for i in $(seq 1 12); do
+  have=$(icons_on_phone)
+  [ -n "$have" ] && break
+  sync_now
+done
+want=$(icons_in_policy)
+ok '[ -n "$have" ] && ! printf "%s\n" "$have" | grep -vxF "$want"' "the phone has the server's icons of the offered apps"
+
 # Search.
 find_ shift
 x=$(ui)

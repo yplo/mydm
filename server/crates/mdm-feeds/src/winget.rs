@@ -11,11 +11,13 @@
 //! cautious reading), manifests from the raw file host.
 
 use crate::archive::ArchivePlan;
+use crate::releases::Release;
 use crate::{
     enc, join, Checksum, FeedClient, FeedError, FeedPackage, Format, InstallerPlan, Resolved,
     Result, UpstreamVersion,
 };
 use chrono::{DateTime, Utc};
+use futures_util::StreamExt;
 use mdm_core::archive_app::{Command, Kind};
 use serde_json::{json, Map, Value};
 
@@ -125,6 +127,7 @@ const INHERITED: &[&str] = &[
     "Scope",
     "InstallerSwitches",
     "ProductCode",
+    "PackageFamilyName",
     "AppsAndFeaturesEntries",
     "Dependencies",
     "NestedInstallerType",
@@ -214,8 +217,11 @@ fn nested_files(i: &Value) -> Vec<(String, Option<String>)> {
 /// way round where [`Prefs::installer`] asks for it), then machine scope before none given.
 fn choose<'a>(installers: &'a [Value], prefs: &Prefs) -> Option<&'a Value> {
     let scope_ok = |i: &Value| match s(&i["Scope"]).as_deref() {
-        // Without an installer the agent decides where it goes: Program Files, for everyone.
-        Some("user") if effective_type(i).0 == "portable" => true,
+        // Without an installer the agent decides where it goes: Program Files, for everyone. A
+        // package is added for everyone whatever the manifest says.
+        Some("user") if matches!(effective_type(i).0.as_str(), "portable" | "msix" | "appx") => {
+            true
+        }
         Some("user") => prefs.allow_user_scope,
         _ => true,
     };
@@ -233,8 +239,10 @@ fn choose<'a>(installers: &'a [Value], prefs: &Prefs) -> Option<&'a Value> {
             i32::from(!exe_first)
         } else if t == "portable" {
             2
-        } else {
+        } else if matches!(t.as_str(), "msix" | "appx") {
             3
+        } else {
+            4
         }
     };
     let mut best: Option<(usize, i32, i32, &Value)> = None;
@@ -288,6 +296,7 @@ pub fn plan(
             archive = Some(archive_plan(i, zipped, review)?);
             Format::Archive
         }
+        "msix" | "appx" if !zipped => Format::Msix,
         other => {
             review.push(format!(
                 "installer type {} is not a single MSI or silent EXE",
@@ -312,7 +321,8 @@ pub fn plan(
     };
     let custom = split(s(&sw["Custom"]));
     let (install_args, msi_properties) = match format {
-        Format::Archive => (vec![], vec![]),
+        // The agent adds a package itself; switches are for winget's own command.
+        Format::Archive | Format::Msix => (vec![], vec![]),
         Format::Msi => {
             // The agent runs msiexec /qn itself; custom switches must be PROPERTY=value.
             let (props, other): (Vec<String>, Vec<String>) = custom.into_iter().partition(|c| {
@@ -358,7 +368,11 @@ pub fn plan(
         }
     };
     let entry = &i["AppsAndFeaturesEntries"][0];
-    let product_code = s(&i["ProductCode"]).or_else(|| s(&entry["ProductCode"]));
+    let product_code = if format == Format::Msix {
+        s(&i["PackageFamilyName"])
+    } else {
+        s(&i["ProductCode"]).or_else(|| s(&entry["ProductCode"]))
+    };
     let checksum = s(&i["InstallerSha256"]).map(|h| Checksum {
         algorithm: "sha256".into(),
         hex: h.to_ascii_lowercase(),
@@ -393,9 +407,9 @@ pub fn plan(
         nested,
         checksum,
         architecture: s(&i["Architecture"]),
-        scope: match archive {
-            Some(_) => Some("machine".into()),
-            None => s(&i["Scope"]),
+        scope: match format {
+            Format::Archive | Format::Msix => Some("machine".into()),
+            _ => s(&i["Scope"]),
         },
         archive,
         installer_type: if zipped {
@@ -480,6 +494,7 @@ pub fn resolve_manifests(
         project_url: s(&locale["PackageUrl"]),
         anti_features: vec![],
         package_sets: vec![],
+        signer: None,
         license: None,
     }
 }
@@ -645,6 +660,62 @@ fn manifest_url(r: &Repo, path: &str, token: bool) -> (String, &'static str) {
     }
 }
 
+/// A version's release notes, from its default locale's manifest.
+fn release_of(version: &str, locale: &Value) -> Release {
+    Release::new(
+        version.to_string(),
+        None,
+        s(&locale["ReleaseNotes"]),
+        s(&locale["ReleaseNotesUrl"]),
+    )
+}
+
+/// The newest `most` versions; each one is two files to read. `known`: versions seen before, for
+/// when GitHub's hourly limit for the list is used up; it doesn't apply to the files.
+pub async fn github_releases(
+    c: &FeedClient,
+    id: &str,
+    most: usize,
+    known: &[String],
+) -> Result<Vec<Release>> {
+    let r = repo(c)?;
+    let mut versions: Vec<String> = match github_versions(c, id).await {
+        Ok(v) => v.into_iter().map(|v| v.version).collect(),
+        Err(FeedError::RateLimited { .. }) if !known.is_empty() => known.to_vec(),
+        Err(e) => return Err(e),
+    };
+    versions.sort_by(|a, b| crate::version::compare(b, a));
+    versions.truncate(most);
+    let (r, path) = (&r, &package_path(id)?);
+    let read = versions.clone().into_iter().map(|v| async move {
+        let dir = format!("{path}/{}", enc(&v));
+        let root = raw_yaml(c, r, &format!("{dir}/{id}.yaml")).await?;
+        if root["ManifestType"] == "singleton" {
+            return Ok(release_of(&v, &root));
+        }
+        let name = s(&root["DefaultLocale"]).unwrap_or_else(|| "en-US".into());
+        let locale = raw_yaml(c, r, &format!("{dir}/{id}.locale.{name}.yaml")).await?;
+        Ok(release_of(&v, &locale))
+    });
+    let read: Vec<Result<Release>> = futures_util::stream::iter(read).buffered(4).collect().await;
+    // One bad manifest doesn't hide the rest, but no answer at all is an error.
+    let mut failed = None;
+    let mut out = Vec::new();
+    for (r, v) in read.into_iter().zip(&versions) {
+        match r {
+            Ok(r) => out.push(r),
+            Err(e) => {
+                out.push(Release::new(v.clone(), None, None, None));
+                failed = Some(e);
+            }
+        }
+    }
+    match failed {
+        Some(e) if out.iter().all(|r| r.notes.is_none() && r.url.is_none()) => Err(e),
+        _ => Ok(out),
+    }
+}
+
 pub async fn github_resolve(
     c: &FeedClient,
     id: &str,
@@ -717,6 +788,16 @@ pub async fn rest_versions(c: &FeedClient, id: &str) -> Result<Vec<UpstreamVersi
         return Err(FeedError::NotFound(id.into()));
     }
     Ok(out)
+}
+
+pub async fn rest_releases(c: &FeedClient, id: &str) -> Result<Vec<Release>> {
+    let data = rest_manifest(c, id).await?;
+    Ok(data["Versions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| Some(release_of(&s(&v["PackageVersion"])?, &v["DefaultLocale"])))
+        .collect())
 }
 
 pub async fn rest_resolve(
@@ -868,11 +949,13 @@ ManifestVersion: 1.6.0
     }
 
     #[test]
-    fn msix_and_switchless_exe_need_review() {
+    fn switchless_exe_needs_review_and_msix_does_not() {
         let m = parse_yaml("Installers:\n- Architecture: x64\n  InstallerType: msix\n  InstallerUrl: https://x/a.msix\n  InstallerSha256: AA\n").unwrap();
         let r = resolve_manifests("A.B", "1", &m, &Value::Null, &Prefs::default());
-        assert!(r.installer.is_none());
-        assert!(r.review[0].contains("msix"));
+        assert!(r.review.is_empty(), "{:?}", r.review);
+        // Without a family name in the manifest: staging reads it from the package itself.
+        let p = r.installer.unwrap();
+        assert_eq!((p.format, p.product_code), (Format::Msix, None));
         let m = parse_yaml("Installers:\n- Architecture: x64\n  InstallerType: exe\n  InstallerUrl: https://x/a.exe\n  InstallerSha256: AA\n").unwrap();
         let r = resolve_manifests("A.B", "1", &m, &Value::Null, &Prefs::default());
         assert!(r.review.iter().any(|x| x.contains("silent")));
@@ -919,7 +1002,13 @@ ManifestVersion: 1.6.0
         let a = r.installer.unwrap().archive.unwrap();
         assert_eq!(a.kind, Kind::Program);
         assert_eq!(a.commands[0].path, "jq.exe");
-        // MSIX in a zip, or nothing named, still needs a person.
+        // MSIX packages.
+        let r = one("InstallerType: msix\nPackageFamilyName: A.B_8wekyb3d8bbwe\nInstallers:\n- Architecture: x64\n  Scope: user\n  InstallerUrl: https://x/a.msixbundle\n  InstallerSha256: AA\n");
+        assert!(r.review.is_empty(), "{:?}", r.review);
+        let p = r.installer.unwrap();
+        assert_eq!(p.format, Format::Msix);
+        assert_eq!(p.product_code.as_deref(), Some("A.B_8wekyb3d8bbwe"));
+        // One in a zip, or nothing named, still needs a person.
         let r = one("InstallerType: zip\nNestedInstallerType: msix\nInstallers:\n- Architecture: x64\n  InstallerUrl: https://x/a.zip\n  InstallerSha256: AA\n");
         assert!(r.installer.is_none() && r.review[0].contains("msix"));
         let r = one("InstallerType: zip\nNestedInstallerType: portable\nInstallers:\n- Architecture: x64\n  InstallerUrl: https://x/a.zip\n  InstallerSha256: AA\n");

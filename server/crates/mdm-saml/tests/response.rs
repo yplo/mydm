@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Response checks against the test identity provider: what passes, and every rule that must refuse
-//! (signature wrapping, tampering, addressing, time, step-up, DTDs, encryption).
+//! (signature wrapping, tampering, addressing, time, step-up, DTDs). Encrypted assertions:
+//! `encrypted.rs`.
 
 use base64::Engine;
 use chrono::{Duration, Utc};
@@ -50,6 +51,8 @@ fn run_with(
         request_id: RID,
         now: Utc::now(),
         authn_not_before: None,
+        decrypt_keys: &[],
+        require_encrypted: false,
     };
     f(&mut ex);
     check(doc.as_bytes(), &ex)
@@ -93,6 +96,8 @@ fn signed_response_or_both_pass() {
         request_id: RID,
         now: Utc::now(),
         authn_not_before: None,
+        decrypt_keys: &[],
+        require_encrypted: false,
     };
     check_post(&idp().post(&issue()), &ex).unwrap();
 }
@@ -249,20 +254,12 @@ fn failure_status_is_reported() {
 }
 
 #[test]
-fn dtd_and_encrypted_assertions_are_refused() {
+fn dtds_are_refused() {
     let doc = idp().response(&issue());
     refused(
         &format!("<!DOCTYPE samlp:Response [<!ENTITY x \"y\">]>{doc}"),
         "DTD",
     );
-    let enc = idp().wrap(
-        &issue(),
-        "<saml:EncryptedAssertion><xenc:EncryptedData xmlns:xenc=\"http://www.w3.org/2001/04/xmlenc#\"/></saml:EncryptedAssertion>",
-    );
-    match run(&enc) {
-        Err(Error::Rejected(m)) => assert!(m.contains("encrypted")),
-        other => panic!("{other:?}"),
-    }
 }
 
 #[test]
@@ -278,7 +275,9 @@ fn metadata_round_trip() {
         SP,
         ACS,
         &[base64::engine::general_purpose::STANDARD.encode(&idp().cert_der)],
+        None,
     );
+    assert!(!sp.contains("use=\"encryption\""));
     let root = mdm_saml::xml::parse(sp.as_bytes()).unwrap();
     assert_eq!(root.attr("entityID"), Some(SP));
     assert!(sp.contains(ACS));

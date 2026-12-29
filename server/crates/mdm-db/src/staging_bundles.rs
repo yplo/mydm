@@ -53,7 +53,8 @@ pub const WORK: &[WorkTable] = &[
     WorkTable {
         name: "apps",
         filter: "true",
-        drop: &["created_by"],
+        // The server finds these itself.
+        drop: &["created_by", "borrowed_description", "borrowed_from"],
     },
     WorkTable {
         name: "app_sources",

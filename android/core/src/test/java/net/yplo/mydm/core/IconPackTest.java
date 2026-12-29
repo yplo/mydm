@@ -55,6 +55,7 @@ public class IconPackTest {
             assertNotNull(set, p);
             assertEquals(set, p.set);
             for (String kind : StoreIcons.KINDS) assertNotNull(set + " " + kind, p.get(kind));
+            for (String kind : StoreIcons.EXACT.keySet()) assertNotNull(set + " " + kind, p.get(kind));
         }
     }
 }

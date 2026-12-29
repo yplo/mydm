@@ -8,6 +8,7 @@ is in [`docs/UPGRADING.md`](docs/UPGRADING.md); the full list of features is in
 <!-- toc:begin -->
 **Contents**
 
+- [26.12.29](#261229)
 - [26.12.28](#261228)
 - [26.12.27](#261227)
 - [26.12.26](#261226)
@@ -19,6 +20,119 @@ is in [`docs/UPGRADING.md`](docs/UPGRADING.md); the full list of features is in
 - [26.12.16](#261216)
 - [26.12.15](#261215)
 <!-- toc:end -->
+
+## 26.12.29
+
+MyDM can erase Windows and Linux computers, install Windows app packages (MSIX), and connect network drives
+and shortcuts. It can release new agent versions by itself if you allow it, put a policy on every device
+group, and ask a second admin before keys and roles change. Apps in the catalog are recognised more reliably
+and get sharp icons.
+
+Upgrading from 26.12.28 runs by itself, with 18 database migrations. Make new install commands under
+**Enrollment**: commands copied before stop working once the server offers the new agent packages, as after
+every agent update. Two things work differently from the start: a new version of a Windows app whose signer
+changed waits for you, and well-known apps show an icon that comes with MyDM. The details are in
+[`docs/UPGRADING.md`](https://github.com/yplo/mydm/blob/main/docs/UPGRADING.md#261229).
+
+**If scripts use the API or `mydmctl`:** the revision of a device group's policies is now a large number
+that follows the clock, and a wipe of a computer that can't be erased is refused with the reason instead of
+being queued.
+
+**Many devices can enroll at the same moment** (fix of a known problem of 26.12.28): they no longer block
+each other. In a test, 500 simulated devices enrolled in 15 seconds.
+
+**Known problem:** when a very large fleet loses the server and comes back at once, some devices take long
+to reconnect. In a test with 20,000 simulated devices on a server with 2 processors, 430 weren't back after
+45 minutes.
+
+**Not tested yet:** driver cleanup on real hardware and on Windows 10, telling machines their boot loader
+(proxyDHCP) on a real network, downloading update files from Microsoft's servers, and this release's agent
+on a FreeBSD computer. Its packages may be built with the files of FreeBSD 14.4 instead of 14.0 when the
+older ones can't be downloaded; the build checks that the agent needs nothing 14.0 lacks.
+
+**Devices**
+
+- **Erase Windows and Linux computers:** **Wipe** now works on Windows 10 and 11 (except Home) through
+  Windows' own reset, and on Linux computers that start with GRUB by reinstalling them (not with Debian
+  yet). The internal drives are overwritten once. It isn't a certified erasure.
+  ([guide](https://github.com/yplo/mydm/blob/main/docs/REPLACE-AND-RESET.md))
+- **A reinstall can start the computer from the network by itself,** at once or at its next restart, on UEFI
+  computers with Windows or Linux.
+  ([guide](https://github.com/yplo/mydm/blob/main/docs/NETBOOT.md#starting-from-the-network-by-itself))
+- **MyDM can tell machines which boot loader to fetch** (proxyDHCP, off), for routers that can name only one
+  boot file or none.
+- **New agent versions can be released automatically** (off): you allow the publisher's key once with your
+  offline trust root, and new versions no longer wait for your signature.
+  ([guide](https://github.com/yplo/mydm/blob/main/docs/UPDATES.md#release-new-versions-automatically))
+
+**Windows**
+
+- **Windows app packages (MSIX):** signed MSIX and APPX packages from winget or your own upload install on
+  Windows 10 version 1809 and later.
+  ([guide](https://github.com/yplo/mydm/blob/main/docs/APP-STORE.md#windows-app-packages-msix))
+- **Network drives and shortcuts:** two new settings connect shared folders to drive letters and put
+  shortcuts on the desktop and in the Start menu.
+  ([guide](https://github.com/yplo/mydm/blob/main/docs/WINDOWS-LINUX.md#network-drives-and-shortcuts))
+- **Driver cleanup:** a device's page shows which driver packages the PC no longer needs, and removes them
+  there or by policy.
+  ([guide](https://github.com/yplo/mydm/blob/main/docs/DRIVER-UPDATES.md#remove-drivers-a-pc-no-longer-needs))
+- **Windows updates:** MyDM can download the files of approved updates, and policies can follow the newest
+  update catalog by themselves (both off).
+- **The MyDM tray icon comes back by itself** after Explorer or the Linux panel crashed, or after the tray
+  was ended.
+- **The MyDM window's content is centred** in wide windows and no longer moves sideways (fix).
+- **Sharp app icons on enlarged displays** (fix) in the App Store and the MyDM window.
+- **Flat MyDM pictures at the Windows 10 and 11 sign-in,** like the MyDM icon.
+
+**Apps**
+
+- **Apps from the catalog work without setting their name by hand:** Windows devices learn under which name
+  and version an EXE installer lists its app, instead of reporting "not detected" or a wrong version. An
+  installer that does nothing runs once a day, not in every round. The app's page and **Add to policy** show
+  whether it has installed on your devices, or why not.
+- **Firefox, Thunderbird and similar winget apps no longer fail with "not detected"** (fix).
+- **Sharp icons for well-known apps** such as GIMP, 7-Zip and VLC come with MyDM, for apps whose own icon is
+  small, missing or on a solid background. **Sharp icons from MyDM** under **Settings → App icons** turns
+  them off.
+- **Unapproved apps in the App Stores,** and on Android apps that aren't installed yet, show their icon.
+- **Descriptions and release notes:** an app without a description takes the one of the same app from
+  another feed, and **Show release notes** on a tracked app's page lists what the newest versions changed.
+- **Your own application templates:** make one from scratch or from tracked apps, and export or import it.
+  ([guide](https://github.com/yplo/mydm/blob/main/docs/APP-STORE.md#your-own-templates))
+- **Installers from an address:** give the https address of an installer, and MyDM downloads it.
+- **Leave copies installed by hand alone:** a new choice for apps that a policy installs or upgrades.
+- **Updates wait when the signer changes:** a new version signed by another company, or no longer signed,
+  goes to **Needs review**.
+- **Alpine apps bring the packages they need,** as apt and dnf apps already do.
+
+**Policies and people**
+
+- **A policy on every device group** at once, also groups made later, with exceptions.
+  ([guide](https://github.com/yplo/mydm/blob/main/docs/WEB-ADMIN.md#a-policy-on-every-device-group))
+- **Effective policy** says which user groups change what devices should hold.
+- **Groups checked every day at Microsoft Entra ID** (off), so that leaving a group counts within a day.
+- **A script taken out of a policy no longer runs later** (fix).
+- **Deleting a person** with sign-in factors no longer fails (fix).
+
+**Security and sign-in**
+
+- **A second admin** can be required for key operations, and for roles and accounts (both off).
+  ([keys](https://github.com/yplo/mydm/blob/main/docs/WEB-ADMIN.md#a-second-admin-for-key-operations),
+  [roles](https://github.com/yplo/mydm/blob/main/docs/WEB-ADMIN.md#a-second-admin-for-roles-and-accounts))
+- **Replacing keys takes less work:** the server signs stored policies again when a signing key changes, and
+  moves everything to a new key-encryption key. The console reminds you when a key in the server's
+  environment is old, and shows the state of the server's own certificates.
+- **Single sign-on:** a certificate instead of the client secret, encrypted SAML assertions, and `mydmctl
+  login --sso` through the console.
+- **The server starts without an admin token** once an Owner can sign in.
+- **A server restored from a backup** is followed by its devices.
+- **The agent index can carry a second, quantum-safe signature** (ML-DSA).
+
+**Console and command line**
+
+- **Settings stay in sight** beside the section list in narrow windows (fix).
+- **Group names are links** to the group in the policy card and other lists.
+- **`mydmctl --version` shows the release** (fix): it always said `0.1.0`.
 
 ## 26.12.28
 

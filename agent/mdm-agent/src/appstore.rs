@@ -551,9 +551,10 @@ fn list_drivers(st: &State, merged: &MergedPolicy, requests: &Requests) -> Vec<S
 }
 
 /// Setting types that install an app without anyone asking, the one that names it best first.
-const REQUIRED: [&str; 6] = [
+const REQUIRED: [&str; 7] = [
     "desktop.applications",
     "windows.archive_app",
+    "windows.msix_app",
     "linux.apk_package",
     "freebsd.pkg_package",
     // These only act where the app is, or on the hosts they are for: listed once it is there.
@@ -708,8 +709,8 @@ pub fn required_icon(
             Some(icon) => icon,
             None => {
                 let name = v["name"].as_str().unwrap_or_default();
-                let kind = mdm_core::store_icons::kind_for_app(name, None);
-                kind_icon(dir, merged, kind, set)
+                let picture = mdm_core::store_icons::picture_for_app(name, None);
+                kind_icon(dir, merged, picture, set)
             }
         },
     )
@@ -952,14 +953,21 @@ pub fn pack_icon(dir: &Path, merged: &MergedPolicy, kind: &str) -> Option<(Strin
 }
 
 /// An icon by kind (`store_icon` with id `kind:<name>`): the admin's own picture, else their own
-/// package's, else the set's.
-pub fn kind_icon(dir: &Path, merged: &MergedPolicy, kind: &str, set: &str) -> (String, Vec<u8>) {
-    icon_override(dir, merged, kind)
-        .or_else(|| pack_icon(dir, merged, kind))
+/// package's, else the set's. For an exact picture of an app also the admin's for its category
+/// (`mdm_core::store_icons::Picture`).
+pub fn kind_icon(
+    dir: &Path,
+    merged: &MergedPolicy,
+    picture: impl Into<mdm_core::store_icons::Picture>,
+    set: &str,
+) -> (String, Vec<u8>) {
+    let picture = picture.into();
+    picture
+        .own(|kind| icon_override(dir, merged, kind).or_else(|| pack_icon(dir, merged, kind)))
         .unwrap_or_else(|| {
             (
                 "image/png".into(),
-                mdm_core::store_icons::png_in(set, kind).to_vec(),
+                mdm_core::store_icons::png_in(set, picture.kind).to_vec(),
             )
         })
 }
@@ -999,8 +1007,8 @@ pub fn icon(dir: &Path, merged: &MergedPolicy, id: &str, set: &str) -> Option<(S
             .as_str()
             .and_then(mdm_core::store::clean_category);
         let name = v["name"].as_str().unwrap_or_default();
-        let kind = mdm_core::store_icons::kind_for_app(name, category.as_deref());
-        kind_icon(dir, merged, kind, set)
+        let picture = mdm_core::store_icons::picture_for_app(name, category.as_deref());
+        kind_icon(dir, merged, picture, set)
     }))
 }
 
@@ -1114,6 +1122,14 @@ mod tests {
             kind_icon(d.path(), &m2, "mail", "ios").1,
             mdm_core::store_icons::png_in("ios", "mail"),
             "not in the package: the set's"
+        );
+        // An app's exact picture gives way to the admin's own of its category, never to one of
+        // another; the icon by itself (the tray's menu) stays.
+        let gmail = |category| mdm_core::store_icons::picture_for_app("Gmail", Some(category));
+        assert_eq!(kind_icon(d.path(), &m2, gmail("Games"), "ios").1, jpg);
+        assert_eq!(
+            kind_icon(d.path(), &m2, gmail("Communication"), "ios").1,
+            mdm_core::store_icons::png_in("ios", "mail")
         );
         // Not a picture: ignored.
         std::fs::write(

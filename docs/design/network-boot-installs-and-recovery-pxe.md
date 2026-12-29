@@ -6,6 +6,7 @@ Design of one part of MyDM (moved from `PLAN.md` on 4 Dec 2026). The order in wh
 **Contents**
 
 - [Boot chain](#boot-chain)
+  - [ProxyDHCP](#proxydhcp)
 - [What the MDM menu decides](#what-the-mdm-menu-decides)
 - [Boot images and profiles](#boot-images-and-profiles)
 - [Answer files per OS](#answer-files-per-os)
@@ -27,7 +28,7 @@ A PC with no OS, a wiped disk or a broken install boots from the network and com
 
 ## Boot chain
 
-1. The firmware asks DHCP for a boot file. Either the site's DHCP gives options 66/67 (next server = the MDM, file = the netboot.xyz loader) or `mdm-netboot` answers as a **proxyDHCP** (UDP 67 and 4011): it only adds the boot file to PXE clients' offers and never hands out addresses, so it can sit beside any DHCP server.
+1. The firmware asks DHCP for a boot file. Either the site's DHCP gives options 66/67 (next server = the MDM, file = the netboot.xyz loader) or `mdm-netboot` answers as a **proxyDHCP** (UDP 67 and 4011): it only adds the boot file to PXE clients' offers and never hands out addresses, so it can sit beside any DHCP server ([ProxyDHCP](#proxydhcp)).
 2. TFTP (answers from a new port per file, or from the listening port with `MDM_NETBOOT_TFTP_SINGLE_PORT=1`, for container hosts whose port forwarding is a relay program) sends the netboot.xyz loader that fits the firmware: `netboot.xyz.kpxe` (BIOS), `netboot.xyz.efi` (UEFI x64), `netboot.xyz-snp.efi` (UEFI with a broken NIC driver), arm64 variants later. Loaders are content-store blobs pinned by SHA-256.
 3. The loader's embedded script sees that it came from a TFTP server and loads `local-vars.ipxe`, `MAC-<hex>.ipxe` and `menu.ipxe` from it, before ever trying boot.netboot.xyz. `mdm-netboot` generates these files: `local-vars.ipxe` sets `live_endpoint` to the MDM's content path and `boot_timeout`; `menu.ipxe` chains to the MDM's own menu over HTTP with the machine's facts:
    `chain http://<mdm>/boot/v1/menu.ipxe?mac=${mac:hexhyp}&uuid=${uuid}&serial=${serial:uristring}&asset=${asset:uristring}&manufacturer=${manufacturer:uristring}&product=${product:uristring}&platform=${platform}&arch=${buildarch}`
@@ -44,6 +45,41 @@ A PC with no OS, a wiped disk or a broken install boots from the network and com
 | netboot.xyz's own menu (live CDs, tools) | "Tools" entry, only when the site allows internet (`netboot.upstream_menu`) | Same, or local copies from the mirror |
 
 **Secure Boot:** iPXE and wimboot are not signed for Secure Boot. Until a signed path exists, PXE installs need Secure Boot off during the install (the profile can turn it back on through firmware tools where the vendor allows). Later: a signed chain where proxyDHCP hands the distribution's signed shim and GRUB (Linux) or Microsoft's `bootmgfw.efi` with a BCD (Windows, WDS style) instead of iPXE, with the same `/boot/v1` decisions behind it.
+
+### ProxyDHCP
+
+Built on 25 Dec 2026 (`mdm_netboot::proxydhcp`, started by `mdm-device/src/boot.rs` `spawn_proxy_dhcp`), off unless `MDM_NETBOOT_PROXYDHCP_LISTEN` is set. **Tested with packets only, not on a network.** For sites whose router can name only one boot file, or none.
+
+```mermaid
+sequenceDiagram
+  participant M as Machine (firmware)
+  participant R as Router's DHCP
+  participant P as MyDM proxyDHCP
+  M->>R: DHCPDISCOVER (broadcast, PXEClient, option 93)
+  M->>P: the same broadcast
+  R-->>M: DHCPOFFER with an address
+  P-->>M: DHCPOFFER without an address, with loader and TFTP server
+  M->>R: DHCPREQUEST for the address (MyDM stays silent)
+  R-->>M: DHCPACK
+  opt UEFI firmware
+    M->>P: DHCPREQUEST on port 4011
+    P-->>M: DHCPACK, loader and TFTP server
+  end
+  M->>P: TFTP, netboot.xyz loader
+  Note over M,P: The loader is iPXE and asks DHCP once more
+  P-->>M: DHCPOFFER, same loader name, priority over the router's answer
+  M->>P: TFTP, menu.ipxe
+```
+
+- **Who gets an answer:** only a well-formed request whose vendor class (option 60) starts with `PXEClient`. On port 67 that is a DHCPDISCOVER; a DHCPREQUEST there accepts some server's address and is answered only if it names MyDM (option 54). On port 4011 it is a DHCPREQUEST.
+- **Which loader:** by option 93 (or the architecture in the vendor class of old firmware), the first of its loaders that is in `MDM_NETBOOT_DIR`: 0 BIOS, 7 and 9 x64 UEFI, 11 Arm64 UEFI. No loader means silence, so another boot server can answer. UEFI HTTP boot (vendor class `HTTPClient`) is ignored: it needs a URL and an address in one answer.
+- **Next server:** `siaddr` and option 54 are the IPv4 address in `MDM_NETBOOT_URL`, which machines must reach for the menu anyway. The address a packet arrived at would be wrong behind a container's port mapping. A name is resolved once at the start.
+- **BIOS and UEFI differ:** BIOS firmware gets PXE discovery control 8 (option 43), "take this file". UEFI gets no option 43, because some firmware ignores an offer that carries it; without it, UEFI asks on port 4011.
+- **iPXE's own round** (user class `iPXE`) is told the loader's name again, not `menu.ipxe`. netboot.xyz's embedded script compares `${filename}` with the names it knows, and opens netboot.xyz's internet menu for any other. With a known name it loads `local-vars.ipxe` and `menu.ipxe` from the next server and never the loader, so there is no loop. The answer carries iPXE's settings priority (option 175.1), so it wins over a router that names itself as next server, and `local-vars.ipxe` answers the script's question which of the two servers to use.
+- **Where answers go:** the relay (`giaddr`) if there is one, else broadcast to port 68, since the client has no address yet. On port 4011, back to the sender.
+- **Hostile packets:** every length is checked and anything malformed drops the packet; an answer is never longer than its request; at most 50 answers a second. Relay information (option 82) goes back as it came.
+- **Ports:** the DHCP port is opened without address reuse, so MyDM never shares it with a DHCP server on the same machine. If it can't be opened, that is logged and the device service runs on without proxyDHCP. On Linux a second socket on the boot address sends the broadcasts, so they leave by that address's interface.
+- **Trust:** like every DHCP answer this is unauthenticated, and it adds nothing an attacker on the LAN couldn't already send. What gets installed is still decided by the menu.
 
 ## What the MDM menu decides
 
@@ -118,7 +154,7 @@ Debian's ISOs carry no network-boot files: the installer in `install.amd/` looks
 
 ## Server side
 
-- **`mdm-netboot`** (new service in the `mdm` image, server and edge roles): TFTP (RFC 1350 with blksize, tsize and windowsize options) for loaders and the generated iPXE files, optional proxyDHCP. Edge caches run it per site, with boot images from their content cache. Interim: the listeners run inside `mdm-device` when `MDM_NETBOOT_TFTP_LISTEN` is set.
+- **`mdm-netboot`** (new service in the `mdm` image, server and edge roles): TFTP (RFC 1350 with blksize, tsize and windowsize options) for loaders and the generated iPXE files, optional proxyDHCP. Edge caches run it per site, with boot images from their content cache. Interim: the listeners run inside `mdm-device` when `MDM_NETBOOT_TFTP_LISTEN` and `MDM_NETBOOT_PROXYDHCP_LISTEN` are set.
 - **`/boot/v1`** on `mdm-device` (device-facing, versioned like `/device/v1`): `menu.ipxe`, `pair`, `code`, `signin`, `s/{session}/…` (answer files, events, `boot.ipxe`), `images/{image}/{path}`.
 - **`/api/v1/boot`** on `mdm-api`: `images`, `profiles`, `hosts` (registered and seen hardware, CSV import; `POST hosts/assign` gives known machines or devices a boot profile: without an enrolled device the machine is registered and installs at its next boot, an enrolled device, linked or recognised by serial, only gets it as its reinstall profile and is never registered, so retiring it starts nothing), `pairings` (list, approve, reject), `codes`, `sessions`, and `POST /api/v1/devices/{id}/reinstall` (arm, with profile and expiry) / `DELETE` (disarm).
 - **Tenancy:** boot requests carry no credential, so each `mdm-netboot` listener and `/boot/v1` address belongs to one tenant (`MDM_NETBOOT_TENANT`, default the only tenant). Providers with several tenants on one network give each its own boot address or VLAN.

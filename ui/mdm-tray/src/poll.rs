@@ -239,6 +239,16 @@ pub fn run(cmds: Receiver<Cmd>, emit: impl Fn(Event)) {
                 let _ = c.activity(a);
             }
         }
+        // The policy's network drives, connected as this person (crate::drives).
+        #[cfg(windows)]
+        {
+            crate::drives::wanted(now.as_ref());
+            if let Some(c) = client.as_mut() {
+                if let Some(r) = crate::drives::take_report() {
+                    let _ = c.drives_report(r);
+                }
+            }
+        }
         // Signing in to and out of work apps (crate::sso) changes the menu too.
         for (title, body, warning) in crate::sso::take_notes() {
             emit(Event::Notify {

@@ -202,12 +202,14 @@ pub async fn add(
             continue;
         };
         let ident = format!("{PREFIX}{pkg}");
+        // A well-known app added by its package name alone gets its name, and with it its icon.
+        let known = st.app_logos.for_play(&ident).map(|l| l.name.as_str());
         let app = apps::upsert_app(
             &mut tx,
             st.tenant_id,
             "android",
             &ident,
-            name.as_deref().unwrap_or(&pkg),
+            name.as_deref().unwrap_or(known.unwrap_or(&pkg)),
             &actor,
         )
         .await?;

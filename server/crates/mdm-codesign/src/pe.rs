@@ -32,6 +32,12 @@ impl Layout {
     pub(crate) fn signed(&self) -> bool {
         self.cert_size != 0
     }
+
+    /// Whether the certificate table is the last thing in the file, as signing leaves it: the
+    /// digest stops where the table starts, so anything after it is covered by nothing.
+    pub(crate) fn ends_with_signature(&self) -> bool {
+        self.cert_off as u64 + self.cert_size as u64 == self.len
+    }
 }
 
 fn u16_at(b: &[u8], i: usize) -> u16 {
@@ -87,7 +93,7 @@ pub(crate) fn layout(f: &mut File) -> Result<Layout, Error> {
     })
 }
 
-fn hash_range(f: &mut File, h: &mut Sha256, start: u64, end: u64) -> Result<(), Error> {
+fn hash_range<D: Digest>(f: &mut File, h: &mut D, start: u64, end: u64) -> Result<(), Error> {
     f.seek(SeekFrom::Start(start))?;
     let mut left = end.saturating_sub(start);
     let mut buf = vec![0u8; 1 << 20];
@@ -103,15 +109,21 @@ fn hash_range(f: &mut File, h: &mut Sha256, start: u64, end: u64) -> Result<(), 
 /// The Authenticode SHA-256 digest of a PE file (signed or not).
 pub(crate) fn digest(f: &mut File, l: &Layout) -> Result<[u8; 32], Error> {
     let mut h = Sha256::new();
+    hash_file(f, l, &mut h)?;
+    Ok(h.finalize().into())
+}
+
+/// Feed what Authenticode covers of a PE file (signed or not) to a digest.
+pub(crate) fn hash_file<D: Digest>(f: &mut File, l: &Layout, h: &mut D) -> Result<(), Error> {
     let end = if l.signed() { l.cert_off as u64 } else { l.len };
-    hash_range(f, &mut h, 0, l.checksum_off)?;
-    hash_range(f, &mut h, l.checksum_off + 4, l.certdir_off)?;
-    hash_range(f, &mut h, l.certdir_off + 8, end)?;
+    hash_range(f, h, 0, l.checksum_off)?;
+    hash_range(f, h, l.checksum_off + 4, l.certdir_off)?;
+    hash_range(f, h, l.certdir_off + 8, end)?;
     if !l.signed() {
         let pad = (8 - l.len % 8) % 8;
         h.update(vec![0u8; pad as usize]);
     }
-    Ok(h.finalize().into())
+    Ok(())
 }
 
 /// Write `input` with `pkcs7` (a `ContentInfo { signedData }`) as its signature to `output`.
@@ -200,6 +212,9 @@ fn checksum(f: &mut File, checksum_off: u64) -> Result<u32, Error> {
 pub(crate) fn read_signature(f: &mut File, l: &Layout) -> Result<Vec<u8>, Error> {
     if !l.signed() || l.cert_size < 8 {
         return Err(Error::Unsigned);
+    }
+    if l.cert_size as u64 > crate::MAX_SIGNATURE {
+        return Err(Error::Malformed("PE: the signature is too large".into()));
     }
     let mut buf = vec![0u8; l.cert_size as usize];
     f.seek(SeekFrom::Start(l.cert_off as u64))?;

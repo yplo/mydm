@@ -17,8 +17,10 @@ import { formChanges } from "./changes";
 import { SaveBar } from "./saveBar";
 import { isObj, JsonToggle, usePaged } from "./readable";
 import { DurationInput } from "./duration";
+import { heldOrFail, roleApi, RoleHeldError } from "./roleRequests";
 import { roleName, RoleSelect, useRoles, type Role } from "./roles";
 import { SamlSso } from "./samlSso";
+import { OidcClientKeys } from "./oidcClientKeys";
 import { isEntraIssuer, ssoBody, ssoForm, type Mapping, type Provider, type SsoForm } from "./ssoForm";
 import { MultiPicker } from "./picker";
 
@@ -62,7 +64,7 @@ export function Access() {
   const [msg, setMsg] = useState<Flash>(null);
   const create = async () => {
     try {
-      const r = await api.post<{ token: string }>("/api-tokens", {
+      const r = await roleApi.post<{ token: string }>("/api-tokens", {
         name: form.name,
         role: form.role,
         ttl_days: form.ttl_days,
@@ -72,7 +74,9 @@ export function Access() {
       setMsg(null);
       reload();
     } catch (e) {
-      setMsg(fail(e));
+      // The token is shown only now; it works once another Owner has approved it.
+      if (e instanceof RoleHeldError) setSecret(e.held.token ?? null);
+      setMsg(heldOrFail(e));
     }
   };
   return (
@@ -257,7 +261,13 @@ export function Users() {
       setMsg(ok);
       reload();
     } catch (e) {
-      setMsg(fail(e));
+      // A change that waits for a second admin is asked for: its form is done with.
+      if (e instanceof RoleHeldError) {
+        setEdit(null);
+        setReset(null);
+        setPending(null);
+      }
+      setMsg(heldOrFail(e));
     }
   };
   return (
@@ -325,7 +335,7 @@ export function Users() {
                     </button>{" "}
                   </>
                 )}
-                <button onClick={() => act(() => api.post(`/users/${u.id}/reset`, { disabled: !u.disabled_at }), u.disabled_at ? t("Enabled.") : t("Disabled."))}>
+                <button onClick={() => act(() => roleApi.post(`/users/${u.id}/reset`, { disabled: !u.disabled_at }), u.disabled_at ? t("Enabled.") : t("Disabled."))}>
                   {u.disabled_at ? <CircleCheck aria-hidden="true" /> : <Ban aria-hidden="true" />}
                   {u.disabled_at ? t("Enable") : t("Disable")}
                 </button>{" "}
@@ -354,7 +364,7 @@ export function Users() {
                     onCancel={() => setEdit(null)}
                     onSave={() =>
                       act(async () => {
-                        await api.patch(`/users/${u.id}`, {
+                        await roleApi.patch(`/users/${u.id}`, {
                           display: edit.display.trim(),
                           role: edit.role,
                           device_group_ids: edit.groups,
@@ -382,7 +392,7 @@ export function Users() {
                       e.preventDefault();
                       if (resetProblem) return;
                       act(async () => {
-                        await api.post(`/users/${u.id}/reset`, { password: reset.password });
+                        await roleApi.post(`/users/${u.id}/reset`, { password: reset.password });
                         setReset(null);
                       }, t("Reset {username}.", { username: u.username }));
                     }}
@@ -449,9 +459,15 @@ export function Users() {
         onClick={() =>
           !createProblem &&
           act(async () => {
-            await api.post("/users", { ...form, display: form.display || undefined });
-            setForm({ username: "", display: "", role: "helpdesk", password: "", require_phishing_resistant: false });
-            setConfirm("");
+            const done = () => {
+              setForm({ username: "", display: "", role: "helpdesk", password: "", require_phishing_resistant: false });
+              setConfirm("");
+            };
+            await roleApi.post("/users", { ...form, display: form.display || undefined }).catch((e) => {
+              if (e instanceof RoleHeldError) done();
+              throw e;
+            });
+            done();
           }, t("Account created. Give the person the password; they set up their second step at the first sign-in."))
         }
       >
@@ -506,9 +522,15 @@ export function Users() {
             disabled={pending.check.created === 0}
             onClick={() =>
               act(async () => {
-                const r = await api.post<ImportResult>("/users/import", { users: pending.accounts });
-                setPending(null);
-                setImported(r);
+                try {
+                  const r = await roleApi.post<ImportResult>("/users/import", { users: pending.accounts });
+                  setPending(null);
+                  setImported(r);
+                } catch (e) {
+                  // The first passwords are shown only now, also while the accounts wait for a second admin.
+                  if (e instanceof RoleHeldError) setImported({ ...pending.check, rows: (e.held.rows as ImportResult["rows"] | undefined) ?? [] });
+                  throw e;
+                }
               }, t("Imported. Give each person their first password; they set up their second step at the first sign-in."))
             }
           >
@@ -774,12 +796,13 @@ export function Sso() {
   const current = proto ?? (p?.kind === "saml" ? "saml" : "oidc");
   const save = async () => {
     try {
-      await api.put("/oidc", ssoBody(f));
+      await roleApi.put("/oidc", ssoBody(f));
       setMsg(t("Saved. Single sign-on is on."));
       setForm(null);
       reload();
     } catch (e) {
-      setMsg(fail(e));
+      if (e instanceof RoleHeldError) setForm(null);
+      setMsg(heldOrFail(e));
     }
   };
   const fields: [keyof SsoForm, string][] = [
@@ -790,6 +813,7 @@ export function Sso() {
   ];
   const changes = formChanges(base, f, {
     ...Object.fromEntries(fields),
+    client_auth: { label: t("MyDM proves itself with"), text: (v) => (v === "private_key_jwt" ? t("Client certificate") : v === "client_secret" ? t("Client secret") : undefined) },
     client_secret: { label: t("Client secret"), secret: true },
     subject_mode: { label: t("Person is identified by"), text: (v) => (v === "sub" ? t("Subject claim (sub)") : v === "entra_oid" ? t("Entra tenant and object ID (tid + oid)") : undefined) },
     roles_claim: t("App roles claim"),
@@ -830,9 +854,27 @@ export function Sso() {
         </label>
       ))}
       <label className="field">
-        <span className="label">{t("Client secret")}</span>
-        <input type="password" placeholder={p ? "unchanged" : ""} value={f.client_secret} onChange={(e) => set({ client_secret: e.target.value })} />
+        <span className="label">{t("MyDM proves itself with")}</span>
+        <select value={f.client_auth} onChange={(e) => set({ client_auth: e.target.value, client_secret: "" })}>
+          <option value="client_secret">{t("Client secret")}</option>
+          <option value="private_key_jwt" disabled={!p}>
+            {t("Client certificate")}
+          </option>
+        </select>
       </label>
+      {f.client_auth === "client_secret" ? (
+        <label className="field">
+          <span className="label">{t("Client secret")}</span>
+          <input type="password" placeholder={p ? "unchanged" : ""} value={f.client_secret} onChange={(e) => set({ client_secret: e.target.value })} />
+        </label>
+      ) : (
+        <p className="muted small-text">{t("The active key below signs. Saving tests it with the identity provider first; the stored client secret is kept for going back.")}</p>
+      )}
+      {p ? (
+        <OidcClientKeys inUse={p.kind !== "saml" && p.client_auth === "private_key_jwt"} />
+      ) : (
+        <p className="muted small-text">{t("To use a certificate instead of a client secret, save the provider first, without a secret if you like.")}</p>
+      )}
       <label className="field">
         <span className="label">{t("Person is identified by")}</span>
         <select value={f.subject_mode} onChange={(e) => set({ subject_mode: e.target.value })}>

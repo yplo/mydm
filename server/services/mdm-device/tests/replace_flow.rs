@@ -158,7 +158,8 @@ async fn enroll_with(
         Method::POST,
         "/device/v1/enroll",
         None,
-        Some(json!({"token": token, "platform": platform, "serial": serial, "hostname": format!("host-{serial}")})),
+        Some(json!({"token": token, "platform": platform, "serial": serial, "hostname": format!("host-{serial}"),
+                    "inventory": {"sections": {"mdm": {"erase": {"how": "windows_reset"}}}}})),
     )
     .await
 }
@@ -169,10 +170,10 @@ async fn old_device(l: &Lab, serial: &str) -> (String, String) {
         &l.api,
         Method::POST,
         "/api/v1/enrollment-tokens",
-        Some(json!({"platform": "linux", "device_group_id": l.group})),
+        Some(json!({"platform": "windows", "device_group_id": l.group})),
     )
     .await;
-    let (s, e) = enroll_with(l, t["token"].as_str(), "linux", serial).await;
+    let (s, e) = enroll_with(l, t["token"].as_str(), "windows", serial).await;
     assert_eq!(s, StatusCode::CREATED, "{e}");
     let id = e["device_id"].as_str().unwrap().to_string();
     let (_, u) = admin(
@@ -286,7 +287,7 @@ async fn token_method_carries_over_and_wipes_on_contact(
     .await;
     assert_eq!(s, StatusCode::CONFLICT);
 
-    let (s, e) = enroll_with(&l, r["token"].as_str(), "linux", "SN-NEW-0002").await;
+    let (s, e) = enroll_with(&l, r["token"].as_str(), "windows", "SN-NEW-0002").await;
     assert_eq!(s, StatusCode::CREATED, "{e}");
     let new = e["device_id"].as_str().unwrap().to_string();
     assert_ne!(e["device_credential"].as_str().unwrap(), old_cred);
@@ -323,7 +324,7 @@ async fn token_method_carries_over_and_wipes_on_contact(
     assert_eq!(round.done, 1);
     assert_eq!(replacement(&l, &rid).await["status"], "done");
     // The token was for one use.
-    let (s, _) = enroll_with(&l, r["token"].as_str(), "linux", "SN-NEW-0003").await;
+    let (s, _) = enroll_with(&l, r["token"].as_str(), "windows", "SN-NEW-0003").await;
     assert_eq!(s, StatusCode::FORBIDDEN);
 }
 
@@ -340,7 +341,7 @@ async fn retire_and_wipe_now_and_overlap(opts: PgPoolOptions, connect: PgConnect
         Some(json!({"retire_old": "retire"})),
     )
     .await;
-    let (s, _) = enroll_with(&l, r["token"].as_str(), "linux", "SN-A-0002").await;
+    let (s, _) = enroll_with(&l, r["token"].as_str(), "windows", "SN-A-0002").await;
     assert_eq!(s, StatusCode::CREATED);
     assert_eq!(device(&l, &a).await["status"], "retired");
     assert!(commands(&l.pool, &a).await.is_empty());
@@ -372,7 +373,7 @@ async fn retire_and_wipe_now_and_overlap(opts: PgPoolOptions, connect: PgConnect
     )
     .await;
     let rid = r["replacement_id"].as_str().unwrap().to_string();
-    enroll_with(&l, r["token"].as_str(), "linux", "SN-C-0002").await;
+    enroll_with(&l, r["token"].as_str(), "windows", "SN-C-0002").await;
     mdm_api::replace::run_once(&l.st).await.unwrap();
     assert!(commands(&l.pool, &c).await.is_empty());
     sqlx::query(
@@ -408,7 +409,7 @@ async fn reused_hardware_takes_the_replaced_devices_user(
     )
     .await;
     assert_eq!(s, StatusCode::CREATED, "{r}");
-    let (s, e) = enroll_with(&l, r["token"].as_str(), "linux", "SN-SPARE-2002").await;
+    let (s, e) = enroll_with(&l, r["token"].as_str(), "windows", "SN-SPARE-2002").await;
     assert_eq!(s, StatusCode::CREATED, "{e}");
     let new = device(&l, e["device_id"].as_str().unwrap()).await;
     assert_eq!(new["primary_user_id"], user, "{new}");
@@ -443,15 +444,15 @@ async fn serial_method_links_only_the_named_hardware(
     assert!(r["token"].is_null());
 
     // Other hardware, or the same serial on another platform, isn't linked.
-    let (s, e) = enroll_with(&l, None, "linux", "SN-OTHER-1003").await;
+    let (s, e) = enroll_with(&l, None, "windows", "SN-OTHER-1003").await;
     assert_eq!(s, StatusCode::CREATED);
     assert!(device(&l, e["device_id"].as_str().unwrap()).await["device_group_id"].is_null());
-    let (s, _) = enroll_with(&l, None, "windows", "SN-NEW-1002").await;
+    let (s, _) = enroll_with(&l, None, "linux", "SN-NEW-1002").await;
     assert_eq!(s, StatusCode::CREATED);
     assert_eq!(device(&l, &old).await["status"], "active");
 
     // The named hardware, with any valid token, is.
-    let (s, e) = enroll_with(&l, None, "linux", "SN-NEW-1002").await;
+    let (s, e) = enroll_with(&l, None, "windows", "SN-NEW-1002").await;
     assert_eq!(s, StatusCode::CREATED);
     let new = e["device_id"].as_str().unwrap();
     assert_eq!(device(&l, new).await["device_group_id"], l.group.as_str());
@@ -465,7 +466,7 @@ async fn refusals_cancel_expiry_and_rbac(opts: PgPoolOptions, connect: PgConnect
     let url = format!("/api/v1/devices/{old}/replace");
 
     for (body, want) in [
-        (json!({"platform": "windows"}), StatusCode::CONFLICT),
+        (json!({"platform": "linux"}), StatusCode::CONFLICT),
         (json!({"retire_old": "melt"}), StatusCode::BAD_REQUEST),
         (
             json!({"carry_available_apps": true}),
@@ -492,11 +493,11 @@ async fn refusals_cancel_expiry_and_rbac(opts: PgPoolOptions, connect: PgConnect
         &l.api,
         Method::POST,
         &url,
-        Some(json!({"platform": "windows", "confirm_platform_change": true})),
+        Some(json!({"platform": "linux", "confirm_platform_change": true})),
     )
     .await;
     assert_eq!(s, StatusCode::CREATED, "{r}");
-    assert_eq!(r["enrollment_token"]["platform"], "windows");
+    assert_eq!(r["enrollment_token"]["platform"], "linux");
     let rid = r["replacement_id"].as_str().unwrap().to_string();
     let (s, _) = admin(
         &l.api,
@@ -527,7 +528,7 @@ async fn refusals_cancel_expiry_and_rbac(opts: PgPoolOptions, connect: PgConnect
     let round = mdm_api::replace::run_once(&l.st).await.unwrap();
     assert_eq!(round.expired, 1);
     assert_eq!(replacement(&l, &rid).await["status"], "expired");
-    let (s, _) = enroll_with(&l, r["token"].as_str(), "linux", "SN-NEW-2003").await;
+    let (s, _) = enroll_with(&l, r["token"].as_str(), "windows", "SN-NEW-2003").await;
     assert_eq!(s, StatusCode::FORBIDDEN);
     let actions = audit_actions(&l.pool).await;
     for a in [
@@ -665,7 +666,7 @@ async fn a_second_admin_approves_first(opts: PgPoolOptions, connect: PgConnectOp
     assert_eq!(commands(&l.pool, &old).await, ["wipe"]);
     let (s, _) = admin(&l.api, Method::POST, &step("start"), None).await;
     assert_eq!(s, StatusCode::CONFLICT);
-    let (s, _) = enroll_with(&l, r["token"].as_str(), "linux", "SN-NEW-3002").await;
+    let (s, _) = enroll_with(&l, r["token"].as_str(), "windows", "SN-NEW-3002").await;
     assert_eq!(s, StatusCode::CREATED);
     assert_eq!(replacement(&l, &rid).await["status"], "enrolled");
 

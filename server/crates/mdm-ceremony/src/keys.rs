@@ -88,6 +88,11 @@ pub fn sign_manifest(m: &KeyManifest, roots: &[KeyFile]) -> Result<Envelope> {
             bail!("the draft doesn't list the trust root {}", r.kid);
         }
     }
+    // It would let someone else release agent versions: only `mydmctl keytool manifest-sign`,
+    // where the person names the key, signs that.
+    if m.keys.iter().any(|k| k.role == KeyRole::Publisher) {
+        bail!("the draft lists a publisher key; sign it with mydmctl keytool manifest-sign");
+    }
     let primary = roots
         .iter()
         .find(|f| f.alg == PRIMARY_ALG)

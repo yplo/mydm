@@ -3,7 +3,7 @@
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // What a tracked app needs: summaries and ranges in words.
 import { describe, expect, it } from "vitest";
-import { approvable, rangeWords, summary, type Need, type VersionNeeds } from "./appDependencies";
+import { approvable, rangeWords, releaseName, summary, type Need, type VersionNeeds } from "./appDependencies";
 
 const need = (n: Partial<Need>): Need => ({ package_id: "a", name: "A", state: "ready", change: "same", holds: false, ...n });
 const version = (needs: Need[], recorded = true): VersionNeeds => ({ version: "1.0", recorded, needs, removed: [] });
@@ -28,5 +28,9 @@ describe("app dependencies", () => {
     expect(rangeWords("[1.2]")).toBe("exactly 1.2");
     expect(rangeWords("[1.0,2.0)")).toBe("1.0 or later, before 2.0");
     expect(rangeWords("(,2.0]")).toBe("up to 2.0");
+  });
+
+  it("names distribution releases", () => {
+    expect(["noble", "el9", "alpine3.23", "alpine-edge"].map(releaseName)).toEqual(["Ubuntu 24.04 (noble)", "Enterprise Linux 9", "Alpine 3.23", "Alpine edge"]);
   });
 });

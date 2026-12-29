@@ -191,6 +191,15 @@ pub async fn apply_report(
                 None => None,
             };
             mdm_core::inventory::diff_pnp(old_d.as_ref(), &new_d)
+        } else if name == mdm_core::driver_store::SECTION {
+            let new_d = mdm_core::driver_store::parse(&value).map_err(anyhow::Error::msg)?;
+            let old_d = match prev {
+                Some(p) => {
+                    Some(mdm_core::driver_store::parse(&p.data).map_err(anyhow::Error::msg)?)
+                }
+                None => None,
+            };
+            mdm_core::inventory::diff_driver_store(old_d.as_ref(), &new_d)
         } else if name == mdm_core::services::SECTION {
             let new_s = mdm_core::services::parse(&value).map_err(anyhow::Error::msg)?;
             let old_s = match prev {

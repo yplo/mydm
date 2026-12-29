@@ -31,6 +31,7 @@ and what users see on each platform while an app installs.
   - [What an app needs](#what-an-app-needs)
   - [Installed for everyone or for one person](#installed-for-everyone-or-for-one-person)
   - [Apps without an installer](#apps-without-an-installer)
+  - [Windows app packages (MSIX)](#windows-app-packages-msix)
   - [Untracking an app](#untracking-an-app)
   - [Application templates](#application-templates)
   - [Container host and build tools templates](#container-host-and-build-tools-templates)
@@ -316,9 +317,13 @@ A tracked package is downloaded and checked against the index before it is kept:
 `.apk` the index names must have the digest the index gives, the files must have the SHA-256 the
 package itself lists, and the package must be signed by one of the feed's keys (otherwise the version
 waits for review). It reaches devices as an **Alpine package** setting (`linux.apk_package@1`), only
-to install or remove (not offered in the app store). The agent installs it with `apk add`, its
-dependencies coming from the device's own repositories or mirror; Linux devices without `apk`, and
+to install or remove (not offered in the app store). The agent installs it with `apk add`,
+together with the packages it needs ([What an app needs](#what-an-app-needs), "Linux"); Linux devices without `apk`, and
 agents older than this setting, report it as not supported rather than failed. `apk` pins a package installed this way to that exact file, so `apk upgrade` on the device leaves it where it is: new versions arrive through the feed, after approval.
+
+Add the numbered release your devices run (`v3.23`), with both `main` and `community`: the packages
+an app needs are worked out for one release. MyDM works none out from a `latest-stable` address,
+since it is another release every half year.
 
 ### Searching a FreeBSD repository
 
@@ -444,10 +449,11 @@ Many apps need others: the Visual C++ or .NET runtimes on Windows, libraries on 
 
 **Versions from before.** A version MyDM read before it kept this says that nothing was recorded. It works as it always did. Groups that have an app without what it needs are listed, with **Add it now**; otherwise they get it with the next version.
 
-**Linux (apt and dnf).** MyDM works out the full set of packages from the signed repositories you added as feeds, and devices install the app with the packages they lack in one step, without reaching any repository. Approving the version approves its packages. For this, add the distribution's own repositories as feeds (for example Ubuntu 24.04 with its updates), not only the vendor's: the libraries come from there. The page lists what no feed has; devices need their own repositories for those.
+**Linux (apt, dnf and Alpine).** MyDM works out the full set of packages from the signed repositories you added as feeds, and devices install the app with the packages they lack in one step, without reaching any repository. Approving the version approves its packages. For this, add the distribution's own repositories as feeds (for example Ubuntu 24.04 with its updates), not only the vendor's: the libraries come from there. The page lists what no feed has; devices need their own repositories for those.
 
 - **Work out again** takes today's packages, for example after a security fix in a library.
 - **Add its packages** does the same for a version from before.
+- **Alpine:** devices need the agent that came with this feature; older ones go on using their own repositories. Libraries MyDM installs with an app are not pinned: the device's own `apk upgrade` keeps them up to date, and they go with the last app that needs them.
 
 MyDM is not a mirror: it keeps only the packages your apps need and doesn't change a device's repositories or update its system.
 
@@ -505,6 +511,28 @@ installs them without running anything from the package: the agent checks the zi
 - These apps can only be installed by policy. They aren't offered in the App Store yet.
 - An agent older than this feature reports the setting as not supported, which counts as compliant.
 
+### Windows app packages (MSIX)
+
+MyDM installs MSIX and APPX packages and bundles (`.msix`, `.msixbundle`, `.appx`, `.appxbundle`) on
+Windows 10 version 1809 and later. The setting type is `windows.msix_app@1`.
+
+- **From winget:** track the app like any other. A new version that is signed by someone else, or
+  that Windows would take for another app, waits in review.
+- **Your own file:** upload it under **Apps → Add apps → Desktop applications**, and add the value to
+  a policy as a `windows.msix_app@1` setting. Unsigned packages are refused.
+- **The certificate:** Windows installs a package only when the PC trusts the certificate it is
+  signed with. For your own certificate, send its root to the PCs first with a **CA certificates**
+  setting. Until then the setting fails and says so.
+- **Packages it needs:** some apps need framework packages from Microsoft. PCs often have them. If
+  one is missing, the setting names it; track it too, and approve it, so that it comes with the app.
+- **On the PC:** Windows installs the app for everyone. People get it when they next sign in. A newer
+  version that is there already stays.
+- **Removing:** dropping the setting removes the app only with **Uninstall when this setting is
+  removed**, and only if MyDM installed it. Windows closes the app. Use **Remove apps** for others.
+- These apps can only be installed by policy. They aren't offered in the App Store yet.
+- With an enforced app control allow list, allow the app's publisher with a signer rule.
+- An agent older than this feature reports the setting as not supported, which counts as compliant.
+
 ### Untracking an app
 
 **Untrack** in the catalog or on the app's page stops following an app, on all its platforms or the
@@ -549,6 +577,43 @@ learning and so on).
 Applying again is safe: apps already tracked are kept, and apps your feeds gained since are
 added. From the command line: `mydmctl app-templates list`, `show <id>`,
 `apply <id> --group <group> [--app <key>] [--with-preview] [--dry-run]`, and `status <group>`.
+
+#### Your own templates
+
+Templates you make are listed with the ready-made ones, marked **Your own**, and applied the same
+way. Start one with a button above the tiles:
+
+- **New template**: an empty one.
+- **From tracked apps**: tick apps you already track.
+- **From a group's App Store**: the apps that group's App Store offers now.
+- **Import a template**: a file exported here or on another MyDM server.
+- **Copy**, on a template you picked: a ready-made one can't be changed, but its copy can.
+
+Look over the template before you save it. For each app, give its name and at least one package: a
+winget or Chocolatey ID for Windows, and package names for Debian and Ubuntu or for Red Hat and
+Fedora. **Only from these feeds** limits an app to the feeds you pick. Apps you uploaded, Android
+apps, and single lines of a package can't be part of a template; MyDM names those it left out.
+
+**Changing or deleting a template changes nothing on your devices.** Under **Applied to**, a
+template of your own shows each group that got it, and what is new, changed or gone since. **Apply
+again** picks the group and the apps for you; then **Preview** and **Apply** as usual. An app you
+took out of the template stays in the group's App Store until you remove it from the policy
+`Apps: <template> (<group>)`. Deleting can't be undone, so **Export** a template you may need again.
+
+**Export** saves a template as a JSON file. It names feeds but holds no addresses or passwords. An
+import is refused when it names a feed that is neither one of MyDM's feed presets nor a feed you
+have; add the feed first. An imported template does nothing until you apply it.
+
+From the command line:
+
+```sh
+mydmctl app-templates copy office-oss --name "Finance office"
+mydmctl app-templates from-group "Finance PCs" --name "Finance office"
+mydmctl app-templates export own-finance-office --out finance.json
+mydmctl app-templates update own-finance-office finance.json
+mydmctl app-templates import finance.json
+mydmctl app-templates groups own-finance-office      # what has changed since it was applied
+```
 
 ### Container host and build tools templates
 
@@ -713,15 +778,15 @@ an app, Tab moves on to Install or Request).
 
 ### Linux desktops
 
-The store is a page the tray serves on the PC itself, in an app window of the browser. The icons follow the desktop, and so does the progress display. Setting it up is the same on every distribution: only the package format differs.
+On GNOME, KDE Plasma and Xfce the store is an app of its own that looks like the desktop's other apps. On other desktops, and where that app can't be installed, it is a page the tray serves on the PC itself, in an app window of the browser. The icons follow the desktop, and so does the progress display. Setting it up is the same on every distribution: only the package format differs.
 
 | | Store | Install in progress |
 | --- | --- | --- |
-| Ubuntu GNOME (web store) | <img src="images/linux-gnome-store-install.gif" alt="Installing an app from the App Store on Ubuntu GNOME, step by step" width="380"> | <img src="images/linux-gnome-install-progress-list.png" alt="GNOME install progress notification" width="380"> |
+| Ubuntu GNOME | <img src="images/linux-gnome-store-install.gif" alt="Installing an app from the App Store on Ubuntu GNOME, step by step" width="380"> | <img src="images/linux-gnome-install-progress-list.png" alt="GNOME install progress notification" width="380"> |
 | Rocky Linux GNOME (web store) | <img src="images/linux-rocky-store-install.gif" alt="Installing Firefox from the App Store on Rocky Linux, step by step" width="380"> |  |
 | KDE Plasma | <img src="images/linux-kde-store-install.gif" alt="Installing an app from the App Store on KDE Plasma, step by step" width="380"> | <img src="images/linux-kde-install-progress-details.png" alt="KDE Plasma job progress with sizes" width="380"> |
-| Cinnamon | <img src="images/linux-cinnamon-store-install.gif" alt="Installing an app from the App Store on Cinnamon, step by step" width="380"> |  |
-| Xfce |  | <img src="images/linux-xfce-install-progress.png" alt="Xfce install progress notification" width="380"> |
+| Cinnamon (web store) | <img src="images/linux-cinnamon-store-install.gif" alt="Installing an app from the App Store on Cinnamon, step by step" width="380"> |  |
+| Xfce | <img src="images/linux-xfce-store-install.gif" alt="Installing an app from the App Store on Xfce, step by step" width="380"> | <img src="images/linux-xfce-install-progress.png" alt="Xfce install progress notification" width="380"> |
 
 ### Apps that need a restart
 
@@ -804,6 +869,9 @@ request one; the requests wait under **Apps → Catalog → App Store requests**
 [Windows and Linux: App store](WINDOWS-LINUX.md#app-store),
 [Android: Apps](ANDROID-MANAGEMENT.md#apps).
 
+Well-known apps among them show the icon that comes with MyDM, as they do once approved; the others
+show the picture for their kind of app.
+
 A request for an unapproved app (`store_requests.state`, `mdm-api/src/store_requests.rs`):
 
 ```mermaid
@@ -830,6 +898,8 @@ requested packages a category (the Package browser's categories; others under **
 
 ## More detail
 
+- [An installer from its address](WEB-ADMIN.md#from-an-address): for an app no feed offers. It is
+  downloaded once; new versions are not followed.
 - [The web admin console](WEB-ADMIN.md#from-a-feed-to-the-app-store-step-by-step): approving a
   version, offering it in a policy, uploading APKs and assigning the policy, step by step.
 - [Windows and Linux devices: App store](WINDOWS-LINUX.md#app-store): the store app, how the agent

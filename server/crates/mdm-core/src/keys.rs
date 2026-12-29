@@ -30,6 +30,11 @@ pub enum KeyRole {
     /// X25519 key devices seal escrowed passwords to (`vault_seal@1`). Online, under the KEK.
     /// Never signs: it covers no payload type (PLAN.md, "Credential vault").
     Vault,
+    /// The publisher's agent index key, listed so devices may take the versions that index names
+    /// without a release signed by the tenant (docs/contracts/v1.md §14.1). Offline at the
+    /// publisher, never held here. It covers no envelope: it is only looked up by
+    /// [`crate::updates::open_index_trusted`], so it can't sign anything else.
+    Publisher,
     /// Must-ignore: a role this build does not know. Never covers anything.
     #[serde(other)]
     Unknown,
@@ -70,6 +75,7 @@ impl KeyRole {
             KeyRole::Command => "command",
             KeyRole::Release => "release",
             KeyRole::Vault => "vault",
+            KeyRole::Publisher => "publisher",
             KeyRole::Unknown => "unknown",
         }
     }
@@ -121,6 +127,7 @@ impl FromStr for KeyRole {
             "command" => Ok(KeyRole::Command),
             "release" => Ok(KeyRole::Release),
             "vault" => Ok(KeyRole::Vault),
+            "publisher" => Ok(KeyRole::Publisher),
             other => Err(format!("unknown key role `{other}`")),
         }
     }
@@ -208,8 +215,10 @@ mod tests {
             PayloadType::Command,
             PayloadType::PolicyVersion,
             PayloadType::KeyManifest,
+            PayloadType::AgentRelease,
         ] {
             assert!(!KeyRole::Vault.covers(p), "the vault key never signs");
+            assert!(!KeyRole::Publisher.covers(p), "it signs no envelope");
         }
     }
 

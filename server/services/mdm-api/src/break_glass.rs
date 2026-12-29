@@ -52,7 +52,7 @@ fn typed(pw: &str) -> String {
 }
 
 /// Whether the current caller is signed in with the emergency account.
-async fn is_caller(st: &AppState) -> ApiResult<bool> {
+pub(crate) async fn is_caller(st: &AppState) -> ApiResult<bool> {
     let id = PRINCIPAL
         .try_with(|p| p.subject.clone())
         .ok()
@@ -182,6 +182,7 @@ pub async fn create(
     Json(b): Json<CreateBreakGlass>,
 ) -> ApiResult<(StatusCode, Json<Sheet>)> {
     normal_account(&st).await?;
+    crate::role_approval::refuse_emergency_password(&st).await?;
     let username = parse_username(&b.username).map_err(ApiError::BadRequest)?;
     let exists = || ApiError::Conflict("there is an emergency account already".into());
     if db::account(&st.pool, st.tenant_id).await?.is_some() {
@@ -227,6 +228,7 @@ pub async fn replace_password(
     Json(b): Json<StepUpBody>,
 ) -> ApiResult<Json<Sheet>> {
     normal_account(&st).await?;
+    crate::role_approval::refuse_emergency_password(&st).await?;
     db::account(&st.pool, st.tenant_id)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -270,6 +272,16 @@ pub async fn remove(
     let u = db::lock(&mut tx, st.tenant_id)
         .await?
         .ok_or(ApiError::NotFound)?;
+    // The server wouldn't start again with nobody left who can sign in (`way_in::check`).
+    if st.admin_token_hashes.is_empty()
+        && users::other_owners(&mut tx, st.tenant_id, u.id).await? == 0
+    {
+        return Err(ApiError::Conflict(
+            "this is the only way in: there is no enabled Owner account and no token in \
+             MDM_ADMIN_TOKENS; make an Owner account first"
+                .into(),
+        ));
+    }
     users::delete(&mut tx, st.tenant_id, u.id).await?;
     let ended = users::end_sessions(&mut tx, st.tenant_id, u.id).await?;
     audit::append(

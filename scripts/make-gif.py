@@ -30,6 +30,28 @@ def font(size):
     return ImageFont.load_default(size)
 
 
+def palette(frames, colors):
+    """One palette for all frames, so unchanged areas stay the same between steps and compress well.
+    A colour counts by the square root of its area: a wallpaper's sky doesn't take every place, and
+    small app icons keep their own colours. The ring's red always gets a place."""
+    count = {}
+    for f in frames:
+        for n, (r, g, b) in f.getcolors(f.width * f.height):
+            k = (r >> 3, g >> 3, b >> 3)
+            t = count.setdefault(k, [0, 0, 0, 0])
+            for i, v in enumerate((n, r * n, g * n, b * n)):
+                t[i] += v
+    pixels = []
+    for n, r, g, b in count.values():
+        pixels += [(r // n, g // n, b // n)] * max(1, round((n / len(frames)) ** 0.5))
+    sample = Image.new("RGB", (len(pixels), 1))
+    sample.putdata(pixels)
+    own = sample.quantize(colors - 1, method=Image.Quantize.MEDIANCUT).getpalette()[: 3 * (colors - 1)]
+    pal = Image.new("P", (1, 1))
+    pal.putpalette(own + list(ACCENT))
+    return pal
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("folder")
@@ -37,7 +59,7 @@ def main():
     p.add_argument("--width", type=int, default=960)
     p.add_argument("--seconds", type=float, default=3)
     p.add_argument("--crop", help="x,y,w,h applied to every picture without its own")
-    p.add_argument("--colors", type=int, default=128)
+    p.add_argument("--colors", type=int, default=256)
     a = p.parse_args()
     whole = [int(v) for v in a.crop.split(",")] if a.crop else None
     steps = json.load(open(os.path.join(a.folder, "steps.json"), encoding="utf-8-sig"))["frames"]
@@ -60,11 +82,7 @@ def main():
     size = frames[0].size
     if any(f.size != size for f in frames):
         sys.exit("the pictures differ in shape: give them the same crop")
-    # One palette for all frames, so unchanged areas stay the same between steps and compress well.
-    strip = Image.new("RGB", (size[0], size[1] * len(frames)))
-    for i, f in enumerate(frames):
-        strip.paste(f, (0, i * size[1]))
-    pal = strip.quantize(a.colors, method=Image.Quantize.MEDIANCUT)
+    pal = palette(frames, a.colors)
     out = [f.quantize(palette=pal, dither=Image.Dither.NONE) for f in frames]
     out[0].save(a.out, save_all=True, append_images=out[1:], duration=times, loop=0, optimize=True, disposal=1)
     print(f"{a.out}: {len(frames)} steps, {size[0]}x{size[1]}, {os.path.getsize(a.out) // 1024} KB")

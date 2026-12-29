@@ -6,6 +6,7 @@
 //! and replace the root: the next one is announced to devices, switched to, and the old one
 //! retired (docs/design/root-ca-rotation.md; the signed list of roots is `server_trust.rs`).
 
+use crate::key_approval::{gate, Held, Op, Run};
 use crate::rbac::actor;
 use crate::{server_trust, AppState};
 use axum::{
@@ -13,11 +14,13 @@ use axum::{
     http::StatusCode,
     Json,
 };
+use mdm_db::served_certs::{self, ServedCert};
 use mdm_db::{audit, pki};
 use mdm_http::{ApiError, ApiResult};
 use mdm_pki::CaRole;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 fn bad(e: impl std::fmt::Display) -> ApiError {
@@ -92,13 +95,13 @@ pub async fn overview(State(st): State<AppState>) -> ApiResult<Json<PkiOverview>
     }))
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct RootIn {
-    certificate_pem: String,
+    pub(crate) certificate_pem: String,
     /// For the next root: its name and key signed by the root in use
     /// (`mydmctl keytool ca-root-next`), so devices that know only the old root stay connected.
     #[serde(default)]
-    cross_certificate_pem: Option<String>,
+    pub(crate) cross_certificate_pem: Option<String>,
 }
 
 /// Key hashes (SubjectPublicKeyInfo, `mdm_pki::spki_sha256`) of a tenant's CAs whose status is in
@@ -169,10 +172,29 @@ async fn refuse_key_in_use(st: &AppState, ca: &pki::Ca, id: Uuid) -> ApiResult<(
 /// Register the public half of an offline root (`mdm-keytool ca-root-new`). Its SHA-256 is the pin
 /// devices check at first contact (`MDM_CA_SHA256`, QR `ca_sha256`). A later root becomes the next
 /// one and is announced to devices; registering it again adds a missing cross-signed certificate.
+/// `202` with `request` when a second admin must approve it (`keys.two_admin`), as for every step
+/// below.
 pub async fn add_root(
     State(st): State<AppState>,
     Json(b): Json<RootIn>,
-) -> ApiResult<(StatusCode, Json<pki::Ca>)> {
+) -> ApiResult<Held<pki::Ca>> {
+    let done = gate(&st, Op::AddRoot(b)).await?;
+    // `200`: the root was there and got its cross-signed certificate.
+    let code = if done.added() {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    done.ca(code)
+}
+
+/// The root, and whether it is new here.
+pub(crate) async fn register_root(
+    st: &AppState,
+    conn: &mut PgConnection,
+    b: &RootIn,
+    run: &Run,
+) -> ApiResult<(pki::Ca, bool)> {
     let der = mdm_pki::pem_to_der(&b.certificate_pem).map_err(bad)?;
     let info = mdm_pki::inspect(&der).map_err(bad)?;
     if !info.is_ca || info.subject != info.issuer || !mdm_pki::signed_by(&der, &der) {
@@ -190,12 +212,11 @@ pub async fn add_root(
         .map(mdm_pki::pem_to_der)
         .transpose()
         .map_err(bad)?;
-    refuse_revoked_key(&st, &der).await?;
+    refuse_revoked_key(st, &der).await?;
     // Its key family's chain: an RSA root rotates beside the ECDSA one, never into it.
     let family = mdm_pki::family_of(&der).map_err(bad)?;
     let sha = mdm_pki::sha256_hex(&der);
-    let mut tx = st.pool.begin().await?;
-    let roots = pki::lock_roots(&mut tx, st.tenant_id, family.as_str()).await?;
+    let roots = pki::lock_roots(conn, st.tenant_id, family.as_str()).await?;
     let known = roots.iter().find(|r| r.cert_sha256.as_ref() == Some(&sha));
     // The root this one follows: the one in use, or for a root already switched to, the one
     // registered before it.
@@ -213,7 +234,7 @@ pub async fn add_root(
         ));
     }
     let cross_pem = cross.as_deref().map(mdm_pki::der_to_pem);
-    let (code, ca) = match known {
+    let (new, ca) = match known {
         Some(k) if matches!(k.status.as_str(), "retired" | "revoked") => {
             return Err(ApiError::Conflict(
                 "this root was retired and can't come back: make a new one".into(),
@@ -221,8 +242,8 @@ pub async fn add_root(
         }
         Some(k) => match (&k.cross_cert_pem, &cross_pem) {
             (None, Some(pem)) => (
-                StatusCode::OK,
-                pki::set_cross_cert(&mut tx, st.tenant_id, k.id, pem).await?,
+                false,
+                pki::set_cross_cert(conn, st.tenant_id, k.id, pem).await?,
             ),
             _ => {
                 return Err(ApiError::Conflict("this root is registered already".into()));
@@ -241,7 +262,7 @@ pub async fn add_root(
                 "active"
             };
             let ca = pki::insert_root(
-                &mut tx,
+                conn,
                 st.tenant_id,
                 &mdm_pki::der_to_pem(&der),
                 cross_pem.as_deref(),
@@ -252,35 +273,40 @@ pub async fn add_root(
                 family.as_str(),
             )
             .await?;
-            (StatusCode::CREATED, ca)
+            (true, ca)
         }
     };
     audit::append(
-        &mut tx,
+        conn,
         st.tenant_id,
         &actor(),
         "pki.root.register",
         &format!("ca:{}", ca.id),
-        json!({"sha256": sha, "subject": info.subject, "status": ca.status,
+        run.detail(
+            json!({"sha256": sha, "subject": info.subject, "status": ca.status,
             "cross_signed": ca.cross_cert_pem.is_some(), "key_family": family.as_str()}),
+        ),
     )
     .await?;
-    tx.commit().await?;
-    server_trust::publish_now(&st).await;
-    crate::default_policies::sync_roots_soon(&st);
-    Ok((code, Json(ca)))
+    Ok((ca, new))
 }
 
-#[derive(Deserialize)]
+/// What follows once a change of the roots is committed: devices are told.
+pub(crate) async fn after_root_change(st: &AppState) {
+    server_trust::publish_now(st).await;
+    crate::default_policies::sync_roots_soon(st);
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 pub struct RootStepIn {
     /// How many devices may be left without the new list, as the overview counts them. Needed only
     /// when there are any.
     #[serde(default)]
-    confirm_missing: Option<i64>,
+    pub(crate) confirm_missing: Option<i64>,
     /// Retiring only: the old root's key may be in other hands. Its chain is no longer sent, so
     /// devices that know nothing newer must be enrolled again.
     #[serde(default)]
-    compromised: bool,
+    pub(crate) compromised: bool,
 }
 
 /// The key family of a root, for its rotation steps.
@@ -302,7 +328,11 @@ fn confirm(missing: i64, confirmed: Option<i64>, what: &str) -> ApiResult<()> {
 }
 
 /// With `settings.two_admin` on, whoever registered a root can't take the next step with it alone.
-async fn second_admin(st: &AppState, registered_by: Option<String>) -> ApiResult<()> {
+/// A step that goes through a request (`keys.two_admin`) has its second admin already.
+async fn second_admin(st: &AppState, registered_by: Option<String>, run: &Run) -> ApiResult<()> {
+    if run.asks_second_admin() {
+        return Ok(());
+    }
     let on = st
         .settings
         .get(&st.pool, st.tenant_id)
@@ -328,10 +358,21 @@ pub async fn activate_root(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
     Json(b): Json<RootStepIn>,
-) -> ApiResult<Json<pki::Ca>> {
-    let family = root_family(&st, id).await?;
-    let mut tx = st.pool.begin().await?;
-    let roots = pki::lock_roots(&mut tx, st.tenant_id, &family).await?;
+) -> ApiResult<Held<pki::Ca>> {
+    gate(&st, Op::ActivateRoot { id, step: b })
+        .await?
+        .ca(StatusCode::OK)
+}
+
+pub(crate) async fn switch_root(
+    st: &AppState,
+    conn: &mut PgConnection,
+    id: Uuid,
+    b: &RootStepIn,
+    run: &Run,
+) -> ApiResult<pki::Ca> {
+    let family = root_family(st, id).await?;
+    let roots = pki::lock_roots(conn, st.tenant_id, &family).await?;
     let root = roots
         .iter()
         .find(|r| r.id == id)
@@ -343,11 +384,11 @@ pub async fn activate_root(
             root.status
         )));
     }
-    second_admin(&st, pki::created_by(&mut tx, st.tenant_id, id).await?).await?;
+    second_admin(st, pki::created_by(conn, st.tenant_id, id).await?, run).await?;
     let version = pki::latest_server_trust(&st.pool, st.tenant_id)
         .await?
         .map_or(0, |(v, _)| v);
-    let n = pki::trust_counts(&mut tx, st.tenant_id, version).await?;
+    let n = pki::trust_counts(conn, st.tenant_id, version).await?;
     // Without a list nobody has been told, whatever version they report.
     let mut missing = if version == 0 {
         n.current + n.behind
@@ -359,20 +400,17 @@ pub async fn activate_root(
         missing += n.not_reported;
     }
     confirm(missing, b.confirm_missing, "don't know the next root yet")?;
-    let ca = pki::switch_root(&mut tx, st.tenant_id, id).await?;
+    let ca = pki::switch_root(conn, st.tenant_id, id).await?;
     audit::append(
-        &mut tx,
+        conn,
         st.tenant_id,
         &actor(),
         "pki.root.activate",
         &format!("ca:{id}"),
-        json!({"sha256": ca.cert_sha256, "devices": n, "missing": missing}),
+        run.detail(json!({"sha256": ca.cert_sha256, "devices": n, "missing": missing})),
     )
     .await?;
-    tx.commit().await?;
-    server_trust::publish_now(&st).await;
-    crate::default_policies::sync_roots_soon(&st);
-    Ok(Json(ca))
+    Ok(ca)
 }
 
 /// Retire a replaced root, or give up the next one. Devices drop it with the next list. Refused
@@ -381,10 +419,21 @@ pub async fn retire_root(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
     Json(b): Json<RootStepIn>,
-) -> ApiResult<Json<pki::Ca>> {
-    let family = root_family(&st, id).await?;
-    let mut tx = st.pool.begin().await?;
-    let roots = pki::lock_roots(&mut tx, st.tenant_id, &family).await?;
+) -> ApiResult<Held<pki::Ca>> {
+    gate(&st, Op::RetireRoot { id, step: b })
+        .await?
+        .ca(StatusCode::OK)
+}
+
+pub(crate) async fn end_root(
+    st: &AppState,
+    conn: &mut PgConnection,
+    id: Uuid,
+    b: &RootStepIn,
+    run: &Run,
+) -> ApiResult<pki::Ca> {
+    let family = root_family(st, id).await?;
+    let roots = pki::lock_roots(conn, st.tenant_id, &family).await?;
     let root = roots
         .iter()
         .find(|r| r.id == id)
@@ -410,7 +459,7 @@ pub async fn retire_root(
                 let version = pki::latest_server_trust(&st.pool, st.tenant_id)
                     .await?
                     .map_or(0, |(v, _)| v);
-                let n = pki::trust_counts(&mut tx, st.tenant_id, version).await?;
+                let n = pki::trust_counts(conn, st.tenant_id, version).await?;
                 missing = n.behind + n.not_reported;
                 if version == 0 {
                     missing += n.current;
@@ -451,23 +500,20 @@ pub async fn retire_root(
     }
     let to = if b.compromised { "revoked" } else { "retired" };
     if b.compromised {
-        refuse_key_in_use(&st, root, id).await?;
+        refuse_key_in_use(st, root, id).await?;
     }
     let was = root.status.clone();
-    let ca = pki::end_root(&mut tx, st.tenant_id, id, to).await?;
+    let ca = pki::end_root(conn, st.tenant_id, id, to).await?;
     audit::append(
-        &mut tx,
+        conn,
         st.tenant_id,
         &actor(),
         "pki.root.retire",
         &format!("ca:{id}"),
-        json!({"sha256": ca.cert_sha256, "from": was, "to": to, "missing": missing}),
+        run.detail(json!({"sha256": ca.cert_sha256, "from": was, "to": to, "missing": missing})),
     )
     .await?;
-    tx.commit().await?;
-    server_trust::publish_now(&st).await;
-    crate::default_policies::sync_roots_soon(&st);
-    Ok(Json(ca))
+    Ok(ca)
 }
 
 /// The organization (O) and country (C) new CAs name: the Organization and Region settings, each
@@ -492,13 +538,13 @@ pub async fn organization(st: &AppState) -> ApiResult<(String, String)> {
     Ok((org, country))
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct IntermediateIn {
-    role: String,
+    pub(crate) role: String,
     /// `ecdsa-p384` (default) or `rsa-4096`: the chain the intermediate joins, signed by that
     /// family's root. `ecdsa-p256` only for installs that still want it.
     #[serde(default)]
-    key_type: Option<String>,
+    pub(crate) key_type: Option<String>,
 }
 
 /// Start an intermediate: the key is made here and wrapped under the KEK; the CSR goes to the
@@ -506,14 +552,20 @@ pub struct IntermediateIn {
 pub async fn new_intermediate(
     State(st): State<AppState>,
     Json(b): Json<IntermediateIn>,
-) -> ApiResult<(StatusCode, Json<pki::Ca>)> {
+) -> ApiResult<Held<pki::Ca>> {
+    gate(&st, Op::CreateIntermediate(b))
+        .await?
+        .ca(StatusCode::CREATED)
+}
+
+/// Whether an intermediate can be made as asked, without making its key.
+pub(crate) fn check_intermediate(
+    st: &AppState,
+    b: &IntermediateIn,
+) -> ApiResult<(CaRole, mdm_pki::KeyType)> {
     let role = CaRole::parse(&b.role)
         .ok_or_else(|| bad("`role` must be device_identity, server_tls or network"))?;
-    let kek = &st
-        .signer
-        .as_ref()
-        .ok_or_else(|| ApiError::Unavailable("MDM_KEK is not set".into()))?
-        .kek;
+    kek(st)?;
     let key_type = match b.key_type.as_deref() {
         None | Some("") => mdm_pki::KeyType::EcdsaP384,
         Some(k) => mdm_pki::KeyType::parse(k)
@@ -524,7 +576,25 @@ pub async fn new_intermediate(
     if key_type.family() == mdm_pki::KeyFamily::Rsa && role != CaRole::ServerTls {
         return Err(bad("RSA intermediates are for server_tls only"));
     }
-    let (org, country) = organization(&st).await?;
+    Ok((role, key_type))
+}
+
+fn kek(st: &AppState) -> ApiResult<&mdm_signer::Kek> {
+    Ok(&st
+        .signer
+        .as_ref()
+        .ok_or_else(|| ApiError::Unavailable("MDM_KEK is not set".into()))?
+        .kek)
+}
+
+pub(crate) async fn create_intermediate(
+    st: &AppState,
+    conn: &mut PgConnection,
+    b: &IntermediateIn,
+    run: &Run,
+) -> ApiResult<pki::Ca> {
+    let (role, key_type) = check_intermediate(st, b)?;
+    let (org, country) = organization(st).await?;
     let tenant = st.tenant_id.to_string();
     // An RSA 4096 key takes seconds to make: off the request threads.
     let (key, csr) = tokio::task::spawn_blocking(move || {
@@ -537,11 +607,11 @@ pub async fn new_intermediate(
     .await
     .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
     .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?;
-    let (kek_kid, wrapped) = kek.wrap(&format!("ca_key:{}:{}", st.tenant_id, role.as_str()), &key);
+    let (kek_kid, wrapped) =
+        kek(st)?.wrap(&format!("ca_key:{}:{}", st.tenant_id, role.as_str()), &key);
     let csr_pem = pem("CERTIFICATE REQUEST", &csr);
-    let mut tx = st.pool.begin().await?;
     let ca = pki::insert_pending(
-        &mut tx,
+        conn,
         st.tenant_id,
         role.as_str(),
         &csr_pem,
@@ -552,16 +622,15 @@ pub async fn new_intermediate(
     )
     .await?;
     audit::append(
-        &mut tx,
+        conn,
         st.tenant_id,
         &actor(),
         "pki.intermediate.create",
         &format!("ca:{}", ca.id),
-        json!({"role": role.as_str(), "key_type": key_type.as_str()}),
+        run.detail(json!({"role": role.as_str(), "key_type": key_type.as_str()})),
     )
     .await?;
-    tx.commit().await?;
-    Ok((StatusCode::CREATED, Json(ca)))
+    Ok(ca)
 }
 
 fn pem(label: &str, der: &[u8]) -> String {
@@ -578,7 +647,25 @@ pub async fn upload_intermediate(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
     Json(b): Json<CertIn>,
-) -> ApiResult<Json<pki::Ca>> {
+) -> ApiResult<Held<pki::Ca>> {
+    gate(
+        &st,
+        Op::AddIntermediateCertificate {
+            id,
+            certificate_pem: b.certificate_pem,
+        },
+    )
+    .await?
+    .ca(StatusCode::OK)
+}
+
+pub(crate) async fn activate_intermediate(
+    st: &AppState,
+    conn: &mut PgConnection,
+    id: Uuid,
+    certificate_pem: &str,
+    run: &Run,
+) -> ApiResult<pki::Ca> {
     let ca = pki::get(&st.pool, st.tenant_id, id)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -587,12 +674,12 @@ pub async fn upload_intermediate(
             "this intermediate is not waiting for a certificate".into(),
         ));
     }
-    let der = mdm_pki::pem_to_der(&b.certificate_pem).map_err(bad)?;
+    let der = mdm_pki::pem_to_der(certificate_pem).map_err(bad)?;
     let info = mdm_pki::inspect(&der).map_err(bad)?;
     if !info.is_ca {
         return Err(bad("the certificate is not a CA certificate"));
     }
-    refuse_revoked_key(&st, &der).await?;
+    refuse_revoked_key(st, &der).await?;
     // It must be signed by a root in use of its own chain and carry the key we generated.
     let roots = pki::all_roots_in(&st.pool, st.tenant_id, &ca.key_family).await?;
     match signer_of_der(&der, &roots).map(|r| r.status.as_str()) {
@@ -609,12 +696,7 @@ pub async fn upload_intermediate(
         }
         None => return Err(bad("the certificate is not signed by a registered root")),
     }
-    let kek = &st
-        .signer
-        .as_ref()
-        .ok_or_else(|| ApiError::Unavailable("MDM_KEK is not set".into()))?
-        .kek;
-    let key = kek
+    let key = kek(st)?
         .unwrap(
             ca.key_kek_kid.as_deref().unwrap_or_default(),
             &format!("ca_key:{}:{}", st.tenant_id, ca.role),
@@ -629,9 +711,8 @@ pub async fn upload_intermediate(
         ));
     }
     let sha = mdm_pki::sha256_hex(&der);
-    let mut tx = st.pool.begin().await?;
     let ca = pki::activate(
-        &mut tx,
+        conn,
         st.tenant_id,
         id,
         &mdm_pki::der_to_pem(&der),
@@ -641,16 +722,15 @@ pub async fn upload_intermediate(
     .await?
     .ok_or(ApiError::NotFound)?;
     audit::append(
-        &mut tx,
+        conn,
         st.tenant_id,
         &actor(),
         "pki.intermediate.activate",
         &format!("ca:{id}"),
-        json!({"role": ca.role, "sha256": sha}),
+        run.detail(json!({"role": ca.role, "sha256": sha})),
     )
     .await?;
-    tx.commit().await?;
-    Ok(Json(ca))
+    Ok(ca)
 }
 
 /// One certificate authority's end date (docs/design/root-ca-rotation.md, "Certificate health").
@@ -673,6 +753,80 @@ pub struct CaHealth {
     warn: bool,
 }
 
+/// The certificate one of MyDM's services shows right now, as that service reports it.
+#[derive(Debug, Serialize)]
+pub struct ServerCertHealth {
+    /// `device_api`, `mqtt`, `device_sso` (the certificate address of silent sign-in) or
+    /// `reverse_proxy` (files written for a reverse proxy).
+    service: String,
+    /// The machine or container it runs on.
+    host: String,
+    /// Where it listens, or the folder it writes the files to.
+    address: String,
+    /// `ca`: issued from the server TLS CA and renewed by the service; `file`: read from files.
+    source: String,
+    names: Vec<String>,
+    issuer: Option<String>,
+    /// `ecdsa` or `rsa`; `null` for another kind of key.
+    key_family: Option<String>,
+    /// `null` while the service has no certificate.
+    sha256: Option<String>,
+    valid_from: Option<chrono::DateTime<chrono::Utc>>,
+    not_after: Option<chrono::DateTime<chrono::Utc>>,
+    days_left: Option<i64>,
+    /// When the service renews it by itself; `null` for one from files.
+    renews_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// Since when the service shows this certificate.
+    served_since: chrono::DateTime<chrono::Utc>,
+    /// Why getting or replacing it fails, while it does.
+    error: Option<String>,
+    error_since: Option<chrono::DateTime<chrono::Utc>>,
+    reported_at: chrono::DateTime<chrono::Utc>,
+    /// `ok`, `ending_soon` (one from files), `ended`, `failing` (replacing it fails; the one shown
+    /// still works) or `no_certificate`.
+    state: &'static str,
+    /// Admins are warned about it.
+    warn: bool,
+}
+
+/// Hours that getting or replacing a certificate must have failed before admins are warned:
+/// services try every minute, and a database restart isn't a problem to look at.
+const SERVED_GRACE_HOURS: i64 = 1;
+
+/// A server certificate's state on `now` and whether to warn. One from files is ending soon within
+/// `warn_days`, but not before the last quarter of its lifetime, so that a short-lived one somebody
+/// renews on time never warns. A service without a certificate is no fault before there is a
+/// server TLS CA (`has_ca`) to get it from.
+pub fn served_state(
+    c: &ServedCert,
+    now: chrono::DateTime<chrono::Utc>,
+    warn_days: i64,
+    has_ca: bool,
+) -> (&'static str, bool) {
+    let lasting = c
+        .error_since
+        .is_some_and(|t| now - t >= chrono::Duration::hours(SERVED_GRACE_HOURS));
+    if c.sha256.is_none() {
+        let expected = has_ca || c.source == served_certs::FROM_FILE;
+        return ("no_certificate", lasting && expected);
+    }
+    if let Some(end) = c.not_after {
+        if end <= now {
+            return ("ended", true);
+        }
+        let quarter = c.valid_from.map(|start| (end - start) / 4);
+        let soon = chrono::Duration::days(warn_days);
+        let soon = quarter.map_or(soon, |q| q.min(soon));
+        if c.source == served_certs::FROM_FILE && end - now <= soon {
+            return ("ending_soon", true);
+        }
+    }
+    match c.error {
+        Some(_) => ("failing", lasting),
+        None => ("ok", false),
+    }
+}
+
 /// Certificate health: when the CAs end, and how the certificates issued to devices, edges and
 /// staging machines stand.
 #[derive(Debug, Serialize)]
@@ -686,14 +840,23 @@ pub struct PkiHealth {
     authorities: Vec<CaHealth>,
     /// Per kind of holder: `device`, `edge`, `staging`.
     issued: Vec<pki::IssuedHealth>,
-    /// Server certificates made from the server TLS CA (`MDM_TLS_NAMES`) aren't stored: each
-    /// service renews its own this many days before it ends, and whenever the CA changes.
+    /// Each service renews a server certificate made from the server TLS CA this many days before
+    /// it ends, and whenever the CA changes.
     server_renew_days: i64,
+    /// The certificates the services show now. A service that hasn't reported for a quarter of an
+    /// hour is left out.
+    server_certs: Vec<ServerCertHealth>,
     /// Setting `pki.key_warn_days`: signing keys ending within this many days are `ending_soon`.
     key_warn_days: i64,
     /// Signing keys in use or announced (`active`, `next`), ending first. The same states as the
     /// CAs' (`ca_state`), from `valid_until`.
     keys: Vec<KeyHealth>,
+    /// The client certificate MyDM signs in with at the OpenID Connect provider, while that is
+    /// the method in use (`cert_warn_days` applies).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    oidc_client: Option<crate::oidc_client_key::ClientCertHealth>,
+    /// Keys from the server's environment (`MDM_KEK` and others) and since when they are in use.
+    environment_keys: Vec<crate::environment_keys::EnvironmentKeyHealth>,
 }
 
 /// One signing key's end date.
@@ -801,25 +964,59 @@ pub async fn load_health(st: &AppState) -> ApiResult<PkiHealth> {
         })
         .collect();
     keys.sort_by_key(|k| k.valid_until);
+    let oidc_client = crate::oidc_client_key::health(st, now, cert_warn_days).await?;
+    let has_ca = authorities
+        .iter()
+        .any(|c| c.role == "server_tls" && c.status == "active");
+    let server_certs = served_certs::list(&st.pool, st.tenant_id)
+        .await?
+        .into_iter()
+        .map(|c| {
+            let (state, warn) = served_state(&c, now, cert_warn_days, has_ca);
+            ServerCertHealth {
+                days_left: c.not_after.map(|end| (end - now).num_days()),
+                service: c.service,
+                host: c.host,
+                address: c.address,
+                source: c.source,
+                names: c.names,
+                issuer: c.issuer,
+                key_family: c.key_family,
+                sha256: c.sha256,
+                valid_from: c.valid_from,
+                not_after: c.not_after,
+                renews_at: c.renews_at,
+                served_since: c.served_since,
+                error: c.error,
+                error_since: c.error_since,
+                reported_at: c.reported_at,
+                state,
+                warn,
+            }
+        })
+        .collect();
     Ok(PkiHealth {
         ca_warn_days,
         cert_warn_days,
         authorities,
         issued,
         server_renew_days: mdm_http::tls::SERVER_RENEW_BEFORE_DAYS,
+        server_certs,
         key_warn_days,
         keys,
+        oidc_client,
+        environment_keys: crate::environment_keys::health(st, &v, now).await?,
     })
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct WithdrawIn {
     /// The CA's key may be in other hands: revoke it and every certificate it issued.
     #[serde(default)]
-    compromised: bool,
+    pub(crate) compromised: bool,
     /// How many devices would have to be enrolled again, as the refusal counted them.
     #[serde(default)]
-    confirm_devices: Option<i64>,
+    pub(crate) confirm_devices: Option<i64>,
 }
 
 /// Withdraw an intermediate: cancel a pending one, retire the RSA server CA (RSA-only clients then
@@ -830,11 +1027,22 @@ pub async fn withdraw_intermediate(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
     Json(b): Json<WithdrawIn>,
-) -> ApiResult<Json<pki::Ca>> {
+) -> ApiResult<Held<pki::Ca>> {
+    gate(&st, Op::WithdrawIntermediate { id, withdraw: b })
+        .await?
+        .ca(StatusCode::OK)
+}
+
+pub(crate) async fn end_intermediate(
+    st: &AppState,
+    conn: &mut PgConnection,
+    id: Uuid,
+    b: &WithdrawIn,
+    run: &Run,
+) -> ApiResult<pki::Ca> {
     // Locked and read inside the transaction: an upload that activates it, or a second
     // withdrawal, waits for this one and then sees the new status.
-    let mut tx = st.pool.begin().await?;
-    let ca = pki::lock_intermediate(&mut tx, st.tenant_id, id)
+    let ca = pki::lock_intermediate(conn, st.tenant_id, id)
         .await?
         .ok_or(ApiError::NotFound)?;
     let mut devices = 0;
@@ -862,47 +1070,80 @@ pub async fn withdraw_intermediate(
         (other, _) => return Err(ApiError::Conflict(format!("this intermediate is already {other}"))),
     };
     if to == "revoked" {
-        refuse_key_in_use(&st, &ca, id).await?;
+        refuse_key_in_use(st, &ca, id).await?;
         // Devices whose certificate it issued lose their connection and have to be enrolled
         // again: say how many, and go on only once that number is confirmed.
-        devices = pki::devices_with_live_certs(&mut tx, st.tenant_id, id).await?;
+        devices = pki::devices_with_live_certs(conn, st.tenant_id, id).await?;
         confirm(
             devices,
             b.confirm_devices,
             "hold a certificate from this intermediate and would have to be enrolled again",
         )?;
     }
-    let ended = pki::end_intermediate(&mut tx, st.tenant_id, id, &ca.status, to)
+    let ended = pki::end_intermediate(conn, st.tenant_id, id, &ca.status, to)
         .await?
         .ok_or_else(|| {
             ApiError::Conflict("this intermediate changed meanwhile: look again".into())
         })?;
     let certs = if to == "revoked" {
-        pki::revoke_issued_by(&mut tx, st.tenant_id, id, "ca_compromised").await?
+        pki::revoke_issued_by(conn, st.tenant_id, id, "ca_compromised").await?
     } else {
         0
     };
     audit::append(
-        &mut tx,
+        conn,
         st.tenant_id,
         &actor(),
         "pki.intermediate.withdraw",
         &format!("ca:{id}"),
-        json!({"role": ca.role, "key_family": ca.key_family, "from": ca.status, "to": to, "devices": devices, "certificates_revoked": certs}),
+        run.detail(json!({"role": ca.role, "key_family": ca.key_family, "from": ca.status, "to": to, "devices": devices, "certificates_revoked": certs})),
     )
     .await?;
-    tx.commit().await?;
-    if to == "revoked" {
-        // Devices refuse it once they take the signed list that names it (contract §50.1).
-        server_trust::publish_now(&st).await;
-    }
-    Ok(Json(ended))
+    Ok(ended)
 }
 
 #[cfg(test)]
 mod health_tests {
-    use super::ca_state;
+    use super::{ca_state, served_state, ServedCert};
     use chrono::{Duration, Utc};
+
+    #[test]
+    fn a_server_certificate_warns_when_somebody_must_act() {
+        let now = Utc::now();
+        let cert = |source: &str, lasted: i64, left: i64, failing: Option<i64>| ServedCert {
+            service: "device_api".into(),
+            host: "mdm".into(),
+            address: "0.0.0.0:8443".into(),
+            source: source.into(),
+            names: vec!["mdm.lan".into()],
+            issuer: None,
+            key_family: Some("ecdsa".into()),
+            sha256: Some("aa".into()),
+            valid_from: Some(now - Duration::days(lasted)),
+            not_after: Some(now + Duration::days(left)),
+            renews_at: None,
+            served_since: now,
+            error: failing.map(|_| "no".into()),
+            error_since: failing.map(|m| now - Duration::minutes(m)),
+            reported_at: now,
+        };
+        let state = |c: &ServedCert| served_state(c, now, 30, true);
+        // Issued ones renew themselves: only a failure that lasts, or the end, is worth a warning.
+        assert_eq!(state(&cert("ca", 40, 7, None)), ("ok", false));
+        assert_eq!(state(&cert("ca", 40, 7, Some(5))), ("failing", false));
+        assert_eq!(state(&cert("ca", 40, 7, Some(60))), ("failing", true));
+        assert_eq!(state(&cert("ca", 47, -1, Some(60))), ("ended", true));
+        // From files: 30 days before the end, or the last quarter of a short lifetime.
+        assert_eq!(state(&cert("file", 334, 31, None)), ("ok", false));
+        assert_eq!(state(&cert("file", 335, 30, None)), ("ending_soon", true));
+        assert_eq!(state(&cert("file", 60, 30, None)), ("ok", false));
+        assert_eq!(state(&cert("file", 70, 20, None)), ("ending_soon", true));
+        // None yet: no fault while key setup hasn't made the server TLS CA.
+        let mut none = cert("ca", 0, 0, Some(600));
+        (none.sha256, none.valid_from, none.not_after) = (None, None, None);
+        assert_eq!(state(&none), ("no_certificate", true));
+        assert!(!served_state(&none, now, 30, false).1);
+    }
 
     #[test]
     fn a_ca_is_ending_soon_within_the_warning_time() {

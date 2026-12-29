@@ -43,6 +43,7 @@ ip = sys.argv[1]
 shots = "--shots" in sys.argv
 admin = open(os.path.join(LAB, "admin.txt")).read().strip()
 seed = json.load(open(os.path.join(LAB, "seed.json")))
+NAMES = seed["names"]  # real apps, or made-up ones after a seed with NO_DOWNLOADS=1
 SSH = ["ssh", "-i", KEY, "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15",
        "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", f"lab@{ip}"]
 SCP = ["scp", "-q", "-i", KEY, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null"]
@@ -115,6 +116,48 @@ $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
 $bmp.Save($Out, [System.Drawing.Imaging.ImageFormat]::Png)
 """
 
+# Waits for an open menu in the user's session, writes its entries down and takes the picture. It
+# runs before the menu opens: a menu closes when another window comes to the front.
+MENU_PS1 = r"""param([string]$Out)
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type -TypeDefinition @'
+using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
+public static class Menu {
+  [DllImport("user32", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+  [DllImport("user32")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32")] static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32")] static extern int GetMenuItemCount(IntPtr m);
+  [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetMenuString(IntPtr m, uint i, StringBuilder s, int max, uint flags);
+  public static uint Pid;
+  public static List<string> Read() {
+    IntPtr h = IntPtr.Zero;
+    while ((h = FindWindowEx(IntPtr.Zero, h, "#32768", null)) != IntPtr.Zero) {
+      if (!IsWindowVisible(h)) continue;
+      IntPtr menu = SendMessage(h, 0x01E1, IntPtr.Zero, IntPtr.Zero); // MN_GETHMENU
+      int n = GetMenuItemCount(menu); if (n < 1) continue;
+      GetWindowThreadProcessId(h, out Pid);
+      var items = new List<string>();
+      for (uint i = 0; i < n; i++) { var s = new StringBuilder(300); GetMenuString(menu, i, s, 300, 0x400); if (s.Length > 0) items.Add(s.ToString()); }
+      return items;
+    }
+    return null;
+  }
+}
+'@
+$end = (Get-Date).AddSeconds(60)
+while (-not ($items = [Menu]::Read()) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 300 }
+Start-Sleep 1
+$items = [Menu]::Read()
+$b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+$bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+$g = [System.Drawing.Graphics]::FromImage($bmp)
+$g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+$bmp.Save("$Out.png", [System.Drawing.Imaging.ImageFormat]::Png)
+$path = if ($items) { (Get-Process -Id ([Menu]::Pid)).Path }
+[IO.File]::WriteAllText("$Out.json", (ConvertTo-Json @{ items = @($items); program = $path }))
+"""
+
 
 def in_session(cmdline, name):
     """Run a command line in the signed-in user's session (scheduled task, interactive only)."""
@@ -150,7 +193,7 @@ try:
     vm(f"New-Item -ItemType Directory -Force '{DIR}' | Out-Null")
     for f in ("mdm-agent.exe", "mdm-tray.exe"):
         subprocess.run(SCP + [os.path.join(TARGET, "debug", f), f"lab@{ip}:{DIR.replace(chr(92), '/')}/{f}"], check=True)
-    for name, body in (("call.ps1", CALL_PS1), ("shot.ps1", SHOT_PS1)):
+    for name, body in (("call.ps1", CALL_PS1), ("shot.ps1", SHOT_PS1), ("menu.ps1", MENU_PS1)):
         p = os.path.join(LAB, name)
         open(p, "w", newline="\r\n").write(body)
         subprocess.run(SCP + [p, f"lab@{ip}:{DIR.replace(chr(92), '/')}/{name}"], check=True)
@@ -167,16 +210,16 @@ try:
     ok(page is not None, "the store answers over the local pipe")
     page = page or {"apps": [], "categories": [], "counts": {}}
     names = [a["name"] for a in page["apps"]]
-    ok(names == ["7-Zip", "Notepad++", "Sales Dashboard", "Team Notes", "VLC media player"],
+    ok(names == sorted(NAMES.values(), key=str.lower),
        f"five Windows offers in name order, no Linux ones ({names})")
     ok([c["name"] for c in page["categories"]] == ["Business", "Development", "Media", "Productivity", "Utilities"],
        "categories listed")
     ok(page.get("unapproved_allowed") is True, "the policy allows listing unapproved apps")
     ok(all(a.get("has_icon") for a in page["apps"]), "every offer has an icon from the catalogue")
-    r = local({"op": "store_list", "query": "zip"})["store"]
-    ok([a["name"] for a in r["apps"]] == ["7-Zip"], "search finds 7-Zip")
+    r = local({"op": "store_list", "query": NAMES["archiver"]})["store"]
+    ok([a["name"] for a in r["apps"]] == [NAMES["archiver"]], f"search finds {NAMES['archiver']}")
     r = local({"op": "store_list", "category": "media"})["store"]
-    ok([a["name"] for a in r["apps"]] == ["VLC media player"] and r["counts"]["all"] == 1, "category filter")
+    ok([a["name"] for a in r["apps"]] == [NAMES["media"]] and r["counts"]["all"] == 1, "category filter")
     ic = wait("the icons", lambda: local({"op": "store_icon", "id": "teamnotes-windows"}).get("icon"), minutes=2, every=5)
     ok(ic is not None and base64.b64decode(ic["data"])[:4] == b"\x89PNG", "the icon comes from the content cache")
 
@@ -217,7 +260,7 @@ try:
     # Unapproved apps: only the Windows feed, request, approval.
     c = local({"op": "store_catalog", "query": "", "limit": 50}).get("catalog") or {"items": []}
     srcs = {i.get("source") for i in c["items"]}
-    ok(c["items"] and srcs == {"Chocolatey"}, f"unapproved apps come from the Windows feed only ({srcs})")
+    ok(len(srcs) == 1 and all(str(x).startswith("Chocolatey") for x in srcs), f"unapproved apps come from the Windows feed only ({srcs})")
     putty = next((i for i in c["items"] if i["package_id"] == "putty"), None)
     if shots and STORE:
         in_session(f"{DIR}\\open-store.cmd --unapproved", "Open")
@@ -238,12 +281,31 @@ try:
 
     if shots:
         # The tray menu: one Open App Store entry, no apps. The VM's own tray holds the one-tray
-        # mutex: stop it (it starts again at the next sign-in).
-        vm("Stop-Process -Name mdm-tray -Force -ErrorAction SilentlyContinue")
+        # mutex, so a second one ends at once: stop it (it starts again at the next sign-in).
+        vm("Stop-Process -Name mydm-tray, mdm-tray -Force -ErrorAction SilentlyContinue")
         cmd = f"{DIR}\\open-menu.cmd"
         vm(f"Set-Content -Encoding ascii '{cmd}' '@echo off','set MDM_AGENT_SOCKET={SAFE}','start \"\" \"{DIR}\\mdm-tray.exe\" --show-menu'")
+        out = f"{DIR}\\windows-tray-store"
+        vm(f"Remove-Item -Force '{out}.*' -ErrorAction SilentlyContinue")
+        in_session(f"powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File {DIR}\\menu.ps1 {out}", "MenuShot")
+        time.sleep(8)
         in_session(cmd, "Menu")
-        ok(shot("windows-tray-store", wait=10), "screenshot: the tray menu")
+        wait_for(lambda: vm(f"Test-Path '{out}.json'") == "True", 90)
+        try:
+            menu = json.loads(vm(f"Get-Content -Raw -Encoding UTF8 '{out}.json'"))
+        except ValueError:
+            menu = {}
+        items = [i for i in menu.get("items") or [] if i]
+        ok(items and str(menu.get("program")).lower().startswith(DIR.lower()), f"the tray menu is open ({menu.get('program')})")
+        ok(sum("App Store" in i for i in items) == 1 and not any(n in i for n in NAMES.values() for i in items),
+           f"it has one App Store entry and no apps ({items})")
+        os.makedirs(SHOTS, exist_ok=True)
+        png = os.path.join(SHOTS, "windows-tray-store.png")
+        if os.path.exists(png):
+            os.remove(png)
+        if items:
+            subprocess.run(SCP + [f"lab@{ip}:{out.replace(chr(92), '/')}.png", png])
+        ok(os.path.exists(png), "screenshot: the tray menu")
         vm(f"Get-CimInstance Win32_Process -Filter \"Name='mdm-tray.exe'\" | Where-Object {{ $_.ExecutablePath -like '{DIR}*' }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force }}")
         # Web store (what Linux and older Windows get): the tray serves it, Edge shows it as an app.
         cmd = f"{DIR}\\open-web.cmd"

@@ -124,6 +124,44 @@ pub fn picture(b: &[u8]) -> Option<Pixmap> {
     }
 }
 
+/// Whether a picture file is on a solid background: a picture without transparent parts, or one
+/// whose corners and most of its edge are opaque and nearly of one colour. An icon that fills the
+/// picture with rounded corners isn't. A JPEG always is; what can't be read counts as not.
+pub fn solid(b: &[u8]) -> bool {
+    b.starts_with(b"\xFF\xD8\xFF") || picture(b).is_some_and(|p| solid_background(&p))
+}
+
+fn solid_background(p: &Pixmap) -> bool {
+    const OPAQUE: u8 = 250;
+    const NEAR: u8 = 24;
+    if p.pixels().iter().all(|x| x.alpha() >= OPAQUE) {
+        return true;
+    }
+    let (w, h) = (p.width(), p.height());
+    let at = |x: u32, y: u32| p.pixels()[(y * w + x) as usize];
+    let first = at(0, 0);
+    let same = |x: u32, y: u32| {
+        let c = at(x, y);
+        c.alpha() >= OPAQUE
+            && c.red().abs_diff(first.red()) <= NEAR
+            && c.green().abs_diff(first.green()) <= NEAR
+            && c.blue().abs_diff(first.blue()) <= NEAR
+    };
+    let corners = [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)];
+    if !corners.iter().all(|&(x, y)| same(x, y)) {
+        return false;
+    }
+    let edge = (0..w)
+        .flat_map(|x| [(x, 0), (x, h - 1)])
+        .chain((0..h).flat_map(|y| [(0, y), (w - 1, y)]));
+    let (mut all, mut like) = (0u32, 0u32);
+    for (x, y) in edge {
+        all += 1;
+        like += u32::from(same(x, y));
+    }
+    like * 10 >= all * 9
+}
+
 /// A picture a device sent for an installed app, drawn again: a PNG of at most `max` pixels, nothing
 /// else. The result is a new PNG that holds only its pixels.
 pub fn reported(b: &[u8], max: u32) -> Option<Vec<u8>> {
@@ -134,13 +172,17 @@ pub fn reported(b: &[u8], max: u32) -> Option<Vec<u8>> {
     finish(&p)
 }
 
-/// An SVG from a package drawn at [`OUT_PX`]; see [`crate::svg`] for what is refused.
+/// An SVG from a package drawn at [`OUT_PX`]; see [`crate::svg`] for what is refused. `None` too
+/// where only one colour comes out: there are no fonts here, so an icon made of letters (Xpdf's)
+/// would be an empty tile.
 #[cfg(feature = "packages")]
 pub fn svg(b: &[u8]) -> Option<Pixmap> {
     if b.len() > MAX_SVG {
         return None;
     }
-    draw_svg(std::str::from_utf8(b).ok()?, OUT_PX, OUT_PX)
+    let p = draw_svg(std::str::from_utf8(b).ok()?, OUT_PX, OUT_PX)?;
+    let first = p.pixels()[0];
+    p.pixels().iter().any(|x| *x != first).then_some(p)
 }
 
 /// Draw an SVG scaled into `w` x `h`, centred.
@@ -358,6 +400,92 @@ mod tests {
         for not in [&b"GIF89a"[..], b"MZ", b""] {
             assert!(crate::of_file(std::io::Cursor::new(not), 128).is_ok_and(|i| i.is_none()));
         }
+    }
+
+    #[cfg(feature = "packages")]
+    #[test]
+    fn a_picture_whose_letters_cannot_be_drawn_is_none() {
+        let svg = |body: &str| {
+            super::svg(
+                format!(
+                    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8">{body}</svg>"#
+                )
+                .as_bytes(),
+            )
+        };
+        let tile = r#"<rect width="8" height="8"/>"#;
+        assert!(svg(&format!(r#"{tile}<text x="1" y="7" fill="red">X</text>"#)).is_none());
+        assert!(svg("").is_none());
+        assert!(svg(&format!(r#"{tile}<path fill="red" d="M1 1h4v4z"/>"#)).is_some());
+        assert!(svg(r#"<circle cx="4" cy="4" r="4"/>"#).is_some());
+    }
+
+    #[test]
+    fn icons_on_a_solid_background_are_told_from_shaped_ones() {
+        let draw = |f: &dyn Fn(i32, i32) -> [u8; 4]| {
+            let mut p = super::Pixmap::new(64, 64).unwrap();
+            for y in 0..64 {
+                for x in 0..64 {
+                    let [r, g, b, a] = f(x, y);
+                    p.pixels_mut()[(y * 64 + x) as usize] =
+                        tiny_skia::ColorU8::from_rgba(r, g, b, a).premultiply();
+                }
+            }
+            p.encode_png().unwrap()
+        };
+        const WHITE: [u8; 4] = [255; 4];
+        const BLUE: [u8; 4] = [20, 90, 200, 255];
+        const NONE: [u8; 4] = [0; 4];
+        let round = |x: i32, y: i32, r: i32| (x - 32).pow(2) + (y - 32).pow(2) < r * r;
+        // A full tile, and a mark on white: also a white one.
+        assert!(super::solid(&draw(&|_, _| BLUE)));
+        assert!(super::solid(&draw(&|x, y| if round(x, y, 20) {
+            BLUE
+        } else {
+            WHITE
+        })));
+        assert!(super::solid(&draw(&|x, y| if round(x, y, 20) {
+            [250; 4]
+        } else {
+            WHITE
+        })));
+        // The tile with a hole in it is still a tile.
+        assert!(super::solid(&draw(&|x, y| if round(x, y, 10) {
+            NONE
+        } else {
+            BLUE
+        })));
+        // A picture without transparent parts, whatever its colours.
+        assert!(super::solid(&draw(&|x, y| [
+            x as u8 * 4,
+            y as u8 * 4,
+            90,
+            255
+        ])));
+        // A shape of its own: a circle, a tile with rounded corners, as an Android icon is drawn.
+        assert!(!super::solid(&draw(&|x, y| if round(x, y, 32) {
+            WHITE
+        } else {
+            NONE
+        })));
+        let tile = |x: i32, y: i32| {
+            let (dx, dy) = ((12 - x).max(x - 51).max(0), (12 - y).max(y - 51).max(0));
+            if dx * dx + dy * dy <= 144 {
+                BLUE
+            } else {
+                NONE
+            }
+        };
+        assert!(!super::solid(&draw(&tile)));
+        // Opaque corners of different colours, transparent between them.
+        assert!(!super::solid(&draw(&|x, y| if round(x, y, 40) {
+            NONE
+        } else {
+            [x as u8 * 4, 0, 0, 255]
+        })));
+        assert!(super::solid(b"\xFF\xD8\xFF\xE0"));
+        assert!(!super::solid(b"GIF89a"));
+        assert!(!super::solid(b""));
     }
 
     #[test]

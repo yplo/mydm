@@ -8,6 +8,7 @@
 
 use crate::dsig::{Certificate, NS_DS};
 use crate::xml::{self, Element};
+use crate::xmlenc::{AES128_GCM, AES256_GCM, RSA_OAEP, RSA_OAEP_MGF1P};
 use crate::Error;
 
 pub const NS_MD: &str = "urn:oasis:names:tc:SAML:2.0:metadata";
@@ -102,12 +103,29 @@ fn esc(s: &str) -> String {
 }
 
 /// Our metadata: SP entity ID, the ACS (HTTP-POST) and the signing certificates (base64 DER),
-/// current first, then the next one during a key change.
-pub fn sp_metadata(entity_id: &str, acs_url: &str, certs_b64: &[String]) -> String {
+/// current first, then the next one during a key change. `encryption_cert` (base64 DER) is offered
+/// for encrypting assertions, with the methods that need no signed response; many identity providers
+/// start encrypting as soon as they see it.
+pub fn sp_metadata(
+    entity_id: &str,
+    acs_url: &str,
+    certs_b64: &[String],
+    encryption_cert: Option<&str>,
+) -> String {
     let mut keys = String::new();
     for c in certs_b64 {
         keys.push_str(&format!(
             "<md:KeyDescriptor use=\"signing\"><ds:KeyInfo><ds:X509Data><ds:X509Certificate>{}</ds:X509Certificate></ds:X509Data></ds:KeyInfo></md:KeyDescriptor>",
+            esc(c)
+        ));
+    }
+    if let Some(c) = encryption_cert {
+        let methods: String = [AES256_GCM, AES128_GCM, RSA_OAEP, RSA_OAEP_MGF1P]
+            .iter()
+            .map(|m| format!("<md:EncryptionMethod Algorithm=\"{m}\"/>"))
+            .collect();
+        keys.push_str(&format!(
+            "<md:KeyDescriptor use=\"encryption\"><ds:KeyInfo><ds:X509Data><ds:X509Certificate>{}</ds:X509Certificate></ds:X509Data></ds:KeyInfo>{methods}</md:KeyDescriptor>",
             esc(c)
         ));
     }

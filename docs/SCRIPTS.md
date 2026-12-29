@@ -170,4 +170,4 @@ Nothing to do by hand. The upgrade adds the script tables (migration `2026120600
 **Scripts** settings and the script permissions of the built-in roles; custom roles get no script
 permission until you add it. Agents gain scripts with their next update; an older agent answers a
 run with **Not supported** and reports a policy script as not supported. See
-[Upgrading](UPGRADING.md#next-release-not-released-yet).
+[Upgrading](UPGRADING.md#261229).

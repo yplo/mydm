@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! App dependencies end to end (docs/design/app-dependencies.md "Exit tests"): a Chocolatey-style
-//! app whose second version adds a dependency and whose third drops it, and an apt app whose
-//! packages come from two repositories. Needs `DATABASE_URL`.
+//! app whose second version adds a dependency and whose third drops it, and an apt and an Alpine
+//! app whose packages come from two repositories. Needs `DATABASE_URL`.
 
 mod common;
 use axum::{
@@ -166,6 +166,11 @@ impl Lab {
     /// A group with a policy holding `value`.
     async fn group(&self, name: &str, value: &Value) -> (String, String) {
         let created = StatusCode::CREATED;
+        // Only the Alpine setting names no format.
+        let kind = match value["format"].is_null() {
+            true => "linux.apk_package@1",
+            false => "desktop.applications@1",
+        };
         let g = post(
             &self.app,
             "/api/v1/device-groups",
@@ -187,7 +192,7 @@ impl Lab {
         post(
             &self.app,
             &format!("/api/v1/policies/{p}/versions"),
-            json!({"settings": [{"type": "desktop.applications@1", "id": "app", "value": value}]}),
+            json!({"settings": [{"type": kind, "id": "app", "value": value}]}),
             created,
         )
         .await;
@@ -757,6 +762,185 @@ async fn a_linux_app_brings_its_packages(pool: PgPool) {
     assert_eq!(v["status"], "approved", "{v}");
     let set = &v["setting"]["mdm"]["package_sets"][0];
     assert_eq!(set["packages"][0]["version"], "2.2-1", "{v}");
+    mdm_api::app_updates::run_engine(&lab.state, Utc::now())
+        .await
+        .unwrap();
+    assert_eq!(&lab.held(&g).await["mdm"]["package_sets"][0], set);
+}
+
+// ---------- Alpine ----------
+
+/// A v2 package without a signature, and what the index calls it (`C:`).
+fn apk(name: &str, version: &str) -> (Vec<u8>, String) {
+    let data = mdm_pkginfo::build::tar_gz(&[("usr/share/x", name.as_bytes())]);
+    let info = format!(
+        "pkgname = {name}\npkgver = {version}\narch = x86_64\ndatahash = {}\n",
+        sha(&data)
+    );
+    let mut file = mdm_pkginfo::build::tar_gz(&[(".PKGINFO", info.as_bytes())]);
+    let id = base64::engine::general_purpose::STANDARD.encode(sha1::Sha1::digest(&file));
+    file.extend(data);
+    (file, format!("Q1{id}"))
+}
+
+/// (package, version, more index lines)
+fn put_alpine(files: &Files, repo: &str, packages: &[(&str, &str, &str)]) {
+    let mut f = files.lock().unwrap();
+    let mut index = String::new();
+    for (name, version, more) in packages {
+        let (file, id) = apk(name, version);
+        index.push_str(&format!(
+            "C:{id}\nP:{name}\nV:{version}\nA:x86_64\nS:{}\n{more}\n",
+            file.len()
+        ));
+        f.insert(format!("/{repo}/x86_64/{name}-{version}.apk"), file);
+    }
+    f.insert(
+        format!("/{repo}/x86_64/APKINDEX.tar.gz"),
+        mdm_pkginfo::build::tar_gz(&[("APKINDEX", index.as_bytes())]),
+    );
+}
+
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn an_alpine_app_brings_its_packages(pool: PgPool) {
+    let lab = lab(&pool).await;
+    let files: Files = Default::default();
+    let base = serve(Router::new().fallback(file).with_state(files.clone())).await;
+    put_alpine(
+        &files,
+        "vendor",
+        &[(
+            "tool",
+            "1.0-r0",
+            "D:so:libc.musl-x86_64.so.1 so:libone.so.2 mta libbad\n",
+        )],
+    );
+    let distro = |one: &str| {
+        put_alpine(
+            &files,
+            "v3.23/main",
+            &[
+                ("musl", "1.2.5-r21", "p:so:libc.musl-x86_64.so.1=1\n"),
+                ("libone", one, "p:so:libone.so.2=2.1\nD:libtwo~1\n"),
+                ("libtwo", "1.0-r0", ""),
+                ("libbad", "1.0-r0", ""),
+            ],
+        );
+        // Not the file the index means.
+        let mut f = files.lock().unwrap();
+        f.insert(
+            "/v3.23/main/x86_64/libbad-1.0-r0.apk".into(),
+            apk("libbad", "6.6.6-r6").0,
+        );
+    };
+    distro("2.1-r0");
+    // Another release's newer library is none of this release's business.
+    put_alpine(
+        &files,
+        "v3.24/main",
+        &[("libone", "9.0-r0", "p:so:libone.so.2=9\n")],
+    );
+    let mut feeds = vec![];
+    for path in ["vendor", "v3.23/main", "v3.24/main"] {
+        let f = post(
+            &lab.app,
+            "/api/v1/app-feeds",
+            json!({"name": path, "kind": "alpine", "url": format!("{base}/{path}"),
+                   "options": {"architecture": "x86_64", "trusted": true}}),
+            StatusCode::CREATED,
+        )
+        .await;
+        feeds.push(f["id"].clone());
+    }
+    let device = uuid::Uuid::now_v7();
+    sqlx::query("INSERT INTO devices (id, tenant_id, platform, hostname, status) VALUES ($1, $2, 'linux', 'a', 'active')")
+        .bind(device)
+        .bind(DEFAULT_TENANT_ID)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO device_inventory (device_id, section, data, sha256, observed_at) VALUES ($1, 'os', $2, 'x', now())")
+        .bind(device)
+        .bind(json!({"distribution": "alpine", "os_version": "3.23.2"}))
+        .execute(&pool)
+        .await
+        .unwrap();
+    let src = post(
+        &lab.app,
+        "/api/v1/app-updates/sources",
+        json!({"feed_id": feeds[0], "package_id": "tool", "name": "Tool", "approval": "manual"}),
+        StatusCode::CREATED,
+    )
+    .await;
+    let sid = src["id"].as_str().unwrap().to_string();
+    let s = lab.staging.poll_due(Utc::now()).await.unwrap();
+    assert_eq!((s.converted, s.errors), (1, 0), "{s:?}");
+
+    let v = lab.version(&sid, "1.0-r0").await;
+    let sets = v["setting"]["mdm"]["package_sets"].as_array().unwrap();
+    assert_eq!(sets.len(), 1, "{v}");
+    let set = &sets[0];
+    assert_eq!(set["release"], "alpine3.23", "{v}");
+    assert_eq!(set["architecture"], "x86_64", "{v}");
+    let packages = set["packages"].as_array().unwrap();
+    let names: Vec<&str> = packages
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["libone", "libtwo"], "{v}");
+    assert_eq!(
+        packages[0]["needed_by"],
+        json!({"tool": {"asks": ["so:libone.so.2"]}})
+    );
+    assert_eq!(
+        packages[1]["needed_by"],
+        json!({"libone": {"asks": ["libtwo~1"]}})
+    );
+    // The hash of the whole file, which the index doesn't give.
+    let one = files.lock().unwrap()["/v3.23/main/x86_64/libone-2.1-r0.apk"].clone();
+    assert_eq!(packages[0]["sha256"], sha(&one).as_str());
+    assert_eq!(packages[0]["size"], one.len());
+    let used = mdm_db::cleanup::referenced_blobs(&pool, DEFAULT_TENANT_ID)
+        .await
+        .unwrap();
+    for p in packages {
+        let sha = p["sha256"].as_str().unwrap();
+        assert!(lab.staging.store.exists(sha).await);
+        assert!(used.contains(sha), "cleanup must keep {sha}");
+    }
+    let shown = lab.needs(&sid).await["packages"][0]["sets"][0].clone();
+    assert_eq!(shown["missing"], json!(["mta"]), "{shown}");
+    let problem = shown["problems"][0].as_str().unwrap();
+    assert!(problem.starts_with("libbad: "), "{shown}");
+
+    // The policy carries the set, also after a library got a fix.
+    post(
+        &lab.app,
+        &format!("/api/v1/app-updates/sources/{sid}/versions/1.0-r0/approve"),
+        json!({"reason": "lab repository"}),
+        StatusCode::OK,
+    )
+    .await;
+    let g = lab.group("Office", &v["setting"]).await;
+    assert_eq!(&lab.held(&g).await["mdm"]["package_sets"][0], set);
+    distro("2.2-r0");
+    // The copy kept of what didn't change is used again.
+    files
+        .lock()
+        .unwrap()
+        .remove("/v3.23/main/x86_64/libtwo-1.0-r0.apk");
+    let uri = format!("/api/v1/app-updates/sources/{sid}/versions/1.0-r0/packages");
+    post(&lab.app, &uri, json!({}), StatusCode::ACCEPTED).await;
+    sqlx::query("UPDATE app_sources SET last_poll_at = now()")
+        .execute(&pool)
+        .await
+        .unwrap();
+    mdm_staging::forget_indexes();
+    assert_eq!(lab.staging.rework_package_sets().await.unwrap(), 1);
+    let v = lab.version(&sid, "1.0-r0").await;
+    let set = &v["setting"]["mdm"]["package_sets"][0];
+    assert_eq!(set["packages"][0]["version"], "2.2-r0", "{v}");
+    assert_eq!(set["packages"][1]["name"], "libtwo", "{v}");
     mdm_api::app_updates::run_engine(&lab.state, Utc::now())
         .await
         .unwrap();

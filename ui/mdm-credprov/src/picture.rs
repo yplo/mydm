@@ -1,14 +1,20 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
-//! The MyDM picture on the work-account tile (owner, 5 Dec 2026): `ui/assets/mydm-tile.bmp`
-//! (192 x 192, 24-bit, drawn by `ui/assets/make-icon.py`), embedded in the DLL and handed to
-//! LogonUI as a DIB section, which LogonUI owns and frees.
+//! The MyDM picture on the work-account tile (owner, 5 Dec 2026): `ui/assets/mydm-tile-flat.bmp`
+//! on Windows 10 and 11, the glossy `mydm-tile.bmp` in the Windows 7 to 8.1 build (192 x 192,
+//! 24-bit, drawn by `ui/assets/make-icon.py`), embedded in the DLL and handed to LogonUI as a DIB
+//! section, which LogonUI owns and frees.
 
 use windows::Win32::Graphics::Gdi::{
     CreateDIBSection, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, HBITMAP,
 };
 
+/// The sign-in screen is dark in Windows' light and dark mode alike and doesn't tell which one is
+/// on, so there is one flat picture, the dark-mode mark.
+#[cfg(not(target_vendor = "win7"))]
+static TILE_BMP: &[u8] = include_bytes!("../../assets/mydm-tile-flat.bmp");
+#[cfg(target_vendor = "win7")]
 static TILE_BMP: &[u8] = include_bytes!("../../assets/mydm-tile.bmp");
 
 fn u32_at(b: &[u8], at: usize) -> Option<u32> {

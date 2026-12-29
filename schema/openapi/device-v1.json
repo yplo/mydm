@@ -107,6 +107,18 @@
     "tags": [
      "/device/v1/agent-release"
     ],
+    "parameters": [
+     {
+      "name": "publisher",
+      "in": "query",
+      "required": false,
+      "description": "`1`: the agent also takes versions from the publisher's index (contract §14.1).",
+      "schema": {
+       "type": "integer",
+       "minimum": 0
+      }
+     }
+    ],
     "responses": {
      "204": {
       "description": "Success."
@@ -736,6 +748,83 @@
         }
        }
       }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/device/v1/erase/start": {
+   "post": {
+    "operationId": "erase.start",
+    "summary": "Every check on the device passed and the erase is next.",
+    "tags": [
+     "/device/v1/erase"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/core.erase.StartRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "2XX": {
+      "description": "Success, no body."
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/device/v1/erase/{command_id}/{file}": {
+   "get": {
+    "operationId": "erase.file",
+    "summary": "`kernel` or `initrd` of the installer, for the device whose open command names it.",
+    "tags": [
+     "/device/v1/erase"
+    ],
+    "parameters": [
+     {
+      "name": "command_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "file",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "2XX": {
+      "description": "Success."
      },
      "default": {
       "description": "Error",
@@ -1433,6 +1522,83 @@
         }
        }
       }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/device/v1/recover/erase/start": {
+   "post": {
+    "operationId": "erase.recover_start",
+    "summary": "The same for a device whose certificate expired, since computers that were away for long are the ones people erase.",
+    "tags": [
+     "/device/v1/recover"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/core.erase.StartRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "2XX": {
+      "description": "Success, no body."
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/device/v1/recover/erase/{command_id}/{file}": {
+   "get": {
+    "operationId": "erase.recover_file",
+    "summary": "The same with an expired certificate.",
+    "tags": [
+     "/device/v1/recover"
+    ],
+    "parameters": [
+     {
+      "name": "command_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "file",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "2XX": {
+      "description": "Success."
      },
      "default": {
       "description": "Error",
@@ -5040,6 +5206,26 @@
      "status"
     ]
    },
+   "core.erase.StartRequest": {
+    "description": "`POST /device/v1/erase/start`: the checks passed and the erase is about to begin.",
+    "type": "object",
+    "properties": {
+     "command_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "key_hash": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Linux: the key of the install session to make, which only the device knows."
+     }
+    },
+    "required": [
+     "command_id"
+    ]
+   },
    "core.install_plan.Kind": {
     "description": "What an item is.",
     "anyOf": [
@@ -5170,6 +5356,24 @@
      {
       "type": "string"
      }
+    ]
+   },
+   "core.local.AppIcon": {
+    "description": "An app's icon for the store (`store_icon`): PNG, JPEG, GIF, WebP or ICO bytes.",
+    "type": "object",
+    "properties": {
+     "media_type": {
+      "type": "string",
+      "description": "`image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/x-icon`."
+     },
+     "data": {
+      "type": "string",
+      "description": "The bytes, base64 (standard alphabet)."
+     }
+    },
+    "required": [
+     "media_type",
+     "data"
     ]
    },
    "core.location.Location": {
@@ -6477,6 +6681,24 @@
        }
       ],
       "description": "This device's latest request for it."
+     },
+     "icon": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/core.local.AppIcon"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The icon that comes with MyDM for this well-known package, one small PNG; absent for others (and from servers before 27 Dec 2026)."
+     },
+     "icon_kind": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Without `icon`: the picture for its kind, as `store_icon` takes it after `kind:` (`crate::store_icons::Picture::id`)."
      }
     },
     "required": [

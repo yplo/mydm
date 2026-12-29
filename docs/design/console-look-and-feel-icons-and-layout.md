@@ -45,6 +45,7 @@ no dependency on anything outside the MDM (offline sites get the same console).
 
 - [Build spec: app icons from packages](#build-spec-app-icons-from-packages)
 - [Build spec: sharper icons](#build-spec-sharper-icons)
+- [Build spec: substitute icons](#build-spec-substitute-icons)
 - [Build spec: icon queue, sizes and refresh](#build-spec-icon-queue-sizes-and-refresh)
 - [Build spec: icons of installed apps](#build-spec-icons-of-installed-apps)
 <!-- toc:end -->
@@ -84,7 +85,7 @@ An archive in an archive is read up to three deep and 128 MB. The search of one 
 
 **Which icon an app shows:** its feed's; else that of its newest package that has one (uploaded versions by version code, then feed versions by when they were first seen).
 
-**An app without any icon** (owner, 19 Dec 2026) gets the icon for its category from the App Store's sets (`mdm_core::store_icons`, [styles](icon-styles.md)). Without a category that says a kind, a bundled list of well-known apps decides by the name (`schema/app-icons`: about 1,200 names sorted by hand, about 8,000 from the winget, Chocolatey and Linux package lists; [rules](../../schema/app-icons/README.md)); the pictures are MyDM's own drawings, never a maker's logo. Server, desktop stores and Android use the same list. `GET /api/v1/apps/{id}/icon` answers with it, from the set for the app's platform (Windows 11, Material, GNOME); `icon_sha256` stays empty, so a caller can tell. The App Stores on devices use the set their policy names, now also the WinUI 3 store, which showed the first letter before.
+**An app without any icon** (owner, 19 Dec 2026) gets the icon for its category from the App Store's sets (`mdm_core::store_icons`, [styles](icon-styles.md)). Without a category that says a kind, a bundled list of well-known apps decides by the name (`schema/app-icons`: about 1,200 names sorted by hand, about 8,000 from the winget, Chocolatey and Linux package lists; [rules](../../schema/app-icons/README.md)); the pictures are MyDM's own drawings, never a maker's logo. (The well-known apps of the [substitute icons](#build-spec-substitute-icons) are the exception, owner, 26 Dec 2026.) Server, desktop stores and Android use the same list. `GET /api/v1/apps/{id}/icon` answers with it, from the set for the app's platform (Windows 11, Material, GNOME); `icon_sha256` stays empty, so a caller can tell. The App Stores on devices use the set their policy names, now also the WinUI 3 store, which showed the first letter before.
 
 **When.** In the background, through the [queue](#build-spec-icon-queue-sizes-and-refresh). Packages that aren't kept on the server (pass-through) are left out.
 
@@ -114,6 +115,52 @@ An archive in an archive is read up to three deep and 128 MB. The search of one 
 **Older agents** show the icon they are given. Nothing changes on devices.
 
 **Left out.** Enlarging a small icon by calculation (it stays blurred), and looking for larger icons on the internet.
+
+## Build spec: substitute icons
+
+*26 Dec 2026, branch `feature/substitute-icons`; asked for by the owner: sharp icons that come with MyDM for the 100 most used apps that have a small icon or none, "real logo if allowed, else a drawing", then "follow the original icons but rerender". Migrations `20261230001300` and `20261230001400`. No agent change, secret or port.*
+
+**What it does.** 167 well-known apps are in [`schema/app-logos`](../../schema/app-logos/README.md): the 100 most used across Windows, Linux and Android whose own icon is missing, under 128 pixels or on a solid background, and 67 more. The owner decided on 26 Dec 2026 that they follow the original icons, drawn new, and that an app whose maker's rules don't allow that gets a general icon. So each is one of three kinds:
+
+| Kind | Shows | Apps |
+| --- | --- | --- |
+| `logo` | The project's own file, unchanged, where its licence and rules let MyDM pass it on | 52 |
+| `redrawn` | MyDM's drawing after the app's icon, where no rule speaks against it | 42 |
+| `generic` | The icon for the kind of app in the style of its platform, where the rules allow neither | 73 |
+
+The entry holds the sentence that decides, its page and the day it was read. [How they were chosen, and each maker's rule](../../schema/app-logos/SURVEY.md), and [where the logos come from](../../schema/app-logos/THIRD-PARTY.md).
+
+**Solid backgrounds** (`mdm_pkgicon::raster::solid`). A picture without any transparent part counts, and one whose four corners and nine tenths of the edge are opaque and nearly of one colour. A JPEG always does. An icon that fills the picture with rounded corners doesn't, nor does an Android icon in layers, which MyDM draws with rounded corners. The answer is measured once with the size and kept in `icon_sizes.solid`; icons measured before the upgrade are looked at once more.
+
+**Which icon an app shows**, the first that applies:
+
+1. Its own icon of 128 pixels or more without a solid background, from the feed or the package.
+2. The largest such icon from its packages, or from the same app elsewhere ([sharper icons](#build-spec-sharper-icons)). An app without any icon asks elsewhere too, and so does one with 64 to 127 pixels before it gets a drawing. So VLC from Ubuntu shows the real cone when the catalogue also has VLC for Windows. An app whose feed icon has a solid background, as F-Droid's often have, takes the one from its own package this way, whatever app it is.
+3. The bundled one.
+4. Its own sharp one on a solid background. A real icon goes before the one for its kind, so Microsoft Teams from a Windows feed keeps its own, while from Google Play, which gives MyDM no icon, it shows the one for its kind.
+5. For `generic`, the icon for its kind.
+6. A larger real one, or its own small one.
+7. MyDM's icon for its category.
+
+Places 3 and 5 are only for the apps in the list. An entry with `over_small: false` leaves it out while the app has anything of its own to show.
+
+The choice is made again every minute with the others, so a sharp icon of the app's own takes over by itself as soon as a feed or package brings one.
+
+**Which app is meant** is decided by the package it is tracked from: the ID on winget, Chocolatey, F-Droid or in a Linux repository, and only where the feed's address is one of the presets (`schema/feeds/presets.json`). A name never counts, so a program that only calls itself 7-Zip doesn't get 7-Zip's icon, and neither does the same ID on a feed an admin added. An uploaded package gets none: nothing in it proves whose it is before it is installed. An app from Google Play is known by its package name there (`play:<package>`), and one added by that name alone also gets its usual name from the list.
+
+**The same app elsewhere** also means two packages of one entry in the bundled list, whatever the setting says. For an app without an icon, and before a drawing, both apps must be known by their package on a public feed; for one with a small icon a known name is enough, as before.
+
+**Known limit.** Some installers carry only the icon of the tool that made them, such as a disc or a box. Under 128 pixels it gives way like any small icon. From 128 pixels on it counts as the app's own: MyDM can't safely tell it from a real one, and a wrong guess would hide a real logo. An icon in the feed goes first in that case.
+
+**How.** `mdm-api/src/substitute_icons.rs` reads the list at start (crate `mdm-app-logos`) from `MDM_APP_LOGOS_DIR` (in the image `/usr/share/mdm/app-logos`; without the folder there are none). A picture is drawn when an app first needs it, only if its SHA-256 is the one in the list, and stored in every size like an icon from a package. `apps.better_icon_sha256` then names it and `apps.substitute_icon` its key, which the console shows as a hint on the app's page. App Stores and policies get it like any other icon.
+
+**Unapproved apps** (27 Dec 2026). The list a device asks for (`GET /device/v1/store/catalog`, contract §25) carries the bundled icon of each package it sends, as one PNG of 128 pixels, or the name of the picture for its kind. `mdm-device/src/catalog_icons.rs` draws an icon when it is needed first and keeps it in memory; it reads nothing from the database or the picture store, so a device learns nothing about an app that the list didn't say before. A page has 200 items at most, and with every bundled icon on it stays under 2 MB (test `unapproved_apps_show_a_bundled_icon`). The setting **Sharp icons from MyDM** turns these pictures off too. The real icon of an app that is tracked already is a later step (TODO.md).
+
+**Licences.** The pictures are separate files in the image, never part of a program, with the licence texts, the source of each logo, and the project's own file where MyDM converted it.
+
+**Off** with the setting **Sharp icons from MyDM** (`app_icons.substitutes`, on by default).
+
+**Left out.** Fetching logos from the internet, pictures from icon collections, and drawings after a logo whose rules forbid it. Google Play apps have no icon of their own on the server, which doesn't contact Google; Google's Android Management API would give one (TODO.md).
 
 ## Build spec: icon queue, sizes and refresh
 
@@ -156,7 +203,17 @@ An archive in an archive is read up to three deep and 128 MB. The search of one 
 
 **The sharper icon.** An own icon under 128 pixels (was 64) gives way to a larger one from the app's own packages. One of the same app on another platform still replaces only icons under 64: a wrong icon is worse than a small one.
 
-**Older agents** already show `mdm.icon` of any size up to 512 KB. Nothing changes on devices.
+**Older agents** on Windows and Linux already show `mdm.icon` of any size up to 512 KB; nothing changes there.
+
+**Android** (26 Dec 2026, branch `feature/android-store-icons`; no server or contract change). The phone's App Store used the icon Android has for an installed app and the category's drawing for every other one: it never read `mdm.icon`. Now an app that isn't installed shows the policy's icon (`backend/StoreAppIcons`, decisions in `core/AppIcons`).
+
+- The icons of the offered apps (`AVAILABLE`, built for the phone's processor) are downloaded at the end of each sync, after every setting, and when the store is opened while some are missing. They come from the content store with the phone's own credential, like packages.
+- An icon is kept under its SHA-256 in the agent's private files. It is taken only up to 512 KB and with that hash, which is checked again each time it is read from there. All of them together take at most 64 MB.
+- It is decoded no larger than the list needs, and a picture with an edge over 4,096 pixels not at all.
+- The store list and the **History** page take the icon the same way. The phone notes which app has which icon, so the history keeps the picture of an app that no policy offers any more; that note and the files stay on the phone.
+- Icons of apps that are neither offered nor in the history are removed at the next sync, and all of them when the phone leaves management.
+- While an icon is missing or can't be used the category's drawing stays. An icon never changes the state of a setting.
+- Apps from Google Play have no icon in the policy and keep the category's drawing. Older agents show the drawing for every app that isn't installed.
 
 **Upgrade.** All packages with an icon are read again once, for the larger sizes. This happens in the queue, behind apps that have no icon yet. Policies that offer apps get one or more new versions while it runs.
 

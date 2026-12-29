@@ -73,7 +73,6 @@
       <AdditionalOptions>%(AdditionalOptions) /bigobj /utf-8</AdditionalOptions>
       <LanguageStandard>stdcpp20</LanguageStandard>
       <PreprocessorDefinitions>DISABLE_XAML_GENERATED_MAIN;WIN32_LEAN_AND_MEAN;NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <PreprocessorDefinitions Condition="'$(MDM_AGENT_VERSION)' != ''">MDM_STORE_VERSION=L"$(MDM_AGENT_VERSION)";%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <!-- Hybrid CRT: the C++ runtime linked in, the Universal CRT from Windows, so a fresh Windows needs
          no Visual C++ redistributable (the same reason the agent links its CRT statically). -->

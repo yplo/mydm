@@ -99,7 +99,7 @@ pub fn entries(dir: &Path, required: bool) -> Vec<HistoryEntry> {
 
 /// The icon (`mdm_core::store_icons`) of what the history says about `id`, for its picture once
 /// no setting names it any more.
-pub fn icon_of(dir: &Path, id: &str) -> Option<&'static str> {
+pub fn icon_of(dir: &Path, id: &str) -> Option<mdm_core::store_icons::Picture> {
     use mdm_core::store_icons as icons;
     let e = load(dir)
         .entries
@@ -108,12 +108,15 @@ pub fn icon_of(dir: &Path, id: &str) -> Option<&'static str> {
         .map(|k| k.entry)
         .find(|e| e.id == id)?;
     let kept = e.icon.as_deref().and_then(icons::known);
-    Some(kept.unwrap_or_else(|| match e.kind.as_deref() {
-        None => icons::kind_for_app(&e.name, None),
-        Some("firmware") => icons::kind_for_firmware(&e.name),
-        Some(crate::store_updates::KIND) => icons::kind_for_windows_update(&e.name, false),
-        Some(_) => icons::kind_for_driver(None, &e.name),
-    }))
+    Some(match (kept, e.kind.as_deref()) {
+        (Some(kept), _) => kept.into(),
+        (None, None) => icons::picture_for_app(&e.name, None),
+        (None, Some("firmware")) => icons::kind_for_firmware(&e.name).into(),
+        (None, Some(crate::store_updates::KIND)) => {
+            icons::kind_for_windows_update(&e.name, false).into()
+        }
+        (None, Some(_)) => icons::kind_for_driver(None, &e.name).into(),
+    })
 }
 
 /// What there was before the settings were applied.

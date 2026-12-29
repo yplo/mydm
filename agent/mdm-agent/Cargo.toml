@@ -81,6 +81,7 @@ mdm-db = { workspace = true, features = ["test-support"] }
 mdm-signer.workspace = true
 mdm-pki.workspace = true
 mdm-content.workspace = true
+mdm-netboot.workspace = true
 sqlx.workspace = true
 tower.workspace = true
 http-body-util.workspace = true

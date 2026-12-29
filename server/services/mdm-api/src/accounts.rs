@@ -8,12 +8,13 @@
 //! hands out recovery codes. Factor secrets are sealed under the KEK.
 //!
 //! WebAuthn/FIDO2 security keys (`webauthn.rs`) need `MDM_CONSOLE_URL`. An account flagged
-//! `require_phishing_resistant` must use its key once it has one. Interim: account resets don't
-//! need a second admin yet (four-eyes approvals are a later phase-2 item).
+//! `require_phishing_resistant` must use its key once it has one. With `roles.two_admin` on, making
+//! an account or giving one more rights waits for a second admin (`role_approval.rs`).
 
 use crate::break_glass;
 use crate::otp;
 use crate::rbac::{actor, Role};
+use crate::role_approval::{gate, mixed_up, Answer, Op, Outcome, RoleHeld, Run};
 use crate::webauthn;
 use crate::AppState;
 use argon2::password_hash::{
@@ -201,45 +202,102 @@ pub async fn list(State(st): State<AppState>) -> ApiResult<Json<Vec<AccountView>
     Ok(Json(out))
 }
 
+/// The device groups an account is limited to must be groups of this tenant.
+async fn check_groups(st: &AppState, groups: &[Uuid]) -> ApiResult<()> {
+    if groups.len() > 500 {
+        return Err(ApiError::BadRequest("too many device groups".into()));
+    }
+    let known: Vec<Uuid> = mdm_db::groups::list(&st.pool, st.tenant_id)
+        .await?
+        .into_iter()
+        .map(|g| g.id)
+        .collect();
+    if groups.iter().any(|x| !known.contains(x)) {
+        return Err(ApiError::BadRequest("unknown device group".into()));
+    }
+    Ok(())
+}
+
+/// A new account as it is made, without its password.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct NewAccount {
+    pub(crate) username: String,
+    pub(crate) display: String,
+    pub(crate) role: String,
+    pub(crate) device_group_ids: Option<Vec<Uuid>>,
+    pub(crate) require_phishing_resistant: bool,
+}
+
+/// Make a console account. While a second admin must approve it, nobody can sign in with it.
 pub async fn create(
     State(st): State<AppState>,
     Json(b): Json<NewUser>,
-) -> ApiResult<(StatusCode, Json<users::User>)> {
-    let name = parse_username(&b.username).map_err(ApiError::BadRequest)?;
+) -> ApiResult<RoleHeld<users::User>> {
+    let username = parse_username(&b.username).map_err(ApiError::BadRequest)?;
     check_len("display", b.display.as_deref(), 200)?;
     check_password(&b.password, policy(&st).await?.min_password)?;
+    if let Some(g) = &b.device_group_ids {
+        check_groups(&st, g).await?;
+    }
     kek(&st)?;
-    let mut tx = st.pool.begin().await?;
-    let role = crate::roles::assign(&mut tx, st.tenant_id, &b.role).await?;
-    let u = users::create(
-        &mut tx,
+    let held = json!({"password_hash": hash_password(&b.password)});
+    let a = NewAccount {
+        display: b.display.unwrap_or_else(|| username.clone()),
+        username,
+        role: b.role,
+        device_group_ids: b.device_group_ids,
+        require_phishing_resistant: b.require_phishing_resistant,
+    };
+    gate(&st, Op::CreateAccount(a), Some(held))
+        .await?
+        .account(StatusCode::CREATED)
+}
+
+async fn insert(
+    st: &AppState,
+    conn: &mut sqlx::PgConnection,
+    a: &NewAccount,
+    password_hash: &str,
+) -> ApiResult<users::User> {
+    let role = crate::roles::assign(&mut *conn, st.tenant_id, &a.role).await?;
+    users::create(
+        &mut *conn,
         st.tenant_id,
-        &name,
-        b.display.as_deref().unwrap_or(&name),
-        &hash_password(&b.password),
+        &a.username,
+        &a.display,
+        password_hash,
         role,
-        b.device_group_ids.as_deref(),
-        b.require_phishing_resistant,
+        a.device_group_ids.as_deref(),
+        a.require_phishing_resistant,
         &actor(),
     )
     .await
     .map_err(|e| match e {
         sqlx::Error::Database(d) if d.is_unique_violation() => {
-            ApiError::Conflict("that username is taken".into())
+            ApiError::Conflict(format!("the username `{}` is taken", a.username))
         }
         e => e.into(),
-    })?;
+    })
+}
+
+pub(crate) async fn do_create(
+    st: &AppState,
+    conn: &mut sqlx::PgConnection,
+    a: &NewAccount,
+    password_hash: &str,
+    run: &Run,
+) -> ApiResult<users::User> {
+    let u = insert(st, &mut *conn, a, password_hash).await?;
     audit::append(
-        &mut tx,
+        &mut *conn,
         st.tenant_id,
         &actor(),
         "user.create",
         &format!("user:{}", u.id),
-        json!({"username": name, "role": role}),
+        run.detail(json!({"username": u.username, "role": u.role})),
     )
     .await?;
-    tx.commit().await?;
-    Ok((StatusCode::CREATED, Json(u)))
+    Ok(u)
 }
 
 #[derive(Deserialize)]
@@ -256,56 +314,71 @@ pub async fn reset(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
     Json(b): Json<Reset>,
-) -> ApiResult<Json<users::User>> {
-    let u = users::get(&st.pool, st.tenant_id, id)
+) -> ApiResult<RoleHeld<users::User>> {
+    if let Some(pw) = &b.password {
+        check_password(pw, policy(&st).await?.min_password)?;
+    }
+    let held = b
+        .password
+        .as_deref()
+        .map(|pw| json!({"password_hash": hash_password(pw)}));
+    let op = Op::ResetAccount {
+        id,
+        password: b.password.is_some(),
+        disabled: b.disabled,
+    };
+    gate(&st, op, held).await?.account(StatusCode::OK)
+}
+
+pub(crate) async fn do_reset(
+    st: &AppState,
+    conn: &mut sqlx::PgConnection,
+    id: Uuid,
+    password_hash: Option<&str>,
+    disabled: Option<bool>,
+    run: &Run,
+) -> ApiResult<users::User> {
+    let u = users::lock(&mut *conn, st.tenant_id, id)
         .await?
         .ok_or(ApiError::NotFound)?;
     break_glass::not_here(&u)?;
-    let mut tx = st.pool.begin().await?;
-    if b.disabled == Some(true) && u.disabled_at.is_none() {
-        keep_an_owner(&mut tx, &st, &u).await?;
+    if disabled == Some(true) && u.disabled_at.is_none() {
+        keep_an_owner(&mut *conn, st, &u).await?;
     }
     // Sessions carry what they were opened with: a new password or a disabled account ends them.
-    if b.password.is_some() || b.disabled == Some(true) {
-        users::end_sessions(&mut tx, st.tenant_id, u.id).await?;
+    if password_hash.is_some() || disabled == Some(true) {
+        users::end_sessions(&mut *conn, st.tenant_id, u.id).await?;
     }
-    if let Some(pw) = &b.password {
-        check_password(pw, policy(&st).await?.min_password)?;
-        users::set_password(&mut tx, u.id, &hash_password(pw)).await?;
-        let n = users::delete_all_factors(&mut tx, u.id).await?;
-        users::login_ok(&mut tx, u.id).await?;
+    if let Some(hash) = password_hash {
+        users::set_password(&mut *conn, u.id, hash).await?;
+        let n = users::delete_all_factors(&mut *conn, u.id).await?;
+        users::login_ok(&mut *conn, u.id).await?;
         // The account starts over: ask about a second step again.
-        users::set_prompt_off(&mut tx, u.id, false).await?;
+        users::set_prompt_off(&mut *conn, u.id, false).await?;
         audit::append(
-            &mut tx,
+            &mut *conn,
             st.tenant_id,
             &actor(),
             "user.reset",
             &format!("user:{}", u.id),
-            json!({"factors_removed": n}),
+            run.detail(json!({"factors_removed": n})),
         )
         .await?;
     }
-    let out = match b.disabled {
-        Some(d) => {
-            let r = users::set_disabled(&mut tx, st.tenant_id, u.id, d)
-                .await?
-                .ok_or(ApiError::NotFound)?;
-            audit::append(
-                &mut tx,
-                st.tenant_id,
-                &actor(),
-                if d { "user.disable" } else { "user.enable" },
-                &format!("user:{}", u.id),
-                json!({}),
-            )
-            .await?;
-            r
-        }
-        None => u,
-    };
-    tx.commit().await?;
-    Ok(Json(out))
+    let Some(d) = disabled else { return Ok(u) };
+    let r = users::set_disabled(&mut *conn, st.tenant_id, u.id, d)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    audit::append(
+        &mut *conn,
+        st.tenant_id,
+        &actor(),
+        if d { "user.disable" } else { "user.enable" },
+        &format!("user:{}", u.id),
+        run.detail(json!({})),
+    )
+    .await?;
+    Ok(r)
 }
 
 /// Refuse to take away the last enabled Owner account (by demoting, disabling or deleting it), so
@@ -348,17 +421,21 @@ where
     Option::<T>::deserialize(d).map(Some)
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct UserPatch {
     #[serde(default)]
-    display: Option<String>,
+    pub(crate) display: Option<String>,
     #[serde(default)]
-    role: Option<String>,
+    pub(crate) role: Option<String>,
     /// Absent: unchanged; `null`: every group; a list: only these groups.
-    #[serde(default, deserialize_with = "double_option")]
-    device_group_ids: Option<Option<Vec<Uuid>>>,
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) device_group_ids: Option<Option<Vec<Uuid>>>,
     #[serde(default)]
-    require_phishing_resistant: Option<bool>,
+    pub(crate) require_phishing_resistant: Option<bool>,
 }
 
 /// `PATCH /api/v1/users/{id}`: name, role, device-group scope, security-key requirement. A change
@@ -366,42 +443,49 @@ pub struct UserPatch {
 pub async fn update(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
-    Json(b): Json<UserPatch>,
-) -> ApiResult<Json<users::User>> {
+    Json(mut b): Json<UserPatch>,
+) -> ApiResult<RoleHeld<users::User>> {
     check_len("display", b.display.as_deref(), 200)?;
-    if b.display.as_deref().is_some_and(|d| d.trim().is_empty()) {
+    b.display = b.display.map(|d| d.trim().to_string());
+    if b.display.as_deref() == Some("") {
         return Err(ApiError::BadRequest("`display` can't be empty".into()));
     }
     if let Some(Some(g)) = &b.device_group_ids {
-        if g.len() > 500 {
-            return Err(ApiError::BadRequest("too many device groups".into()));
-        }
-        let known: Vec<Uuid> = mdm_db::groups::list(&st.pool, st.tenant_id)
-            .await?
-            .into_iter()
-            .map(|g| g.id)
-            .collect();
-        if g.iter().any(|x| !known.contains(x)) {
+        check_groups(&st, g).await?;
+    }
+    gate(&st, Op::UpdateAccount { id, change: b }, None)
+        .await?
+        .account(StatusCode::OK)
+}
+
+pub(crate) async fn do_update(
+    st: &AppState,
+    conn: &mut sqlx::PgConnection,
+    id: Uuid,
+    b: &UserPatch,
+    run: &Run,
+) -> ApiResult<users::User> {
+    for g in b.device_group_ids.iter().flatten().flatten() {
+        if !mdm_db::groups::exists(&mut *conn, st.tenant_id, *g).await? {
             return Err(ApiError::BadRequest("unknown device group".into()));
         }
     }
-    let u = users::get(&st.pool, st.tenant_id, id)
+    let u = users::lock(&mut *conn, st.tenant_id, id)
         .await?
         .ok_or(ApiError::NotFound)?;
     break_glass::not_here(&u)?;
-    let mut tx = st.pool.begin().await?;
     let role = match &b.role {
-        Some(r) => Some(crate::roles::assign(&mut tx, st.tenant_id, r).await?),
+        Some(r) => Some(crate::roles::assign(&mut *conn, st.tenant_id, r).await?),
         None => None,
     };
     if role.is_some_and(|r| r != Role::Owner.as_str()) && u.role == Role::Owner.as_str() {
-        keep_an_owner(&mut tx, &st, &u).await?;
+        keep_an_owner(&mut *conn, st, &u).await?;
     }
     let out = users::update(
-        &mut tx,
+        &mut *conn,
         st.tenant_id,
         id,
-        b.display.as_deref().map(str::trim),
+        b.display.as_deref(),
         role,
         b.device_group_ids.as_ref().map(|o| o.as_deref()),
         b.require_phishing_resistant,
@@ -410,22 +494,23 @@ pub async fn update(
     .ok_or(ApiError::NotFound)?;
     let ended = out.role != u.role || out.device_group_ids != u.device_group_ids;
     if ended {
-        users::end_sessions(&mut tx, st.tenant_id, id).await?;
+        users::end_sessions(&mut *conn, st.tenant_id, id).await?;
     }
     audit::append(
-        &mut tx,
+        &mut *conn,
         st.tenant_id,
         &actor(),
         "user.update",
         &format!("user:{id}"),
-        json!({"username": u.username, "display": b.display, "role": b.role,
+        run.detail(
+            json!({"username": u.username, "display": b.display, "role": b.role,
                "from_role": u.role, "device_group_ids": b.device_group_ids,
                "require_phishing_resistant": b.require_phishing_resistant,
                "sessions_ended": ended}),
+        ),
     )
     .await?;
-    tx.commit().await?;
-    Ok(Json(out))
+    Ok(out)
 }
 
 /// `DELETE /api/v1/users/{id}`: the account can no longer sign in, its sessions end and its
@@ -482,7 +567,8 @@ pub struct ImportBody {
 pub struct ImportRow {
     row: usize,
     username: String,
-    /// `created` (`would_create` in a dry run), `exists` (left unchanged) or `invalid`.
+    /// `created` (`would_create` in a dry run, `waiting` while a second admin must approve it),
+    /// `exists` (left unchanged) or `invalid`.
     result: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
@@ -557,7 +643,7 @@ fn import_row(
 pub async fn import(
     State(st): State<AppState>,
     Json(b): Json<ImportBody>,
-) -> ApiResult<Json<ImportAnswer>> {
+) -> ApiResult<RoleHeld<ImportAnswer>> {
     if b.users.is_empty() || b.users.len() > IMPORT_MAX {
         return Err(ApiError::BadRequest(format!(
             "`users` must hold 1 to {IMPORT_MAX} rows"
@@ -569,11 +655,10 @@ pub async fn import(
     let min = policy(&st).await?.min_password;
     let groups = mdm_db::groups::list(&st.pool, st.tenant_id).await?;
     let custom = mdm_db::custom_roles::list(&st.pool, st.tenant_id).await?;
-    let actor = actor();
-    let mut tx = st.pool.begin().await?;
     let mut rows = Vec::with_capacity(b.users.len());
     let mut seen = std::collections::BTreeSet::new();
-    let mut created = vec![];
+    let mut accounts = vec![];
+    let mut hashes = vec![];
     for (row, r) in b.users.iter().enumerate() {
         let (name, role, scope) = match import_row(r, &groups, &custom) {
             Ok(v) => v,
@@ -596,8 +681,8 @@ pub async fn import(
             rows.push(ImportRow::new(row, name, "would_create"));
             continue;
         }
-        let role = crate::roles::assign(&mut tx, st.tenant_id, &role).await?;
         let pw = first_password(min);
+        hashes.push(hash_password(&pw));
         let display = r
             .display
             .as_deref()
@@ -605,43 +690,70 @@ pub async fn import(
             .filter(|d| !d.is_empty())
             .unwrap_or(&name)
             .to_string();
-        let u = users::create(
-            &mut tx,
-            st.tenant_id,
-            &name,
-            &display,
-            &hash_password(&pw),
+        accounts.push(NewAccount {
+            username: name.clone(),
+            display,
             role,
-            scope.as_deref(),
-            r.require_phishing_resistant,
-            &actor,
-        )
-        .await?;
-        created.push(json!({"id": u.id, "username": name, "role": role}));
+            device_group_ids: scope,
+            require_phishing_resistant: r.require_phishing_resistant,
+        });
         let mut x = ImportRow::new(row, name, "created");
         x.password = Some(pw);
         rows.push(x);
     }
-    if !created.is_empty() {
-        audit::append(
-            &mut tx,
-            st.tenant_id,
-            &actor,
-            "user.import",
-            "users",
-            json!({"created": created}),
-        )
-        .await?;
+    if !accounts.is_empty() {
+        let held = json!({"password_hashes": hashes});
+        match gate(&st, Op::ImportAccounts { accounts }, Some(held)).await? {
+            Outcome::Done(Answer::Accounts) => {}
+            Outcome::Waiting(r) => {
+                for x in rows.iter_mut().filter(|x| x.result == "created") {
+                    x.result = "waiting";
+                }
+                let mut held = RoleHeld::waiting(r);
+                if let RoleHeld::Waiting(w) = &mut held {
+                    w.rows = Some(rows);
+                }
+                return Ok(held);
+            }
+            Outcome::Done(_) => return mixed_up(),
+        }
     }
-    tx.commit().await?;
     let count = |k: &str| rows.iter().filter(|r| r.result == k).count();
-    Ok(Json(ImportAnswer {
-        dry_run: b.dry_run,
-        created: count("created") + count("would_create"),
-        existing: count("exists"),
-        invalid: count("invalid"),
-        rows,
-    }))
+    Ok(RoleHeld::Done(
+        StatusCode::OK,
+        Box::new(ImportAnswer {
+            dry_run: b.dry_run,
+            created: count("created") + count("would_create"),
+            existing: count("exists"),
+            invalid: count("invalid"),
+            rows,
+        }),
+    ))
+}
+
+/// Make the accounts of an import, all or none.
+pub(crate) async fn do_import(
+    st: &AppState,
+    conn: &mut sqlx::PgConnection,
+    accounts: &[NewAccount],
+    password_hashes: &[&str],
+    run: &Run,
+) -> ApiResult<()> {
+    let mut created = vec![];
+    for (a, hash) in accounts.iter().zip(password_hashes) {
+        let u = insert(st, &mut *conn, a, hash).await?;
+        created.push(json!({"id": u.id, "username": u.username, "role": u.role}));
+    }
+    audit::append(
+        &mut *conn,
+        st.tenant_id,
+        &actor(),
+        "user.import",
+        "users",
+        run.detail(json!({"created": created})),
+    )
+    .await?;
+    Ok(())
 }
 
 // ---- sign-in (public) ----

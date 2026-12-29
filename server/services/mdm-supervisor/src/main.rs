@@ -107,7 +107,7 @@ fn bin_dir() -> PathBuf {
 }
 
 /// Copy a child's output to ours line by line, turning `MDM-PROGRESS` lines into status steps and
-/// `mdm-api`'s `MDM-BACKUP` lines into the status page's backup state.
+/// `mdm-api`'s `MDM-BACKUP` and `MDM-KEK` lines into the status page's warnings.
 fn pump<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
     out: R,
     to_stderr: bool,
@@ -134,6 +134,10 @@ fn pump<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
                 }
                 if let Some(b) = status::parse_backup(&line) {
                     status.backup(b).await;
+                    continue;
+                }
+                if let Some(missing) = status::parse_kek(&line) {
+                    status.kek(missing).await;
                     continue;
                 }
             }
@@ -447,6 +451,9 @@ async fn supervisor() -> anyhow::Result<()> {
     }
     if args.first().map(String::as_str) == Some("restore") {
         return tokio::task::spawn_blocking(move || restore::run(&args[1..])).await?;
+    }
+    if args.first().map(String::as_str) == Some("mark-restored") {
+        return tokio::task::spawn_blocking(restore::mark_restored).await?;
     }
     mdm_http::init_tracing();
     let _ = rustls::crypto::ring::default_provider().install_default();

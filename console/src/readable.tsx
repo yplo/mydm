@@ -445,6 +445,7 @@ function sectionTitle(name: string): string {
     services: t("Windows services"),
     systemd_units: t("Linux services"),
     agent_protection: t("MyDM agent protection"),
+    driver_store: t("Driver packages"),
   };
   return titles[name] ?? nice(name);
 }

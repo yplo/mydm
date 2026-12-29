@@ -505,6 +505,9 @@ pub async fn pull(
     let l = linked(&st, &dev, &q.os_account).await?;
     let limit = q.limit.unwrap_or(MAX_PULL).clamp(1, MAX_PULL);
     let v = db::vault(&st.pool, dev.tenant_id, l.end_user_id).await?;
+    // A device that saw later changes than this server has: the server came back from a backup.
+    // It starts over, or it would miss every change until the counter passes what it saw.
+    let ahead = q.since > v.as_ref().map_or(0, |v| v.seq);
     let rows = db::pull(&st.pool, l.end_user_id, q.since.max(0), limit + 1).await?;
     let more = rows.len() as i64 > limit;
     let items: Vec<WireItem> = rows.into_iter().take(limit as usize).map(wire).collect();
@@ -547,7 +550,11 @@ pub async fn pull(
         items,
         cursor,
         more,
-        complete_since: v.as_ref().map_or(0, |v| v.complete_since),
+        complete_since: if ahead {
+            q.since.saturating_add(1)
+        } else {
+            v.as_ref().map_or(0, |v| v.complete_since)
+        },
         usage,
     }))
 }

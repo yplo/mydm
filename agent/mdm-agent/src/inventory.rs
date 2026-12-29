@@ -164,6 +164,13 @@ pub fn collect(sys: &dyn Sys) -> BTreeMap<String, Value> {
         mdm_core::virtualization::SECTION.into(),
         serde_json::to_value(crate::virtualization::report(sys)).unwrap_or_default(),
     );
+    // Whether MyDM can start this computer from the network for a reinstall.
+    if let Some(r) = crate::network_boot::report(sys, &crate::state::default_dir()) {
+        out.insert(
+            mdm_core::network_boot::SECTION.into(),
+            serde_json::to_value(r).unwrap_or_default(),
+        );
+    }
     if sys.platform() == mdm_core::Platform::Linux && cfg!(target_os = "linux") {
         out.insert(
             mdm_core::inventory::KERNEL_SECURITY_SECTION.into(),
@@ -189,6 +196,8 @@ pub fn collect(sys: &dyn Sys) -> BTreeMap<String, Value> {
             "os_build": (sys.platform() == mdm_core::Platform::Windows)
                 .then(|| crate::winver::build(sys))
                 .filter(|b| *b > 0),
+            // Whether this computer can be erased, or why not (contract §53.1).
+            mdm_core::erase::FIELD: crate::erase::report(sys),
             // The agent's last storage check (crate::storage); older agents leave it out.
             "storage": crate::storage::last_report(&crate::state::default_dir()),
         }),
@@ -217,6 +226,8 @@ pub const NEWER_SECTIONS: &[&str] = &[
     mdm_core::inventory::KERNEL_SECURITY_SECTION,
     mdm_core::games::SECTION,
     mdm_core::fwupd::SECTION,
+    mdm_core::driver_store::SECTION,
+    mdm_core::network_boot::SECTION,
 ];
 
 /// Windows Update hasn't made one yet.
@@ -906,6 +917,7 @@ pub const CAPABILITIES: &[&str] = &[
     mdm_core::scripts::CAPABILITY,
     mdm_core::api::CAP_UNENROLL_KEEP_SETTINGS,
     mdm_core::api::CAP_UPDATE_AGENT_COMMAND,
+    mdm_core::api::CAP_PUBLISHER_RELEASES,
     mdm_core::api::CAP_ACCOUNT_EXISTING,
     mdm_core::app_control::CAP_APP_CONTROL,
     mdm_core::app_control::CAP_TRAIN,
@@ -914,6 +926,7 @@ pub const CAPABILITIES: &[&str] = &[
     mdm_core::ransomware::CAPABILITY,
     mdm_core::usb_control::CAP_USB_CONTROL,
     mdm_core::device_name::CAPABILITY,
+    mdm_core::network_boot::CAPABILITY,
 ];
 /// BitLocker key protector types (Get-BitLockerVolume) in the words of
 /// `mdm_core::disk_encryption::Unlock`.

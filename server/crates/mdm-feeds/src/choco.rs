@@ -1073,6 +1073,7 @@ fn split_args(
             }
             Format::Exe
             | Format::Archive
+            | Format::Msix
             | Format::Deb
             | Format::Apk
             | Format::Rpm
@@ -1122,6 +1123,7 @@ pub fn convert<R>(pkg: &Package<R>, arch64: bool) -> Resolved {
         project_url: n.project_url.clone(),
         anti_features: vec![],
         package_sets: vec![],
+        signer: None,
         license: None,
     };
     // What the package needs is not a review note: it is in `dependencies`, and mdm-api works out

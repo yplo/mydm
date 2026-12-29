@@ -16,12 +16,16 @@ pub const ALG: &str = "ml-dsa-65";
 pub const PUBLIC_KEY_LEN: usize = 1952;
 pub const SIGNATURE_LEN: usize = 3309;
 
-/// An ML-DSA-65 key pair from its 32-byte seed.
-pub struct MlDsaKey(ExpandedSigningKey<MlDsa65>);
+/// An ML-DSA-65 key pair from its 32-byte seed. Boxed: the expanded key is tens of kilobytes, and
+/// held by value it would sit in the future of every caller up to the request handler, which
+/// together overflow a thread's stack.
+pub struct MlDsaKey(Box<ExpandedSigningKey<MlDsa65>>);
 
 impl MlDsaKey {
     pub fn from_seed(seed: &[u8; 32]) -> Self {
-        MlDsaKey(ExpandedSigningKey::<MlDsa65>::from_seed(&(*seed).into()))
+        MlDsaKey(Box::new(ExpandedSigningKey::<MlDsa65>::from_seed(
+            &(*seed).into(),
+        )))
     }
 
     /// The encoded public key (1952 bytes).

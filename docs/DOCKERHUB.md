@@ -50,11 +50,12 @@ cosign verify ghcr.io/yplo/mydm:26.12.2 \
 | 8443 | TCP (HTTPS, client certificates) | Devices, branch edges, remote staging | The device API over TLS pinned to your root CA: enrollment, sync, app downloads, reports, recovery. Not needed when devices come through your reverse proxy on 443 |
 | 8883 | TCP (MQTT over TLS) | Devices | Push, so changes arrive in seconds. Optional: without it devices ask every 5 minutes |
 | 69 | UDP (TFTP) | PXE clients | Network boot loaders and menus, only when `MDM_NETBOOT_TFTP_LISTEN` is set |
+| 67, 4011 | UDP (proxyDHCP) | PXE clients | Which boot loader fits the machine, only when `MDM_NETBOOT_PROXYDHCP_LISTEN` is set |
 | 5432 | TCP | The `mdm` container only | PostgreSQL; never expose it |
 
 **To open only PXE, HTTPS and MQTT,** put a reverse proxy in front and open 443 and 8883, plus 69/udp and 8081 on the network you install machines on. 8080 and 8443 then stay internal, and the first run and web admin work over HTTPS: [how to set it up](https://github.com/yplo/mydm/blob/main/docs/PORTS.md#only-pxe-https-and-mqtt). The same guide has a diagram of what happens [when a port is closed](https://github.com/yplo/mydm/blob/main/docs/PORTS.md#when-a-port-is-closed).
 
-MyDM doesn't run DHCP: for network boot, point your DHCP server's PXE options (next-server and boot file) at the MyDM host ([guide](https://github.com/yplo/mydm/blob/main/docs/NETBOOT.md)). The server never calls the internet, except `mdm-staging` (with `MDM_STAGING=connected`) reaching app feeds, the Microsoft Update Catalog and the agent index over HTTPS (443), directly or through a proxy.
+MyDM doesn't run DHCP: for network boot, point your DHCP server's PXE options (next-server and boot file) at the MyDM host ([guide](https://github.com/yplo/mydm/blob/main/docs/NETBOOT.md)). If it can't, MyDM can tell the machines itself ([proxyDHCP](https://github.com/yplo/mydm/blob/main/docs/NETBOOT.md#letting-mydm-answer-proxydhcp), optional). The server never calls the internet, except `mdm-staging` (with `MDM_STAGING=connected`) reaching app feeds, the Microsoft Update Catalog and the agent index over HTTPS (443), directly or through a proxy.
 
 ## Docker Compose
 
@@ -82,7 +83,7 @@ services:
     environment:
       MDM_DATABASE_URL: postgres://mdm:${MDM_DB_PASSWORD}@db:5432/mdm
       MDM_KEK: ${MDM_KEK:?set MDM_KEK}
-      MDM_ADMIN_TOKENS: ${MDM_ADMIN_TOKENS:?set MDM_ADMIN_TOKENS}
+      MDM_ADMIN_TOKENS: ${MDM_ADMIN_TOKENS:-}      # optional; the first-run wizard makes the first Owner
       MDM_PUBLIC_URL: ${MDM_PUBLIC_URL:-}          # e.g. https://mdm.example:8443
       MDM_CONSOLE_URL: ${MDM_CONSOLE_URL:-}        # e.g. https://mdm.example
       MDM_TLS_NAMES: ${MDM_TLS_NAMES:-}            # e.g. mdm.example
@@ -115,13 +116,12 @@ volumes:
 # mdm.env (example values; make your own)
 MDM_DB_PASSWORD=<random>
 MDM_KEK=kek-1:<base64url of 32 random bytes>        # e.g. kek-1:$(openssl rand 32 | basenc --base64url | tr -d =)
-MDM_ADMIN_TOKENS=<random, 32+ characters>
 MDM_PUBLIC_URL=https://mdm.example:8443
 
 docker compose --env-file mdm.env up -d               # or: podman compose --env-file mdm.env up -d
 ```
 
-Then open `http://<host>:8080`, sign in with the admin token ([web admin guide](https://github.com/yplo/mydm/blob/main/docs/WEB-ADMIN.md)), then set up the offline trust root, signing keys and certificates ([server README, "Keys and secrets"](https://github.com/yplo/mydm/blob/main/server/README.md#keys-and-secrets)). The published image already carries the publisher's agent-index key, so **Settings → Agent and server updates** can fetch agent packages from GitHub releases when staging is connected; offline sites use the `-agents` image or upload a bundle from the release page.
+Then open `http://<host>:8080`: a new installation shows the **first-run wizard**, which asks for the setup code from the container's log and creates the first administrator ([first start guide](https://github.com/yplo/mydm/blob/main/docs/FIRST-RUN.md#the-first-run-wizard)). Sign in with that account ([web admin guide](https://github.com/yplo/mydm/blob/main/docs/WEB-ADMIN.md)), then set up the offline trust root, signing keys and certificates ([server README, "Keys and secrets"](https://github.com/yplo/mydm/blob/main/server/README.md#keys-and-secrets)). The published image already carries the publisher's agent-index key, so **Settings → Agent and server updates** can fetch agent packages from GitHub releases when staging is connected; offline sites use the `-agents` image or upload a bundle from the release page.
 
 ## The -agents image for offline sites
 
@@ -152,7 +152,7 @@ docker run -d --name mydm-db --network mydm --restart unless-stopped \
   -v mydm-pgdata:/var/lib/postgresql/data docker.io/library/postgres:17
 docker run -d --name mydm --network mydm --restart unless-stopped \
   -e MDM_DATABASE_URL="postgres://mdm:$MDM_DB_PASSWORD@mydm-db:5432/mdm" \
-  -e MDM_KEK -e MDM_ADMIN_TOKENS -e MDM_PUBLIC_URL -e MDM_DEVICE_TLS_LISTEN=0.0.0.0:8443 \
+  -e MDM_KEK -e MDM_PUBLIC_URL -e MDM_DEVICE_TLS_LISTEN=0.0.0.0:8443 \
   -p 8080:8080 -p 8081:8081 -p 8443:8443 -p 8883:8883 \
   -v mydm-data:/var/lib/mdm ghcr.io/yplo/mydm:latest
 ```

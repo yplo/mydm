@@ -3,11 +3,13 @@
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // SAML 2.0 single sign-on settings (docs/design/identity-sso-and-sign-in-security.md, "SAML 2.0"):
 // the identity provider's metadata, attribute names, role mappings, its certificates, and MyDM's
-// own signing keys with their change (prepare next, activate, retire).
+// own signing keys with their change (prepare next, activate, retire), which also open encrypted
+// assertions.
 
 import { useState } from "react";
 import { api } from "./api";
-import { useLoad, fail, type Flash } from "./pages";
+import { useLoad, type Flash } from "./pages";
+import { heldOrFail, roleApi, RoleHeldError } from "./roleRequests";
 import { KeyRound, RefreshCw, ShieldCheck } from "lucide-react";
 import { Note, Status } from "./ui";
 import { fmtDateTime, t } from "./i18n";
@@ -38,6 +40,8 @@ interface SamlProvider {
   user_id_attribute: string;
   email_attribute: string;
   name_attribute: string;
+  /** Absent from an older server. */
+  assertion_encryption?: string;
 }
 
 interface SpKey {
@@ -68,6 +72,7 @@ interface Form {
   groups_attribute: string;
   roles_attribute: string;
   subject_mode: string;
+  assertion_encryption: string;
   certificates: string;
   maps: Mapping[];
 }
@@ -97,6 +102,7 @@ export function SamlSso({ onSaved }: { onSaved: () => void }) {
     groups_attribute: p?.groups_attribute ?? "groups",
     roles_attribute: p?.roles_attribute ?? "roles",
     subject_mode: p?.subject_mode ?? "sub",
+    assertion_encryption: p?.assertion_encryption ?? "accept",
     certificates: "",
     maps: p?.role_mappings ?? [{ group: "", role: "read_only" }],
   };
@@ -109,7 +115,8 @@ export function SamlSso({ onSaved }: { onSaved: () => void }) {
       setMsg(done);
       reload();
     } catch (e) {
-      setMsg(fail(e));
+      if (e instanceof RoleHeldError) setForm(null);
+      setMsg(heldOrFail(e));
     }
   };
   const save = () =>
@@ -118,7 +125,7 @@ export function SamlSso({ onSaved }: { onSaved: () => void }) {
         .split(/(?=-----BEGIN CERTIFICATE-----)/)
         .map((c) => c.trim())
         .filter(Boolean);
-      await api.put("/saml", {
+      await roleApi.put("/saml", {
         metadata_url: f.metadata_url.trim() || undefined,
         metadata_xml: f.metadata_url.trim() ? undefined : f.metadata_xml || undefined,
         idp_entity_id: f.idp_entity_id.trim() || undefined,
@@ -130,6 +137,7 @@ export function SamlSso({ onSaved }: { onSaved: () => void }) {
         groups_attribute: f.groups_attribute.trim(),
         roles_attribute: f.roles_attribute.trim(),
         subject_mode: f.subject_mode,
+        assertion_encryption: f.assertion_encryption,
         certificates: manual,
         role_mappings: f.maps.filter((m) => m.group.trim()),
       });
@@ -145,12 +153,18 @@ export function SamlSso({ onSaved }: { onSaved: () => void }) {
     ["groups_attribute", t("Groups attribute"), ""],
     ["roles_attribute", t("Roles attribute"), ""],
   ];
+  const encryption: Record<string, string> = {
+    accept: t("Accept them when they come"),
+    offer: t("Offer MyDM's certificate in its metadata"),
+    require: t("Require them, refuse plain ones"),
+  };
   const changes = formChanges(base, f, {
     metadata_url: t("Metadata URL"),
     metadata_xml: t("Or paste the metadata XML"),
     idp_entity_id: t("Identity provider's entity ID"),
     ...Object.fromEntries(text.map(([k, label]) => [k, label])),
     subject_mode: { label: t("Person is keyed by"), text: (v) => (v === "entra_oid" ? t("Entra ID tenant and object ID") : t("User ID attribute or NameID")) },
+    assertion_encryption: { label: t("Encrypted assertions"), text: (v) => encryption[String(v)] ?? String(v) },
     certificates: t("Extra identity provider certificates (PEM)"),
     maps: { label: t("Group → role"), text: (v) => mappingsText(v, groups) },
   });
@@ -160,7 +174,7 @@ export function SamlSso({ onSaved }: { onSaved: () => void }) {
     <>
       {err && <Note tone="bad">{err}</Note>}
       <p className="muted">
-        {t("Give your identity provider MyDM's metadata, or its entity ID, ACS URL and signing certificate below. MyDM starts every sign-in itself; answers must be signed and not encrypted.")}{" "}
+        {t("Give your identity provider MyDM's metadata, or its entity ID, ACS URL and signing certificate below. MyDM starts every sign-in itself; answers must be signed and may also be encrypted.")}{" "}
         <a href={data?.metadata_path ?? "/api/v1/saml/metadata"} target="_blank" rel="noreferrer">
           {t("MyDM's SAML metadata")}
         </a>
@@ -191,6 +205,17 @@ export function SamlSso({ onSaved }: { onSaved: () => void }) {
           <option value="sub">{t("User ID attribute or NameID")}</option>
           <option value="entra_oid">{t("Entra ID tenant and object ID")}</option>
         </select>
+      </label>
+      <label className="field">
+        <span className="label">{t("Encrypted assertions")}</span>
+        <select value={f.assertion_encryption} onChange={(e) => set({ assertion_encryption: e.target.value })}>
+          {Object.entries(encryption).map(([k, label]) => (
+            <option key={k} value={k}>
+              {label}
+            </option>
+          ))}
+        </select>
+        <span className="muted small-text">{t("Requiring them locks people out until your identity provider encrypts. Assertions encrypted with AES-CBC (Entra ID, AD FS) are accepted only when the whole response is signed too.")}</span>
       </label>
       <label className="field">
         <span className="label">{t("Extra identity provider certificates (PEM)")}</span>
@@ -249,7 +274,10 @@ export function SamlSso({ onSaved }: { onSaved: () => void }) {
           <h3>
             <KeyRound size={16} aria-hidden="true" /> {t("MyDM's signing keys")}
           </h3>
-          <p className="muted">{t("Identity providers that check request signatures need the next certificate before you activate it.")}</p>
+          <p className="muted">
+            {t("Identity providers that check request signatures need the next certificate before you activate it.")}{" "}
+            {t("These keys also open encrypted assertions. Retire an old key only once your identity provider encrypts to the new certificate.")}
+          </p>
           <table>
             <thead>
               <tr>

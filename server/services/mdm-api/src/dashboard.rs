@@ -13,7 +13,8 @@
 //! its list, devices in the caller's groups only) and recently failed commands (`commands_failed`,
 //! also `GET /api/v1/commands/failed`). A part left out is not the caller's to see, never zero,
 //! with one exception: an approval kind whose two-admin rule is off (`vault.approval_required`,
-//! `settings.two_admin`, `devices.replace_approval`) is left out while nothing of that kind waits.
+//! `settings.two_admin`, `roles.two_admin`, `devices.replace_approval`) is left out while nothing of
+//! that kind waits.
 
 use crate::AppState;
 use axum::{
@@ -108,6 +109,8 @@ pub const APPROVAL_PERMISSIONS: &[(&str, &str)] = &[
     ("script", "script.approve"),
     ("reconnect", "device.reconnect"),
     ("replacement", "device.replace"),
+    ("keys", "key.view"),
+    ("roles", "role.manage"),
 ];
 
 /// Approval kinds that only exist while a two-admin rule is on: with the rule off nothing new
@@ -115,7 +118,12 @@ pub const APPROVAL_PERMISSIONS: &[(&str, &str)] = &[
 pub fn switched_off(kind: &str, v: &mdm_db::settings::Values) -> bool {
     match kind {
         "credential_view" => !v.bool("vault.approval_required"),
-        "settings" => !v.bool("settings.two_admin"),
+        // Turning `keys.two_admin` or `roles.two_admin` off is such a request too.
+        "settings" => {
+            !v.bool("settings.two_admin") && !v.bool("keys.two_admin") && !v.bool("roles.two_admin")
+        }
+        "keys" => !v.bool("keys.two_admin"),
+        "roles" => !v.bool("roles.two_admin"),
         "replacement" => v.str("devices.replace_approval") != "required",
         _ => false,
     }
@@ -304,7 +312,7 @@ mod tests {
                 "reconnect"
             ]
         );
-        assert_eq!(visible_kinds(|p| Role::Owner.grants(p)).len(), 8);
+        assert_eq!(visible_kinds(|p| Role::Owner.grants(p)).len(), 10);
     }
 
     fn row(platform: &str, compliance: Option<&str>, seen: &str, devices: i64) -> db::DeviceCount {

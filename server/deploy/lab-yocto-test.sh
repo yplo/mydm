@@ -22,7 +22,8 @@ KAS_IMAGE=${KAS_IMAGE:-ghcr.io/siemens/kas/kas:latest}
 VOLUME=mydm-yocto
 QEMU=mydm-yocto-qemu
 SSH_PORT=${SSH_PORT:-2222}
-VERSION=${MDM_AGENT_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/server/Cargo.toml" | head -1)}
+VERSION=${MDM_AGENT_VERSION:-$(cd "$ROOT" && sh scripts/server-version.sh)}
+VERSION=${VERSION%%+*} # devices show the date alone
 
 to_wsl() { d=$(printf %s "$1" | cut -c2 | tr 'A-Z' 'a-z'); echo "/mnt/$d$(printf %s "$1" | cut -c3-)"; }
 case "$(uname -s)" in

@@ -125,6 +125,21 @@ pub struct Snapshot {
     /// What the status page should warn about backups (`BackupView::warning`), if anything.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub backup_warning: Option<String>,
+    /// Set when stored secrets need a key-encryption key that `MDM_KEK` lacks (`MDM-KEK` lines,
+    /// see `parse_kek`). Never which key or how much: the page is public.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keys_warning: Option<String>,
+}
+
+/// What the status page says while a key-encryption key is missing.
+const KEYS_WARNING: &str = "A key is missing from MDM_KEK: some stored secrets can't be used. The server log says which one.";
+
+/// `MDM-KEK {"state":"ok"|"missing"}` from `mdm-api`'s standard output
+/// (`mdm_api::kek_rewrap`): whether a key is missing. Anything else is `None`.
+pub fn parse_kek(line: &str) -> Option<bool> {
+    let json = line.trim().strip_prefix("MDM-KEK ")?;
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    Some(v["state"].as_str()? == "missing")
 }
 
 /// How backups stand, as `mdm-api` reports it (docs/design/backup-upgrade-and-rollback.md): only
@@ -208,6 +223,7 @@ struct Inner {
     /// Until when the host updater may read the version without a credential.
     update_until: Option<Instant>,
     backup: Option<BackupView>,
+    kek_missing: bool,
 }
 
 /// Longest time the version stays readable for a waiting host updater.
@@ -242,6 +258,7 @@ impl Status {
                     .collect(),
                 update_until: None,
                 backup: None,
+                kek_missing: false,
             })),
             role: role.to_string(),
             tx,
@@ -269,6 +286,7 @@ impl Status {
             log: i.log.iter().cloned().collect(),
             backup: i.backup.clone(),
             backup_warning: i.backup.as_ref().and_then(|b| b.warning(now())),
+            keys_warning: i.kek_missing.then(|| KEYS_WARNING.to_string()),
         }
     }
 
@@ -328,6 +346,17 @@ impl Status {
                 push_log(i, format!("Backups: {}", b.state));
             }
             i.backup = Some(b);
+        })
+        .await;
+    }
+
+    /// Whether stored secrets need a key-encryption key that isn't there; logged on a change.
+    pub async fn kek(&self, missing: bool) {
+        self.update(|i| {
+            if missing && !i.kek_missing {
+                push_log(i, KEYS_WARNING.to_string());
+            }
+            i.kek_missing = missing;
         })
         .await;
     }
@@ -481,6 +510,22 @@ mod tests {
         assert!(s.log.last().unwrap().text.contains("Backups: off"));
         let json = serde_json::to_value(st.snapshot().await).unwrap();
         assert_eq!(json["backup"]["state"], "off");
+    }
+
+    #[tokio::test]
+    async fn missing_key_encryption_key_is_shown() {
+        assert_eq!(parse_kek(r#"MDM-KEK {"state":"ok"}"#), Some(false));
+        assert_eq!(parse_kek(r#"MDM-KEK {"state":"missing"}"#), Some(true));
+        assert!(parse_kek("MDM-KEK {}").is_none());
+        assert!(parse_kek("MDM-KEKS").is_none());
+        let st = Status::new("server", &["mdm-api"]);
+        assert!(st.snapshot().await.keys_warning.is_none());
+        st.kek(true).await;
+        let s = st.snapshot().await;
+        assert!(s.keys_warning.unwrap().contains("MDM_KEK"));
+        assert!(s.log.last().unwrap().text.contains("MDM_KEK"));
+        st.kek(false).await;
+        assert!(st.snapshot().await.keys_warning.is_none());
     }
 
     #[test]

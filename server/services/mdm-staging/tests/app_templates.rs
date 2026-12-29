@@ -553,3 +553,223 @@ async fn runtime_template_installs_each_line(pool: PgPool) {
     }
     let _ = std::fs::remove_dir_all(&content);
 }
+
+/// A template of the admin's own (docs/design/application-templates-pre-approved-app-bundles.md,
+/// "Build spec: own templates"): made, checked, exported, imported, changed and deleted; applied
+/// like a built-in one; and what a group got stays as it was applied, whatever happens to the
+/// template afterwards.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn own_templates_apply_and_groups_keep_what_they_got(pool: PgPool) {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let content = std::env::temp_dir().join(format!("mdm-staging-test-{}", uuid::Uuid::now_v7()));
+    let state = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+        .with_kek(Kek::parse(&Kek::generate_spec("kek-1")).unwrap())
+        .with_content(mdm_content::ContentStore::new(&content))
+        .with_app_templates(vec![template()]);
+    let app = mdm_api::router(state.clone());
+    signing_ready(&app).await;
+    let staging = mdm_staging::Staging {
+        pool: common::staging_role_pool(&pool).await,
+        tenant_id: DEFAULT_TENANT_ID,
+        store: mdm_content::ContentStore::new(&content),
+        feed_keys: vec![],
+        max_bytes: 10 << 20,
+        egress: Default::default(),
+    };
+    let url = serve_repo().await;
+    let (s, feed) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/app-feeds",
+        Some(json!({"name": "test repo", "kind": "apt", "url": url,
+                    "options": {"suite": "stable", "components": ["main"], "architecture": "amd64",
+                                "signed_by": std::fs::read_to_string(format!("{FIXTURE}/key.asc")).unwrap()}})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{feed}");
+    assert_eq!(staging.refresh_indexes(Utc::now()).await.unwrap(), 1);
+    let (_, g) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/device-groups",
+        Some(json!({"name": "Finance"})),
+    )
+    .await;
+    let gid = g["id"].as_str().unwrap().to_string();
+    const ALL: &str = "/api/v1/app-templates";
+    const OURS: &str = "/api/v1/app-templates/own-our-tools";
+
+    // Making one: its name must be free and its feeds known.
+    let mut t = json!({
+        "app_template_format": 1, "name": "Our tools", "category": "development",
+        "licensing": "other", "description": "",
+        "apps": [{"key": "hello", "name": "Hello", "homepage": "", "licence": "",
+                  "licence_kind": "other", "group": "", "feeds": ["test repo"],
+                  "linux": {"apt": ["hello"]}}]
+    });
+    let (s, made) = admin(&app, Method::POST, ALL, Some(t.clone())).await;
+    assert_eq!(s, StatusCode::CREATED, "{made}");
+    assert_eq!(
+        (made["id"].as_str(), made["own"].as_bool()),
+        (Some("own-our-tools"), Some(true))
+    );
+    assert_eq!(made["revision"], 1);
+    let (_, list) = admin(&app, Method::GET, ALL, None).await;
+    assert_eq!(
+        (list[0]["own"].as_bool(), list[1]["own"].as_bool()),
+        (Some(false), Some(true)),
+        "{list}"
+    );
+    for (name, feed, want) in [
+        ("OUR tools", "test repo", StatusCode::CONFLICT),
+        ("Test tools", "test repo", StatusCode::CONFLICT),
+        ("More", "https://packages.example/", StatusCode::BAD_REQUEST),
+        ("More", "another repo", StatusCode::BAD_REQUEST),
+    ] {
+        let mut x = t.clone();
+        x["name"] = json!(name);
+        x["apps"][0]["feeds"] = json!([feed]);
+        for uri in [ALL.to_string(), format!("{ALL}/import")] {
+            let (s, v) = admin(&app, Method::POST, &uri, Some(x.clone())).await;
+            assert_eq!(s, want, "{uri} {name} {feed}: {v}");
+        }
+    }
+
+    // A built-in one can only be copied.
+    let builtin = format!("{ALL}/test-tools");
+    let (s, _) = admin(&app, Method::PUT, &builtin, Some(t.clone())).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    let (s, _) = admin(&app, Method::DELETE, &builtin, None).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    let draft = format!("{ALL}/draft");
+    let (s, copy) = admin(
+        &app,
+        Method::POST,
+        &draft,
+        Some(json!({"template": "test-tools", "name": "Copy"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{copy}");
+    let (s, v) = admin(&app, Method::POST, ALL, Some(copy["template"].clone())).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    assert_eq!(
+        (v["id"].as_str(), v["apps"].as_u64()),
+        (Some("own-copy"), Some(4))
+    );
+
+    // Exported and imported again: another template; unknown fields are named, not kept.
+    let (_, mut file) = admin(&app, Method::GET, OURS, None).await;
+    assert_eq!(file["app_template_format"], 1);
+    file["name"] = json!("From a file");
+    file["apps"][0]["feed_url"] = json!("https://packages.example/");
+    let (s, v) = admin(
+        &app,
+        Method::POST,
+        &format!("{ALL}/import"),
+        Some(file.clone()),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    assert_eq!(v["template"]["id"], "own-from-a-file");
+    assert_eq!(v["ignored"], json!(["apps[0].feed_url"]));
+    file["app_template_format"] = json!(2);
+    let (s, _) = admin(&app, Method::POST, &format!("{ALL}/import"), Some(file)).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    // Applied like the built-in ones.
+    let (s, v) = admin(
+        &app,
+        Method::POST,
+        &format!("{OURS}/apply"),
+        Some(json!({"group_id": gid})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(outcome(&v, "hello", "apt")["result"], "added");
+    let pid = v["policy_id"].as_str().unwrap().to_string();
+
+    // Changed: the group stays as it is, and the difference is shown.
+    t["category"] = json!("games");
+    t["apps"] = json!([{"key": "ghost", "name": "Ghost", "homepage": "", "licence": "",
+                        "licence_kind": "other", "group": "", "linux": {"apt": ["ghost-tool"]}}]);
+    for (revision, want) in [
+        ("7", StatusCode::PRECONDITION_FAILED),
+        ("1", StatusCode::OK),
+    ] {
+        let req = Request::builder()
+            .method(Method::PUT)
+            .uri(OURS)
+            .header(header::AUTHORIZATION, format!("Bearer {ADMIN}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::IF_MATCH, format!("\"{revision}\""))
+            .body(Body::from(t.to_string()))
+            .unwrap();
+        assert_eq!(app.clone().oneshot(req).await.unwrap().status(), want);
+    }
+    let (s, d) = admin(&app, Method::GET, &format!("{OURS}/groups"), None).await;
+    assert_eq!(s, StatusCode::OK, "{d}");
+    assert_eq!(d[0]["group_name"], "Finance");
+    assert_eq!(
+        (d[0]["revision"].as_i64(), d[0]["current_revision"].as_i64()),
+        (Some(1), Some(2))
+    );
+    assert_eq!(d[0]["added"], json!([{"key": "ghost", "name": "Ghost"}]));
+    assert_eq!(d[0]["removed"], json!([{"key": "hello", "name": "Hello"}]));
+
+    // Deleted: what waits is still offered, as the template was when it was applied.
+    let (s, _) = admin(&app, Method::DELETE, OURS, None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (s, _) = admin(&app, Method::GET, OURS, None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let now = Utc::now();
+    staging.poll_due(now).await.unwrap();
+    let sum = mdm_api::app_updates::run_engine(&state, now + Duration::days(60))
+        .await
+        .unwrap();
+    assert_eq!(sum.template_apps_offered, 1, "{sum:?}");
+    let (_, pv) = admin(
+        &app,
+        Method::GET,
+        &format!("/api/v1/policies/{pid}/versions/1"),
+        None,
+    )
+    .await;
+    let p: PolicyVersion = serde_json::from_value(pv["policy"].clone()).unwrap();
+    assert_eq!(p.settings[0].id, "tpl-own-our-tools-hello");
+    assert_eq!(p.settings[0].value["category"], "Development");
+
+    // Its name is free again, its ID isn't: a new template never takes over the group.
+    let (s, v) = admin(&app, Method::POST, ALL, Some(t)).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    assert_eq!(v["id"], "own-our-tools-2");
+
+    // A draft of what the group's App Store offers; the built-in template knows the app.
+    let (s, v) = admin(&app, Method::POST, &draft, Some(json!({"group_id": gid}))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["skipped"], json!([]));
+    let a = &v["template"]["apps"][0];
+    assert_eq!(a["licence"], "GPL-3.0-or-later", "{v}");
+    assert_eq!(a["linux"], json!({"apt": ["hello"]}));
+    assert_eq!(a["feeds"], json!(["test repo"]));
+    let (s, _) = admin(
+        &app,
+        Method::POST,
+        &draft,
+        Some(json!({"group_id": gid, "template": "test-tools"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    let actions: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT action FROM audit_log WHERE action LIKE 'app\\_template.%' ORDER BY action",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        actions,
+        ["applied", "created", "deleted", "imported", "updated"]
+            .map(|a| format!("app_template.{a}"))
+    );
+    let _ = std::fs::remove_dir_all(&content);
+}

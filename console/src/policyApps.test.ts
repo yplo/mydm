@@ -5,7 +5,8 @@
 import { describe, expect, it } from "vitest";
 import type { CatalogApp } from "./apps";
 import type { Setting } from "./api";
-import { APP_CASES, modeOf, modesFor, outcome, withMode } from "./policyAppRow";
+import { APP_CASES, modeOf, modesFor, outcome, withLeave, withMode } from "./policyAppRow";
+import { mayLeave } from "./bulkDialogs";
 import { isPublished, removedApps, waitingApps, waitingCounts, waitingState } from "./policyApps";
 
 type Waiting = NonNullable<CatalogApp["waiting_policies"]>[number];
@@ -106,6 +107,14 @@ describe("the mode of an app", () => {
     expect(remove.value).toMatchObject({ action: "remove" });
     for (const s of [install, store, upgrade, remove]) expect(withMode(s, modeOf(s)!)).toEqual(s);
   });
+  it("keeps copies installed by hand only where the mode would change them", () => {
+    const left = withLeave(install, true);
+    expect(left.value).toEqual({ ...(install.value as object), leave_manual_copies: true });
+    expect(withMode(left, "upgrade").value).toMatchObject({ leave_manual_copies: true });
+    expect(withMode(left, "store").value).not.toHaveProperty("leave_manual_copies");
+    expect(withMode(left, "remove").value).not.toHaveProperty("leave_manual_copies");
+    expect(withLeave(left, false)).toEqual(install);
+  });
   it("offers Remove only where the agent can do it", () => {
     expect(modesFor(install)).toContain("remove");
     expect(modesFor(setting("desktop.applications@1", { ...pkg, format: "exe", action: "install" }))).not.toContain("remove");
@@ -116,5 +125,16 @@ describe("the mode of an app", () => {
     expect(modesFor(setting("desktop.runtime@1", pkg))).toEqual([]);
     expect(modeOf(setting("android.applications@1", { installType: "KIOSK" }))).toBeNull();
     expect(withMode(setting("android.applications@1", { installType: "FORCE_INSTALLED" }), "store").value).toEqual({ installType: "AVAILABLE" });
+  });
+});
+
+describe("copies installed by hand, for several apps", () => {
+  const app = (platform: string, feed_kind: string) => ({ id: "a", name: "A", platform, sources: [{ feed_kind }] }) as unknown as Parameters<typeof mayLeave>[0];
+  it("is a choice for Windows and Linux packages that are installed or upgraded", () => {
+    expect(mayLeave(app("windows", "winget_github"), "upgrade")).toBe(true);
+    expect(mayLeave(app("linux", "apt"), "install")).toBe(true);
+    expect(mayLeave(app("windows", "winget_github"), "store")).toBe(false);
+    expect(mayLeave(app("freebsd", "freebsd"), "upgrade")).toBe(false);
+    expect(mayLeave(app("android", "fdroid"), "install")).toBe(false);
   });
 });

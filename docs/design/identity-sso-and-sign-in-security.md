@@ -10,7 +10,9 @@ Design of identity in MyDM: the identity providers people sign in with (OIDC and
 - [SAML or OIDC: where each fits](#saml-or-oidc-where-each-fits)
 - [One web sign-in for every device flow (the sign-in broker)](#one-web-sign-in-for-every-device-flow-the-sign-in-broker)
 - [Admin console](#admin-console)
+  - [Client certificate at the identity provider](#client-certificate-at-the-identity-provider)
 - [SAML 2.0](#saml-20)
+  - [Encrypted assertions](#encrypted-assertions)
 - [Device enrollment](#device-enrollment)
 - [Windows sign-in](#windows-sign-in)
 - [Linux sign-in](#linux-sign-in)
@@ -61,7 +63,8 @@ Design of identity in MyDM: the identity providers people sign in with (OIDC and
 | Identity providers table (`identity_providers`, kind `oidc`; `oidc_providers` before), Entra-specific claims (`tid` + `oid` as the person, app roles, group overage read from Microsoft Graph) | **Built**, branch `feature/identity-providers` | `server/services/mdm-api/src/oidc.rs`, migration `20261205001100_identity_providers` |
 | Sign-in broker: page `/s/<code>`, sign-in requests and one-time tickets, enrollment for the person who signs in (desktop loopback and headless code with QR), device user created from the IdP person | **Built**, branch `feature/signin-broker` (Android Custom Tab not yet) | `server/services/mdm-api/src/signin_page.rs`, `server/services/mdm-device/src/signin.rs`, `agent/mdm-agent/src/signin_broker.rs`, contract §34 |
 | Second factors at the OS sign-in: holders, factors, recovery codes, device routes, admin reset (server part); agent, tray, `pam_mydm`, credential provider and console to follow | **Partly built**, branch `feature/signin-factors` | `server/services/mdm-device/src/factors.rs`, `server/services/mdm-api/src/signin_factors.rs`, `server/crates/mdm-core/src/signin_factor.rs`, contract §35 |
-| SAML, the Graph connector beyond overage (certificates, user and group sync) | None | this document |
+| Client certificate instead of the client secret at the OIDC provider (`private_key_jwt`), for sign-in and the Graph lookup | **Built**, branch `feature/entra-certificate-credential` | "Client certificate at the identity provider" below, `server/services/mdm-api/src/oidc_client_key.rs`, migration `20261228000300` |
+| The Graph connector beyond overage and the [daily check of groups](user-groups.md#the-daily-check-at-the-directory) (user and group sync) | None | this document |
 
 ## SAML or OIDC: where each fits
 
@@ -94,9 +97,45 @@ This is one code path for both protocols, it needs no browser on the device, and
   - Key users by **`tid` + `oid`** for Entra (Entra's `sub` differs per app, `oid` is the same in every app, so the console, enrollment and the Linux and Windows accounts all name the same person). Other providers keep `iss` + `sub`.
   - **App roles** (`roles` claim) as the recommended mapping for Entra: no group overage, names instead of object IDs. Group object IDs keep working.
   - **Group overage:** when Entra leaves groups out (`_claim_names` / `hasgroups`), read them from Microsoft Graph (`/users/{oid}/transitiveMemberOf`) with the optional Graph connector (client credentials, certificate preferred), or refuse the sign-in with a clear message if no connector is set.
-- **SAML 2.0 service provider** (new provider kind): SP-initiated sign-in only (no IdP-initiated, which can't be bound to a request), AuthnRequest by HTTP-Redirect, Response by HTTP-POST to `/api/v1/saml/acs`; metadata imported from URL or XML and refreshed daily; signed Response or Assertion required, encrypted assertions not supported yet ([SAML 2.0](#saml-20)); attribute mapping for user ID (persistent NameID or a named attribute, for Entra `http://schemas.microsoft.com/identity/claims/objectidentifier`), email, display name and groups; groups map to roles exactly as OIDC groups do. Single logout is out of scope (sessions stay short, 12 hours, as today). The SP's signing key and the IdP's certificates go in the key inventory with expiry warnings and two certificates accepted during a change.
+- **SAML 2.0 service provider** (new provider kind): SP-initiated sign-in only (no IdP-initiated, which can't be bound to a request), AuthnRequest by HTTP-Redirect, Response by HTTP-POST to `/api/v1/saml/acs`; metadata imported from URL or XML and refreshed daily; signed Response or Assertion required, [encrypted assertions](#encrypted-assertions) accepted; attribute mapping for user ID (persistent NameID or a named attribute, for Entra `http://schemas.microsoft.com/identity/claims/objectidentifier`), email, display name and groups; groups map to roles exactly as OIDC groups do. Single logout is out of scope (sessions stay short, 12 hours, as today). The SP's signing key and the IdP's certificates go in the key inventory with expiry warnings and two certificates accepted during a change.
 - **Step-up** works with SAML through `ForceAuthn="true"` and a check of `AuthnInstant`.
 - Local accounts and the break-glass owner keep working beside both.
+
+### Client certificate at the identity provider
+
+At the token endpoint MyDM proves itself with the client secret, or with a key of its own: `private_key_jwt` (OpenID Connect Core §9, RFC 7523). It is for any OpenID provider that takes it; Microsoft recommends a certificate over a secret for Entra ID. Both token requests use the method in use: the code exchange of a sign-in and the client-credentials token for Microsoft Graph (group overage).
+
+**Key.** RSA-2048, made on the server, `kid` `oidc-client-N`, in `secret_keys` (purpose `oidc_client`): PKCS #1 sealed under the KEK with the AAD `oidc_client:<tenant>:<kid>` and re-wrapped with it at start, plus a self-signed certificate of 730 days. No route returns the private half. The admin uploads the certificate; a provider that takes a JWK set instead gets `public_jwk` from the API.
+
+**Assertion.** `iss` = `sub` = client ID, `aud` = the token endpoint of the discovery document, `jti` random, `iat` now, `nbf` a minute back (a provider's clock may be behind), `exp` 5 minutes on. A new one per request, never logged or returned; what the provider says about an error is shown only without anything that looks like a JWT. Header:
+
+| Field | Value | Why |
+| --- | --- | --- |
+| `alg` | `PS256`; `RS256` only where the discovery document's `token_endpoint_auth_signing_alg_values_supported` lists it and not `PS256` | Entra ID asks for PS256 with a SHA-256 thumbprint |
+| `x5t#S256` | base64url SHA-256 of the certificate (DER) | How Entra ID finds the certificate. The SHA-1 `x5t` is its older form and isn't sent |
+| `kid` | `oidc-client-N`, left out for Entra ID (`subject_mode` `entra_oid`, or the issuer's host) | How a provider with a JWK set finds the key; Entra ID never got ours |
+
+**Method.** `identity_providers.client_auth`: `client_secret` (default) or `private_key_jwt`, one at a time. `PUT /api/v1/oidc` with `client_auth` switches; not given, it is kept. The secret stays stored, so switching back needs nothing (and an older release keeps signing in after a roll back). Saving `private_key_jwt` needs an active key, and is refused unless the provider accepts it, whenever the method, issuer, client ID or subject mode changes. Other changes (role mappings) are saved without asking the provider.
+
+**Test.** A client-credentials request with the key: a token means accepted, `invalid_client` or `401` refused. A provider that doesn't give clients such tokens is asked to exchange a made-up code instead: it must check the client first (RFC 6749 §4.1.3), so `invalid_grant` means accepted. Anything else is `unclear`, and counts as not accepted when switching.
+
+```mermaid
+stateDiagram-v2
+    [*] --> next: Make a key (next_key)
+    next --> active: Activate
+    active --> retiring: another key activated
+    retiring --> active: Activate again (going back)
+    next --> retired: Retire
+    retiring --> retired: Retire
+    active --> retired: Retire, only while the client secret is in use
+    retired --> [*]: private half deleted
+```
+
+`mdm_db::oidc_client_keys` moves the status. While `private_key_jwt` is in use, a key is activated only after the provider accepted it. At most one key is `active` and one `next` (unique index); changes of keys and method lock the provider's row.
+
+**Routes** (`token.manage`; changes audited as `oidc.client_key.created`, `.activated`, `.retired`): `GET /api/v1/oidc/client-keys`, `POST …/next`, `POST …/{kid}/test`, `…/activate`, `…/retire`.
+
+**Expiry.** `GET /api/v1/pki/health` names the certificate in use (`oidc_client`), and the console warns on every page within `pki.cert_warn_days` (default 30); the key table shows the date in red. When a provider refuses the certificate, the person signing in is told that and where an Owner fixes it.
 
 ## SAML 2.0
 
@@ -107,14 +146,14 @@ Build spec for step 6 (branch `feature/saml-sp`, merged 6 Dec 2026; security pat
 - **Strict XML** (`xml.rs`): no DTD (so no entities of any kind), no processing instructions, only the five predefined entities and character references, undeclared prefixes refused, one root, at most 512 KB and 48 levels. Line ends and attribute whitespace are normalised as an XML processor must. Comments are dropped and the text around them joined, so a comment inside a signed value can't cut what MyDM reads short.
 - **Exclusive canonicalization without comments** only (`c14n.rs`, with the `InclusiveNamespaces` prefix list), checked against the W3C examples.
 - **Signatures** (`dsig.rs`): the `Signature` must be a direct child of the `Response` or `Assertion` it signs, with exactly one `Reference` to that element's `ID`, the transforms enveloped-signature then exclusive canonicalization, a SHA-256 or SHA-512 digest, and RSA-SHA256, RSA-SHA512 or ECDSA-P256-SHA256 (SHA-1 refused; RSA keys under 2048 bits refused). The key comes only from the identity provider's configured certificates, never from `KeyInfo`.
-- **Response rules** (`response.rs`): every `ID` in the document unique; exactly one `Assertion`, directly inside the `Response`; no `EncryptedAssertion`, `EncryptedID` or `EncryptedAttribute` (refused with a message to turn assertion encryption off: the browser carries the assertion over TLS either way); the response, the assertion or both signed, and every signature present must verify; values read only from the verified elements. `Destination` is the ACS URL, `InResponseTo` the request MyDM sent (on the response and on the bearer `SubjectConfirmationData`), `Recipient` the ACS URL, `Issuer` the identity provider's entity ID (response, when present, and assertion), every `AudienceRestriction` names MyDM's entity ID, `NotBefore` / `NotOnOrAfter` of the conditions and the confirmation with **2 minutes of skew**, status `Success` (otherwise the status code is shown). Step-up and the sign-in broker send `ForceAuthn="true"`, and the `AuthnInstant` must not be older than the request.
+- **Response rules** (`response.rs`): every `ID` in the document unique; exactly one `Assertion`, directly inside the `Response`; an `EncryptedAssertion` is opened first ([Encrypted assertions](#encrypted-assertions)), `EncryptedID` and `EncryptedAttribute` are refused; the response, the assertion or both signed, and every signature present must verify; values read only from the verified elements. `Destination` is the ACS URL, `InResponseTo` the request MyDM sent (on the response and on the bearer `SubjectConfirmationData`), `Recipient` the ACS URL, `Issuer` the identity provider's entity ID (response, when present, and assertion), every `AudienceRestriction` names MyDM's entity ID, `NotBefore` / `NotOnOrAfter` of the conditions and the confirmation with **2 minutes of skew**, status `Success` (otherwise the status code is shown). Step-up and the sign-in broker send `ForceAuthn="true"`, and the `AuthnInstant` must not be older than the request.
 - **Replay cache:** table `saml_assertions_seen` (tenant, issuer, assertion ID, expiry = the confirmation's `NotOnOrAfter`, at most the conditions'); an assertion seen before is refused. On top, each request ID is usable once (the login row is deleted when the response arrives).
 
-**Provider settings.** `identity_providers.kind = 'saml'` (one provider per tenant, as for OIDC; saving SAML replaces OIDC and back). Columns reused: `issuer` = the IdP's entity ID, `client_id` = MyDM's entity ID (default `<console>/api/v1/saml/metadata`), `redirect_uri` = the ACS URL (default `<console>/api/v1/saml/acs`), `groups_claim` and `roles_claim` = the attributes with groups and roles, `role_mappings` as for OIDC, `subject_mode` (`sub` = the user ID attribute or the `NameID`; `entra_oid` = `oid:<tenantid>:<objectidentifier>` from Entra's claims, the same key as OIDC sign-ins of the same person). New columns (migration `20261206001900`): `saml_metadata_url`, `saml_metadata_xml` (as last read), `saml_sso_url`, `saml_idp_certs` (each certificate with its SHA-256, subject, expiry and source `metadata` or `manual`), `saml_metadata_fetched_at`, `saml_metadata_error`, `user_id_attribute` (empty = `NameID`), `email_attribute`, `name_attribute`.
+**Provider settings.** `identity_providers.kind = 'saml'` (one provider per tenant, as for OIDC; saving SAML replaces OIDC and back). Columns reused: `issuer` = the IdP's entity ID, `client_id` = MyDM's entity ID (default `<console>/api/v1/saml/metadata`), `redirect_uri` = the ACS URL (default `<console>/api/v1/saml/acs`), `groups_claim` and `roles_claim` = the attributes with groups and roles, `role_mappings` as for OIDC, `subject_mode` (`sub` = the user ID attribute or the `NameID`; `entra_oid` = `oid:<tenantid>:<objectidentifier>` from Entra's claims, the same key as OIDC sign-ins of the same person). New columns (migration `20261206001900`): `saml_metadata_url`, `saml_metadata_xml` (as last read), `saml_sso_url`, `saml_idp_certs` (each certificate with its SHA-256, subject, expiry and source `metadata` or `manual`), `saml_metadata_fetched_at`, `saml_metadata_error`, `user_id_attribute` (empty = `NameID`), `email_attribute`, `name_attribute`; `saml_assertion_encryption` (migration `20261228000200`).
 
 **Metadata.** Entered as an HTTPS URL or pasted XML. A URL is fetched again **daily** by `mdm-api` (and on **Refresh now**): the certificates from metadata are replaced by the new list (manual ones stay), the change is audited (`saml.metadata_refreshed` with the fingerprints), and a failed fetch keeps the old values and records the error for the console. **Two certificates during a change:** every listed certificate verifies, so an IdP that publishes its next certificate beside the current one changes over without a gap; an admin can also paste a second certificate by hand.
 
-**MyDM's signing key.** AuthnRequests are signed (HTTP-Redirect binding, `SigAlg` RSA-SHA256) with an RSA-2048 key per tenant, kept in `secret_keys` (`purpose = 'saml_sp'`, PKCS #8 sealed under the KEK with the AAD `saml_sp:<tenant>:<kid>`, plus its self-signed certificate, 2 years, and `not_after`). Statuses `next → active → retiring → retired`: the first SAML configuration makes an `active` key `saml-sp-1`; **Prepare next key** makes a `next` one, which MyDM's metadata (`GET /api/v1/saml/metadata`, public) publishes beside the active one; **Activate** makes it active and the old one `retiring` (still published); **Retire** removes the old key's private half. Identity providers that check request signatures need the new certificate before activation; the console says so and warns 30 days before a certificate expires. Every step is audited (`saml.sp_key.created`, `.activated`, `.retired`).
+**MyDM's signing key**, which also opens encrypted assertions. AuthnRequests are signed (HTTP-Redirect binding, `SigAlg` RSA-SHA256) with an RSA-2048 key per tenant, kept in `secret_keys` (`purpose = 'saml_sp'`, PKCS #8 sealed under the KEK with the AAD `saml_sp:<tenant>:<kid>`, plus its self-signed certificate, 2 years, and `not_after`). Statuses `next → active → retiring → retired`: the first SAML configuration makes an `active` key `saml-sp-1`; **Prepare next key** makes a `next` one, which MyDM's metadata (`GET /api/v1/saml/metadata`, public) publishes beside the active one; **Activate** makes it active and the old one `retiring` (still published); **Retire** removes the old key's private half. Identity providers that check request signatures need the new certificate before activation; the console says so and warns 30 days before a certificate expires. Every step is audited (`saml.sp_key.created`, `.activated`, `.retired`).
 
 **Routes.**
 
@@ -123,16 +162,50 @@ Build spec for step 6 (branch `feature/saml-sp`, merged 6 Dec 2026; security pat
 | `GET /api/v1/auth/oidc` | public | Unchanged, plus `saml: true` and `kind` when SAML is configured, so the sign-in page shows its button |
 | `GET /api/v1/auth/saml/login` | public (rate limit "public") | Redirect to the identity provider with a signed AuthnRequest; `RelayState` names the login row (`oidc_logins`, `protocol = 'saml'`, the request ID in `nonce`) |
 | `POST /api/v1/saml/acs` | public (rate limit "sign-in": failures count) | The assertion consumer service: checks the response, then the same role mapping, session, step-up and sign-in broker code as OIDC |
-| `GET /api/v1/saml/metadata` | public (rate limit "public") | MyDM's SP metadata: entity ID, ACS, active and next signing certificates |
-| `GET`/`PUT /api/v1/saml` | `token.manage` (as `/api/v1/oidc`) | Read or save the SAML provider (metadata URL or XML, entity ID when the metadata lists several, attribute names, role mappings, extra certificates) |
+| `GET /api/v1/saml/metadata` | public (rate limit "public") | MyDM's SP metadata: entity ID, ACS, active and next signing certificates, and the active one with `use="encryption"` when the provider's settings offer or require encryption |
+| `GET`/`PUT /api/v1/saml` | `token.manage` (as `/api/v1/oidc`) | Read or save the SAML provider (metadata URL or XML, entity ID when the metadata lists several, attribute names, role mappings, extra certificates, `assertion_encryption`) |
 | `POST /api/v1/saml/refresh` | `token.manage` | Fetch the metadata again now |
 | `GET /api/v1/saml/sp-keys`, `POST /api/v1/saml/sp-keys/next`, `POST /api/v1/saml/sp-keys/{kid}/activate`, `POST /api/v1/saml/sp-keys/{kid}/retire` | `token.manage` | The SP key lifecycle above |
 
 The existing step-up (`accounts.rs`) and the sign-in broker page call the same entry points as before; they send the person to SAML when the tenant's provider is SAML. Audit as for OIDC (`admin.sign_in`, `admin.sign_in_denied`, `admin.step_up`, `admin.step_up_failed`, with `method: saml`), plus `saml.configure`, and `saml.response_refused` with the reason (never the assertion).
 
-**Not in this step:** IdP-initiated sign-in (can't be bound to a request), single logout, encrypted assertions, the artifact binding, signed metadata checks (the metadata comes over HTTPS from the address the admin entered), binding the ACS POST to the browser that started it (the same as the OIDC callback today; a follow-up for both).
+**Not in this step:** IdP-initiated sign-in (can't be bound to a request), single logout, the artifact binding, signed metadata checks (the metadata comes over HTTPS from the address the admin entered), binding the ACS POST to the browser that started it (the same as the OIDC callback today; a follow-up for both).
 
-**Tests:** `mdm-saml` unit and `tests/response.rs` against its test identity provider (every refusal above, including the classic wrapping attacks and a comment inside the `NameID`); `mdm-api` flow tests with the test identity provider (console session, role mapping, step-up, sign-in broker, replay, key rotation, metadata refresh); and a lab run against **Keycloak in a container in SAML mode** with signed requests checked by Keycloak (`server/deploy/lab-saml-keycloak.sh`).
+**Tests:** `mdm-saml` unit and `tests/response.rs` against its test identity provider (every refusal above, including the classic wrapping attacks and a comment inside the `NameID`), `tests/encrypted.rs` for encrypted assertions; `mdm-api` flow tests with the test identity provider (console session, role mapping, step-up, sign-in broker, replay, key rotation, metadata refresh); and a lab run against **Keycloak in a container in SAML mode** with signed requests checked by Keycloak (`server/deploy/lab-saml-keycloak.sh`).
+
+### Encrypted assertions
+
+Built 25 Dec 2026 (branch `feature/saml-encrypted-assertions`; security path: the owner's review is needed). The browser carries the assertion over TLS either way; encryption hides it from the browser, its extensions and logs in between, and some organisations require it. `mdm_saml::xmlenc` opens one shape, and every other rule then runs on the opened assertion as on a plain one.
+
+```mermaid
+flowchart TD
+  A[Response with an EncryptedAssertion] --> B{Response signed?}
+  B -- yes --> C[Verify that signature over the ciphertext]
+  B -- no --> D{AES-GCM?}
+  C -- bad --> R[Refused]
+  C -- good --> E[Try every key that is not retired]
+  D -- no, AES-CBC --> R
+  D -- yes --> E
+  E -- not opened --> R
+  E -- opened --> F[Assertion takes its place in the response]
+  F --> G[All checks of a plain answer, signature included]
+```
+
+| Part | Accepted | Refused |
+| --- | --- | --- |
+| Content | AES-128-GCM and AES-256-GCM; AES-128-CBC and AES-256-CBC only in a signed response | Triple DES and everything else |
+| Key transport | RSA-OAEP: `rsa-oaep-mgf1p` (digest SHA-1 unless SHA-256 is named) and XML Encryption 1.1 `rsa-oaep` (digest and MGF1 with SHA-1 or SHA-256) | RSA PKCS #1 v1.5 (`rsa-1_5`), key wrapping, key agreement, OAEP parameters |
+| Shape | One `EncryptedAssertion` directly in the `Response` and no plain assertion beside it, one `EncryptedData` of type `Element`, one `EncryptedKey` inside its `KeyInfo` | Keys or data found by reference (`RetrievalMethod`, `CipherReference`, a key beside the data), several of either, a second encrypted assertion inside the opened one |
+
+- **AES-CBC only inside a signed response.** CBC doesn't notice changed ciphertext, so a server that decrypts whatever it is sent answers questions about the padding, and the plaintext can be worked out bit by bit (the known attack on XML encryption). Leaving CBC out would leave out Entra ID and AD FS, which encrypt with it. So it is accepted only when the response's own signature, which covers the ciphertext, was verified first: then only the identity provider can choose what is decrypted. Otherwise the refusal says to sign the response too or use AES-GCM. The signature inside the encrypted assertion can't serve for this, since it is checked only after decrypting.
+- **Encryption proves nothing about the sender.** MyDM's certificate is public, so anybody can encrypt to it. A signature by the identity provider on the response or on the opened assertion stays required.
+- **One answer for every failure.** Once a private key is used, a wrong key, changed ciphertext, a bad tag or padding, and text that isn't one assertion within the reader's limits are all "the encrypted assertion can't be opened with MyDM's keys" in the audit log, and the page shows the same words as for any refused answer. Every key is tried and a random content key stands in when none opens. The `rsa` crate's private key operation isn't constant-time (RUSTSEC-2023-0071), so it is blinded, a refused answer takes at least 250 ms, and each try needs a sign-in started here and counts towards the sign-in limit. What the message itself shows (an algorithm or a shape that isn't accepted) keeps its own reason in the audit log.
+- **No key from the message.** The certificate or name an `EncryptedKey` carries is ignored; only MyDM's own keys are tried.
+- **Decrypted text goes through the same strict reader** (`xml::parse_fragment`): no DTD, no XML declaration, the size limit, and the depth counted from where it sits in the response. It inherits the namespaces declared around the `EncryptedAssertion`, as XML encryption intends.
+- **Key.** The RSA key that signs MyDM's requests (`saml-sp-N`) opens the assertions, so there is no new key type. During a change the metadata offers the active certificate, and the `next` and `retiring` keys open answers too: the old key is retired once the identity provider encrypts to the new certificate.
+- **Setting** `assertion_encryption` of the provider: `accept` (default) opens encrypted assertions and says nothing in the metadata, `offer` also lists the certificate with `use="encryption"`, `require` also refuses plain ones. The certificate isn't offered by default because an identity provider that reads the metadata again by itself may start encrypting at once, AD FS with AES-CBC, and lock people out where it doesn't sign the response. The metadata lists only AES-GCM and RSA-OAEP as methods.
+
+**Not covered:** encrypted name IDs and attributes, elliptic-curve keys, and a lab run with a real identity provider (Keycloak with encryption on, Entra ID, AD FS).
 
 ## Device enrollment
 
@@ -373,7 +446,7 @@ Rust-first and fewer services ([Rust-first server](rust-first-server-fewer-servi
 
 ## Security review points
 
-SAML signature wrapping and XML parsing (use a strict, maintained implementation; reject documents with DTDs, more than one Assertion, or unsigned parts referenced by ID; replay cache of assertion IDs until `NotOnOrAfter`; check `InResponseTo`, `Audience`, `Recipient`, `Destination`, 2-minute clock skew), broker phishing (device name and OS on the approval page, short expiry, one ticket per request), credential provider wrapping (no password kept after hand-off, nothing logged), secrets on devices (TOTP seeds sealed, only where needed), offline HOTP reuse across devices, fail-closed behaviour and its recovery paths, RDP and NLA order, exempt accounts.
+SAML signature wrapping and XML parsing (use a strict, maintained implementation; reject documents with DTDs, more than one Assertion, or unsigned parts referenced by ID; replay cache of assertion IDs until `NotOnOrAfter`; check `InResponseTo`, `Audience`, `Recipient`, `Destination`, 2-minute clock skew), opening encrypted assertions (one answer for every failure, AES-CBC only inside a verified response, encryption never taken for a signature), broker phishing (device name and OS on the approval page, short expiry, one ticket per request), credential provider wrapping (no password kept after hand-off, nothing logged), secrets on devices (TOTP seeds sealed, only where needed), offline HOTP reuse across devices, fail-closed behaviour and its recovery paths, RDP and NLA order, exempt accounts.
 
 ## Build order (suggested)
 

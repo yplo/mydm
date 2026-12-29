@@ -4,16 +4,22 @@
 //! Checking a SAML `Response` received by HTTP-POST at the assertion consumer service
 //! (docs/design/identity-sso-and-sign-in-security.md, "SAML 2.0").
 //!
-//! Only what a service provider that starts every sign-in itself needs: one unencrypted assertion,
-//! directly inside the response, signed (the response, the assertion or both; every signature present
+//! Only what a service provider that starts every sign-in itself needs: one assertion,
+//! directly inside the response, plain or encrypted to us, signed (the response, the assertion or both; every signature present
 //! must verify), with `InResponseTo` naming our request on the response and on the bearer
 //! confirmation, `Destination` and `Recipient` our ACS URL, our entity ID in every audience
 //! restriction, and the time conditions within the allowed skew. Values are read only from the
 //! verified elements; IDs must be unique in the document, so nothing can be swapped in beside them.
+//!
+//! An encrypted assertion ([`crate::xmlenc`]) is opened after the response's own signature, if it has
+//! one, was verified over the ciphertext, and put in its place; every rule then runs on the result as
+//! on a plain answer. Encryption never stands in for a signature: anyone can encrypt to our
+//! certificate.
 
 use crate::dsig::{self, Certificate, NS_DS};
+use crate::request::SpKey;
 use crate::xml::{self, Element};
-use crate::Error;
+use crate::{xmlenc, Error};
 use chrono::{DateTime, Duration, Utc};
 
 pub const NS_SAMLP: &str = "urn:oasis:names:tc:SAML:2.0:protocol";
@@ -39,6 +45,10 @@ pub struct Expect<'a> {
     pub now: DateTime<Utc>,
     /// For forced re-authentication (step-up): the sign-in must have happened at or after this.
     pub authn_not_before: Option<DateTime<Utc>>,
+    /// Our keys that may open an encrypted assertion (all that aren't retired yet).
+    pub decrypt_keys: &'a [SpKey],
+    /// Refuse an assertion that isn't encrypted.
+    pub require_encrypted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -62,6 +72,8 @@ pub struct Assertion {
     pub attributes: Vec<Attribute>,
     /// Fingerprint of the certificate that verified the signature.
     pub cert_sha256: String,
+    /// Whether it came encrypted.
+    pub encrypted: bool,
 }
 
 impl Assertion {
@@ -95,30 +107,49 @@ pub fn check_post(saml_response: &str, ex: &Expect) -> Result<Assertion, Error> 
     check(&bytes, ex)
 }
 
-/// Check a response document.
-pub fn check(bytes: &[u8], ex: &Expect) -> Result<Assertion, Error> {
-    let root = xml::parse(bytes)?;
-    if !root.is(NS_SAMLP, "Response") {
-        return Err(Error::Invalid("not a SAML Response".into()));
-    }
-    let all = root.descendants();
-    // IDs must be unique; signatures only where we look for them; exactly one assertion.
+fn unique_ids(all: &[&Element]) -> Result<(), Error> {
     let mut ids = std::collections::HashSet::new();
-    for e in &all {
+    for e in all {
         if let Some(id) = e.attr("ID") {
             if !ids.insert(id) {
                 return Err(rej("an ID appears twice"));
             }
         }
     }
+    Ok(())
+}
+
+/// Check a response document.
+pub fn check(bytes: &[u8], ex: &Expect) -> Result<Assertion, Error> {
+    let mut root = xml::parse(bytes)?;
+    if !root.is(NS_SAMLP, "Response") {
+        return Err(Error::Invalid("not a SAML Response".into()));
+    }
+    let encrypted = xmlenc::has_encrypted(&root);
+    // The certificate that verified the response's own signature. It covers the assertion as sent,
+    // so with an encrypted one it has to be checked before the assertion is opened.
+    let mut resp_cert: Option<String> = None;
+    if encrypted {
+        unique_ids(&root.descendants())?;
+        if let Some(s) = root.child(NS_DS, "Signature")? {
+            resp_cert = Some(dsig::verify_enveloped(&root, s, ex.certs)?);
+        }
+        root = xmlenc::open_in_place(root, ex.decrypt_keys, resp_cert.is_some())?;
+    }
+    let all = root.descendants();
+    // IDs must be unique; signatures only where we look for them; exactly one assertion.
+    unique_ids(&all)?;
     if all.iter().any(|e| e.is(NS_SAML, "EncryptedAssertion")) {
-        return Err(rej(
-            "encrypted assertions aren't supported: turn assertion encryption off for MyDM at the identity provider",
-        ));
+        return Err(rej("an encrypted assertion inside the assertion"));
     }
     let assertions: Vec<&&Element> = all.iter().filter(|e| e.is(NS_SAML, "Assertion")).collect();
     if assertions.len() != 1 {
         return Err(rej("the response must hold exactly one assertion"));
+    }
+    if ex.require_encrypted && !encrypted {
+        return Err(rej(
+            "the assertion isn't encrypted, and MyDM is set to take only encrypted ones",
+        ));
     }
     let assertion = root
         .child(NS_SAML, "Assertion")?
@@ -134,7 +165,10 @@ pub fn check(bytes: &[u8], ex: &Expect) -> Result<Assertion, Error> {
     }
     let mut cert = String::new();
     if let Some(s) = resp_sig {
-        cert = dsig::verify_enveloped(&root, s, ex.certs)?;
+        cert = match resp_cert {
+            Some(c) => c,
+            None => dsig::verify_enveloped(&root, s, ex.certs)?,
+        };
     }
     if let Some(s) = asr_sig {
         cert = dsig::verify_enveloped(assertion, s, ex.certs)?;
@@ -318,5 +352,6 @@ pub fn check(bytes: &[u8], ex: &Expect) -> Result<Assertion, Error> {
         expires,
         attributes,
         cert_sha256: cert,
+        encrypted,
     })
 }

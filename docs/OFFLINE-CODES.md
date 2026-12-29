@@ -167,6 +167,6 @@ The pause's end time shown on the device is worked out from the clock for displa
   before with every console and agent.
 - **Upgrading:** nothing to do by hand and no database migration. On the first start after the update
   the agent converts a pause or lockout an older agent wrote with clock times into time left (a pause
-  at most a day, a lockout at most an hour). See [Upgrading](UPGRADING.md#next-release-not-released-yet).
+  at most a day, a lockout at most an hour). See [Upgrading](UPGRADING.md#261229).
 - **Rolling back:** an older agent ignores the new setting and the break-glass codes; the vault keeps
   the stored codes, which then can't be used.

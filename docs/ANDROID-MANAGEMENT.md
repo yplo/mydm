@@ -100,6 +100,10 @@ user can only **Request** one, with a reason, and sees your answer there (see
 [App store management](APP-STORE.md#what-users-see)). **History** lists what was installed, updated and
 removed in the last year.
 
+An app that isn't installed yet shows the icon from its package or feed. The phone downloads the
+icons when it syncs and keeps them, so they are there offline as well, and on the **History** page.
+Until an icon has arrived, and for apps without one, the store shows the [icon of the app's category](APP-STORE.md#app-store-icons).
+
 <p>
 <img src="images/android-store.png" alt="The app store with four approved apps" width="24%">
 <img src="images/android-store-unapproved.png" alt="Unapproved apps from F-Droid" width="24%">

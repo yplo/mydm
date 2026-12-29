@@ -70,18 +70,24 @@ COPY --from=server /src/server/target/release/mdm-api /src/server/target/release
      /src/server/target/release/mdm-supervisor \
      /src/server/target/release/mdm-keytool /usr/local/bin/
 COPY --from=console /src/console/dist /usr/share/mdm/console
+# Icons for well-known apps, with their licences (schema/app-logos/THIRD-PARTY.md).
+COPY schema/app-logos /usr/share/mdm/app-logos
 # Licence, the GPL it incorporates and NOTICE (its section 7(b) terms ask for NOTICE in every copy).
 COPY LICENSE LICENSE.GPL-3.0 NOTICE /usr/share/doc/mydm/
 # The publisher's agent index (agent-index.json) and the keys it is signed with, for agent packages
 # downloaded when first needed (PLAN.md, "Agent and server updates from the console"). The release
-# pipeline sets them for the published image; the settings agent_source.url and .keys override them.
+# pipeline sets them for the published image; the settings agent_source.url, .keys and .pq_keys
+# override them. With an ML-DSA key (PQ_KEYS) an index must carry agent-index.json.pq.sig too.
 ARG MDM_AGENT_INDEX_URL=""
 ARG MDM_AGENT_INDEX_KEYS=""
+ARG MDM_AGENT_INDEX_PQ_KEYS=""
 ENV MDM_AGENT_INDEX_URL=${MDM_AGENT_INDEX_URL} \
-    MDM_AGENT_INDEX_KEYS=${MDM_AGENT_INDEX_KEYS}
+    MDM_AGENT_INDEX_KEYS=${MDM_AGENT_INDEX_KEYS} \
+    MDM_AGENT_INDEX_PQ_KEYS=${MDM_AGENT_INDEX_PQ_KEYS}
 ENV MDM_ROLE=server \
     MDM_BIN_DIR=/usr/local/bin \
     MDM_CONSOLE_DIR=/usr/share/mdm/console \
+    MDM_APP_LOGOS_DIR=/usr/share/mdm/app-logos \
     MDM_CONTENT_DIR=/var/lib/mdm/content \
     MDM_PUBLIC_LISTEN=0.0.0.0:8080 \
     MDM_API_INTERNAL_LISTEN=127.0.0.1:8079 \

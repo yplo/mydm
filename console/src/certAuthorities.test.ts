@@ -3,7 +3,7 @@
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // The certificate authorities page's decisions (docs/design/root-ca-rotation.md).
 import { describe, expect, it } from "vitest";
-import { type Ca, cachedFor, devicesInRefusal, HEALTH_REFRESH_MS, healthDue, healthWarnings, missingForCompromised, missingForSwitch, parseRoot, phase, type PkiOverview, rsaRootWithdrawable, signedBy, withdrawals } from "./certAuthorities";
+import { type Ca, cachedFor, devicesInRefusal, HEALTH_REFRESH_MS, healthDue, healthWarnings, missingForCompromised, missingForSwitch, parseRoot, phase, type PkiOverview, rsaRootWithdrawable, signedBy, signInCertWarning, type ServerCert, serverCertWarnings, withdrawals } from "./certAuthorities";
 
 const ca = (id: string, role: string, status: string, cross?: string): Ca => ({ id, role, status, created_at: "", cross_cert_pem: cross });
 const overview = (...authorities: Ca[]): PkiOverview => ({
@@ -69,8 +69,36 @@ describe("healthWarnings", () => {
     expect(healthWarnings(health([ca("root", -2, true, "ended")]))).toEqual(["The root CA has ended."]);
   });
 
+  it("warns about the client certificate for single sign-on on its own", () => {
+    const h = (warn: boolean, state: string, days_left: number) => ({ ...health([]), oidc_client: { kid: "oidc-client-1", warn, state, days_left } });
+    expect(signInCertWarning(health([]))).toBeNull();
+    expect(signInCertWarning(h(false, "ok", 400))).toBeNull();
+    expect(signInCertWarning(h(true, "ending_soon", 10))).toContain("10 days");
+    expect(signInCertWarning(h(true, "ended", 0))).toContain("has ended");
+    expect(healthWarnings(h(true, "ended", 0))).toEqual([]);
+  });
+
   it("is empty when nothing ends soon", () => {
     expect(healthWarnings(health([ca("root", 4000, false, "ok")]))).toEqual([]);
+  });
+});
+
+describe("serverCertWarnings", () => {
+  const cert = (state: string, days: number | null, warn = true): ServerCert => ({ service: "device_api", host: "mdm", address: "0.0.0.0:8443", source: "ca", names: ["mdm.lan"], state, days_left: days, warn });
+  const health = (server_certs?: ServerCert[]) => ({ ca_warn_days: 180, cert_warn_days: 30, authorities: [], issued: [], server_renew_days: 16, server_certs });
+
+  it("says what is wrong with each, the worst first", () => {
+    const w = serverCertWarnings(health([cert("ending_soon", 9), cert("failing", 12), cert("ok", 40, false), cert("ended", -3), cert("no_certificate", null)]));
+    expect(w).toEqual([
+      "The certificate of Device API (mdm) has ended.",
+      "Device API (mdm) has no certificate.",
+      "The certificate of Device API (mdm) comes from files and ends in 9 days.",
+      "The certificate of Device API (mdm) can't be replaced.",
+    ]);
+  });
+
+  it("is empty for a server that doesn't report them", () => {
+    expect(serverCertWarnings(health())).toEqual([]);
   });
 });
 

@@ -13,11 +13,15 @@ use mdm_http::ApiResult;
 use serde::Serialize;
 use serde_json::json;
 
-const ACTOR: &str = "system:os-catalog";
+pub(crate) const ACTOR: &str = "system:os-catalog";
 /// Who staging's files are stored as (`mdm_staging::ACTOR`).
 const STAGING_ACTOR: &str = "system:staging";
 /// Staging looks once a minute; silent for longer than this, none runs.
 const STAGING_SILENT_MINUTES: i64 = 5;
+/// How often policies that couldn't move to the newest catalog are looked at again.
+const FOLLOW_EVERY: std::time::Duration = std::time::Duration::from_secs(600);
+/// The same after a failure: looking again can mean reading a 700 MB file for its signature.
+const FOLLOW_AFTER_FAILURE: std::time::Duration = std::time::Duration::from_secs(6 * 3600);
 
 #[derive(Serialize)]
 pub struct CatalogSync {
@@ -53,6 +57,21 @@ pub struct CatalogSync {
     own_wsus: bool,
 }
 
+fn looks_alive(s: &db::Sync, now: DateTime<Utc>) -> bool {
+    s.staging_seen_at
+        .is_some_and(|t| now - t < Duration::minutes(STAGING_SILENT_MINUTES))
+        // Staging doesn't look again while it downloads.
+        || matches!(s.status.as_str(), "downloading" | "verifying")
+}
+
+/// Whether a staging service has looked for something to download lately.
+pub(crate) async fn staging_running(st: &AppState) -> ApiResult<bool> {
+    Ok(looks_alive(
+        &db::get(&st.pool, st.tenant_id).await?,
+        Utc::now(),
+    ))
+}
+
 async fn current(st: &AppState) -> ApiResult<CatalogSync> {
     let now = Utc::now();
     let s = db::get(&st.pool, st.tenant_id).await?;
@@ -60,11 +79,7 @@ async fn current(st: &AppState) -> ApiResult<CatalogSync> {
     let values = st.settings.get(&st.pool, st.tenant_id).await?;
     let next = db::next_run(&s, &facts, &values, now);
     Ok(CatalogSync {
-        staging_running: s
-            .staging_seen_at
-            .is_some_and(|t| now - t < Duration::minutes(STAGING_SILENT_MINUTES))
-            // Staging doesn't look again while it downloads.
-            || matches!(s.status.as_str(), "downloading" | "verifying"),
+        staging_running: looks_alive(&s, now),
         status: s.status,
         started_by: s.started_by,
         requested_by: s.requested_by,
@@ -119,13 +134,39 @@ pub async fn start(State(st): State<AppState>) -> ApiResult<(StatusCode, Json<Ca
 /// Imports what staging downloaded.
 pub fn spawn(st: AppState) {
     tokio::spawn(async move {
+        let mut followed = std::time::Instant::now();
+        let mut wait = FOLLOW_EVERY;
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
             if let Err(e) = import_round(&st).await {
                 tracing::warn!(error = %format!("{e:#}"), "Windows update catalog import");
             }
+            // The setting was turned on, or a draft is gone.
+            if followed.elapsed() >= wait {
+                wait = if follow(&st).await {
+                    FOLLOW_EVERY
+                } else {
+                    FOLLOW_AFTER_FAILURE
+                };
+                followed = std::time::Instant::now();
+            }
         }
     });
+}
+
+/// Move policies to the newest catalog, if the settings say so. Returns whether that worked.
+pub(crate) async fn follow(st: &AppState) -> bool {
+    match crate::catalog_policies::follow(st).await {
+        Ok(0) => true,
+        Ok(n) => {
+            tracing::info!(policies = n, "policies moved to the newest update catalog");
+            true
+        }
+        Err(e) => {
+            tracing::warn!(error = ?e, "policies not moved to the newest update catalog; trying again later");
+            false
+        }
+    }
 }
 
 /// Import a downloaded catalog, if there is one. Returns whether there was.
@@ -161,6 +202,8 @@ pub async fn import_round(st: &AppState) -> anyhow::Result<bool> {
             let mut conn = st.pool.acquire().await?;
             db::imported(&mut conn, st.tenant_id, n as i32).await?;
             tracing::info!(updates = n, "downloaded Windows update catalog imported");
+            drop(conn);
+            follow(st).await;
         }
         Err(e) => {
             let msg = format!("{e:#}");

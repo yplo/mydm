@@ -359,6 +359,12 @@ pub enum CommandType {
     /// Windows, Linux, FreeBSD: change the computer's own host name (`params`:
     /// `mdm_core::device_name::SetHostname`; docs/contracts/v1.md §65).
     SetHostname,
+    /// Windows: remove the driver packages in `params.packages` that may go
+    /// (`mdm_core::driver_store::CommandParams`; docs/contracts/v1.md §76).
+    DriverCleanup,
+    /// Windows, Linux: start from the network once for an approved reinstall, or not after all
+    /// (`params`: `mdm_core::network_boot::Params`; docs/contracts/v1.md, `network_boot_once`).
+    NetworkBootOnce,
     #[serde(other)]
     Unknown,
 }
@@ -394,6 +400,8 @@ impl CommandType {
             CommandType::UsbControlAllow => "usb_control_allow",
             CommandType::UsbControlSuspend => "usb_control_suspend",
             CommandType::SetHostname => "set_hostname",
+            CommandType::DriverCleanup => "driver_cleanup",
+            CommandType::NetworkBootOnce => "network_boot_once",
             CommandType::Unknown => "unknown",
         }
     }

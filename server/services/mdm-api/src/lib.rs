@@ -16,6 +16,7 @@ pub mod admin_access;
 pub mod admx;
 pub mod agent_settings;
 pub mod agent_updates;
+pub mod all_groups;
 pub mod allowed_files;
 pub mod answers;
 pub mod app_approve;
@@ -24,12 +25,15 @@ pub mod app_block;
 pub mod app_bulk;
 pub mod app_control;
 pub mod app_dependencies;
+pub mod app_descriptions;
 pub mod app_details;
 pub mod app_discovery;
+pub mod app_downloads;
 pub mod app_family;
 pub mod app_force;
 pub mod app_icon_publish;
 pub mod app_icons;
+mod app_outcomes;
 pub mod app_removal;
 pub mod app_templates;
 pub mod app_updates;
@@ -43,9 +47,11 @@ mod boot_folder;
 mod boot_import;
 pub mod branding;
 mod break_glass;
+pub mod catalog_policies;
 pub mod cert_names;
 pub mod cert_trust;
 pub mod cleanup;
+pub mod cli_signin;
 pub mod codesign;
 pub mod company_admin;
 pub mod compliance;
@@ -57,10 +63,14 @@ pub mod demo_traces;
 pub mod deployments;
 pub mod device_names;
 pub mod device_setup;
+pub mod directory_groups;
+pub mod driver_cleanup;
 pub mod driver_packages;
 pub mod drivers;
 pub mod effective;
 pub mod end_users;
+pub mod environment_keys;
+pub mod erase;
 pub mod evidence;
 pub mod feed_order;
 pub mod firmware;
@@ -70,15 +80,21 @@ pub mod helm_apps;
 pub mod impersonate;
 pub mod ingest;
 pub mod installed_match;
+pub mod kek_rewrap;
+pub mod key_approval;
 pub mod key_setup;
 pub mod locations;
+pub mod msix_apps;
 pub mod name_template;
 pub mod naming;
 pub mod network_certs;
 pub mod oidc;
+pub mod oidc_client_key;
 pub mod os_catalog;
+pub mod os_update_files;
 pub mod os_updates;
 pub mod otp;
+pub mod own_app_templates;
 pub mod pacing;
 pub mod package_icons;
 pub mod package_jobs;
@@ -98,6 +114,9 @@ pub mod releases;
 pub mod removal_requests;
 pub mod removal_tools;
 pub mod replace;
+pub mod resign;
+pub mod restored;
+pub mod role_approval;
 pub mod roles;
 pub mod saml;
 pub mod scripts;
@@ -121,6 +140,7 @@ pub mod stacks;
 pub mod staging_machines;
 pub mod storage;
 pub mod store_requests;
+pub mod substitute_icons;
 pub mod syslog;
 pub mod token_import;
 mod tokens;
@@ -135,6 +155,7 @@ pub mod user_sync;
 pub mod user_sync_apps;
 pub mod vault;
 pub mod waiting_devices;
+pub mod way_in;
 pub mod web_app_detect;
 mod web_app_icons;
 pub mod web_apps;
@@ -178,8 +199,13 @@ pub struct AppState {
     pub signer: Option<mdm_signer::Signer>,
     /// Content store for uploads (`MDM_CONTENT_DIR`). `None` disables uploads.
     pub content: Option<mdm_content::ContentStore>,
+    /// Sharp icons for well-known apps (`MDM_APP_LOGOS_DIR`); empty = none.
+    pub app_logos: Arc<substitute_icons::Set>,
     /// Folder with installation ISOs the server's admin mounted (`MDM_BOOT_IMAGE_DIR`), read only.
     pub boot_image_dir: Option<std::path::PathBuf>,
+    /// Address machines reach network boot at (`MDM_NETBOOT_URL`): in the kernel options of a
+    /// Linux computer that erases itself (`erase.rs`).
+    pub netboot_url: Option<String>,
     /// Built web console (`MDM_CONSOLE_DIR`), served at `/` with SPA fallback.
     pub console_dir: Option<std::path::PathBuf>,
     /// The console's own address (`MDM_CONSOLE_URL`): WebAuthn origin and relying party.
@@ -206,6 +232,8 @@ pub struct AppState {
     pub wizard: Arc<wizard::Wizard>,
     /// How many feed packages are in each category, until a list changes.
     pub(crate) feed_categories: app_discovery::CategoryCache,
+    /// The last round of moving stored secrets to the newest key-encryption key.
+    pub(crate) kek_round: Arc<std::sync::Mutex<kek_rewrap::Round>>,
 }
 
 #[derive(Clone, Debug)]
@@ -231,7 +259,9 @@ impl AppState {
             windows_update_url: None,
             signer: None,
             content: None,
+            app_logos: Default::default(),
             boot_image_dir: None,
+            netboot_url: None,
             console_dir: None,
             webauthn_rp: None,
             sso_device_origin: None,
@@ -244,6 +274,7 @@ impl AppState {
             app_templates: None,
             wizard: Default::default(),
             feed_categories: Default::default(),
+            kek_round: Default::default(),
         }
     }
 
@@ -286,6 +317,12 @@ impl AppState {
         self
     }
 
+    /// Offer these icons to well-known apps whose own is small or missing.
+    pub fn with_app_logos(mut self, set: substitute_icons::Set) -> Self {
+        self.app_logos = Arc::new(set);
+        self
+    }
+
     /// Enable uploads into this content store.
     pub fn with_content(mut self, store: mdm_content::ContentStore) -> Self {
         self.content = Some(store);
@@ -295,6 +332,12 @@ impl AppState {
     /// The folder whose ISOs can be added as boot images (`MDM_BOOT_IMAGE_DIR`).
     pub fn with_boot_image_dir(mut self, dir: impl Into<std::path::PathBuf>) -> Self {
         self.boot_image_dir = Some(dir.into());
+        self
+    }
+
+    /// Where machines reach network boot (`MDM_NETBOOT_URL`).
+    pub fn with_netboot_url(mut self, url: &str) -> Self {
+        self.netboot_url = Some(url.trim_end_matches('/').to_string());
         self
     }
 
@@ -392,6 +435,15 @@ pub fn router(state: AppState) -> Router {
         // sign-ins (docs/design/identity-sso-and-sign-in-security.md).
         .merge(sso::gated(state.clone()).route_layer(login()))
         .route("/api/v1/auth/logout", post(oidc::logout))
+        // `mydmctl login --sso`: ask, and collect the session once a signed-in person approved.
+        .route(
+            "/api/v1/auth/command-line",
+            post(cli_signin::start).layer(public()),
+        )
+        .route(
+            "/api/v1/auth/command-line/token",
+            post(cli_signin::collect).layer(login()),
+        )
         .route("/api/v1/auth/login", post(accounts::login).layer(login()))
         .route(
             "/api/v1/auth/login/verify",
@@ -548,6 +600,10 @@ fn v1(state: AppState) -> Router<AppState> {
         )
         .route("/identity-groups", get(user_groups::identity_groups))
         .route(
+            "/directory-groups/check",
+            get(directory_groups::get).post(directory_groups::start),
+        )
+        .route(
             "/end-users/{id}/password",
             get(end_users::password_state)
                 .post(end_users::set_password)
@@ -645,6 +701,7 @@ fn v1(state: AppState) -> Router<AppState> {
                 .delete(reconnect::withdraw),
         )
         // Replace device (docs/contracts/v1.md §43).
+        .route("/devices/{id}/erase", get(erase::view))
         .route("/devices/{id}/replace", post(replace::create))
         .route("/devices/{id}/replace/preview", get(replace::preview))
         .route(
@@ -711,6 +768,7 @@ fn v1(state: AppState) -> Router<AppState> {
         )
         .route("/devices/{id}/readiness", get(readiness::device_readiness))
         .route("/devices/{id}/setup", post(device_setup::approve))
+        .route("/devices/{id}/driver-cleanup", post(driver_cleanup::remove))
         .route("/devices/{id}/helm-apps", get(helm_apps::list))
         .route("/devices/{id}/helm-apps/manage", post(helm_apps::manage))
         .route("/devices/{id}/rename", post(device_names::rename))
@@ -933,6 +991,12 @@ fn v1(state: AppState) -> Router<AppState> {
         )
         .route("/policies/{id}/draft/publish", post(policy_drafts::publish))
         .route(
+            "/policies/{id}/all-groups",
+            get(all_groups::get)
+                .put(all_groups::set)
+                .delete(all_groups::remove),
+        )
+        .route(
             "/policies/{id}/setting-history",
             get(effective::setting_history),
         )
@@ -958,6 +1022,7 @@ fn v1(state: AppState) -> Router<AppState> {
             get(effective::group_effective),
         )
         .route("/key-setup", get(key_setup::get_state))
+        .route("/key-encryption", get(kek_rewrap::get_state))
         .route("/upgrade", get(upgrade::get_state))
         .route("/upgrade/acknowledge", post(upgrade::acknowledge))
         .route(
@@ -968,7 +1033,11 @@ fn v1(state: AppState) -> Router<AppState> {
             "/upgrade/company-admin/not-now",
             post(company_admin::not_now),
         )
+        .route("/key-requests", get(key_approval::requests))
+        .route("/key-requests/{id}/approve", post(key_approval::approve))
+        .route("/key-requests/{id}/deny", post(key_approval::deny))
         .route("/keys", get(policy::list_keys).post(policy::create_key))
+        .route("/keys/unsigned", get(resign::unsigned))
         .route("/keys/{kid}/activate", post(policy::activate_key))
         .route("/keys/{kid}/retire", post(policy::retire_key))
         .route("/keys/{kid}/revoke", post(policy::revoke_key))
@@ -981,6 +1050,10 @@ fn v1(state: AppState) -> Router<AppState> {
         .route(
             "/key-manifests/offline-keys",
             post(releases::add_offline_key),
+        )
+        .route(
+            "/key-manifests/publisher-keys",
+            post(releases::add_publisher_keys),
         )
         .route(
             "/agent-releases/signed",
@@ -1038,6 +1111,10 @@ fn v1(state: AppState) -> Router<AppState> {
             get(app_updates::get_source)
                 .patch(app_updates::update_source)
                 .delete(app_updates::untrack_source),
+        )
+        .route(
+            "/app-updates/sources/{id}/releases",
+            post(app_discovery::request_releases),
         )
         .route(
             "/app-updates/sources/{id}/dependencies",
@@ -1142,6 +1219,14 @@ fn v1(state: AppState) -> Router<AppState> {
             "/os-updates/catalog-sync",
             get(os_catalog::get).post(os_catalog::start),
         )
+        .route(
+            "/os-updates/file-downloads",
+            get(os_update_files::get).post(os_update_files::retry),
+        )
+        .route(
+            "/os-updates/catalog-policies",
+            get(catalog_policies::list).post(catalog_policies::move_now),
+        )
         .route("/os-updates/products", get(os_updates::products))
         .route("/os-updates/files", post(os_updates::set_file))
         .route("/os-updates/{update_id}", get(os_updates::get))
@@ -1166,6 +1251,13 @@ fn v1(state: AppState) -> Router<AppState> {
             post(apps::upload_desktop_package).layer(DefaultBodyLimit::disable()),
         )
         .route(
+            "/app-downloads",
+            get(app_downloads::list).post(app_downloads::queue),
+        )
+        .route("/app-downloads/{id}", get(app_downloads::get))
+        .route("/app-downloads/{id}/cancel", post(app_downloads::cancel))
+        .route("/app-downloads/{id}/add", post(app_downloads::add))
+        .route(
             "/apps/archive",
             post(archive_apps::upload).layer(DefaultBodyLimit::disable()),
         )
@@ -1175,6 +1267,7 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/package-jobs", get(package_jobs::list))
         .route("/package-jobs/{package}", get(package_jobs::one))
         .route("/package-jobs/{package}/run", post(package_jobs::run))
+        .route("/apps/{id}/outcomes", get(app_outcomes::show))
         .route("/apps/{id}/provenance", get(provenance::app))
         .route("/apps/{id}/usual-origin", get(provenance::usual_origin))
         .route("/apps/{id}/files", get(allowed_files::app))
@@ -1266,8 +1359,19 @@ fn v1(state: AppState) -> Router<AppState> {
             post(app_updates::follow_approval),
         )
         // Application templates: free apps by category, applied to a group.
-        .route("/app-templates", get(app_templates::list))
-        .route("/app-templates/{id}", get(app_templates::get))
+        .route(
+            "/app-templates",
+            get(app_templates::list).post(own_app_templates::create),
+        )
+        .route("/app-templates/draft", post(own_app_templates::draft))
+        .route("/app-templates/import", post(own_app_templates::import))
+        .route(
+            "/app-templates/{id}",
+            get(app_templates::get)
+                .put(own_app_templates::update)
+                .delete(own_app_templates::delete),
+        )
+        .route("/app-templates/{id}/groups", get(own_app_templates::groups))
         .route("/app-templates/{id}/apply", post(app_templates::apply))
         .route(
             "/device-groups/{id}/app-templates",
@@ -1416,7 +1520,9 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/boot/sessions/{id}/cancel", post(boot::cancel_session))
         .route(
             "/devices/{id}/reinstall",
-            post(boot::arm_reinstall).delete(boot::disarm_reinstall),
+            get(boot::reinstall_view)
+                .post(boot::arm_reinstall)
+                .delete(boot::disarm_reinstall),
         )
         .route("/admx", get(admx::list_templates))
         .route(
@@ -1455,7 +1561,24 @@ fn v1(state: AppState) -> Router<AppState> {
         )
         .route("/roles/{key}/history", get(roles::history))
         .route("/permissions", get(roles::permissions))
+        .route("/role-requests", get(role_approval::requests))
+        .route("/role-requests/{id}/approve", post(role_approval::approve))
+        .route("/role-requests/{id}/deny", post(role_approval::deny))
         .route("/oidc", get(oidc::get_provider).put(oidc::put_provider))
+        .route("/oidc/client-keys", get(oidc_client_key::list))
+        .route("/oidc/client-keys/next", post(oidc_client_key::next_key))
+        .route(
+            "/oidc/client-keys/{kid}/test",
+            post(oidc_client_key::test_key),
+        )
+        .route(
+            "/oidc/client-keys/{kid}/activate",
+            post(oidc_client_key::activate_key),
+        )
+        .route(
+            "/oidc/client-keys/{kid}/retire",
+            post(oidc_client_key::retire_key),
+        )
         .route("/saml", get(saml::get_provider).put(saml::put_provider))
         .route("/saml/refresh", post(saml::refresh))
         .route("/saml/sp-keys", get(saml::list_keys))
@@ -1472,6 +1595,12 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/users/{id}/impersonate", post(impersonate::start))
         .route("/impersonation/accounts", get(impersonate::accounts))
         .route("/me/impersonation", delete(impersonate::end))
+        .route("/me/command-line", get(cli_signin::sessions))
+        .route(
+            "/me/command-line/requests/{code}",
+            get(cli_signin::request).post(cli_signin::decide),
+        )
+        .route("/me/command-line/sessions/{id}", delete(cli_signin::end))
         .route(
             "/break-glass",
             get(break_glass::get)

@@ -14,7 +14,8 @@ import { Fragment, useEffect, useState } from "react";
 import { AppWindow, ChevronDown, ChevronRight, CircleSlash, CloudDownload, ExternalLink, FileMinus, FileSliders, Info, Pencil, Plus, RefreshCw, Save, Send, ShieldBan, ShieldCheck, Split, X, Zap } from "lucide-react";
 import { api } from "./api";
 import { AppIcon } from "./appIcon";
-import { ModeChoice } from "./policyAppRow";
+import { AppFromAddress } from "./appFromAddress";
+import { canLeave, ModeChoice } from "./policyAppRow";
 import { AgentPackagesPage } from "./agentPackages";
 import { ApkUpload, DesktopPackages, fail, Msg, useLoad, type Flash } from "./pages";
 import { Empty, Note, PlatformIcon, platformLabel, Section, Status } from "./ui";
@@ -38,10 +39,11 @@ import { WebAppsPage } from "./webApps";
 import { AppControlPage } from "./appControl";
 import { AppApprovalSection, type AppApproval, type Install } from "./appApproval";
 import { ConflictsOf } from "./appDependencies";
+import { AppOutcomesSection, OutcomesOf } from "./appOutcomes";
 import { AppFileTree } from "./appFileTree";
 import { AppProvenanceSection, UsualOriginSection } from "./appProvenance";
 import { feedPackage, PackageName, packageText } from "./feedPackage";
-import { catalogEntries, type Entry, type Family } from "./appFamilies";
+import { entryDescription, catalogEntries, type Entry, type Family } from "./appFamilies";
 import { RowMenu, type MenuItem } from "./rowMenu";
 import { OtherPlatforms, PackageChoiceDialog, UntrackDialog } from "./trackedApps";
 import { isGuestTools } from "./virtualMachines";
@@ -65,12 +67,17 @@ export interface CatalogApp {
   identifier: string;
   platform: string;
   description?: string | null;
+  /** While it has none: one of the same app elsewhere, and which app or package that is. */
+  borrowed_description?: string | null;
+  borrowed_from?: string | null;
   category?: string | null;
   publisher?: string | null;
   details_edited_by?: string | null;
   details_edited_at?: string | null;
   latest_version_code?: number | null;
   icon_sha256?: string | null;
+  /** Which icon that comes with MyDM it shows, while it has no sharp one of its own. */
+  substitute_icon?: string | null;
   sources?: Source[];
   policies?: PolicyRef[];
   /** Policies it goes into once a version is approved. */
@@ -505,6 +512,7 @@ function Catalog({ go, can, view, part }: { go: Go; can: (perm: string) => boole
     const shown = opened.includes(g.key);
     const feeds = [...new Set(g.members.map((m) => feedPackage(m).feed ?? feedPackage(m).pkg))];
     const icon = g.members.find((m) => m.icon_sha256) ?? g.members[0];
+    const about = entryDescription(g.members);
     const blocked = g.members.filter(isBlocked).length;
     return (
       <Fragment key={g.key}>
@@ -549,6 +557,11 @@ function Catalog({ go, can, view, part }: { go: Go; can: (perm: string) => boole
                 <div className="muted small-text">
                   {one ? <PackageName app={one} /> : feeds.length > 4 ? `${feeds.slice(0, 3).join(" · ")} · ${t("{n} more", { n: feeds.length - 3 })}` : feeds.join(" · ")}
                 </div>
+                {about && (
+                  <div className="muted small-text entry-about" title={about}>
+                    {about}
+                  </div>
+                )}
               </div>
             </div>
           </td>
@@ -791,7 +804,7 @@ function Catalog({ go, can, view, part }: { go: Go; can: (perm: string) => boole
   );
 }
 
-/** Add apps: from the feeds, from an application template, or by uploading a package. */
+/** Add apps: from the feeds, from an application template, by uploading a package or from its address. */
 function AddApps({ go }: { go: Go }) {
   const [feeds] = useLoad<Feed[]>("/app-feeds");
   return (
@@ -801,6 +814,7 @@ function AddApps({ go }: { go: Go }) {
       <AppTemplates onApplied={() => undefined} />
       <ApkUpload onDone={() => undefined} />
       <DesktopPackages />
+      <AppFromAddress />
       <ArchiveUpload />
     </>
   );
@@ -820,6 +834,7 @@ export function AddToPolicyDialog({ app, go, onClose, onDone }: { app: CatalogAp
   const [policy, setPolicy] = useState("");
   const guest = !installOnly && !android && isGuestTools(app.name, src?.package_id);
   const [mode, setMode] = useState(installOnly || android ? "install" : guest ? "vm" : "upgrade");
+  const [leave, setLeave] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<Flash>(null);
   const [added, setAdded] = useState<{ id: string; name: string } | null>(null);
@@ -833,7 +848,7 @@ export function AddToPolicyDialog({ app, go, onClose, onDone }: { app: CatalogAp
   const add = async () => {
     setBusy(true);
     try {
-      const r = await api.post<{ version?: number; package_version?: string; waiting?: boolean }>(`/apps/${app.id}/add-to-policy`, { policy_id: policy, mode, when_approved: waits });
+      const r = await api.post<{ version?: number; package_version?: string; waiting?: boolean }>(`/apps/${app.id}/add-to-policy`, { policy_id: policy, mode, when_approved: waits, leave_manual_copies: !installOnly && leave && canLeave(mode) });
       const p = policies?.find((x) => x.id === policy)?.name ?? policy;
       setAdded({ id: policy, name: p });
       setMsg(
@@ -861,6 +876,7 @@ export function AddToPolicyDialog({ app, go, onClose, onDone }: { app: CatalogAp
         </header>
         {waits && <Note>{t("No version of this app is approved yet. It goes into the policy once one is approved: after the quarantine, or when you approve one on the app's page.")}</Note>}
         {src && <ConflictsOf id={src.id} name={app.name} />}
+        <OutcomesOf appId={app.id} />
         <label className="field">
           <span className="label">{t("Policy")}</span>
           <select value={policy} onChange={(e) => setPolicy(e.target.value)} autoFocus>
@@ -874,7 +890,7 @@ export function AddToPolicyDialog({ app, go, onClose, onDone }: { app: CatalogAp
           </select>
         </label>
         {!installOnly && (
-          <ModeChoice modes={android ? ["install", "store"] : guest ? ["upgrade", "install", "store", "vm"] : ["upgrade", "install", "store"]} value={mode} onChange={setMode} />
+          <ModeChoice modes={android ? ["install", "store"] : guest ? ["upgrade", "install", "store", "vm"] : ["upgrade", "install", "store"]} value={mode} onChange={setMode} leave={leave} onLeave={android ? undefined : setLeave} />
         )}
         <div className="row">
           <button className="primary" disabled={!policy || busy} onClick={add}>
@@ -909,10 +925,12 @@ export function AppPage({ id, go, can }: { id: string; go: Go; can: (perm: strin
         / {a.name}
       </p>
       <header className="page-head">
-        <span className="page-icon"><AppIcon appId={a.id} sha={a.icon_sha256} size={32} /></span>
+        <span className="page-icon" title={a.substitute_icon ? t("This icon comes with MyDM, because the app has no sharp icon of its own.") : undefined}>
+          <AppIcon appId={a.id} sha={a.icon_sha256} size={32} />
+        </span>
         <div>
           <h1>{a.name}</h1>
-          {a.description && <p>{a.description}</p>}
+          {(a.description || a.borrowed_description) && <p>{a.description || a.borrowed_description}</p>}
           <p>
             <PlatformIcon platform={a.platform} size={14} /> {platformLabel(a.platform)} · <PackageName app={a} />
             {" · "}
@@ -937,6 +955,7 @@ export function AppPage({ id, go, can }: { id: string; go: Go; can: (perm: strin
         <p className="hint">{t("A policy installs the app on the device groups it is assigned to. Open a policy to assign it to groups.")}</p>
       </Section>
       {adding && <AddToPolicyDialog app={a} go={go} onClose={() => setAdding(false)} onDone={reload} />}
+      <AppOutcomesSection appId={a.id} />
       <AppDetails app={a} onSaved={reload} />
       {a.platform === "android" && <ForceInstall appId={a.id} name={a.name} />}
       {d.versions.length > 0 && (
@@ -1016,7 +1035,7 @@ function AppDetails({ app, onSaved }: { app: CatalogApp; onSaved: () => void }) 
     <label className="field">
       <span className="label">{label}</span>
       {key === "description" ? (
-        <textarea rows={3} maxLength={max} value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} />
+        <textarea rows={3} maxLength={max} placeholder={app.borrowed_description ?? undefined} value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} />
       ) : (
         <input maxLength={max} value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} />
       )}
@@ -1059,7 +1078,10 @@ function AppDetails({ app, onSaved }: { app: CatalogApp; onSaved: () => void }) 
           <dt>{t("Publisher")}</dt>
           <dd>{app.publisher || "—"}</dd>
           <dt>{t("Description")}</dt>
-          <dd>{app.description || "—"}</dd>
+          <dd>
+            {app.description || app.borrowed_description || "—"}
+            {!app.description && app.borrowed_from && <div className="hint">{t("Taken from {app}, because this app has no description of its own. Edit the details to write your own.", { app: app.borrowed_from })}</div>}
+          </dd>
         </dl>
       )}
       <p className="hint">

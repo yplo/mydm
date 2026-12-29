@@ -10,11 +10,12 @@ import { api } from "./api";
 import { AppIcon } from "./appIcon";
 import { ruleName, ruleOf } from "./approvalFollow";
 import { type InstalledVersion, OnDevices } from "./onDevices";
-import { ModeChoice } from "./policyAppRow";
+import { canLeave, ModeChoice } from "./policyAppRow";
 import { fail, Msg, useLoad, type Flash } from "./pages";
 import { Empty, InnerLink, Note, ObjLink, platformLabel, Section, Status } from "./ui";
 import { fmtDateTime, t, tj, tn } from "./i18n";
 import { formChanges } from "./changes";
+import { ReleaseNotes } from "./releaseNotes";
 import { SaveBar } from "./saveBar";
 import { approvable, AppsMissingNeeds, MissingLine, NeedsSection, useDependencies, type VersionNeeds } from "./appDependencies";
 import { Pager } from "./pager";
@@ -154,12 +155,28 @@ interface Upstream {
   listed: boolean;
   review: string[];
   convert_error?: string;
-  resolved?: { script?: string; dropped?: string[]; installer?: { url?: string; embedded?: string; nested?: string; installer_type?: string; checksum?: { algorithm: string }; archive?: ArchivePlan } };
+  resolved?: { script?: string; dropped?: string[]; installer?: { url?: string; embedded?: string; nested?: string; installer_type?: string; checksum?: { algorithm: string }; archive?: ArchivePlan }; signer?: Signer };
   setting?: Record<string, unknown>;
   approved_by?: string;
   approval_rule?: string;
   /** Newest malware scan result per scanner. */
   scans?: ScanResult[];
+}
+
+/** Who signed the installer as downloaded; absent = not known. */
+export interface Signer {
+  state: string;
+  name?: string;
+  issuer?: string;
+  reason?: string;
+}
+
+/** The signer in one line; nothing where it isn't known. */
+export function signerLine(s?: Signer): string | undefined {
+  if (s?.state === "signed") return t("Signed by {name} (certificate from {issuer})", { name: s.name, issuer: s.issuer });
+  if (s?.state === "unsigned") return t("Installer is not signed");
+  if (s?.state === "unverified") return t("Signature could not be verified: {reason}", { reason: s.reason });
+  return undefined;
 }
 
 /** A zip file or single program, as staging read it. */
@@ -186,7 +203,7 @@ export interface ScanResult {
 const SCANNER: Record<string, string> = { clamav: "ClamAV", virustotal: "VirusTotal" }; // i18n-ignore
 
 /** One line per scanner: verdict, what was found, and the VirusTotal report. */
-export function scanLine(r: ScanResult): string {
+export function scanLine(r: Omit<ScanResult, "scanned_at">): string {
   const who = SCANNER[r.scanner] ?? r.scanner;
   const verdict =
     r.verdict === "clean"
@@ -254,9 +271,12 @@ export const FDROID_FINGERPRINT = "43238D512C1E5EB2D6569F4A3AFBF5523418B82E0A3ED
 /** Whether a version's policy value is a zip file or a single program (it has no installer). */
 export const isArchive = (value?: Record<string, unknown>) => typeof value?.folder === "string" && typeof value?.kind === "string";
 
+/** Whether a version's policy value is an MSIX package's (docs/design/msix-apps.md). */
+export const isMsix = (value?: Record<string, unknown>) => typeof value?.package_family_name === "string";
+
 /** The setting type a tracked app's versions go into policies as. */
 export const settingTypeOf = (kind: string, value?: Record<string, unknown>) =>
-  isArchive(value) ? "windows.archive_app@1" : ({ fdroid: "android.applications@1", alpine: "linux.apk_package@1", freebsd: "freebsd.pkg_package@1", helm: "linux.helm_release@1" })[kind] ?? "desktop.applications@1"; // i18n-ignore
+  isArchive(value) ? "windows.archive_app@1" : isMsix(value) ? "windows.msix_app@1" : ({ fdroid: "android.applications@1", alpine: "linux.apk_package@1", freebsd: "freebsd.pkg_package@1", helm: "linux.helm_release@1" })[kind] ?? "desktop.applications@1"; // i18n-ignore
 
 /** Feeds whose packages only go into policies to install: no app store and no upgrade-only setting. */
 export const installOnlyKind = (kind?: string) => kind === "alpine" || kind === "freebsd";
@@ -975,6 +995,7 @@ function VersionRow({ sid, v, needs, onDone, kind }: { sid: string; v: Upstream;
               {tn(v.resolved.dropped.length, "{n} script step left out (shims, messages, checks)", "{n} script steps left out (shims, messages, checks)")}
             </div>
           )}
+          {signerLine(v.resolved?.signer) && <div className="small-text muted">{signerLine(v.resolved?.signer)}</div>}
           {v.resolved?.installer && (
             <div className="small-text muted">
               {v.resolved.installer.embedded
@@ -1414,6 +1435,7 @@ export function AppUpdateDetail({ id, embedded, go }: { id: string; embedded?: b
 </Paged>
         )}
       </Section>
+      <ReleaseNotes key={id} source={id} feed={s.feed_name} statusOf={(version) => d.versions.find((v) => v.version === version)?.status} />
       <Section title={t("Groups")} icon={Users} fold={{ id: "app-groups", summary: late > 0 ? tn(late, "{n} group on an older version", "{n} groups on an older version") : tn(d.groups.length, "{n} group", "{n} groups"), attention: late > 0 }}>
         {d.groups.length === 0 ? (
           <Empty icon={Users}>{t("No group has this app yet. Add it to a policy (with mdm.app_id) and assign the policy to groups.")}</Empty>
@@ -1441,7 +1463,7 @@ export function AppUpdateDetail({ id, embedded, go }: { id: string; embedded?: b
       {s.feed_kind === "helm" ? (
         <p className="hint">{t("A chart updates Helm apps that are already installed: open a device that has the app and choose Manage under Inventory.")}</p>
       ) : (
-        <AddToPolicy sourceId={s.id} name={s.name} packageId={s.package_id} onDone={done} android={s.feed_kind === "fdroid"} installOnly={installOnlyKind(s.feed_kind) || isArchive(d.versions.find((v) => v.setting)?.setting)} go={go} />
+        <AddToPolicy sourceId={s.id} name={s.name} packageId={s.package_id} onDone={done} android={s.feed_kind === "fdroid"} installOnly={installOnlyKind(s.feed_kind) || [isArchive, isMsix].some((is) => is(d.versions.find((v) => v.setting)?.setting))} go={go} />
       )}
       {deps && <NeedsSection id={id} name={s.name} d={deps} onDone={done} />}
       {d.installed && d.installed.length > 0 && (
@@ -1465,7 +1487,7 @@ export function AppUpdateDetail({ id, embedded, go }: { id: string; embedded?: b
               {d.rollouts.map((r, i) => (
                 <tr key={i}>
                   <td>{when(r.rolled_at)}</td>
-                  <td>{groupName(r.group_id)}</td>
+                  <td><ObjLink kind="group" id={r.group_id}>{groupName(r.group_id)}</ObjLink></td>
                   <td>{r.version}</td>
                   <td>{r.policy_version}</td>
                   <td>{r.rolled_by}</td>
@@ -1927,7 +1949,7 @@ export function ApprovalRules() {
                 </td>
                 <td className="small-text">{what(r)}</td>
                 <td>{r.delay_days ? `${r.delay_days} days` : "at once"}</td>
-                <td>{groupName(r.group_id)}</td>
+                <td><ObjLink kind="group" id={r.group_id}>{groupName(r.group_id)}</ObjLink></td>
                 <td className="small-text">
                   {r.action === "install" ? (r.deadline_days != null ? tn(r.deadline_days, "Required, deadline {n} day", "Required, deadline {n} days") : t("Required")) : t("Optional")}
                   <div className="muted">{ROUTE_LABEL[r.route] ?? r.route}</div>
@@ -2237,10 +2259,11 @@ function AddToPolicy({ sourceId, name, packageId, onDone, installOnly, android, 
   const [policy, setPolicy] = useState("");
   const guest = !installOnly && !android && isGuestTools(name, packageId);
   const [mode, setMode] = useState(installOnly || android ? "install" : guest ? "vm" : "upgrade");
+  const [leave, setLeave] = useState(false);
   const [added, setAdded] = useState<{ id: string; name: string } | null>(null);
   const add = async () => {
     try {
-      const r = await api.post<{ version: number; package_version: string }>(`/app-updates/sources/${sourceId}/add-to-policy`, { policy_id: policy, mode });
+      const r = await api.post<{ version: number; package_version: string }>(`/app-updates/sources/${sourceId}/add-to-policy`, { policy_id: policy, mode, leave_manual_copies: !installOnly && leave && canLeave(mode) });
       const p = policies?.find((x) => x.id === policy)?.name ?? policy;
       setAdded({ id: policy, name: p });
       onDone(t("{name} {version} added to {policy} as version {policy_version}. Groups that have that version assigned get it; later approved versions follow by your rollout rules.", { name, version: r.package_version, policy: p, policy_version: r.version }));
@@ -2262,7 +2285,7 @@ function AddToPolicy({ sourceId, name, packageId, onDone, installOnly, android, 
             ))}
           </select>
         </label>
-        <ModeChoice modes={installOnly ? ["install"] : android ? ["install", "store"] : guest ? ["upgrade", "install", "store", "vm"] : ["upgrade", "install", "store"]} value={mode} onChange={setMode} />
+        <ModeChoice modes={installOnly ? ["install"] : android ? ["install", "store"] : guest ? ["upgrade", "install", "store", "vm"] : ["upgrade", "install", "store"]} value={mode} onChange={setMode} leave={leave} onLeave={installOnly || android ? undefined : setLeave} />
       </div>
       <button className="primary" disabled={!policy} onClick={add}>
         <Plus size={16} aria-hidden="true" /> {t("Add the newest approved version")}

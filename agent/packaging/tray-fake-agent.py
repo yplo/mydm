@@ -7,7 +7,8 @@ shown on a desktop container without an enrolled agent (agent/packaging/tray-des
 talks to it through MDM_AGENT_SOCKET. install_app turns the offered app into "installing" with download progress, then
 "installed" a few seconds later, as the real agent would after its round. admin_request is
 "requested", then "granted" 5 seconds later (as if an admin approved); admin_end gives it back.
-With MDM_ICON_PACK (a file of ui/assets/icon-packs) it also answers store_icon."""
+With MDM_ICON_PACK (a file of ui/assets/icon-packs) it also answers store_icon, and with MDM_APP_ICONS (a
+folder with <id>.png) it gives the apps their own icons first, as pictures for the guides must have."""
 import base64, json, os, socket, sys, threading, time, uuid
 from datetime import datetime, timedelta, timezone
 
@@ -21,6 +22,9 @@ apps = [
 ]
 # More made-up entries, for screenshots of the store (FAKE_STORE=1).
 if os.environ.get('FAKE_STORE'):
+    apps[0] = {'id': 'keepassxc', 'name': 'KeePassXC', 'version': '2.7.10', 'installed_version': None,
+               'state': 'available', 'detail': None, 'category': 'Security', 'publisher': 'KeePassXC Team',
+               'description': 'Keeps passwords in an encrypted file.'}
     apps[1].update(category='Utilities', publisher='htop dev team',
                    description='Shows running processes and what they use.')
     for name, version, have, category, publisher, description in [
@@ -29,17 +33,20 @@ if os.environ.get('FAKE_STORE'):
             ('GIMP', '3.0.6', '3.0.4', 'Graphics', 'The GIMP Team', 'Edit photos and draw pictures.'),
             ('Firefox', '146.0', None, 'Internet', 'Mozilla', 'Web browser.'),
             ('Thunderbird', '146.0', '146.0', 'Communication', 'Mozilla', 'Mail, calendar and contacts.'),
-            ('Visual Studio Code', '1.107.0', None, 'Development', 'Microsoft', 'Code editor.'),
+            ('Geany', '2.1', None, 'Development', 'The Geany contributors', 'Code editor.'),
             ('VLC', '3.0.21', '3.0.21', 'Media', 'VideoLAN', 'Plays video and music files.')]:
         apps.append({'id': name.lower().replace(' ', '-'), 'name': name, 'version': version,
                      'installed_version': have, 'detail': None, 'category': category,
                      'publisher': publisher, 'description': description,
                      'state': 'available' if not have else
                      'installed' if have == version else 'update_available'})
+if os.environ.get('MDM_APP_ICONS'):
+    for a in apps:
+        a['has_icon'] = os.path.isfile(os.path.join(os.environ['MDM_APP_ICONS'], a['id'] + '.png'))
 # FAKE_REQUIRED=1: the organization installs two of them.
 if os.environ.get('FAKE_REQUIRED'):
     for a in apps:
-        a['required'] = a['name'] in ('htop', 'MyDM Lab App')
+        a['required'] = a['name'] in ('htop', apps[0]['name'])
 # FAKE_RESTART=1: the lab app is installed and waits for a restart (Restart now asks twice).
 if os.environ.get('FAKE_RESTART'):
     apps[0].update(state='installing', restart='finish')
@@ -145,25 +152,28 @@ def history():
         return dict(at=at.isoformat().replace('+00:00', 'Z'), action=action, id=app_id, name=name, **more)
     day = 24 * 60
     return [
-        e(12, 'updated', 'firefox', 'Firefox', version='146.0', from_version='145.0.2', required=True),
+        e(12, 'updated', 'thunderbird', 'Thunderbird', version='146.0', from_version='145.0.2', required=True),
         e(55, 'installed', 'htop', 'htop', version='3.3.0'),
-        e(day + 30, 'failed', 'mydm-lab-app', 'MyDM Lab App', version='1.0.0',
+        e(day + 30, 'failed', apps[0]['id'], apps[0]['name'], version=apps[0]['version'],
           detail='No space left on device (os error 28)'),
-        e(day + 200, 'updated', 'libreoffice', 'LibreOffice', version='25.8.4', from_version='25.8.3'),
-        e(6 * day, 'removed', 'gimp', 'GIMP', version='3.0.6'),
+        e(day + 200, 'updated', 'vlc', 'VLC', version='3.0.21', from_version='3.0.20'),
+        e(6 * day, 'removed', 'geany', 'Geany', version='2.0'),
         e(40 * day, 'updated', 'firmware:sample', 'System Firmware', version='1.24', from_version='1.22',
           kind='firmware', icon='firmware', required=True),
-        e(120 * day, 'installed', 'gimp', 'GIMP', version='3.0.6'),
-        e(300 * day, 'installed', 'libreoffice', 'LibreOffice', version='25.2.0'),
+        e(120 * day, 'installed', 'geany', 'Geany', version='2.0'),
+        e(300 * day, 'installed', 'gimp', 'GIMP', version='3.0.4'),
     ]
 
 
 def icon(app_id):
-    """A picture of the icon package (docs/design/icon-styles.md, "Packages")."""
+    """A picture of the icon package (docs/design/icon-styles.md, "Packages"), or the app's own."""
+    own = os.path.join(os.environ.get('MDM_APP_ICONS') or '/nonexistent', os.path.basename(app_id) + '.png')
+    if os.path.isfile(own):
+        return {'media_type': 'image/png', 'data': base64.b64encode(open(own, 'rb').read()).decode()}
     pack = os.environ.get('MDM_ICON_PACK')
     if not pack:
         return None
-    known = {'firefox': 'internet', 'htop': 'utilities', 'libreoffice': 'office', 'gimp': 'graphics',
+    known = {'firefox': 'internet', 'thunderbird': 'communication', 'vlc': 'media', 'geany': 'development', 'htop': 'utilities', 'libreoffice': 'office', 'gimp': 'graphics',
              'mydm-lab-app': 'apps', **{e['id']: e['icon'] for e in history() if 'icon' in e}}
     kind = app_id[5:] if app_id.startswith('kind:') else known.get(app_id)
     data = open(pack, 'rb').read()

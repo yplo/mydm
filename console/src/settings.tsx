@@ -28,15 +28,19 @@ import { AndroidModeGroups } from "./androidModeGroups";
 import { browserLanguages, regionFromLanguages } from "./region";
 import { useLoad } from "./pages";
 import { Feeds, type Feed } from "./appUpdates";
+import { KeyEncryption } from "./keyEncryption";
 import { Keys } from "./pages";
 import { Access, Sso, Users } from "./access";
 import { UpdatesPage } from "./updatesPage";
 import { SsoApps } from "./ssoApps";
 import { SignInAsPage } from "./impersonate";
 import { Sites } from "./sites";
+import { WithRoleRequests } from "./roleRequests";
 import { Roles } from "./roles";
+import { WithKeyRequests } from "./keyRequests";
 import { KeySetup } from "./keySetup";
 import { CertAuthorities, CertHealth } from "./certAuthorities";
+import { EnvironmentKeys } from "./environmentKeys";
 import { CompanyAdminReview } from "./companyAdminReview";
 import { FixSections } from "./fixSections";
 import { CHANGED as BREAK_GLASS_CHANGED } from "./breakGlass";
@@ -942,29 +946,43 @@ export function SettingsPage({ section, fix, go, can = () => true }: { section?:
     switch (part.page) {
       case "accounts":
         return (
-          <>
+          <WithRoleRequests canDecide={can("role.manage")}>
             <Users />
             {can("user.break_glass") && (
               <div id="emergency-account" className="anchor">
                 <BreakGlassSection />
               </div>
             )}
-          </>
+          </WithRoleRequests>
         );
       case "sign-in-as":
         return <SignInAsPage />;
       case "roles":
-        return <Roles />;
+        return (
+          <WithRoleRequests canDecide={can("role.manage")}>
+            <Roles />
+          </WithRoleRequests>
+        );
       case "api-tokens":
-        return <Access />;
+        return (
+          <WithRoleRequests canDecide={can("role.manage")}>
+            <Access />
+          </WithRoleRequests>
+        );
       case "sso":
-        return <Sso />;
+        return (
+          <WithRoleRequests canDecide={can("role.manage")}>
+            <Sso />
+          </WithRoleRequests>
+        );
       case "sso-apps":
         return <SsoApps can={can} go={go && ((r) => (r === `settings/${section}` ? showPart() : go(r)))} />;
       case "key-setup":
         return (
           <div id="key-setup" className="anchor">
-            <KeySetup canManage={can("key.manage")} />
+            <WithKeyRequests canDecide={can("key.manage")}>
+              <KeySetup canManage={can("key.manage")} />
+            </WithKeyRequests>
           </div>
         );
       case "upgrade":
@@ -972,13 +990,21 @@ export function SettingsPage({ section, fix, go, can = () => true }: { section?:
       case "company-admin":
         return <CompanyAdminReview canPublish={can("policy.publish")} canDecide={can("setting.edit")} />;
       case "signing-keys":
-        return <Keys />;
-      case "cert-authorities":
         return (
           <>
+            <WithKeyRequests canDecide={can("key.manage")}>
+              <Keys />
+            </WithKeyRequests>
+            <KeyEncryption />
+            <EnvironmentKeys />
+          </>
+        );
+      case "cert-authorities":
+        return (
+          <WithKeyRequests canDecide={can("key.manage")}>
             <CertHealth />
             <CertAuthorities canManage={can("key.manage")} />
-          </>
+          </WithKeyRequests>
         );
       case "app-feeds":
         return <AppFeedsSettings go={go} />;

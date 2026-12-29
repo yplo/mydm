@@ -20,6 +20,7 @@ export function templateCategoryLabel(id: string): string {
     case "ai": return t("AI and machine learning");
     case "runtimes": return t("Runtimes");
     case "containers": return t("Containers and build hosts");
+    case "other": return t("Other");
     default: return id;
   }
 }

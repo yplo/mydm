@@ -65,6 +65,11 @@ pub fn feed_is_private(feed: &db::Feed) -> bool {
     mdm_feeds::scan::is_private(feed.visibility.as_deref(), &feed.url, feed.has_credential)
 }
 
+/// Whether VirusTotal may only be asked about the hash of a file from this address.
+pub fn address_is_private(url: &str) -> bool {
+    mdm_feeds::scan::is_private(None, url, false)
+}
+
 /// What the results mean for the version: review notes, and a rejection reason under `block`.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Outcome {

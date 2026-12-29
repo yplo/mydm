@@ -35,6 +35,7 @@ import {
   FileSliders,
   GitMerge,
   LayoutTemplate,
+  HardDrive,
   History,
   Info,
   KeyRound,
@@ -71,6 +72,8 @@ import {
   type LucideIcon,
   FileWarning,
 } from "lucide-react";
+import { lockedPolicies, type OnEveryGroup } from "./allGroups";
+import { PolicyDeviceGroups } from "./allGroupsSection";
 import { api, ApiError, type Command, type Device, type DeviceCounts, type Group, type Policy, type PolicyDraft, type PolicyStack, type PolicyTemplate, type PolicyTemplateSummary, type Report, type Setting, type SettingType, type SigningKey } from "./api";
 import { appIdOf, FromApp, initialValue, prune, SchemaField, type Json } from "./schemaForm";
 import { INSTALLER, MSI_SCOPE, type PkgInfo, withImportOptions } from "./desktopApps";
@@ -84,17 +87,20 @@ import { DeviceAdminRights } from "./adminAccess";
 import { DeviceScripts, type ScriptPerms } from "./scripts";
 import { DeviceAppControl } from "./appControl";
 import { DeviceAppProvenance } from "./appProvenance";
+import { HeldError, keyApi } from "./keyRequests";
 import { DeviceOwner, DeviceSignin, DeviceSigninFactors } from "./endUsers";
 import { DevicePasswordReset } from "./passwordReset";
 import { DeviceSyncLinks } from "./userSync";
 import { RenamePanel } from "./renameDevice";
 import { keptFromDetail, UnenrollPanel } from "./unenroll";
 import { NarrowFold } from "./narrow";
+import { confirmName, ErasePanel, type EraseInfo } from "./erase";
 import { ReplacePanel } from "./replace";
 import { DeviceRemovalRequest } from "./removalRequests";
 import { DeviceLocation } from "./location";
 import { ReconnectNotice } from "./reconnect";
 import { RansomwareIncidents } from "./ransomware";
+import { DeviceDriverStore, DriverCleanupInfo } from "./driverStoreView";
 import { DeviceUsb } from "./usbDevices";
 import { downloadsLine, heldText, type DownloadsSection } from "./downloads";
 import { Pager } from "./pager";
@@ -123,6 +129,7 @@ import { GroupPacing } from "./groupPacing";
 import { OTHER, SettingPicker } from "./settingPicker";
 import { PolicyReadiness } from "./readinessView";
 import { SearchProgress, useSearch } from "./feedSearch";
+import { UnsignedItems, type UnsignedItem } from "./unsignedItems";
 
 /** The note on MyDM's roots policy (`root_policy`). */
 const ROOT_POLICY_NOTE = () =>
@@ -532,9 +539,9 @@ export function sectionData(inv: { sections?: Record<string, unknown> } | null, 
 }
 
 /** Inventory sections the device page shows as sections of their own. */
-const INVENTORY_ELSEWHERE = ["security_tools", "services", "systemd_units"]; // i18n-ignore
+const INVENTORY_ELSEWHERE = ["security_tools", "services", "systemd_units", "driver_store"]; // i18n-ignore
 
-export function DeviceDetail({ id, canWipe = false, canAssign = false, canSeeUsers = false, canResetFactors = false, canResetPasswords = false, canSeeSync = false, canManageSync = false, canManageBoot = false, canLocate = false, canLostMode = false, canSetup = false, canReconnect = false, canRename = false, canSeeRansomware = false, canManageRansomware = false, canSeeUsb = false, canManageUsb = false, tab = "overview", scriptPerms, go }: { id: string; canWipe?: boolean; canAssign?: boolean; canSeeUsers?: boolean; canResetFactors?: boolean; canResetPasswords?: boolean; canSeeSync?: boolean; canManageSync?: boolean; canManageBoot?: boolean; canLocate?: boolean; canLostMode?: boolean; canSetup?: boolean; canReconnect?: boolean; canRename?: boolean; canSeeRansomware?: boolean; canManageRansomware?: boolean; canSeeUsb?: boolean; canManageUsb?: boolean; tab?: string; scriptPerms?: ScriptPerms; go?: Go }) {
+export function DeviceDetail({ id, canWipe = false, canAssign = false, canSeeUsers = false, canResetFactors = false, canResetPasswords = false, canSeeSync = false, canManageSync = false, canManageBoot = false, canLocate = false, canLostMode = false, canSetup = false, canReconnect = false, canRename = false, canSeeRansomware = false, canManageRansomware = false, canSeeUsb = false, canManageUsb = false, canCleanDrivers = false, tab = "overview", scriptPerms, go }: { id: string; canWipe?: boolean; canAssign?: boolean; canSeeUsers?: boolean; canResetFactors?: boolean; canResetPasswords?: boolean; canSeeSync?: boolean; canManageSync?: boolean; canManageBoot?: boolean; canLocate?: boolean; canLostMode?: boolean; canSetup?: boolean; canReconnect?: boolean; canRename?: boolean; canSeeRansomware?: boolean; canManageRansomware?: boolean; canSeeUsb?: boolean; canManageUsb?: boolean; canCleanDrivers?: boolean; tab?: string; scriptPerms?: ScriptPerms; go?: Go }) {
   const [d, err, reload] = useLoad<Device>(`/devices/${id}`);
   const [q, setQ] = useState("");
   const [cmds, , reloadCmds] = useLoad<Command[]>(`/devices/${id}/commands?limit=20`);
@@ -564,6 +571,8 @@ export function DeviceDetail({ id, canWipe = false, canAssign = false, canSeeUse
   const shownInv = asOfIso ? pastInv : inv;
   const [unenrolling, setUnenrolling] = useState(false);
   const [replacing, setReplacing] = useState(false);
+  const [erasing, setErasing] = useState(false);
+  const [eraseInfo] = useLoad<EraseInfo>(d && d.platform !== "android" ? `/devices/${id}/erase` : null, [d?.status]);
   const [renaming, setRenaming] = useState(false);
 
   const send = async (command: string) => {
@@ -571,6 +580,10 @@ export function DeviceDetail({ id, canWipe = false, canAssign = false, canSeeUse
     let params: Record<string, string> | undefined;
     if (type === "unenroll") {
       setUnenrolling(true);
+      return;
+    }
+    if (type === "wipe" && d && d.platform !== "android") {
+      setErasing(true);
       return;
     }
     if (type === "wipe") {
@@ -801,6 +814,7 @@ export function DeviceDetail({ id, canWipe = false, canAssign = false, canSeeUse
       </Section>
     ),
     usb: () => <DeviceUsb deviceId={id} canManage={canManageUsb} />,
+    drivers: () => inv && <DeviceDriverStore deviceId={id} section={sectionData(inv, "driver_store")} canRemove={canCleanDrivers && d.status !== "retired"} onSent={reloadCmds} />,
     services: () => (
       <Section title={d?.platform === "linux" ? t("Linux services") : t("Windows services")} icon={Cog}>
         <DeviceServices os={d?.platform === "linux" ? "linux" : "windows"} section={sectionData(inv, d?.platform === "linux" ? "systemd_units" : "services")} report={report} />
@@ -887,7 +901,7 @@ export function DeviceDetail({ id, canWipe = false, canAssign = false, canSeeUse
     ),
     reinstall: () => (
       <Section title={t("Reinstall from the network")} icon={RotateCcw}>
-        <DeviceReinstall deviceId={id} platform={d.platform} canManage={canManageBoot} />
+        <DeviceReinstall deviceId={id} platform={d.platform} canManage={canManageBoot} canWipe={canWipe} />
       </Section>
     ),
     inventory: () => (
@@ -928,6 +942,7 @@ export function DeviceDetail({ id, canWipe = false, canAssign = false, canSeeUse
         ...node("effective", t("Effective policy"), GitMerge),
         ...node("compliance", t("Compliance"), ClipboardCheck, desktop),
         ...node("inventory", t("Inventory"), Cpu),
+        ...node("drivers", t("Unneeded drivers"), HardDrive, d.platform === "windows"),
         ...node("timeline", t("Timeline"), History),
         ...node("connection", t("Connection"), Wifi, d.platform !== "android"),
       ],
@@ -1032,6 +1047,7 @@ export function DeviceDetail({ id, canWipe = false, canAssign = false, canSeeUse
       {replacing && (
         <ReplacePanel
           deviceId={d.id}
+          name={confirmName(d)}
           platform={d.platform}
           onCancel={() => setReplacing(false)}
           onDone={(m) => {
@@ -1039,6 +1055,25 @@ export function DeviceDetail({ id, canWipe = false, canAssign = false, canSeeUse
             setMsg(m);
           }}
         />
+      )}
+      {erasing && eraseInfo && (
+        <ErasePanel
+          deviceId={d.id}
+          name={confirmName(d)}
+          info={eraseInfo}
+          onCancel={() => setErasing(false)}
+          onDone={(m) => {
+            setErasing(false);
+            setMsg(m);
+            reloadCmds();
+          }}
+        />
+      )}
+      {eraseInfo?.last?.back_at && (
+        <Note tone="bad">
+          {t("Erase not finished: this computer called in again on {date}, after its erase began. It tries again by itself for a day; if this stays, reset it by hand.", { date: fmtDateTime(eraseInfo.last.back_at) })}{" "}
+          <a href="https://github.com/yplo/mydm/blob/main/docs/REPLACE-AND-RESET.md">{t("How to reset a computer")}</a>
+        </Note>
       )}
       {unenrolling && (
         <UnenrollPanel
@@ -1072,14 +1107,17 @@ export function DeviceDetail({ id, canWipe = false, canAssign = false, canSeeUse
 export function GroupAssignments({ base, id, priority, onRevision }: { base: "device-groups" | "user-groups"; id: string; priority: number; onRevision?: (rev: number | null) => void }) {
   const [policies] = useLoad<Policy[]>("/policies");
   const [assign, setAssign] = useState<{ policy_id: string; version: number; priority: number }[]>([]);
+  const [everywhere, setEverywhere] = useState<OnEveryGroup[]>([]);
+  const locked = lockedPolicies(everywhere);
   const [msg, setMsg] = useState<Flash>(null);
   useEffect(() => {
     let stale = false;
     api
-      .get<{ revision: number | null; assignments: { policy_id: string; version: number; priority: number }[] }>(`/${base}/${id}/policies`)
+      .get<{ revision: number | null; assignments: { policy_id: string; version: number; priority: number }[]; all_groups?: OnEveryGroup[] }>(`/${base}/${id}/policies`)
       .then((r) => {
         if (stale) return;
         setAssign(r.assignments.map(({ policy_id, version, priority }) => ({ policy_id, version, priority })));
+        setEverywhere(r.all_groups ?? []);
         onRevision?.(r.revision);
       })
       .catch((e) => !stale && setMsg(fail(e)));
@@ -1117,9 +1155,10 @@ export function GroupAssignments({ base, id, priority, onRevision }: { base: "de
                   <ObjLink kind="policy" id={p ? a.policy_id : null}>
                     {p?.name ?? a.policy_id}
                   </ObjLink>
+                  {locked.has(a.policy_id) && <div className="small-text muted">{t("on every device group: change it on the policy's page")}</div>}
                 </td>
                 <td>
-                  <select value={a.version} onChange={(e) => setAssign(assign.map((x, j) => (j === i ? { ...x, version: Number(e.target.value) } : x)))}>
+                  <select disabled={locked.has(a.policy_id)} value={a.version} onChange={(e) => setAssign(assign.map((x, j) => (j === i ? { ...x, version: Number(e.target.value) } : x)))}>
                     {Array.from({ length: p?.latest_version ?? a.version }, (_, k) => k + 1)
                       .reverse()
                       .map((v) => (
@@ -1130,18 +1169,30 @@ export function GroupAssignments({ base, id, priority, onRevision }: { base: "de
                   </select>
                 </td>
                 <td>
-                  <input type="number" value={a.priority} onChange={(e) => setAssign(assign.map((x, j) => (j === i ? { ...x, priority: Number(e.target.value) } : x)))} />
+                  <input type="number" disabled={locked.has(a.policy_id)} value={a.priority} onChange={(e) => setAssign(assign.map((x, j) => (j === i ? { ...x, priority: Number(e.target.value) } : x)))} />
                 </td>
                 <td>
-                  <button className="icon-only" title={t("Remove")} onClick={() => setAssign(assign.filter((_, j) => j !== i))}>
-                    <Trash2 aria-hidden="true" />
-                  </button>
+                  {!locked.has(a.policy_id) && (
+                    <button className="icon-only" title={t("Remove")} onClick={() => setAssign(assign.filter((_, j) => j !== i))}>
+                      <Trash2 aria-hidden="true" />
+                    </button>
+                  )}
                 </td>
               </tr>
             );
           })}
         </tbody>
       </table>
+      {everywhere.some((p) => p.excepted) && (
+        <p className="hint">
+          {t("This group is an exception for: {list}", {
+            list: everywhere
+              .filter((p) => p.excepted)
+              .map((p) => p.policy_name)
+              .join(", "),
+          })}
+        </p>
+      )}
       <select
         value=""
         onChange={(e) => {
@@ -2021,7 +2072,7 @@ export function PolicyEditor({ id, canPublish = true, canApprove = false }: { id
               onRemove={(i) => edit(settings.filter((_, j) => j !== i))}
             />
           )}
-          {!detail.deleted_at && !detail.managed_group_id && <PolicyGroups policyId={id} latestVersion={detail.latest_version} />}
+          {!detail.deleted_at && !detail.managed_group_id && <PolicyDeviceGroups key={id} policyId={id} latestVersion={detail.latest_version} builtIn={!!detail.root_policy} />}
           {!detail.deleted_at && !detail.managed_group_id && !detail.default_platform && !detail.root_policy && <PolicyGroups users policyId={id} latestVersion={detail.latest_version} />}
           <Section
             title={t("Settings in the next version")}
@@ -2070,6 +2121,7 @@ export function PolicyEditor({ id, canPublish = true, canApprove = false }: { id
                   )}
                   {sch?.description && <p className="hint">{sch.description}</p>}
                   <UnsupportedNote item={supportFor(s.type)} />
+                  {s.type === "windows.driver_cleanup@1" && <DriverCleanupInfo />}
                   {isServiceSetting(s.type) && <ServiceSettingInfo type={s.type} value={s.value} />}
                   {sch ? (
                     <FromApp.Provider value={appIdOf(s.value)}>
@@ -2490,11 +2542,61 @@ export function signatureText(s: SignOutcome): string {
   }
 }
 
-/** Desktop packages (MSI, EXE, .deb, .rpm): the server reads the product code or package name and
+/** What the server answers for a desktop package it read. */
+export interface DesktopPackage {
+  info: PkgInfo;
+  setting: Record<string, unknown>;
+  setting_type?: string;
+  signature?: SignOutcome;
+  icon_sha256?: string | null;
+  blob?: { sha256: string };
+}
+
+/** What the server read from a desktop package, and the setting for a policy. */
+export function DesktopPackageResult({ res, allUsers, noShortcuts }: { res: DesktopPackage; allUsers: boolean; noShortcuts: boolean }) {
+  const setting = withImportOptions(res.setting, res.info, allUsers, noShortcuts);
+  const read = usePackageJob(res.blob?.sha256);
+  const icon = read?.icon_sha256 ?? res.icon_sha256;
+  const msix = res.info.msix;
+  return (
+    <>
+      <table>
+        <tbody>
+          <tr><th>{t("Format")}</th><td>{res.info.format.toUpperCase()}{res.info.installer && ` (${INSTALLER[res.info.installer] ?? res.info.installer})`}</td></tr>
+          {res.info.name && <tr><th>{t("Name")}</th><td>{icon && <><PackageIcon sha={icon} size={20} /> </>}{res.info.name}{read?.waiting && <span className="muted small-text"> {t("The app's icon follows.")}</span>}</td></tr>}
+          {res.info.version && <tr><th>{t("Version")}</th><td>{res.info.version}</td></tr>}
+          {res.info.product_code && <tr><th>{t("MSI product code")}</th><td className="mono">{res.info.product_code}</td></tr>}
+          {msix && <tr><th>{t("Package family name")}</th><td className="mono">{msix.package_family_name}</td></tr>}
+          {msix && msix.needs.length > 0 && <tr><th>{t("What it needs")}</th><td className="mono">{msix.needs.map((n) => [n.package_family_name, n.min_version].filter(Boolean).join(" ≥ ")).join(", ")}</td></tr>}
+          {msix && <tr><th>{t("Signed by")}</th><td>{msix.signer}</td></tr>}
+          {res.info.install_scope && <tr><th>{t("Package installs for")}</th><td>{MSI_SCOPE[res.info.install_scope] ?? res.info.install_scope}</td></tr>}
+          {res.info.package_name && <tr><th>{t("Package name")}</th><td className="mono">{res.info.package_name}</td></tr>}
+          {res.info.manufacturer && <tr><th>{t("Publisher")}</th><td>{res.info.manufacturer}</td></tr>}
+          {res.info.architecture && <tr><th>{t("Architecture")}</th><td>{res.info.architecture}</td></tr>}
+          {res.signature && res.signature.status !== "not_applicable" && <tr><th>{t("Signature")}</th><td>{signatureText(res.signature)}</td></tr>}
+        </tbody>
+      </table>
+      {msix?.kind === "framework" ? (
+        <Note>{t("This is a framework package that other apps need, not an app. It is installed together with an app that needs it.")}</Note>
+      ) : msix ? (
+        <Note>{t("Devices install it only when they trust the certificate it is signed with. For your own certificate, send its root to the devices first with a CA certificates setting.")}</Note>
+      ) : null}
+      {res.info.format === "exe" && !res.info.installer && (
+        <Note>{t("This EXE isn't a recognised installer: fill in its silent switches (install_args) and the name it shows under Apps and features (display_name).")}</Note>
+      )}
+      {res.info.format === "exe" && res.info.installer && (
+        <Note>{t("Silent switches for {installer} are filled in. The app is found by the start of its name under Apps and features (display_name_match: prefix); check the version once on a test device.", { installer: INSTALLER[res.info.installer] })}</Note>
+      )}
+      <JsonToggle value={setting} name="setting" pageKey="packageSetting" />
+    </>
+  );
+}
+
+/** Desktop packages (MSI, EXE, MSIX, .deb, .rpm): the server reads the product code or package name and
  * version, and returns a ready desktop.applications@1 value. */
 function DesktopPackages() {
   const [msg, setMsg] = useState<Flash>(null);
-  const [res, setRes] = useState<{ info: PkgInfo; setting: Record<string, unknown>; signature?: SignOutcome; blob?: { sha256: string } } | null>(null);
+  const [res, setRes] = useState<DesktopPackage | null>(null);
   const [allUsers, setAllUsers] = useState(true);
   const [noShortcuts, setNoShortcuts] = useState(false);
   const upload = async (file: File | undefined) => {
@@ -2503,20 +2605,18 @@ function DesktopPackages() {
     setRes(null);
     try {
       const q = `?scope=${allUsers ? "machine" : "package"}&remove_desktop_shortcuts=${noShortcuts}`;
-      const r = await api.upload<{ info: PkgInfo; setting: Record<string, unknown>; signature?: SignOutcome; blob?: { sha256: string } }>(`/apps/desktop${q}`, file, { "X-Filename": file.name });
+      const r = await api.upload<DesktopPackage>(`/apps/desktop${q}`, file, { "X-Filename": file.name });
       setRes(r);
       setMsg(t("Uploaded {name}.", { name: file.name }));
     } catch (e) {
       setMsg(fail(e));
     }
   };
-  const read = usePackageJob(res?.blob?.sha256);
   const windows = !res || res.info.format === "msi" || res.info.format === "exe";
-  const setting = res ? withImportOptions(res.setting, res.info, allUsers, noShortcuts) : null;
   return (
     <Section title={<>{t("Desktop applications")} <Platforms list={["windows", "linux"]} /></>} icon={Package}>
       <p className="hint">
-        {tj("Upload an MSI, an installer EXE, a .deb or an .rpm. The package goes into the content store and is read on the server; add the value below to a policy as a {type} setting. Devices download it once, check its SHA-256 and install it silently.", { type: <span className="mono">desktop.applications@1</span> })}
+        {tj("Upload an MSI, an installer EXE, an MSIX or APPX package, a .deb or an .rpm. The package goes into the content store and is read on the server; add the value below to a policy as a {type} setting. Devices download it once, check its SHA-256 and install it silently.", { type: <span className="mono">{res?.setting_type ?? "desktop.applications@1"}</span> })}
       </p>
       {windows && (
         <>
@@ -2536,32 +2636,9 @@ function DesktopPackages() {
       )}
       <label className="field">
         <span className="label">{t("Upload a package")}</span>
-        <input type="file" accept=".msi,.exe,.deb,.rpm" onChange={(e) => upload(e.target.files?.[0])} />
+        <input type="file" accept=".msi,.exe,.msix,.msixbundle,.appx,.appxbundle,.deb,.rpm" onChange={(e) => upload(e.target.files?.[0])} />
       </label>
-      {res && setting && (
-        <>
-          <table>
-            <tbody>
-              <tr><th>{t("Format")}</th><td>{res.info.format.toUpperCase()}{res.info.installer && ` (${INSTALLER[res.info.installer] ?? res.info.installer})`}</td></tr>
-              {res.info.name && <tr><th>{t("Name")}</th><td>{read?.icon_sha256 && <><PackageIcon sha={read.icon_sha256} size={20} /> </>}{res.info.name}{read?.waiting && <span className="muted small-text"> {t("The app's icon follows.")}</span>}</td></tr>}
-              {res.info.version && <tr><th>{t("Version")}</th><td>{res.info.version}</td></tr>}
-              {res.info.product_code && <tr><th>{t("MSI product code")}</th><td className="mono">{res.info.product_code}</td></tr>}
-              {res.info.install_scope && <tr><th>{t("Package installs for")}</th><td>{MSI_SCOPE[res.info.install_scope] ?? res.info.install_scope}</td></tr>}
-              {res.info.package_name && <tr><th>{t("Package name")}</th><td className="mono">{res.info.package_name}</td></tr>}
-              {res.info.manufacturer && <tr><th>{t("Publisher")}</th><td>{res.info.manufacturer}</td></tr>}
-              {res.info.architecture && <tr><th>{t("Architecture")}</th><td>{res.info.architecture}</td></tr>}
-              {res.signature && res.signature.status !== "not_applicable" && <tr><th>{t("Signature")}</th><td>{signatureText(res.signature)}</td></tr>}
-            </tbody>
-          </table>
-          {res.info.format === "exe" && !res.info.installer && (
-            <Note>{t("This EXE isn't a recognised installer: fill in its silent switches (install_args) and the name it shows under Apps and features (display_name).")}</Note>
-          )}
-          {res.info.format === "exe" && res.info.installer && (
-            <Note>{t("Silent switches for {installer} are filled in. The app is found by the start of its name under Apps and features (display_name_match: prefix); check the version once on a test device.", { installer: INSTALLER[res.info.installer] })}</Note>
-          )}
-          <JsonToggle value={setting} name="setting" pageKey="packageSetting" />
-        </>
-      )}
+      {res && <DesktopPackageResult res={res} allUsers={allUsers} noShortcuts={noShortcuts} />}
       <Msg msg={msg} />
     </Section>
   );
@@ -2857,6 +2934,7 @@ export function parseReleaseKey(text: string): { kid: string; public_key: string
 
 export function Keys() {
   const [keys, err, reload] = useLoad<SigningKey[]>("/keys");
+  const [unsigned, , reloadUnsigned] = useLoad<{ items: UnsignedItem[] }>("/keys/unsigned");
   const [msg, setMsg] = useState<Flash>(null);
   // Post-quantum requirement of the next manifest (contract §29): keep the last manifest's, or set it.
   const [releaseKey, setReleaseKey] = useState("");
@@ -2866,8 +2944,9 @@ export function Keys() {
       await fn();
       setMsg(ok);
       reload();
+      reloadUnsigned();
     } catch (e) {
-      setMsg(fail(e));
+      setMsg(e instanceof HeldError ? e.message : fail(e));
     }
   };
   const draft = async () => {
@@ -2893,14 +2972,14 @@ export function Keys() {
       return;
     }
     await act(async () => {
-      await api.post("/key-manifests/offline-keys", { role: "release", ...k });
+      await keyApi.post("/key-manifests/offline-keys", { role: "release", ...k });
       setReleaseKey("");
     }, t("Release key registered as next. Publish a key manifest that lists it, then activate it."));
   };
   const publish = async (file?: File) => {
     if (!file) return;
     const env = JSON.parse(await file.text());
-    await act(() => api.post("/key-manifests", { envelope: env }), t("Key manifest published; devices fetch it at their next sync."));
+    await act(() => keyApi.post("/key-manifests", { envelope: env }), t("Key manifest published; devices fetch it at their next sync."));
   };
   return (
     <Section title={t("Signing keys")} icon={KeyRound}>
@@ -2931,13 +3010,13 @@ export function Keys() {
               <td>{when(k.valid_until)}</td>
               <td>
                 {k.status === "next" && (
-                  <button onClick={() => act(() => api.post(`/keys/${k.kid}/activate`), t("{kid} is active", { kid: k.kid }))}>
+                  <button onClick={() => act(() => keyApi.post(`/keys/${k.kid}/activate`), t("{kid} is active", { kid: k.kid }))}>
                     <CircleCheck aria-hidden="true" />
                     {t("Activate")}
                   </button>
                 )}
                 {k.status === "retiring" && (
-                  <button onClick={() => act(() => api.post(`/keys/${k.kid}/retire`), `${k.kid} retired`)}>
+                  <button onClick={() => act(() => keyApi.post(`/keys/${k.kid}/retire`), `${k.kid} retired`)}>
                     <Clock aria-hidden="true" />
                     {t("Retire")}
                   </button>
@@ -2953,7 +3032,7 @@ export function Keys() {
                       const reason = prompt(t("Revoke {kid} at once? Reason:", { kid: k.kid }));
                       if (reason)
                         act(
-                          () => api.post(`/keys/${k.kid}/revoke`, { reason, replacement_kid: next?.kid }),
+                          () => keyApi.post(`/keys/${k.kid}/revoke`, { reason, replacement_kid: next?.kid }),
                           next ? t("{kid} revoked and {next} active; publish a new manifest now.", { kid: k.kid, next: next.kid }) : t("{kid} revoked; publish a new manifest now.", { kid: k.kid }),
                         );
                     }}
@@ -2967,24 +3046,30 @@ export function Keys() {
           ))}
         </tbody>
       </table>
+      <UnsignedItems items={unsigned?.items ?? []} />
       <div className="buttons">
-        <button onClick={() => act(() => api.post("/keys", { role: "policy" }), t("New policy key announced as next"))}>
+        <button onClick={() => act(() => keyApi.post("/keys", { role: "policy" }), t("New policy key announced as next"))}>
           <Plus aria-hidden="true" />
           {t("New policy key")}
         </button>
-        <button onClick={() => act(() => api.post("/keys", { role: "command" }), t("New command key announced as next"))}>
+        <button onClick={() => act(() => keyApi.post("/keys", { role: "command" }), t("New command key announced as next"))}>
           <Plus aria-hidden="true" />
           {t("New command key")}
         </button>
-        <button onClick={() => act(() => api.post("/keys", { role: "policy", algorithm: "ml-dsa-65" }), t("New ML-DSA-65 policy key announced as next"))}>
+        <button onClick={() => act(() => keyApi.post("/keys", { role: "policy", algorithm: "ml-dsa-65" }), t("New ML-DSA-65 policy key announced as next"))}>
           <Plus aria-hidden="true" />
           {t("New ML-DSA-65 policy key")}
         </button>
-        <button onClick={() => act(() => api.post("/keys", { role: "command", algorithm: "ml-dsa-65" }), t("New ML-DSA-65 command key announced as next"))}>
+        <button onClick={() => act(() => keyApi.post("/keys", { role: "command", algorithm: "ml-dsa-65" }), t("New ML-DSA-65 command key announced as next"))}>
           <Plus aria-hidden="true" />
           {t("New ML-DSA-65 command key")}
         </button>
+        <button onClick={() => act(() => keyApi.post("/keys", { role: "vault" }), t("New vault key announced as next"))}>
+          <Plus aria-hidden="true" />
+          {t("New vault key")}
+        </button>
       </div>
+      <p className="hint">{t("Devices seal the admin passwords and recovery keys they hand in to the vault key. When you activate a new one, the server seals every stored password again with it; the old key still opens what hasn't been moved yet.")}</p>
       <p className="hint">
         {t("Post-quantum dual signing: once a manifest lists ML-DSA-65 keys, everything is signed with both algorithms. Require ML-DSA-65 only when every agent verifies it; agents then refuse anything signed with Ed25519 alone.")}
       </p>
@@ -3016,6 +3101,15 @@ export function Keys() {
         <button disabled={!releaseKey.trim()} onClick={registerReleaseKey}>
           <Plus aria-hidden="true" />
           {t("Register release key")}
+        </button>
+      </div>
+      <p className="hint">
+        {tj("Automatic agent releases: allow the key MyDM's publisher signs new versions with. Add it here, then sign the draft manifest with {option} and upload it. Whoever holds that key can then send agent versions to your devices, so compare it with the one in the update guide.", { option: <span className="mono">--allow-publisher</span> })} {/* i18n-ignore */}
+      </p>
+      <div className="buttons">
+        <button onClick={() => act(() => keyApi.post("/key-manifests/publisher-keys"), t("Publisher key registered as next. Publish a key manifest that lists it, then turn on automatic releases under Agent updates."))}>
+          <Plus aria-hidden="true" />
+          {t("Add the publisher's key")}
         </button>
       </div>
       <Msg msg={msg} />

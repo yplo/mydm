@@ -27,6 +27,7 @@ use axum::{
     Json,
 };
 use chrono::{DateTime, Utc};
+use mdm_codesign::publisher::Publisher;
 use mdm_core::{
     envelope::{parse_payload, Envelope},
     policy::{PolicyVersion, Setting},
@@ -65,6 +66,8 @@ pub const ROLLOUT_TYPES: &[&str] = &[
     "linux.helm_release@1",
     // Zip files and single programs (docs/design/archive-apps-and-script-packages.md).
     "windows.archive_app@1",
+    // MSIX packages (docs/design/msix-apps.md).
+    "windows.msix_app@1",
 ];
 
 /// Length check with a minimum (trimmed text must not be empty when `min` is 1).
@@ -552,7 +555,7 @@ fn check_hold(q: Option<i32>, w: Option<i32>) -> ApiResult<()> {
     Ok(())
 }
 
-fn check_prefs(p: &Value) -> ApiResult<()> {
+pub(crate) fn check_prefs(p: &Value) -> ApiResult<()> {
     if !p.is_object() || p.to_string().len() > 2048 {
         return Err(ApiError::BadRequest(
             "prefs must be an object under 2 KB".into(),
@@ -1876,6 +1879,47 @@ impl ScanRules {
     }
 }
 
+/// The signer staging found on a version's installer; `Unknown` where none was recorded.
+fn publisher_of(v: &db::Upstream) -> Publisher {
+    v.resolved
+        .as_ref()
+        .and_then(|r| Publisher::deserialize(r.get("signer")?).ok())
+        .unwrap_or(Publisher::Unknown)
+}
+
+/// Put a version that was ready into review, with the reasons.
+async fn hold_for_review(
+    tx: &mut sqlx::PgConnection,
+    st: &AppState,
+    src: &db::Source,
+    version: &str,
+    notes: &[String],
+) -> ApiResult<()> {
+    mdm_db::scans::add_review_notes(tx, st.tenant_id, src.id, version, notes).await?;
+    db::set_status(
+        tx,
+        st.tenant_id,
+        src.id,
+        version,
+        "needs_review",
+        Some("see review notes"),
+        None,
+        None,
+        None,
+    )
+    .await?;
+    audit::append(
+        tx,
+        st.tenant_id,
+        SYSTEM,
+        "app_update.needs_review",
+        &format!("app_source:{}", src.id),
+        json!({"version": version, "review": notes}),
+    )
+    .await?;
+    Ok(())
+}
+
 /// Whether a version due for automatic approval may go on: with scanning off (for the app, or
 /// everywhere) it always may; otherwise the newest results decide, and an old one is queued for
 /// staging to scan again (once; the request stays until staging has scanned). Manual approvals
@@ -1962,6 +2006,12 @@ pub async fn run_engine(st: &AppState, now: DateTime<Utc>) -> ApiResult<EngineSu
         let tracks_only = FeedKind::parse(&src.feed_kind).tracks_only();
         let is_chart = FeedKind::parse(&src.feed_kind) == FeedKind::Helm;
         let mut halted = src.halted_reason.is_some();
+        // The last approved version and its signer.
+        let mut approved = all
+            .iter()
+            .filter(|v| v.source_id == src.id && v.status == "approved")
+            .max_by_key(|v| v.approved_at)
+            .map(|v| (v.version.as_str(), publisher_of(v)));
         for v in all.iter().filter(|v| v.source_id == src.id) {
             let mut status = Status::parse(&v.status);
             let offered = hold::still_offered(v.listed, v.moderated_ok);
@@ -2074,6 +2124,19 @@ pub async fn run_engine(st: &AppState, now: DateTime<Utc>) -> ApiResult<EngineSu
                 }
                 _ => {}
             }
+            // Staging compares the signer when it converts a version; one converted before the
+            // last approval is compared here ("Signer continuity" in
+            // docs/design/app-lifecycle-and-internal-app-store.md).
+            if status == Status::Ready {
+                let changed = approved
+                    .as_ref()
+                    .and_then(|(version, before)| publisher_of(v).changed_since(before, version));
+                if let Some(note) = changed {
+                    hold_for_review(&mut tx, st, src, &v.version, &[note]).await?;
+                    sum.needs_review += 1;
+                    continue;
+                }
+            }
             if tracks_only {
                 continue;
             }
@@ -2129,35 +2192,7 @@ pub async fn run_engine(st: &AppState, now: DateTime<Utc>) -> ApiResult<EngineSu
                         continue;
                     }
                     BeforeApproval::Hold(notes) => {
-                        mdm_db::scans::add_review_notes(
-                            &mut tx,
-                            st.tenant_id,
-                            src.id,
-                            &v.version,
-                            &notes,
-                        )
-                        .await?;
-                        db::set_status(
-                            &mut tx,
-                            st.tenant_id,
-                            src.id,
-                            &v.version,
-                            "needs_review",
-                            Some("see review notes"),
-                            None,
-                            None,
-                            None,
-                        )
-                        .await?;
-                        audit::append(
-                            &mut tx,
-                            st.tenant_id,
-                            SYSTEM,
-                            "app_update.needs_review",
-                            &format!("app_source:{}", src.id),
-                            json!({"version": v.version, "review": notes}),
-                        )
-                        .await?;
+                        hold_for_review(&mut tx, st, src, &v.version, &notes).await?;
                         sum.needs_review += 1;
                         continue;
                     }
@@ -2191,6 +2226,7 @@ pub async fn run_engine(st: &AppState, now: DateTime<Utc>) -> ApiResult<EngineSu
                 .await?;
                 sum.approved += 1;
                 needs.now_approved(v);
+                approved = Some((v.version.as_str(), publisher_of(v)));
             }
         }
     }
@@ -2312,6 +2348,18 @@ pub fn merge_value(current: &Value, new: &Value, prev: Option<&Value>) -> Value 
             out[k] = new[k].clone();
         }
     }
+    if crate::msix_apps::is_msix(new) {
+        for k in ["package_family_name", "kind", "min_windows", "needs"] {
+            match new.get(k) {
+                Some(v) => out[k] = v.clone(),
+                None => {
+                    if let Some(o) = out.as_object_mut() {
+                        o.remove(k);
+                    }
+                }
+            }
+        }
+    }
     if !out["mdm"].is_object() {
         out["mdm"] = json!({});
     }
@@ -2327,6 +2375,7 @@ pub fn merge_value(current: &Value, new: &Value, prev: Option<&Value>) -> Value 
         "architectures",
         "abis",
         "package_sets",
+        "uninstall_key",
     ] {
         match new["mdm"].get(k) {
             Some(v) => out["mdm"][k] = v.clone(),
@@ -2621,8 +2670,11 @@ async fn plan_rollout(
             if explicit.is_none() && !needs.holds(src, row, current.copied(), &may).is_empty() {
                 continue;
             }
-            // An installer can't take a zip's place in a policy, nor the other way round.
-            if !crate::archive_apps::fits(&s.setting_type, new) {
+            // An installer can't take a zip's or an MSIX package's place in a policy, nor the
+            // other way round, nor a package that of another app.
+            if !crate::archive_apps::fits(&s.setting_type, new)
+                || !crate::msix_apps::fits(&s.setting_type, &s.value, new)
+            {
                 if explicit.is_some() {
                     return Err(ApiError::Conflict(format!(
                         "{t} of {} comes as {}, unlike the version in the policy: remove the app \
@@ -2630,6 +2682,8 @@ async fn plan_rollout(
                         src.name,
                         if crate::archive_apps::is_archive(new) {
                             "a zip file or single program"
+                        } else if crate::msix_apps::is_msix(new) {
+                            "another MSIX package"
                         } else {
                             "an installer"
                         }

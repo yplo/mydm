@@ -394,6 +394,7 @@ pub async fn content_by_category(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result
                    jsonb_path_query(v.setting, '$.mdm.package_sets[*].packages[*].sha256') p
              WHERE v.tenant_id = $1
             UNION ALL SELECT sha256, 'apps', 1 FROM app_versions WHERE tenant_id = $1
+            UNION ALL SELECT sha256, 'apps', 1 FROM app_downloads WHERE tenant_id = $1
             UNION ALL SELECT icon_sha256, 'apps', 1 FROM apps WHERE tenant_id = $1
             UNION ALL SELECT icon_sha256, 'apps', 1 FROM package_icons WHERE tenant_id = $1
             UNION ALL SELECT content_sha256, 'windows_updates', 2 FROM os_update_files WHERE tenant_id = $1

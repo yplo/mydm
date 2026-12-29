@@ -4,56 +4,27 @@
 // Application templates on the App updates page (PLAN.md, "Application templates (pre-approved app
 // bundles)"): pick a ready-made set of free apps, tick the apps, preview what the site's feeds can
 // supply and apply it to a device group. The apps are tracked with automatic approval and appear in
-// the group's App Store once their first version is approved.
-import { useEffect, useMemo, useState } from "react";
+// the group's App Store once their first version is approved. Templates of the admin's own are listed
+// with the built-in ones and applied the same way (ownTemplatesView.tsx makes and edits them).
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
+  Copy,
+  Download,
   ExternalLink,
   LayoutGrid,
+  Pencil,
   Play,
   ScanSearch,
+  Trash2,
 } from "lucide-react";
 import { api, type Group } from "./api";
 import { fail, Msg, useLoad, type Flash } from "./pages";
 import { Note, PlatformIcon, Section, Status } from "./ui";
 import { t } from "./i18n";
 import { inCategory, templateCategories, templateCategoryLabel } from "./templateCategories";
-
-interface TemplateSummary {
-  id: string;
-  name: string;
-  category: string;
-  licensing: "open_source" | "freeware";
-  description: string;
-  apps: number;
-  windows: number;
-  linux: number;
-  preview: number;
-  /** Its apps are installed on the devices (runtimes, host packages), not offered in the App Store. */
-  installs?: boolean;
-}
-
-interface TemplateApp {
-  key: string;
-  name: string;
-  homepage: string;
-  homepage_linux?: string;
-  licence: string;
-  licence_kind: "open_source" | "freeware";
-  group: string;
-  windows?: { winget: string };
-  linux?: { apt?: string[]; dnf?: string[] };
-  runtimes?: { key: string; name: string; source: string }[];
-  maturity?: string;
-  note?: string;
-}
-
-interface Template extends Omit<
-  TemplateSummary,
-  "apps" | "windows" | "linux" | "preview" | "installs"
-> {
-  apps: TemplateApp[];
-}
+import { againPicked, type GroupDifference, type Template, type TemplateApp, type TemplateSummary } from "./ownTemplates";
+import { licensingLabel, StartTemplate, TemplateEditor, TemplateGroups, type Editing } from "./ownTemplatesView";
 
 interface Outcome {
   key: string;
@@ -102,7 +73,7 @@ function outcomeLabel(r: string): [string, string] {
 }
 
 export function AppTemplates({ onApplied }: { onApplied: () => void }) {
-  const [list, err] = useLoad<TemplateSummary[]>("/app-templates");
+  const [list, err, reload] = useLoad<TemplateSummary[]>("/app-templates");
   const [groups] = useLoad<Group[]>("/device-groups");
   const [sel, setSel] = useState<string | null>(null);
   const [category, setCategory] = useState("");
@@ -112,6 +83,10 @@ export function AppTemplates({ onApplied }: { onApplied: () => void }) {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<ApplyResult | null>(null);
   const [msg, setMsg] = useState<Flash>(null);
+  const [editing, setEditing] = useState<Editing | null>(null);
+  const applyRow = useRef<HTMLDivElement>(null);
+  const summary = list?.find((x) => x.id === sel);
+  const revision = summary?.revision;
 
   useEffect(() => {
     setTpl(null);
@@ -125,7 +100,7 @@ export function AppTemplates({ onApplied }: { onApplied: () => void }) {
         setPicked(new Set(x.apps.filter((a) => !a.maturity).map((a) => a.key)));
       })
       .catch((e) => setMsg(fail(e)));
-  }, [sel]);
+  }, [sel, revision]);
 
   const byGroup = useMemo(() => {
     const m = new Map<string, TemplateApp[]>();
@@ -167,7 +142,51 @@ export function AppTemplates({ onApplied }: { onApplied: () => void }) {
     }
   };
 
-  const installs = !!list?.find((x) => x.id === sel)?.installs;
+  const installs = !!summary?.installs;
+
+  /** Show a template of one's own that was just made or changed. */
+  const show = (id: string, note: string) => {
+    setEditing(null);
+    setCategory("");
+    setSel(id);
+    setMsg(note);
+    reload();
+  };
+  const copy = async () => {
+    if (!tpl) return;
+    setMsg(null);
+    try {
+      setEditing(await api.post<Editing>("/app-templates/draft", { template: tpl.id, name: t("Copy of {name}", { name: tpl.name }) }));
+    } catch (e) {
+      setMsg(fail(e));
+    }
+  };
+  const remove = async () => {
+    if (!tpl || !window.confirm(t("Delete the template {name}? Its apps stay on the groups it was applied to.", { name: tpl.name }))) return;
+    try {
+      await api.del(`/app-templates/${encodeURIComponent(tpl.id)}`);
+      setSel(null);
+      setMsg(t("Deleted {name}.", { name: tpl.name }));
+      reload();
+    } catch (e) {
+      setMsg(fail(e));
+    }
+  };
+  const save = () => {
+    if (!tpl) return;
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(tpl, null, 2) + "\n"], { type: "application/json" }));
+    a.download = `${tpl.id}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+  const again = (d: GroupDifference) => {
+    if (!tpl) return;
+    setGroup(d.group_id);
+    setPicked(againPicked(tpl, d));
+    setResult(null);
+    applyRow.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+  };
 
   const toggle = (k: string) => {
     const n = new Set(picked);
@@ -185,6 +204,21 @@ export function AppTemplates({ onApplied }: { onApplied: () => void }) {
         )}
       </p>
       {err && <Note tone="bad">{err}</Note>}
+      {editing ? (
+        <TemplateEditor
+          editing={editing}
+          onSaved={(x) => show(x.id, t("Saved {name}.", { name: x.name }))}
+          onCancel={() => setEditing(null)}
+        />
+      ) : (
+        <StartTemplate
+          onDraft={(e) => {
+            setMsg(null);
+            setEditing(e);
+          }}
+          onImported={show}
+        />
+      )}
       {(list?.length ?? 0) > 0 && (
         <div className="row filters">
           <select
@@ -232,10 +266,14 @@ export function AppTemplates({ onApplied }: { onApplied: () => void }) {
                 </b>
                 <span className="hint">
                   {templateCategoryLabel(x.category)} ·{" "}
-                  {x.licensing === "open_source"
-                    ? t("Open source")
-                    : t("Free of charge")}{" "}
-                  · {t("{n} apps", { n: x.apps })}
+                  {licensingLabel(x.licensing)} ·{" "}
+                  {t("{n} apps", { n: x.apps })}
+                  {x.own && (
+                    <>
+                      {" "}
+                      · <b>{t("Your own")}</b>
+                    </>
+                  )}
                 </span>
               </span>
               {sel === x.id && (
@@ -248,9 +286,28 @@ export function AppTemplates({ onApplied }: { onApplied: () => void }) {
             </button>
           ))}
       </div>
-      {tpl && (
+      {tpl && !editing && (
         <>
-          <p>{tpl.description}</p>
+          {tpl.description && <p>{tpl.description}</p>}
+          <div className="row">
+            {summary?.own && (
+              <button type="button" onClick={() => setEditing({ template: tpl, revision })}>
+                <Pencil aria-hidden="true" /> {t("Edit")}
+              </button>
+            )}
+            <button type="button" onClick={() => void copy()}>
+              <Copy aria-hidden="true" /> {t("Copy")}
+            </button>
+            <button type="button" onClick={save}>
+              <Download aria-hidden="true" /> {t("Export")}
+            </button>
+            {summary?.own && (
+              <button type="button" className="danger" onClick={() => void remove()}>
+                <Trash2 aria-hidden="true" /> {t("Delete")}
+              </button>
+            )}
+          </div>
+          {summary?.own && <TemplateGroups id={tpl.id} revision={revision} onAgain={again} />}
           {installs && (
             <p className="hint">
               {t(
@@ -270,11 +327,13 @@ export function AppTemplates({ onApplied }: { onApplied: () => void }) {
             </thead>
             {byGroup.map(([g, apps]) => (
               <tbody key={g}>
-                <tr>
-                  <th colSpan={5} className="group-row">
-                    {g}
-                  </th>
-                </tr>
+                {g && (
+                  <tr>
+                    <th colSpan={5} className="group-row">
+                      {g}
+                    </th>
+                  </tr>
+                )}
                 {apps.map((a) => (
                   <tr key={a.key}>
                     <td>
@@ -286,13 +345,17 @@ export function AppTemplates({ onApplied }: { onApplied: () => void }) {
                       />
                     </td>
                     <td>
-                      <a
-                        href={a.homepage}
-                        target="_blank"
-                        rel="noreferrer noopener"
-                      >
-                        {a.name} <ExternalLink size={12} aria-hidden="true" />
-                      </a>
+                      {a.homepage ? (
+                        <a
+                          href={a.homepage}
+                          target="_blank"
+                          rel="noreferrer noopener"
+                        >
+                          {a.name} <ExternalLink size={12} aria-hidden="true" />
+                        </a>
+                      ) : (
+                        a.name
+                      )}
                       {a.homepage_linux && (
                         <>
                           {" · "}
@@ -336,7 +399,7 @@ export function AppTemplates({ onApplied }: { onApplied: () => void }) {
               </tbody>
             ))}
           </table>
-          <div className="row">
+          <div className="row" ref={applyRow}>
             <label>
               {t("Device group")}{" "}
               <select

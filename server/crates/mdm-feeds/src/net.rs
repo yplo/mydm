@@ -275,9 +275,158 @@ pub fn open_client(lab_host: Option<String>, egress: &Egress) -> reqwest::Client
         .expect("http client")
 }
 
+/// Longest address of a download an admin enters.
+const DOWNLOAD_ADDRESS_MAX: usize = 2000;
+
+/// Names of address parameters that carry a secret (signed links, access tokens).
+fn secret_parameter(name: &str) -> bool {
+    let n = name.to_ascii_lowercase().replace(['-', '_'], "");
+    matches!(
+        n.as_str(),
+        "sig" | "key" | "pwd" | "pass" | "auth" | "jwt" | "sas"
+    ) || [
+        "token",
+        "signature",
+        "secret",
+        "password",
+        "passwd",
+        "passphrase",
+        "credential",
+        "apikey",
+        "accesskey",
+        "authorization",
+    ]
+    .iter()
+    .any(|s| n.contains(s))
+}
+
+/// An installer's address as an admin enters it (docs/design/app-lifecycle-and-internal-app-store.md,
+/// "Apps from an address"): public `https://` only, and nothing secret in it, since addresses end
+/// up in the audit log. The error says what is wrong in plain words and never repeats the address.
+/// A name is resolved only later, by staging, which checks every redirect too.
+pub fn download_address(text: &str) -> std::result::Result<Url, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("enter the address of the installer".into());
+    }
+    if text.len() > DOWNLOAD_ADDRESS_MAX {
+        return Err(format!(
+            "the address is longer than {DOWNLOAD_ADDRESS_MAX} characters"
+        ));
+    }
+    let mut u = Url::parse(text)
+        .ok()
+        .filter(|u| u.has_host())
+        .ok_or("this is not a web address; it starts with https://")?;
+    if u.scheme() != "https" {
+        return Err("only https:// addresses can be used".into());
+    }
+    if !u.username().is_empty() || u.password().is_some() {
+        return Err(
+            "the address has a user name or password in it; MyDM doesn't take those, because addresses are kept in the audit log. Download the file yourself and upload it"
+                .into(),
+        );
+    }
+    if let Some((name, _)) = u.query_pairs().find(|(n, _)| secret_parameter(n)) {
+        let name: String = name.chars().filter(|c| !c.is_control()).take(40).collect();
+        return Err(format!(
+            "the address has a secret in it (\"{name}\"); MyDM doesn't take those, because addresses are kept in the audit log. Download the file yourself and upload it"
+        ));
+    }
+    u.set_fragment(None);
+    if u.as_str().len() > DOWNLOAD_ADDRESS_MAX {
+        return Err(format!(
+            "the address is longer than {DOWNLOAD_ADDRESS_MAX} characters"
+        ));
+    }
+    if crate::scan::looks_private(u.as_str(), false) {
+        return Err(
+            "this address is inside a private network; only public addresses can be used".into(),
+        );
+    }
+    Ok(u)
+}
+
+/// An address for people and logs: without its parameters.
+pub fn without_query(url: &str) -> String {
+    match Url::parse(url) {
+        Ok(mut u) => {
+            u.set_query(None);
+            u.set_fragment(None);
+            u.into()
+        }
+        Err(_) => String::new(),
+    }
+}
+
+/// The file name at the end of an address, decoded; `None` when it ends in none.
+pub fn file_name(url: &Url) -> Option<String> {
+    let last = url.path_segments()?.next_back()?;
+    // Decoded as a form value, in which `+` and `&` mean something else.
+    let form = last.replace('+', "%2B").replace('&', "%26");
+    let name: String = url::form_urlencoded::parse(format!("f={form}").as_bytes())
+        .next()?
+        .1
+        .chars()
+        .filter(|c| !c.is_control() && !"/\\".contains(*c))
+        .take(200)
+        .collect();
+    (!name.trim().is_empty()).then_some(name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn download_addresses() {
+        let ok = |s: &str| download_address(s).unwrap().to_string();
+        assert_eq!(
+            ok(" https://dl.example.com/a/Tool%20x64.msi?product=tool&os=win#top "),
+            "https://dl.example.com/a/Tool%20x64.msi?product=tool&os=win"
+        );
+        for (bad, word) in [
+            ("", "enter"),
+            ("tool.msi", "not a web address"),
+            ("http://dl.example.com/a.msi", "https"),
+            ("ftp://dl.example.com/a.msi", "https"),
+            ("https://ann:pw@dl.example.com/a.msi", "password"),
+            ("https://ann@dl.example.com/a.msi", "user name"),
+            ("https://dl.example.com/a.msi?X-Amz-Signature=ab", "secret"),
+            ("https://dl.example.com/a.msi?v=1&access_token=ab", "secret"),
+            ("https://dl.example.com/a.msi?sig=ab", "secret"),
+            ("https://10.0.0.5/a.msi", "private"),
+            ("https://127.0.0.1/a.msi", "private"),
+            ("https://169.254.169.254/latest", "private"),
+            ("https://[::1]/a.msi", "private"),
+            ("https://[fe80::1]/a.msi", "private"),
+            ("https://localhost/a.msi", "private"),
+            ("https://files.corp/a.msi", "private"),
+        ] {
+            let e = download_address(bad).unwrap_err();
+            assert!(e.contains(word), "{bad}: {e}");
+            assert!(!e.contains("ab\"") && !e.contains("ann"), "{e}");
+        }
+        assert!(download_address(&format!("https://a.example/{}", "x".repeat(2000))).is_err());
+    }
+
+    #[test]
+    fn addresses_for_people() {
+        assert_eq!(
+            without_query("https://a.example/x.msi?sig=1#f"),
+            "https://a.example/x.msi"
+        );
+        let name = |s: &str| file_name(&Url::parse(s).unwrap());
+        assert_eq!(
+            name("https://a.example/n/notepad++%20x64.exe?a=b").as_deref(),
+            Some("notepad++ x64.exe")
+        );
+        assert_eq!(name("https://a.example/"), None);
+        assert_eq!(
+            name("https://a.example/a%2F..%2Fb.deb").as_deref(),
+            Some("a..b.deb")
+        );
+    }
 
     #[test]
     fn url_rules() {

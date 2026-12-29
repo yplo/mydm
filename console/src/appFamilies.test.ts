@@ -3,7 +3,7 @@
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // Grouping the catalog by app, and what "All platforms" ticks.
 import { describe, expect, it } from "vitest";
-import { allPlatforms, byPlatform, catalogEntries, groupApps, instead, insteadInPolicy, type PackageMatch } from "./appFamilies";
+import { allPlatforms, byPlatform, catalogEntries, entryDescription, groupApps, instead, insteadInPolicy, type PackageMatch } from "./appFamilies";
 
 const firefox = { key: "known:firefox", name: "Firefox", custom: false };
 const m = (feed: string, kind: string, platform: string, match: PackageMatch["match"], more: Partial<PackageMatch> = {}): PackageMatch => ({
@@ -34,6 +34,16 @@ describe("groupApps", () => {
   it("keeps an app's own name when it is alone, and works without families", () => {
     expect(groupApps([{ id: "1", name: "Fennec F-Droid", family: firefox }])[0].name).toBe("Fennec F-Droid");
     expect(groupApps([{ id: "1", name: "A" }, { id: "2", name: "A" }])).toHaveLength(2);
+  });
+});
+
+describe("entryDescription", () => {
+  it("takes one of the entry's own before one from elsewhere, and an admin's first", () => {
+    const borrowed = { borrowed_description: "from elsewhere" };
+    expect(entryDescription([{}, borrowed])).toBe("from elsewhere");
+    expect(entryDescription([borrowed, { description: "own" }])).toBe("own");
+    expect(entryDescription([{ description: "own" }, { description: "written", details_edited_at: "2026-12-27T00:00:00Z" }])).toBe("written");
+    expect(entryDescription([{}])).toBeUndefined();
   });
 });
 

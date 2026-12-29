@@ -284,12 +284,15 @@ async fn policy_reaches_device_signed(opts: PgPoolOptions, connect: PgConnectOpt
     )
     .await;
     assert_eq!(s, StatusCode::OK, "{v}");
-    assert_eq!(v["revision"], 1);
+    // Revisions follow the clock (seconds since 1970), so a restored server never counts on below
+    // what devices hold.
+    let first = v["revision"].as_i64().unwrap();
+    assert!(first > 1_700_000_000, "{first}");
 
     let r = sync(&l, &mut a).await;
     let now = Utc::now();
     let gm: GroupManifest = a.trust.open(&r.group_manifests[0], now).unwrap();
-    assert_eq!(gm.revision, 1);
+    assert_eq!(gm.revision, first);
     let policies: Vec<PolicyVersion> = r
         .policies
         .iter()
@@ -367,7 +370,8 @@ async fn policy_reaches_device_signed(opts: PgPoolOptions, connect: PgConnectOpt
     )
     .await;
     assert_eq!(s, StatusCode::CREATED);
-    for (v, rev) in [(2, 2), (1, 3)] {
+    let mut last = first;
+    for v in [2, 1] {
         let (_, out) = admin(
             &l,
             Method::PUT,
@@ -375,11 +379,13 @@ async fn policy_reaches_device_signed(opts: PgPoolOptions, connect: PgConnectOpt
             Some(json!({"assignments": [{"policy_id": pid, "version": v, "priority": 10}]})),
         )
         .await;
-        assert_eq!(out["revision"], rev);
+        let rev = out["revision"].as_i64().unwrap();
+        assert!(rev > last, "{rev} after {last}");
+        last = rev;
     }
     let r = sync(&l, &mut a).await;
     let gm: GroupManifest = a.trust.open(&r.group_manifests[0], Utc::now()).unwrap();
-    assert_eq!((gm.revision, gm.policies[0].version), (3, 1));
+    assert_eq!((gm.revision, gm.policies[0].version), (last, 1));
 
     // The audit chain is intact after all of that.
     assert_eq!(
@@ -1609,6 +1615,7 @@ async fn windows_update_server_reaches_groups(opts: PgPoolOptions, connect: PgCo
     assert_eq!(sync["next_run"], Value::Null);
     for (uri, body) in [
         ("/api/v1/os-updates/catalog-sync", json!({})),
+        ("/api/v1/os-updates/file-downloads", json!({})),
         (
             "/api/v1/os-updates/import",
             json!({"catalog_sha256": "a".repeat(64)}),

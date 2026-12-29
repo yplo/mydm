@@ -13,8 +13,8 @@
 //! - enrolment codes travel in a POST body, never in a URL.
 //!
 //! Each boot address belongs to one tenant (`MDM_NETBOOT_TENANT`, default the default tenant).
-//! Interim: the TFTP listener runs in this process (`MDM_NETBOOT_TFTP_LISTEN`) until
-//! `mdm-netboot` is its own service; proxyDHCP is not built yet (use DHCP options 66/67).
+//! Interim: the TFTP listener (`MDM_NETBOOT_TFTP_LISTEN`) and the optional proxyDHCP listener
+//! (`MDM_NETBOOT_PROXYDHCP_LISTEN`) run in this process until `mdm-netboot` is its own service.
 
 use crate::AppState;
 use axum::{
@@ -214,6 +214,11 @@ async fn menu(
     if let (Some(pid), Some(until)) = (host.reinstall_profile_id, host.reinstall_until) {
         if until > Utc::now() {
             boot::set_reinstall(&mut tx, c.tenant_id, host.id, None, None, None).await?;
+            // It got here by itself: a one-time network start still waiting for the agent would
+            // only restart the machine again.
+            if let Some(d) = &device {
+                mdm_db::commands::withdraw_network_start(&mut tx, d.id).await?;
+            }
             let by = host.reinstall_by.clone();
             let script = start(
                 &st,
@@ -870,6 +875,7 @@ async fn user_data(
         hostname: s.hostname.as_deref(),
         settings: &settings,
         enroll_command: &cmds.linux_bash,
+        overwrite: s.started_via == "erase",
     })))
 }
 
@@ -895,6 +901,7 @@ async fn ks_cfg(
             hostname: s.hostname.as_deref(),
             settings: &settings,
             enroll_command: &cmds.linux_bash,
+            overwrite: s.started_via == "erase",
         },
         &family,
     )))
@@ -949,10 +956,11 @@ async fn debian_early(
     Path(key): Path<String>,
 ) -> ApiResult<Response> {
     let c = cfg(&st)?.clone();
-    session_for(&st, &c, &key, &ip).await?;
+    let s = session_for(&st, &c, &key, &ip).await?;
     Ok(text(mdm_netboot::debian::early_script(
         c.base_for(&ip),
         &key,
+        s.started_via == "erase",
     )))
 }
 
@@ -974,6 +982,7 @@ async fn debian_late(
             hostname: s.hostname.as_deref(),
             settings: &settings,
             enroll_command: &cmds.linux_bash,
+            overwrite: s.started_via == "erase",
         },
     )))
 }
@@ -1268,9 +1277,12 @@ async fn events(
     let full = format!("mdmboot_{key}");
     let mut tx = st.pool.begin().await?;
     // Events may arrive after the session moved on (first boot), so look it up without the
-    // open-status filter, but still bound to the client address and not after it finished.
+    // open-status filter, but still bound to the client address and not after it finished. A
+    // failed install's own report of why (its `error-commands`) comes just after the failure.
     let s: Option<(Uuid, String, Option<String>, String)> = sqlx::query_as(
-        "SELECT id, client_ip, installer_ip, status FROM boot_sessions WHERE tenant_id = $1 AND key_hash = ANY($2) AND finished_at IS NULL AND expires_at > now()",
+        "SELECT id, client_ip, installer_ip, status FROM boot_sessions WHERE tenant_id = $1 AND key_hash = ANY($2)
+           AND (finished_at IS NULL OR (status = 'failed' AND finished_at > now() - interval '15 minutes'))
+           AND expires_at > now()",
     )
     .bind(c.tenant_id)
     .bind(secrets::hash_secret_all(&full))
@@ -1317,7 +1329,7 @@ async fn events(
     };
     if let Some(n) = next {
         boot::set_session_status(&mut tx, id, n, message.as_deref()).await?;
-        if n == "failed" {
+        if n == "failed" && status != "failed" {
             audit::append(
                 &mut tx,
                 c.tenant_id,
@@ -1392,12 +1404,27 @@ async fn image_file(
     headers: axum::http::HeaderMap,
 ) -> ApiResult<Response> {
     let c = cfg(&st)?.clone();
-    let (_, iso_path) = image_and_path(&st, &c, id).await?;
-    let (p, ip) = (path.clone(), iso_path.clone());
+    let (image, _) = image_and_path(&st, &c, id).await?;
+    serve_image_file(&st, &image.sha256, &path, &headers).await
+}
+
+/// One file from inside a boot image's ISO.
+pub(crate) async fn serve_image_file(
+    st: &AppState,
+    image_sha256: &str,
+    path: &str,
+    headers: &axum::http::HeaderMap,
+) -> ApiResult<Response> {
+    let iso_path = st
+        .content
+        .as_ref()
+        .and_then(|s| s.path(image_sha256))
+        .ok_or(ApiError::NotFound)?;
+    let (p, ip) = (path.to_string(), iso_path.clone());
     let file = tokio::task::spawn_blocking(move || mdm_netboot::media::Media::open(&ip)?.file(&p))
         .await
         .map_err(|e| ApiError::Internal(e.into()))?
-        .map_err(|e| ApiError::Internal(anyhow::anyhow!("boot image {id}: {e}")))?
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("boot image {image_sha256}: {e}")))?
         .ok_or(ApiError::NotFound)?;
     if let Some(data) = file.data {
         return Ok(([(header::CONTENT_TYPE, "application/octet-stream")], data).into_response());
@@ -1407,7 +1434,7 @@ async fn image_file(
         file.extents,
         file.size,
         "application/octet-stream",
-        &headers,
+        headers,
     )
     .await
 }
@@ -1568,9 +1595,133 @@ pub async fn spawn_tftp(
     Ok(())
 }
 
+// ---- ProxyDHCP -----------------------------------------------------------------------------------
+
+/// Seconds between attempts to resolve the host name in `MDM_NETBOOT_URL`.
+const RESOLVE_RETRY_SECS: u64 = 30;
+
+/// The host machines find the TFTP server at: the one in `MDM_NETBOOT_URL`. PXE firmware needs an
+/// IPv4 address, so an IPv6 one is refused; a name is resolved by [`resolve`].
+fn proxy_dhcp_host(base_url: &str) -> anyhow::Result<url::Host<String>> {
+    let url = url::Url::parse(base_url)?;
+    match url.host().map(|h| h.to_owned()) {
+        Some(url::Host::Ipv4(ip)) if ip.is_loopback() || ip.is_unspecified() => {
+            anyhow::bail!("proxyDHCP: machines can't reach {ip}, the address in MDM_NETBOOT_URL")
+        }
+        Some(url::Host::Ipv6(_)) | None => {
+            anyhow::bail!("proxyDHCP needs an IPv4 address or a name in MDM_NETBOOT_URL")
+        }
+        Some(h) => Ok(h),
+    }
+}
+
+/// The first IPv4 address of a name that other machines can use, asked for until there is one.
+async fn resolve(name: &str) -> std::net::Ipv4Addr {
+    let mut warned = false;
+    loop {
+        if let Ok(found) = tokio::net::lookup_host((name, 0)).await {
+            for a in found {
+                match a.ip() {
+                    std::net::IpAddr::V4(ip) if !ip.is_loopback() && !ip.is_unspecified() => {
+                        return ip
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if !warned {
+            tracing::warn!(%name, "proxyDHCP: no IPv4 address for the name in MDM_NETBOOT_URL yet; asking again");
+            warned = true;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(RESOLVE_RETRY_SECS)).await;
+    }
+}
+
+/// Start the proxyDHCP server (`MDM_NETBOOT_PROXYDHCP_LISTEN`, e.g. `0.0.0.0:67`), which also
+/// listens on port 4011 of the same address. Settings that can't work are an error; a port that
+/// can't be opened is logged and leaves the rest of the device service running.
+pub fn spawn_proxy_dhcp(
+    listen: &str,
+    base_url: &str,
+    loader_dir: Option<std::path::PathBuf>,
+) -> anyhow::Result<()> {
+    use mdm_netboot::proxydhcp::{self, Port, ProxyDhcp, BOOT_SERVER_PORT};
+    use std::net::SocketAddrV4;
+
+    let addr: SocketAddrV4 = listen.trim().parse().map_err(|_| {
+        anyhow::anyhow!("MDM_NETBOOT_PROXYDHCP_LISTEN: `{listen}` is not an IPv4 address:port")
+    })?;
+    let Some(dir) = loader_dir else {
+        anyhow::bail!("MDM_NETBOOT_PROXYDHCP_LISTEN needs MDM_NETBOOT_DIR (the boot loaders)");
+    };
+    let host = proxy_dhcp_host(base_url)?;
+    tokio::spawn(async move {
+        let server = match host {
+            url::Host::Ipv4(ip) => ip,
+            url::Host::Domain(name) => resolve(&name).await,
+            url::Host::Ipv6(_) => return, // refused above
+        };
+        let dhcp = match proxydhcp::bind(addr, server) {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::error!(listen = %addr, error = %e,
+                    "proxyDHCP is off: the port can't be opened (another DHCP server has it, or this user may not open ports below 1024)");
+                return;
+            }
+        };
+        let boot_addr = SocketAddr::from((*addr.ip(), BOOT_SERVER_PORT));
+        let boot = match mdm_netboot::tftp::bind(boot_addr) {
+            Ok(s) => Arc::new(s),
+            Err(e) => {
+                tracing::error!(listen = %boot_addr, error = %e, "proxyDHCP is off: the port can't be opened");
+                return;
+            }
+        };
+        tracing::info!(listen = %addr, boot_server = %boot_addr, tftp = %server, "network boot proxyDHCP listening");
+        let proxy = ProxyDhcp::new(server, dir);
+        let any = Arc::new(dhcp.any);
+        match dhcp.own.map(Arc::new) {
+            Some(own) => {
+                tokio::join!(
+                    proxy.serve(any, own.clone(), Port::Dhcp),
+                    proxy.serve(own.clone(), own, Port::Dhcp),
+                    proxy.serve(boot.clone(), boot, Port::BootServer),
+                );
+            }
+            None => {
+                tokio::join!(
+                    proxy.serve(any.clone(), any, Port::Dhcp),
+                    proxy.serve(boot.clone(), boot, Port::BootServer),
+                );
+            }
+        }
+    });
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn proxy_dhcp_settings() {
+        let host = |u: &str| proxy_dhcp_host(u).ok().map(|h| h.to_string());
+        assert_eq!(
+            host("http://192.168.1.5:8081").as_deref(),
+            Some("192.168.1.5")
+        );
+        assert_eq!(host("http://mdm.lan").as_deref(), Some("mdm.lan"));
+        assert_eq!(host("http://127.0.0.1:8081"), None);
+        assert_eq!(host("http://[fd00::5]:8081"), None);
+        let start = |listen: &str, dir: Option<&str>| {
+            spawn_proxy_dhcp(listen, "http://192.168.1.5:8081", dir.map(Into::into))
+                .unwrap_err()
+                .to_string()
+        };
+        assert!(start("67", Some("/netboot")).contains("not an IPv4 address:port"));
+        assert!(start("[::]:67", Some("/netboot")).contains("not an IPv4 address:port"));
+        assert!(start("0.0.0.0:67", None).contains("MDM_NETBOOT_DIR"));
+    }
 
     #[test]
     fn ranges_cross_extents() {

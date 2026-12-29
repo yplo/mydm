@@ -637,6 +637,39 @@ pub fn validity(
     ))
 }
 
+/// The DNS names and IP addresses a server certificate is for (its subject alternative names), or
+/// its common name when it lists none.
+pub fn server_names(cert_der: &[u8]) -> Result<Vec<String>, PkiError> {
+    use x509_parser::extensions::GeneralName;
+    let (_, c) = x509_parser::parse_x509_certificate(cert_der)
+        .map_err(|e| PkiError::Parse(e.to_string()))?;
+    let mut out: Vec<String> = vec![];
+    if let Ok(Some(san)) = c.subject_alternative_name() {
+        for n in &san.value.general_names {
+            match n {
+                GeneralName::DNSName(s) => out.push(s.to_string()),
+                GeneralName::IPAddress(b) => {
+                    if let Ok(v4) = <[u8; 4]>::try_from(*b) {
+                        out.push(std::net::Ipv4Addr::from(v4).to_string());
+                    } else if let Ok(v6) = <[u8; 16]>::try_from(*b) {
+                        out.push(std::net::Ipv6Addr::from(v6).to_string());
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if out.is_empty() {
+        out.extend(
+            c.subject()
+                .iter_common_name()
+                .filter_map(|a| a.as_str().ok())
+                .map(String::from),
+        );
+    }
+    Ok(out)
+}
+
 /// One DER element: tag, definite length, content.
 fn der_tlv(tag: u8, content: &[u8]) -> Vec<u8> {
     let mut out = vec![tag];
@@ -984,6 +1017,63 @@ pub fn issue_signing_cert(
     ))
 }
 
+/// A new RSA-2048 key with a self-signed certificate for it, for signing in as a client at another
+/// server (`private_key_jwt` at an identity provider; docs/design/identity-sso-and-sign-in-security.md).
+/// Nobody checks a chain: the certificate only carries the public key and an end date to the place
+/// it is uploaded to. Returns the certificate and the key as PKCS#1 DER.
+pub fn new_client_cert(name: &str, days: i64) -> Result<(Issued, Vec<u8>), PkiError> {
+    use rsa::pkcs1::EncodeRsaPrivateKey;
+    use rsa::pkcs8::EncodePrivateKey;
+    if name.trim().is_empty() || name.len() > 64 {
+        return Err(PkiError::Rule(
+            "a certificate's name must be 1 to 64 characters".into(),
+        ));
+    }
+    let failed = |e: String| PkiError::Rule(format!("RSA key generation failed: {e}"));
+    let rsa =
+        rsa::RsaPrivateKey::new(&mut rand::rngs::OsRng, 2048).map_err(|e| failed(e.to_string()))?;
+    let pkcs8 = rsa.to_pkcs8_der().map_err(|e| failed(e.to_string()))?;
+    let pkcs1 = rsa.to_pkcs1_der().map_err(|e| failed(e.to_string()))?;
+    let key = KeyPair::try_from(pkcs8.as_bytes())?;
+    let mut p = CertificateParams::default();
+    let mut dn = DistinguishedName::new();
+    dn.push(DnType::CommonName, name.trim());
+    p.distinguished_name = dn;
+    p.is_ca = IsCa::ExplicitNoCa;
+    p.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+    p.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
+    let now = OffsetDateTime::now_utc();
+    p.not_before = now - Duration::hours(1);
+    p.not_after = now + Duration::days(days);
+    let serial = random_serial();
+    p.serial_number = Some(serial.clone());
+    let der = p.self_signed(&key)?.der().to_vec();
+    Ok((
+        Issued {
+            sha256: sha256_hex(&der),
+            serial_hex: hex::encode(serial.as_ref()),
+            not_before: to_chrono(p.not_before),
+            not_after: to_chrono(p.not_after),
+            der,
+        },
+        pkcs1.as_bytes().to_vec(),
+    ))
+}
+
+/// The modulus and exponent (big-endian, without leading zeros) of a certificate's RSA key.
+pub fn rsa_public_key(cert_der: &[u8]) -> Result<(Vec<u8>, Vec<u8>), PkiError> {
+    let (_, c) = x509_parser::parse_x509_certificate(cert_der)
+        .map_err(|e| PkiError::Parse(e.to_string()))?;
+    let bare = |b: &[u8]| {
+        let zeros = b.iter().take_while(|x| **x == 0).count();
+        b[zeros..].to_vec()
+    };
+    match c.public_key().parsed() {
+        Ok(x509_parser::public_key::PublicKey::RSA(k)) => Ok((bare(k.modulus), bare(k.exponent))),
+        _ => Err(PkiError::Rule("not an RSA certificate".into())),
+    }
+}
+
 /// A revoked certificate for a CRL: serial (hex) and when it was revoked.
 pub struct Revoked {
     pub serial_hex: String,
@@ -1130,6 +1220,22 @@ mod tests {
         p.distinguished_name
             .push(DnType::CommonName, "attacker-chosen");
         p.serialize_request(&key).unwrap().der().to_vec()
+    }
+
+    #[test]
+    fn a_client_certificate_carries_its_own_rsa_key() {
+        use rsa::pkcs1::DecodeRsaPrivateKey;
+        use rsa::traits::PublicKeyParts;
+        let (cert, key) = new_client_cert("MyDM", 730).unwrap();
+        assert!(signed_by(&cert.der, &cert.der), "self-signed");
+        assert!(!inspect(&cert.der).unwrap().is_ca);
+        assert!(cert.not_after > chrono::Utc::now() + chrono::Duration::days(729));
+        let key = rsa::RsaPrivateKey::from_pkcs1_der(&key).unwrap();
+        let (n, e) = rsa_public_key(&cert.der).unwrap();
+        assert_eq!(n, key.n().to_bytes_be());
+        assert_eq!(n.len(), 256);
+        assert_eq!(e, key.e().to_bytes_be());
+        assert!(new_client_cert("", 730).is_err());
     }
 
     #[test]

@@ -88,7 +88,7 @@ fn reserved(part: &str) -> bool {
 }
 
 /// One name of a folder or file on Windows.
-fn check_part(part: &str) -> Result<(), &'static str> {
+pub(crate) fn check_part(part: &str) -> Result<(), &'static str> {
     if part.is_empty() || part == "." || part == ".." {
         return Err("isn't a plain relative path");
     }

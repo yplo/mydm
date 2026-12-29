@@ -18,6 +18,8 @@ use uuid::Uuid;
 pub struct CatalogRow {
     pub feed_id: Uuid,
     pub feed_name: String,
+    pub feed_kind: String,
+    pub feed_url: String,
     pub package_id: String,
     pub name: Option<String>,
     pub version: Option<String>,
@@ -94,7 +96,7 @@ pub async fn catalog(
     };
     let (feed_ids, package_ids): (Vec<Uuid>, Vec<String>) = keys.into_iter().unzip();
     let rows = sqlx::query_as(
-        "SELECT p.feed_id, f.name AS feed_name, p.package_id, p.name, p.version, p.publisher,
+        "SELECT p.feed_id, f.name AS feed_name, f.kind AS feed_kind, f.url AS feed_url, p.package_id, p.name, p.version, p.publisher,
                 p.description, s.app_id, r.id AS request_id, r.state AS request_state,
                 r.requested_at, r.decided_at, r.note
            FROM UNNEST($3::uuid[], $4::text[]) WITH ORDINALITY k(f, id, n)

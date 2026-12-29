@@ -7,7 +7,7 @@ import { useState } from "react";
 import { Send, Users } from "lucide-react";
 import { api } from "./api";
 import { fail, Msg, useLoad, type Flash } from "./pages";
-import { Note, Section, Status } from "./ui";
+import { Note, ObjLink, Section, Status } from "./ui";
 import { t, tn } from "./i18n";
 import { movable, reach, rowKey, selectable, type OutdatedApp } from "./outdated";
 import { Paged } from "./readable";
@@ -124,7 +124,7 @@ export function OutdatedApps({ stamp, onChanged }: { stamp: unknown; onChanged: 
                           </a>
                           <div className="muted small-text">{r.feed_name}</div>
                         </td>
-                        <td>{r.group_name}</td>
+                        <td><ObjLink kind="group" id={r.group_id}>{r.group_name}</ObjLink></td>
                         <td className="mono nowrap">{r.current_version ?? "—"}</td>
                         <td className="mono nowrap">{r.newest_version}</td>
                         <td>

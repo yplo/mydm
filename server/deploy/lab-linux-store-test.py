@@ -39,6 +39,7 @@ EDGE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 ip, bins = sys.argv[1], sys.argv[2]
 admin = open(os.path.join(LAB, "admin.txt")).read().strip()
 seed = json.load(open(os.path.join(LAB, "seed.json")))
+NAMES = seed["names"]  # real apps, or made-up ones after a seed with NO_DOWNLOADS=1
 SSH = ["ssh", "-i", KEY, "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15",
        "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR", f"lab@{ip}"]
 SCP = ["scp", "-q", "-i", KEY, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null"]
@@ -123,11 +124,11 @@ try:
     ok(page is not None, "the store answers over the local socket")
     page = page or {"apps": [], "categories": []}
     names = [a["name"] for a in page["apps"]]
-    ok(names == ["7-Zip", "Notepad++", "Sales Dashboard", "Team Notes", "VLC media player"],
+    ok(names == sorted(NAMES.values(), key=str.lower),
        f"five Linux offers in name order ({names})")
     ok(all(a["id"].endswith("-linux") for a in page["apps"]), "only the Linux settings")
     ok(len(page["categories"]) == 5 and page.get("unapproved_allowed") is True, "categories and the unapproved switch")
-    ok([a["name"] for a in local({"op": "store_list", "query": "media"})["store"]["apps"]] == ["VLC media player"], "search")
+    ok([a["name"] for a in local({"op": "store_list", "query": "media"})["store"]["apps"]] == [NAMES["media"]], "search")
     ic = wait("the icons", lambda: local({"op": "store_icon", "id": "teamnotes-linux"}).get("icon"), minutes=2, every=5)
     ok(ic is not None and base64.b64decode(ic["data"])[:4] == b"\x89PNG", "icons from the content cache")
 
@@ -162,7 +163,8 @@ try:
 
     c = local({"op": "store_catalog", "query": "", "limit": 50}).get("catalog") or {"items": []}
     srcs = {i.get("source") for i in c["items"]}
-    ok(c["items"] and srcs == {"Ubuntu noble"}, f"unapproved apps come from the apt feed only ({srcs})")
+    # The preset feed, or the "(lab)" one the seed makes where there is none.
+    ok(len(srcs) == 1 and all(str(x).startswith("Ubuntu") for x in srcs), f"unapproved apps come from the apt feed only ({srcs})")
     kp = next((i for i in c["items"] if i["package_id"] == "keepassxc"), None)
     r = local({"op": "store_request", "package": {"feed_id": kp["feed_id"], "package_id": "keepassxc"},
                "reason": "Team passwords"}) if kp else {}

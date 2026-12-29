@@ -31,6 +31,8 @@ pub mod group_policy;
 pub mod helm_release;
 pub mod k3s;
 pub mod kiosk;
+pub mod mapped_drives;
+pub mod msix_apps;
 pub mod network;
 pub mod password;
 pub mod pinned_apps;
@@ -43,6 +45,7 @@ pub mod security_policy;
 pub mod serial_console;
 pub mod server_access;
 pub mod services;
+pub mod shortcuts;
 pub mod signin_factor;
 pub mod sysctl;
 pub mod systemd_units;
@@ -149,6 +152,7 @@ pub fn all() -> Vec<Box<dyn Plugin>> {
         Box::new(helm_release::HelmRelease),
         Box::new(applications::VmGuestApp),
         Box::new(archive_apps::ArchiveApps),
+        Box::new(msix_apps::MsixApps),
         Box::new(driver_packages::DriverPackages),
         Box::new(time::Time),
         Box::new(network::Network),
@@ -161,9 +165,12 @@ pub fn all() -> Vec<Box<dyn Plugin>> {
         Box::new(windows_updates::WindowsUpdates),
         Box::new(update_source::UpdateSource),
         Box::new(driver_updates::DriverUpdates),
+        Box::new(crate::driver_store::DriverCleanup),
         Box::new(firmware_updates::FirmwareUpdates),
         Box::new(remove_apps::RemoveApps),
         Box::new(pinned_apps::PinnedApps),
+        Box::new(shortcuts::Shortcuts),
+        Box::new(mapped_drives::MappedDrives),
         Box::new(branding::Branding),
         Box::new(web_apps::WebApps),
         Box::new(user_signin::UserSignin),

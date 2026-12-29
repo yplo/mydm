@@ -36,7 +36,9 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `activity.rs` | What the signed-in user is doing, for business hours and activity holds (docs/design/business-hours-and-activity-aware-updates.md, "Activity per platform"). |
 | `classic.rs` | The look the two older windows share, the App Store (`store_native`) and the MyDM window (`info_win`), so they match each other and their Windows (owner, 4 and 25 Dec 2026): **Aero** on Windows 7 (a glass header with the title drawn … |
 | `crisp.rs` | Pictures made small and still recognisable (owner, 25 Dec 2026): the icon sets and the apps' own icons are drawn large, and plain scaling to 16 pixels leaves a blur with a wide margin. |
+| `drives.rs` | The network drives of `windows.mapped_drives@1` for the person this tray runs for (docs/design/windows-group-policy-without-a-domain.md, contract §74). |
 | `factors.rs` | **Sign-in security…**: the person's own second factors at the OS sign-in (contract §35.7). |
+| `hidden.rs` | **Hide until next sign-in**: a mark for the agent, which otherwise starts a tray that stopped again (`agent/mdm-agent/src/tray_watch.rs`). |
 | `icon.rs` | The tray icon, drawn in code at any size: a coloured disc with a white mark. |
 | `info.rs` | The information window's content (owner, 5 Dec 2026): the agent's status over the local socket and the settings sync summary (`mdm_user_sync::summary`, names and counts only), turned into tabs by `mdm_ui_core::info`. |
 | `info_win.rs` | The information window on Windows (owner, 5 Dec 2026): tabs **Status**, **Settings**, **Settings sync** and **About** (`mdm_ui_core::info`), opened from the tray's **Device status…** and **About MyDM…**. |

@@ -486,11 +486,14 @@ export function EndUserDetail({ id, go, canManage, canResetFactors = false, canS
                 <dd>
                   <IdpGroups groups={u.idp_groups} />
                   {u.groups_synced_at && <div className="muted small-text">{t("As of the sign-in on {when}", { when: fmtDateTime(u.groups_synced_at) })}</div>}
+                  {u.groups_checked_at && <div className="muted small-text">{t("checked at the directory {when}", { when: fmtDateTime(u.groups_checked_at) })}</div>}
                 </dd>
               </>
             )}
           </dl>
         )}
+        {u.directory_state === "missing" && <div className="msg warn">{t("The directory no longer knows this person.")}</div>}
+        {u.directory_state === "disabled" && <div className="msg warn">{t("The account is disabled at the directory. MyDM changes nothing because of that: disable the person here to take their policies away.")}</div>}
         <p className="muted small-text">{t("Added {when} by {who} ({source}).", { when: fmtDateTime(u.created_at), who: u.created_by, source: nice(u.source) })}</p>
       </Section>
     </>

@@ -545,7 +545,7 @@ impl Server {
                 let kind = match query_param(&r.query, "category") {
                     Some(c) => {
                         let name = query_param(&r.query, "name").unwrap_or_default();
-                        mdm_core::store_icons::kind_for_app(&name, Some(&c)).to_string()
+                        mdm_core::store_icons::picture_for_app(&name, Some(&c)).id()
                     }
                     None => query_param(&r.query, "kind").unwrap_or_default(),
                 };
@@ -709,14 +709,9 @@ impl Server {
 /// `kind:<name>`, which also picks the set), else the bundled picture of `set`. Older agents
 /// answer nothing, and an unreachable agent gives the bundled one.
 pub(crate) fn kind_icon(kind: &str, set: &str) -> (String, Vec<u8>) {
-    let kind = mdm_core::store_icons::KINDS
-        .iter()
-        .chain(mdm_core::store_icons::EXTRA)
-        .find(|k| **k == kind)
-        .copied()
-        .unwrap_or("apps");
+    let picture = mdm_core::store_icons::Picture::parse(kind).unwrap_or("apps".into());
     let mut req = request(Op::StoreIcon);
-    req.id = Some(format!("kind:{kind}"));
+    req.id = Some(format!("kind:{}", picture.id()));
     if let Some(i) = call(req).ok().and_then(|a| a.icon) {
         let bytes = base64_decode(&i.data);
         if !bytes.is_empty() {
@@ -725,7 +720,7 @@ pub(crate) fn kind_icon(kind: &str, set: &str) -> (String, Vec<u8>) {
     }
     (
         "image/png".into(),
-        mdm_core::store_icons::png_in(set, kind).to_vec(),
+        mdm_core::store_icons::png_in(set, picture.kind).to_vec(),
     )
 }
 

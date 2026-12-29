@@ -8,7 +8,6 @@
 // are dropped when a step ends or fails, after ten quiet minutes, and by the reload at the end.
 import { useEffect, useState } from "react";
 import { FileKey2, KeyRound, PenLine } from "lucide-react";
-import { api } from "./api";
 import type { Ca, PkiOverview } from "./certAuthorities";
 import { fmtDate, t, tn } from "./i18n";
 import { RootKeys } from "./caFormats";
@@ -16,6 +15,7 @@ import { ceremony, download } from "./ceremonyModule";
 import { KitOpener } from "./keySetup";
 import { type Ceremony, type Kit, kitFileName, type RootCaFile, sameKeys } from "./keySetupSteps";
 import { followable, makeNextRoot, registerRoot, rootInKit, signWaiting, unregistered, waiting } from "./nextRootSteps";
+import { HeldError, keyApi } from "./keyRequests";
 import { nice, Note } from "./ui";
 
 /** How long the tab keeps opened keys without a click or key press. */
@@ -27,6 +27,7 @@ export function NextRoot({ overview, only }: { overview: PkiOverview; only?: "ma
   const [c, setC] = useState<Ceremony | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [forgot, setForgot] = useState(false);
+  const [held, setHeld] = useState<string | null>(null);
   // Counts up to make the steps below anew, which drops every key they held.
   const [round, setRound] = useState(0);
   // A Fix it section replaces the ECDSA root, the one agents use.
@@ -60,6 +61,7 @@ export function NextRoot({ overview, only }: { overview: PkiOverview; only?: "ma
   if (!overview.authorities.some((a) => a.role === "root")) return null;
   const open = (m: "make" | "sign" | "keys") => {
     setErr(null);
+    setHeld(null);
     setForgot(false);
     setRound((n) => n + 1);
     setMode(mode === m ? null : m);
@@ -70,7 +72,10 @@ export function NextRoot({ overview, only }: { overview: PkiOverview; only?: "ma
     f().then(
       () => location.reload(),
       (e) => {
-        setErr((e as Error).message);
+        if (e instanceof HeldError) {
+          setHeld(e.message);
+          setMode(null);
+        } else setErr((e as Error).message);
         setRound((n) => n + 1);
       },
     );
@@ -96,6 +101,7 @@ export function NextRoot({ overview, only }: { overview: PkiOverview; only?: "ma
         </button>
       </div>}
       {err && <Note tone="bad">{err}</Note>}
+      {held && <Note>{held}</Note>}
       {mode && forgot && <Note>{t("The opened kit was dropped after ten quiet minutes. Open it again to go on.")}</Note>}
       {mode && !c && !err && <p className="muted">{t("Loading…")}</p>}
       {c && mode === "make" && roots.length > 0 && <Make key={round} c={c} overview={overview} roots={roots} run={run} />}
@@ -169,7 +175,7 @@ function Make({ c, overview, roots, run }: { c: Ceremony; overview: PkiOverview;
   }
   const register = (r: RootCaFile) => {
     setBusy(true);
-    run(() => registerRoot(api, r));
+    run(() => registerRoot(keyApi, r));
   };
   if (made) {
     return (
@@ -248,7 +254,7 @@ function Sign({ c, overview, run }: { c: Ceremony; overview: PkiOverview; run: (
           const missing = requests.filter((w) => !rootInKit(k, w.root.cert_sha256));
           if (missing.length === requests.length) return t("This kit doesn't hold the root CA in use ({hash}). Open the newest kit of this server.", { hash: missing[0].root.cert_sha256?.slice(0, 12) ?? "" });
           setBusy(true);
-          run(() => signWaiting(api, c, k, overview));
+          run(() => signWaiting(keyApi, c, k, overview));
           return null;
         }}
       />

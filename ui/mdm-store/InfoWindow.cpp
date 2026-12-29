@@ -282,7 +282,11 @@ namespace MyDMStore
             }
             page.Children().Append(Card(rows, 0));
         }
-        scroll.Content(page);
+        // In a grid that fills the viewer: a viewer places content with a largest width by the width it
+        // asks for, so in a wide window the page stood off centre and moved with every view.
+        Grid middle;
+        middle.Children().Append(page);
+        scroll.Content(middle);
     }
 
     // The card at the top of a page: how things stand, and what the person can do about it.

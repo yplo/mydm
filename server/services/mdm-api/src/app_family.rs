@@ -165,7 +165,8 @@ fn known() -> &'static Known {
             for a in &t.apps {
                 let mut ids = vec![];
                 if let Some(w) = &a.windows {
-                    ids.push((Place::Winget, w.winget.clone()));
+                    ids.extend(w.winget.clone().map(|id| (Place::Winget, id)));
+                    ids.extend(w.chocolatey.clone().map(|id| (Place::Chocolatey, id)));
                 }
                 // A template may give Linux a different app (Geany for Notepad++), or an app of
                 // several packages: neither says what one package is.
@@ -372,6 +373,11 @@ fn plain(name: &str, publisher: Option<&str>) -> String {
         return name.trim().to_lowercase();
     }
     words.concat()
+}
+
+/// Whether two names mean the same app: their plain forms are equal.
+pub fn plain_name(name: &str) -> String {
+    plain(name, None)
 }
 
 /// The name of a package whose feed gives none: the id without what the feed adds to it.
@@ -1032,9 +1038,12 @@ mod tests {
             identifier: format!("feed:{n}"),
             name: name.into(),
             description: None,
+            borrowed_description: None,
+            borrowed_from: None,
             created_at: chrono::Utc::now(),
             latest_version_code: None,
             icon_sha256: None,
+            substitute_icon: None,
             category: None,
             publisher: publisher.map(str::to_string),
             details_edited_by: None,
@@ -1180,7 +1189,8 @@ mod tests {
         }
         for t in crate::app_templates::embedded().iter() {
             for a in &t.apps {
-                let w = a.windows.as_ref().map(|w| w.winget.to_ascii_lowercase());
+                let w = a.windows.as_ref().and_then(|w| w.winget.as_ref());
+                let w = w.map(|w| w.to_ascii_lowercase());
                 if let Some(w) = w {
                     assert_eq!(
                         known().by_id.get(&(Place::Winget, w)),

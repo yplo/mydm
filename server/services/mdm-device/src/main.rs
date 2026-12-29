@@ -68,11 +68,21 @@ async fn main() -> anyhow::Result<()> {
     if let Some(url) = env("MDM_CONSOLE_URL").or_else(|| env("MDM_PUBLIC_URL")) {
         state = state.with_signin_url(&url);
     }
+    // MDM_APP_LOGOS_DIR: icons for unapproved apps in the store (schema/app-logos).
+    if let Some(dir) = env("MDM_APP_LOGOS_DIR") {
+        match mdm_app_logos::Set::load(dir.as_ref()) {
+            Ok(set) => state = state.with_app_logos(set),
+            Err(e) => tracing::warn!(error = %format!("{e:#}"), "no icons for unapproved apps"),
+        }
+    }
     if let Some(url) = env("MDM_WSUS_URL") {
         state = state.with_wsus_url(url);
     }
     // Network boot installs (PLAN.md, Network boot installs and recovery): `/boot/v1` and, interim
-    // until mdm-netboot is its own service, the TFTP listener.
+    // until mdm-netboot is its own service, the TFTP and proxyDHCP listeners.
+    if env("MDM_NETBOOT_PROXYDHCP_LISTEN").is_some() && env("MDM_NETBOOT_URL").is_none() {
+        tracing::warn!("MDM_NETBOOT_PROXYDHCP_LISTEN does nothing without MDM_NETBOOT_URL");
+    }
     if let Some(base) = env("MDM_NETBOOT_URL") {
         let base = mdm_core::install::validate_url(&base).map_err(anyhow::Error::msg)?;
         let tenant_id = match env("MDM_NETBOOT_TENANT") {
@@ -96,6 +106,9 @@ async fn main() -> anyhow::Result<()> {
             base_url: base.clone(),
             base_url6: base6.clone(),
         };
+        if let Some(listen) = env("MDM_NETBOOT_PROXYDHCP_LISTEN") {
+            mdm_device::boot::spawn_proxy_dhcp(&listen, &base, loader_dir.clone())?;
+        }
         if let Some(listen) = env("MDM_NETBOOT_TFTP_LISTEN") {
             // Answers from the listening port, for container hosts that relay UDP in a program.
             let ports = match env("MDM_NETBOOT_TFTP_SINGLE_PORT").as_deref() {
@@ -159,6 +172,8 @@ async fn main() -> anyhow::Result<()> {
             // Without certificate files the listener waits for the server TLS CA, which the
             // console's key setup makes after the first start (docs/design/key-setup-and-upgrade-
             // wizards.md, "Server changes"): no restart needed once it exists.
+            let mut served =
+                mdm_device::tls::reporter(&st, mdm_db::served_certs::DEVICE_API, &tls_listen);
             let (issued, (chain, key)) = match files {
                 Some(v) => (false, v),
                 None => {
@@ -171,6 +186,14 @@ async fn main() -> anyhow::Result<()> {
                                     tracing::warn!(error = %e, "no server certificate yet; the HTTPS device API waits for the server TLS CA");
                                     warned = true;
                                 }
+                                served
+                                    .report(vec![mdm_http::served::missing(
+                                        mdm_http::served::MAIN,
+                                        mdm_db::served_certs::FROM_CA,
+                                        &names,
+                                        format!("{e:#}"),
+                                    )])
+                                    .await;
                                 tokio::time::sleep(std::time::Duration::from_secs(TLS_WAIT_SECS))
                                     .await;
                             }
@@ -180,10 +203,15 @@ async fn main() -> anyhow::Result<()> {
             };
             // One from the CA is replaced while the service runs (docs/design/root-ca-rotation.md).
             let cfg = if issued {
-                mdm_device::tls::keep_issued(&st, names, (chain, key))
+                mdm_device::tls::keep_issued(&st, names, (chain, key), served)
             } else {
-                mdm_device::tls::server_config(chain, key)
-                    .map(|c| tokio::sync::watch::channel(std::sync::Arc::new(c)).1)
+                // Read once: new files count after a restart, and certificate health shows the
+                // one in use until then.
+                let facts = vec![mdm_http::served::from_file(&chain, None)];
+                mdm_device::tls::server_config(chain, key).map(|c| {
+                    served.keep(facts);
+                    tokio::sync::watch::channel(std::sync::Arc::new(c)).1
+                })
             };
             let cfg = match cfg {
                 Ok(c) => c,

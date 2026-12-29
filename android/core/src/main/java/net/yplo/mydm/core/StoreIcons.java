@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -45,6 +46,22 @@ public final class StoreIcons {
     public static final String[] KINDS = {
         "apps", "office", "development", "graphics", "media", "internet", "communication", "security", "utilities", "education", "games", "science", "ai", "business", "health", "travel", "shopping", "weather", "sports", "books", "file_transfer", "cloud_storage", "remote_control",
     };
+
+    /** More exact pictures the list written by hand may name for single apps; never a category (as in the Rust twin). */
+    public static final Map<String, String> EXACT = exact();
+
+    /** With the category such an app belongs to when none is known. */
+    private static Map<String, String> exact() {
+        Map<String, String> m = new HashMap<>();
+        for (String k : new String[] {"mail", "contacts", "phone"}) m.put(k, "communication");
+        for (String k : new String[] {"calculator", "files"}) m.put(k, "utilities");
+        for (String k : new String[] {"calendar", "notes"}) m.put(k, "office");
+        m.put("maps", "travel");
+        m.put("photo", "graphics");
+        m.put("payment", "business");
+        m.put("music", "media");
+        return Collections.unmodifiableMap(m);
+    }
 
     private static final String[][] WORDS = {
         {"office", "office", "productivity", "document", "word", "spreadsheet", "pdf", "writing", "notes"},
@@ -113,12 +130,26 @@ public final class StoreIcons {
         return "apps";
     }
 
-    /** The kind of an app without an icon: by its category when that says one, else by its name. */
+    /**
+     * The kind of an app without an icon: an exact picture for its name ({@link #EXACT}), else by its
+     * category when that says one, else by its name.
+     */
     public static String kindForApp(String name, String category) {
+        String known = kindForName(name);
+        if (known != null && EXACT.containsKey(known)) return known;
         String kind = kindFor(category);
         if (!kind.equals("apps")) return kind;
-        String known = kindForName(name);
         return known == null ? "apps" : known;
+    }
+
+    /**
+     * For an app that shows an exact picture ({@link #EXACT}) the kind of its category, else null: an
+     * admin who replaced that one's picture and not the exact one sees their own on the app.
+     */
+    public static String categoryBehind(String kind, String category) {
+        if (!EXACT.containsKey(kind)) return null;
+        String own = kindFor(category);
+        return own.equals("apps") ? EXACT.get(kind) : own;
     }
 
     /**

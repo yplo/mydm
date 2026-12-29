@@ -107,9 +107,21 @@ pub struct Parsed<'a> {
     pub signed_attrs: Vec<&'a [u8]>,
     /// The signed attributes re-tagged as SET OF, as signed.
     pub signed_attrs_set: Vec<u8>,
+    /// The signer's unsigned attributes (each a full attribute element).
+    pub unsigned_attrs: Vec<&'a [u8]>,
+    pub digest_alg: String,
     pub signature_alg: String,
     pub signature: &'a [u8],
     pub issuer_and_serial: &'a [u8],
+}
+
+/// The OID of an `AlgorithmIdentifier`, from its content.
+pub fn alg_oid(content: &[u8]) -> Result<String, Error> {
+    der::children(content)?
+        .first()
+        .filter(|e| e.tag == 0x06)
+        .map(|e| der::oid_str(e.content))
+        .ok_or_else(|| Error::Malformed("no algorithm".into()))
 }
 
 /// Read a one-signer `ContentInfo { signedData }`.
@@ -147,6 +159,9 @@ pub fn parse(ci: &[u8]) -> Result<Parsed<'_>, Error> {
         i += 1; // CRLs
     }
     let infos = der::children(sd.get(i).ok_or_else(|| bad("no SignerInfos"))?.content)?;
+    if infos.len() > 1 {
+        return Err(bad("more than one signer"));
+    }
     let si = der::children(infos.first().ok_or_else(|| bad("no signer"))?.content)?;
     if si.len() < 5 || si[3].tag != 0xa0 {
         return Err(bad("SignerInfo without signed attributes"));
@@ -162,7 +177,15 @@ pub fn parse(ci: &[u8]) -> Result<Parsed<'_>, Error> {
             .map(|e| e.raw)
             .collect(),
         signed_attrs_set: set,
-        signature_alg: der::oid_str(der::children(si[4].content)?[0].content),
+        unsigned_attrs: match si.get(6).filter(|e| e.tag == 0xa1) {
+            Some(u) => der::children(u.content)?
+                .into_iter()
+                .map(|e| e.raw)
+                .collect(),
+            None => vec![],
+        },
+        digest_alg: alg_oid(si[2].content)?,
+        signature_alg: alg_oid(si[4].content)?,
         signature: si.get(5).ok_or_else(|| bad("no signature"))?.content,
         issuer_and_serial: si[1].raw,
     })

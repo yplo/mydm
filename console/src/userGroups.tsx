@@ -7,6 +7,7 @@
 import { useState } from "react";
 import { FileSliders, GitMerge, Laptop, Link2, Pencil, Plus, Trash2, UserMinus, Users } from "lucide-react";
 import { api, type EndUser } from "./api";
+import { DirectoryCheck } from "./directoryCheck";
 import { EffectivePolicyView } from "./effectivePolicyView";
 import { userLabel } from "./endUsers";
 import { Err, fail, GroupAssignments, Msg, useLoad, type Flash } from "./pages";
@@ -33,6 +34,8 @@ export interface Member {
   /** The identity provider's groups that bring the person in. */
   through: string[];
   groups_synced_at?: string | null;
+  /** When the daily check last confirmed them at the directory (27 Dec 2026). */
+  groups_checked_at?: string | null;
   disabled: boolean;
 }
 
@@ -113,6 +116,7 @@ export function UserGroups({ id, go, canManage, canSeePolicies }: { id?: string;
       <Err msg={err} />
       <Msg msg={msg} />
       {!id && list && <Empty icon={Users}>{list.items.length ? t("Pick a group to see its people, devices and policies.") : t("No user groups yet. Name one to create it.")}</Empty>}
+      {!id && <DirectoryCheck canManage={canManage} />}
       {id && (
         <GroupPage
           key={id}
@@ -213,6 +217,7 @@ function GroupPage({ id, canManage, canSeePolicies, onRenamed, onDeleted }: { id
                       </span>
                     ))}
                     {m.through.length > 0 && m.groups_synced_at && <div className="muted small-text">{t("groups seen {when}", { when: fmtDateTime(m.groups_synced_at) })}</div>}
+                    {m.through.length > 0 && m.groups_checked_at && <div className="muted small-text">{t("checked at the directory {when}", { when: fmtDateTime(m.groups_checked_at) })}</div>}
                   </td>
                   <td>
                     {canManage && m.by_hand && (

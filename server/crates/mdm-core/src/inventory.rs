@@ -49,6 +49,8 @@ pub const SECTIONS: &[&str] = &[
     crate::virtualization::SECTION,
     crate::fwupd::SECTION,
     KERNEL_SECURITY_SECTION,
+    crate::driver_store::SECTION,
+    crate::network_boot::SECTION,
 ];
 
 /// Linux: what the kernel offers for enforcement and which mechanism each control uses
@@ -200,6 +202,12 @@ pub fn normalize_section(name: &str, value: &Value) -> Result<Value, String> {
         let g = crate::games::parse(value)?;
         return Ok(canonicalize(
             &serde_json::to_value(g).expect("games serialise"),
+        ));
+    }
+    if name == crate::driver_store::SECTION {
+        let d = crate::driver_store::parse(value)?;
+        return Ok(canonicalize(
+            &serde_json::to_value(d).expect("packages serialise"),
         ));
     }
     if !value.is_object() {
@@ -472,6 +480,21 @@ pub fn diff_pnp(
             .collect()
     };
     diff_maps(old.map(to_map).unwrap_or_default(), to_map(new))
+}
+
+/// Diff two `driver_store` sections by package: only what came and went, since whether a package
+/// may go moves with time and with the policy.
+pub fn diff_driver_store(
+    old: Option<&crate::driver_store::DriverStore>,
+    new: &crate::driver_store::DriverStore,
+) -> Vec<Change> {
+    // The first report isn't a hundred changes.
+    old.map_or_else(Vec::new, |o| {
+        diff_maps(
+            crate::driver_store::items(o),
+            crate::driver_store::items(new),
+        )
+    })
 }
 
 /// Diff two app lists by `app_key`.

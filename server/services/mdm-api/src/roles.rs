@@ -7,6 +7,7 @@
 //! and again whenever it is used.
 
 use crate::rbac::{actor, assignable, CallerRole, Role};
+use crate::role_approval::{gate, mixed_up, Answer, Op, Outcome, RoleHeld, Run};
 use crate::AppState;
 use axum::{
     extract::{Path, State},
@@ -486,15 +487,15 @@ pub async fn permissions() -> Json<Vec<PermissionInfo>> {
     )
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct NewRole {
-    name: String,
+    pub(crate) name: String,
     /// `custom:<slug>`; made from the name when left out.
     #[serde(default)]
-    key: Option<String>,
+    pub(crate) key: Option<String>,
     #[serde(default)]
     description: String,
-    permissions: Vec<String>,
+    pub(crate) permissions: Vec<String>,
     /// The role it was copied from, for information only.
     #[serde(default)]
     based_on: Option<String>,
@@ -576,14 +577,12 @@ fn taken(e: sqlx::Error) -> ApiError {
 /// Make a custom role.
 pub async fn create(
     State(st): State<AppState>,
-    Json(b): Json<NewRole>,
-) -> ApiResult<(StatusCode, Json<RoleView>)> {
-    let name = check_name(&b.name)?;
-    check_len("description", Some(&b.description), 500)?;
-    check_len("based_on", b.based_on.as_deref(), 100)?;
-    let permissions = check_permissions(&b.permissions)?;
-    let mut tx = st.pool.begin().await?;
-    let key = match b.key {
+    Json(mut b): Json<NewRole>,
+) -> ApiResult<RoleHeld<RoleView>> {
+    b.name = check_name(&b.name)?;
+    b.description = b.description.trim().to_string();
+    b.permissions = check_permissions(&b.permissions)?;
+    b.key = Some(match b.key {
         Some(k) if !valid_key(&k) => {
             return Err(ApiError::BadRequest(
                 "`key` must be `custom:` and up to 50 of a-z 0-9 -".into(),
@@ -591,24 +590,44 @@ pub async fn create(
         }
         Some(k) => k,
         None => {
-            let base = format!("custom:{}", slug(&name));
+            let mut conn = st.pool.acquire().await?;
+            let base = format!("custom:{}", slug(&b.name));
             let mut key = base.clone();
             let mut n = 2;
             // Keys of deleted roles are never used again.
-            while custom_roles::key_taken(&mut tx, st.tenant_id, &key).await? {
+            while custom_roles::key_taken(&mut conn, st.tenant_id, &key).await? {
                 key = format!("{base}-{n}");
                 n += 1;
             }
             key
         }
+    });
+    gate(&st, Op::CreateRole(b), None)
+        .await?
+        .role(StatusCode::CREATED)
+}
+
+/// Make a custom role whose key is chosen.
+pub(crate) async fn do_create(
+    st: &AppState,
+    conn: &mut sqlx::PgConnection,
+    b: &NewRole,
+    run: &Run,
+) -> ApiResult<RoleView> {
+    let name = check_name(&b.name)?;
+    check_len("description", Some(&b.description), 500)?;
+    check_len("based_on", b.based_on.as_deref(), 100)?;
+    let permissions = check_permissions(&b.permissions)?;
+    let Some(key) = b.key.as_deref().filter(|k| valid_key(k)) else {
+        return Err(ApiError::BadRequest("`key` is required".into()));
     };
     let r = custom_roles::create(
-        &mut tx,
+        &mut *conn,
         st.tenant_id,
         &custom_roles::NewRole {
-            key: &key,
+            key,
             name: &name,
-            description: b.description.trim(),
+            description: &b.description,
             permissions: &permissions,
             based_on: b.based_on.as_deref(),
         },
@@ -617,29 +636,40 @@ pub async fn create(
     .await
     .map_err(taken)?;
     audit::append(
-        &mut tx,
+        &mut *conn,
         st.tenant_id,
         &actor(),
         "role.create",
         &format!("role:{key}"),
-        json!({"name": name, "based_on": r.based_on, "permissions": permissions}),
+        run.detail(json!({"name": name, "based_on": r.based_on, "permissions": permissions})),
     )
     .await?;
-    tx.commit().await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(custom_json(&r, &Default::default())),
-    ))
+    Ok(custom_json(&r, &Default::default()))
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct RolePatch {
     #[serde(default)]
-    name: Option<String>,
+    pub(crate) name: Option<String>,
     #[serde(default)]
-    description: Option<String>,
+    pub(crate) description: Option<String>,
     #[serde(default)]
-    permissions: Option<Vec<String>>,
+    pub(crate) permissions: Option<Vec<String>>,
+}
+
+impl RolePatch {
+    /// Whether the role would differ from `r`.
+    pub(crate) fn changes(&self, r: &custom_roles::CustomRole) -> bool {
+        self.name.as_ref().is_some_and(|n| *n != r.name)
+            || self
+                .description
+                .as_ref()
+                .is_some_and(|d| *d != r.description)
+            || self
+                .permissions
+                .as_ref()
+                .is_some_and(|p| *p != r.permissions)
+    }
 }
 
 fn not_built_in(key: &str) -> ApiResult<()> {
@@ -656,32 +686,57 @@ pub async fn update(
     State(st): State<AppState>,
     Path(key): Path<String>,
     Json(b): Json<RolePatch>,
-) -> ApiResult<Json<RoleView>> {
+) -> ApiResult<RoleHeld<RoleView>> {
     not_built_in(&key)?;
-    let name = b.name.as_deref().map(check_name).transpose()?;
-    check_len("description", b.description.as_deref(), 500)?;
-    let permissions = b
-        .permissions
-        .as_deref()
-        .map(check_permissions)
-        .transpose()?;
-    let mut tx = st.pool.begin().await?;
-    let old = custom_roles::get_for_update(&mut tx, st.tenant_id, &key)
+    let change = RolePatch {
+        name: b.name.as_deref().map(check_name).transpose()?,
+        description: b.description.map(|d| d.trim().to_string()),
+        permissions: b
+            .permissions
+            .as_deref()
+            .map(check_permissions)
+            .transpose()?,
+    };
+    check_len("description", change.description.as_deref(), 500)?;
+    gate(&st, Op::UpdateRole { key, change }, None)
+        .await?
+        .role(StatusCode::OK)
+}
+
+pub(crate) async fn do_update(
+    st: &AppState,
+    conn: &mut sqlx::PgConnection,
+    key: &str,
+    b: &RolePatch,
+    run: &Run,
+) -> ApiResult<RoleView> {
+    not_built_in(key)?;
+    let old = custom_roles::get_for_update(&mut *conn, st.tenant_id, key)
         .await?
         .ok_or(ApiError::NotFound)?;
-    let name = name.unwrap_or_else(|| old.name.clone());
+    let used = custom_roles::used_by(&mut *conn, st.tenant_id, key).await?;
+    if !b.changes(&old) {
+        return Ok(custom_json(&old, &used));
+    }
+    let name = b.name.clone().unwrap_or_else(|| old.name.clone());
     let description = b
         .description
-        .map(|d| d.trim().to_string())
+        .clone()
         .unwrap_or_else(|| old.description.clone());
-    let permissions = permissions.unwrap_or_else(|| old.permissions.clone());
-    let used = custom_roles::used_by(&mut tx, st.tenant_id, &key).await?;
-    if name == old.name && description == old.description && permissions == old.permissions {
-        return Ok(Json(custom_json(&old, &used)));
-    }
-    let r = custom_roles::update(&mut tx, old.id, &name, &description, &permissions, &actor())
-        .await
-        .map_err(taken)?;
+    let permissions = match &b.permissions {
+        Some(p) => check_permissions(p)?,
+        None => old.permissions.clone(),
+    };
+    let r = custom_roles::update(
+        &mut *conn,
+        old.id,
+        &name,
+        &description,
+        &permissions,
+        &actor(),
+    )
+    .await
+    .map_err(taken)?;
     let minus = |a: &[String], b: &[String]| -> Vec<String> {
         a.iter().filter(|p| !b.contains(p)).cloned().collect()
     };
@@ -690,30 +745,49 @@ pub async fn update(
     let ended = if added.is_empty() && removed.is_empty() {
         0
     } else {
-        custom_roles::end_sessions(&mut tx, st.tenant_id, &key).await?
+        custom_roles::end_sessions(&mut *conn, st.tenant_id, key).await?
     };
     audit::append(
-        &mut tx,
+        &mut *conn,
         st.tenant_id,
         &actor(),
         "role.update",
         &format!("role:{key}"),
-        json!({"name": name, "from_name": old.name, "added": added, "removed": removed,
+        run.detail(
+            json!({"name": name, "from_name": old.name, "added": added, "removed": removed,
                "version": r.version, "sessions_ended": ended}),
+        ),
     )
     .await?;
-    tx.commit().await?;
-    Ok(Json(custom_json(&r, &used)))
+    Ok(custom_json(&r, &used))
 }
 
 /// Delete a custom role nobody holds.
-pub async fn delete(State(st): State<AppState>, Path(key): Path<String>) -> ApiResult<StatusCode> {
+pub async fn delete(
+    State(st): State<AppState>,
+    Path(key): Path<String>,
+) -> ApiResult<RoleHeld<()>> {
     not_built_in(&key)?;
-    let mut tx = st.pool.begin().await?;
-    let r = custom_roles::get_for_update(&mut tx, st.tenant_id, &key)
+    match gate(&st, Op::DeleteRole { key }, None).await? {
+        Outcome::Done(Answer::RoleDeleted) => {
+            Ok(RoleHeld::Done(StatusCode::NO_CONTENT, Box::new(())))
+        }
+        Outcome::Waiting(r) => Ok(RoleHeld::waiting(r)),
+        Outcome::Done(_) => mixed_up(),
+    }
+}
+
+pub(crate) async fn do_delete(
+    st: &AppState,
+    conn: &mut sqlx::PgConnection,
+    key: &str,
+    run: &Run,
+) -> ApiResult<()> {
+    not_built_in(key)?;
+    let r = custom_roles::get_for_update(&mut *conn, st.tenant_id, key)
         .await?
         .ok_or(ApiError::NotFound)?;
-    let used = custom_roles::used_by(&mut tx, st.tenant_id, &key).await?;
+    let used = custom_roles::used_by(&mut *conn, st.tenant_id, key).await?;
     if !used.is_empty() {
         let mut who = vec![];
         for (what, names) in [
@@ -740,20 +814,19 @@ pub async fn delete(State(st): State<AppState>, Path(key): Path<String>) -> ApiR
             who.join("; ")
         )));
     }
-    custom_roles::delete(&mut tx, r.id, &actor()).await?;
+    custom_roles::delete(&mut *conn, r.id, &actor()).await?;
     // Single sign-on sessions opened before the group mapping was changed.
-    let ended = custom_roles::end_sessions(&mut tx, st.tenant_id, &key).await?;
+    let ended = custom_roles::end_sessions(&mut *conn, st.tenant_id, key).await?;
     audit::append(
-        &mut tx,
+        &mut *conn,
         st.tenant_id,
         &actor(),
         "role.delete",
         &format!("role:{key}"),
-        json!({"name": r.name, "permissions": r.permissions, "sessions_ended": ended}),
+        run.detail(json!({"name": r.name, "permissions": r.permissions, "sessions_ended": ended})),
     )
     .await?;
-    tx.commit().await?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(())
 }
 
 /// Every change of a custom role, newest first (also after it was deleted).

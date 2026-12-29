@@ -484,6 +484,10 @@ pub(super) struct SamlSet {
     email_attribute: Option<String>,
     #[arg(long)]
     name_attribute: Option<String>,
+    /// Encrypted assertions: accept them, offer MyDM's certificate for them in its metadata, or
+    /// require them (plain ones are then refused).
+    #[arg(long, value_parser = ["accept", "offer", "require"])]
+    assertion_encryption: Option<String>,
     /// GROUP=ROLE: members of the group (or holders of the app role) get the console role
     /// (repeat). Replaces the saved mappings.
     #[arg(long = "role-mapping", value_name = "GROUP=ROLE")]
@@ -624,6 +628,11 @@ fn saml_body(s: SamlSet, saved: &Value) -> Result<Value> {
         "name_attribute",
         s.name_attribute.or_else(|| keep("name_attribute")),
     );
+    put(
+        "assertion_encryption",
+        s.assertion_encryption
+            .or_else(|| keep("assertion_encryption")),
+    );
     body.insert("role_mappings".into(), role_mappings);
     body.insert("certificates".into(), json!(certificates));
     Ok(Value::Object(body))
@@ -693,7 +702,7 @@ mod tests {
             "issuer": "https://idp.example/", "sp_entity_id": "https://mdm.example/api/v1/saml/metadata",
             "acs_url": "https://mdm.example/api/v1/saml/acs", "groups_attribute": "memberOf",
             "roles_attribute": "roles", "subject_mode": "sub", "user_id_attribute": "",
-            "email_attribute": "mail", "name_attribute": "cn",
+            "email_attribute": "mail", "name_attribute": "cn", "assertion_encryption": "offer",
             "saml_metadata_url": "https://idp.example/metadata",
             "role_mappings": [{"group": "it", "role": "admin", "device_group_ids": ["g1"]}],
             "saml_idp_certs": [{"der": "AAA", "source": "metadata"}, {"der": "BBB", "source": "manual"}]
@@ -704,6 +713,9 @@ mod tests {
         assert_eq!(b["groups_attribute"], "memberOf");
         assert_eq!(b["email_attribute"], "email");
         assert_eq!(b["user_id_attribute"], "");
+        assert_eq!(b["assertion_encryption"], "offer");
+        let r = saml_body(set(&["--assertion-encryption", "require"]), &saved).unwrap();
+        assert_eq!(r["assertion_encryption"], "require");
         // Mappings with their device group scopes, and the certificate added by hand, stay.
         assert_eq!(b["role_mappings"], saved["role_mappings"]);
         assert_eq!(b["certificates"], json!(["BBB"]));

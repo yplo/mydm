@@ -9,8 +9,8 @@ import { useState } from "react";
 import { ArrowDown, ArrowUp, Eye, GitBranch, Layers, Plus, RefreshCw, Save, Trash2 } from "lucide-react";
 import { api, type Policy, type PolicyStack, type PolicyTemplateSummary, type Setting, type StackException, type StackLayer } from "./api";
 import { fail, Msg, useLoad, type Flash } from "./pages";
-import { Empty, InnerLink, Note, Section } from "./ui";
-import { t, tn } from "./i18n";
+import { Empty, InnerLink, Note, ObjLinks, Section } from "./ui";
+import { t, tj, tn } from "./i18n";
 
 export type LayerOut = {
   kind: "template" | "policy" | "own" | "unknown";
@@ -84,7 +84,7 @@ function Tree({ items }: { items: Dependent[] }) {
           <span className="tag">v{d.version}</span>{" "}
           <span className="tag">{d.follow_latest ? t("follows the latest") : t("pinned to v{version}", { version: String(d.base_version ?? "") })}</span>{" "}
           {d.base_changed && <span className="tag">{t("base changed")}</span>} {d.has_draft && <span className="tag">{t("Draft")}</span>}
-          {d.groups.length > 0 && <div className="muted small-text">{t("Groups: {list}", { list: d.groups.map((g) => g.name).join(", ") })}</div>}
+          {d.groups.length > 0 && <div className="muted small-text">{tj("Groups: {list}", { list: <ObjLinks kind="group" items={d.groups} /> })}</div>}
           {d.used_by.length > 0 && <Tree items={d.used_by} />}
         </li>
       ))}

@@ -115,6 +115,12 @@ async fn check(
                 "a platform's default policy belongs to device groups".into(),
             ));
         }
+        if let Some(m) = mdm_db::all_groups::get(&mut *tx, st.tenant_id, *policy_id).await? {
+            return Err(ApiError::Conflict(format!(
+                "the policy {} is on every device group; a policy goes to device groups or to user groups, not both: stack a second policy on it for this user group",
+                m.policy_name
+            )));
+        }
         let v = policies::version(&mut *tx, st.tenant_id, *policy_id, *version)
             .await?
             .ok_or_else(|| {
@@ -241,7 +247,7 @@ pub(crate) async fn check_new_owner(st: &AppState, user: Uuid) -> ApiResult<Vec<
     )))
 }
 
-fn unscoped() -> ApiResult<()> {
+pub(crate) fn unscoped() -> ApiResult<()> {
     if rbac::scope().is_some() {
         return Err(ApiError::Forbidden {
             code: "scope",
@@ -595,18 +601,31 @@ pub struct EffectiveQuery {
     platform: mdm_core::Platform,
 }
 
+/// Answer of `GET /api/v1/user-groups/{id}/effective-policy`.
+#[derive(Serialize)]
+pub struct UserGroupEffective {
+    #[serde(flatten)]
+    pub explained: crate::effective::Explained,
+    /// The devices that get this group's policies, each measured against the merge of all its
+    /// groups, not against this group's alone.
+    pub devices: crate::effective::Holding,
+}
+
 /// `GET /api/v1/user-groups/{id}/effective-policy?platform=`: what the group's policies add up to
-/// by themselves on one platform; each device merges them with its own group's.
+/// by themselves on one platform, and whether the devices it reaches hold what they should; each
+/// device merges them with its own group's.
 pub async fn effective(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
     Query(q): Query<EffectiveQuery>,
-) -> ApiResult<Json<crate::effective::Explained>> {
+) -> ApiResult<Json<UserGroupEffective>> {
     unscoped()?;
     load(&st, id).await?;
-    Ok(Json(
-        crate::effective::explain_groups(&st, &[id], q.platform).await?,
-    ))
+    let reached = db::holders(&st.pool, st.tenant_id, q.platform.as_str(), None, Some(id)).await?;
+    Ok(Json(UserGroupEffective {
+        explained: crate::effective::explain_groups(&st, &[id], q.platform).await?,
+        devices: crate::effective::holding(&st, reached, q.platform).await?,
+    }))
 }
 
 /// `GET /api/v1/identity-groups`: groups of the identity provider seen at people's sign-ins, to

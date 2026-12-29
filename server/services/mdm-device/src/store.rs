@@ -12,17 +12,26 @@
 //! Both answer only when a policy assigned to the device's group sets `mdm.agent_ui@1`
 //! `store_show_unapproved` (the agent checks its merged policy too) and otherwise `403`. Blocked
 //! packages (the app blocklist) are never listed or requested. Older agents never call these.
+//!
+//! An item carries the icon that comes with MyDM for a well-known package (`crate::catalog_icons`),
+//! else the kind of app it is. Where its feed gives no description (winget's index has none), it
+//! carries the one of a package of the same name on another feed for the platform.
 
+use crate::catalog_icons::CatalogIcon;
 use crate::{AppState, AuthedDevice};
 use axum::extract::{Query, State};
 use axum::Json;
 use mdm_core::store::{
     CatalogApp, CatalogPage, RequestState, RequestStatus, StoreRequest, MAX_REASON,
 };
+use mdm_core::store_icons::picture_for_app;
+use mdm_db::feed_packages::{described, listed_names};
 use mdm_db::store as db;
+use mdm_feeds::FeedKind;
 use mdm_http::{ApiError, ApiResult};
 use serde::Deserialize;
 use serde_json::json;
+use std::collections::HashMap;
 use uuid::Uuid;
 
 /// Open requests one device may hold at once.
@@ -126,6 +135,35 @@ fn kinds(platform: &str, native: Option<&str>) -> Vec<&'static str> {
     .collect()
 }
 
+/// Descriptions of packages whose own feed gives none (winget's index), by name in lower case:
+/// from a package of the same name on another feed for this platform.
+async fn described_elsewhere(
+    st: &AppState,
+    tenant_id: Uuid,
+    rows: &[(String, db::CatalogRow)],
+) -> ApiResult<HashMap<String, String>> {
+    let mut out = HashMap::new();
+    let bare: Vec<&(String, db::CatalogRow)> = rows
+        .iter()
+        .filter(|(_, r)| r.description.is_none())
+        .collect();
+    let Some((_, one)) = bare.first() else {
+        return Ok(out);
+    };
+    let platform = FeedKind::parse(&one.feed_kind).platform();
+    let names: Vec<String> = bare.iter().flat_map(|(n, _)| listed_names(n)).collect();
+    for d in described(&st.pool, tenant_id, &names, &[]).await? {
+        let kind = FeedKind::parse(&d.feed_kind);
+        if kind.platform() != platform || matches!(kind, FeedKind::Helm | FeedKind::Oci) {
+            continue;
+        }
+        let name = d.name.unwrap_or(d.package_id).to_lowercase();
+        let name = name.trim_end_matches(" (install)").to_string();
+        out.entry(name).or_insert(d.description);
+    }
+    Ok(out)
+}
+
 pub async fn catalog(
     State(st): State<AppState>,
     AuthedDevice(dev): AuthedDevice,
@@ -148,20 +186,48 @@ pub async fn catalog(
     .await?;
     drop(turn);
     let blocks = mdm_db::app_discovery::blocklist(&st.pool, dev.tenant_id).await?;
-    let items = rows
+    let rows: Vec<_> = rows
         .into_iter()
         .filter(|r| mdm_db::app_discovery::blocked_by(&blocks, r.feed_id, &r.package_id).is_none())
-        .map(|r| CatalogApp {
-            name: r
-                .name
-                .clone()
-                .filter(|n| !n.trim().is_empty())
-                .unwrap_or_else(|| r.package_id.clone()),
+        .map(|r| {
+            let name = r.name.clone().filter(|n| !n.trim().is_empty());
+            (name.unwrap_or_else(|| r.package_id.clone()), r)
+        })
+        .collect();
+    let elsewhere = described_elsewhere(&st, dev.tenant_id, &rows).await?;
+    let settings = st.settings.get(&st.pool, dev.tenant_id).await?;
+    let icons = if settings.bool("app_icons.substitutes") {
+        let packages = rows.iter().map(|(_, r)| {
+            let kind = mdm_feeds::FeedKind::parse(&r.feed_kind);
+            (kind, r.feed_url.as_str(), r.package_id.as_str())
+        });
+        st.catalog_icons.for_packages(packages).await
+    } else {
+        vec![CatalogIcon::None; rows.len()]
+    };
+    let items = rows
+        .into_iter()
+        .zip(icons)
+        .map(|((name, r), icon)| CatalogApp {
+            icon_kind: match &icon {
+                CatalogIcon::Picture(_) => None,
+                CatalogIcon::Kind(k) => Some(k.clone()),
+                CatalogIcon::None => Some(picture_for_app(&name, None).id()),
+            },
+            icon: match icon {
+                CatalogIcon::Picture(p) => Some(p),
+                _ => None,
+            },
+            description: r
+                .description
+                .as_ref()
+                .or_else(|| elsewhere.get(&name.to_lowercase()))
+                .map(|d| d.chars().take(500).collect()),
+            name,
             feed_id: r.feed_id,
             package_id: r.package_id,
             version: r.version,
             publisher: r.publisher,
-            description: r.description.map(|d| d.chars().take(500).collect()),
             source: Some(r.feed_name),
             app_id: r.app_id,
             request: match (r.request_id, r.request_state, r.requested_at) {

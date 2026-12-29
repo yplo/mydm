@@ -55,6 +55,14 @@ fn setting_file(type_name: &str, value: &Value) -> Option<(String, String)> {
     {
         return file_name(value).map(|(sha, _)| (sha.clone(), format!("{sha}.pkg")));
     }
+    // Windows tells packages and bundles apart by their file name too.
+    if type_name == mdm_core::msix_app::TYPE_NAME {
+        let ext = match value["kind"].as_str() {
+            Some("bundle") => "msixbundle",
+            _ => "msix",
+        };
+        return file_name(value).map(|(sha, _)| (sha.clone(), format!("{sha}.{ext}")));
+    }
     file_name(value)
 }
 

@@ -8,8 +8,16 @@
 //! Choices follow apt and dnf: the first alternative that exists, a package of that name before
 //! one that only provides it, the newest version. Conflicts aren't judged here: the device's
 //! package manager checks the transaction.
+//!
+//! Alpine asks for what packages provide (`so:libz.so.1`, `cmd:git`) more than for packages. Its
+//! choices follow apk: the newest version of what is asked for, then the highest provider
+//! priority; what packages provide without a version or a priority is for a person to choose, so
+//! it is only named. A service's start scripts are a package of their own that comes with the
+//! service where OpenRC is (`install_if`); other companions (documentation, translations, shell
+//! completions) aren't brought along.
 
-use crate::{apt, join, rpm, FeedKind};
+use crate::{alpine, apt, join, rpm, FeedKind};
+use mdm_core::apk_pkg::{self, Dep};
 use mdm_core::linux_pkg::{compare, Need, Style, MAX_MEMBERS};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -24,10 +32,15 @@ pub struct Package<'a> {
     /// Path below the repository.
     pub file: &'a str,
     pub size: u64,
+    /// The checksum its index gives. For Alpine that is of a part of the file
+    /// ([`alpine::Identity`]), not the SHA-256 of all of it.
     pub sha256: Option<&'a str>,
-    /// apt: `Depends`; rpm: one requirement per line.
+    /// apt: `Depends`; rpm: one requirement per line; Alpine: `D:`.
     needs: &'a str,
     provides: &'a str,
+    /// Alpine: packages that bring this one along, and its rank among providers.
+    install_if: &'a str,
+    priority: u64,
     /// Every installation of the distribution has it.
     base: bool,
 }
@@ -41,7 +54,23 @@ pub struct Found<'a> {
     pub size: u64,
     pub sha256: &'a str,
     pub needed_by: BTreeMap<String, Need>,
+    /// Only on devices that have these.
+    pub only_with: Vec<String>,
 }
+
+/// What Alpine packages may ask of a device to come along, beside the packages of the set.
+const SERVICES: &str = "openrc";
+/// On every Alpine device.
+const ALPINE_BASE: [&str; 8] = [
+    "alpine-baselayout",
+    "alpine-baselayout-data",
+    "alpine-keys",
+    "alpine-release",
+    "apk-tools",
+    "busybox",
+    "busybox-binsh",
+    "musl",
+];
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Closure<'a> {
@@ -53,8 +82,9 @@ pub struct Closure<'a> {
 }
 
 /// The distribution release a repository is for: `noble` for the suites `noble`,
-/// `noble-updates`, …; `el9`, `f45` from the address of an rpm repository. `None` where it isn't
-/// for one release (a vendor's `stable`).
+/// `noble-updates`, …; `el9`, `f45` from the address of an rpm repository; `alpine3.23`,
+/// `alpine-edge` from an Alpine one (`…/v3.23/main`). `None` where it isn't for one release (a
+/// vendor's `stable`).
 pub fn release(kind: FeedKind, url: &str, options: &serde_json::Value) -> Option<String> {
     match kind {
         FeedKind::Apt => {
@@ -109,8 +139,25 @@ pub fn release(kind: FeedKind, url: &str, options: &serde_json::Value) -> Option
                 None
             }
         }
+        FeedKind::Alpine => url.to_ascii_lowercase().split('/').skip(3).find_map(|p| {
+            if p == "edge" {
+                return Some("alpine-edge".to_string());
+            }
+            let (major, minor) = p.strip_prefix('v')?.split_once('.')?;
+            let number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+            (number(major) && number(minor)).then(|| format!("alpine{major}.{minor}"))
+        }),
         _ => None,
     }
+}
+
+/// An Alpine address that is another release every half year: nothing can be kept for one.
+pub fn moving_release(kind: FeedKind, url: &str) -> bool {
+    kind == FeedKind::Alpine
+        && url
+            .to_ascii_lowercase()
+            .split('/')
+            .any(|p| p == "latest-stable")
 }
 
 /// The address of a package file below a repository.
@@ -128,6 +175,8 @@ pub fn from_apt(repo: usize, i: &apt::Index) -> impl Iterator<Item = Package<'_>
         sha256: p.sha256.as_deref(),
         needs: p.depends.as_deref().unwrap_or(""),
         provides: p.provides.as_deref().unwrap_or(""),
+        install_if: "",
+        priority: 0,
         base: p.essential,
     })
 }
@@ -142,7 +191,25 @@ pub fn from_rpm(repo: usize, i: &rpm::Index) -> impl Iterator<Item = Package<'_>
         sha256: p.sha256.as_deref(),
         needs: &p.needs,
         provides: &p.provides,
+        install_if: "",
+        priority: 0,
         base: false,
+    })
+}
+
+pub fn from_alpine(repo: usize, i: &alpine::Index) -> impl Iterator<Item = Package<'_>> {
+    i.packages.iter().map(move |p| Package {
+        repo,
+        name: &p.name,
+        version: &p.version,
+        file: &p.file,
+        size: p.size,
+        sha256: p.identity.as_ref().map(|i| i.hex.as_str()),
+        needs: &p.needs,
+        provides: &p.provides,
+        install_if: &p.install_if,
+        priority: p.provider_priority,
+        base: ALPINE_BASE.contains(&p.name.as_str()),
     })
 }
 
@@ -162,6 +229,9 @@ impl Want<'_> {
         let Some(v) = version else {
             return false;
         };
+        if style == Style::Apk {
+            return apk_pkg::takes(op, want, v);
+        }
         let o = compare(style, v, want);
         match op {
             ">=" => o != Ordering::Less,
@@ -199,6 +269,17 @@ fn rpm_want(s: &str) -> Option<Want<'_>> {
     Some(Want { name, bound })
 }
 
+/// Alpine's list: `so:libz.so.1 name>=1.2 !conflict`.
+fn apk_wants(s: &str) -> impl Iterator<Item = Want<'_>> {
+    s.split_whitespace()
+        .filter_map(Dep::parse)
+        .filter(|d| !d.conflict)
+        .map(|d| Want {
+            name: d.name,
+            bound: d.bound,
+        })
+}
+
 /// A package's needs: each one a list of alternatives.
 fn needs<'a>(style: Style, p: &Package<'a>) -> Vec<Vec<Want<'a>>> {
     match style {
@@ -223,6 +304,7 @@ fn needs<'a>(style: Style, p: &Package<'a>) -> Vec<Vec<Want<'a>>> {
                 Some(rich.split(" or ").filter_map(rpm_want).collect())
             })
             .collect(),
+        Style::Apk => apk_wants(p.needs).map(|w| vec![w]).collect(),
     }
 }
 
@@ -236,6 +318,7 @@ fn provides<'a>(style: Style, p: &Package<'a>) -> Vec<(&'a str, Option<&'a str>)
             .map(one)
             .collect(),
         Style::Rpm => p.provides.lines().filter_map(rpm_want).map(one).collect(),
+        Style::Apk => apk_wants(p.provides).map(one).collect(),
     }
 }
 
@@ -263,6 +346,94 @@ fn others(
         .map(|w| w.name.to_string())
         .take(8)
         .collect()
+}
+
+/// Note what `by` needs of a package (apt and rpm).
+fn needed(
+    who: &mut BTreeMap<String, Need>,
+    by: &str,
+    style: Style,
+    w: &Want,
+    or: Vec<String>,
+    itself: bool,
+) {
+    // Only a need of the package itself says how old it may be.
+    let min = w
+        .bound
+        .filter(|(op, _)| itself && !op.starts_with('<'))
+        .map(|b| b.1.to_string());
+    match who.get_mut(by) {
+        // Two needs of one package: only what meets both will do.
+        Some(n) => {
+            n.or.retain(|x| or.contains(x));
+            let old = n.at_least.take();
+            n.at_least = match (old, min) {
+                (Some(a), Some(b)) if compare(style, &b, &a).is_gt() => Some(b),
+                (a, b) => a.or(b),
+            };
+        }
+        None => {
+            let need = Need {
+                at_least: min,
+                or,
+                ..Default::default()
+            };
+            who.insert(by.to_string(), need);
+        }
+    }
+}
+
+/// The package apk would take for a need: the newest version of what is asked for, then the
+/// highest priority.
+fn apk_choice(
+    w: &Want,
+    by_name: &HashMap<&str, Vec<usize>>,
+    by_cap: &HashMap<&str, Vec<(usize, Option<&str>)>>,
+    all: &[Package],
+) -> Option<usize> {
+    let named = by_name.get(w.name).into_iter().flatten();
+    let named = named.map(|i| (*i, Some(all[*i].version)));
+    let caps = by_cap.get(w.name).into_iter().flatten().copied();
+    named
+        .chain(caps.filter(|(i, v)| v.is_some() || all[*i].priority > 0))
+        .filter(|(_, v)| w.takes(Style::Apk, *v))
+        .max_by(|(a, va), (b, vb)| {
+            let (x, y) = (&all[*a], &all[*b]);
+            let same = x.name == y.name;
+            let provided = match (va, vb) {
+                (Some(m), Some(n)) => apk_pkg::compare(m, n),
+                _ => va.is_some().cmp(&vb.is_some()),
+            };
+            provided
+                .then_with(|| match same {
+                    true => apk_pkg::compare(x.version, y.version),
+                    false => x.priority.cmp(&y.priority),
+                })
+                // The app's own repository first.
+                .then(y.repo.cmp(&x.repo))
+                .then(y.name.cmp(x.name))
+        })
+        .map(|(i, _)| i)
+}
+
+/// A start-script package (`install_if`) of what is chosen: who it belongs to, or `None` when
+/// something else has to be there too.
+fn comes_with<'a>(
+    p: &Package<'a>,
+    chosen: &HashMap<&str, usize>,
+    all: &[Package<'a>],
+) -> Option<Vec<&'a str>> {
+    let mut owners = Vec::new();
+    let mut service = false;
+    for d in p.install_if.split_whitespace().map(Dep::parse) {
+        let d = d.filter(|d| !d.conflict)?;
+        match chosen.get(d.name) {
+            Some(i) if d.takes(Some(all[*i].version)) => owners.push(all[*i].name),
+            _ if d.name == SERVICES => service = true,
+            _ => return None,
+        }
+    }
+    (service && !owners.is_empty()).then_some(owners)
 }
 
 /// What `name` in `version` from the first repository needs. `all`: the packages of every
@@ -302,8 +473,40 @@ pub fn closure<'a>(
     let mut order = vec![root];
     let mut needed_by: HashMap<&str, BTreeMap<String, Need>> = HashMap::new();
     let mut missing = HashSet::new();
+    let companions: Vec<usize> = (0..all.len())
+        .filter(|i| !all[*i].install_if.is_empty())
+        .collect();
+    let mut services: HashSet<&str> = HashSet::new();
     let mut at = 0;
-    while at < order.len() {
+    loop {
+        if at == order.len() {
+            // Start scripts of the services chosen so far, which may need packages again.
+            for &i in &companions {
+                let p = &all[i];
+                if chosen.contains_key(p.name) {
+                    continue;
+                }
+                let Some(owners) = comes_with(p, &chosen, &all) else {
+                    continue;
+                };
+                let own = Need {
+                    asks: vec![format!("{}={}", p.name, p.version)],
+                    ..Default::default()
+                };
+                let who = needed_by.entry(p.name).or_default();
+                who.extend(owners.iter().map(|o| (o.to_string(), own.clone())));
+                services.insert(p.name);
+                chosen.insert(p.name, i);
+                order.push(i);
+            }
+            if at == order.len() {
+                break;
+            }
+        }
+        if order.len() > MAX_MEMBERS + 1 {
+            out.too_many = true;
+            return out;
+        }
         let p = all[order[at]];
         at += 1;
         for clause in needs(style, &p) {
@@ -323,6 +526,9 @@ pub fn closure<'a>(
                     })
             };
             let find = |w: &Want<'a>| -> Option<usize> {
+                if style == Style::Apk {
+                    return apk_choice(w, &by_name, &by_cap, &all);
+                }
                 let named = by_name.get(w.name).and_then(|l| {
                     l.iter()
                         .find(|i| w.takes(style, Some(all[**i].version)))
@@ -361,28 +567,26 @@ pub fn closure<'a>(
             if all[i].base {
                 continue;
             }
-            // Only a need of the package itself says how old it may be.
-            let min = w
-                .bound
-                .filter(|(op, _)| w.name == all[i].name && !op.starts_with('<'))
-                .map(|b| b.1.to_string());
-            if all[i].name != p.name {
-                let or = others(style, &clause, all[i].name, &by_name, &by_cap, &all);
-                let who = needed_by.entry(all[i].name).or_default();
-                match who.get_mut(p.name) {
-                    // Two needs of one package: only what meets both will do.
-                    Some(n) => {
-                        n.or.retain(|x| or.contains(x));
-                        let old = n.at_least.take();
-                        n.at_least = match (old, min) {
-                            (Some(a), Some(b)) if compare(style, &b, &a).is_gt() => Some(b),
-                            (a, b) => a.or(b),
-                        };
-                    }
-                    None => {
-                        who.insert(p.name.to_string(), Need { at_least: min, or });
+            if style == Style::Apk {
+                // The device looks at what it has for the need as it is written.
+                if all[i].name != p.name {
+                    let (op, v) = w.bound.unwrap_or(("", ""));
+                    let ask = format!("{}{op}{v}", w.name);
+                    let who = needed_by.entry(all[i].name).or_default();
+                    let asks = &mut who.entry(p.name.to_string()).or_default().asks;
+                    if !asks.contains(&ask) {
+                        asks.push(ask);
                     }
                 }
+            } else if all[i].name != p.name {
+                needed(
+                    needed_by.entry(all[i].name).or_default(),
+                    p.name,
+                    style,
+                    w,
+                    others(style, &clause, all[i].name, &by_name, &by_cap, &all),
+                    w.name == all[i].name,
+                );
             }
             if !chosen.contains_key(all[i].name) {
                 if order.len() > MAX_MEMBERS {
@@ -405,6 +609,10 @@ pub fn closure<'a>(
                 size: p.size,
                 sha256,
                 needed_by: needed_by.remove(p.name).unwrap_or_default(),
+                only_with: match services.contains(p.name) {
+                    true => vec![SERVICES.into()],
+                    false => vec![],
+                },
             }),
             _ => out.missing.push(p.name.to_string()),
         }
@@ -438,6 +646,8 @@ mod tests {
             sha256: Some("aa"),
             needs,
             provides,
+            install_if: "",
+            priority: 0,
             base: nv.0 == "base-files",
         }
     }
@@ -532,5 +742,76 @@ mod tests {
             rpm("https://dl.google.com/linux/chrome/rpm/stable/x86_64/"),
             None
         );
+        let apk = |u: &str| release(FeedKind::Alpine, u, &json!({}));
+        let cdn = "https://dl-cdn.alpinelinux.org/alpine";
+        assert_eq!(
+            apk(&format!("{cdn}/v3.23/main")).as_deref(),
+            Some("alpine3.23")
+        );
+        assert_eq!(
+            apk(&format!("{cdn}/edge/community/")).as_deref(),
+            Some("alpine-edge")
+        );
+        assert_eq!(apk(&format!("{cdn}/latest-stable/main")), None);
+        assert!(moving_release(
+            FeedKind::Alpine,
+            &format!("{cdn}/latest-stable/main")
+        ));
+        assert_eq!(apk("https://packages.example/alpine/v1/apk"), None);
+    }
+
+    /// Alpine packages as an index has them.
+    fn apk(records: &str) -> alpine::Index {
+        let options = alpine::options(&json!({"architecture": "x86_64", "trusted": true})).unwrap();
+        let mut packages = alpine::parse_apkindex(records, &options.architecture);
+        for p in &mut packages {
+            p.file = alpine::file_path("${name}-${version}.apk", p).unwrap();
+            p.identity = Some(alpine::Identity {
+                algorithm: "sha1".into(),
+                hex: "ab".repeat(20),
+            });
+        }
+        alpine::Index {
+            packages,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn alpine_asks_for_what_packages_provide() {
+        let own = apk(
+            "P:app\nV:1.0-r0\nA:x86_64\nD:so:libc.musl-x86_64.so.1 so:libz.so.1 zlib>=1.3 cmd:tool mta gone~2 !old\n\n\
+             P:app-openrc\nV:1.0-r0\nA:noarch\ni:app=1.0-r0 openrc\nD:helper\n\n\
+             P:app-doc\nV:1.0-r0\nA:noarch\ni:app=1.0-r0 docs\n\n",
+        );
+        let main = apk(
+            "P:musl\nV:1.2.5-r21\nA:x86_64\np:so:libc.musl-x86_64.so.1=1\n\n\
+             P:zlib\nV:1.3.1-r2\nA:x86_64\np:so:libz.so.1=1.3.1\nD:so:libc.musl-x86_64.so.1\n\n\
+             P:zlib-ng\nV:9-r0\nA:x86_64\np:so:libz.so.1=1.2.0\n\n\
+             P:tool-old\nV:1-r0\nA:x86_64\np:cmd:tool=1-r0\nk:5\n\n\
+             P:tool-new\nV:1-r0\nA:x86_64\np:cmd:tool=1-r0\nk:10\n\n\
+             P:postfix\nV:3-r0\nA:x86_64\np:mta\n\n\
+             P:helper\nV:1-r0\nA:x86_64\n\n\
+             P:helper-openrc\nV:1-r0\nA:noarch\ni:openrc helper=1-r0\n\n",
+        );
+        let all = from_alpine(0, &own).chain(from_alpine(1, &main));
+        let c = closure(Style::Apk, "app", "1.0-r0", all);
+        let names: Vec<&str> = c.packages.iter().map(|f| f.name).collect();
+        assert_eq!(
+            names,
+            ["zlib", "tool-new", "app-openrc", "helper", "helper-openrc"]
+        );
+        // Several could be the mail server: that is for a person to choose.
+        assert_eq!(c.missing, ["mta", "gone ~ 2"]);
+        assert_eq!(c.packages[0].file, "zlib-1.3.1-r2.apk");
+        assert_eq!(c.packages[0].repo, 1);
+        assert_eq!(
+            c.packages[0].needed_by["app"].asks,
+            ["so:libz.so.1", "zlib>=1.3"]
+        );
+        assert!(c.packages[1].only_with.is_empty());
+        assert_eq!(c.packages[2].only_with, ["openrc"]);
+        assert_eq!(c.packages[2].needed_by["app"].asks, ["app-openrc=1.0-r0"]);
+        assert_eq!(c.packages[3].needed_by["app-openrc"].asks, ["helper"]);
     }
 }

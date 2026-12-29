@@ -203,6 +203,11 @@ async fn until_served(d: &Device, roots: &[&[u8]]) {
     panic!("the running server never took its new certificate");
 }
 
+/// Where the test server reports the certificate it shows.
+fn served(pool: &sqlx::PgPool) -> mdm_http::served::Reporter {
+    mdm_http::served::Reporter::new(pool.clone(), DEFAULT_TENANT_ID, "device", "127.0.0.1:0")
+}
+
 #[sqlx::test(migrator = "mdm_db::MIGRATOR")]
 async fn a_root_is_replaced_without_losing_a_device(
     opts: PgPoolOptions,
@@ -245,6 +250,7 @@ async fn a_root_is_replaced_without_losing_a_device(
         names,
         issued,
         Duration::from_millis(100),
+        served(&pool),
     )
     .unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -467,6 +473,7 @@ async fn a_leaked_server_intermediate_is_refused(opts: PgPoolOptions, connect: P
         names,
         issued,
         Duration::from_millis(100),
+        served(&pool),
     )
     .unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -708,6 +715,7 @@ async fn an_expired_certificate_says_when_to_enroll_again(
         names,
         issued,
         Duration::from_millis(100),
+        served(&pool),
     )
     .unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

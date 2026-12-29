@@ -32,6 +32,7 @@ installer's answer files.** User files are not restored.
   - [pfSense](#pfsense)
   - [OPNsense](#opnsense)
   - [OpenWrt](#openwrt)
+  - [Letting MyDM answer (proxyDHCP)](#letting-mydm-answer-proxydhcp)
   - [MyDM on a NAS or behind a reverse proxy](#mydm-on-a-nas-or-behind-a-reverse-proxy)
   - [Checking the setup](#checking-the-setup)
 - [The Network boot page](#the-network-boot-page)
@@ -44,6 +45,7 @@ installer's answer files.** User files are not restored.
 - [Serial console](#serial-console)
 - [Bazzite and other bootc images](#bazzite-and-other-bootc-images)
 - [Recovering a known device](#recovering-a-known-device)
+  - [Starting from the network by itself](#starting-from-the-network-by-itself)
 - [Machines without a boot profile](#machines-without-a-boot-profile)
 - [Registering machines from a list](#registering-machines-from-a-list)
 - [Processor architectures](#processor-architectures)
@@ -67,7 +69,8 @@ installer's answer files.** User files are not restored.
   | 6 | 32-bit UEFI | none: netboot.xyz has no loader for it, so such machines can't boot from the network |
 
   Put every loader your machines need in `MDM_NETBOOT_DIR`. A DHCP server that can't choose by
-  option 93 can only serve one kind of machine.
+  option 93 can only serve one kind of machine, unless
+  [MyDM answers itself](#letting-mydm-answer-proxydhcp).
   [Setting up your router](#setting-up-your-router) has the steps for UniFi, pfSense, OPNsense and
   OpenWrt.
 - Machines set to try the network before their disk, or started once from the firmware's boot menu
@@ -87,7 +90,8 @@ installer's answer files.** User files are not restored.
 ## Setting up your router
 
 MyDM doesn't hand out addresses. Your router, or whatever runs DHCP on the network, has to tell
-machines that start from the network where MyDM is. This section has the settings for
+machines that start from the network where MyDM is. If it can't, or can name only one file,
+[MyDM can tell them itself](#letting-mydm-answer-proxydhcp). This section has the settings for
 [UniFi](#unifi), [pfSense](#pfsense), [OPNsense](#opnsense) and [OpenWrt](#openwrt). In every
 example MyDM is at `192.168.1.5`: use the address of your own server.
 
@@ -168,6 +172,7 @@ Arm64. If you need more than one kind:
 
 - make a small install network (VLAN) per kind, each with its own file name, or
 - change the file name for the time of the install, or
+- leave the router as it is and [let MyDM answer](#letting-mydm-answer-proxydhcp), or
 - let another DHCP server that can choose by firmware serve the install network, for example
   [dnsmasq](#openwrt), with UniFi's DHCP server off for that network.
 
@@ -315,6 +320,50 @@ dhcp-boot=tag:bios,netboot.xyz.kpxe,mydm,192.168.1.5
 dhcp-boot=tag:efi64,netboot.xyz.efi,mydm,192.168.1.5
 dhcp-boot=tag:arm64,netboot.xyz-arm64.efi,mydm,192.168.1.5
 ```
+
+### Letting MyDM answer (proxyDHCP)
+
+Instead of settings on the router, MyDM can tell machines itself which loader to fetch. This is called
+proxyDHCP. The router keeps handing out the addresses. MyDM only adds the loader for the machine's
+firmware, and answers nobody but machines that start from the network. It is off unless you turn it on.
+
+**Tested with packets only (25 Dec 2026), not on a network or with real machines.** Try it with one
+machine first.
+
+1. Take the network boot settings **off the router**: no next server, no file name. Two answers would
+   compete. The router's DHCP itself stays on.
+2. Put the loaders in `MDM_NETBOOT_DIR`, as in
+   [Before you change the router](#before-you-change-the-router). MyDM offers only what is in that
+   folder, under the names there. Machines without a fitting loader get no answer.
+3. Set `MDM_NETBOOT_URL` to the server's IPv4 address, such as `http://192.168.1.5:8081`. That address
+   is where MyDM sends the machines, for TFTP too. A name works if it resolves to that address when
+   MyDM starts.
+4. Set `MDM_NETBOOT_PROXYDHCP_LISTEN=0.0.0.0:67`. MyDM then listens on **UDP 67 and 4011**. Keep the
+   address `0.0.0.0`: with another one, Linux doesn't pass on the machines' broadcasts.
+5. Allow UDP 67, 69 and 4011 and TCP 8081 in the server's firewall, from the install network only.
+
+The log then says `network boot proxyDHCP listening`, and names each machine it answered with its
+loader.
+
+**In a container** this needs more than a published port. A machine without an address asks by
+broadcast, and broadcasts don't get through a container's port mapping. There are two ways:
+
+- **The host's own network** (`network_mode: host`, `--network host`). Every port of MyDM is then opened
+  on the host directly, and `ports:` has no effect. The container isn't root, so the host must allow
+  it to open port 67: `sysctl -w net.ipv4.ip_unprivileged_port_start=67` (put the line in
+  `/etc/sysctl.d/` to keep it). Any program on that host may then open ports from 67 up. TFTP can
+  listen on `0.0.0.0:69` the same way.
+- **A DHCP relay.** A router or switch between networks can pass DHCP requests on to a fixed address
+  (*DHCP relay*, *IP helper*). Add MyDM's address there beside the DHCP server's. Such requests are
+  ordinary packets, so publishing works: `MDM_NETBOOT_PROXYDHCP_LISTEN=0.0.0.0:1067` with
+  `-p 67:1067/udp -p 4011:4011/udp`. This is also the way when the machines are on another network
+  than MyDM.
+
+**A DHCP server on the same host** already has port 67 (dnsmasq, Kea, Pi-hole, a NAS's DHCP package,
+libvirt's networks). MyDM doesn't share the port: it logs `proxyDHCP is off` and runs on without it.
+Set network boot in that DHCP server instead, or run MyDM on another machine.
+
+UEFI **HTTP** Boot isn't answered. Choose the machine's PXE entry.
 
 ### MyDM on a NAS or behind a reverse proxy
 
@@ -711,9 +760,12 @@ A known device boots its own disk unless you arm a reinstall:
    Linux PC into a Windows one (enroll it as a new machine for that). The reinstall stays armed for
    24 hours, and **Cancel reinstall** disarms it.
 
+   Under **How it starts from the network**, choose whether MyDM does step 2 for you:
+   [Starting from the network by itself](#starting-from-the-network-by-itself).
+
    ![Reinstall armed on the device page](images/console-netboot-reinstall-armed.png)
 
-2. Start the device from the network, for example from the firmware's boot menu.
+2. Unless MyDM does it, start the device from the network, for example from the firmware's boot menu.
 
    ![EFI Network in the firmware boot menu](images/netboot-efi-network.png)
 
@@ -728,6 +780,48 @@ A known device boots its own disk unless you arm a reinstall:
 
    ![Installs after the reinstall](images/netboot-installs-recovered.png)
    ![The device back in the device list](images/console-netboot-device-back.png)
+
+### Starting from the network by itself
+
+On a UEFI computer whose agent still runs, nobody has to go to the PC. Choose one of:
+
+- **MyDM restarts it now**: the computer restarts a minute after the agent gets the command and is
+  reinstalled. Whoever uses it loses unsaved work.
+- **By itself, the next time somebody restarts it**.
+- **Somebody starts it from the network by hand**: as before.
+
+The first two erase the device with nobody there to stop it, so they need `device.wipe` as well as
+`boot.approve`. The Helpdesk role has only `boot.approve`: it can arm a reinstall for somebody at
+the PC to start.
+
+![How it starts from the network](images/console-netboot-start-choice.png)
+
+The agent tells the firmware to start from the network **once**. The firmware forgets that as it
+starts, so the normal boot order never changes and nothing has to be put back. **Cancel reinstall**
+takes it out again, and so does the agent when the 24 hours are over, also without a connection. A
+computer that was switched off all that time still starts from the network once, finds nothing armed
+and starts its own disk.
+
+![The firmware trying the network by itself](images/netboot-start-by-itself.png)
+
+*After the restart, the firmware tries the network by itself. If nothing answers, the computer starts from its own disk.*
+
+It works on Windows and Linux. When a computer can't do it, the page says why:
+
+| The page says | What to do |
+| --- | --- |
+| The agent hasn't told MyDM yet | Update the agent, and wait until it has connected |
+| It starts through an older BIOS | Nothing: a BIOS has no standard way to choose the next start. Start it by hand |
+| Secure Boot is on | Turn Secure Boot off in the firmware setup. MyDM's loader isn't signed for it yet |
+| The firmware offers no network boot | Turn on network boot (PXE, "network stack") in the firmware setup and start the computer again. MyDM only uses an entry that is there |
+| The device restarted but didn't reach MyDM's boot menu | Check the cable, and the router's settings as in [Checking the setup](#checking-the-setup). Then cancel and try again |
+
+**BitLocker:** a start from the network that ends on the computer's own disk (nothing answered, or
+somebody pressed a key at the warning) can make Windows ask for the recovery key once. It is on the
+device's page under **Credentials**, if MyDM manages BitLocker there.
+
+On the command line: `mydmctl devices reinstall <id> --network-start` (add `--restart-now`), and
+`--status` to see where it stands.
 
 ## Machines without a boot profile
 
@@ -764,7 +858,7 @@ The device page does the same under **Reinstall from the network** with **Assign
 reinstalling**, also for a device that never booted from the network. A PC without a usable serial
 number can't be recognised at boot: start it from the network once, or register its MAC address.
 
-Assigning needs `boot.manage`; arming a reinstall needs `boot.approve`. On the command line:
+Assigning needs `boot.manage`; arming a reinstall needs `boot.approve`, and starting it remotely `device.wipe` too. On the command line:
 `mydmctl boot assign-profile --profile "Office PCs" --host <id> --device <id>`.
 
 ## Registering machines from a list
@@ -836,6 +930,11 @@ BIOS machines always start the 32-bit BIOS loader, so the boot menu asks the CPU
 - **The machine finds no boot file or never gets past "Start PXE over IPv4"**: DHCP answered without
   network boot settings. Check that you changed the network the machine is on, that only one DHCP server
   answers there, and on OpenWrt that each boot entry has a **Server name** as well as an address.
+- **proxyDHCP is on, but the machine finds no boot file**: look for `proxyDHCP` in the log. *Answered*
+  means the answer left MyDM: look at the firewall and at UDP 69 and 4011. *No loader for this
+  machine's firmware* means the file is missing in `MDM_NETBOOT_DIR`. Nothing at all means the
+  request never arrived: the container isn't on the host's network, or the machine is on another
+  network without a relay. See [Letting MyDM answer](#letting-mydm-answer-proxydhcp).
 - **TFTP times out**: something between the machine and MyDM blocks UDP 69 or the answers, which come
   from another port. Allow both on the firewall between the networks. On a NAS, see
   [MyDM on a NAS or behind a reverse proxy](#mydm-on-a-nas-or-behind-a-reverse-proxy).
@@ -851,8 +950,13 @@ BIOS machines always start the 32-bit BIOS loader, so the boot menu asks the CPU
   install network.
 - **The Debian installer asks for installation media, or the machine stops while it loads the ISO**: it
   has too little memory for the ISO. Give it at least 4 GB and use the netinst image.
-- **The Ubuntu installer stops with "out of memory"**: the live installer holds the whole ISO in RAM;
-  give the machine at least 8 GB.
+- **The Ubuntu installer stops with "out of memory"**, or with "No space left on device" while it downloads
+  `image.iso` and then "Unable to find a live file system on the network": the live installer holds the
+  whole ISO in RAM; give the machine at least 8 GB.
+- **An erase stops at "removing previous storage devices"** on Ubuntu: the installer found the old
+  system's partitions or LVM volumes still listed after the drives were overwritten. MyDM lets them go
+  before overwriting and makes the kernel read the empty drives again. If it still happens, a drive is
+  held by something MyDM doesn't know: look at the installer's log on its second console (Alt+F2).
 - **The answer file is refused**: the installer asks from the machine's address. One address change
   during the install (a new DHCP lease) is allowed; a second needs a new install.
 - **Windows PE stops with DISM error 999 ("in-page operation") or 433**: the disk stopped answering

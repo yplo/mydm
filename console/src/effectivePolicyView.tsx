@@ -8,7 +8,7 @@
 import { Fragment, useState } from "react";
 import { FileSliders, GitMerge, History, Layers, ListChecks, MonitorSmartphone, Search, SlidersHorizontal } from "lucide-react";
 import type { SettingType } from "./api";
-import { changedFields, type EffectivePolicy, heldLabel, type Holding, type EffRow, type EffSource, effectiveSheet, fieldHistory, filterRows, foldedVersions, reasonText, sameValue, type SettingHistory, sourceLabel, visibleRows } from "./effectivePolicy";
+import { changedFields, type EffectivePolicy, effectivePath, hasSets, heldLabel, heldSets, type Holding, setLabel, type EffRow, type EffSource, effectiveSheet, fieldHistory, filterRows, foldedVersions, reasonText, sameValue, type SettingHistory, sourceLabel, visibleRows } from "./effectivePolicy";
 import { devicesHref } from "./deviceFilters";
 import { ExportButtons } from "./exportButtons";
 import { InstallPlanSection } from "./installPlanView";
@@ -102,22 +102,66 @@ function Overridden({ row }: { row: EffRow }) {
     </>
   );
 }
-/** Group view: how many of the group's devices hold the current merged policy, and which hold what. */
-function DevicesHolding({ h, group, platform }: { h: Holding; group: string; platform: string }) {
-  const href = (policy: string) => devicesHref({ group, platform, policy });
+/** The different merged policies the devices should hold, with the groups each comes from.
+ * `onShow` opens the settings of a set of user groups (device groups only). */
+function ExpectedPolicies({ h, onShow }: { h: Holding; onShow?: (userGroups: string[]) => void }) {
+  return (
+    <>
+      <p className="hint">{t("The people of some devices are in user groups, so not every device should hold the same merged policy. Each device is measured against its own.")}</p>
+      <table className="data-table">
+        <thead>
+          <tr>
+            <th>{t("Policies from")}</th>
+            <th>{t("In sync")}</th>
+            <th>{t("Not yet applied")}</th>
+            <th>{t("Not reported")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {(h.expected ?? []).map((e) => (
+            <tr key={e.sha256 ?? "none"}>
+              <td>
+                {e.groups.map((g, i) => (
+                  <div key={i}>
+                    {setLabel(g)} <span className="muted small-text">· {tn(g.count, "{n} device", "{n} devices")}</span>{" "}
+                    {onShow && (
+                      <button className="small" onClick={() => onShow(g.user_groups.map((u) => u.id))}>
+                        {t("Show the settings")}
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </td>
+              <td>{e.in_sync}</td>
+              <td>{e.not_yet_applied}</td>
+              <td>{e.not_reported}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
+  );
+}
+
+/** Group view: how many of the group's devices hold the merged policy they should, and which hold
+ * what. `group`: the device group, whose device list the figures open. */
+export function DevicesHolding({ h, group, platform, onShow }: { h: Holding; group?: string; platform: string; onShow?: (userGroups: string[]) => void }) {
   const total = h.in_sync + h.not_yet_applied + h.not_reported;
+  const figure = (policy: string, label: string, value: number, tone?: "warn") =>
+    group ? <LinkStat href={devicesHref({ group, platform, policy })} icon={MonitorSmartphone} label={label} value={value} tone={tone} /> : <Stat icon={MonitorSmartphone} label={label} value={value} tone={tone} />;
   return (
     <Section title={t("Devices")} icon={MonitorSmartphone}>
       {total === 0 ? (
-        <Empty icon={MonitorSmartphone}>{t("No devices of this platform in the group.")}</Empty>
+        <Empty icon={MonitorSmartphone}>{group ? t("No devices of this platform in the group.") : t("No device gets policies through this group.")}</Empty>
       ) : (
         <>
           <div className="stats">
-            <LinkStat href={href("in_sync")} icon={MonitorSmartphone} label={t("In sync")} value={h.in_sync} />
-            <LinkStat href={href("not_yet_applied")} icon={MonitorSmartphone} label={t("Not yet applied")} value={h.not_yet_applied} tone={h.not_yet_applied > 0 ? "warn" : undefined} />
-            <LinkStat href={href("not_reported")} icon={MonitorSmartphone} label={t("Not reported")} value={h.not_reported} />
+            {figure("in_sync", t("In sync"), h.in_sync)}
+            {figure("not_yet_applied", t("Not yet applied"), h.not_yet_applied, h.not_yet_applied > 0 ? "warn" : undefined)}
+            {figure("not_reported", t("Not reported"), h.not_reported)}
           </div>
           <p className="hint">{t("Devices not yet in sync pick up the current merged policy at their next sync. A device that never reported a hash is not reported, not out of sync.")}</p>
+          {hasSets(h) && <ExpectedPolicies h={h} onShow={onShow} />}
           <table className="data-table">
             <thead>
               <tr>
@@ -127,8 +171,15 @@ function DevicesHolding({ h, group, platform }: { h: Holding; group: string; pla
             </thead>
             <tbody>
               {h.held.map((x) => (
-                <tr key={x.merged_policy_sha256 ?? "none"}>
-                  <td>{x.current ? <Status value="compliant" label={heldLabel(x)} /> : x.merged_policy_sha256 ? <Status value="pending" label={heldLabel(x)} /> : <Status value="unknown" label={heldLabel(x)} />}</td>
+                <tr key={`${x.merged_policy_sha256 ?? "none"} ${x.current}`}>
+                  <td>
+                    {x.current ? <Status value="compliant" label={heldLabel(x)} /> : x.merged_policy_sha256 ? <Status value="pending" label={heldLabel(x)} /> : <Status value="unknown" label={heldLabel(x)} />}
+                    {heldSets(x, h).map((g, i) => (
+                      <div key={i} className="muted small-text">
+                        {setLabel(g)}
+                      </div>
+                    ))}
+                  </td>
                   <td>
                     {tn(x.count, "{n} device", "{n} devices")}
                     {x.devices && x.devices.length > 0 && (
@@ -157,11 +208,12 @@ function DevicesHolding({ h, group, platform }: { h: Holding; group: string; pla
 
 /**
  * The Effective policy tab. `deviceId` for a device (its group's policies merged for its platform,
- * with what the device reported); otherwise `groupId`, with a platform switch.
+ * with what the device reported); otherwise `groupId` or `userGroupId`, with a platform switch.
  */
 export function EffectivePolicyView({ deviceId, groupId, userGroupId, canSetup = false }: { deviceId?: string; groupId?: string; userGroupId?: string; canSetup?: boolean }) {
   const [platform, setPlatform] = useState<string | null>(null);
-  const path = deviceId ? `/devices/${deviceId}/effective-policy` : userGroupId ? `/user-groups/${userGroupId}/effective-policy?platform=${platform ?? "windows"}` : `/device-groups/${groupId}/effective-policy${platform ? `?platform=${platform}` : ""}`;
+  const [withGroups, setWithGroups] = useState<string[]>([]);
+  const path = effectivePath({ deviceId, userGroupId, groupId }, platform, withGroups);
   const [eff, err] = useLoad<EffectivePolicy>(path, [path]);
   const [types] = useLoad<{ items: SettingType[] }>("/setting-types");
   const [query, setQuery] = useState("");
@@ -182,12 +234,14 @@ export function EffectivePolicyView({ deviceId, groupId, userGroupId, canSetup =
   const lost = eff.settings.reduce((n, r) => n + r.overridden.length, 0);
   const sync = eff.device?.in_sync;
   const exportName = deviceId ? t("Effective policy") : t("{group} ({platform})", { group: eff.group_name ?? "", platform: platformLabel(eff.platform) });
+  // Also for a group without policies: its devices may get some through user groups.
+  const devices = !deviceId && eff.devices && <DevicesHolding h={eff.devices} group={groupId} platform={eff.platform} onShow={groupId ? setWithGroups : undefined} />;
   return (
     <>
       {!deviceId && (
         <div className="tabs" role="tablist" aria-label={t("Platform")}>
           {PLATFORMS.map((p) => (
-            <button key={p} role="tab" aria-selected={eff.platform === p} className={eff.platform === p ? "tab active" : "tab"} onClick={() => setPlatform(p)}>
+            <button key={p} role="tab" aria-selected={eff.platform === p} className={eff.platform === p ? "tab active" : "tab"} onClick={() => (setPlatform(p), setWithGroups([]))}>
               <PlatformIcon platform={p} /> {platformLabel(p)}
               {(eff.device_counts?.[p] ?? 0) > 0 && <span className="muted small-text"> {tn(eff.device_counts![p], "{n} device", "{n} devices")}</span>}
             </button>
@@ -203,17 +257,27 @@ export function EffectivePolicyView({ deviceId, groupId, userGroupId, canSetup =
         ) : (
           <p className="hint">{t("User groups of the device's user: {names}.", { names: eff.user_groups!.map((g) => g.name).join(", ") })}</p>
         ))}
+      {(eff.with_user_groups?.length ?? 0) > 0 && (
+        <Note>
+          {t("These are the settings of devices in {group} whose people are in the user groups {names}.", { group: eff.group_name ?? "", names: eff.with_user_groups!.map((g) => g.name).join(", ") })}{" "}
+          <button className="small" onClick={() => setWithGroups([])}>
+            {t("Show the device group alone")}
+          </button>
+        </Note>
+      )}
       {eff.revision === null ? (
         <Empty icon={FileSliders}>{eff.group_id === null ? t("This device is in no group, so no policy applies.") : t("No policies are assigned to this group yet.")}</Empty>
       ) : (
+        <div className="stats">
+          <Stat icon={SlidersHorizontal} label={t("Settings in effect")} value={eff.settings.length} />
+          <Stat icon={Layers} label={t("Policies")} value={eff.policies.length} />
+          <Stat icon={GitMerge} label={t("Set by more than one policy")} value={conflicts} tone={conflicts > 0 ? "warn" : undefined} />
+          {deviceId && <Stat icon={MonitorSmartphone} label={t("Device")} value={sync === true ? <Status value="compliant" label={t("In sync")} /> : sync === false ? <Status value="pending" label={t("Not yet applied")} /> : <Status value="unknown" label={t("Not reported")} />} />}
+        </div>
+      )}
+      {devices}
+      {eff.revision !== null && (
         <>
-          <div className="stats">
-            <Stat icon={SlidersHorizontal} label={t("Settings in effect")} value={eff.settings.length} />
-            <Stat icon={Layers} label={t("Policies")} value={eff.policies.length} />
-            <Stat icon={GitMerge} label={t("Set by more than one policy")} value={conflicts} tone={conflicts > 0 ? "warn" : undefined} />
-            {deviceId && <Stat icon={MonitorSmartphone} label={t("Device")} value={sync === true ? <Status value="compliant" label={t("In sync")} /> : sync === false ? <Status value="pending" label={t("Not yet applied")} /> : <Status value="unknown" label={t("Not reported")} />} />}
-          </div>
-          {!deviceId && eff.devices && <DevicesHolding h={eff.devices} group={groupId!} platform={eff.platform} />}
           {deviceId && sync === false && <Note>{t("The device last reported a different merged policy. It picks up the current one at its next sync.")}</Note>}
           <Section title={t("Assigned policies")} icon={Layers}>
             <table>

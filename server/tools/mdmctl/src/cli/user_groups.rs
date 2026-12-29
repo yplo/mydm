@@ -36,6 +36,12 @@ pub enum UserGroupsCmd {
     },
     /// Groups of the identity provider seen at sign-ins, to map from.
     IdentityGroups,
+    /// The daily check of people's groups at Microsoft Entra ID: how the last round went, or with
+    /// --now a new one at once.
+    DirectoryCheck {
+        #[arg(long)]
+        now: bool,
+    },
     /// The policies attached to a group.
     Policies { group: String },
     /// Replace the attached policies: `POLICY[@VERSION][:PRIORITY]` as in `groups assign`.
@@ -108,6 +114,14 @@ pub async fn run(ctx: &Ctx, cmd: UserGroupsCmd) -> Result<()> {
         UserGroupsCmd::IdentityGroups => {
             let v = c.get("identity-groups", &[]).await?;
             ctx.out.list(&v, None, &[]);
+        }
+        UserGroupsCmd::DirectoryCheck { now } => {
+            let v = if now {
+                c.post("directory-groups/check", &json!({})).await?
+            } else {
+                c.get("directory-groups/check", &[]).await?
+            };
+            ctx.out.object(&v);
         }
         UserGroupsCmd::Policies { group } => {
             let id = id_of(&c, &group).await?;

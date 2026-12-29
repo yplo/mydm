@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 axum.workspace = true
+base64.workspace = true
 ed25519-dalek.workspace = true
 flate2.workspace = true
 futures-util.workspace = true
@@ -31,6 +32,7 @@ reqwest.workspace = true
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha1.workspace = true
 sha2.workspace = true
 sqlx.workspace = true
 sysinfo.workspace = true
@@ -45,10 +47,8 @@ uuid.workspace = true
 mdm-db = { workspace = true, features = ["test-support"] }
 mdm-device.workspace = true
 mdm-pki.workspace = true
-base64.workspace = true
 http-body-util.workspace = true
 mdm-api.workspace = true
 mdm-signer.workspace = true
-sha1.workspace = true
 tower.workspace = true
 zip = { workspace = true, features = ["deflate"] }

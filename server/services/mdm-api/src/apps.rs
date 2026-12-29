@@ -125,10 +125,13 @@ pub struct UploadedDesktopPackage {
     /// The icon found in the package (a PNG in the content store), which an App Store offer of it
     /// shows; null without one.
     icon_sha256: Option<String>,
-    /// A ready `desktop.applications@1` value for a policy that installs this package. For an EXE
+    /// The type of `setting`: `desktop.applications@1`, or `windows.msix_app@1` for an MSIX or
+    /// APPX package.
+    setting_type: &'static str,
+    /// A ready value for a policy that installs this package. For an EXE
     /// the installer isn't recognised (`info.installer` empty), add the silent switches and check
     /// the installed name before publishing.
-    setting: Value,
+    pub(crate) setting: Value,
 }
 
 /// Import options for `POST /api/v1/apps/desktop` (query string, all optional).
@@ -136,10 +139,22 @@ pub struct UploadedDesktopPackage {
 pub struct DesktopUploadOptions {
     /// `machine` (default: all users) or `package` (as the package is built).
     #[serde(default)]
-    scope: Option<String>,
+    pub(crate) scope: Option<String>,
     /// Delete the desktop shortcuts the installer adds (default off).
     #[serde(default)]
-    remove_desktop_shortcuts: Option<bool>,
+    pub(crate) remove_desktop_shortcuts: Option<bool>,
+}
+
+impl DesktopUploadOptions {
+    fn all_users(&self) -> ApiResult<bool> {
+        match self.scope.as_deref() {
+            None | Some("machine") => Ok(true),
+            Some("package") => Ok(false),
+            Some(_) => Err(ApiError::BadRequest(
+                "scope must be machine or package".into(),
+            )),
+        }
+    }
 }
 
 /// The `desktop.applications@1` value an upload suggests. Read values that the schema would refuse
@@ -205,7 +220,7 @@ fn suggested_setting(
     setting
 }
 
-/// `POST /api/v1/apps/desktop`: upload an MSI, EXE, .deb or .rpm (raw bytes, optional
+/// `POST /api/v1/apps/desktop`: upload an MSI, EXE, MSIX, .deb or .rpm (raw bytes, optional
 /// `X-Filename`). Stored in the content store like `/content`, then read on the server
 /// (`mdm_pkginfo`) so the product code, package name and version are filled in for the admin
 /// (PLAN.md, App catalog). A file that is none of these is refused (it stays in the content
@@ -218,17 +233,29 @@ pub async fn upload_desktop_package(
     headers: HeaderMap,
     body: Body,
 ) -> ApiResult<(StatusCode, Json<UploadedDesktopPackage>)> {
-    let all_users = match opt.scope.as_deref() {
-        None | Some("machine") => true,
-        Some("package") => false,
-        Some(_) => {
-            return Err(ApiError::BadRequest(
-                "scope must be machine or package".into(),
-            ))
-        }
-    };
+    opt.all_users()?;
     let blob = ingest(&st, &headers, body, "application/octet-stream").await?;
-    let path = store(&st)?.path(&blob.sha256).ok_or(ApiError::NotFound)?;
+    let filename = headers
+        .get("x-filename")
+        .and_then(|v| v.to_str().ok())
+        .map(|f| f.chars().take(100).collect::<String>());
+    Ok((
+        StatusCode::CREATED,
+        Json(desktop_from_blob(&st, blob, filename, &opt).await?),
+    ))
+}
+
+/// A desktop package that is in the content store: read, signed when it has no signature, its
+/// icon found, with the setting to use it. For an upload and for a file staging downloaded
+/// (`app_downloads.rs`).
+pub(crate) async fn desktop_from_blob(
+    st: &AppState,
+    blob: apps::Blob,
+    filename: Option<String>,
+    opt: &DesktopUploadOptions,
+) -> ApiResult<UploadedDesktopPackage> {
+    let all_users = opt.all_users()?;
+    let path = store(st)?.path(&blob.sha256).ok_or(ApiError::NotFound)?;
     let info = tokio::task::spawn_blocking(move || {
         mdm_pkginfo::inspect_path(&path)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))
@@ -236,13 +263,9 @@ pub async fn upload_desktop_package(
     .await
     .map_err(|e| ApiError::Internal(e.into()))?
     .map_err(|e| ApiError::BadRequest(e.to_string()))?;
-    let filename = headers
-        .get("x-filename")
-        .and_then(|v| v.to_str().ok())
-        .map(|f| f.chars().take(100).collect::<String>());
     // An EXE or MSI without a signature is signed, and the setting uses the signed copy.
     let signature = match info.format {
-        "msi" | "exe" => crate::codesign::sign_upload(&st, &blob, info.name.as_deref()).await?,
+        "msi" | "exe" => crate::codesign::sign_upload(st, &blob, info.name.as_deref()).await?,
         _ => crate::codesign::SignOutcome::not_applicable(&blob),
     };
     let blob = if signature.source_sha256.is_some() {
@@ -253,24 +276,31 @@ pub async fn upload_desktop_package(
         blob
     };
     // Read in the background when it is a new package: `GET /package-jobs/{package}` has it then.
-    let icon_sha256 = crate::package_icons::icon_of(&st, &blob.sha256).await;
-    let setting = suggested_setting(
-        &info,
-        &blob,
-        filename,
-        all_users,
-        opt.remove_desktop_shortcuts.unwrap_or(false),
-    );
-    Ok((
-        StatusCode::CREATED,
-        Json(UploadedDesktopPackage {
-            blob,
-            info,
-            signature,
-            icon_sha256,
-            setting,
-        }),
-    ))
+    let icon_sha256 = crate::package_icons::icon_of(st, &blob.sha256).await;
+    let (setting_type, setting) = match &info.msix {
+        Some(m) => (
+            mdm_core::msix_app::SETTING_TYPE,
+            crate::msix_apps::suggested(m, &blob.sha256, blob.size),
+        ),
+        None => (
+            "desktop.applications@1",
+            suggested_setting(
+                &info,
+                &blob,
+                filename,
+                all_users,
+                opt.remove_desktop_shortcuts.unwrap_or(false),
+            ),
+        ),
+    };
+    Ok(UploadedDesktopPackage {
+        blob,
+        info,
+        signature,
+        icon_sha256,
+        setting_type,
+        setting,
+    })
 }
 
 #[derive(Deserialize)]
@@ -302,10 +332,10 @@ async fn parse_apk(st: &AppState, sha256: &str) -> ApiResult<mdm_apk::ApkInfo> {
 
 #[derive(Serialize)]
 pub struct UploadedApp {
-    app: apps::App,
+    pub(crate) app: apps::App,
     version: apps::AppVersion,
     /// A ready `android.applications@1` value for a policy that requires this version.
-    setting: Value,
+    pub(crate) setting: Value,
 }
 
 /// `POST /api/v1/apps/android`: upload an APK. The server reads package, version and signer;
@@ -322,10 +352,25 @@ pub async fn upload_android_app(
         "application/vnd.android.package-archive",
     )
     .await?;
-    let info = parse_apk(&st, &blob.sha256).await?;
-    let name = headers
-        .get("x-app-name")
-        .and_then(|v| v.to_str().ok())
+    let name = headers.get("x-app-name").and_then(|v| v.to_str().ok());
+    let (new, app) = android_from_blob(&st, blob, name).await?;
+    let status = if new {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    Ok((status, Json(app)))
+}
+
+/// An APK that is in the content store becomes a version of a catalog app. For an upload and for
+/// a file staging downloaded (`app_downloads.rs`). `true` for a version that is new.
+pub(crate) async fn android_from_blob(
+    st: &AppState,
+    blob: apps::Blob,
+    name: Option<&str>,
+) -> ApiResult<(bool, UploadedApp)> {
+    let info = parse_apk(st, &blob.sha256).await?;
+    let name = name
         .map(|s| s.trim().chars().take(200).collect::<String>())
         .filter(|s| !s.is_empty())
         .or_else(|| info.label.clone())
@@ -341,10 +386,10 @@ pub async fn upload_android_app(
     )
     .await?;
     let cert = info.signing_cert_sha256.first().cloned();
-    let (status, version) = match apps::version(&mut tx, st.tenant_id, app.id, info.version_code)
+    let (new, version) = match apps::version(&mut tx, st.tenant_id, app.id, info.version_code)
         .await?
     {
-        Some(v) if v.sha256 == blob.sha256 => (StatusCode::OK, v),
+        Some(v) if v.sha256 == blob.sha256 => (false, v),
         Some(_) => {
             return Err(ApiError::Conflict(format!(
                 "{} version {} was already uploaded with different contents; bump versionCode",
@@ -382,26 +427,26 @@ pub async fn upload_android_app(
             .await?;
             audit::append(&mut tx, st.tenant_id, &crate::rbac::actor(), "app.version.add", &format!("app:{}", app.id),
                 json!({"package": info.package_name, "version_code": info.version_code, "sha256": blob.sha256})).await?;
-            (StatusCode::CREATED, v)
+            (true, v)
         }
     };
     tx.commit().await?;
     // Read in the background; the app shows it as soon as it is there.
-    crate::package_icons::icon_of(&st, &version.sha256).await;
+    crate::package_icons::icon_of(st, &version.sha256).await;
     let app = apps::get_app(&st.pool, st.tenant_id, app.id)
         .await?
         .ok_or(ApiError::NotFound)?;
     let setting = application_setting(&app, &version, "FORCE_INSTALLED");
-    if status == StatusCode::CREATED {
-        crate::app_approve::after_add(&st).await;
+    if new {
+        crate::app_approve::after_add(st).await;
     }
     Ok((
-        status,
-        Json(UploadedApp {
+        new,
+        UploadedApp {
             app,
             version,
             setting,
-        }),
+        },
     ))
 }
 
@@ -1921,6 +1966,7 @@ pub async fn add_waiting(st: &AppState) -> ApiResult<usize> {
             None,
             None,
             None,
+            w.leave_manual_copies,
             &w.requested_by,
         )
         .await;
@@ -1995,6 +2041,10 @@ pub struct AddToPolicy {
     /// version is approved (`202`), instead of refusing (`409`).
     #[serde(default)]
     when_approved: bool,
+    /// Apps tracked from a feed, `install` and `upgrade`: copies on devices that MyDM didn't
+    /// install stay as they are.
+    #[serde(default)]
+    leave_manual_copies: bool,
 }
 
 /// The setting that puts an uploaded Android app's newest upload, or a Google Play app, into a
@@ -2074,7 +2124,7 @@ pub async fn add_to_policy(
         .find(|s| s.app_id == id)
     {
         if b.when_approved && !has_approved(&st, src.id).await? {
-            crate::app_discovery::check_mode(&src.feed_kind, mode)?;
+            crate::app_discovery::check_waiting(&src.feed_kind, mode, b.leave_manual_copies)?;
             let policy = mdm_db::policies::get(&st.pool, st.tenant_id, b.policy_id)
                 .await?
                 .ok_or(ApiError::NotFound)?;
@@ -2085,11 +2135,13 @@ pub async fn add_to_policy(
                 src.id,
                 b.policy_id,
                 mode,
+                b.leave_manual_copies,
                 &actor,
             )
             .await?;
             let out = json!({"policy_id": b.policy_id, "policy_name": policy.name,
-                             "mode": mode, "waiting": true});
+                             "mode": mode, "leave_manual_copies": b.leave_manual_copies,
+                             "waiting": true});
             audit::append(
                 &mut tx,
                 st.tenant_id,
@@ -2110,6 +2162,7 @@ pub async fn add_to_policy(
             None,
             None,
             None,
+            b.leave_manual_copies,
             &actor,
         )
         .await?;

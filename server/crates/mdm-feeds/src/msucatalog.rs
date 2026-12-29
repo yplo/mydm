@@ -195,6 +195,32 @@ pub fn download_host_allowed(url: &str, lab_host: Option<&str>) -> bool {
     .any(|d| host == *d || host.ends_with(&format!(".{d}")))
 }
 
+/// Where a file of the offline update catalog (wsusscn2.cab) is downloaded: the same path over
+/// HTTPS on Microsoft's own download hosts, `None` for an address anywhere else. The catalog has
+/// `http://` addresses, and plain HTTP is never fetched. Two of its hosts are swapped for the ones
+/// the Update Catalog's download dialog hands out for the same files over HTTPS.
+pub fn update_file_url(catalog_url: &str) -> Option<String> {
+    let u = crate::net::parse(catalog_url)?;
+    // A port of its own has no business in a catalog address.
+    if u.port().is_some() {
+        return None;
+    }
+    let host = u.host_str()?.to_ascii_lowercase();
+    let host = match host.as_str() {
+        "download.windowsupdate.com"
+        | "www.download.windowsupdate.com"
+        | "au.download.windowsupdate.com" => "catalog.s.download.windowsupdate.com",
+        "dl.delivery.mp.microsoft.com" => "catalog.sf.dl.delivery.mp.microsoft.com",
+        h => h,
+    };
+    let mut url = format!("https://{host}{}", u.path());
+    if let Some(q) = u.query() {
+        url.push('?');
+        url.push_str(q);
+    }
+    download_host_allowed(&url, None).then_some(url)
+}
+
 /// Entries that are a hardware maker's unfilled submission template rather than a driver (seen
 /// on 2 Dec 2026: titles starting "<Your manufacturer name> - Display - 16.49.9.22").
 pub fn is_placeholder(title: &str) -> bool {
@@ -708,6 +734,34 @@ mod tests {
             Some("127.0.0.1")
         ));
         assert!(!download_host_allowed("http://127.0.0.1:9000/x.cab", None));
+    }
+
+    #[test]
+    fn catalog_files_are_fetched_from_microsoft_over_https() {
+        let to = |u: &str| update_file_url(u);
+        assert_eq!(
+            to("http://download.windowsupdate.com/c/msdownload/update/a.msu").as_deref(),
+            Some("https://catalog.s.download.windowsupdate.com/c/msdownload/update/a.msu")
+        );
+        assert_eq!(
+            to("http://dl.delivery.mp.microsoft.com/filestreamingservice/files/x?P1=2").as_deref(),
+            Some(
+                "https://catalog.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/x?P1=2"
+            )
+        );
+        assert_eq!(
+            to("https://catalog.s.download.windowsupdate.com/d/b.cab").as_deref(),
+            Some("https://catalog.s.download.windowsupdate.com/d/b.cab")
+        );
+        for refused in [
+            "http://windowsupdate.com.evil.example/a.msu",
+            "http://127.0.0.1/a.msu",
+            "http://download.windowsupdate.com:8080/a.msu",
+            "http://user:pw@download.windowsupdate.com/a.msu",
+            "/a.msu",
+        ] {
+            assert!(to(refused).is_none(), "{refused}");
+        }
     }
 
     #[test]

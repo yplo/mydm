@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+mdm-app-logos.workspace = true
 axum.workspace = true
 chrono.workspace = true
 mdm-core.workspace = true
@@ -37,6 +38,7 @@ serde_json.workspace = true
 sqlx.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+url.workspace = true
 uuid.workspace = true
 
 sha2.workspace = true
@@ -48,7 +50,6 @@ mdm-db = { workspace = true, features = ["test-support"] }
 mdm-bundle.workspace = true
 mdm-saml = { workspace = true, features = ["test-idp"] }
 flate2.workspace = true
-url.workspace = true
 rsa.workspace = true
 zip.workspace = true
 mdm-pkginfo.workspace = true

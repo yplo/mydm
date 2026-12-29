@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! The `AuthnRequest` and the signed HTTP-Redirect address that carries it, plus the service
-//! provider's signing key (RSA, PKCS #8) and its self-signed certificate for the metadata
+//! provider's key (RSA, PKCS #8; it signs, and opens encrypted assertions) and its self-signed certificate for the metadata
 //! (docs/design/identity-sso-and-sign-in-security.md, "SAML 2.0").
 
 use crate::dsig::RSA_SHA256;
@@ -81,7 +81,7 @@ impl AuthnRequest<'_> {
     }
 }
 
-/// The service provider's signing key.
+/// The service provider's key: it signs our requests and opens assertions encrypted to it.
 pub struct SpKey {
     key: rsa::RsaPrivateKey,
 }
@@ -110,6 +110,14 @@ impl SpKey {
         self.key
             .sign(rsa::Pkcs1v15Sign::new::<Sha256>(), &Sha256::digest(data))
             .map_err(|e| Error::Config(format!("signing: {e}")))
+    }
+
+    /// Open a content key encrypted to this key; `None` for any failure. Blinded, because the `rsa`
+    /// crate's private key operation isn't constant-time.
+    pub(crate) fn unwrap_key(&self, padding: rsa::Oaep, wrapped: &[u8]) -> Option<Vec<u8>> {
+        self.key
+            .decrypt_blinded(&mut rand::rngs::OsRng, padding, wrapped)
+            .ok()
     }
 
     /// A self-signed certificate for this key, named after the SP entity ID, valid `days` days

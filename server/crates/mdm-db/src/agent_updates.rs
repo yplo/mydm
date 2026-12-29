@@ -7,7 +7,7 @@
 
 use chrono::{DateTime, Utc};
 use mdm_core::release::is_newer;
-use mdm_core::updates::{AgentIndex, Rollout, RolloutMode};
+use mdm_core::updates::{AgentIndex, IndexError, IndexKeys, Rollout, RolloutMode};
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::{FromRow, PgConnection, PgPool};
@@ -39,6 +39,26 @@ pub fn source_keys(v: &crate::settings::Values) -> String {
     std::env::var("MDM_AGENT_INDEX_KEYS").unwrap_or_default()
 }
 
+/// The pinned ML-DSA-65 publisher keys: the setting `agent_source.pq_keys`, or the image's
+/// (`MDM_AGENT_INDEX_PQ_KEYS`) while the server trusts the image's publisher
+/// ([`mdm_core::updates::effective_pq_keys`]).
+pub fn source_pq_keys(v: &crate::settings::Values) -> String {
+    let env = |k: &str| std::env::var(k).unwrap_or_default();
+    mdm_core::updates::effective_pq_keys(
+        &v.str("agent_source.pq_keys"),
+        &v.str("agent_source.keys"),
+        &env("MDM_AGENT_INDEX_PQ_KEYS"),
+        &env("MDM_AGENT_INDEX_KEYS"),
+    )
+    .to_string()
+}
+
+/// Every publisher key an index is checked with. Anything that opens an index takes them here,
+/// so no path forgets the second signature. The error names the setting.
+pub fn index_keys(v: &crate::settings::Values) -> Result<IndexKeys, String> {
+    IndexKeys::parse(&source_keys(v), &source_pq_keys(v))
+}
+
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct SourceState {
     pub url: String,
@@ -61,28 +81,81 @@ pub async fn source_state(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Option
     .await
 }
 
+/// An index exactly as published, with its signatures.
+#[derive(Debug, Clone, FromRow)]
+pub struct IndexText {
+    pub text: String,
+    pub sig: Value,
+    /// The text of `agent-index.json.pq.sig`, when the server read it.
+    pub pq_sig: Option<String>,
+}
+
+impl IndexText {
+    /// Whether the index has the ML-DSA signature the keys pinned **now** require.
+    pub fn check(&self, keys: &IndexKeys) -> Result<(), IndexError> {
+        mdm_core::updates::check_second_signature(
+            self.text.as_bytes(),
+            self.pq_sig.as_ref().map(|s| s.as_bytes()),
+            keys,
+        )
+    }
+}
+
+/// The held index. `None` until a server that keeps its text read one.
+pub async fn source_text(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Option<IndexText>> {
+    sqlx::query_as(
+        "SELECT index_text AS text, index_sig AS sig, index_pq_sig AS pq_sig FROM agent_source_state
+          WHERE tenant_id = $1 AND index_text IS NOT NULL AND index_sig IS NOT NULL",
+    )
+    .bind(tenant_id)
+    .fetch_optional(pool)
+    .await
+}
+
+/// An index as read and verified: parsed, its signature, and the exact bytes signed.
+pub struct VerifiedIndex<'a> {
+    pub index: &'a AgentIndex,
+    pub sig: &'a mdm_core::updates::IndexSignature,
+    /// The content of `agent-index.json.pq.sig`, when there was one.
+    pub pq_sig: Option<&'a [u8]>,
+    pub bytes: &'a [u8],
+}
+
 /// Record a check of the index: the verified index (when it changed), or the error.
 pub async fn record_check(
     conn: &mut PgConnection,
     tenant_id: Uuid,
     url: &str,
-    verified: Option<(&AgentIndex, &str)>,
+    verified: Option<VerifiedIndex<'_>>,
     error: Option<&str>,
 ) -> sqlx::Result<()> {
     match verified {
-        Some((idx, kid)) => {
+        Some(VerifiedIndex {
+            index: idx,
+            sig,
+            pq_sig,
+            bytes,
+        }) => {
             let json = serde_json::to_value(idx).unwrap_or(Value::Null);
+            // It parsed as JSON, so it is UTF-8.
+            let text = std::str::from_utf8(bytes).ok();
+            let pq_text = pq_sig.and_then(|b| std::str::from_utf8(b).ok());
+            let sig_json = serde_json::to_value(sig).unwrap_or(Value::Null);
             sqlx::query(
-                "INSERT INTO agent_source_state (tenant_id, url, serial, kid, index_json, checked_at, fetched_at, error)
-                 VALUES ($1, $2, $3, $4, $5, now(), now(), NULL)
+                "INSERT INTO agent_source_state (tenant_id, url, serial, kid, index_json, index_text, index_sig, index_pq_sig, checked_at, fetched_at, error)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now(), now(), NULL)
                  ON CONFLICT (tenant_id) DO UPDATE SET url = $2, serial = $3, kid = $4, index_json = $5,
+                     index_text = $6, index_sig = $7, index_pq_sig = $8,
                      checked_at = now(), fetched_at = now(), error = NULL, refresh_requested_at = NULL",
             )
             .bind(tenant_id)
             .bind(url)
             .bind(idx.serial as i64)
-            .bind(kid)
+            .bind(&sig.kid)
             .bind(json)
+            .bind(text)
+            .bind(sig_json)
+            .bind(pq_text)
             .execute(&mut *conn)
             .await?;
             upsert_packages(conn, tenant_id, idx, false).await?;
@@ -570,6 +643,43 @@ pub async fn halted(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Vec<(String,
     )
     .bind(tenant_id)
     .fetch_all(pool)
+    .await
+}
+
+/// The publisher replaced the packages of `version`: forget the ones the server had fetched, so
+/// that the new ones can take their place (one package per version and flavour). Packages an admin
+/// uploaded stay.
+pub async fn forget_replaced(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    version: &str,
+    hashes: &[String],
+) -> sqlx::Result<u64> {
+    Ok(sqlx::query(
+        "DELETE FROM agent_releases
+          WHERE tenant_id = $1 AND version = $2 AND sha256 <> ALL($3) AND created_by LIKE 'system:%'",
+    )
+    .bind(tenant_id)
+    .bind(version)
+    .bind(hashes)
+    .execute(conn)
+    .await?
+    .rows_affected())
+}
+
+/// Active desktop devices whose agent doesn't take versions from the publisher's index yet: they
+/// wait for a release signed by the tenant.
+pub async fn need_signed_release(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<i64> {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM devices d
+          WHERE d.tenant_id = $1 AND d.status = 'active' AND d.platform IN ('windows', 'linux', 'freebsd')
+            AND NOT EXISTS (SELECT 1 FROM device_inventory i
+                             WHERE i.device_id = d.id AND i.section = 'mdm'
+                               AND i.data->'capabilities' ? $2)",
+    )
+    .bind(tenant_id)
+    .bind(mdm_core::api::CAP_PUBLISHER_RELEASES)
+    .fetch_one(pool)
     .await
 }
 

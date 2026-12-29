@@ -34,11 +34,21 @@ async fn main() -> anyhow::Result<()> {
         return Ok(());
     };
     let names: Vec<String> = names.split(',').map(|s| s.trim().to_string()).collect();
+    // Certificate health shows the broker's certificate, or why it has none.
+    let mut served = mdm_device::tls::reporter(&st, mdm_db::served_certs::MQTT, &listen);
     let first = loop {
         match mdm_device::tls::issue_from_ca(&st, &names).await {
             Ok(v) => break v,
             Err(e) => {
                 tracing::warn!(error = %e, "no server certificate yet; MQTT push waits for the server TLS CA");
+                served
+                    .report(vec![mdm_http::served::missing(
+                        mdm_http::served::MAIN,
+                        mdm_db::served_certs::FROM_CA,
+                        &names,
+                        format!("{e:#}"),
+                    )])
+                    .await;
                 tokio::select! {
                     _ = tokio::time::sleep(Duration::from_secs(60)) => {}
                     _ = mdm_http::shutdown_signal() => return Ok(()),
@@ -46,7 +56,7 @@ async fn main() -> anyhow::Result<()> {
             }
         }
     };
-    let cfg = mdm_device::tls::keep_issued(&st, names, first)?;
+    let cfg = mdm_device::tls::keep_issued(&st, names, first, served)?;
     let reg: Registry = Arc::new(RwLock::new(HashMap::new()));
     tokio::spawn({
         let (pool, reg) = (pool.clone(), reg.clone());

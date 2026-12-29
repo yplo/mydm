@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/windows.shortcuts@1",
+  "title": "Shortcuts (Windows)",
+  "description": "Puts shortcuts to programs, files, folders and web addresses on everyone's desktop or in everyone's Start menu. To install a web site as an app with its own window, use Web app instead.",
+  "x-category": "Apps",
+  "x-platforms": [
+    "windows"
+  ],
+  "x-impact": "Everyone who uses the PC sees the shortcuts; only administrators can delete them, and the agent puts them back. A shortcut of the same name that MyDM didn't make is never replaced: the setting then reports failed. Removing the setting deletes only the shortcuts MyDM made.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android"
+  },
+  "type": "object",
+  "required": [
+    "shortcuts"
+  ],
+  "properties": {
+    "shortcuts": {
+      "type": "array",
+      "title": "Shortcuts",
+      "minItems": 1,
+      "maxItems": 100,
+      "x-key": [
+        "name"
+      ],
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "target",
+          "places"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "What people see below the icon.",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "^[^\\\\/:*?\"<>|]+$"
+          },
+          "target": {
+            "type": "string",
+            "title": "Opens",
+            "description": "A program, file or folder on the PC (C:\\Program Files\\App\\app.exe), a file or folder on a share (\\\\files.example.com\\team\\Handbook.pdf) or a web address starting with https://. A program that isn't installed yet gets its shortcut once it is. For a file on a mapped drive, give the share's address.",
+            "minLength": 3,
+            "maxLength": 2048
+          },
+          "arguments": {
+            "type": "string",
+            "title": "Arguments",
+            "description": "Only for a program (.exe) on the PC. Everyone can read them: never put a password here.",
+            "maxLength": 1000
+          },
+          "icon": {
+            "type": "string",
+            "title": "Icon file",
+            "description": "Path of an .ico, .exe or .dll file on the PC. Empty: the target's own icon.",
+            "maxLength": 250
+          },
+          "icon_index": {
+            "type": "integer",
+            "title": "Icon number",
+            "description": "Which icon of an .exe or .dll file, counted from 0.",
+            "minimum": 0,
+            "maximum": 65535,
+            "default": 0
+          },
+          "places": {
+            "type": "array",
+            "title": "Where",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "desktop",
+                "start_menu"
+              ],
+              "x-enum-descriptions": {
+                "desktop": "Desktop of everyone",
+                "start_menu": "Start menu of everyone"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

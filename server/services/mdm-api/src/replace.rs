@@ -48,12 +48,16 @@ pub struct ReplaceRequest {
     platform: Option<Platform>,
     #[serde(default)]
     confirm_platform_change: bool,
-    /// `wipe_now`, `wipe_on_contact` (default), `retire` or `overlap`.
+    /// `wipe_now`, `wipe_on_contact` (default for phones), `retire` (default for computers) or
+    /// `overlap`.
     #[serde(default)]
     retire_old: Option<String>,
     /// `overlap`: days the old device stays active after the new one enrolled (default 7, 1-90).
     #[serde(default)]
     overlap_days: Option<i32>,
+    /// A Linux computer that is wiped: the boot profile it is reinstalled with (§53).
+    #[serde(default)]
+    boot_profile_id: Option<Uuid>,
     /// Not available yet (contract §43.3 step 1); `true` is refused.
     #[serde(default)]
     carry_available_apps: bool,
@@ -87,7 +91,15 @@ fn in_scope(group: Option<Uuid>) -> bool {
 
 /// Whether the caller may replace this device and do `retire_old` to it; asked when a replacement
 /// is requested, approved and started, since each may be another person at another time.
-fn may_retire(st: &AppState, old: &devices::Device, retire_old: &str) -> ApiResult<()> {
+///
+/// A computer that is wiped must be one MyDM can erase, with the boot profile `profile` where it
+/// is reinstalled over the network (docs/contracts/v1.md §53).
+async fn may_retire(
+    st: &AppState,
+    old: &devices::Device,
+    retire_old: &str,
+    profile: Option<Uuid>,
+) -> ApiResult<()> {
     if old.status == "retired" {
         return Err(ApiError::Conflict("device is retired".into()));
     }
@@ -104,6 +116,8 @@ fn may_retire(st: &AppState, old: &devices::Device, retire_old: &str) -> ApiResu
             });
         }
         signer(st)?;
+        let how = crate::erase::check(st, old).await?;
+        crate::erase::check_profile(st, old, how, profile).await?;
     }
     Ok(())
 }
@@ -132,6 +146,11 @@ pub async fn preview(State(st): State<AppState>, Path(id): Path<Uuid>) -> ApiRes
     if st.signer.is_none() {
         warnings.push(json!({"code": "no_signing", "message": "signing is not configured: only `retire_old: retire` is offered"}));
     }
+    // What erasing the old one takes (§53): computers that can't be erased are only retired.
+    let erase = crate::erase::check(&st, &d).await;
+    if let Err(ApiError::Conflict(why)) = &erase {
+        warnings.push(json!({"code": "no_erase", "message": format!("{why}. Only `retire_old: retire` is offered, which erases nothing")}));
+    }
     let stale = d
         .last_seen
         .is_none_or(|t| Utc::now() - t > Duration::days(14));
@@ -150,7 +169,8 @@ pub async fn preview(State(st): State<AppState>, Path(id): Path<Uuid>) -> ApiRes
             "management_mode": d.management_mode,
         },
         "never_carried": ["certificates", "offline_secret", "vault_entries", "push_credentials"],
-        "retire_old": if is_personal(&d) || st.signer.is_none() { json!(["retire"]) } else { json!(replacements::RETIRE_OLD) },
+        "needs_boot_profile": matches!(erase, Ok(Some(mdm_core::erase::How::LinuxReinstall))),
+        "retire_old": if is_personal(&d) || st.signer.is_none() || erase.is_err() { json!(["retire"]) } else { json!(replacements::RETIRE_OLD) },
         "open_replacement": open,
         "warnings": warnings,
     })))
@@ -169,7 +189,15 @@ pub async fn create(
             "`method` must be token or serial".into(),
         ));
     }
-    let retire_old = body.retire_old.as_deref().unwrap_or("wipe_on_contact");
+    // Computers are erased only when the admin says so; phones are wiped unless they say not to.
+    let retire_old = body
+        .retire_old
+        .as_deref()
+        .unwrap_or(if old.platform == "android" {
+            "wipe_on_contact"
+        } else {
+            "retire"
+        });
     if !replacements::RETIRE_OLD.contains(&retire_old) {
         return Err(ApiError::BadRequest(
             "`retire_old` must be wipe_now, wipe_on_contact, retire or overlap".into(),
@@ -192,7 +220,7 @@ pub async fn create(
             "`expires_in_hours` must be between 1 and 720".into(),
         ));
     }
-    may_retire(&st, &old, retire_old)?;
+    may_retire(&st, &old, retire_old, body.boot_profile_id).await?;
     let platform = match body.platform {
         None => old.platform.clone(),
         Some(Platform::Unknown) => {
@@ -248,6 +276,7 @@ pub async fn create(
         retire_old,
         overlap_days,
         hours,
+        erase_profile_id: body.boot_profile_id.filter(|_| retire_old != "retire"),
     };
     if crate::settings::values(&st)
         .await?
@@ -275,6 +304,8 @@ struct Plan<'a> {
     retire_old: &'a str,
     overlap_days: i32,
     hours: i64,
+    /// The boot profile a wiped Linux computer is reinstalled with (§53).
+    erase_profile_id: Option<Uuid>,
 }
 
 impl Plan<'_> {
@@ -297,6 +328,7 @@ impl Plan<'_> {
             expires_at: Utc::now() + Duration::hours(self.hours),
             wait_hours: self.hours as i32,
             status,
+            erase_profile_id: self.erase_profile_id,
         }
     }
 }
@@ -353,6 +385,7 @@ async fn launch(
         retire_old,
         overlap_days,
         hours,
+        erase_profile_id,
     } = *plan;
     let id = old.id;
     // The token or QR (method `token`), made the usual way and audited as such.
@@ -461,12 +494,13 @@ async fn launch(
         )
         .await?;
         if retire_old == "wipe_now" {
+            let params = crate::erase::params(st, &mut tx, old, erase_profile_id).await?;
             let cmd = issue_command(
                 st,
                 &mut tx,
                 id,
                 CommandType::Wipe,
-                &json!({}),
+                &params,
                 WIPE_TTL_SECS,
             )
             .await?;
@@ -540,7 +574,7 @@ async fn decide(st: AppState, id: Uuid, approve: bool) -> ApiResult<Json<Value>>
                 "you asked for this replacement: a different admin must approve it".into(),
             ));
         }
-        may_retire(&st, &old, &r.retire_old)?;
+        may_retire(&st, &old, &r.retire_old, r.erase_profile_id).await?;
     }
     let mut tx = st.pool.begin().await?;
     if !replacements::decide(&mut tx, st.tenant_id, id, approve, &me).await? {
@@ -580,7 +614,7 @@ pub async fn start(
     body: Option<Json<StartRequest>>,
 ) -> ApiResult<Json<Value>> {
     let (r, old) = asked_in_scope(&st, id, "approved").await?;
-    may_retire(&st, &old, &r.retire_old)?;
+    may_retire(&st, &old, &r.retire_old, r.erase_profile_id).await?;
     let plan = Plan {
         method: &r.method,
         serial: r.serial.as_deref(),
@@ -588,6 +622,7 @@ pub async fn start(
         retire_old: &r.retire_old,
         overlap_days: r.overlap_days,
         hours: r.wait_hours.into(),
+        erase_profile_id: r.erase_profile_id,
     };
     let wifi = body.and_then(|b| b.0.wifi);
     Ok(Json(launch(&st, &old, &plan, Some(id), wifi).await?))
@@ -734,12 +769,25 @@ pub async fn run_once(st: &AppState) -> ApiResult<Round> {
                     tracing::warn!(replacement = %r.id, "replacement wipe waits: signing is not configured");
                     continue;
                 }
+                let Some(old) = devices::get(&st.pool, st.tenant_id, r.old_device_id).await? else {
+                    continue;
+                };
+                // One that can't be erased any more (its profile is gone, say) must not hold up
+                // the others; it is tried again every round and stays visible as `enrolled`.
+                let params = match crate::erase::params(st, &mut tx, &old, r.erase_profile_id).await
+                {
+                    Ok(p) => p,
+                    Err(e) => {
+                        tracing::warn!(replacement = %r.id, error = ?e, "replacement wipe waits");
+                        continue;
+                    }
+                };
                 let cmd = issue_command(
                     st,
                     &mut tx,
                     r.old_device_id,
                     CommandType::Wipe,
-                    &json!({}),
+                    &params,
                     WIPE_TTL_SECS,
                 )
                 .await?;

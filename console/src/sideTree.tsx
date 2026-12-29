@@ -89,7 +89,7 @@ export function TreeLayout({
   return (
     <div className="settings-layout">
       <aside className="settings-tree" aria-label={label}>
-        <NarrowFold label={open ? t("Section: {name}", { name: open.label }) : label}>
+        <NarrowFold label={open ? t("Section: {name}", { name: open.label }) : label} at={`${active ?? ""}/${part ?? ""}`}>
           {search && (
             <div className="searchbox">
               <Search size={16} aria-hidden="true" />

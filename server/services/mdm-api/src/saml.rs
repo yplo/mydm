@@ -11,15 +11,18 @@
 //!
 //! The identity provider's metadata comes from an HTTPS address (fetched again daily) or pasted
 //! XML; every signing certificate it lists verifies, so a certificate change at the identity
-//! provider needs no step here. MyDM's own signing key (RSA-2048, `secret_keys` purpose
+//! provider needs no step here. MyDM's own key (RSA-2048, `secret_keys` purpose
 //! `saml_sp`, sealed under the KEK) rotates through `next`, `active`, `retiring`, `retired`, and
-//! the SP metadata lists the active and next certificates.
+//! the SP metadata lists the active and next certificates. The same keys open assertions encrypted
+//! to MyDM (every key that isn't retired is tried); the setting `assertion_encryption` decides
+//! whether the metadata offers a certificate for that and whether plain assertions are refused.
 //!
 //! Security path: changes here need the owner's review.
 
 use crate::answers::Items;
 use crate::oidc::{self as console_oidc, Finished, Person};
 use crate::rbac::actor;
+use crate::role_approval::{gate, mixed_up, Answer, Op, Outcome, RoleHeld, Run};
 use crate::AppState;
 use axum::{
     extract::{Path, State},
@@ -40,6 +43,9 @@ use uuid::Uuid;
 const MAX_METADATA: usize = 1024 * 1024;
 /// How long MyDM's signing certificates are valid.
 const SP_CERT_DAYS: i64 = 730;
+/// A refused answer takes at least this long, so its time doesn't tell which check failed (the
+/// `rsa` crate's private key operation isn't constant-time).
+const REFUSAL_FLOOR: std::time::Duration = std::time::Duration::from_millis(250);
 
 const ENTRA_TENANT: &str = "http://schemas.microsoft.com/identity/claims/tenantid";
 const ENTRA_OID: &str = "http://schemas.microsoft.com/identity/claims/objectidentifier";
@@ -191,6 +197,10 @@ pub struct ProviderIn {
     /// Extra identity provider certificates (PEM or base64 DER), e.g. the next one during a change.
     #[serde(default)]
     certificates: Vec<String>,
+    /// Encrypted assertions: `accept` (the default), `offer` (MyDM's metadata lists a certificate
+    /// for them) or `require` (plain ones are refused). Absent keeps the saved value.
+    #[serde(default)]
+    assertion_encryption: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -273,12 +283,31 @@ pub struct SavedProvider {
     provider: saml::SamlProvider,
 }
 
+/// The provider as it is saved, with what was read from its metadata.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct SamlPlan {
+    pub(crate) idp_entity_id: String,
+    pub(crate) sp_entity_id: String,
+    pub(crate) acs_url: String,
+    pub(crate) groups_attribute: String,
+    pub(crate) roles_attribute: String,
+    pub(crate) role_mappings: Vec<Value>,
+    pub(crate) subject_mode: String,
+    pub(crate) metadata_url: Option<String>,
+    pub(crate) sso_url: String,
+    pub(crate) idp_certs: Value,
+    pub(crate) user_id_attribute: String,
+    pub(crate) email_attribute: String,
+    pub(crate) name_attribute: String,
+    pub(crate) assertion_encryption: String,
+}
+
 /// `PUT /api/v1/saml`: save the SAML provider (replacing an OIDC one). The metadata is read now;
 /// MyDM's first signing key is made if there is none.
 pub async fn put_provider(
     State(st): State<AppState>,
     Json(b): Json<ProviderIn>,
-) -> ApiResult<Json<SavedProvider>> {
+) -> ApiResult<RoleHeld<SavedProvider>> {
     kek(&st)?;
     let url = b
         .metadata_url
@@ -365,6 +394,17 @@ pub async fn put_provider(
             "`subject_mode` must be `sub` or `entra_oid`".into(),
         ));
     }
+    let encryption = match b.assertion_encryption.clone() {
+        Some(e) => e,
+        None => saml::get(&st.pool, st.tenant_id)
+            .await?
+            .map_or_else(|| "accept".into(), |p| p.assertion_encryption),
+    };
+    if !matches!(encryption.as_str(), "accept" | "offer" | "require") {
+        return Err(ApiError::BadRequest(
+            "`assertion_encryption` must be `accept`, `offer` or `require`".into(),
+        ));
+    }
     let attr = |v: &Option<String>, d: &str| v.as_deref().map(str::trim).unwrap_or(d).to_string();
     let groups_attribute = attr(&b.groups_attribute, "groups");
     let roles_attribute = attr(&b.roles_attribute, "roles");
@@ -383,53 +423,91 @@ pub async fn put_provider(
         check_len(k, Some(v), 500)?;
     }
     let certs = certs_value(&md.certs, &manual);
-    let mappings = json!(b.role_mappings);
-    let xml_text = String::from_utf8_lossy(&xml).into_owned();
-    let mut tx = st.pool.begin().await?;
+    let held = json!({"metadata_xml": String::from_utf8_lossy(&xml)});
+    let plan = SamlPlan {
+        idp_entity_id: md.entity_id.clone(),
+        sp_entity_id,
+        acs_url,
+        groups_attribute,
+        roles_attribute,
+        metadata_url: url.map(str::to_string),
+        sso_url: md.sso_url.clone(),
+        idp_certs: certs,
+        subject_mode,
+        user_id_attribute,
+        email_attribute,
+        name_attribute,
+        assertion_encryption: encryption,
+        role_mappings: b.role_mappings,
+    };
+    match gate(&st, Op::ConfigureSaml(Box::new(plan)), Some(held)).await? {
+        Outcome::Done(Answer::Saml(p)) => Ok(RoleHeld::Done(
+            StatusCode::OK,
+            Box::new(SavedProvider { provider: *p }),
+        )),
+        Outcome::Waiting(r) => Ok(RoleHeld::waiting(r)),
+        Outcome::Done(_) => mixed_up(),
+    }
+}
+
+pub(crate) async fn do_put_provider(
+    st: &AppState,
+    conn: &mut sqlx::PgConnection,
+    b: &SamlPlan,
+    metadata_xml: &str,
+    run: &Run,
+) -> ApiResult<saml::SamlProvider> {
     for m in &b.role_mappings {
         let role = m.get("role").and_then(Value::as_str).unwrap_or_default();
-        crate::roles::assign(&mut tx, st.tenant_id, role).await?;
+        crate::roles::assign(&mut *conn, st.tenant_id, role).await?;
     }
+    let mappings = json!(b.role_mappings);
     let p = saml::upsert(
-        &mut tx,
+        &mut *conn,
         st.tenant_id,
         &saml::Values {
-            idp_entity_id: &md.entity_id,
-            sp_entity_id: &sp_entity_id,
-            acs_url: &acs_url,
-            groups_attribute: &groups_attribute,
-            roles_attribute: &roles_attribute,
+            idp_entity_id: &b.idp_entity_id,
+            sp_entity_id: &b.sp_entity_id,
+            acs_url: &b.acs_url,
+            groups_attribute: &b.groups_attribute,
+            roles_attribute: &b.roles_attribute,
             role_mappings: &mappings,
-            subject_mode: &subject_mode,
-            metadata_url: url,
-            metadata_xml: &xml_text,
-            sso_url: &md.sso_url,
-            idp_certs: &certs,
-            user_id_attribute: &user_id_attribute,
-            email_attribute: &email_attribute,
-            name_attribute: &name_attribute,
+            subject_mode: &b.subject_mode,
+            metadata_url: b.metadata_url.as_deref(),
+            metadata_xml,
+            sso_url: &b.sso_url,
+            idp_certs: &b.idp_certs,
+            user_id_attribute: &b.user_id_attribute,
+            email_attribute: &b.email_attribute,
+            name_attribute: &b.name_attribute,
+            assertion_encryption: &b.assertion_encryption,
         },
         &actor(),
     )
     .await?;
     audit::append(
-        &mut tx,
+        &mut *conn,
         st.tenant_id,
         &actor(),
         "saml.configure",
         "saml",
-        json!({"idp_entity_id": md.entity_id, "metadata_url": url, "sso_url": md.sso_url,
-            "certificates": certs.as_array().map(|a| a.iter().map(|c| c["sha256"].clone()).collect::<Vec<_>>()),
-            "sp_entity_id": sp_entity_id, "acs_url": acs_url, "mappings": b.role_mappings,
-            "subject_mode": subject_mode}),
+        run.detail(json!({"idp_entity_id": b.idp_entity_id, "metadata_url": b.metadata_url,
+            "sso_url": b.sso_url,
+            "certificates": b.idp_certs.as_array().map(|a| a.iter().map(|c| c["sha256"].clone()).collect::<Vec<_>>()),
+            "sp_entity_id": b.sp_entity_id, "acs_url": b.acs_url, "mappings": b.role_mappings,
+            "subject_mode": b.subject_mode, "assertion_encryption": b.assertion_encryption})),
     )
     .await?;
-    tx.commit().await?;
+    Ok(p)
+}
+
+/// MyDM's first signing key, made once a provider is saved and there is none.
+pub(crate) async fn first_key(st: &AppState, sp_entity_id: &str) -> ApiResult<()> {
     let keys = saml::sp_keys(&st.pool, st.tenant_id).await?;
     if !keys.iter().any(|k| k.status == "active") {
-        new_key(&st, &sp_entity_id, "active").await?;
+        new_key(st, sp_entity_id, "active").await?;
     }
-    Ok(Json(SavedProvider { provider: p }))
+    Ok(())
 }
 
 /// Make a signing key (`active` for the first, `next` for a change), audited.
@@ -582,29 +660,6 @@ pub fn spawn(st: AppState) {
     });
 }
 
-/// Re-seal SP keys made under an older KEK with the newest one (at start).
-pub async fn rewrap_keys(pool: &sqlx::PgPool, kek: &mdm_signer::Kek) -> anyhow::Result<usize> {
-    let mut n = 0;
-    for (id, tenant, kid, wrapped) in saml::sealed_sp_keys(pool).await? {
-        let sealed = String::from_utf8_lossy(&wrapped).into_owned();
-        if !kek.needs_rewrap(&sealed) {
-            continue;
-        }
-        let aad = key_aad(tenant, &kid);
-        let Ok(plain) = kek.open(&aad, &sealed) else {
-            tracing::warn!(%tenant, %kid, "can't re-wrap SAML SP key");
-            continue;
-        };
-        let new = kek.seal(&aad, &plain);
-        let mut tx = pool.begin().await?;
-        if saml::reseal_sp_key(&mut tx, id, &wrapped, &new, kek.current_kid()).await? {
-            n += 1;
-        }
-        tx.commit().await?;
-    }
-    Ok(n)
-}
-
 // ---- MyDM's signing keys (token.manage) ----
 
 /// `GET /api/v1/saml/sp-keys`
@@ -677,6 +732,7 @@ pub async fn retire_key(
 // ---- public: metadata, login, ACS ----
 
 /// `GET /api/v1/saml/metadata` (public): MyDM's SP metadata with the active and next certificates.
+/// The active one is listed for encryption too when the provider's settings say so.
 pub async fn metadata(State(st): State<AppState>) -> ApiResult<Response> {
     let p = saml::get(&st.pool, st.tenant_id)
         .await?
@@ -697,13 +753,18 @@ pub async fn metadata(State(st): State<AppState>) -> ApiResult<Response> {
         })
         .collect();
     certs.sort();
+    // Only on request: an identity provider that reads this again may start encrypting by itself.
+    let encryption = certs
+        .iter()
+        .find(|(order, _)| *order == 0 && p.assertion_encryption != "accept")
+        .map(|(_, c)| c.clone());
     let certs: Vec<String> = certs.into_iter().map(|(_, c)| c).collect();
     Ok((
         [
             (header::CONTENT_TYPE, "application/samlmetadata+xml"),
             (header::CACHE_CONTROL, "no-store"),
         ],
-        mdm_saml::sp_metadata(&p.sp_entity_id, &p.acs_url, &certs),
+        mdm_saml::sp_metadata(&p.sp_entity_id, &p.acs_url, &certs, encryption.as_deref()),
     )
         .into_response())
 }
@@ -768,6 +829,31 @@ async fn active_key(st: &AppState, tenant: Uuid) -> ApiResult<mdm_saml::SpKey> {
     mdm_saml::SpKey::from_pkcs8_der(&der).map_err(|e| ApiError::Internal(anyhow::anyhow!("{e}")))
 }
 
+/// Every key of ours that isn't retired, for opening an encrypted assertion: during a change the
+/// identity provider may still encrypt to the old one. A key that can't be read is left out, so it
+/// never stops a plain sign-in.
+async fn opening_keys(st: &AppState, tenant: Uuid) -> ApiResult<Vec<mdm_saml::SpKey>> {
+    let kek = kek(st)?;
+    let mut out = Vec::new();
+    for k in saml::sp_keys(&st.pool, tenant).await? {
+        if !matches!(k.status.as_str(), "active" | "next" | "retiring") {
+            continue;
+        }
+        let Some(wrapped) = k.wrapped_key else {
+            continue;
+        };
+        let key = kek
+            .open(&key_aad(tenant, &k.kid), &String::from_utf8_lossy(&wrapped))
+            .ok()
+            .and_then(|der| mdm_saml::SpKey::from_pkcs8_der(&der).ok());
+        match key {
+            Some(key) => out.push(key),
+            None => tracing::warn!(%tenant, kid = %k.kid, "can't read a SAML key"),
+        }
+    }
+    Ok(out)
+}
+
 #[derive(Deserialize)]
 pub struct AcsForm {
     #[serde(rename = "SAMLResponse")]
@@ -829,6 +915,7 @@ async fn finish(st: &AppState, login: &saml::Login, response: &str) -> ApiResult
         .into_iter()
         .map(|(c, _)| c)
         .collect();
+    let keys = opening_keys(st, tenant).await?;
     let forced = login.step_up_session.is_some() || login.signin_request_id.is_some();
     let ex = mdm_saml::Expect {
         sp_entity_id: &p.sp_entity_id,
@@ -838,7 +925,10 @@ async fn finish(st: &AppState, login: &saml::Login, response: &str) -> ApiResult
         request_id: &login.request_id,
         now: Utc::now(),
         authn_not_before: forced.then_some(login.created_at),
+        decrypt_keys: &keys,
+        require_encrypted: p.assertion_encryption == "require",
     };
+    let no_sooner = tokio::time::Instant::now() + REFUSAL_FLOOR;
     let a = match mdm_saml::check_post(response, &ex) {
         Ok(a) => a,
         Err(e) => {
@@ -855,6 +945,7 @@ async fn finish(st: &AppState, login: &saml::Login, response: &str) -> ApiResult
             .await?;
             tx.commit().await?;
             tracing::info!(reason = %reason, "SAML response refused");
+            tokio::time::sleep_until(no_sooner).await;
             return Err(match e {
                 mdm_saml::Error::Status(_) => {
                     forbidden("the identity provider refused the sign-in")

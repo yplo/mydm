@@ -20,12 +20,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// The agent's version: the crate version, or `MDM_AGENT_VERSION` at build time (lab builds that
-/// test self-update with a version of their own).
-pub const AGENT_VERSION: &str = match option_env!("MDM_AGENT_VERSION") {
-    Some(v) => v,
-    None => env!("CARGO_PKG_VERSION"),
-};
+/// The agent's version: `MDM_AGENT_VERSION` at build time (releases, and lab builds that test
+/// self-update with a version of their own), otherwise the commit's date
+/// (`ui/assets/version.rs`).
+pub const AGENT_VERSION: &str = env!("MYDM_VERSION");
 
 pub fn install_crypto() {
     let _ = rustls::crypto::ring::default_provider().install_default();

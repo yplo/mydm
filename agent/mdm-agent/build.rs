@@ -3,7 +3,7 @@
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Windows targets: embed the MyDM icon, the application manifest (`mdm-agent.exe.manifest`:
 //! asInvoker, supported OS from Windows 7 on, long paths, UTF-8) and version information (product,
-//! company, file and product version from `MDM_AGENT_VERSION` or the crate version) into
+//! company, file and product version from `ui/assets/version.rs`) into
 //! mdm-agent.exe, through `ui/assets/windows_resources.rs`. Works with MSVC (rc.exe from the
 //! Windows SDK) and with MinGW cross-builds (windres). Other targets: nothing.
 

@@ -26,8 +26,8 @@ use axum::{
     Extension, Json, Router,
 };
 use mdm_core::{device_sso as wire, policy::Setting};
-use mdm_db::{audit, device_sso as db};
-use mdm_http::{tls, ApiResult};
+use mdm_db::{audit, device_sso as db, served_certs};
+use mdm_http::{served, tls, ApiResult};
 use serde_json::json;
 use std::sync::Arc;
 use std::time::Duration;
@@ -162,9 +162,19 @@ pub async fn listen(
         let mut tx: Option<tokio::sync::watch::Sender<Arc<rustls::ServerConfig>>> = None;
         let mut listener = Some(listener);
         let mut said = false;
+        // For certificate health: the chain in use, also while replacing it fails.
+        let mut serving: Option<Vec<Vec<u8>>> = None;
+        let mut reporter = served::Reporter::new(
+            st.pool.clone(),
+            st.tenant_id,
+            served_certs::DEVICE_SSO,
+            &local.to_string(),
+        );
         loop {
+            let mut error = None;
             let wait = match config(&st, &host, files.as_ref(), &mut own, &refused).await {
-                Ok(cfg) => {
+                Ok((chain, cfg)) => {
+                    serving = Some(chain);
                     let cfg = Arc::new(cfg);
                     match &tx {
                         Some(tx) => {
@@ -188,9 +198,25 @@ pub async fn listen(
                         tracing::warn!(error = %e, "certificate address of silent sign-on waits");
                         said = true;
                     }
+                    error = Some(format!("{e:#}"));
                     Duration::from_secs(30)
                 }
             };
+            let fact = match (&serving, files.is_some()) {
+                (Some(c), true) => served::from_file(c, error),
+                (Some(c), false) => served::issued(served::MAIN, c, error),
+                (None, from_file) => served::missing(
+                    served::MAIN,
+                    if from_file {
+                        served_certs::FROM_FILE
+                    } else {
+                        served_certs::FROM_CA
+                    },
+                    std::slice::from_ref(&host),
+                    error.unwrap_or_default(),
+                ),
+            };
+            reporter.report(vec![fact]).await;
             tokio::time::sleep(wait).await;
         }
     });
@@ -199,13 +225,14 @@ pub async fn listen(
 
 type Chain = (Vec<Vec<u8>>, Vec<u8>);
 
+/// The chain to serve and the TLS settings with it.
 async fn config(
     st: &AppState,
     host: &str,
     files: Option<&(String, String)>,
     own: &mut Option<Chain>,
     refused: &tls::Refused,
-) -> anyhow::Result<rustls::ServerConfig> {
+) -> anyhow::Result<(Vec<Vec<u8>>, rustls::ServerConfig)> {
     let (chain, key) = match files {
         Some((c, k)) => tls::from_files(c, k)?,
         None => {
@@ -221,7 +248,8 @@ async fn config(
         }
     };
     let issuers = tls::device_identity_subjects(&st.pool, st.tenant_id).await?;
-    tls::browser_config(chain, key, issuers, refused.clone())
+    let cfg = tls::browser_config(chain.clone(), key, issuers, refused.clone())?;
+    Ok((chain, cfg))
 }
 
 // --- ending sessions --------------------------------------------------------------------------

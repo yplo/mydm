@@ -4,6 +4,7 @@
 //! `/api/v1/me`, API tokens and the audit view (PLAN.md, "Role-based access control for admins").
 
 use crate::rbac::{self, Role};
+use crate::role_approval::{gate, mixed_up, Answer, Op, Outcome, RoleHeld, Run};
 use crate::AppState;
 use axum::{
     extract::{Path, Query, State},
@@ -176,22 +177,55 @@ pub async fn put_preferences(
     }))
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct NewToken {
-    name: String,
-    role: String,
+    pub(crate) name: String,
+    pub(crate) role: String,
     #[serde(default)]
-    device_group_ids: Option<Vec<Uuid>>,
+    pub(crate) device_group_ids: Option<Vec<Uuid>>,
     /// Default 365 days (PLAN.md: expiry required, default 1 year); at most 730.
     #[serde(default)]
-    ttl_days: Option<i64>,
+    pub(crate) ttl_days: Option<i64>,
 }
 
+/// Make an API token. Its secret is in this answer only; while a second admin must approve it, the
+/// secret works from the approval on.
 pub async fn create(
     State(st): State<AppState>,
-    Json(b): Json<NewToken>,
-) -> ApiResult<(StatusCode, Json<CreatedToken>)> {
-    let name = b.name.trim();
+    Json(mut b): Json<NewToken>,
+) -> ApiResult<RoleHeld<CreatedToken>> {
+    b.name = b.name.trim().to_string();
+    b.ttl_days = Some(b.ttl_days.unwrap_or(365));
+    let secret = secrets::generate_secret("mdmapi");
+    let held = json!({"token_hash": secrets::hash_secret(&secret)});
+    match gate(&st, Op::CreateToken(b), Some(held)).await? {
+        Outcome::Done(Answer::Token(t)) => Ok(RoleHeld::Done(
+            StatusCode::CREATED,
+            Box::new(CreatedToken {
+                token: secret,
+                api_token: *t,
+            }),
+        )),
+        Outcome::Waiting(r) => {
+            let mut held = RoleHeld::waiting(r);
+            if let RoleHeld::Waiting(w) = &mut held {
+                w.token = Some(secret);
+            }
+            Ok(held)
+        }
+        Outcome::Done(_) => mixed_up(),
+    }
+}
+
+/// Make a token with the hash of its secret; its lifetime starts now.
+pub(crate) async fn do_create(
+    st: &AppState,
+    conn: &mut sqlx::PgConnection,
+    b: &NewToken,
+    hash: &str,
+    run: &Run,
+) -> ApiResult<api_tokens::ApiToken> {
+    let name = b.name.as_str();
     if name.is_empty() {
         return Err(ApiError::BadRequest("`name` is required".into()));
     }
@@ -205,8 +239,7 @@ pub async fn create(
     if !(1..=730).contains(&days) {
         return Err(ApiError::BadRequest("`ttl_days` must be 1-730".into()));
     }
-    let mut tx = st.pool.begin().await?;
-    let role = crate::roles::assign(&mut tx, st.tenant_id, &b.role).await?;
+    let role = crate::roles::assign(&mut *conn, st.tenant_id, &b.role).await?;
     if let Some(gs) = &b.device_group_ids {
         if gs.is_empty() || gs.len() > 100 {
             return Err(ApiError::BadRequest(
@@ -214,7 +247,7 @@ pub async fn create(
             ));
         }
         for g in gs {
-            if !groups::exists(&mut tx, st.tenant_id, *g).await? {
+            if !groups::exists(&mut *conn, st.tenant_id, *g).await? {
                 return Err(ApiError::BadRequest(format!(
                     "device group {g} does not exist"
                 )));
@@ -231,28 +264,30 @@ pub async fn create(
             });
         }
     }
-    let secret = secrets::generate_secret("mdmapi");
     let row = api_tokens::create(
-        &mut tx,
+        &mut *conn,
         st.tenant_id,
         name,
-        &secrets::hash_secret(&secret),
+        hash,
         role,
         b.device_group_ids.as_deref(),
         Utc::now() + Duration::days(days),
         &rbac::actor(),
     )
     .await?;
-    audit::append(&mut tx, st.tenant_id, &rbac::actor(), "api_token.create", &format!("api_token:{}", row.id),
-        json!({"name": name, "role": role, "device_group_ids": row.device_group_ids, "expires_at": row.expires_at})).await?;
-    tx.commit().await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(CreatedToken {
-            token: secret,
-            api_token: row,
-        }),
-    ))
+    audit::append(
+        &mut *conn,
+        st.tenant_id,
+        &rbac::actor(),
+        "api_token.create",
+        &format!("api_token:{}", row.id),
+        run.detail(
+            json!({"name": name, "role": role, "device_group_ids": row.device_group_ids,
+            "expires_at": row.expires_at}),
+        ),
+    )
+    .await?;
+    Ok(row)
 }
 
 pub async fn list(State(st): State<AppState>) -> ApiResult<Json<Vec<api_tokens::ApiToken>>> {

@@ -373,7 +373,8 @@ Kirigami.ApplicationWindow {
                                 const asked = app
                                 agent.ask({
                                     op: "icon", name: card.model.name, icons: root.icons || null,
-                                    id: card.model.own ? card.model.id : null, category: card.model.category || null
+                                    id: card.model.own ? card.model.id : null, category: card.model.category || null,
+                                    package: card.model.package || null
                                 }, a => {
                                     root.pictures[asked] = a.url
                                     // The card may show another app by now, or be gone.

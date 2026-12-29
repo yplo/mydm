@@ -7,6 +7,7 @@ pub mod codesign;
 pub mod guard;
 pub mod proxy_cert;
 pub mod serve;
+pub mod served;
 pub mod tls;
 
 use axum::{
@@ -18,7 +19,8 @@ use serde_json::json;
 
 /// This server's version, set at build time through `MDM_AGENT_VERSION`
 /// (`scripts/server-version.sh`): `26.12.2` in a release's image, the commit's date and hash
-/// (`26.12.12+g81f4f63`) in any other, the workspace version in a plain `cargo build`. Only for
+/// (`26.12.12+g81f4f63`) in any other image or lab server, the workspace version in a plain
+/// `cargo build` (asking git here would build every service again after each commit). Only for
 /// signed-in callers.
 pub const SERVER_VERSION: &str = match option_env!("MDM_AGENT_VERSION") {
     Some(v) => v,

@@ -223,6 +223,23 @@ pub fn history_icon(e: &HistoryEntry, set: Option<&str>) -> Vec<u8> {
     picture(&e.id).unwrap_or_else(|| category_icon(&e.name, e.kind.as_deref(), set))
 }
 
+/// The picture of an unapproved app: the one that comes with the list, else the picture for its kind
+/// (older servers name neither).
+pub fn catalog_icon(c: &CatalogApp, set: Option<&str>) -> Vec<u8> {
+    use base64::Engine;
+    use mdm_core::store_icons as icons;
+    let sent = c.icon.as_ref().and_then(|i| {
+        let small = i.data.len() <= mdm_core::store::MAX_CATALOG_ICON;
+        let b = small.then(|| base64::engine::general_purpose::STANDARD.decode(&i.data));
+        b?.ok().filter(|b| b.starts_with(b"\x89PNG"))
+    });
+    sent.unwrap_or_else(|| {
+        let named = c.icon_kind.as_deref().and_then(icons::Picture::parse);
+        let p = named.unwrap_or_else(|| icons::picture_for_app(&c.name, None));
+        icons::png_in(set.unwrap_or_default(), p.kind).to_vec()
+    })
+}
+
 pub fn category_icon(name: &str, category: Option<&str>, set: Option<&str>) -> Vec<u8> {
     let kind = mdm_core::store_icons::kind_for_app(name, category);
     mdm_core::store_icons::png_in(set.unwrap_or_default(), kind).to_vec()
@@ -453,6 +470,30 @@ mod tests {
         );
         assert_eq!(parse(&["--info"]), Open::Info("status".into()));
         assert_eq!(parse(&["--info", "sync"]), Open::Info("sync".into()));
+    }
+
+    #[test]
+    fn pictures_of_unapproved_apps() {
+        let app = |more: serde_json::Value| {
+            let mut v = serde_json::json!({
+                "feed_id": "00000000-0000-0000-0000-000000000000", "package_id": "a", "name": "A",
+            });
+            v.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            catalog_icon(&serde_json::from_value(v).unwrap(), None)
+        };
+        let icon =
+            |data: &str| serde_json::json!({"icon": {"media_type": "image/png", "data": data}});
+        let kind = |k: &str| mdm_core::store_icons::png_in("", k).to_vec();
+        assert_eq!(app(icon("iVBORw==")), b"\x89PNG");
+        // Not a picture, or none: the one for its kind.
+        assert_eq!(app(icon("AAAA")), kind("apps"));
+        assert_eq!(app(serde_json::json!({})), kind("apps"));
+        assert_eq!(
+            app(serde_json::json!({"icon_kind": "games"})),
+            kind("games")
+        );
     }
 
     #[test]

@@ -33,6 +33,10 @@ type Note = (String, String, bool);
 /// How long a tray host may take to appear before the user is told there is none.
 const NO_HOST_AFTER: Duration = Duration::from_secs(45);
 
+/// How often to look whether the tray host still lists the icon.
+const ICON_CHECK: Duration = Duration::from_secs(15);
+const WATCHER: &str = "org.kde.StatusNotifierWatcher";
+
 struct MdmTray {
     status: Option<Status>,
     /// Temporary admin rights (`None` from an agent that doesn't offer them).
@@ -83,6 +87,7 @@ impl MdmTray {
             Action::Details => self.show_info("status"),
             Action::About => self.show_info("about"),
             Action::Hide => {
+                crate::hidden::set();
                 let _ = self.cmds.send(Cmd::Quit);
             }
             Action::Open(link) if menu::safe_link(link) => {
@@ -955,6 +960,7 @@ pub fn run(opts: Options) -> Result<()> {
         // A tray already runs in this session: the menu entry still opens the details.
         return if opts.details { details_once() } else { Ok(()) };
     }
+    crate::hidden::clear();
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -997,6 +1003,10 @@ pub fn run(opts: Options) -> Result<()> {
         // The time left on a countdown.
         let mut minute = tokio::time::interval(Duration::from_secs(60));
         minute.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        // Whether the panel still knows the icon.
+        let mut icon_check = tokio::time::interval(ICON_CHECK);
+        icon_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut registration = Registration::default();
         let mut first = true;
         let mut details = opts.details || opts.show_menu;
         let no_host_check = tokio::time::sleep(NO_HOST_AFTER);
@@ -1083,6 +1093,11 @@ pub fn run(opts: Options) -> Result<()> {
                 _ = minute.tick(), if asked.counting() => {
                     if let Some(bus) = bus.as_ref() {
                         asked.again(bus).await;
+                    }
+                }
+                _ = icon_check.tick() => {
+                    if let Some(bus) = bus.as_ref() {
+                        registration.check(bus).await;
                     }
                 }
                 _ = &mut no_host_check, if !told => {
@@ -1628,6 +1643,108 @@ async fn server_name(bus: &zbus::Connection) -> String {
 }
 
 /// Someone owns this name on the session bus (KDE's job view service, a tray host).
+/// Keeps the icon with the tray host. `ksni` registers it when a host appears, once; a panel that
+/// is still starting after a crash can miss or refuse that, or lose its list. Then this registers
+/// it again, a few times for each host: one that doesn't list what it was given is left alone.
+#[derive(Default)]
+struct Registration {
+    /// The bus connection that holds the watcher's name, and the tries with it.
+    host: Option<String>,
+    tries: u32,
+}
+
+const REGISTER_TRIES: u32 = 3;
+
+impl Registration {
+    /// Whether to register now, given who the host is and whether it lists the icon.
+    fn due(&mut self, host: Option<String>, listed: bool) -> bool {
+        if self.host != host {
+            // Leave `ksni` the first look at a new host.
+            self.host = host;
+            self.tries = 0;
+            return false;
+        }
+        if self.host.is_none() {
+            return false;
+        }
+        if listed {
+            self.tries = 0;
+            return false;
+        }
+        self.tries += 1;
+        self.tries <= REGISTER_TRIES
+    }
+
+    async fn check(&mut self, bus: &zbus::Connection) {
+        // The name `ksni` takes for a program's first (here: only) icon.
+        let item = format!("org.kde.StatusNotifierItem-{}-1", std::process::id());
+        let host = owner_of(bus, WATCHER).await;
+        // Hosts list the item under its name or under its connection.
+        let listed = match (&host, owner_of(bus, &item).await) {
+            (Some(_), Some(conn)) => match listed_items(bus).await {
+                Some(l) => is_listed(&l, &item, &conn),
+                None => true, // can't be asked: nothing to go by
+            },
+            _ => true,
+        };
+        if self.due(host, listed) {
+            let r = bus
+                .call_method(
+                    Some(WATCHER),
+                    "/StatusNotifierWatcher",
+                    Some(WATCHER),
+                    "RegisterStatusNotifierItem",
+                    &(item.as_str(),),
+                )
+                .await;
+            match r {
+                Ok(_) => eprintln!("mydm-tray: the panel had lost the icon; put back"),
+                Err(e) => eprintln!("mydm-tray: putting the icon back: {e}"),
+            }
+        }
+    }
+}
+
+/// `items` are bus names, with the item's path behind them on most hosts.
+fn is_listed(items: &[String], name: &str, conn: &str) -> bool {
+    items.iter().any(|i| {
+        [name, conn].iter().any(|n| {
+            i.strip_prefix(n)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '@']))
+        })
+    })
+}
+
+async fn listed_items(bus: &zbus::Connection) -> Option<Vec<String>> {
+    let r = bus
+        .call_method(
+            Some(WATCHER),
+            "/StatusNotifierWatcher",
+            Some("org.freedesktop.DBus.Properties"),
+            "Get",
+            &(WATCHER, "RegisteredStatusNotifierItems"),
+        )
+        .await
+        .ok()?;
+    let v: zbus::zvariant::OwnedValue = r.body().deserialize().ok()?;
+    v.try_into().ok()
+}
+
+/// The unique name of the connection that owns `name`.
+async fn owner_of(bus: &zbus::Connection, name: &str) -> Option<String> {
+    let r = bus
+        .call_method(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            Some("org.freedesktop.DBus"),
+            "GetNameOwner",
+            &(name,),
+        )
+        .await
+        .ok()?;
+    r.body().deserialize::<String>().ok()
+}
+
 async fn has_name(bus: &zbus::Connection, name: &str) -> bool {
     let Ok(r) = bus
         .call_method(
@@ -1671,6 +1788,42 @@ async fn notify(bus: &zbus::Connection, title: &str, body: &str, warning: bool) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_icon_is_registered_again_where_the_panel_lost_it() {
+        let host = |n: &str| Some(n.to_string());
+        let mut r = Registration::default();
+        // A host appears: ksni registers with it first.
+        assert!(!r.due(host(":1.5"), false));
+        assert!(r.due(host(":1.5"), false));
+        assert!(!r.due(host(":1.5"), true));
+        // Lost again; a host that never lists it is asked three times only.
+        let tries = (0..10).filter(|_| r.due(host(":1.5"), false)).count();
+        assert_eq!(tries, REGISTER_TRIES as usize);
+        // The panel crashed and came back.
+        assert!(!r.due(None, true));
+        assert!(!r.due(host(":1.9"), false));
+        assert!(r.due(host(":1.9"), false));
+    }
+
+    #[test]
+    fn hosts_name_the_icon_in_different_ways() {
+        let (name, conn) = ("org.kde.StatusNotifierItem-42-1", ":1.7");
+        for listed in [
+            "org.kde.StatusNotifierItem-42-1",
+            "org.kde.StatusNotifierItem-42-1/StatusNotifierItem",
+            ":1.7/StatusNotifierItem",
+            ":1.7@/StatusNotifierItem",
+        ] {
+            assert!(is_listed(&[listed.to_string()], name, conn), "{listed}");
+        }
+        for other in [
+            "org.kde.StatusNotifierItem-42-12",
+            ":1.77/StatusNotifierItem",
+        ] {
+            assert!(!is_listed(&[other.to_string()], name, conn), "{other}");
+        }
+    }
 
     fn asked() -> Asked {
         Asked {

@@ -175,8 +175,12 @@ async fn max_bundle(st: &Exchange) -> ApiResult<u64> {
     Ok(st.values().await?.int("staging.bundle_max_gb") as u64 * (1 << 30))
 }
 
-/// The last results number imported from the machine, or 409 when it isn't paired.
+/// The last results number imported from the machine; 404 when there is no such machine, 409 when
+/// it isn't paired.
 async fn last_results(st: &Exchange, id: Uuid) -> ApiResult<i64> {
+    mdm_db::staging_machines::get(&st.pool, st.tenant_id, id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
     let mut conn = st.pool.acquire().await?;
     bundles::lock_results_number(&mut conn, st.tenant_id, id)
         .await?

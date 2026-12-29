@@ -305,8 +305,10 @@ def linux(name, serial, model, distro, version, kernel, ip, containers=False):
                 "sources": ["systemd", "package"],
             }
         ],
-        "security": {"firewall": True, "tpm_present": model != "vmware-vm", "secure_boot": True, "encryption": {"/": "luks2"} if model != "vmware-vm" else {}, "selinux": "enforcing" if distro == "Rocky" else None},
-        "mdm": {"agent_version": "26.12.26", "agent": "rust", "management_mode": "agent", "capabilities": ["unenroll_keep_settings", "update_agent_command"]},
+        "security": {"firewall": True, "tpm_present": model != "vmware-vm", "secure_boot": name != "eng-build-03", "encryption": {"/": "luks2"} if model != "vmware-vm" else {}, "selinux": "enforcing" if distro == "Rocky" else None},
+        "mdm": {"agent_version": "26.12.26", "agent": "rust", "management_mode": "agent", "capabilities": ["unenroll_keep_settings", "update_agent_command", "network_boot_once"]},
+        # The build server can start from the network by itself; Secure Boot stops the others.
+        "network_boot": {"firmware": "uefi", "secure_boot": name != "eng-build-03", "entry": {"number": "0003", "name": "UEFI PXEv4", "ip": 4, "mac": mac(n)}},
     }
     if containers:
         inv["containers"] = {

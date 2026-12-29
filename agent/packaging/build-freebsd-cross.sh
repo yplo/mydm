@@ -98,7 +98,7 @@ runs_on_14_0() {
   return 1
 }
 
-VERSION=${MDM_AGENT_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' "$SRC/server/Cargo.toml" | head -1)}
+. "$SRC/agent/packaging/version.sh"
 mkdir -p "$OUT" "$SYSROOT_DIR"
 for a in $ARCHES; do
   # sum: base.txz of $RELEASE; sum2: of $FALLBACK (both from FreeBSD's MANIFEST files).
@@ -133,7 +133,7 @@ for a in $ARCHES; do
   (cd "$SRC/server" && env "CC_$var=$cc" "AR_$var=llvm-ar" "CARGO_TARGET_${upper}_LINKER=$cc" \
     cargo build --release --locked -p mdm-agent --target "$triple" ${CARGO_BUILD_JOBS:+-j "$CARGO_BUILD_JOBS"})
   [ "$base" = "$RELEASE" ] || runs_on_14_0 "$CARGO_TARGET_DIR/$triple/release/mdm-agent"
-  MDM_AGENT_VERSION="$VERSION" SRC="$SRC" OUT="$OUT" ARCH="$a" ABI="FreeBSD:*:$cpu" \
+  SRC="$SRC" OUT="$OUT" ARCH="$a" ABI="FreeBSD:*:$cpu" \
     AGENT="$CARGO_TARGET_DIR/$triple/release/mdm-agent" sh "$SRC/agent/packaging/build-freebsd.sh"
   rm -rf "$root"
 done

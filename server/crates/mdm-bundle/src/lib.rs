@@ -231,6 +231,20 @@ pub fn read<R: Read>(
     result
 }
 
+/// What reading the tar failed on: a file that isn't one or ends too early is a bad bundle, trouble
+/// of the disk or the network stays what it is.
+fn unreadable(e: std::io::Error) -> BundleError {
+    use std::io::ErrorKind as K;
+    let bad = matches!(
+        e.kind(),
+        K::Other | K::InvalidData | K::InvalidInput | K::UnexpectedEof
+    );
+    if bad && e.raw_os_error().is_none() {
+        return BundleError::Format(e.to_string());
+    }
+    BundleError::Io(e)
+}
+
 fn read_inner<R: Read>(
     input: R,
     expect: &Expect,
@@ -241,21 +255,28 @@ fn read_inner<R: Read>(
     let mut manifest_bytes: Option<Vec<u8>> = None;
     let mut sig: Option<Signature> = None;
     let mut got: HashMap<String, (std::path::PathBuf, u64, String)> = HashMap::new();
-    for entry in tar.entries()? {
-        let mut entry = entry?;
-        let path = entry.path()?.to_string_lossy().to_string();
+    for entry in tar.entries().map_err(unreadable)? {
+        let mut entry = entry.map_err(unreadable)?;
+        let path = entry
+            .path()
+            .map_err(unreadable)?
+            .to_string_lossy()
+            .to_string();
         match path.as_str() {
             "manifest.json" => {
                 if entry.size() > MAX_MANIFEST {
                     return Err(BundleError::Format("manifest too large".into()));
                 }
                 let mut b = vec![];
-                entry.read_to_end(&mut b)?;
+                entry.read_to_end(&mut b).map_err(unreadable)?;
                 manifest_bytes = Some(b);
             }
             "manifest.sig" => {
                 let mut b = vec![];
-                entry.take(64 * 1024).read_to_end(&mut b)?;
+                entry
+                    .take(64 * 1024)
+                    .read_to_end(&mut b)
+                    .map_err(unreadable)?;
                 sig = Some(
                     serde_json::from_slice(&b).map_err(|e| BundleError::Format(e.to_string()))?,
                 );
@@ -271,7 +292,7 @@ fn read_inner<R: Read>(
                 let mut size = 0u64;
                 let mut buf = vec![0u8; 64 * 1024];
                 loop {
-                    let n = entry.read(&mut buf)?;
+                    let n = entry.read(&mut buf).map_err(unreadable)?;
                     if n == 0 {
                         break;
                     }
@@ -457,6 +478,13 @@ mod tests {
         let dst = tmp("dst2");
         let leftovers = |d: &std::path::Path| std::fs::read_dir(d).unwrap().count();
 
+        // Not a tar at all, or one that ends too early: a bad bundle, not a fault of the server.
+        let junk = vec![b'x'; 2048];
+        for bytes in [&b"{}"[..], &junk, &good[..700]] {
+            let r = read(bytes, &expect(&ks, 0), &dst);
+            assert!(matches!(r, Err(BundleError::Format(_))), "{:?}", r.err());
+        }
+        assert_eq!(leftovers(&dst), 0);
         // Replayed (number not above the last imported).
         assert!(matches!(
             read(good.as_slice(), &expect(&ks, 5), &dst),

@@ -149,6 +149,69 @@ pub async fn list(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Vec<AuditEntry
         .await
 }
 
+/// An entry read as evidence, and whether it still is what was written: its own hash fits and the
+/// entry after it, if there is one, names that hash. [`verify_chain`] checks the whole log.
+#[derive(Debug, Clone)]
+pub struct Evidence {
+    pub entry: AuditEntry,
+    pub intact: bool,
+}
+
+/// The entries of `action` on `target` whose detail contains `detail` (JSON containment).
+pub async fn evidence(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    target: &str,
+    action: &str,
+    detail: &Value,
+) -> sqlx::Result<Vec<Evidence>> {
+    #[derive(FromRow)]
+    struct Row {
+        #[sqlx(flatten)]
+        entry: AuditEntry,
+        next_id: Option<i64>,
+        next_prev_hash: Option<String>,
+    }
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT a.id, a.hash_version, a.tenant_id, a.at, a.actor, a.action, a.target, a.detail,
+                a.prev_hash, a.hash, n.id AS next_id, n.prev_hash AS next_prev_hash
+           FROM audit_log a
+           LEFT JOIN LATERAL (
+                SELECT id, prev_hash FROM audit_log
+                 WHERE tenant_id = a.tenant_id AND id > a.id ORDER BY id LIMIT 1) n ON true
+          WHERE a.tenant_id = $1 AND a.target = $2 AND a.action = $3 AND a.detail @> $4
+          ORDER BY a.id",
+    )
+    .bind(tenant_id)
+    .bind(target)
+    .bind(action)
+    .bind(detail)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            let e = r.entry;
+            let own = entry_hash(
+                e.hash_version,
+                e.tenant_id,
+                e.at,
+                &e.actor,
+                &e.action,
+                &e.target,
+                &e.detail,
+                e.prev_hash.as_deref(),
+            );
+            let linked =
+                r.next_id.is_none() || r.next_prev_hash.as_deref() == Some(e.hash.as_str());
+            Evidence {
+                intact: own == e.hash && linked,
+                entry: e,
+            }
+        })
+        .collect())
+}
+
 /// Recompute the chain. Returns the id of the first bad entry, if any.
 pub async fn verify_chain(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Option<i64>> {
     let mut prev: Option<String> = None;

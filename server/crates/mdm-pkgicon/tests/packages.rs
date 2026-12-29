@@ -350,14 +350,14 @@ fn ar(data: &[u8]) -> Vec<u8> {
 #[test]
 fn small_packages_cannot_take_the_server_down() {
     const HEAD: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">"#;
-    let plain = format!(r#"{HEAD}<rect width="64" height="64" fill="red"/></svg>"#);
+    let plain = format!(r#"{HEAD}<circle cx="32" cy="32" r="30" fill="red"/></svg>"#);
     let markers = format!(
         r##"{HEAD}<marker id="m" markerWidth="9" markerHeight="9">{}</marker><path fill="red" marker-mid="url(#m)" d="M0 0{}"/></svg>"##,
         r#"<path d="M0 0H9V9z"/>"#.repeat(2000),
         "H9V9".repeat(2000)
     );
     let nested = format!(
-        r#"{HEAD}{}<rect width="64" height="64" fill="red"/>{}</svg>"#,
+        r#"{HEAD}{}<circle cx="32" cy="32" r="30" fill="red"/>{}</svg>"#,
         r#"<g opacity=".99">"#.repeat(1000),
         "</g>".repeat(1000)
     );
@@ -380,7 +380,7 @@ fn small_packages_cannot_take_the_server_down() {
 /// Names over 100 characters come in records of their own, and are read up to a limit.
 #[test]
 fn long_names_in_a_deb() {
-    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64"/></svg>"#;
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><circle cx="32" cy="32" r="30"/></svg>"#;
     let name = format!("org.example.{}", "long".repeat(30));
     let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(
         Vec::new(),

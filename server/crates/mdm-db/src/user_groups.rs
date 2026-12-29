@@ -15,8 +15,8 @@ use uuid::Uuid;
 /// policies of a group it left. Older ones would keep a person's policies for ever.
 pub const MIN_AGENT: (u64, u64, u64) = (26, 12, 17);
 
-/// Setting: days after which groups of the identity provider that no sign-in confirmed no longer
-/// count (0: never).
+/// Setting: days after which groups of the identity provider that neither a sign-in nor the daily
+/// check confirmed no longer count (0: never).
 pub const MAX_AGE_SETTING: &str = "identity.groups_max_age_days";
 /// Setting: Helpdesk may give devices to, and add, people whose user groups carry policies.
 pub const HELPDESK_SETTING: &str = "identity.helpdesk_assigns_group_users";
@@ -28,11 +28,15 @@ pub fn agent_can(version: Option<&str>) -> bool {
         .is_some_and(|v| v >= MIN_AGENT)
 }
 
-/// Whether the person's groups from the identity provider still count (`u`: `end_users`).
+/// Whether the group `i.claim_value` of a person still counts (`u`: `end_users`, `i`:
+/// `identity_group_mappings`). A sign-in confirms every value; the daily check at the directory
+/// (`directory_check`) only object IDs, since it knows nothing about app roles.
 const FRESH: &str = "(SELECT NOT EXISTS (SELECT 1 FROM server_settings s
              WHERE s.tenant_id = u.tenant_id AND s.key = 'identity.groups_max_age_days'
                AND (s.value #>> '{}')::int > 0
-               AND coalesce(u.groups_synced_at, '-infinity')
+               AND coalesce(CASE WHEN i.claim_value ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+                                 THEN greatest(u.groups_synced_at, u.groups_checked_at)
+                                 ELSE u.groups_synced_at END, '-infinity')
                    < now() - make_interval(days => (s.value #>> '{}')::int)))";
 
 /// `u` (an `end_users` row) is in `g` (a `device_groups` row): by hand, or through a mapping while
@@ -42,10 +46,9 @@ fn member() -> String {
         "(u.disabled_at IS NULL AND (
             EXISTS (SELECT 1 FROM user_group_members m
                      WHERE m.group_id = g.id AND m.end_user_id = u.id)
-            OR (EXISTS (SELECT 1 FROM identity_group_mappings i
-                         WHERE i.tenant_id = u.tenant_id AND i.group_id = g.id
-                           AND i.claim_value = ANY(u.idp_groups))
-                AND {FRESH})))"
+            OR EXISTS (SELECT 1 FROM identity_group_mappings i
+                        WHERE i.tenant_id = u.tenant_id AND i.group_id = g.id
+                          AND i.claim_value = ANY(u.idp_groups) AND {FRESH})))"
     )
 }
 
@@ -143,6 +146,50 @@ pub async fn by_device(
     .await
 }
 
+/// A device with the merged policy it last reported and every group it gets policies from
+/// ([`policy_groups`]).
+#[derive(Debug, Clone, FromRow)]
+pub struct Holder {
+    pub id: Uuid,
+    pub hostname: Option<String>,
+    pub merged_policy_sha256: Option<String>,
+    pub last_report_at: Option<DateTime<Utc>>,
+    /// Its own group; `None`: the group kept for devices without one counts.
+    pub device_group_id: Option<Uuid>,
+    /// In the order of [`policy_groups`]; empty for agents older than [`MIN_AGENT`].
+    pub user_groups: Vec<Uuid>,
+}
+
+/// The devices (not retired) of one platform in a device group, or that get policies through a
+/// user group, by host name. Give one of the two.
+pub async fn holders(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    platform: &str,
+    device_group: Option<Uuid>,
+    user_group: Option<Uuid>,
+) -> sqlx::Result<Vec<Holder>> {
+    sqlx::query_as(&format!(
+        "SELECT d.id, d.hostname, d.merged_policy_sha256, d.last_report_at, d.device_group_id,
+                coalesce(x.ids, '{{}}'::uuid[]) AS user_groups
+           FROM devices d
+           LEFT JOIN (SELECT y.device_id, array_agg(y.group_id ORDER BY y.group_id) AS ids
+                        FROM ({}) y WHERE y.tenant_id = $1 GROUP BY y.device_id) x
+             ON x.device_id = d.id
+          WHERE d.tenant_id = $1 AND d.platform = $2 AND d.status <> 'retired'
+            AND ($3::uuid IS NULL OR d.device_group_id = $3)
+            AND ($4::uuid IS NULL OR $4 = ANY(x.ids))
+          ORDER BY d.hostname NULLS LAST, d.id",
+        device_groups_sql()
+    ))
+    .bind(tenant_id)
+    .bind(platform)
+    .bind(device_group)
+    .bind(user_group)
+    .fetch_all(pool)
+    .await
+}
+
 /// A user group as the console lists it.
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct UserGroup {
@@ -202,6 +249,8 @@ pub struct Member {
     /// Mapped groups of the identity provider that put the person here.
     pub through: Vec<String>,
     pub groups_synced_at: Option<DateTime<Utc>>,
+    /// When the daily check last confirmed them at the directory.
+    pub groups_checked_at: Option<DateTime<Utc>>,
     pub device_count: i64,
 }
 
@@ -220,7 +269,7 @@ pub async fn members(
                        WHERE i.group_id = g.id AND i.claim_value = ANY(u.idp_groups)
                          AND {FRESH}
                        ORDER BY 1) AS through,
-                u.groups_synced_at,
+                u.groups_synced_at, u.groups_checked_at,
                 (SELECT count(*) FROM devices d WHERE d.primary_user_id = u.id
                     AND d.status <> 'retired') AS device_count
            FROM device_groups g JOIN end_users u ON u.tenant_id = g.tenant_id

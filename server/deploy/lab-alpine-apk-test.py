@@ -5,6 +5,11 @@
 updates", Alpine sources), against the branch test server of lab-apk-run.sh.
 
     python server/deploy/lab-alpine-apk-test.py <static linux agent binary> [package] [alpine tag]
+    CUT_OFF=1 python server/deploy/lab-alpine-apk-test.py ...   the device has no repository at all
+
+With CUT_OFF=1 the container's repository list is emptied before the agent's first round, so the
+packages the app needs can only come from MyDM (contract §46.2, `mdm.package_sets`).
+
 
 Adds Alpine's main repository from its preset (default 3.23), waits for staging to read the
 signed APKINDEX.tar.gz, tracks a package the container doesn't have (default `htop`), checks that
@@ -26,7 +31,7 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 MAIN = os.path.abspath(os.path.join(ROOT, "..", "mydm"))
-KEY = os.path.join(MAIN, ".lab", "vm_ed25519")
+KEY = os.environ.get("LAB_KEY") or os.path.join(MAIN, ".lab", "vm_ed25519")
 LAB = os.path.join(ROOT, ".lab-apk")
 API = "http://127.0.0.1:18990"
 NAME = "mydm-apk-lab"
@@ -42,6 +47,8 @@ SSH = ["ssh", "-i", KEY, "-p", "2223", "-o", "BatchMode=yes", "-o", "ConnectTime
 A = f"{BIN} --dir {DIR}"
 passed = failed = 0
 ENV = dict(os.environ, MSYS_NO_PATHCONV="1")
+CUT_OFF = os.environ.get("CUT_OFF") == "1"
+members = []
 
 
 def ok(cond, what):
@@ -55,7 +62,17 @@ def ok(cond, what):
 
 
 def podman(*args, check=True):
-    return subprocess.run(["podman", *args], capture_output=True, text=True, env=ENV, check=check).stdout.strip()
+    # In the Podman machine itself on Windows, like lab.sh.
+    cmd = ["wsl.exe", "-d", "podman-machine-default", "-u", "root", "--exec", "podman"] if os.name == "nt" else ["podman"]
+    return subprocess.run([*cmd, *args], capture_output=True, text=True, env=ENV, check=check).stdout.strip()
+
+
+def has(name):
+    return dev(f"apk info -e {name} >/dev/null 2>&1 && echo yes || echo no") == "yes"
+
+
+def world():
+    return dev("cat /etc/apk/world").split()
 
 
 def dev(cmd, timeout=900):
@@ -83,7 +100,7 @@ def wait(what, check, minutes=5, every=10):
 
 
 def installed():
-    return dev(f"apk info -e {PKG} >/dev/null 2>&1 && echo yes || echo no") == "yes"
+    return has(PKG)
 
 
 # The feed, from Alpine's preset.
@@ -128,6 +145,13 @@ ok(ver["setting"].get("package_name") == PKG and "format" not in ver["setting"],
 api("/app-updates/versions/decide", {"decision": "approve", "reason": "lab run",
                                      "items": [{"source_id": src_id, "version": ver["version"]}]})
 
+if CUT_OFF:
+    sets = wait("the packages it needs", lambda: ((converted() or {}).get("setting") or {}).get("mdm", {}).get("package_sets"), minutes=5)
+    release = "alpine-edge" if TAG == "edge" else f"alpine{TAG}"
+    one = next((s for s in sets or [] if s["release"] == release and s.get("architecture") == "x86_64"), None)
+    members = [p["name"] for p in (one or {}).get("packages", [])]
+    ok(bool(members), f"the version carries what it needs for {release}: {', '.join(members)}")
+
 # The device: an Alpine container with sshd, reached on 127.0.0.1:2223.
 podman("rm", "-f", NAME, check=False)
 pub = open(KEY + ".pub").read().strip()
@@ -140,6 +164,12 @@ tunnel = None
 try:
     print("  ", dev("cat /etc/alpine-release; apk --version"), flush=True)
     ok(not installed(), f"{PKG} is not installed in the container before the test")
+    if CUT_OFF:
+        lacking = [m for m in members if not has(m)]
+        ok(bool(lacking), f"the container lacks {', '.join(lacking)}")
+        dev(": > /etc/apk/repositories; rm -rf /var/cache/apk/* /etc/apk/cache/*")
+        ok(dev(f"apk add --simulate {PKG} >/dev/null 2>&1 && echo yes || echo no") == "no", "without its repositories apk can't install it by itself")
+        wanted = world()
     tunnel = subprocess.Popen(SSH[:-1] + ["-N", "-R", "18991:127.0.0.1:18991", "root@127.0.0.1"])
     time.sleep(3)
     subprocess.run(["scp", "-q", "-P", "2223", "-i", KEY, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no",
@@ -162,7 +192,11 @@ try:
     ok(installed(), f"the agent installed {PKG} with apk add")
     print("  ", dev(f"apk info -e -v {PKG}; apk info -R {PKG} 2>/dev/null | head -4 | tr '\\n' ' '"), flush=True)
     print("   world:", dev("cat /etc/apk/world | tr '\\n' ' '"), flush=True)
-    ok(dev(f"{PKG} --version 2>&1 | head -1") != "", f"{PKG} runs")
+    ok(dev(f"{PKG} --version >/dev/null 2>&1 && echo yes || echo no") == "yes", f"{PKG} runs")
+    if CUT_OFF:
+        ok(all(has(m) for m in lacking), "the packages it needs came with it")
+        extra = [w for w in world() if w not in wanted]
+        ok(len(extra) == 1 and extra[0].startswith(PKG), f"only the app was added to the list of wanted packages ({' '.join(extra)})")
     out = dev(f"{A} sync 2>&1 | grep -i 'apk_package'")
     print("  ", out, flush=True)
     ok("ompliant" in out, "the next round finds the setting compliant")
@@ -178,6 +212,9 @@ try:
     api(f"/device-groups/{group['id']}/policies", {"assignments": [{"policy_id": pol["id"], "version": nv["version"], "priority": 10}]}, "PUT")
     dev(f"{A} sync >/dev/null 2>&1")
     ok(not installed(), f"dropping the setting removes {PKG}")
+    if CUT_OFF:
+        ok(not any(has(m) for m in lacking), "and the packages that came with it")
+        ok(sorted(world()) == sorted(wanted), "the list of wanted packages is as it was")
 finally:
     if tunnel:
         tunnel.terminate()

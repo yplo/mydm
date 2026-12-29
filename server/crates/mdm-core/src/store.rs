@@ -35,6 +35,8 @@ pub const DEFAULT_PAGE: u32 = 50;
 pub const MAX_QUERY: usize = 100;
 /// Longest reason a user gives with a request.
 pub const MAX_REASON: usize = 500;
+/// Largest `data` (base64) of a catalogue item's picture, so that a full page stays small.
+pub const MAX_CATALOG_ICON: usize = 64 * 1024;
 
 /// Which apps of the store a page shows.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -140,6 +142,14 @@ pub struct CatalogApp {
     /// This device's latest request for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request: Option<RequestStatus>,
+    /// The icon that comes with MyDM for this well-known package, one small PNG; absent for others
+    /// (and from servers before 27 Dec 2026). Never the app's own icon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<crate::local::AppIcon>,
+    /// Without `icon`: the picture for its kind, as `store_icon` takes it after `kind:`
+    /// (`crate::store_icons::Picture::id`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_kind: Option<String>,
 }
 
 /// `GET /device/v1/store/catalog?q=&offset=&limit=` and `agent_local@1` `store_catalog`.

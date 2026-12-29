@@ -615,6 +615,22 @@
           "notes": "Windows Defender Firewall; Linux: an nftables table per setting (needs `nft`)"
         },
         {
+          "type": "windows.mapped_drives@1",
+          "title": "network drives",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "✓",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Connected by the MyDM tray in each person's session with their own sign-in; built 27 Dec 2026, not lab-run yet"
+        },
+        {
           "type": "desktop.ca_certificates@1",
           "title": "trusted CA certificates",
           "support": {
@@ -1041,6 +1057,22 @@
           "notes": "Unpacked by the agent into `C:\\Program Files\\MyDM Apps`; from Chocolatey, winget or your own upload"
         },
         {
+          "type": "windows.msix_app@1",
+          "title": "Windows app packages (MSIX)",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "—",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Windows 10 version 1809 and later. Installed for everyone by Windows itself; the package must be signed with a certificate the PC trusts. From winget or your own upload"
+        },
+        {
           "type": "windows.vm_guest_app@1",
           "title": "virtual machine guest tools (Windows)",
           "support": {
@@ -1198,7 +1230,7 @@
             "freebsd": "—",
             "android": "—"
           },
-          "notes": "`apk add` of a package from an Alpine feed"
+          "notes": "`apk add` of a package from an Alpine feed, with the packages it needs"
         },
         {
           "type": "desktop.app_control@1",
@@ -1247,6 +1279,22 @@
             "android": "—"
           },
           "notes": ""
+        },
+        {
+          "type": "windows.shortcuts@1",
+          "title": "shortcuts",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "✓",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "On everyone's desktop and in the Start menu: programs, files, shares and web addresses; built 27 Dec 2026, not lab-run yet"
         },
         {
           "type": "android.applications@1",
@@ -1382,6 +1430,22 @@
           "notes": "Managed by the server (`Drivers: <group>` policy)"
         },
         {
+          "type": "windows.driver_cleanup@1",
+          "title": "driver cleanup",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "—",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Reports or removes driver packages the PC no longer needs; Windows' own drivers are never touched"
+        },
+        {
           "type": "desktop.driver_package@1",
           "title": "driver package (Linux and FreeBSD)",
           "support": {
@@ -1475,7 +1539,7 @@
             "freebsd": "—",
             "android": "—"
           },
-          "notes": "An app from the App Store that needs a restart goes on after it; with `automatic` the computer restarts by itself, and again at most three times while the system still asks. Before the sign-in with a full-screen progress view, and required apps and updates at every start, on Windows only; Linux installs in the background. Not lab-run yet"
+          "notes": "An app from the App Store that needs a restart goes on after it; with `automatic` the computer restarts by itself, and again at most three times while the system still asks. Before the sign-in with a full-screen progress view, and required apps and updates at every start, on Windows only; Linux installs in the background. Lab-run on Windows 7, 8.1 and 11 (28 Dec 2026); not yet on Linux"
         },
         {
           "type": "mdm.download_rules@1",
@@ -2050,6 +2114,16 @@
       ]
     },
     {
+      "section": "Network drives and shortcuts",
+      "types": [
+        "windows.mapped_drives@1",
+        "windows.shortcuts@1"
+      ],
+      "guides": [
+        "docs/WINDOWS-LINUX.md"
+      ]
+    },
+    {
       "section": "Android settings and commands",
       "types": [
         "android.password@1",
@@ -2274,6 +2348,7 @@
       "types": [
         "desktop.applications@1",
         "windows.archive_app@1",
+        "windows.msix_app@1",
         "desktop.runtime@1",
         "linux.apk_package@1",
         "freebsd.pkg_package@1"
@@ -2363,6 +2438,7 @@
       "section": "Driver updates",
       "types": [
         "windows.driver_updates@1",
+        "windows.driver_cleanup@1",
         "desktop.driver_package@1",
         "linux.firmware_updates@1"
       ],

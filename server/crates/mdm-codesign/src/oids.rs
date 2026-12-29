@@ -30,6 +30,15 @@ pub const SPC_SIPINFO: &str = "1.3.6.1.4.1.311.2.1.30";
 /// szOID_RFC3161_counterSign: an RFC 3161 time-stamp token as an unsigned attribute.
 pub const RFC3161_COUNTER_SIGN: &str = "1.3.6.1.4.1.311.3.3.1";
 
+/// Another whole signature as an unsigned attribute: how a file signed with SHA-1 for old Windows
+/// also carries its SHA-256 signature.
+pub const NESTED_SIGNATURE: &str = "1.3.6.1.4.1.311.2.4.1";
+pub const SHA256_RSA: &str = "1.2.840.113549.1.1.11";
+pub const SHA384_RSA: &str = "1.2.840.113549.1.1.12";
+pub const SHA512_RSA: &str = "1.2.840.113549.1.1.13";
+pub const ECDSA_SHA384: &str = "1.2.840.10045.4.3.3";
+pub const ECDSA_SHA512: &str = "1.2.840.10045.4.3.4";
+
 /// The time-stamp policy the local TSA answers with when none is asked for: a UUID arc
 /// (`2.25.<uuid as integer>`, ITU-T X.667), so MyDM needs no registered number.
 pub const MYDM_TSA_POLICY: &str = "2.25.145317416829113637812092779339596187457";

@@ -17,8 +17,10 @@
 //! repositories, falling back to `dpkg -i` / `rpm -U`). The record notes whether the
 //! agent installed it, so `uninstall_on_removal` only ever removes what the agent put there.
 
+mod by_hand;
 pub(crate) mod components;
 pub(crate) mod package_set;
+mod registered;
 pub(crate) mod scope;
 
 use super::{Applied, Plugin};
@@ -74,6 +76,12 @@ pub(super) struct App {
     display_name: Option<String>,
     /// EXE: the installed name only has to start with `display_name`.
     display_prefix: bool,
+    /// EXE: the registry key of its Apps and features entry, where the feed says it. Looked for
+    /// when no entry has the app's name; never for an app to be taken away.
+    uninstall_key: Option<String>,
+    /// The app is to be taken away: its name is compared as
+    /// `mdm_core::installed_name::is_to_remove` does.
+    to_remove: bool,
     /// MSI: install per machine (ALLUSERS=1).
     machine: bool,
     /// Windows: delete the Public desktop shortcuts an install adds.
@@ -106,6 +114,8 @@ pub(super) fn probe(
         install_args: vec![],
         display_name,
         display_prefix,
+        uninstall_key: None,
+        to_remove: false,
         machine: false,
         remove_shortcuts: false,
         package_name,
@@ -119,6 +129,9 @@ pub(super) fn probe(
 pub(crate) fn installed_version(sys: &dyn Sys, o: &Installed) -> Option<String> {
     if o.format == "archive" {
         return super::archive_apps::installed(sys, o.product_code.as_deref()?);
+    }
+    if o.format == mdm_core::msix_app::FORMAT {
+        return super::msix_apps::installed(sys, o.product_code.as_deref()?);
     }
     // An MSI that registered no product (Mozilla's runs its EXE installer) is found by the
     // installed name its install added, after its product code.
@@ -202,6 +215,8 @@ pub(super) fn parse(v: &Value) -> Result<App, String> {
         install_args: strings(&v["install_args"]),
         display_name: opt(&v["display_name"]),
         display_prefix: v["display_name_match"].as_str() == Some("prefix"),
+        uninstall_key: v.pointer("/mdm/uninstall_key").and_then(opt),
+        to_remove: v["action"].as_str() == Some("remove"),
         machine: v["install_scope"].as_str() == Some("machine"),
         remove_shortcuts: v["remove_desktop_shortcuts"].as_bool() == Some(true),
         package_name: opt(&v["package_name"]),
@@ -250,7 +265,7 @@ pub(super) fn parse(v: &Value) -> Result<App, String> {
 
 /// The inside of a single-quoted PowerShell string: PowerShell also ends such a string at the
 /// typographic quotes U+2018 to U+201B, so each of those is doubled like `'`.
-fn ps_quote(s: &str) -> String {
+pub(super) fn ps_quote(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
@@ -326,24 +341,98 @@ fn msi_updating_from(sys: &dyn Sys, a: &App, prev: Option<&Value>) -> Option<(St
 }
 
 /// PowerShell that yields the Apps and features entry of an EXE-installed app, found by its
-/// display name: the exact name, or with `display_prefix` the name followed by the end, a space,
-/// a bracket or a dash ("Notepad++ (64-bit x64)", "WinMerge 2.16.60.2 x64"), compared without
-/// wildcards; the exact name before longer ones ("Git" before "Git LFS").
+/// display name: the exact name, or with `display_prefix` one that `mdm_core::installed_name`
+/// takes for it ("Notepad++ (64-bit x64)", "WinMerge 2.16.60.2 x64"); the exact name before
+/// longer ones ("Git" before "Git LFS"), and what Windows doesn't show last (the parts of a
+/// bundle such as Python's). For an app to be taken away, only [`listed_to_remove`] counts.
 fn exe_entry(a: &App) -> Option<String> {
+    let name = a.display_name.as_deref()?;
+    if a.to_remove {
+        return Some(format!(
+            "{} | Sort-Object {{ $_.DisplayName -ne $n }} | Select-Object -First 1",
+            listed_to_remove(name, a.display_prefix)
+        ));
+    }
     Some(format!(
-        "{} | Sort-Object {{ $_.DisplayName -ne $n }} | Select-Object -First 1",
-        listed(a.display_name.as_deref()?, a.display_prefix)
+        "{} | Sort-Object {{ $_.DisplayName -ne $n }}, {{ $_.SystemComponent -eq 1 }} | Select-Object -First 1",
+        listed(name, a.display_prefix)
     ))
+}
+
+/// The version of the entry under Apps and features whose registry key has this name.
+fn listed_by_key(sys: &dyn Sys, a: &App) -> Option<String> {
+    let key = a.uninstall_key.as_deref().filter(|_| !a.to_remove)?;
+    let ps = format!(
+        "{} | Select-Object -First 1 | ForEach-Object {{ 'found:' + $_.DisplayVersion }}",
+        entries(key, "$d -and $_.PSChildName -eq $n")
+    );
+    let o = sys
+        .run(
+            "powershell.exe",
+            &["-NoProfile", "-NonInteractive", "-Command", &ps],
+        )
+        .ok()?;
+    o.stdout
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("found:"))
+        .map(|v| v.trim().to_string())
 }
 
 /// PowerShell that sets `$n` and yields every Apps and features entry with this name.
 fn listed(name: &str, prefix: bool) -> String {
+    match mdm_core::installed_name::pattern(name).filter(|_| prefix) {
+        Some(p) => entries(
+            name,
+            &format!("$d -and ($d -eq $n -or $d -match '{}')", ps_quote(&p)),
+        ),
+        None => entries(name, "$d -eq $n"),
+    }
+}
+
+/// [`listed`] for an app to be taken away: `mdm_core::installed_name::is_to_remove`.
+fn listed_to_remove(name: &str, prefix: bool) -> String {
+    entries(
+        name,
+        if prefix {
+            "$d -and ($d -eq $n -or ($d.StartsWith($n, [StringComparison]::OrdinalIgnoreCase) -and ' ([-'.Contains([string]$d[$n.Length])))"
+        } else {
+            "$d -eq $n"
+        },
+    )
+}
+
+/// Why an app to be taken away counts as still here although no entry has its name: one that
+/// [`listed`] finds as this app does. It is only named, never removed, since it can be another
+/// version or edition that somebody else installed.
+fn similar_left(sys: &dyn Sys, a: &App) -> Option<String> {
+    if !a.to_remove || !a.display_prefix || !matches!(a.format.as_str(), "msi" | "exe") {
+        return None;
+    }
+    let name = a.display_name.as_deref()?;
+    let ps = format!(
+        "{} | Sort-Object {{ $_.SystemComponent -eq 1 }} | Select-Object -First 1 | ForEach-Object {{ 'similar:' + $_.DisplayName }}",
+        listed(name, true)
+    );
+    let o = sys
+        .run(
+            "powershell.exe",
+            &["-NoProfile", "-NonInteractive", "-Command", &ps],
+        )
+        .ok()?;
+    let found = o
+        .stdout
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("similar:"))?
+        .trim();
+    Some(format!(
+        "found under a similar name, not removed: {found}; to remove it, set the installed name to exactly that"
+    ))
+}
+
+/// PowerShell that sets `$n` and yields the Apps and features entries whose name `$d` passes
+/// `filter`.
+fn entries(name: &str, filter: &str) -> String {
     let name = ps_quote(name);
-    let filter = if prefix {
-        "$d -and ($d -eq $n -or ($d.StartsWith($n, [StringComparison]::OrdinalIgnoreCase) -and ' ([-'.Contains([string]$d[$n.Length])))"
-    } else {
-        "$d -eq $n"
-    };
     format!(
         "$n = '{name}'; Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' -ErrorAction SilentlyContinue | Where-Object {{ $d = $_.DisplayName; {filter} }}"
     )
@@ -385,7 +474,8 @@ fn is_product_code(c: &str) -> bool {
             .all(|(p, n)| p.len() == n && p.chars().all(|ch| ch.is_ascii_hexdigit()))
 }
 
-/// One entry under Apps and features: its name, version and whether Windows Installer wrote it.
+/// One entry under Apps and features: its name, version and whether Windows Installer wrote it or
+/// Windows hides it (the parts of a bundle).
 #[derive(Debug, Clone, PartialEq)]
 struct ArpEntry {
     name: String,
@@ -395,7 +485,7 @@ struct ArpEntry {
 
 /// Every entry under Apps and features (both registry views); `None` when it can't be read.
 fn arp_entries(sys: &dyn Sys) -> Option<Vec<ArpEntry>> {
-    let ps = "Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName } | ForEach-Object { 'arp' + [char]9 + [int]($_.WindowsInstaller -eq 1) + [char]9 + $_.DisplayVersion + [char]9 + $_.DisplayName }";
+    let ps = "Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName } | ForEach-Object { 'arp' + [char]9 + [int]($_.WindowsInstaller -eq 1 -or $_.SystemComponent -eq 1) + [char]9 + $_.DisplayVersion + [char]9 + $_.DisplayName }";
     let o = sys
         .run(
             "powershell.exe",
@@ -535,6 +625,7 @@ pub(super) fn detect(sys: &dyn Sys, a: &App) -> Option<String> {
                 .lines()
                 .find_map(|l| l.trim().strip_prefix("found:"))
                 .map(|v| v.trim().to_string())
+                .or_else(|| listed_by_key(sys, a))
         }
         "deb" => {
             let p = a.package_name.as_deref()?;
@@ -598,7 +689,13 @@ pub(super) fn held(id: &str, from: &str, to: Option<&str>, rec: Value) -> Option
 
 /// [`held`] for an app itself. With `mdm.install_prompts@1` the person is asked too
 /// (crate::install_prompts): `value` names the app and says whether the policy calls it critical.
-fn held_app(id: &str, value: &Value, from: &str, to: Option<&str>, rec: Value) -> Option<Applied> {
+pub(super) fn held_app(
+    id: &str,
+    value: &Value,
+    from: &str,
+    to: Option<&str>,
+    rec: Value,
+) -> Option<Applied> {
     let item = format!("{id}:{}", to.unwrap_or(from));
     let why = crate::install_prompts::held_app(&item, &shown_name(value, id), critical(value))?;
     Some(waits(from, to, why, rec))
@@ -867,7 +964,22 @@ pub(super) fn due(sys: &dyn Sys, value: &Value, prev: Option<&Value>) -> Option<
             return None;
         }
     }
-    let found = detect(sys, &a);
+    let mut found = detect(sys, &a);
+    if a.format == "exe" {
+        let names = registered::names(&a);
+        let title = registered::Title {
+            names: &names,
+            prefix: a.display_prefix,
+            app: &a.name,
+        };
+        let known = registered::known(prev, &title);
+        found = registered::find(sys, &a, known);
+        // Ran lately and didn't do its work: the round only reports it.
+        if registered::tried_lately(prev, value, found.as_deref()).is_some() {
+            return None;
+        }
+        found = registered::as_packaged(known, &a, found);
+    }
     match (&found, &a.version) {
         (Some(_), None) => return None,
         (Some(v), Some(w)) if same_version(v, w) => return None,
@@ -1033,7 +1145,7 @@ fn with_user_copies(
         sys,
         &a,
         installed.as_deref().unwrap_or_default(),
-        value["remove_user_copies"].as_bool() == Some(true),
+        value["remove_user_copies"].as_bool() == Some(true) && !by_hand::stays(value),
         prev.map(|p| &p["user_copies_tried"]),
         crate::clock::now().timestamp(),
         || {
@@ -1087,6 +1199,22 @@ impl Applications {
                 };
             }
         }
+        // What an EXE's earlier install registered (`registered`).
+        let as_set = a.clone();
+        let names = registered::names(&as_set);
+        let title = registered::Title {
+            names: &names,
+            prefix: as_set.display_prefix,
+            app: &as_set.name,
+        };
+        let known = registered::known(prev, &title).filter(|_| a.format == "exe");
+        let ours = prev.is_some_and(|p| p["installed_by_agent"].as_bool() == Some(true));
+        // Taking away takes that entry only where MyDM installed the app itself.
+        if let Some(b) = registered::by_name(&a, known).filter(|_| a.install || ours) {
+            if (!a.install || detect(sys, &a).is_none()) && detect(sys, &b).is_some() {
+                a = b;
+            }
+        }
         // What undo needs, without the local path; `installed_by_agent` survives later rounds.
         let mut rec = json!({
             "format": a.format,
@@ -1101,19 +1229,30 @@ impl Applications {
             rec["msi_display_name"] = json!(n);
             rec["display_name_match"] = Value::Null;
         }
+        if let Some(r) = known {
+            rec["registered"] = r.clone();
+            if a.display_name != as_set.display_name {
+                rec["display_name_match"] = Value::Null;
+            }
+        }
         // Installed for one person or only for the system account isn't installed for everyone.
-        let found = detect(sys, &a).filter(|_| !a.install || !scope::misses_everyone(sys, &a));
+        let listed_as = detect(sys, &a).filter(|_| !a.install || !scope::misses_everyone(sys, &a));
+        let found = registered::as_packaged(known, &a, listed_as.clone());
         rec["installed_version"] = json!(found);
-        rec["origin"] = carried(prev, found.as_deref(), origin(value, &a));
+        rec["origin"] = carried(prev, listed_as.as_deref(), origin(value, &a));
         keep_components(&mut rec, prev);
         if !a.install {
             if found.is_none() {
-                return Applied::ok(false, Some(rec));
+                return match similar_left(sys, &as_set) {
+                    Some(e) => Applied::failed(e, Some(rec)),
+                    None => Applied::ok(false, Some(rec)),
+                };
             }
             return match uninstall(sys, &a) {
                 Ok(()) if detect(sys, &a).is_none() => {
                     rec["installed_by_agent"] = json!(false);
                     rec["origin"] = Value::Null;
+                    rec["registered"] = Value::Null;
                     Applied::ok(true, Some(rec))
                 }
                 Ok(()) => Applied::failed(
@@ -1168,6 +1307,13 @@ impl Applications {
                 record: Some(rec),
             };
         }
+        // A copy MyDM didn't install stays as it is, where the setting says so.
+        if by_hand::stays(value) && !a.offer && !by_hand::ours(value, prev) {
+            if let Some(copy) = by_hand::installed(sys, &a, found.as_deref()) {
+                rec["installed_version"] = json!(copy.version);
+                return by_hand::left_alone(&copy, a.version.as_deref(), rec);
+            }
+        }
         // An MSI that registered no product isn't run in every round: once per package, then
         // reported until the admin names it or sends another package.
         let unregistered_sha = a.sha256.clone().filter(|_| a.format == "msi" && !named);
@@ -1177,6 +1323,13 @@ impl Applications {
         {
             rec["msi_unregistered"] = json!(unregistered_sha);
             return Applied::failed(unregistered(&a), Some(rec));
+        }
+        // Nor is an EXE that didn't do its work: again after a day, or when someone asks.
+        if a.format == "exe" && !a.requested {
+            if let Some((t, why)) = registered::tried_lately(prev, value, listed_as.as_deref()) {
+                rec["tried"] = t.clone();
+                return Applied::failed(why.to_string(), Some(rec));
+            }
         }
         // An update of an installed app waits for business hours and activity
         // (`mdm.update_schedule@1`); a first install and an app store request don't.
@@ -1204,7 +1357,9 @@ impl Applications {
         let desktop = (a.remove_shortcuts && sys.platform() == Platform::Windows)
             .then(|| public_desktop(sys));
         let before = desktop.as_deref().map(|d| shortcuts(sys, d));
-        let arp_before = (a.format == "msi" && !named && sys.platform() == Platform::Windows)
+        let exe = a.format == "exe" && sys.platform() == Platform::Windows;
+        let arp_before = (exe
+            || a.format == "msi" && !named && sys.platform() == Platform::Windows)
             .then(|| arp_entries(sys))
             .flatten();
         match scope::install(sys, &a) {
@@ -1236,8 +1391,47 @@ impl Applications {
                 note = note.or(parts_note);
                 rec["installed_by_agent"] =
                     json!(found.is_none() || rec["installed_by_agent"] == json!(true));
-                let mut after = detect(sys, &a).filter(|_| !scope::misses_everyone(sys, &a));
-                if after.is_none() {
+                let mut missing = None;
+                let mut packages = false;
+                let mut after = if exe {
+                    let left = registered::settle(
+                        sys,
+                        &title,
+                        &as_set,
+                        arp_before.as_deref(),
+                        restart,
+                        &|| registered::find(sys, &as_set, known),
+                    );
+                    if let Some(r) = left.record(&title, &as_set) {
+                        // What the reports and the app's origin look for from now on.
+                        if let Some(b) = registered::by_name(&as_set, Some(&r))
+                            .filter(|_| detect(sys, &as_set).is_none())
+                        {
+                            rec["display_name"] = json!(b.display_name);
+                            rec["display_name_match"] = Value::Null;
+                            a = b;
+                        }
+                        rec["registered"] = r;
+                    }
+                    packages = left.is_packages();
+                    if let (true, Some(e)) = (packages, &left.entry) {
+                        let as_wanted = a
+                            .version
+                            .as_deref()
+                            .is_none_or(|w| same_version(&e.version, w));
+                        if a.display_name != as_set.display_name || !as_wanted {
+                            note = note.or(Some(format!(
+                                "Windows lists it as \"{}\", version {}",
+                                e.name, e.version
+                            )));
+                        }
+                    }
+                    missing = Some(registered::missing(&a.name, &left.new));
+                    left.found
+                } else {
+                    detect(sys, &a).filter(|_| !scope::misses_everyone(sys, &a))
+                };
+                if after.is_none() && !exe {
                     let learned = arp_before.as_ref().and_then(|b| {
                         learned_msi_name(&a.name, b, &arp_entries(sys).unwrap_or_default())
                     });
@@ -1261,17 +1455,22 @@ impl Applications {
                         }
                     }
                 }
-                rec["installed_version"] = json!(after);
+                // The version this package registers is the one the setting wants, whatever the
+                // feed calls it.
+                let right =
+                    |v: &str| packages || a.version.as_deref().is_none_or(|w| same_version(v, w));
+                rec["installed_version"] = match (&after, &a.version) {
+                    (Some(_), Some(w)) if packages => json!(w),
+                    _ => json!(after),
+                };
                 rec["origin"] = match &after {
-                    Some(v) if a.version.as_deref().is_some_and(|w| !same_version(v, w)) => {
-                        Value::Null
-                    }
+                    Some(v) if !right(v) => Value::Null,
                     None if !restart => Value::Null,
                     // Without a version (a restart finishes the install) the next round adds it.
                     v => origin_now(origin(value, &a), v.as_ref()),
                 };
                 match after {
-                    Some(v) if a.version.as_deref().is_none_or(|w| same_version(&v, w)) => {
+                    Some(v) if right(&v) => {
                         let mut r = Applied::ok(true, Some(rec));
                         r.detail = note;
                         r
@@ -1282,13 +1481,16 @@ impl Applications {
                         r.detail = note;
                         r
                     }
-                    Some(v) => Applied::failed(
-                        format!(
+                    Some(v) => {
+                        let why = format!(
                             "installed, but the version is {v} (wanted {})",
-                            a.version.unwrap_or_default()
-                        ),
-                        Some(rec),
-                    ),
+                            a.version.as_deref().unwrap_or_default()
+                        );
+                        if exe {
+                            rec["tried"] = registered::tried(value, Some(&v), &why);
+                        }
+                        Applied::failed(why, Some(rec))
+                    }
                     None if restart => {
                         let mut r = Applied::ok(true, Some(rec));
                         r.detail = note;
@@ -1297,10 +1499,15 @@ impl Applications {
                     None if rec["msi_unregistered"].is_string() => {
                         Applied::failed(unregistered(&a), Some(rec))
                     }
-                    None => Applied::failed(
-                        format!("the installer finished but {} is not detected", a.name),
-                        Some(rec),
-                    ),
+                    None => {
+                        let why = missing.unwrap_or_else(|| {
+                            format!("the installer finished but {} is not detected", a.name)
+                        });
+                        if exe {
+                            rec["tried"] = registered::tried(value, None, &why);
+                        }
+                        Applied::failed(why, Some(rec))
+                    }
                 }
             }
             Err(e) => retry_after_restart(sys, &a, Applied::failed(e, Some(rec))),
@@ -1312,19 +1519,29 @@ impl Applications {
         {
             return Ok(());
         }
-        let a = probe(
-            record["format"].as_str().unwrap_or_default(),
-            opt(&record["product_code"]),
-            opt(&record["package_name"]),
-            opt(&record["display_name"]),
-            record["display_name_match"].as_str() == Some("prefix"),
-        );
+        let a = App {
+            to_remove: true,
+            ..probe(
+                record["format"].as_str().unwrap_or_default(),
+                opt(&record["product_code"]),
+                opt(&record["package_name"]),
+                opt(&record["display_name"]),
+                record["display_name_match"].as_str() == Some("prefix"),
+            )
+        };
         if !matches!(
             a.format.as_str(),
             "msi" | "exe" | "deb" | "rpm" | "apk" | "pkg"
-        ) || detect(sys, &a).is_none()
-        {
+        ) {
             return Ok(());
+        }
+        // The entry MyDM's own install added, else by the setting's name.
+        let own = registered::by_name(&a, (a.format == "exe").then_some(&record["registered"]));
+        if let Some(b) = own.filter(|b| detect(sys, b).is_some()) {
+            return uninstall(sys, &b);
+        }
+        if detect(sys, &a).is_none() {
+            return similar_left(sys, &a).map_or(Ok(()), Err);
         }
         uninstall(sys, &a)
     }
@@ -1483,6 +1700,7 @@ fn find_existing(sys: &dyn Sys, a: &App, detect: &Value) -> Option<String> {
     if sys.platform() == Platform::Windows {
         let prefix = detect["match"].as_str() != Some("exact");
         newest_listed(sys, &strings(&detect["display_names"]), prefix)
+            .or_else(|| listed_by_key(sys, a).filter(|_| a.format == "exe"))
     } else {
         let probe = App {
             package_name: opt(&detect["package_name"]).or_else(|| a.package_name.clone()),
@@ -1521,6 +1739,17 @@ impl AppUpgrade {
         let mut v = value.clone();
         if let Some(o) = v.as_object_mut() {
             o.insert("action".into(), json!("install"));
+            // An EXE's setting written by hand may name the app only in `detect`. This is for
+            // finding it: copies to remove are looked for by the setting's own `display_name`.
+            if value["format"] == "exe" && !o.contains_key("display_name") {
+                let detect = &value["detect"];
+                if let Some(n) = strings(&detect["display_names"]).into_iter().next() {
+                    o.insert("display_name".into(), json!(n));
+                    if detect["match"].as_str() != Some("exact") {
+                        o.insert("display_name_match".into(), json!("prefix"));
+                    }
+                }
+            }
         }
         let a = match parse(&v) {
             Ok(a) => a,
@@ -1548,7 +1777,19 @@ impl AppUpgrade {
             };
         }
         let mut rec = json!({"format": a.format, "target": target});
-        let found = find_existing(sys, &a, detect);
+        let listed_as = find_existing(sys, &a, detect);
+        let windows_names = strings(&detect["display_names"]);
+        let title = registered::Title {
+            names: &windows_names,
+            prefix: detect["match"].as_str() != Some("exact"),
+            app: &a.name,
+        };
+        let exe = a.format == "exe" && sys.platform() == Platform::Windows;
+        let known = registered::known(prev, &title).filter(|_| exe);
+        if let Some(r) = known {
+            rec["registered"] = r.clone();
+        }
+        let found = registered::as_packaged(known, &a, listed_as.clone());
         rec["installed_version"] = json!(found);
         let names = Installed {
             display_names: strings(&detect["display_names"]),
@@ -1556,7 +1797,9 @@ impl AppUpgrade {
             ..Default::default()
         };
         // Only what an upgrade by this agent put there; the app itself was here before.
-        rec["origin"] = carried(prev, found.as_deref(), None);
+        rec["origin"] = carried(prev, listed_as.as_deref(), None);
+        // Kept while the app is there, also after it updated itself: by_hand::ours.
+        rec["installed_by_agent"] = json!(listed_as.is_some() && by_hand::recorded(prev));
         keep_components(&mut rec, prev);
         let installed = match found {
             None => {
@@ -1574,6 +1817,15 @@ impl AppUpgrade {
         if !unusable && (installed.is_empty() || !version_older(&installed, &target)) {
             return Applied::ok(false, Some(rec));
         }
+        // The copy nobody can open is always MyDM's own (scope).
+        if by_hand::stays(value) && !by_hand::ours(value, prev) && !scope::only_for_system(sys, &a)
+        {
+            let copy = by_hand::Copy {
+                name: a.name.clone(),
+                version: installed,
+            };
+            return by_hand::left_alone(&copy, Some(&target), rec);
+        }
         if a.local_path.is_none() {
             return Applied {
                 state: SettingState::Pending,
@@ -1581,18 +1833,47 @@ impl AppUpgrade {
                 record: Some(rec),
             };
         }
+        if let Some((t, why)) =
+            registered::tried_lately(prev, value, listed_as.as_deref()).filter(|_| exe)
+        {
+            rec["tried"] = t.clone();
+            return Applied::failed(why.to_string(), Some(rec));
+        }
         if let Some(r) = held_app(id, value, &installed, Some(&target), rec.clone()) {
             return r;
         }
         if let Err(waits) = with_components(sys, id, value, prev, &mut rec) {
             return waits;
         }
+        let arp_before = exe.then(|| arp_entries(sys)).flatten();
         match scope::install(sys, &a) {
             Ok(note) => {
-                let after = find_existing(sys, &a, detect);
-                rec["installed_version"] = json!(after);
+                let mut packages = false;
+                let after = if exe {
+                    let left = registered::settle(
+                        sys,
+                        &title,
+                        &a,
+                        arp_before.as_deref(),
+                        note.is_some(),
+                        &|| find_existing(sys, &a, detect),
+                    );
+                    if let Some(r) = left.record(&title, &a) {
+                        rec["registered"] = r;
+                    }
+                    packages = left.is_packages();
+                    left.found
+                } else {
+                    find_existing(sys, &a, detect)
+                };
+                rec["installed_version"] = if packages {
+                    json!(target)
+                } else {
+                    json!(after)
+                };
+                let right = |v: &str| packages || !v.is_empty() && !version_older(v, &target);
                 rec["origin"] = match &after {
-                    Some(v) if !v.is_empty() && !version_older(v, &target) => origin_now(
+                    Some(v) if right(v) => origin_now(
                         origin(value, &a).map(|o| Installed {
                             display_names: names.display_names,
                             display_prefix: names.display_prefix,
@@ -1603,16 +1884,20 @@ impl AppUpgrade {
                     _ => Value::Null,
                 };
                 match after {
-                    Some(v) if !v.is_empty() && !version_older(&v, &target) => {
+                    Some(v) if right(&v) => {
+                        rec["installed_by_agent"] = json!(true);
                         let mut r = Applied::ok(true, Some(rec));
                         r.detail =
                             Some(note.unwrap_or_else(|| format!("upgraded from {installed}")));
                         r
                     }
-                    Some(v) => Applied::failed(
-                        format!("installed, but the version is {v} (wanted {target})"),
-                        Some(rec),
-                    ),
+                    Some(v) => {
+                        let why = format!("installed, but the version is {v} (wanted {target})");
+                        if exe {
+                            rec["tried"] = registered::tried(value, Some(&v), &why);
+                        }
+                        Applied::failed(why, Some(rec))
+                    }
                     None => Applied::failed(
                         format!("after the upgrade {} is no longer detected", a.name),
                         Some(rec),
@@ -2084,7 +2369,7 @@ mod tests {
             .into_iter()
             .find(|c| c.starts_with("powershell"))
             .unwrap();
-        assert!(ps.contains("$n = 'Notepad++'") && ps.contains("StartsWith($n"));
+        assert!(ps.contains("$n = 'Notepad++'") && ps.contains(r"$d -match '^(?:Notepad\+\+"));
         // Without the option nothing is removed.
         let sys = FakeSys::new(Platform::Windows);
         sys.creates(r"C:\cache\npp.exe /S", &format!(r"{desk}\Notepad++.lnk"));
@@ -2092,6 +2377,157 @@ mod tests {
         v["remove_desktop_shortcuts"] = json!(false);
         Applications.apply(&sys, "npp", &v, None);
         assert!(sys.file(&format!(r"{desk}\Notepad++.lnk")).is_some());
+    }
+
+    /// PowerShell compares names as `mdm_core::installed_name` does, for finding and removing.
+    #[cfg(windows)]
+    #[test]
+    fn powershell_finds_the_same_names() {
+        let names = [
+            "Mozilla Firefox (x64 en-US)",
+            "Mozilla Firefox (x64 de)",
+            "Mozilla Firefox ESR (x64 en-US)",
+            "Notepad++ (64-bit x64)",
+            "Python 3.14.11 (64-bit)",
+            "Editor's Choice [x64]",
+        ];
+        let titles = [
+            "mozilla firefox (EN-us)",
+            "Mozilla Firefox",
+            "Notepad++",
+            "Notepad",
+            "Python 3.14",
+            "Python 3.1",
+            "Editor's Choice",
+        ];
+        // The real filters, with these names in place of the registry's.
+        let known = format!(
+            "@({}) | ForEach-Object {{ [pscustomobject]@{{ DisplayName = $_ }} }}",
+            names.map(|n| format!("'{}'", ps_quote(n))).join(",")
+        );
+        let mut script = String::new();
+        for t in titles {
+            for ps in [listed(t, true), listed_to_remove(t, true)] {
+                let (head, rest) = ps.split_once("Get-ItemProperty ").unwrap();
+                let (_, filter) = rest.split_once(" | ").unwrap();
+                script += &format!("{head}'[' + (@({known} | {filter} | ForEach-Object {{ $_.DisplayName }}) -join '|') + ']';");
+            }
+        }
+        let o = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&o.stdout);
+        let said: Vec<&str> = said.lines().map(str::trim).collect();
+        let want: Vec<String> = titles
+            .iter()
+            .flat_map(|t| {
+                [
+                    mdm_core::installed_name::is,
+                    mdm_core::installed_name::is_to_remove,
+                ]
+                .map(|rule| {
+                    let found: Vec<&str> = names.into_iter().filter(|n| rule(t, true, n)).collect();
+                    format!("[{}]", found.join("|"))
+                })
+            })
+            .collect();
+        assert_eq!(said, want);
+    }
+
+    /// Another version or edition is named in the report and never removed, both by a setting
+    /// that removes the app and when a policy that installed it is dropped.
+    #[test]
+    fn removing_only_names_another_version_or_edition() {
+        for (title, there) in [
+            ("Python 3.14", "Python 3.14.11 (64-bit)"),
+            ("Mozilla Firefox (en-US)", "Mozilla Firefox (x64 en-US)"),
+        ] {
+            let sys = FakeSys::new(Platform::Windows);
+            let ask =
+                |ps: String| format!("powershell.exe -NoProfile -NonInteractive -Command {ps}");
+            // Asked for removing, Windows has none; asked for finding, it has this one, an MSI.
+            sys.answer(&ask(listed_to_remove(title, true)), 0, "");
+            sys.answer(
+                &ask(listed(title, true)),
+                0,
+                &format!("similar:{there}\nfound:1.0\ncode:{CODE}\n"),
+            );
+            let v = json!({"name": title, "action": "remove", "format": "exe",
+                           "display_name": title, "display_name_match": "prefix"});
+            let r = Applications.apply(&sys, "x", &v, None);
+            assert_eq!(r.state, SettingState::Failed);
+            let said = r.detail.unwrap();
+            assert!(
+                said.contains("not removed") && said.contains(there),
+                "{said}"
+            );
+            let record = json!({"format": "exe", "display_name": title,
+                                "display_name_match": "prefix", "installed_by_agent": true,
+                                "uninstall_on_removal": true});
+            let e = Applications.remove(&sys, &record).unwrap_err();
+            assert!(e.contains(there), "{e}");
+            assert!(!sys.ran().iter().any(|c| c.starts_with("msiexec")));
+        }
+        // With nothing like it there, the app is gone.
+        let sys = FakeSys::new(Platform::Windows);
+        sys.answer("powershell.exe", 0, "");
+        let v = json!({"name": "Python 3.14", "action": "remove", "format": "exe",
+                       "display_name": "Python 3.14", "display_name_match": "prefix"});
+        let r = Applications.apply(&sys, "x", &v, None);
+        assert_eq!(r.state, SettingState::Compliant, "{:?}", r.detail);
+        // An exact name is only itself: nothing similar is looked for.
+        let mut exact = v;
+        exact["display_name_match"] = json!("exact");
+        let n = sys.ran().len();
+        let r = Applications.apply(&sys, "x", &exact, None);
+        assert_eq!(r.state, SettingState::Compliant);
+        assert!(!sys.ran()[n..].iter().any(|c| c.contains("similar:")));
+    }
+
+    /// An app whose name goes on after the title is still removed.
+    #[test]
+    fn removing_by_the_start_of_a_name_still_works() {
+        let sys = FakeSys::new(Platform::Windows);
+        sys.answer(
+            "powershell.exe",
+            0,
+            "found:1.0\ncode:{6A8E7A1B-0C3D-4E5F-8A9B-0123456789AB}\n",
+        );
+        let record = json!({"format": "exe", "display_name": "Tool", "installed_by_agent": true,
+                            "display_name_match": "prefix", "uninstall_on_removal": true});
+        Applications.remove(&sys, &record).unwrap();
+        assert!(sys
+            .ran()
+            .iter()
+            .any(|c| c.starts_with("msiexec.exe /x {6A8E7A1B-")));
+    }
+
+    /// winget's Firefox, installed before the agent knew the name Windows lists it under.
+    #[test]
+    fn a_title_with_a_language_finds_the_installed_app() {
+        let sys = FakeSys::new(Platform::Windows);
+        sys.answer(
+            "powershell.exe -NoProfile -NonInteractive -Command $n = 'Mozilla Firefox (en-US)'",
+            0,
+            "found:162.0.2\n",
+        );
+        let v = json!({"name": "Mozilla Firefox (en-US)", "action": "available", "format": "exe",
+                       "install_args": ["/S"], "version": "162.0.2",
+                       "display_name": "Mozilla Firefox (en-US)", "display_name_match": "prefix",
+                       "mdm": {"sha256": "c".repeat(64), "local_path": r"C:\cache\ff.exe"}});
+        let prev = json!({"format": "exe", "display_name": "Mozilla Firefox (en-US)",
+                          "display_name_match": "prefix", "installed_by_agent": true});
+        let r = Applications.apply(&sys, "ff", &v, Some(&prev));
+        assert_eq!(r.state, SettingState::Compliant, "{:?}", r.detail);
+        assert!(
+            !sys.ran().iter().any(|c| c.contains("ff.exe")),
+            "not run again"
+        );
+        let ps = sys.ran().into_iter().find(|c| c.contains("$n = ")).unwrap();
+        assert!(ps.contains(&ps_quote(
+            &mdm_core::installed_name::pattern("Mozilla Firefox (en-US)").unwrap()
+        )));
     }
 
     #[test]

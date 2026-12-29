@@ -51,6 +51,11 @@ fn ed25519_alg() -> String {
 
 /// A new offline key of `role` and `--alg` (`ed25519` or `ml-dsa-65`).
 fn new_key_file(args: &[String], role: KeyRole, version: i32) -> Result<RootFile> {
+    generate_key(args, |pk| signing_kid(role, version, pk))
+}
+
+/// A new key of `--alg`, named by `kid` from its public half.
+fn generate_key(args: &[String], kid: impl FnOnce(&[u8]) -> String) -> Result<RootFile> {
     let alg = arg(args, "--alg").unwrap_or_else(ed25519_alg);
     let mut seed = [0u8; 32];
     rand::rngs::OsRng.fill_bytes(&mut seed);
@@ -63,7 +68,7 @@ fn new_key_file(args: &[String], role: KeyRole, version: i32) -> Result<RootFile
         other => bail!("--alg {other}: use ed25519 or ml-dsa-65"),
     };
     Ok(RootFile {
-        kid: signing_kid(role, version, &pk),
+        kid: kid(&pk),
         alg,
         public_key: b64(&pk),
         seed: b64(&seed),
@@ -123,11 +128,12 @@ fn need(args: &[String], name: &str) -> Result<String> {
     arg(args, name).with_context(|| format!("missing {name}"))
 }
 
-pub const USAGE: &str = "usage: mydmctl keytool root-new --version N [--alg ed25519|ml-dsa-65] --out FILE | manifest-show --in DRAFT | manifest-sign --key ROOT [--key PQ-ROOT] --in DRAFT --out FILE
+pub const USAGE: &str = "usage: mydmctl keytool root-new --version N [--alg ed25519|ml-dsa-65] --out FILE | manifest-show --in DRAFT | manifest-sign --key ROOT [--key PQ-ROOT] --in DRAFT [--allow-publisher KID:PUB] --out FILE
        mydmctl keytool release-key-new --version N [--alg ed25519|ml-dsa-65] --out FILE | release-sign --key RELEASE [--key PQ-RELEASE] --tenant UUID --version X.Y.Z --package FLAVOUR=FILE... [--os FLAVOUR=ID[:MIN[:MAX]]...] [--days 90] [--notes TEXT] [--headless-only] --out FILE
-       mydmctl keytool release-sign --key RELEASE --tenant UUID --version X.Y.Z --from-index agent-index.json [--index-keys KID:PUB] --out FILE
-       mydmctl keytool index-key-new --kid index-1 --out FILE | index-make --version X.Y.Z --dir DIR --base-url URL --serial N [--prev OLD-INDEX] [--keep 5] [--image REPO --digest sha256:HEX] [--min-from X.Y.Z] [--days 120] [--complete [--without FLAVOUR]] --out agent-index.json
-       mydmctl keytool index-sign (--key FILE | --key-env VAR) --in agent-index.json [--out agent-index.json.sig]
+       mydmctl keytool release-sign --key RELEASE --tenant UUID --version X.Y.Z --from-index agent-index.json [--index-keys KID:PUB [--index-pq-keys KID:PUB]] --out FILE
+       mydmctl keytool index-key-new --kid index-1 [--alg ed25519|ml-dsa-65] --out FILE | index-make --version X.Y.Z --dir DIR --base-url URL --serial N [--prev OLD-INDEX] [--keep 5] [--image REPO --digest sha256:HEX] [--min-from X.Y.Z] [--days 120] [--complete [--without FLAVOUR]] --out agent-index.json
+       mydmctl keytool index-sign (--key FILE | --key-env VAR) [--key PQ-FILE | --key-env PQ-VAR] --in agent-index.json [--out agent-index.json.sig]
+       mydmctl keytool index-verify --in agent-index.json --index-keys KID:PUB [--index-pq-keys KID:PUB]
        mydmctl keytool backup-key-new --kid backup-1 --out FILE
        mydmctl keytool ca-root-new --out ROOT-CA.json [--name NAME] [--organization ORG] [--country CC] [--key-type ecdsa-p384|rsa-4096] [--years 15] | ca-root-next --key OLD-ROOT-CA.json --out NEW-ROOT-CA.json [--years 15] | ca-sign-intermediate --key ROOT-CA.json --csr CSR.pem --out CERT.pem [--years 5]
        mydmctl keytool kit-open --in RECOVERY-KIT.age --out DIR   (passphrase on standard input, or MYDMCTL_KIT_PASSPHRASE)";
@@ -165,6 +171,7 @@ pub fn run(args: &[String]) -> Result<()> {
         Some("backup-key-new") => backup_key_new(&args),
         Some("index-make") => index_make(&args),
         Some("index-sign") => index_sign(&args),
+        Some("index-verify") => index_verify(&args),
         Some("ca-root-new") => ca_root_new(&args),
         Some("ca-root-next") => ca_root_next(&args),
         Some("ca-sign-intermediate") => ca_sign_intermediate(&args),
@@ -268,20 +275,17 @@ fn release_sign(args: &[String]) -> Result<()> {
     }
     // --from-index FILE: the packages of --version as the publisher's agent index lists them
     // (hash, size, OS limits), so signing needs no package files. With --index-keys the index's
-    // signature (FILE.sig) is checked first.
+    // signature (FILE.sig) is checked first, with --index-pq-keys the ML-DSA one (FILE.pq.sig) too.
     if let Some(path) = arg(args, "--from-index") {
-        let bytes = std::fs::read(&path).with_context(|| format!("reading {path}"))?;
-        let idx: mdm_core::updates::AgentIndex = match arg(args, "--index-keys") {
-            Some(keys) => {
-                let keys =
-                    mdm_core::updates::parse_publisher_keys(&keys).map_err(anyhow::Error::msg)?;
-                let sig: mdm_core::updates::IndexSignature = serde_json::from_slice(
-                    &std::fs::read(format!("{path}.sig"))
-                        .context("reading the .sig next to the index")?,
-                )?;
-                mdm_core::updates::open_index(&bytes, &sig, &keys, None, chrono::Utc::now())?
-            }
-            None => serde_json::from_slice(&bytes).context("not an agent index")?,
+        let checked = ["--index-keys", "--index-pq-keys"]
+            .iter()
+            .any(|k| args.iter().any(|a| a == k));
+        let idx = if checked {
+            open_signed_index(args, &path)?
+        } else {
+            let bytes = std::fs::read(&path).with_context(|| format!("reading {path}"))?;
+            serde_json::from_slice::<mdm_core::updates::AgentIndex>(&bytes)
+                .context("not an agent index")?
         };
         let rel = idx
             .agents
@@ -346,10 +350,17 @@ fn release_sign(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// The publisher's index signing key (agent-index.json.sig). Not a tenant key: it only tells
-/// servers which package downloads to accept. Prints the value for the setting `agent_source.keys`.
+/// The publisher's index signing key (agent-index.json.sig, or agent-index.json.pq.sig with
+/// `--alg ml-dsa-65`). Not a tenant key: it only tells servers which package downloads to accept.
+/// Prints the value for the setting `agent_source.keys` or `agent_source.pq_keys`.
 fn index_key_new(args: &[String]) -> Result<()> {
-    let kid = arg(args, "--kid").unwrap_or_else(|| "index-1".into());
+    let pq = arg(args, "--alg").as_deref() == Some(mdm_core::pq::ALG);
+    let (setting, secret, default_kid) = if pq {
+        ("agent_source.pq_keys", "MDM_INDEX_PQ_KEY", "index-pq-1")
+    } else {
+        ("agent_source.keys", "MDM_INDEX_KEY", "index-1")
+    };
+    let kid = arg(args, "--kid").unwrap_or_else(|| default_kid.into());
     let out = PathBuf::from(need(args, "--out")?);
     if out.exists() {
         bail!(
@@ -357,19 +368,11 @@ fn index_key_new(args: &[String]) -> Result<()> {
             out.display()
         );
     }
-    let mut seed = [0u8; 32];
-    rand::rngs::OsRng.fill_bytes(&mut seed);
-    let pk = SigningKey::from_bytes(&seed).verifying_key();
-    let file = RootFile {
-        kid: kid.clone(),
-        alg: ed25519_alg(),
-        public_key: b64(pk.as_bytes()),
-        seed: b64(&seed),
-    };
+    let file = generate_key(args, |_| kid.clone())?;
     std::fs::write(&out, serde_json::to_vec_pretty(&file)?)?;
-    println!("agent_source.keys = {kid}:{}", file.public_key);
+    println!("{setting} = {kid}:{}", file.public_key);
     eprintln!(
-        "CI secret MDM_INDEX_KEY = the whole file {} (keep it out of the repository)",
+        "CI secret {secret} = the whole file {} (keep it out of the repository)",
         out.display()
     );
     Ok(())
@@ -700,32 +703,140 @@ fn index_make(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// Sign agent-index.json with the publisher key: a file (`--key`) or, in CI, an environment
-/// variable holding the key file's JSON (`--key-env MDM_INDEX_KEY`).
+/// The index keys named on the command line: every `--key FILE` and, in CI, every `--key-env VAR`
+/// (an environment variable holding the key file's JSON, `--key-env MDM_INDEX_KEY`).
+fn index_key_files(args: &[String]) -> Result<Vec<RootFile>> {
+    let mut out: Vec<RootFile> = vec![];
+    for (i, a) in args.iter().enumerate() {
+        let raw = match a.as_str() {
+            "--key" => {
+                let path = args.get(i + 1).context("--key FILE")?;
+                std::fs::read(path).with_context(|| format!("reading {path}"))?
+            }
+            "--key-env" => {
+                let var = args.get(i + 1).context("--key-env VAR")?;
+                std::env::var(var)
+                    .with_context(|| format!("{var} is not set"))?
+                    .into_bytes()
+            }
+            _ => continue,
+        };
+        // No detail of a file that may hold a private key.
+        let f: RootFile =
+            serde_json::from_slice(&raw).map_err(|_| anyhow::anyhow!("not an index key file"))?;
+        if out.iter().any(|o| o.alg == f.alg) {
+            bail!("two {} keys: an index takes one of each algorithm", f.alg);
+        }
+        out.push(f);
+    }
+    if out.is_empty() {
+        bail!("--key FILE or --key-env VAR");
+    }
+    Ok(out)
+}
+
+/// Sign agent-index.json with the publisher's keys, one per algorithm: the Ed25519 key writes
+/// `<index>.sig`, the ML-DSA-65 key `<index>.pq.sig`. `--out` names the file when there is one key.
 fn index_sign(args: &[String]) -> Result<()> {
-    let raw = match (arg(args, "--key"), arg(args, "--key-env")) {
-        (Some(f), _) => std::fs::read(f)?,
-        (None, Some(var)) => std::env::var(&var)
-            .with_context(|| format!("{var} is not set"))?
-            .into_bytes(),
-        _ => bail!("--key FILE or --key-env VAR"),
-    };
-    let key: RootFile = serde_json::from_slice(&raw).context("not an index key file")?;
-    let seed: [u8; 32] = unb64(&key.seed)
-        .and_then(|b| b.try_into().ok())
-        .context("bad seed in key file")?;
-    let sk = SigningKey::from_bytes(&seed);
+    use mdm_core::updates;
+    let keys = index_key_files(args)?;
     let input = need(args, "--in")?;
     let bytes = std::fs::read(&input)?;
-    let idx: mdm_core::updates::AgentIndex =
-        serde_json::from_slice(&bytes).context("not an agent index")?;
-    if idx.format != mdm_core::updates::INDEX_FORMAT {
+    let idx: updates::AgentIndex = serde_json::from_slice(&bytes).context("not an agent index")?;
+    if idx.format != updates::INDEX_FORMAT {
         bail!("not an agent_index@1");
     }
-    let sig = mdm_core::updates::sign_index(&bytes, &key.kid, &sk);
-    let out = arg(args, "--out").unwrap_or_else(|| format!("{input}.sig"));
-    std::fs::write(&out, serde_json::to_vec(&sig)?)?;
-    eprintln!("signed agent index {} with {}", idx.serial, key.kid);
+    let out = arg(args, "--out");
+    if out.is_some() && keys.len() > 1 {
+        bail!("--out goes with one key; with two, the files are {input}.sig and {input}.pq.sig");
+    }
+    let mut files = vec![];
+    for key in &keys {
+        let seed: [u8; 32] = unb64(&key.seed)
+            .and_then(|b| b.try_into().ok())
+            .context("bad seed in key file")?;
+        let (public, sig, suffix) = if key.alg == mdm_core::pq::ALG {
+            let k = mdm_core::pq::MlDsaKey::from_seed(&seed);
+            (
+                k.public_key(),
+                serde_json::to_vec(&updates::sign_index_pq(&bytes, &key.kid, &k))?,
+                updates::PQ_SIGNATURE_SUFFIX,
+            )
+        } else if key.alg == mdm_core::envelope::PRIMARY_ALG {
+            let k = SigningKey::from_bytes(&seed);
+            (
+                k.verifying_key().as_bytes().to_vec(),
+                serde_json::to_vec(&updates::sign_index(&bytes, &key.kid, &k))?,
+                ".sig",
+            )
+        } else {
+            bail!("{}: unknown algorithm {}", key.kid, key.alg);
+        };
+        if b64(&public) != key.public_key {
+            bail!("key file {} is inconsistent", key.kid);
+        }
+        files.push((
+            out.clone().unwrap_or_else(|| format!("{input}{suffix}")),
+            sig,
+        ));
+    }
+    for (path, sig) in files {
+        std::fs::write(&path, sig).with_context(|| format!("writing {path}"))?;
+    }
+    eprintln!(
+        "signed agent index {} with {}",
+        idx.serial,
+        keys.iter()
+            .map(|k| k.kid.as_str())
+            .collect::<Vec<_>>()
+            .join(" and ")
+    );
+    Ok(())
+}
+
+/// Read an index and check it as a server does that pins `--index-keys` and `--index-pq-keys`:
+/// the signature files next to it must verify, the ML-DSA one too when its key is given.
+fn open_signed_index(args: &[String], path: &str) -> Result<mdm_core::updates::AgentIndex> {
+    use mdm_core::updates;
+    let keys = updates::IndexKeys::parse(
+        &need(args, "--index-keys")?,
+        &arg(args, "--index-pq-keys").unwrap_or_default(),
+    )
+    .map_err(anyhow::Error::msg)?;
+    // Asked for and empty (an unset variable in a script): don't pass for checked.
+    if args.iter().any(|a| a == "--index-pq-keys") && !keys.needs_ml_dsa() {
+        bail!("--index-pq-keys holds no key");
+    }
+    let bytes = std::fs::read(path).with_context(|| format!("reading {path}"))?;
+    let sig: updates::IndexSignature = serde_json::from_slice(
+        &std::fs::read(format!("{path}.sig")).context("reading the .sig next to the index")?,
+    )
+    .context("not an index signature")?;
+    let pq_sig = std::fs::read(format!("{path}{}", updates::PQ_SIGNATURE_SUFFIX)).ok();
+    Ok(updates::open_index(
+        &bytes,
+        &sig,
+        pq_sig.as_deref(),
+        &keys,
+        None,
+        chrono::Utc::now(),
+    )?)
+}
+
+/// Check an index's signatures with the publisher's public keys.
+fn index_verify(args: &[String]) -> Result<()> {
+    let idx = open_signed_index(args, &need(args, "--in")?)?;
+    println!(
+        "agent index {}: {} signature valid, {} agent versions, expires {}",
+        idx.serial,
+        if arg(args, "--index-pq-keys").is_some() {
+            "Ed25519 and ML-DSA-65"
+        } else {
+            "Ed25519"
+        },
+        idx.agents.len(),
+        idx.expires_at.format("%Y-%m-%d")
+    );
     Ok(())
 }
 
@@ -755,6 +866,12 @@ fn describe(m: &KeyManifest) -> String {
             "  {} {:?} {:?} until {}\n",
             k.kid, k.role, k.status, k.valid_until
         );
+        if k.role == KeyRole::Publisher {
+            s += &format!(
+                "    public key {}\n    ALLOWS agent versions from this publisher without your release key\n",
+                k.public_key
+            );
+        }
     }
     s += &format!(" revoked: {:?}", m.revoked);
     if !m.require_algs.is_empty() {
@@ -767,10 +884,34 @@ fn describe(m: &KeyManifest) -> String {
     s
 }
 
+/// A publisher key in the manifest lets its holder send agent versions to every device, and the
+/// draft comes from the server: someone who took it over could have put their own key there. So
+/// the person signing names the key, from a source other than the draft.
+fn check_publishers(m: &KeyManifest, allowed: Option<&str>) -> Result<()> {
+    let allowed = mdm_core::updates::parse_publisher_keys(allowed.unwrap_or_default())
+        .map_err(|e| anyhow::anyhow!("--allow-publisher: {e}"))?;
+    for k in m.keys.iter().filter(|k| k.role == KeyRole::Publisher) {
+        if !allowed
+            .iter()
+            .any(|(_, a)| b64(a.as_bytes()) == k.public_key)
+        {
+            bail!(
+                "the draft lets the holder of the publisher key {} ({}) release agent versions to all devices. \
+                 If you want that, pass --allow-publisher KID:PUBLIC-KEY with the key from docs/UPDATES.md, \
+                 not copied from this message",
+                k.kid,
+                k.public_key
+            );
+        }
+    }
+    Ok(())
+}
+
 fn manifest_sign(args: &[String]) -> Result<()> {
     need(args, "--key")?;
     let m = read_manifest(&need(args, "--in")?)?;
     eprintln!("{}", describe(&m));
+    check_publishers(&m, arg(args, "--allow-publisher").as_deref())?;
     let env = sign_with_keys(args, PayloadType::KeyManifest, &m, |root| {
         if !root.kid.starts_with("trust_root-") && !root.kid.starts_with("root-") {
             eprintln!("note: {} doesn't look like a trust root", root.kid);
@@ -925,6 +1066,45 @@ mod tests {
     }
 
     /// Dual signing offline (docs/contracts/v1.md §29): an Ed25519 and an ML-DSA-65 root made by
+    /// A publisher key is signed only when the person named that very key.
+    #[test]
+    fn a_publisher_key_must_be_named() {
+        use mdm_core::keys::KeyStatus;
+        let key = |b: u8| {
+            super::b64(
+                ed25519_dalek::SigningKey::from_bytes(&[b; 32])
+                    .verifying_key()
+                    .as_bytes(),
+            )
+        };
+        let now = chrono::Utc::now();
+        let mut m = super::KeyManifest {
+            format: super::KEY_MANIFEST_FORMAT.into(),
+            tenant_id: mdm_core::DEFAULT_TENANT_ID,
+            version: 2,
+            issued_at: now,
+            trust_roots: vec![],
+            keys: vec![],
+            revoked: vec![],
+            require_algs: vec![],
+        };
+        assert!(super::check_publishers(&m, None).is_ok());
+        m.keys.push(mdm_core::envelope::ManifestKey {
+            kid: "publisher-1-x".into(),
+            role: super::KeyRole::Publisher,
+            alg: "ed25519".into(),
+            public_key: key(1),
+            status: KeyStatus::Next,
+            valid_from: now,
+            valid_until: now,
+        });
+        assert!(super::describe(&m).contains(&key(1)));
+        assert!(super::check_publishers(&m, None).is_err());
+        let named = |b| format!("index-1:{}", key(b));
+        assert!(super::check_publishers(&m, Some(&named(2))).is_err());
+        assert!(super::check_publishers(&m, Some(&named(1))).is_ok());
+    }
+
     /// `root-new`, a manifest signed with both by `manifest-sign`, accepted by a verifier whose
     /// held manifest requires ML-DSA; signed with the Ed25519 root alone it is refused.
     #[test]
@@ -1021,6 +1201,124 @@ mod tests {
             &p("m3.json")
         ]))
         .is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The publisher's side of the index's two signatures: keys of both algorithms, signed with
+    /// either or both, checked as a server does.
+    #[test]
+    fn index_signed_with_both_keys() {
+        let dir = std::env::temp_dir().join(format!("mdm-index-pq-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = |n: &str| dir.join(n).to_string_lossy().to_string();
+        let run = |v: &[&str]| super::run(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        run(&["index-key-new", "--out", &p("ed.json")]).unwrap();
+        run(&[
+            "index-key-new",
+            "--alg",
+            "ml-dsa-65",
+            "--out",
+            &p("pq.json"),
+        ])
+        .unwrap();
+        assert!(run(&["index-key-new", "--alg", "rsa", "--out", &p("no.json")]).is_err());
+        let read = |n: &str| -> super::RootFile {
+            serde_json::from_slice(&std::fs::read(p(n)).unwrap()).unwrap()
+        };
+        let (ed, pq) = (read("ed.json"), read("pq.json"));
+        assert_eq!((ed.kid.as_str(), ed.alg.as_str()), ("index-1", "ed25519"));
+        assert_eq!(
+            (pq.kid.as_str(), pq.alg.as_str()),
+            ("index-pq-1", "ml-dsa-65")
+        );
+        assert_eq!(super::unb64(&pq.seed).unwrap().len(), 32);
+        let pin = |f: &super::RootFile| format!("{}:{}", f.kid, f.public_key);
+        let (ed_pin, pq_pin) = (pin(&ed), pin(&pq));
+
+        std::fs::write(dir.join("mydm-agent-26.12.17-linux-x86_64.deb"), b"deb").unwrap();
+        let index = p("agent-index.json");
+        run(&[
+            "index-make",
+            "--version",
+            "26.12.17",
+            "--dir",
+            &dir.to_string_lossy(),
+            "--base-url",
+            "https://example.org/r",
+            "--serial",
+            "1",
+            "--out",
+            &index,
+        ])
+        .unwrap();
+        let verify = |pq: Option<&str>| {
+            let mut a = vec!["index-verify", "--in", &index, "--index-keys", &ed_pin];
+            if let Some(k) = pq {
+                a.extend(["--index-pq-keys", k]);
+            }
+            run(&a)
+        };
+        // Ed25519 alone: as before, and refused once the ML-DSA key is asked for.
+        run(&["index-sign", "--key", &p("ed.json"), "--in", &index]).unwrap();
+        assert!(!dir.join("agent-index.json.pq.sig").exists());
+        verify(None).unwrap();
+        let e = verify(Some(&pq_pin)).unwrap_err().to_string();
+        assert!(e.contains("agent-index.json.pq.sig is missing"), "{e}");
+        // The ML-DSA signature added later, or both at once.
+        run(&["index-sign", "--key", &p("pq.json"), "--in", &index]).unwrap();
+        verify(Some(&pq_pin)).unwrap();
+        std::fs::remove_file(dir.join("agent-index.json.pq.sig")).unwrap();
+        std::fs::remove_file(dir.join("agent-index.json.sig")).unwrap();
+        let both = |more: &[&str]| {
+            let (k1, k2) = (p("ed.json"), p("pq.json"));
+            let mut a = vec!["index-sign", "--key", &k1, "--key", &k2, "--in", &index];
+            a.extend(more);
+            run(&a)
+        };
+        assert!(both(&["--out", &p("x.sig")]).is_err());
+        both(&[]).unwrap();
+        verify(Some(&pq_pin)).unwrap();
+        // An empty list (an unset variable) and two keys of one algorithm are mistakes.
+        assert!(verify(Some("")).is_err());
+        assert!(run(&[
+            "index-sign",
+            "--key",
+            &p("ed.json"),
+            "--key",
+            &p("ed.json"),
+            "--in",
+            &index
+        ])
+        .is_err());
+        // Signing a release for a tenant from the index checks both as well.
+        let release = |out: &str| {
+            run(&[
+                "release-sign",
+                "--key",
+                &p("release.json"),
+                "--tenant",
+                &uuid::Uuid::new_v4().to_string(),
+                "--version",
+                "26.12.17",
+                "--from-index",
+                &index,
+                "--index-keys",
+                &ed_pin,
+                "--index-pq-keys",
+                &pq_pin,
+                "--headless-only",
+                "--out",
+                &p(out),
+            ])
+        };
+        run(&["release-key-new", "--out", &p("release.json")]).unwrap();
+        release("release-1.signed").unwrap();
+        // A changed index fails, and so does a release signed from it.
+        let mut bytes = std::fs::read(&index).unwrap();
+        bytes.push(b'\n');
+        std::fs::write(&index, bytes).unwrap();
+        assert!(verify(Some(&pq_pin)).is_err());
+        assert!(release("release-2.signed").is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

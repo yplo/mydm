@@ -123,7 +123,9 @@ pub struct Waiting {
 /// - `script`: script versions waiting for a second admin (`script_versions`);
 /// - `reconnect`: devices whose certificate ended too long ago, asking to come back
 ///   (`device_reconnects`);
-/// - `replacement`: device replacements waiting for a second admin (`device_replacements`).
+/// - `replacement`: device replacements waiting for a second admin (`device_replacements`);
+/// - `keys`: operations on keys and CAs waiting for a second admin (`key_requests`).
+/// - `roles`: changes of roles and accounts waiting for a second Owner (`role_requests`).
 pub const APPROVAL_KINDS: &[(&str, bool)] = &[
     ("admin_access", true),
     ("credential_view", true),
@@ -133,6 +135,8 @@ pub const APPROVAL_KINDS: &[(&str, bool)] = &[
     ("script", false),
     ("reconnect", true),
     ("replacement", true),
+    ("keys", false),
+    ("roles", false),
 ];
 
 fn waiting_sql(kind: &str) -> Option<String> {
@@ -179,6 +183,14 @@ fn waiting_sql(kind: &str) -> Option<String> {
         "settings" => "SELECT count(*) AS waiting, min(requested_at) AS oldest_at
                          FROM setting_change_requests
                         WHERE tenant_id = $1 AND status = 'pending' AND expires_at > now()"
+            .into(),
+        "keys" => "SELECT count(*) AS waiting, min(requested_at) AS oldest_at
+                     FROM key_requests
+                    WHERE tenant_id = $1 AND status = 'pending' AND expires_at > now()"
+            .into(),
+        "roles" => "SELECT count(*) AS waiting, min(requested_at) AS oldest_at
+                      FROM role_requests
+                     WHERE tenant_id = $1 AND status = 'pending' AND expires_at > now()"
             .into(),
         "script" => "SELECT count(*) AS waiting, min(created_at) AS oldest_at
                        FROM script_versions

@@ -179,6 +179,10 @@ pub struct Request {
     /// `sso_certificate`: where that key lives.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_protection: Option<crate::device_sso::KeyProtection>,
+    /// `drives_report` (contract §74): how each mapped drive is doing in the caller's session.
+    /// Added 27 Dec 2026.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drives: Option<Vec<crate::mapped_drives::DriveReport>>,
 }
 
 impl Request {
@@ -220,6 +224,7 @@ impl Request {
             since: None,
             csr: None,
             key_protection: None,
+            drives: None,
         }
     }
 }
@@ -349,6 +354,10 @@ pub enum Op {
     SsoSignin,
     /// **Sign out of work apps**: ends the caller's SSO session and revokes its certificates.
     SsoSignout,
+    /// Windows: how the drives of `Status::mapped_drives` are doing in the caller's session
+    /// (`drives`; contract §74, added 27 Dec 2026). Answered empty; it changes nothing on the
+    /// device and only shows in the setting's state. Older services answer `unsupported`.
+    DrivesReport,
     /// The person's answer to `Status::prompt` (`id`, `answer`, `later`, `others_ok`; contract
     /// §56.6). Answered empty. Errors: `gone` (that question is no longer open), `others`
     /// (somebody else is signed in: ask again with `others_ok`), `refused`.
@@ -698,7 +707,7 @@ pub struct StartupInstall {
 }
 
 /// An app's icon for the store (`store_icon`): PNG, JPEG, GIF, WebP or ICO bytes.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppIcon {
     /// `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/x-icon`.
     pub media_type: String,
@@ -856,6 +865,11 @@ pub struct Status {
     /// while the policy doesn't allow them, and from older agents).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub removal: Option<crate::removal::RemovalStatus>,
+    /// Windows: the network drives of `windows.mapped_drives@1` for whoever is signed in; the
+    /// tray connects them as the person (contract §74, added 27 Dec 2026). Empty: none, and those
+    /// the tray made go. Absent (older services, other systems): the tray leaves drives alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mapped_drives: Option<Vec<crate::mapped_drives::MappedDrive>>,
     /// The agent finishes app store installs before the sign-in (added 25 Dec 2026).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub startup_install: Option<StartupInstall>,
@@ -1092,6 +1106,7 @@ pub fn setting_subject(setting_type: &str, value: &serde_json::Value) -> Option<
         | "desktop.driver_package"
         | "linux.apk_package"
         | "freebsd.pkg_package"
+        | "windows.msix_app"
         | "windows.vm_guest_app" => name(value),
         "desktop.ca_certificates" => {
             let names: Vec<String> = value
@@ -1246,6 +1261,7 @@ pub fn setting_title(setting_type: &str) -> String {
         "linux.kiosk" => "Kiosk",
         "linux.vm_guest_tools" => "Virtual machine guest tools",
         "windows.archive_app" => "Apps without an installer",
+        "windows.msix_app" => "Windows app packages (MSIX)",
         "windows.vm_guest_app" => "Virtual machine guest tools",
         "desktop.serial_console" => "Serial console",
         "windows.kiosk" => "Kiosk",
@@ -1268,9 +1284,12 @@ pub fn setting_title(setting_type: &str) -> String {
         "mdm.install_prompts" => "Asking before updates and restarts",
         "windows.admin_templates" => "Administrative Templates",
         "windows.driver_updates" => "Driver updates",
+        "windows.driver_cleanup" => "Driver cleanup",
         "linux.firmware_updates" => "Firmware updates",
         "desktop.driver_package" => "Driver packages",
         "windows.pinned_apps" => "Pinned apps",
+        "windows.mapped_drives" => "Network drives",
+        "windows.shortcuts" => "Shortcuts",
         "windows.remove_apps" => "Removed apps",
         "windows.security_policy" => "Security settings",
         "windows.service" => "Windows services",

@@ -247,6 +247,12 @@ pub const CHECKS: &[Check] = &[
         link: "#/settings/company-admin",
     },
     Check {
+        id: "restored_key_manifest",
+        since: "after 26.12.28",
+        title: "Key manifest after a restore from a backup",
+        link: "#/settings/signing-keys/restored_key_manifest",
+    },
+    Check {
         id: "settings_locked_stale",
         since: "26.12.2",
         title: "Settings fixed by environment variables",
@@ -282,7 +288,9 @@ fn replacement(c: &mdm_db::pki::Ca) -> serde_json::Value {
 async fn run(st: &AppState, c: &Check) -> ApiResult<Outcome> {
     Ok(match c.id {
         "kek" => {
-            if st.signer.is_some() {
+            if let Some(words) = crate::kek_rewrap::missing_words(st).await? {
+                needs(words)
+            } else if st.signer.is_some() {
                 Outcome::Ok
             } else {
                 needs("MDM_KEK is not set: policies can't be signed, commands and offline codes are off")
@@ -471,6 +479,21 @@ async fn run(st: &AppState, c: &Check) -> ApiResult<Outcome> {
                 needs(
                     "decide whether devices get a local administrator named after your \
                      organization, and whether people sign in with their MyDM username",
+                )
+            } else {
+                Outcome::Ok
+            }
+        }
+        "restored_key_manifest" => {
+            let mut conn = st.pool.acquire().await?;
+            if mdm_db::restored::floor(&mut conn, st.tenant_id).await? == 0 {
+                Outcome::NotApplicable
+            } else if mdm_db::restored::manifest_needed(&st.pool, st.tenant_id).await? {
+                needs(
+                    "this server was restored from a backup. If a key manifest was signed after \
+                     that backup, devices hold it and refuse the older one the server has now. \
+                     Repeat the key changes made since the backup, then sign a new key manifest \
+                     with the offline trust root; that is safe even when nothing was changed",
                 )
             } else {
                 Outcome::Ok

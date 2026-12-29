@@ -197,6 +197,7 @@ fn release_of(platform: &str, os: Option<&Value>) -> (Option<String>, Option<Str
         match mdm_core::linux_pkg::style_of_release(r) {
             mdm_core::linux_pkg::Style::Deb => "deb",
             mdm_core::linux_pkg::Style::Rpm => "rpm",
+            mdm_core::linux_pkg::Style::Apk => "apk",
         }
         .to_string()
     });

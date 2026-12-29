@@ -19,11 +19,22 @@ pub async fn issue_from_ca(
     mdm_http::tls::issue_from_ca(&st.pool, st.kek.as_ref(), names).await
 }
 
+/// Tells certificate health about the certificate a listener of `service` shows.
+pub fn reporter(
+    st: &crate::AppState,
+    service: &'static str,
+    address: &str,
+) -> mdm_http::served::Reporter {
+    let tenant = mdm_core::DEFAULT_TENANT_ID;
+    mdm_http::served::Reporter::new(st.pool.clone(), tenant, service, address)
+}
+
 /// [`mdm_http::tls::keep_issued`] with this service's database and key-encryption key.
 pub fn keep_issued(
     st: &crate::AppState,
     names: Vec<String>,
     first: (Vec<Vec<u8>>, Vec<u8>),
+    served: mdm_http::served::Reporter,
 ) -> anyhow::Result<tokio::sync::watch::Receiver<std::sync::Arc<rustls::ServerConfig>>> {
     mdm_http::tls::keep_issued(
         st.pool.clone(),
@@ -31,5 +42,6 @@ pub fn keep_issued(
         names,
         first,
         mdm_http::tls::RECHECK,
+        served,
     )
 }

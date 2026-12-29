@@ -449,6 +449,40 @@ async fn serve(staging: std::sync::Arc<Staging>) -> anyhow::Result<()> {
             }
         });
     }
+    // Installers an admin fetches by their address: their own task, since a large one takes
+    // minutes. A look every few seconds instead of a listener, which would take one more database
+    // connection for good.
+    {
+        let staging = staging.clone();
+        tokio::spawn(async move {
+            match mdm_db::app_downloads::requeue_interrupted(&staging.pool, staging.tenant_id).await
+            {
+                Ok(n) if n > 0 => tracing::info!(downloads = n, "app downloads resumed"),
+                Ok(_) => {}
+                Err(e) => tracing::warn!(error = %e, "app downloads not resumed"),
+            }
+            if let Err(e) = staging.app_download_leftovers().await {
+                tracing::warn!(error = %format!("{e:#}"), "old parts of app downloads not removed");
+            }
+            let mut every = tokio::time::interval(std::time::Duration::from_secs(5));
+            every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let mut tidied: Option<std::time::Instant> = None;
+            loop {
+                every.tick().await;
+                if tidied.is_none_or(|t| t.elapsed().as_secs() > 3600) {
+                    tidied = Some(std::time::Instant::now());
+                    if let Err(e) =
+                        mdm_db::app_downloads::tidy(&staging.pool, staging.tenant_id).await
+                    {
+                        tracing::warn!(error = %e, "app downloads not tidied");
+                    }
+                }
+                if let Err(e) = staging.app_download_round(false).await {
+                    tracing::warn!(error = %format!("{e:#}"), "app downloads failed");
+                }
+            }
+        });
+    }
     // Windows update catalog: its own task, since 700 MB take minutes. Woken by the console's
     // button; every minute for the schedule.
     {
@@ -473,6 +507,27 @@ async fn serve(staging: std::sync::Arc<Staging>) -> anyhow::Result<()> {
                 }
                 if let Err(e) = staging.os_catalog_round(chrono::Utc::now()).await {
                     tracing::warn!(error = %format!("{e:#}"), "Windows update catalog round failed");
+                }
+            }
+        });
+    }
+    // Files of approved Windows updates: their own task, since they can take hours. Looked at every
+    // minute; no listener, since nobody waits for an update file at the console.
+    {
+        let staging = staging.clone();
+        tokio::spawn(async move {
+            let mut every = tokio::time::interval(std::time::Duration::from_secs(60));
+            every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                every.tick().await;
+                match staging.update_files_round(chrono::Utc::now()).await {
+                    Ok(r) if r != Default::default() => {
+                        tracing::info!(?r, "Windows update file round done")
+                    }
+                    Ok(_) => {}
+                    Err(e) => {
+                        tracing::warn!(error = %format!("{e:#}"), "Windows update file round failed")
+                    }
                 }
             }
         });

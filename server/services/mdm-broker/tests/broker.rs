@@ -43,8 +43,12 @@ async fn recv(s: &mut DuplexStream, buf: &mut BytesMut) -> Option<Packet> {
 
 /// An enrolled device (credential login) in a group.
 async fn device(pool: &PgPool) -> (Uuid, Uuid, String) {
+    device_in(pool, mdm_core::DEFAULT_TENANT_ID).await
+}
+
+/// The same in tenant `t`.
+async fn device_in(pool: &PgPool, t: Uuid) -> (Uuid, Uuid, String) {
     let mut c = pool.acquire().await.unwrap();
-    let t = mdm_core::DEFAULT_TENANT_ID;
     let g = mdm_db::groups::create(&mut c, t, &format!("g-{}", Uuid::new_v4()))
         .await
         .unwrap()
@@ -360,4 +364,177 @@ async fn acl_and_push(pool: PgPool) {
     let bad = Publish::new(format!("mdm/v1/{t}/dev/{other}/ack"), QoS::AtMostOnce, "{}");
     send(&mut c, |b| bad.write(b)).await;
     assert!(recv(&mut c, &mut buf).await.is_none());
+}
+
+/// A signed-in connection of a device.
+async fn connected_in(
+    pool: &PgPool,
+    reg: &Registry,
+    dev: Uuid,
+    cred: &str,
+) -> (DuplexStream, BytesMut) {
+    let (mut c, s) = tokio::io::duplex(1 << 16);
+    tokio::spawn(handle(s, None, mdm_db::roles::as_broker(pool), reg.clone()));
+    let mut conn = Connect::new(dev.to_string());
+    conn.login = Some(Login::new(dev.to_string(), cred.to_string()));
+    send(&mut c, |b| conn.write(b)).await;
+    let mut buf = BytesMut::new();
+    match recv(&mut c, &mut buf).await.unwrap() {
+        Packet::ConnAck(a) => assert_eq!(a.code, rumqttc::ConnectReturnCode::Success),
+        p => panic!("{p:?}"),
+    }
+    (c, buf)
+}
+
+/// Subscribe to `topics`: which of them were granted.
+async fn granted(c: &mut DuplexStream, buf: &mut BytesMut, topics: &[String]) -> Vec<bool> {
+    let mut sub = Subscribe::new_many(
+        topics
+            .iter()
+            .map(|t| SubscribeFilter::new(t.clone(), QoS::AtLeastOnce))
+            .collect::<Vec<_>>(),
+    );
+    sub.pkid = 1;
+    send(c, |b| sub.write(b)).await;
+    match recv(c, buf).await.unwrap() {
+        Packet::SubAck(a) => a
+            .return_codes
+            .iter()
+            .map(|r| *r != SubscribeReasonCode::Failure)
+            .collect(),
+        p => panic!("{p:?}"),
+    }
+}
+
+/// Cross-tenant isolation (docs/design/multi-tenancy.md, "Testing"): a device of another tenant
+/// reads and writes no topic of this one, whatever mix of IDs it names.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn another_tenants_topics_are_closed(pool: PgPool) {
+    let reg: Registry = Arc::new(RwLock::new(HashMap::new()));
+    tokio::spawn(forward(mdm_db::roles::as_broker(&pool), reg.clone()));
+    let ta = mdm_core::DEFAULT_TENANT_ID;
+    let tb = Uuid::now_v7();
+    sqlx::query("INSERT INTO tenants (id, name) VALUES ($1, 'second')")
+        .bind(tb)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (a, ga, cred_a) = device(&pool).await;
+    let (b, gb, cred_b) = device_in(&pool, tb).await;
+    let (mut ca, mut buf_a) = connected_in(&pool, &reg, a, &cred_a).await;
+    let (mut cb, mut buf_b) = connected_in(&pool, &reg, b, &cred_b).await;
+
+    // A's topics, for A: all granted, so B's refusals below mean something.
+    let of_a = [
+        format!("mdm/v1/{ta}/dev/{a}/cmd"),
+        format!("mdm/v1/{ta}/dev/{a}/msg"),
+        format!("mdm/v1/{ta}/grp/{ga}/notify"),
+    ];
+    assert_eq!(
+        granted(&mut ca, &mut buf_a, &of_a).await,
+        [true, true, true]
+    );
+    let mut wanted = of_a.to_vec();
+    wanted.extend([
+        // One half right, the other of the other tenant.
+        format!("mdm/v1/{ta}/dev/{b}/cmd"),
+        format!("mdm/v1/{tb}/dev/{a}/cmd"),
+        format!("mdm/v1/{ta}/grp/{gb}/notify"),
+        format!("mdm/v1/{tb}/grp/{ga}/notify"),
+        // Wildcards that would take A's topics in.
+        format!("mdm/v1/{ta}/#"),
+        "mdm/v1/+/dev/+/cmd".to_string(),
+        "mdm/v1/+/grp/+/notify".to_string(),
+        "#".to_string(),
+        // B's own, last.
+        format!("mdm/v1/{tb}/dev/{b}/cmd"),
+        format!("mdm/v1/{tb}/grp/{gb}/notify"),
+    ]);
+    let got = granted(&mut cb, &mut buf_b, &wanted).await;
+    for (i, (topic, ok)) in wanted.iter().zip(&got).enumerate() {
+        assert_eq!(*ok, i >= wanted.len() - 2, "{topic}");
+    }
+    assert_eq!(got.len(), wanted.len());
+
+    // A policy change in A's group reaches A's device and not B's.
+    sqlx::query("SELECT pg_notify('mdm_push', $1)")
+        .bind(json!({"kind": "policy", "tenant_id": ta, "group_id": ga, "revision": 7}).to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+    match recv(&mut ca, &mut buf_a).await.unwrap() {
+        Packet::Publish(p) => assert_eq!(p.topic, of_a[2]),
+        p => panic!("{p:?}"),
+    }
+    send(&mut cb, |b| PingReq.write(b)).await;
+    let next = recv(&mut cb, &mut buf_b).await.unwrap();
+    assert!(matches!(next, Packet::PingResp), "{next:?}");
+
+    // B's ack for A's command, on B's own topic: taken, and changes nothing.
+    let cmd = Uuid::now_v7();
+    let mut conn = pool.acquire().await.unwrap();
+    mdm_db::commands::insert(
+        &mut conn,
+        &mdm_db::commands::NewCommand {
+            id: cmd,
+            tenant_id: ta,
+            device_id: a,
+            command_type: "lock",
+            params: &json!({}),
+            envelope: &json!({"format": "envelope@1", "type": "command"}),
+            kid: "k",
+            issued_at: chrono::Utc::now(),
+            expires_at: chrono::Utc::now() + chrono::Duration::hours(1),
+            created_by: "test",
+        },
+    )
+    .await
+    .unwrap();
+    drop(conn);
+    let before = mdm_db::commands::list(&pool, ta, a, 5).await.unwrap()[0]
+        .status
+        .clone();
+    let done = json!({"v": 1, "results": [{"command_id": cmd, "status": "done"}]}).to_string();
+    let mut ack = Publish::new(
+        format!("mdm/v1/{tb}/dev/{b}/ack"),
+        QoS::AtLeastOnce,
+        done.clone(),
+    );
+    ack.pkid = 5;
+    send(&mut cb, |b| ack.write(b)).await;
+    let next = recv(&mut cb, &mut buf_b).await.unwrap();
+    assert!(
+        matches!(&next, Packet::PubAck(p) if p.pkid == 5),
+        "{next:?}"
+    );
+    assert_eq!(queued(&pool).await, 0);
+    let now = mdm_db::commands::list(&pool, ta, a, 5).await.unwrap();
+    assert_eq!(now[0].status, before);
+
+    // The same on A's topic: the broker ends the connection, and nothing changes.
+    let mut ack = Publish::new(
+        format!("mdm/v1/{ta}/dev/{a}/ack"),
+        QoS::AtLeastOnce,
+        done.clone(),
+    );
+    ack.pkid = 6;
+    send(&mut cb, |b| ack.write(b)).await;
+    assert!(recv(&mut cb, &mut buf_b).await.is_none());
+    assert_eq!(queued(&pool).await, 0);
+    let now = mdm_db::commands::list(&pool, ta, a, 5).await.unwrap();
+    assert_eq!(now[0].status, before);
+
+    // A's own ack counts, once mdm-device has worked off the queue.
+    let mut ack = Publish::new(format!("mdm/v1/{ta}/dev/{a}/ack"), QoS::AtLeastOnce, done);
+    ack.pkid = 7;
+    send(&mut ca, |b| ack.write(b)).await;
+    let next = recv(&mut ca, &mut buf_a).await.unwrap();
+    assert!(
+        matches!(&next, Packet::PubAck(p) if p.pkid == 7),
+        "{next:?}"
+    );
+    assert_eq!(queued(&pool).await, 1);
+    work_off(&pool).await;
+    let now = mdm_db::commands::list(&pool, ta, a, 5).await.unwrap();
+    assert_eq!(now[0].status, "done");
 }

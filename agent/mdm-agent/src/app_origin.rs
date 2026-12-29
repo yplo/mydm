@@ -183,7 +183,8 @@ fn inside(path: &str, folders: &[String]) -> bool {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Installed {
     pub app_id: Uuid,
-    /// msi, exe, deb, rpm, apk, pkg, archive (`product_code` names its entry in the registry)
+    /// msi, exe, deb, rpm, apk, pkg, archive (`product_code` names its entry in the registry),
+    /// msix (`product_code` is its package family name)
     pub format: String,
     /// As the OS reports it; `None` until the first round that sees it (a restart was pending).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -224,15 +225,9 @@ impl Installed {
     }
 
     pub fn named(&self, name: &str) -> bool {
-        let name = name.trim().to_lowercase();
-        self.display_names.iter().any(|d| {
-            let d = d.trim().to_lowercase();
-            name == d
-                || (self.display_prefix
-                    && name
-                        .strip_prefix(&d)
-                        .is_some_and(|r| r.starts_with([' ', '(', '[', '-'])))
-        })
+        self.display_names
+            .iter()
+            .any(|d| mdm_core::installed_name::is(d, self.display_prefix, name))
     }
 }
 
@@ -496,6 +491,28 @@ fn read_former(dir: &Path) -> BTreeMap<Uuid, Former> {
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default()
+}
+
+thread_local! {
+    static OWN: std::cell::RefCell<BTreeSet<Uuid>> = const { std::cell::RefCell::new(BTreeSet::new()) };
+}
+
+/// Before the settings are applied: the apps this agent installed, by any setting, also those that
+/// something else updated since. For settings that leave other copies alone ([`is_own`]).
+pub fn remember_own(dir: &Path) {
+    let mut own: BTreeSet<Uuid> = read(dir).into_keys().collect();
+    own.extend(read_former(dir).into_keys());
+    OWN.with(|o| *o.borrow_mut() = own);
+}
+
+/// Whether this agent installed the catalog app, as far as [`remember_own`] knows.
+pub fn is_own(app: Uuid) -> bool {
+    OWN.with(|o| o.borrow().contains(&app))
+}
+
+#[cfg(test)]
+pub fn remember_own_for_test(apps: &[Uuid]) {
+    OWN.with(|o| *o.borrow_mut() = apps.iter().copied().collect());
 }
 
 /// Apps the agent installed that something else updated.

@@ -5,6 +5,7 @@
 //! (Nexus, ProGet, Artifactory). Atom XML; versions from `FindPackagesById()`, search from
 //! `Search()`, following `rel="next"` links.
 
+use crate::releases::Release;
 use crate::{enc, join, FeedClient, FeedError, FeedPackage, Result, UpstreamVersion};
 use chrono::{DateTime, NaiveDateTime, Utc};
 
@@ -30,6 +31,7 @@ pub struct Entry {
     /// Space-separated tags.
     pub tags: Option<String>,
     pub project_url: Option<String>,
+    pub release_notes: Option<String>,
 }
 
 fn parse_time(s: &str) -> Option<DateTime<Utc>> {
@@ -113,6 +115,7 @@ fn parse_entry(n: roxmltree::Node) -> Entry {
                         "Summary" if !text.is_empty() => e.summary = Some(text.into()),
                         "Tags" if !text.is_empty() => e.tags = Some(text.into()),
                         "ProjectUrl" if !text.is_empty() => e.project_url = Some(text.into()),
+                        "ReleaseNotes" if !text.is_empty() => e.release_notes = Some(text.into()),
                         "IsPrerelease" => e.prerelease = text.eq_ignore_ascii_case("true"),
                         "Listed" => e.listed = !text.eq_ignore_ascii_case("false"),
                         "IsApproved" => approved = Some(text.eq_ignore_ascii_case("true")),
@@ -170,7 +173,8 @@ fn odata_str(s: &str) -> String {
     enc(&format!("'{}'", s.replace('\'', "''")))
 }
 
-pub async fn versions(c: &FeedClient, id: &str) -> Result<Vec<UpstreamVersion>> {
+/// What the feed says about each version of a package, in the feed's order.
+async fn entries(c: &FeedClient, id: &str) -> Result<Vec<Entry>> {
     let url = join(
         &c.cfg.url,
         &format!("FindPackagesById()?id={}", odata_str(id)),
@@ -182,6 +186,22 @@ pub async fn versions(c: &FeedClient, id: &str) -> Result<Vec<UpstreamVersion>> 
     Ok(entries
         .into_iter()
         .filter(|e| e.id.is_empty() || e.id.eq_ignore_ascii_case(id))
+        .collect())
+}
+
+pub async fn releases(c: &FeedClient, id: &str) -> Result<Vec<Release>> {
+    let all = entries(c, id).await?;
+    Ok(all
+        .into_iter()
+        .filter(|e| e.listed)
+        .map(|e| Release::new(e.version, e.published, e.release_notes, None))
+        .collect())
+}
+
+pub async fn versions(c: &FeedClient, id: &str) -> Result<Vec<UpstreamVersion>> {
+    Ok(entries(c, id)
+        .await?
+        .into_iter()
         .map(|e| UpstreamVersion {
             prerelease: e.prerelease || crate::version::is_prerelease(&e.version),
             version: e.version,

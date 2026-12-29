@@ -43,7 +43,7 @@ Everything listed is built and on `main`; each name links to its description in 
 | [Server and platform](FEATURES.md#server-and-platform) | [One container server](FEATURES.md#one-container-server) · [Updates from the console](FEATURES.md#updates-from-the-console) · [Versioned APIs](FEATURES.md#versioned-apis) · [MQTT push](FEATURES.md#mqtt-push) · [Languages](FEATURES.md#languages) |
 | [Enrollment and provisioning](FEATURES.md#enrollment-and-provisioning) | [One-line install for Windows and Linux](FEATURES.md#one-line-install-for-windows-and-linux) · [Android enrollment](FEATURES.md#android-enrollment) · [Removal requests](FEATURES.md#removal-requests) · [Agent self-update](FEATURES.md#agent-self-update) · [Older Windows versions](FEATURES.md#older-windows-versions) · [Unenroll keeping the hardening](FEATURES.md#unenroll-keeping-the-hardening) · [Sign in with a MyDM account](FEATURES.md#sign-in-with-a-mydm-account) · [Kiosks](FEATURES.md#kiosks) |
 | [Network boot](FEATURES.md#network-boot) | [Network boot installs](FEATURES.md#network-boot-installs) · [Reinstall and recovery](FEATURES.md#reinstall-and-recovery) · [Boot menu with IPv4 and IPv6](FEATURES.md#boot-menu-with-ipv4-and-ipv6) |
-| [Policies and hardening](FEATURES.md#policies-and-hardening) | [Policies and groups](FEATURES.md#policies-and-groups) · [Windows and Linux settings](FEATURES.md#windows-and-linux-settings) · [Android settings and commands](FEATURES.md#android-settings-and-commands) · [Setting types by platform](FEATURES.md#setting-types-by-platform) · [Policy templates](FEATURES.md#policy-templates) · [CIS hardening templates](FEATURES.md#cis-hardening-templates) · [Administrative Templates](FEATURES.md#administrative-templates) · [Compare and merge policies](FEATURES.md#compare-and-merge-policies) · [Branding images](FEATURES.md#branding-images) · [Icon styles](FEATURES.md#icon-styles) |
+| [Policies and hardening](FEATURES.md#policies-and-hardening) | [Policies and groups](FEATURES.md#policies-and-groups) · [Windows and Linux settings](FEATURES.md#windows-and-linux-settings) · [Network drives and shortcuts](FEATURES.md#network-drives-and-shortcuts) · [Android settings and commands](FEATURES.md#android-settings-and-commands) · [Setting types by platform](FEATURES.md#setting-types-by-platform) · [Policy templates](FEATURES.md#policy-templates) · [CIS hardening templates](FEATURES.md#cis-hardening-templates) · [Administrative Templates](FEATURES.md#administrative-templates) · [Compare and merge policies](FEATURES.md#compare-and-merge-policies) · [Branding images](FEATURES.md#branding-images) · [Icon styles](FEATURES.md#icon-styles) |
 | [Apps and updates](FEATURES.md#apps-and-updates) | [App store and install progress](FEATURES.md#app-store-and-install-progress) · [Desktop applications](FEATURES.md#desktop-applications) · [Upstream app updates](FEATURES.md#upstream-app-updates) · [Application templates](FEATURES.md#application-templates) · [Container hosts and GitLab runners](FEATURES.md#container-hosts-and-gitlab-runners) · [Package browser](FEATURES.md#package-browser) · [F-Droid and Google Play apps](FEATURES.md#f-droid-and-google-play-apps) · [Windows updates from the offline catalog](FEATURES.md#windows-updates-from-the-offline-catalog) · [Built-in WSUS endpoint](FEATURES.md#built-in-wsus-endpoint) · [Driver updates](FEATURES.md#driver-updates) · [Business hours and update timing](FEATURES.md#business-hours-and-update-timing) · [Nightly cleanup](FEATURES.md#nightly-cleanup) |
 | [Security](FEATURES.md#security) | [Signing and key rotation](FEATURES.md#signing-and-key-rotation) · [Certificates and mutual TLS](FEATURES.md#certificates-and-mutual-tls) · [Wrong device clocks](FEATURES.md#wrong-device-clocks) · [Devices out of contact](FEATURES.md#devices-out-of-contact) · [Credential vault](FEATURES.md#credential-vault) · [Remote password reset](FEATURES.md#remote-password-reset) · [BitLocker recovery keys](FEATURES.md#bitlocker-recovery-keys) · [Disk encryption and startup PIN](FEATURES.md#disk-encryption-and-startup-pin) · [Settings sync](FEATURES.md#settings-sync) · [Temporary admin rights](FEATURES.md#temporary-admin-rights) · [App allow and block lists](FEATURES.md#app-allow-and-block-lists) · [Windows service hardening](FEATURES.md#windows-service-hardening) · [Access control and sign-in](FEATURES.md#access-control-and-sign-in) · [Audit log](FEATURES.md#audit-log) · [Single sign-on for web apps](FEATURES.md#single-sign-on-for-web-apps) · [Silent sign-in to web apps on managed devices](FEATURES.md#silent-sign-in-to-web-apps-on-managed-devices) · [Quiet to strangers and bans](FEATURES.md#quiet-to-strangers-and-bans) |
 | [Inventory and compliance](FEATURES.md#inventory-and-compliance) | [Device inventory](FEATURES.md#device-inventory) · [Security tools inventory](FEATURES.md#security-tools-inventory) · [Container inventory](FEATURES.md#container-inventory) · [Games inventory](FEATURES.md#games-inventory) · [Compliance profiles](FEATURES.md#compliance-profiles) |
@@ -78,6 +78,7 @@ Lifecycle diagrams by feature: [enrollment and device records](ARCHITECTURE.md#7
 | Guide | What it covers |
 | --- | --- |
 | [The web admin console](docs/WEB-ADMIN.md) | Signing in (single sign-on, local accounts with TOTP or security keys), every console page: devices, policies, groups, apps, enrollment, keys, access, audit |
+| [Admin runbook](docs/ADMIN-RUNBOOK.md) | For the person who runs the server: what to check every day, week, month and year, routine work with a key calendar, and what to do when something goes wrong, from a server that doesn't start to a lost device, a leaked key and a restore |
 | [Ransomware protection](docs/RANSOMWARE-PROTECTION.md) | Stopping programs that destroy files: reporting first, allowed programs, decoy files, cutting a device off, incidents and what to do after an attack |
 | [Antivirus products](docs/ANTIVIRUS.md) | PCs protected by Norton, Kaspersky, ClamAV or another product than Defender: what MyDM shows, the compliance rule, suites with their own firewall, when a product blocks the agent |
 | [Windows service hardening](docs/SERVICE-HARDENING.md) | Turning Windows services off with templates or by hand, overrides per group, protected and critical services, safe apply, the fleet's services and their findings, protecting the MyDM agent |
@@ -142,11 +143,12 @@ cosign verify ghcr.io/yplo/mydm:26.12.2 \
 | 8443 | TCP (HTTPS, client certificates) | Devices, branch edges, remote staging | The device API over TLS pinned to your root CA: enrollment, sync, app downloads, reports, recovery. Not needed when devices come through your reverse proxy on 443 |
 | 8883 | TCP (MQTT over TLS) | Devices | Push, so changes arrive in seconds. Optional: without it devices ask every 5 minutes |
 | 69 | UDP (TFTP) | PXE clients | Network boot loaders and menus, only when `MDM_NETBOOT_TFTP_LISTEN` is set |
+| 67, 4011 | UDP (proxyDHCP) | PXE clients | Which boot loader fits the machine, only when `MDM_NETBOOT_PROXYDHCP_LISTEN` is set |
 | 5432 | TCP | The `mdm` container only | PostgreSQL; never expose it |
 
 **To open only PXE, HTTPS and MQTT,** put a reverse proxy in front and open 443 and 8883, plus 69/udp and 8081 on the network you install machines on. 8080 and 8443 then stay internal, and the first run and web admin work over HTTPS: [how to set it up](docs/PORTS.md#only-pxe-https-and-mqtt). The same guide has a diagram of what happens [when a port is closed](docs/PORTS.md#when-a-port-is-closed).
 
-MyDM doesn't run DHCP: for network boot, point your DHCP server's PXE options (next-server and boot file) at the MyDM host ([guide](docs/NETBOOT.md)). The server never calls the internet, except `mdm-staging` (with `MDM_STAGING=connected`) reaching app feeds, the Microsoft Update Catalog and the agent index over HTTPS (443), directly or through a proxy.
+MyDM doesn't run DHCP: for network boot, point your DHCP server's PXE options (next-server and boot file) at the MyDM host ([guide](docs/NETBOOT.md)). If it can't, MyDM can tell the machines itself ([proxyDHCP](docs/NETBOOT.md#letting-mydm-answer-proxydhcp), optional). The server never calls the internet, except `mdm-staging` (with `MDM_STAGING=connected`) reaching app feeds, the Microsoft Update Catalog and the agent index over HTTPS (443), directly or through a proxy.
 
 ### Custom ports
 
@@ -178,7 +180,7 @@ services:
     environment:
       MDM_DATABASE_URL: postgres://mdm:${MDM_DB_PASSWORD}@db:5432/mdm
       MDM_KEK: ${MDM_KEK:?set MDM_KEK}
-      MDM_ADMIN_TOKENS: ${MDM_ADMIN_TOKENS:?set MDM_ADMIN_TOKENS}
+      MDM_ADMIN_TOKENS: ${MDM_ADMIN_TOKENS:-}      # optional; the first-run wizard makes the first Owner
       MDM_PUBLIC_URL: ${MDM_PUBLIC_URL:-}          # e.g. https://mdm.example:8443
       MDM_CONSOLE_URL: ${MDM_CONSOLE_URL:-}        # e.g. https://mdm.example
       MDM_TLS_NAMES: ${MDM_TLS_NAMES:-}            # e.g. mdm.example
@@ -213,7 +215,6 @@ volumes:
 # mdm.env (example values; make your own)
 MDM_DB_PASSWORD=<random>
 MDM_KEK=kek-1:<base64url of 32 random bytes>        # e.g. kek-1:$(openssl rand 32 | basenc --base64url | tr -d =)
-MDM_ADMIN_TOKENS=<random, 32+ characters>
 MDM_PUBLIC_URL=https://mdm.example:8443
 
 docker compose --env-file mdm.env up -d               # or: podman compose --env-file mdm.env up -d
@@ -257,8 +258,10 @@ Policies are published and assigned as soon as the signing keys exist, which on 
 Demo mode is for evaluating MyDM on a test machine: never expose a demo server, never enroll real devices into it, and before real use start a new installation without `MDM_DEMO` (the demo's keys and root CA can't be turned into real ones). While the variable is set, every start logs a warning as long as the account is enabled; on an existing installation the variable adds nothing.
 
 ```sh
-MDM_DEMO=1 docker compose --env-file mdm.env up -d   # then sign in at http://<host>:8080 as demo / demo
+MDM_DEMO=1 MDM_STAGING=connected docker compose --env-file mdm.env up -d   # then sign in at http://<host>:8080 as demo / demo
 ```
+
+The sample apps, agent packages and boot images need `MDM_STAGING=connected`: without it nothing is downloaded and those steps keep waiting. Set it later and start the containers again, and they carry on.
 
 ### The -agents image for offline sites
 
@@ -289,7 +292,7 @@ docker run -d --name mydm-db --network mydm --restart unless-stopped \
   -v mydm-pgdata:/var/lib/postgresql/data docker.io/library/postgres:17
 docker run -d --name mydm --network mydm --restart unless-stopped \
   -e MDM_DATABASE_URL="postgres://mdm:$MDM_DB_PASSWORD@mydm-db:5432/mdm" \
-  -e MDM_KEK -e MDM_ADMIN_TOKENS -e MDM_PUBLIC_URL -e MDM_DEVICE_TLS_LISTEN=0.0.0.0:8443 \
+  -e MDM_KEK -e MDM_PUBLIC_URL -e MDM_DEVICE_TLS_LISTEN=0.0.0.0:8443 \
   -p 8080:8080 -p 8081:8081 -p 8443:8443 -p 8883:8883 \
   -v mydm-data:/var/lib/mdm ghcr.io/yplo/mydm:latest
 ```

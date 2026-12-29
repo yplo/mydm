@@ -2,12 +2,12 @@
 # SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
 # SPDX-License-Identifier: LGPL-3.0-only
 # Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
-# Runs in a Debian container for lab-win-scope-test.py: three versions of a tiny MSI that installs for
+# Runs in a Debian container for lab-win-scope-test.py: four versions of a tiny MSI that installs for
 # one person unless ALLUSERS=1 is given, as DeckCraft's does. Output: /out/scope-<v>.msi and .txt (code).
 set -eu
 apt-get update -qq >/dev/null && apt-get install -y -qq wixl msitools >/dev/null 2>&1
 w=$(mktemp -d); cd "$w"
-for v in 1.0.0 2.0.0 3.0.0; do
+for v in 1.0.0 2.0.0 3.0.0 4.0.0; do
 echo "MyDM scope test $v" > readme.txt
 cat > app.wxs <<WXS
 <?xml version="1.0" encoding="utf-8"?>

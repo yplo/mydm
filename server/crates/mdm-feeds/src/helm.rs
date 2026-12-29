@@ -9,6 +9,7 @@
 //! The index names each chart's SHA-256, and a registry the digest of its layer: the downloaded
 //! chart is checked against it.
 
+use crate::releases::Release;
 use crate::{fetch, net, oci, version};
 use crate::{
     Checksum, FeedClient, FeedError, FeedPackage, Format, InstallerPlan, Resolved, Result,
@@ -50,6 +51,9 @@ pub struct Chart {
     /// Kubernetes versions the chart says it needs (`>=1.25.0-0`).
     #[serde(default)]
     pub kube_version: Option<String>,
+    /// What this version changed, one line each (`artifacthub.io/changes`).
+    #[serde(default)]
+    pub changes: Option<String>,
 }
 
 /// A chart repository's index.
@@ -92,6 +96,25 @@ fn text(v: &Value, max: usize) -> Option<String> {
 }
 
 /// Read an `index.yaml` that was served at `base`.
+/// The changes a chart lists in its annotation: YAML with one text, or one `description` with its
+/// `kind`, per change.
+fn changes(v: &Value) -> Option<String> {
+    let list = crate::winget::parse_yaml_up_to(v.as_str()?, 64 * 1024).ok()?;
+    let lines: Vec<String> = list
+        .as_array()?
+        .iter()
+        .take(50)
+        .filter_map(|c| {
+            let what = text(c, 500).or_else(|| text(&c["description"], 500))?;
+            Some(match text(&c["kind"], 20) {
+                Some(kind) => format!("- {kind}: {what}"),
+                None => format!("- {what}"),
+            })
+        })
+        .collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
 pub fn parse(bytes: &[u8], base: &str) -> Result<BTreeMap<String, Vec<Chart>>> {
     let s = std::str::from_utf8(bytes)
         .map_err(|_| FeedError::Parse("chart index isn't UTF-8".into()))?;
@@ -137,6 +160,7 @@ pub fn parse(bytes: &[u8], base: &str) -> Result<BTreeMap<String, Vec<Chart>>> {
                         .filter(|h| net::parse(h).is_some_and(|u| u.scheme() == "https")),
                     deprecated: e["deprecated"].as_bool().unwrap_or(false),
                     kube_version: text(&e["kubeVersion"], 100),
+                    changes: changes(&e["annotations"]["artifacthub.io/changes"]),
                 })
             })
             .collect();
@@ -180,6 +204,14 @@ async fn charts(c: &FeedClient, id: &str) -> Result<Vec<Chart>> {
 }
 
 /// Every version of a chart, newest first.
+pub async fn releases(c: &FeedClient, id: &str) -> Result<Vec<Release>> {
+    let all = charts(c, id).await?;
+    Ok(all
+        .into_iter()
+        .map(|x| Release::new(x.version, x.created, x.changes, None))
+        .collect())
+}
+
 pub async fn versions(c: &FeedClient, id: &str) -> Result<Vec<UpstreamVersion>> {
     let version = |version: String, created| UpstreamVersion {
         prerelease: version::is_prerelease(&version),
@@ -283,6 +315,7 @@ pub async fn resolve(c: &FeedClient, id: &str, version: &str) -> Result<Resolved
                 .filter(|h| net::parse(h).is_some_and(|u| u.scheme() == "https")),
             deprecated: config["deprecated"].as_bool().unwrap_or(false),
             kube_version: text(&config["kubeVersion"], 100),
+            changes: changes(&config["annotations"]["artifacthub.io/changes"]),
         }
     } else {
         charts(c, id)

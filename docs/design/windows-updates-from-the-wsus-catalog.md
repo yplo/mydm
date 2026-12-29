@@ -6,6 +6,8 @@ Design of one part of MyDM (moved from `PLAN.md` on 4 Dec 2026). The order in wh
 **Contents**
 
 - [Downloading the catalog](#downloading-the-catalog)
+- [Downloading update files](#downloading-update-files)
+- [Policies follow the catalog](#policies-follow-the-catalog)
 - [Choosing the update server](#choosing-the-update-server)
 - [Distribution through the WSUS channel](#distribution-through-the-wsus-channel)
 - [Driver updates from Windows Update (planned 1 Dec 2026; built on branch `feature/driver-updates`, 2 Dec 2026, Windows 11 lab VM 10/10)](#driver-updates-from-windows-update-planned-1-dec-2026-built-on-branch-featuredriver-updates-2-dec-2026-windows-11-lab-vm-1010)
@@ -52,9 +54,53 @@ stateDiagram-v2
 - **Signature:** Authenticode up to the pinned Microsoft roots (`mdm_feeds::authenticode`, the same check as for drivers). A file that fails it is deleted and never reaches the content store.
 - **Schedule** (`mdm_db::os_catalog::next_run`): settings `os_catalog.mode` (`automatic` by default, or `manual`) and `os_catalog.interval_days` (7). Counted from the last success or import by hand. It starts once a Windows device is enrolled or a catalog was imported, so servers without Windows devices download nothing. After a failure it tries again after an hour, doubling up to a day.
 - **Old files:** each catalog is about 700 MB. After an import `mdm-api` deletes the files staging downloaded except the newest `os_catalog.keep_files` (2) and those a policy names. Catalogs uploaded by hand are left to the nightly cleanup and the storage budget, which count only the kept ones as in use.
-- **Not done:** a policy with `windows.updates@1` names its catalog file by hash and keeps the one it was published with; moving it to a newer catalog is the admin's step. Approved update files are not downloaded by this job.
+- **Not done:** a staging machine with its own database doesn't run it. Update files have a job of their own: see [Downloading update files](#downloading-update-files). Policies: see [Policies follow the catalog](#policies-follow-the-catalog).
 
 API: `GET` and `POST /api/v1/os-updates/catalog-sync` (`app.view`, `app.update.approve`); `mydmctl updates download [--start]`; audited as `os_updates.catalog_download` (by whom), `content.upload` and `os_updates.import`. Tests: `mdm-staging/tests/os_catalog.rs` (both sides), `mdm-feeds/tests/resume.rs`, and `mdm-feeds/tests/wsus_catalog.rs` with the real file.
+
+## Downloading update files
+
+Built 25 Dec 2026. Until then an admin had to bring each file of an approved update into the content store (`POST /api/v1/os-updates/files`, which stays). Now `mdm-staging/src/update_files.rs` downloads them. Security path: staging takes in files from the internet that devices then install, and its database role may link them (`SELECT` on `os_update_files`, `UPDATE` on its column `content_sha256`, and the new table).
+
+- **Off by default** (`os_catalog.download_files`). A cumulative update is often 1 GB or more per Windows release, and an existing server can have many approvals, by hand or by rule, whose files were never fetched. An upgrade must not start filling its disk or its internet link; an admin turns it on after looking at the limits.
+- **Which files:** those of updates with an active approval to install or offer (`update_approvals`, `os_update`) that no stored file is linked to (`mdm_db::os_update_downloads`). The rows of an update in `os_update_files` already hold the files of the updates bundled in it. Prerequisites are offered to clients only to be evaluated, never installed, so their files are not needed unless they are approved themselves. Approvals to remove an update need none. A policy with `windows.updates@1` names files by the SHA-256 of what the content store holds, so it can't be published before they are there: approve the update first, then publish.
+- **From where:** the catalog's addresses are plain HTTP. `mdm_feeds::msucatalog::update_file_url` takes only Microsoft's download hosts and changes the address to HTTPS; `download.windowsupdate.com` and `dl.delivery.mp.microsoft.com` become the hosts the Update Catalog's own download dialog gives for the same paths (`catalog.s.download.windowsupdate.com`, `catalog.sf.dl.delivery.mp.microsoft.com`). Not tried against Microsoft yet: a path that isn't there shows as a failed file. There is no fallback to HTTP.
+- **What counts as the file:** its SHA-1 must be the digest in the catalog, whose signature by Microsoft was checked when it was downloaded; the offline catalog gives no SHA-256 for payload files. A cabinet (told by its first bytes, never by its name) must also carry Microsoft's own signature, as drivers must. Other types (newer `.msu`, `.psf`, `.exe`) have the digest only; Windows checks their signatures when it installs them. Cabinets signed with SHA-1 only, from before about 2019, are refused; an admin can still add such a file by hand. Then it is stored by its SHA-256 and linked to every update with that digest.
+- **Limits:** `os_catalog.files_max_gb` (100; all linked files count, also those added by hand), `os_catalog.file_max_mb` (8192, and `MDM_CONTENT_MAX_MB`), `os_catalog.files_at_once` (2, fewer when the space left might not do for that many), and `storage.min_free_gb` stays free. Files of revoked approvals keep counting until the cleanup removes them (`cleanup.delete_files`).
+- **Breaks:** each file goes on where it stopped (`mdm_feeds::resume`), also after a restart; its part is named by the digest. Parts of files nobody wants any more are deleted. After a failure a file waits an hour, doubling up to a day. When Microsoft can't be reached or there is no room, the round ends and the next one, a minute later, goes on with the other files.
+- **Own WSUS server:** nothing is downloaded (`own_wsus`).
+- **Older agents:** nothing changes for them. The WSUS endpoint serves a linked file as before, whoever brought it.
+
+A file is wanted until it is linked. Its row in `os_update_downloads` (migration `20261229000100`) has the statuses `downloading` and `failed`; without a row it waits:
+
+```mermaid
+stateDiagram-v2
+    [*] --> waiting: update approved, file not held
+    waiting --> downloading: staging takes it (started)
+    failed --> downloading: wait over, or an admin asks (retry)
+    downloading --> failed: broken off, refused or no room (failed)
+    downloading --> waiting: staging restarted (tidy)
+    downloading --> [*]: checked, stored and linked (done)
+    waiting --> [*]: approval revoked
+    failed --> [*]: approval revoked (tidy)
+```
+
+**Not done:** pass-through for these files ([Pass-through downloads](offline-content.md#pass-through-downloads-proxy-instead-of-storing)). `mdm-device` fetches a passed-through file into its cache, 5 GB by default, and Windows Update asks for large files in many byte ranges; whether that works with files of several GB needs a run with a real client first. Until then these files are always stored. A staging machine with its own database doesn't see approvals and downloads nothing.
+
+API: `GET /api/v1/os-updates/file-downloads` (`app.view`) lists the missing files with their state and the space used; `POST` (`app.update.approve`) tries the failed ones now, audited as `os_updates.files_retry`; each file as `os_updates.file` by `system:staging`, with its address and signer. Console: **Files of approved updates** on the Windows update catalog page. `mydmctl updates files [--retry]`. Tests: `mdm-staging/tests/update_files.rs`.
+
+## Policies follow the catalog
+
+A policy with `windows.updates@1` names its catalog by hash, so a new import alone changes nothing on devices. `mdm-api/src/catalog_policies.rs` moves policies to the newest catalog: when an admin asks, or by itself with the setting `os_catalog.update_policies` (Owner only, off by default). Security path: with the setting on, the server signs policy versions without anyone asking.
+
+- **What changes:** `mdm.sha256` and `mdm.size` of the `windows.updates@1` settings that name an older catalog. Everything else is signed as it was, without filling in or resolving anything again. The new version replaces the old one in the groups that had it, with the same priority. No setting type or agent changes, so every agent that knows `windows.updates@1` follows.
+- **To which catalog:** the newest by the date Microsoft put in it, then by import time; a catalog without a date counts as the oldest. It must be one of the newest `os_catalog.keep_files`, which no cleanup deletes, its file must be in the content store, and Microsoft's signature is checked again right before the move, because an uploaded file is imported without that check. Where the newest one fails, the next newest signed one is used. A policy never moves back.
+- **When:** after each successful import, downloaded or uploaded, and every ten minutes (six hours after a failure, since each try can read the whole file for its signature), so a policy whose draft was published or discarded catches up. A failure is logged and never fails the import.
+- **Left alone, and listed with the reason** (`state`): `draft` (someone's unpublished changes), `older_version` (groups left on an older version, or a newest version not assigned yet), `unknown_catalog` (a catalog never imported here, so its age isn't known), and `stacked`.
+- **Stacked policies:** one with the catalog in its own settings moves, with its stack recorded again on the same versions of its layers, so nothing else comes along. One whose catalog comes from a layer below or an exception is `stacked`: when the policy below moves, it gets a draft as after any publish, and an admin publishes it ([Policy stacking](policy-stacking.md), decision 1).
+- **No staged rollout:** a catalog installs nothing. PCs download it and scan again, and can turn non-compliant for updates the older one didn't know. The console and the setting say so.
+
+API: `GET /api/v1/os-updates/catalog-policies` (`policy.view`) lists the policies; `POST` (`policy.publish`, and `group.assign` for all groups) moves those that are `ready`; `mydmctl updates catalog-policies [--move]`. Audited as `policy.publish`, the group assignments and `os_updates.policies_moved`, by the admin or `system:os-catalog`. Tests: `mdm-staging/tests/os_catalog.rs` and unit tests in the module.
 
 ## Choosing the update server
 

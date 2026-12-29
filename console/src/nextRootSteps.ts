@@ -58,12 +58,20 @@ export function waiting(o: PkiOverview): { request: Ca; root: Ca }[] {
 /** Signs every waiting request whose root is in the kit; returns the ones signed. */
 export async function signWaiting(api: Api, c: Ceremony, kit: Kit, o: PkiOverview): Promise<Ca[]> {
   const done: Ca[] = [];
+  let held: Error | null = null;
   for (const { request, root } of waiting(o)) {
     const key = rootInKit(kit, root.cert_sha256);
     if (!key) continue;
     const cert = c.signIntermediate(JSON.stringify(key), request.csr_pem!, INTERMEDIATE_YEARS);
-    await api.post(`/pki/intermediates/${request.id}/certificate`, { certificate_pem: cert });
-    done.push(request);
+    try {
+      await api.post(`/pki/intermediates/${request.id}/certificate`, { certificate_pem: cert });
+      done.push(request);
+    } catch (e) {
+      // One waits for a second admin (keyRequests.tsx): ask for the others too, then say so.
+      if ((e as Error).name !== "HeldError") throw e; // i18n-ignore
+      held = e as Error;
+    }
   }
+  if (held) throw held;
   return done;
 }

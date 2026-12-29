@@ -472,6 +472,18 @@ async fn sync_between_two_devices(pool: PgPool) {
     .await;
     assert_eq!(v["items"][0]["device_id"], b_id);
 
+    // A device that saw more than this server has (restored from a backup) is told to start over.
+    let ahead = cursor + 50;
+    let (_, v) = dev(
+        &l,
+        &a,
+        Method::GET,
+        &format!("/device/v1/user-sync/items?os_account=alice&since={ahead}"),
+        None,
+    )
+    .await;
+    assert!(v["complete_since"].as_i64().unwrap() > ahead, "{v}");
+
     // Garbage is refused as a bad request, not stored.
     let (s, _) = dev(
         &l,

@@ -7,6 +7,7 @@
 //! Every write and its audit entry share one transaction. Signing happens
 //! inside that transaction too, so a failed signature leaves nothing behind.
 
+use crate::key_approval::{gate, Held, Op, Run};
 use crate::AppState;
 use axum::{
     extract::{Path, Query, State},
@@ -29,6 +30,7 @@ use mdm_http::{check_len, page_limit, ApiError, ApiResult};
 use mdm_signer::{Signer, SignerError};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sqlx::PgConnection;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 use uuid::Uuid;
@@ -200,6 +202,13 @@ pub(crate) fn signer_err(e: SignerError) -> ApiError {
         }
         other => ApiError::Internal(anyhow::anyhow!(other)),
     }
+}
+
+/// The hash of the signed payload, for the audit log: before a new key signs a stored envelope
+/// again, it is compared with this one (`mdm_signer::resign`).
+fn payload_sha256(env: &Envelope) -> ApiResult<String> {
+    env.payload_sha256()
+        .map_err(|e| ApiError::Internal(e.into()))
 }
 
 /// Platforms a setting type's schema declares in `x-platforms`, if any.
@@ -408,6 +417,14 @@ pub async fn delete_policy(
     if mdm_db::default_policies::is_default_policy(&mut tx, st.tenant_id, id).await? {
         return Err(ApiError::Conflict(
             "this is a platform's built-in default policy (it keeps the MyDM agent running); edit it instead of deleting it".into(),
+        ));
+    }
+    if mdm_db::all_groups::get(&mut tx, st.tenant_id, id)
+        .await?
+        .is_some()
+    {
+        return Err(ApiError::Conflict(
+            "the policy is on every device group: end that on its page and take it off the groups first".into(),
         ));
     }
     let done = match policies::archive(&mut tx, st.tenant_id, id, &actor).await? {
@@ -772,6 +789,7 @@ pub async fn check_settings(
         problems.push(p);
     }
     problems.extend(crate::archive_apps::conflicts(&settings));
+    problems.extend(crate::msix_apps::conflicts(&settings));
     let mut seen = BTreeSet::new();
     for s in &mut settings {
         default_platforms(s);
@@ -785,10 +803,16 @@ pub async fn check_settings(
             problems.push(e);
         } else if let Some(e) = mdm_core::k3s::problem(s.type_name(), &s.value)
             .or_else(|| mdm_core::helm_release::problem(s.type_name(), &s.value))
+            .or_else(|| mdm_core::mapped_drives::problem(s.type_name(), &s.value))
+            .or_else(|| mdm_core::shortcuts::problem(s.type_name(), &s.value))
         {
             problems.push(format!("{} `{}`: {e}", s.setting_type, s.id));
         } else if s.type_name() == mdm_core::archive_app::TYPE_NAME {
             if let Some(e) = crate::archive_apps::problem(st, &s.value).await {
+                problems.push(format!("{} `{}`: {e}", s.setting_type, s.id));
+            }
+        } else if s.type_name() == mdm_core::msix_app::TYPE_NAME {
+            if let Some(e) = crate::msix_apps::problem(st, &s.value).await {
                 problems.push(format!("{} `{}`: {e}", s.setting_type, s.id));
             }
         } else if s.setting_type == mdm_core::usb_control::SETTING {
@@ -915,9 +939,7 @@ pub(crate) async fn sign_settings(
         .sign(st.tenant_id, PayloadType::PolicyVersion, &payload)
         .await
         .map_err(signer_err)?;
-    let sha = env
-        .payload_sha256()
-        .map_err(|e| ApiError::Internal(e.into()))?;
+    let sha = payload_sha256(&env)?;
     policies::insert_version(
         &mut *tx,
         st.tenant_id,
@@ -968,6 +990,10 @@ pub struct VersionView {
 pub struct GroupPolicies {
     pub revision: Option<i64>,
     pub assignments: Vec<policies::Assignment>,
+    /// Policies that are on every device group (docs/design/policies-on-every-device-group.md)
+    /// and whether this group is an exception; absent without any.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub all_groups: Vec<mdm_db::all_groups::OnGroup>,
 }
 
 /// A group manifest just signed.
@@ -1075,6 +1101,7 @@ pub(crate) async fn policies_of(
     Ok(GroupPolicies {
         revision: rev,
         assignments: a,
+        all_groups: mdm_db::all_groups::of_group(conn, st.tenant_id, group_id).await?,
     })
 }
 
@@ -1133,6 +1160,8 @@ pub async fn put_group_policies(
         return Err(ApiError::NotFound);
     }
     let mut items = check_assignments(&st, &mut tx, &body).await?;
+    policies::lock_group(&mut tx, st.tenant_id, group_id).await?;
+    crate::all_groups::check_group(&st, &mut tx, group_id, &items).await?;
     // The group's Settings policy stays assigned at priority 0 (an older version may be picked
     // to roll it back, but it can't be dropped or raised above an admin's policies).
     // The same for the group's Drivers policy (Driver updates page).
@@ -1167,7 +1196,8 @@ pub async fn put_group_policies(
 
 /// Replace a group's assignments, sign its next manifest revision, audit it and nudge its
 /// devices, inside the caller's transaction (assignment endpoint and app-update rollouts). Every
-/// device group carries MyDM's roots and connection policy; user groups are checked and keep one
+/// device group carries MyDM's roots and connection policy and the policies admins put on every
+/// group ([`crate::all_groups`]); user groups are checked and keep one
 /// version per policy ([`crate::user_groups`]).
 pub async fn sign_group_assignments(
     st: &AppState,
@@ -1184,7 +1214,10 @@ pub async fn sign_group_assignments(
         return crate::user_groups::sign(st, tx, group_id, items, actor).await;
     }
     crate::user_groups::refuse_in_device_group(st, &mut *tx, items).await?;
-    let items = crate::default_policies::with_roots(&mut *tx, st.tenant_id, items).await?;
+    // Before the marks are read: a mark set meanwhile is then either seen here or signed after.
+    policies::lock_group(&mut *tx, st.tenant_id, group_id).await?;
+    let items = crate::all_groups::with_marked(&mut *tx, st.tenant_id, group_id, items).await?;
+    let items = crate::default_policies::with_roots(&mut *tx, st.tenant_id, &items).await?;
     let out = sign_assignments(st, &mut *tx, group_id, &items, actor).await?;
     push(&mut *tx, json!({"kind": "policy", "tenant_id": st.tenant_id, "group_id": group_id, "revision": out.revision})).await?;
     Ok(out)
@@ -1238,7 +1271,8 @@ pub(crate) async fn sign_assignments(
         actor,
         "device_group.assign_policies",
         &format!("device_group:{group_id}"),
-        json!({"revision": revision, "assignments": manifest.policies}),
+        json!({"revision": revision, "assignments": manifest.policies,
+            "sha256": payload_sha256(&env)?}),
     )
     .await?;
     Ok(SignedAssignments {
@@ -1259,6 +1293,9 @@ pub struct CreateCommand {
     /// Default 7 days (unenroll and wipe: 90 days); at most 90 days.
     #[serde(default)]
     ttl_secs: Option<i64>,
+    /// `wipe` of a Linux computer: the boot profile it is reinstalled with (§53).
+    #[serde(default)]
+    boot_profile_id: Option<Uuid>,
 }
 
 pub async fn create_command(
@@ -1307,6 +1344,16 @@ pub async fn create_command(
     if ty == CommandType::DeviceSetup {
         return Err(ApiError::BadRequest(
             "missing packages are approved through /api/v1/devices/{id}/setup".into(),
+        ));
+    }
+    if ty == CommandType::DriverCleanup {
+        return Err(ApiError::BadRequest(
+            "driver packages are removed through /api/v1/devices/{id}/driver-cleanup".into(),
+        ));
+    }
+    if ty == CommandType::NetworkBootOnce {
+        return Err(ApiError::BadRequest(
+            "a start from the network is asked for with a reinstall, through /api/v1/devices/{id}/reinstall".into(),
         ));
     }
     if ty == CommandType::SetHostname {
@@ -1403,6 +1450,14 @@ pub async fn create_command(
         check_unenroll_params(&st, &device, &params).await?;
     }
     let mut tx = st.pool.begin().await?;
+    // A computer is erased only when it says it can, with parameters the server makes (§53).
+    let params = if ty == CommandType::Wipe && device.platform != "android" {
+        let how = crate::erase::check(&st, &device).await?;
+        crate::erase::check_profile(&st, &device, how, body.boot_profile_id).await?;
+        crate::erase::params(&st, &mut tx, &device, body.boot_profile_id).await?
+    } else {
+        params
+    };
     let row = issue_command(&st, &mut tx, device_id, ty, &params, ttl).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(row)))
@@ -1499,7 +1554,8 @@ pub async fn issue_command(
         &crate::rbac::actor(),
         &format!("device.command.{}", ty.as_str()),
         &format!("device:{device_id}"),
-        json!({"command_id": cmd.command_id, "expires_at": cmd.expires_at, "kid": env.kid}),
+        json!({"command_id": cmd.command_id, "expires_at": cmd.expires_at, "kid": env.kid,
+            "sha256": payload_sha256(&env)?}),
     )
     .await?;
     // MQTT nudge, delivered by mdm-broker when this transaction commits (no message bus).
@@ -1521,6 +1577,7 @@ pub async fn send_sync(st: &AppState, device_id: Uuid) -> ApiResult<()> {
             command_type: "sync".into(),
             params: None,
             ttl_secs: Some(3600),
+            boot_profile_id: None,
         }),
     )
     .await
@@ -1650,24 +1707,36 @@ pub async fn list_keys(State(st): State<AppState>) -> ApiResult<Json<Vec<dbkeys:
     Ok(Json(dbkeys::list(&st.pool, st.tenant_id).await?))
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct NewKey {
-    role: KeyRole,
+    pub(crate) role: KeyRole,
     /// `ed25519` (default) or `ml-dsa-65` (dual signing, docs/contracts/v1.md §29).
     #[serde(default)]
-    algorithm: Option<String>,
+    pub(crate) algorithm: Option<String>,
     /// Default: policy 730 days, command 365 days (PLAN.md key inventory).
     #[serde(default)]
-    lifetime_days: Option<i64>,
+    pub(crate) lifetime_days: Option<i64>,
 }
 
-/// Generate the next online key (policy or command) as `next`.
+/// Generate the next online key (policy or command) as `next`. `202` with `request` when a second
+/// admin must approve it (`keys.two_admin`), as for every operation on keys below.
 pub async fn create_key(
     State(st): State<AppState>,
     Json(body): Json<NewKey>,
-) -> ApiResult<(StatusCode, Json<dbkeys::SigningKey>)> {
-    let signer = signer(&st)?;
-    let defaults = crate::settings::values(&st).await?;
+) -> ApiResult<Held<dbkeys::SigningKey>> {
+    gate(&st, Op::GenerateKey(body))
+        .await?
+        .key(StatusCode::CREATED)
+}
+
+pub(crate) async fn generate_key(
+    st: &AppState,
+    conn: &mut PgConnection,
+    body: &NewKey,
+    run: &Run,
+) -> ApiResult<dbkeys::SigningKey> {
+    let signer = signer(st)?;
+    let defaults = crate::settings::values(st).await?;
     let days = body.lifetime_days.unwrap_or(match body.role {
         KeyRole::Policy => defaults.int("signing.policy_key_days"),
         _ => defaults.int("signing.command_key_days"),
@@ -1677,10 +1746,9 @@ pub async fn create_key(
             "`lifetime_days` must be 30-3650".into(),
         ));
     }
-    let mut tx = st.pool.begin().await?;
     let k = signer
         .generate(
-            &mut tx,
+            conn,
             st.tenant_id,
             body.role,
             body.algorithm
@@ -1692,27 +1760,26 @@ pub async fn create_key(
         .await
         .map_err(signer_err)?;
     audit::append(
-        &mut tx,
+        conn,
         st.tenant_id,
         &crate::rbac::actor(),
         "signing_key.generate",
         &format!("signing_key:{}", k.kid),
-        json!({"role": k.role, "version": k.version, "algorithm": k.algorithm}),
+        run.detail(json!({"role": k.role, "version": k.version, "algorithm": k.algorithm})),
     )
     .await?;
-    tx.commit().await?;
-    Ok((StatusCode::CREATED, Json(k)))
+    Ok(k)
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct NewRoot {
     /// base64url public key from `mdm-keytool root-new`.
-    public_key: String,
+    pub(crate) public_key: String,
     /// `ed25519` (default) or `ml-dsa-65` (a second root for dual-signed manifests, §29).
     #[serde(default)]
-    algorithm: Option<String>,
+    pub(crate) algorithm: Option<String>,
     #[serde(default)]
-    lifetime_days: Option<i64>,
+    pub(crate) lifetime_days: Option<i64>,
 }
 
 /// Register an offline trust root's public half. The first root becomes
@@ -1721,7 +1788,18 @@ pub struct NewRoot {
 pub async fn add_trust_root(
     State(st): State<AppState>,
     Json(body): Json<NewRoot>,
-) -> ApiResult<(StatusCode, Json<dbkeys::SigningKey>)> {
+) -> ApiResult<Held<dbkeys::SigningKey>> {
+    gate(&st, Op::AddTrustRoot(body))
+        .await?
+        .key(StatusCode::CREATED)
+}
+
+pub(crate) async fn register_trust_root(
+    st: &AppState,
+    conn: &mut PgConnection,
+    body: &NewRoot,
+    run: &Run,
+) -> ApiResult<dbkeys::SigningKey> {
     let days = body.lifetime_days.unwrap_or(3650);
     if !(365..=7300).contains(&days) {
         return Err(ApiError::BadRequest(
@@ -1749,10 +1827,9 @@ pub async fn add_trust_root(
             "`public_key` must be a base64url Ed25519 (or, with `algorithm: ml-dsa-65`, ML-DSA-65) public key".into(),
         ));
     }
-    let mut tx = st.pool.begin().await?;
     let now = Utc::now();
     let k = dbkeys::add_next(
-        &mut tx,
+        conn,
         st.tenant_id,
         &dbkeys::NewSigningKey {
             role: KeyRole::TrustRoot,
@@ -1773,23 +1850,22 @@ pub async fn add_trust_root(
     // Only an Ed25519 root can be the first one: it signs the manifests every agent checks.
     let first = first && alg == mdm_core::envelope::PRIMARY_ALG;
     let k = if first {
-        dbkeys::activate(&mut tx, st.tenant_id, &k.kid)
+        dbkeys::activate(conn, st.tenant_id, &k.kid)
             .await?
             .unwrap_or(k)
     } else {
         k
     };
     audit::append(
-        &mut tx,
+        conn,
         st.tenant_id,
         &crate::rbac::actor(),
         "trust_root.register",
         &format!("signing_key:{}", k.kid),
-        json!({"status": k.status}),
+        run.detail(json!({"status": k.status})),
     )
     .await?;
-    tx.commit().await?;
-    Ok((StatusCode::CREATED, Json(k)))
+    Ok(k)
 }
 
 fn ed25519_dalek_ok(b: &[u8; 32]) -> Option<()> {
@@ -1811,11 +1887,23 @@ async fn latest_manifest_lists(st: &AppState, kid: &str) -> ApiResult<bool> {
     Ok(m.keys.iter().any(|k| k.kid == kid) || m.trust_roots.iter().any(|r| r.kid == kid))
 }
 
+/// Switch a role to its next key.
 pub async fn activate_key(
     State(st): State<AppState>,
     Path(kid): Path<String>,
-) -> ApiResult<Json<dbkeys::SigningKey>> {
-    let key = dbkeys::get(&st.pool, st.tenant_id, &kid)
+) -> ApiResult<Held<dbkeys::SigningKey>> {
+    gate(&st, Op::ActivateKey { kid })
+        .await?
+        .key(StatusCode::OK)
+}
+
+pub(crate) async fn switch_key(
+    st: &AppState,
+    conn: &mut PgConnection,
+    kid: &str,
+    run: &Run,
+) -> ApiResult<dbkeys::SigningKey> {
+    let key = dbkeys::get(&st.pool, st.tenant_id, kid)
         .await?
         .ok_or(ApiError::NotFound)?;
     if key.status != "next" {
@@ -1825,25 +1913,28 @@ pub async fn activate_key(
         )));
     }
     // Devices must hold a manifest naming the key before it signs anything.
-    if !latest_manifest_lists(&st, &kid).await? {
+    if !latest_manifest_lists(st, kid).await? {
         return Err(ApiError::Conflict(
             "publish a key manifest that lists this key first".into(),
         ));
     }
-    let mut tx = st.pool.begin().await?;
-    let k = dbkeys::activate(&mut tx, st.tenant_id, &kid)
+    let k = dbkeys::activate(conn, st.tenant_id, kid)
         .await?
         .ok_or(ApiError::NotFound)?;
     audit::append(
-        &mut tx,
+        conn,
         st.tenant_id,
         &crate::rbac::actor(),
         "signing_key.activate",
         &format!("signing_key:{kid}"),
-        json!({"role": k.role}),
+        run.detail(json!({"role": k.role})),
     )
     .await?;
-    tx.commit().await?;
+    Ok(k)
+}
+
+/// What follows once a newly active key is committed.
+pub(crate) async fn after_switch(st: &AppState, k: &dbkeys::SigningKey) -> ApiResult<()> {
     if k.role == KeyRole::Vault.as_str() {
         // Re-seal every stored password from the old vault keys to the new one, in the
         // background; the old key keeps opening anything not moved yet (PLAN.md key inventory).
@@ -1865,69 +1956,77 @@ pub async fn activate_key(
             });
         }
     }
-    // Dual signing (docs/contracts/v1.md §29): a newly active ML-DSA key signs what its role
-    // signed before, now, before the next manifest marks it active and devices start checking
-    // both keys.
-    if k.algorithm == mdm_core::pq::ALG {
-        if let (Some(signer), Ok(role)) = (st.signer.as_ref(), k.role.parse::<KeyRole>()) {
-            let n = signer
-                .backfill(st.tenant_id, role)
-                .await
-                .map_err(signer_err)?;
-            tracing::info!(kid = %k.kid, added = n, "stored envelopes signed with the new ML-DSA key");
-            let mut tx = st.pool.begin().await?;
-            audit::append(
-                &mut tx,
-                st.tenant_id,
-                &crate::rbac::actor(),
-                "signing_key.backfill",
-                &format!("signing_key:{}", k.kid),
-                json!({"signatures_added": n}),
-            )
-            .await?;
-            tx.commit().await?;
-        }
-    }
-    Ok(Json(k))
+    // What the role signed before gets the new key's signature now: an ML-DSA one before the next
+    // manifest marks the key active and devices check both (contract §29), an Ed25519 one before
+    // the old key is retired.
+    crate::resign::after_key_change(st, &k.role).await;
+    Ok(())
 }
 
+/// Stop accepting a replaced key, or give up a next one.
 pub async fn retire_key(
     State(st): State<AppState>,
     Path(kid): Path<String>,
-) -> ApiResult<Json<dbkeys::SigningKey>> {
-    let mut tx = st.pool.begin().await?;
-    let k = dbkeys::retire(&mut tx, st.tenant_id, &kid)
+) -> ApiResult<Held<dbkeys::SigningKey>> {
+    // Nothing should still need the key once it is gone; usually its replacement signed
+    // everything when it was activated.
+    if let Some(k) = dbkeys::get(&st.pool, st.tenant_id, &kid).await? {
+        crate::resign::after_key_change(&st, &k.role).await;
+    }
+    gate(&st, Op::RetireKey { kid }).await?.key(StatusCode::OK)
+}
+
+pub(crate) async fn end_key(
+    st: &AppState,
+    conn: &mut PgConnection,
+    kid: &str,
+    run: &Run,
+) -> ApiResult<dbkeys::SigningKey> {
+    let k = dbkeys::retire(conn, st.tenant_id, kid)
         .await?
         .ok_or_else(|| ApiError::Conflict("only retiring or next keys can be retired".into()))?;
     audit::append(
-        &mut tx,
+        conn,
         st.tenant_id,
         &crate::rbac::actor(),
         "signing_key.retire",
         &format!("signing_key:{kid}"),
-        json!({"role": k.role}),
+        run.detail(json!({"role": k.role})),
     )
     .await?;
-    tx.commit().await?;
-    Ok(Json(k))
+    Ok(k)
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Revoke {
-    reason: String,
+    pub(crate) reason: String,
     /// For the role's active key: a `next` key of the same role, listed in the latest key
     /// manifest, to activate in the same step (the emergency path).
     #[serde(default)]
-    replacement_kid: Option<String>,
+    pub(crate) replacement_kid: Option<String>,
 }
 
+/// Revoke a key at once, whatever its dates. One admin may always do it, also with
+/// `keys.two_admin` on: a leaked key must not wait for a second person.
 pub async fn revoke_key(
     State(st): State<AppState>,
     Path(kid): Path<String>,
     Json(body): Json<Revoke>,
-) -> ApiResult<Json<dbkeys::SigningKey>> {
+) -> ApiResult<Held<dbkeys::SigningKey>> {
+    gate(&st, Op::RevokeKey { kid, revoke: body })
+        .await?
+        .key(StatusCode::OK)
+}
+
+pub(crate) async fn revoke_now(
+    st: &AppState,
+    conn: &mut PgConnection,
+    kid: &str,
+    body: &Revoke,
+    run: &Run,
+) -> ApiResult<dbkeys::SigningKey> {
     check_len("reason", Some(&body.reason), 500)?;
-    let key = dbkeys::get(&st.pool, st.tenant_id, &kid)
+    let key = dbkeys::get(&st.pool, st.tenant_id, kid)
         .await?
         .ok_or(ApiError::NotFound)?;
     // Never leave a role without a valid key: nothing new could be signed (or, for the trust
@@ -1952,7 +2051,7 @@ pub async fn revoke_key(
                     "the replacement must be a next key of the same role and algorithm".into(),
                 ));
             }
-            if !latest_manifest_lists(&st, r).await? {
+            if !latest_manifest_lists(st, r).await? {
                 return Err(ApiError::Conflict(
                     "publish a key manifest that lists the replacement key first".into(),
                 ));
@@ -1961,9 +2060,8 @@ pub async fn revoke_key(
         }
         None => None,
     };
-    let mut tx = st.pool.begin().await?;
     let still_valid =
-        dbkeys::other_valid(&mut tx, st.tenant_id, &key.role, &key.algorithm, &kid).await?;
+        dbkeys::other_valid(conn, st.tenant_id, &key.role, &key.algorithm, kid).await?;
     let leaves_none = matches!(key.status.as_str(), "active" | "retiring")
         && (key.status == "active" || key.role == KeyRole::TrustRoot.as_str())
         && still_valid == 0;
@@ -1980,33 +2078,32 @@ pub async fn revoke_key(
         ));
     }
     if let Some(r) = &replacement {
-        dbkeys::activate(&mut tx, st.tenant_id, r)
+        dbkeys::activate(conn, st.tenant_id, r)
             .await?
             .ok_or_else(|| ApiError::Conflict("the replacement key is no longer next".into()))?;
         audit::append(
-            &mut tx,
+            conn,
             st.tenant_id,
             &crate::rbac::actor(),
             "signing_key.activate",
             &format!("signing_key:{r}"),
-            json!({"role": key.role, "replaces": kid}),
+            run.detail(json!({"role": key.role, "replaces": kid})),
         )
         .await?;
     }
-    let k = dbkeys::revoke(&mut tx, st.tenant_id, &kid, &body.reason)
+    let k = dbkeys::revoke(conn, st.tenant_id, kid, &body.reason)
         .await?
         .ok_or(ApiError::NotFound)?;
     audit::append(
-        &mut tx,
+        conn,
         st.tenant_id,
         &crate::rbac::actor(),
         "signing_key.revoke",
         &format!("signing_key:{kid}"),
-        json!({"role": k.role, "reason": body.reason, "replacement_kid": replacement}),
+        run.detail(json!({"role": k.role, "reason": body.reason, "replacement_kid": replacement})),
     )
     .await?;
-    tx.commit().await?;
-    Ok(Json(k))
+    Ok(k)
 }
 
 /// The next manifest for the offline ceremony (`mdm-keytool manifest-sign`).
@@ -2037,30 +2134,40 @@ pub async fn draft_manifest(
     Ok(Json(m))
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct PublishManifest {
-    envelope: Envelope,
+    pub(crate) envelope: Envelope,
 }
 
+/// Publish a key manifest signed offline by the trust root.
 pub async fn publish_manifest(
     State(st): State<AppState>,
     Json(body): Json<PublishManifest>,
-) -> ApiResult<(StatusCode, Json<ManifestVersion>)> {
-    let mut tx = st.pool.begin().await?;
-    let version = mdm_signer::publish_manifest(&mut tx, &st.pool, st.tenant_id, &body.envelope)
+) -> ApiResult<Held<ManifestVersion>> {
+    gate(&st, Op::PublishManifest(body))
+        .await?
+        .manifest(StatusCode::CREATED)
+}
+
+pub(crate) async fn store_manifest(
+    st: &AppState,
+    conn: &mut PgConnection,
+    body: &PublishManifest,
+    run: &Run,
+) -> ApiResult<ManifestVersion> {
+    let version = mdm_signer::publish_manifest(conn, &st.pool, st.tenant_id, &body.envelope)
         .await
         .map_err(signer_err)?;
     audit::append(
-        &mut tx,
+        conn,
         st.tenant_id,
         &crate::rbac::actor(),
         "key_manifest.publish",
         &format!("key_manifest:{version}"),
-        json!({"kid": body.envelope.kid}),
+        run.detail(json!({"kid": body.envelope.kid})),
     )
     .await?;
-    tx.commit().await?;
-    Ok((StatusCode::CREATED, Json(ManifestVersion { version })))
+    Ok(ManifestVersion { version })
 }
 
 pub async fn latest_manifest(State(st): State<AppState>) -> ApiResult<Json<LatestManifest>> {
@@ -2183,6 +2290,54 @@ mod schema_tests {
     fn every_embedded_schema_compiles() {
         assert!(!super::SETTING_SCHEMAS.is_empty());
         assert_eq!(super::validators().len(), super::SETTING_SCHEMAS.len());
+    }
+
+    /// The schemas of network drives and shortcuts take what the agent takes; what only the checks
+    /// in mdm-core see is refused by those.
+    #[test]
+    fn drives_and_shortcuts_match_their_schemas() {
+        use serde_json::json;
+        let check = |ty: &str, value: serde_json::Value| -> Result<(), String> {
+            let s: mdm_core::policy::Setting =
+                serde_json::from_value(json!({"type": ty, "value": value})).unwrap();
+            super::validate_setting(&s)?;
+            mdm_core::mapped_drives::problem(s.type_name(), &s.value)
+                .or_else(|| mdm_core::shortcuts::problem(s.type_name(), &s.value))
+                .map_or(Ok(()), Err)
+        };
+        let drive = |letter: &str, path: &str| {
+            check(
+                "windows.mapped_drives@1",
+                json!({"drives": [{"letter": letter, "path": path, "label": "Team", "reconnect": false}]}),
+            )
+        };
+        assert_eq!(drive("S", r"\\files.example.com\team$\Büro 1"), Ok(()));
+        for (l, p) in [
+            ("C", r"\\files\team"),
+            ("S", r"\\files@SSL\team"),
+            ("S", r"\\files\team\..\x"),
+            ("S", r"\\files"),
+            ("S", r"C:\x"),
+        ] {
+            assert!(drive(l, p).is_err(), "{l} {p}");
+        }
+        let shortcut = |name: &str, target: &str| {
+            check(
+                "windows.shortcuts@1",
+                json!({"shortcuts": [{"name": name, "target": target, "icon": r"C:\a.ico",
+                    "icon_index": 1, "places": ["desktop", "start_menu"]}]}),
+            )
+        };
+        assert_eq!(shortcut("App", r"C:\App\app.exe"), Ok(()));
+        assert_eq!(shortcut("Wiki", "https://wiki.example/"), Ok(()));
+        for (n, t) in [
+            ("CON", "https://wiki.example/"),
+            (r"..\x", "https://wiki.example/"),
+            ("Wiki", "http://wiki.example/"),
+            ("App", "app.exe"),
+        ] {
+            assert!(shortcut(n, t).is_err(), "{n} {t}");
+        }
     }
 
     /// The setting-types answer is valid JSON and keeps each schema's property order.

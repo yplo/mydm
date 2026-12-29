@@ -188,6 +188,9 @@ pub struct State {
     /// first one and in the state of agents that didn't keep it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub round_version: Option<String>,
+    /// This round asks for the held key manifest again (`update::new_version`).
+    #[serde(skip)]
+    pub manifest_again: bool,
 }
 
 #[cfg(test)]

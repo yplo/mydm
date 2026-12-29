@@ -28,6 +28,7 @@ use mdm_core::user_signin::{
 };
 use mdm_core::Platform;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 const ACCOUNTS_FILE: &str = "signin-accounts.json";
@@ -406,14 +407,87 @@ const ADMIN_PICTURES: &[(u32, &[u8])] = &[
     ),
 ];
 
-/// The pictures for an account of this type.
-fn pictures(kind: AccountType) -> &'static [(u32, &'static [u8])] {
-    if kind == AccountType::Administrator {
-        ADMIN_PICTURES
-    } else {
-        PICTURES
+/// The same people without gloss, for Windows 10 and 11 (owner, 27 Dec 2026).
+const FLAT_PICTURES: &[(u32, &[u8])] = &[
+    (
+        48,
+        include_bytes!("../../../ui/assets/mydm-account-flat-48.png"),
+    ),
+    (
+        192,
+        include_bytes!("../../../ui/assets/mydm-account-flat-192.png"),
+    ),
+    (
+        448,
+        include_bytes!("../../../ui/assets/mydm-account-flat-448.png"),
+    ),
+];
+const FLAT_ADMIN_PICTURES: &[(u32, &[u8])] = &[
+    (
+        48,
+        include_bytes!("../../../ui/assets/mydm-account-admin-flat-48.png"),
+    ),
+    (
+        192,
+        include_bytes!("../../../ui/assets/mydm-account-admin-flat-192.png"),
+    ),
+    (
+        448,
+        include_bytes!("../../../ui/assets/mydm-account-admin-flat-448.png"),
+    ),
+];
+
+/// The pictures for an account of this type: flat on Windows 10 and 11, glossy on older Windows
+/// and on Linux.
+fn pictures(sys: &dyn Sys, kind: AccountType) -> &'static [(u32, &'static [u8])] {
+    let flat = sys.platform() == Platform::Windows && !crate::winver::legacy(sys);
+    match (kind == AccountType::Administrator, flat) {
+        (true, true) => FLAT_ADMIN_PICTURES,
+        (true, false) => ADMIN_PICTURES,
+        (false, true) => FLAT_PICTURES,
+        (false, false) => PICTURES,
     }
 }
+
+/// Windows 10 and 11: accounts the sign-in made before the flat pictures came get them when the
+/// agent starts, since most people never use MyDM's tile again after their first sign-in. Only an
+/// account that still shows MyDM's glossy picture, byte for byte, is changed: a picture the person
+/// or settings sync chose stays.
+fn renew_pictures(sys: &dyn Sys, accounts: &[Created]) {
+    if sys.platform() != Platform::Windows || crate::winver::legacy(sys) {
+        return;
+    }
+    let old = [PICTURES, ADMIN_PICTURES]
+        .iter()
+        .flat_map(|set| set.iter().filter(|(n, _)| *n == 192))
+        .map(|(_, png)| format!("'{}'", hex::encode_upper(Sha256::digest(png))))
+        .collect::<Vec<_>>()
+        .join(",");
+    for a in accounts.iter().filter(|a| valid_account_name(&a.account)) {
+        // Both the name (a-z 0-9 _ -) and the hashes are safe inside single quotes.
+        let script = format!(
+            "$old = @({old}); \
+             $sid = (New-Object Security.Principal.NTAccount('{}')).Translate([Security.Principal.SecurityIdentifier]).Value; \
+             $at = Join-Path $env:PUBLIC ('AccountPictures\\' + $sid + '\\Image192.png'); \
+             $k = 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AccountPicture\\Users\\' + $sid; \
+             $now = (Get-ItemProperty -Path $k -ErrorAction SilentlyContinue).Image192; \
+             if ($now -eq $at -and (Test-Path -LiteralPath $at) -and $old -contains (Get-FileHash -LiteralPath $at -Algorithm SHA256).Hash) {{ 'glossy' }}",
+            a.account
+        );
+        match sys.run(
+            "powershell.exe",
+            &["-NoProfile", "-NonInteractive", "-Command", &script],
+        ) {
+            Ok(o) if o.stdout.trim() == "glossy" => {
+                set_picture(sys, &a.account, a.account_type);
+                tracing::info!(account = a.account, "account picture renewed");
+            }
+            Ok(_) => {}
+            Err(e) => tracing::warn!(error = %e, "looking at the account picture"),
+        }
+    }
+}
+
 /// The sizes Windows 8 to 11 read (`Image<n>`), each mapped to the nearest picture we ship.
 const WINDOWS_SIZES: &[(u32, u32)] = &[
     (32, 48),
@@ -436,7 +510,7 @@ const WINDOWS_SIZES: &[(u32, u32)] = &[
 /// has no supported way in: it shows the default). Linux: AccountsService's icon, which GDM and
 /// the other greeters show.
 fn set_picture(sys: &dyn Sys, name: &str, kind: AccountType) {
-    let set = pictures(kind);
+    let set = pictures(sys, kind);
     let r = match sys.platform() {
         Platform::Windows => {
             let dir = crate::state::machine_dir().join("account-picture");
@@ -1265,6 +1339,10 @@ fn zero(s: &mut String) {
 /// Serve on a thread of its own (a first sign-in runs whole sync rounds, whose futures stay on one
 /// thread), setting the listener up again when it fails.
 pub fn spawn(dir: PathBuf) {
+    let of = dir.clone();
+    std::thread::spawn(move || {
+        renew_pictures(&crate::sys::OsSys::new(), &load_accounts(&of));
+    });
     std::thread::spawn(move || {
         let rt = match tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -1370,6 +1448,39 @@ pub async fn serve_at(dir: PathBuf, name: String) -> Result<()> {
 mod tests {
     use super::*;
     use crate::sys::FakeSys;
+
+    #[test]
+    fn windows_accounts_with_the_glossy_picture_get_the_flat_one() {
+        let made = |account: &str| Created {
+            account: account.into(),
+            end_user_id: uuid::Uuid::nil(),
+            username: account.into(),
+            account_type: AccountType::Standard,
+            created_at: Utc::now(),
+            last_signin_at: None,
+            work_account: false,
+        };
+        let picture = crate::state::machine_dir().join("account-picture/mydm-192.png");
+        let ask = "powershell.exe -NoProfile -NonInteractive -Command $old";
+        // The person's own picture, or the flat one already: nothing is written.
+        let sys = FakeSys::new(Platform::Windows);
+        sys.answer(ask, 0, "");
+        renew_pictures(&sys, &[made("jane")]);
+        assert_eq!(sys.commands.lock().unwrap().len(), 1);
+        assert!(sys.read(&picture).unwrap().is_none());
+        // MyDM's glossy one: replaced.
+        sys.answer(ask, 0, "glossy\r\n");
+        renew_pictures(&sys, &[made("jane")]);
+        assert_eq!(
+            sys.read(&picture).unwrap().unwrap(),
+            include_bytes!("../../../ui/assets/mydm-account-flat-192.png")
+        );
+        // Linux keeps the glossy pictures.
+        let sys = FakeSys::new(Platform::Linux);
+        renew_pictures(&sys, &[made("jane")]);
+        assert!(sys.commands.lock().unwrap().is_empty());
+        assert_eq!(pictures(&sys, AccountType::Standard)[1].1, PICTURES[1].1);
+    }
 
     #[test]
     fn linux_accounts_get_the_mydm_picture_where_accountsservice_runs() {

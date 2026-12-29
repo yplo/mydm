@@ -164,6 +164,57 @@ pub async fn record_result(
     Ok(n > 0)
 }
 
+/// Until when a `network_boot_once` that was not taken back may still make this device start from
+/// the network: the agent takes the entry out itself then.
+pub async fn network_start_until(
+    conn: &mut PgConnection,
+    device_id: Uuid,
+) -> sqlx::Result<Option<DateTime<Utc>>> {
+    sqlx::query_scalar(
+        "SELECT max(c.expires_at) FROM device_commands c
+          WHERE c.device_id = $1 AND c.type = 'network_boot_once' AND c.params->>'action' = 'set'
+            AND c.status IN ('queued', 'pending', 'done') AND c.expires_at > now()
+            AND NOT EXISTS (SELECT 1 FROM device_commands x
+                             WHERE x.device_id = $1 AND x.type = 'network_boot_once'
+                               AND x.params->>'action' = 'clear' AND x.issued_at >= c.issued_at
+                               AND x.id > c.id)",
+    )
+    .bind(device_id)
+    .fetch_one(conn)
+    .await
+}
+
+/// The reinstall a waiting `network_boot_once` was sent for is over: a device that hasn't fetched
+/// the command doesn't get it any more.
+pub async fn withdraw_network_start(conn: &mut PgConnection, device_id: Uuid) -> sqlx::Result<u64> {
+    Ok(sqlx::query(
+        "UPDATE device_commands SET status = 'expired', result_detail = 'cancelled', result_at = now()
+          WHERE device_id = $1 AND type = 'network_boot_once' AND params->>'action' = 'set'
+            AND status IN ('queued', 'pending')",
+    )
+    .bind(device_id)
+    .execute(conn)
+    .await?
+    .rows_affected())
+}
+
+/// The newest `network_boot_once`, set or clear, for the device page.
+pub async fn last_network_start(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    device_id: Uuid,
+) -> sqlx::Result<Option<DeviceCommand>> {
+    sqlx::query_as(&format!(
+        "SELECT {COLS} FROM device_commands
+          WHERE tenant_id = $1 AND device_id = $2 AND type = 'network_boot_once'
+          ORDER BY issued_at DESC, id DESC LIMIT 1"
+    ))
+    .bind(tenant_id)
+    .bind(device_id)
+    .fetch_optional(pool)
+    .await
+}
+
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct Report {
     pub id: i64,

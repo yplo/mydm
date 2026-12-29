@@ -144,6 +144,12 @@ fn only_system(a: &App, o: &Owners) -> bool {
     o.system && (for_everyone(a) || !own_choice)
 }
 
+/// Only the system account has the setting's MSI: a copy the agent itself put there.
+pub(super) fn only_for_system(sys: &dyn Sys, a: &App) -> bool {
+    let o = owners(sys, a.product_code.as_deref().unwrap_or_default());
+    a.format == "msi" && !o.everyone && only_system(a, &o)
+}
+
 /// The app is there for everyone, whatever the setting says.
 pub(super) fn is_for_everyone(sys: &dyn Sys, a: &App) -> bool {
     if a.format == "msi" {
@@ -199,6 +205,19 @@ fn text(sys: &dyn Sys, key: &str, name: &str) -> Option<String> {
     .filter(|s| !s.is_empty())
 }
 
+/// The products with this upgrade code that are installed for everyone, by product code.
+pub(super) fn versions_for_everyone(sys: &dyn Sys, upgrade_code: &str) -> Vec<String> {
+    let Some(u) = packed(upgrade_code) else {
+        return vec![];
+    };
+    sys.reg_values(&format!(r"{INSTALLER}\UpgradeCodes\{u}"))
+        .unwrap_or_default()
+        .iter()
+        .filter(|p| owners_packed(sys, &p.to_ascii_uppercase()).everyone)
+        .filter_map(|p| unpacked(p))
+        .collect()
+}
+
 /// People's copies of an MSI app: the same product, and other versions of it. Windows ties the
 /// versions of one app together by its upgrade code.
 fn msi_copies(sys: &dyn Sys, code: &str) -> Vec<Copy> {
@@ -230,19 +249,14 @@ fn msi_copies(sys: &dyn Sys, code: &str) -> Vec<Copy> {
     out
 }
 
-/// People's copies of an app with an EXE installer, by its installed name as [`super::detect`]
-/// compares it. Windows only shows them while the person is signed in.
+/// People's copies of an app with an EXE installer, by its installed name as
+/// `mdm_core::installed_name::is_to_remove` compares it, since these may be removed. Windows only
+/// shows them while the person is signed in.
 fn exe_copies(sys: &dyn Sys, a: &App) -> Vec<Copy> {
-    let Some(want) = a.display_name.as_deref().map(str::to_lowercase) else {
+    let Some(want) = a.display_name.as_deref() else {
         return vec![];
     };
-    let same = |name: &str| {
-        let n = name.to_lowercase();
-        n == want
-            || (a.display_prefix
-                && n.strip_prefix(&want)
-                    .is_some_and(|r| r.starts_with([' ', '(', '[', '-'])))
-    };
+    let same = |name: &str| mdm_core::installed_name::is_to_remove(want, a.display_prefix, name);
     let mut out = vec![];
     for sid in sys.reg_subkeys("HKU").unwrap_or_default() {
         if !is_person(&sid) {
@@ -747,6 +761,25 @@ mod tests {
         v["install_scope"] = json!("package");
         assert_eq!(apply(&sys, &v, None).state, SettingState::Compliant);
         assert!(sys.ran().is_empty());
+    }
+
+    #[test]
+    fn a_persons_other_version_or_edition_is_no_copy() {
+        let sys = FakeSys::new(Platform::Windows);
+        let base = format!(r"HKU\{ANNA}\Software\Microsoft\Windows\CurrentVersion\Uninstall");
+        for (k, name) in [
+            ("P", "Python 3.14.11 (64-bit)"),
+            ("Q", "Python 3.14 (64-bit)"),
+        ] {
+            set(&sys, &format!(r"{base}\{k}"), "DisplayName", name);
+            set(&sys, &format!(r"{base}\{k}"), "DisplayVersion", k);
+        }
+        let a = super::super::probe("exe", None, None, Some("Python 3.14".into()), true);
+        let found: Vec<_> = exe_copies(&sys, &a)
+            .into_iter()
+            .map(|c| c.version)
+            .collect();
+        assert_eq!(found, [Some("Q".to_string())]);
     }
 
     #[test]

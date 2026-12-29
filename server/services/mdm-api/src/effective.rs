@@ -21,11 +21,14 @@ use mdm_core::{
         merge, split_type, GroupManifest, MergedSetting, PolicyRef, PolicyVersion, Scope, Setting,
     },
 };
-use mdm_db::{commands, devices, groups, policies};
+use mdm_db::{
+    commands, devices, groups, policies,
+    user_groups::{GroupRef, Holder},
+};
 use mdm_http::{ApiError, ApiResult};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use uuid::Uuid;
 
 #[derive(Deserialize)]
@@ -33,9 +36,14 @@ pub struct EffectiveQuery {
     /// `windows`, `linux` or `android`; default: the platform most of the group's devices run.
     #[serde(default)]
     platform: Option<String>,
+    /// IDs of user groups, comma-separated: merge their policies too, as the devices whose person
+    /// is in exactly these groups do. One of the sets in `devices.expected`, otherwise 404.
+    #[serde(default)]
+    user_groups: Option<String>,
 }
 
 /// One assigned policy version as the manifest names it.
+#[derive(Clone)]
 struct Source {
     /// The user group it comes through; `None`: the device's own group.
     user_group: Option<mdm_db::user_groups::GroupRef>,
@@ -47,6 +55,7 @@ struct Source {
 
 /// What the latest signed manifests of one or more groups assign, read back from the stored
 /// envelopes.
+#[derive(Clone)]
 struct Assigned {
     /// Of the first group's manifest (a device's own group).
     revision: i64,
@@ -63,14 +72,20 @@ fn payload<T: serde::de::DeserializeOwned>(env: Value) -> ApiResult<T> {
     parse_payload(&bytes).map_err(|e| ApiError::Internal(e.into()))
 }
 
-/// The assignments of all these groups together, as an agent in them merges them: a policy
-/// version in two of them counts once, at its highest priority.
+/// The assignments of all these groups together, as an agent in them merges them.
 async fn assigned_of(st: &AppState, groups: &[Uuid]) -> ApiResult<Option<Assigned>> {
-    let mut out: Option<Assigned> = None;
+    let mut found = Vec::new();
     for g in groups {
-        let Some(a) = assigned(st, *g).await? else {
-            continue;
-        };
+        found.extend(assigned(st, *g).await?);
+    }
+    Ok(combine(found))
+}
+
+/// Several groups' assignments as one: a policy version in two of them counts once, at its
+/// highest priority.
+fn combine(groups: impl IntoIterator<Item = Assigned>) -> Option<Assigned> {
+    let mut out: Option<Assigned> = None;
+    for a in groups {
         let Some(all) = &mut out else {
             out = Some(a);
             continue;
@@ -87,7 +102,69 @@ async fn assigned_of(st: &AppState, groups: &[Uuid]) -> ApiResult<Option<Assigne
             }
         }
     }
-    Ok(out)
+    out
+}
+
+/// The merged hashes one request needs on one platform: each group's assignments are read once
+/// and each set of groups is merged once, however many devices are in it.
+struct Merges<'a> {
+    st: &'a AppState,
+    platform: Platform,
+    assigned: HashMap<Uuid, Option<Assigned>>,
+    hashes: HashMap<Vec<Uuid>, Option<String>>,
+}
+
+impl<'a> Merges<'a> {
+    fn new(st: &'a AppState, platform: Platform) -> Self {
+        Self {
+            st,
+            platform,
+            assigned: HashMap::new(),
+            hashes: HashMap::new(),
+        }
+    }
+
+    /// The hash a device in these groups should report; `None`: none of them assigns anything.
+    async fn sha256(&mut self, groups: &[Uuid]) -> ApiResult<Option<String>> {
+        // Groups without a signed manifest add nothing, so sets that differ only in them are one.
+        let unread: Vec<Uuid> = groups
+            .iter()
+            .copied()
+            .filter(|g| !self.assigned.contains_key(g))
+            .collect();
+        for g in unread {
+            let a = assigned(self.st, g).await?;
+            self.assigned.insert(g, a);
+        }
+        let mut key: Vec<Uuid> = groups
+            .iter()
+            .copied()
+            .filter(|g| matches!(self.assigned.get(g), Some(Some(_))))
+            .collect();
+        key.sort_unstable();
+        key.dedup();
+        if let Some(sha) = self.hashes.get(&key) {
+            return Ok(sha.clone());
+        }
+        let all = combine(
+            key.iter()
+                .filter_map(|g| self.assigned.get(g).cloned().flatten()),
+        );
+        let sha = match all {
+            Some(a) => {
+                let versions: Vec<PolicyVersion> =
+                    a.sources.into_iter().map(|s| s.version).collect();
+                Some(
+                    merge(&a.refs, &versions, self.platform)
+                        .sha256()
+                        .map_err(|e| ApiError::Internal(e.into()))?,
+                )
+            }
+            None => None,
+        };
+        self.hashes.insert(key, sha.clone());
+        Ok(sha)
+    }
 }
 
 async fn assigned(st: &AppState, group_id: Uuid) -> ApiResult<Option<Assigned>> {
@@ -305,10 +382,12 @@ pub struct HeldDevice {
     pub last_report_at: Option<DateTime<Utc>>,
 }
 
-/// The devices that report one merged policy hash (`null`: not reported).
+/// The devices that report one merged policy hash (`null`: not reported). A hash that is right
+/// for some devices and not for others (they left a user group) has an entry for each.
 #[derive(Serialize)]
 pub struct Held {
     pub merged_policy_sha256: Option<String>,
+    /// These devices hold what they should.
     pub current: bool,
     pub count: usize,
     /// Only with `device.view`.
@@ -316,13 +395,41 @@ pub struct Held {
     pub devices: Option<Vec<HeldDevice>>,
 }
 
-/// Which merged policy the group's devices hold.
+/// The groups some devices get policies from: their device group and the user groups of their
+/// device user (docs/design/user-groups.md).
+#[derive(Serialize)]
+pub struct GroupSet {
+    /// `null`: devices without a group.
+    pub device_group: Option<GroupRef>,
+    /// Empty: the device group's policies only.
+    pub user_groups: Vec<GroupRef>,
+    /// Devices in exactly these groups.
+    pub count: usize,
+}
+
+/// A merged policy that some of the devices should hold.
+#[derive(Serialize)]
+pub struct ExpectedPolicy {
+    /// `null`: nothing is assigned to these devices.
+    pub sha256: Option<String>,
+    pub count: usize,
+    pub in_sync: usize,
+    pub not_yet_applied: usize,
+    pub not_reported: usize,
+    /// The sets of groups that add up to it, the one with the most devices first.
+    pub groups: Vec<GroupSet>,
+}
+
+/// Which merged policy the group's devices hold. A device is measured against the merge of every
+/// group it gets policies from.
 #[derive(Serialize)]
 pub struct Holding {
     pub in_sync: usize,
     pub not_yet_applied: usize,
     pub not_reported: usize,
     pub held: Vec<Held>,
+    /// The different merged policies the devices should hold, the one for the most devices first.
+    pub expected: Vec<ExpectedPolicy>,
 }
 
 /// Answer of `GET /api/v1/device-groups/{id}/effective-policy`.
@@ -332,6 +439,8 @@ pub struct GroupEffective {
     pub explained: Explained,
     pub group_id: Uuid,
     pub group_name: Option<String>,
+    /// The user groups merged in, as asked for with `?user_groups=`.
+    pub with_user_groups: Vec<GroupRef>,
     /// Devices per platform.
     pub device_counts: BTreeMap<String, i64>,
     pub devices: Holding,
@@ -551,111 +660,145 @@ pub async fn group_effective(
             .find_map(|(p, _)| p.parse().ok())
             .unwrap_or(Platform::Windows),
     };
-    let (explained, expected) = match assigned(&st, group_id).await? {
-        Some(a) => {
-            let (v, sha) = explain(&a, platform, &policy_names(&st).await?, None)?;
-            (v, Some(sha))
-        }
-        None => (empty(platform), None),
-    };
+    let holders = mdm_db::user_groups::holders(
+        &st.pool,
+        st.tenant_id,
+        platform.as_str(),
+        Some(group_id),
+        None,
+    )
+    .await?;
+    // Only a set that one of these devices has, so a caller limited to this device group can't
+    // read the policies of any other user group.
+    let with = parse_ids(q.user_groups.as_deref().unwrap_or(""))?;
+    if !with.is_empty() && !holders.iter().any(|h| h.user_groups == with) {
+        return Err(ApiError::NotFound);
+    }
+    let merged: Vec<Uuid> = std::iter::once(group_id)
+        .chain(with.iter().copied())
+        .collect();
+    let mut with_user_groups = Vec::with_capacity(with.len());
+    for g in with {
+        with_user_groups.extend(mdm_db::user_groups::name(&st.pool, st.tenant_id, g).await?);
+    }
     Ok(Json(GroupEffective {
-        explained,
+        explained: explain_groups(&st, &merged, platform).await?,
         group_id,
         group_name: group_name(&st, group_id).await?,
+        with_user_groups,
         device_counts: counts.into_iter().collect(),
-        devices: holding(&st, group_id, platform, expected.as_deref()).await?,
+        devices: holding(&st, holders, platform).await?,
     }))
 }
 
-/// The hash of the merged policy that a group's devices of one platform should hold; `None`:
-/// nothing is assigned. The device list's `policy` filter compares with it, so it lists exactly
-/// what [`holding`] counts.
-pub async fn expected_sha(
-    st: &AppState,
-    group_id: Uuid,
-    platform: Platform,
-) -> ApiResult<Option<String>> {
-    match assigned(st, group_id).await? {
-        Some(a) => Ok(Some(explain(&a, platform, &BTreeMap::new(), None)?.1)),
-        None => Ok(None),
-    }
+/// Comma-separated ids, sorted as the device's groups are.
+fn parse_ids(list: &str) -> ApiResult<Vec<Uuid>> {
+    let mut ids = list
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            s.parse()
+                .map_err(|_| ApiError::BadRequest("user_groups must be a list of IDs".into()))
+        })
+        .collect::<ApiResult<Vec<Uuid>>>()?;
+    ids.sort_unstable();
+    ids.dedup();
+    Ok(ids)
 }
 
-/// The devices of a group and platform that also get user groups' policies, with the hash of what
-/// each should hold instead of the group's own.
-pub async fn expected_by_person(
+/// The hash of the merged policy that a group's devices of one platform should hold (`None`:
+/// nothing is assigned), and the hash each device that also gets user groups' policies should
+/// hold instead. The device list's `policy` filter compares with them, so it lists exactly what
+/// [`holding`] counts.
+pub async fn expected_hashes(
     st: &AppState,
     group_id: Uuid,
     platform: Platform,
-) -> ApiResult<BTreeMap<Uuid, String>> {
+) -> ApiResult<(Option<String>, BTreeMap<Uuid, String>)> {
+    let mut merges = Merges::new(st, platform);
+    let own = merges.sha256(&[group_id]).await?;
+    let mut by_person = BTreeMap::new();
     let rows =
         mdm_db::user_groups::by_device(&st.pool, st.tenant_id, group_id, platform.as_str()).await?;
-    let mut known: BTreeMap<Vec<Uuid>, Option<String>> = BTreeMap::new();
-    let mut out = BTreeMap::new();
     for (device, theirs) in rows {
-        let sha = match known.get(&theirs) {
-            Some(s) => s.clone(),
-            None => {
-                let groups: Vec<Uuid> = std::iter::once(group_id).chain(theirs.clone()).collect();
-                let s = match assigned_of(st, &groups).await? {
-                    Some(a) => Some(explain(&a, platform, &BTreeMap::new(), None)?.1),
-                    None => None,
-                };
-                known.insert(theirs, s.clone());
-                s
-            }
-        };
-        if let Some(s) = sha {
-            out.insert(device, s);
+        let set: Vec<Uuid> = std::iter::once(group_id).chain(theirs).collect();
+        if let Some(sha) = merges.sha256(&set).await? {
+            by_person.insert(device, sha);
         }
     }
-    Ok(out)
+    Ok((own, by_person))
 }
 
 /// Devices listed per merged policy hash, at most this many each.
 const HOLDING_LIST_MAX: usize = 50;
 
-/// Which merged policy the group's devices of one platform hold: counts in sync, not yet
-/// applied and not reported, and one entry per reported hash (the current one first, then the
-/// most held). Device names only with `device.view`; the counts need only `group.view`.
-async fn holding(
+/// Devices in one set of groups, compared with the hash they should hold.
+struct Tally {
+    sha256: Option<String>,
+    in_sync: usize,
+    not_yet_applied: usize,
+    not_reported: usize,
+}
+
+/// Which merged policy these devices of one platform hold: counts in sync, not yet applied and
+/// not reported, what they should hold with the groups it comes from, and one entry per reported
+/// hash (current ones first, then the most held). Device names only with `device.view`; the
+/// counts need only `group.view`.
+pub(crate) async fn holding(
     st: &AppState,
-    group_id: Uuid,
+    devices: Vec<Holder>,
     platform: Platform,
-    expected: Option<&str>,
 ) -> ApiResult<Holding> {
-    type Row = (Uuid, Option<String>, Option<String>, Option<DateTime<Utc>>);
-    let rows: Vec<Row> = sqlx::query_as(
-        "SELECT id, hostname, merged_policy_sha256, last_report_at FROM devices
-              WHERE tenant_id = $1 AND device_group_id = $2 AND platform = $3
-                AND status <> 'retired'
-              ORDER BY hostname NULLS LAST, id",
-    )
-    .bind(st.tenant_id)
-    .bind(group_id)
-    .bind(platform.as_str())
-    .fetch_all(&st.pool)
-    .await?;
-    let own = expected_by_person(st, group_id, platform).await?;
-    let names = rbac::grants("device.view");
-    let (mut in_sync, mut behind, mut unreported) = (0, 0, 0);
-    let mut by_hash: BTreeMap<Option<String>, Vec<HeldDevice>> = BTreeMap::new();
-    for (id, hostname, sha, last_report_at) in rows {
-        match (&sha, own.get(&id).map(String::as_str).or(expected)) {
-            (None, _) => unreported += 1,
-            (Some(h), Some(e)) if h == e => in_sync += 1,
-            _ => behind += 1,
-        }
-        by_hash.entry(sha).or_default().push(HeldDevice {
-            id,
-            hostname,
-            last_report_at,
-        });
+    let no_group = if devices.iter().any(|d| d.device_group_id.is_none()) {
+        mdm_db::root_policy::policy_group(&st.pool, st.tenant_id, None).await?
+    } else {
+        None
+    };
+    let mut merges = Merges::new(st, platform);
+    let distinct: BTreeSet<(Option<Uuid>, Vec<Uuid>)> = devices
+        .iter()
+        .map(|d| (d.device_group_id, d.user_groups.clone()))
+        .collect();
+    let mut sets: BTreeMap<(Option<Uuid>, Vec<Uuid>), Tally> = BTreeMap::new();
+    for set in distinct {
+        let own = set.0.or(no_group);
+        let groups: Vec<Uuid> = own.into_iter().chain(set.1.iter().copied()).collect();
+        let tally = Tally {
+            sha256: merges.sha256(&groups).await?,
+            in_sync: 0,
+            not_yet_applied: 0,
+            not_reported: 0,
+        };
+        sets.insert(set, tally);
     }
+    let names = rbac::grants("device.view");
+    let mut by_hash: BTreeMap<(Option<String>, bool), Vec<HeldDevice>> = BTreeMap::new();
+    for d in devices {
+        let mut current = false;
+        if let Some(t) = sets.get_mut(&(d.device_group_id, d.user_groups)) {
+            current = d.merged_policy_sha256.is_some() && d.merged_policy_sha256 == t.sha256;
+            if current {
+                t.in_sync += 1;
+            } else if d.merged_policy_sha256.is_none() {
+                t.not_reported += 1;
+            } else {
+                t.not_yet_applied += 1;
+            }
+        }
+        by_hash
+            .entry((d.merged_policy_sha256, current))
+            .or_default()
+            .push(HeldDevice {
+                id: d.id,
+                hostname: d.hostname,
+                last_report_at: d.last_report_at,
+            });
+    }
+    let expected = expected_policies(st, sets).await?;
     let mut held: Vec<(bool, usize, Held)> = by_hash
         .into_iter()
-        .map(|(sha, list)| {
-            let current = sha.is_some() && sha.as_deref() == expected;
+        .map(|((sha, current), list)| {
             let count = list.len();
             let devices = names.then(|| list.into_iter().take(HOLDING_LIST_MAX).collect());
             let v = Held {
@@ -667,7 +810,7 @@ async fn holding(
             (current, count, v)
         })
         .collect();
-    // Current first, then the most held; not reported (no hash) last.
+    // Current ones first, then the most held; not reported (no hash) last.
     held.sort_by(|a, b| {
         b.0.cmp(&a.0)
             .then(
@@ -678,11 +821,59 @@ async fn holding(
             .then(b.1.cmp(&a.1))
     });
     Ok(Holding {
-        in_sync,
-        not_yet_applied: behind,
-        not_reported: unreported,
+        in_sync: expected.iter().map(|e| e.in_sync).sum(),
+        not_yet_applied: expected.iter().map(|e| e.not_yet_applied).sum(),
+        not_reported: expected.iter().map(|e| e.not_reported).sum(),
         held: held.into_iter().map(|(_, _, v)| v).collect(),
+        expected,
     })
+}
+
+/// The sets of groups by the merged policy they add up to, with the groups' names.
+async fn expected_policies(
+    st: &AppState,
+    sets: BTreeMap<(Option<Uuid>, Vec<Uuid>), Tally>,
+) -> ApiResult<Vec<ExpectedPolicy>> {
+    if sets.is_empty() {
+        return Ok(vec![]);
+    }
+    let names = groups::names(&st.pool, st.tenant_id).await?;
+    let named = |id: Uuid| GroupRef {
+        id,
+        name: names
+            .get(&id)
+            .cloned()
+            .unwrap_or_else(|| "(deleted group)".into()),
+    };
+    let mut by_sha: BTreeMap<Option<String>, ExpectedPolicy> = BTreeMap::new();
+    for ((own, theirs), t) in sets {
+        let count = t.in_sync + t.not_yet_applied + t.not_reported;
+        let e = by_sha
+            .entry(t.sha256.clone())
+            .or_insert_with(|| ExpectedPolicy {
+                sha256: t.sha256,
+                count: 0,
+                in_sync: 0,
+                not_yet_applied: 0,
+                not_reported: 0,
+                groups: vec![],
+            });
+        e.count += count;
+        e.in_sync += t.in_sync;
+        e.not_yet_applied += t.not_yet_applied;
+        e.not_reported += t.not_reported;
+        e.groups.push(GroupSet {
+            device_group: own.map(named),
+            user_groups: theirs.into_iter().map(&named).collect(),
+            count,
+        });
+    }
+    let mut out: Vec<ExpectedPolicy> = by_sha.into_values().collect();
+    for e in &mut out {
+        e.groups.sort_by_key(|g| std::cmp::Reverse(g.count));
+    }
+    out.sort_by_key(|e| std::cmp::Reverse(e.count));
+    Ok(out)
 }
 
 /// `GET /devices/{id}/effective-policy`: what the device should hold, each setting traced to its

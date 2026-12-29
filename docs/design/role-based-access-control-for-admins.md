@@ -27,7 +27,7 @@ Every admin action in the console and API is checked against a permission, and e
 - API tokens for scripts and integrations get their own role and scope, an expiry date, and can be revoked.
 - **Break-glass:** one local owner account with a long random password kept offline, usable when the identity provider is down. Every sign-in with it alerts all owners.
 
-**Approvals (four-eyes):** selected permissions need a second admin to approve before they run: publishing to the broad ring, wiping devices, bulk actions over 50 devices, viewing admin passwords for admin accounts, and changing roles. The requester can't approve their own request. Owners choose which permissions need approval.
+**Approvals (four-eyes):** selected permissions need a second admin to approve before they run: publishing to the broad ring, wiping devices, bulk actions over 50 devices, viewing admin passwords for admin accounts, and changing roles. The requester can't approve their own request. Owners choose which permissions need approval. Changing roles and giving rights: [a second admin for roles](#build-spec-a-second-admin-for-roles).
 
 **Guard rails:**
 
@@ -44,6 +44,14 @@ Every admin action in the console and API is checked against a permission, and e
 - [Build spec: custom roles](#build-spec-custom-roles)
 - [Build spec: break-glass owner account](#build-spec-break-glass-owner-account)
 - [Build spec: signing in as another account](#build-spec-signing-in-as-another-account)
+- [Build spec: signing in the command line](#build-spec-signing-in-the-command-line)
+- [Build spec: a second admin for roles](#build-spec-a-second-admin-for-roles)
+  - [What waits for a second admin](#what-waits-for-a-second-admin)
+  - [How a role request goes](#how-a-role-request-goes)
+  - [Who may ask and approve](#who-may-ask-and-approve)
+  - [The emergency account while the setting is on](#the-emergency-account-while-the-setting-is-on)
+  - [Turning it on and off](#turning-it-on-and-off)
+  - [What it doesn't prevent](#what-it-doesnt-prevent)
 <!-- toc:end -->
 
 ## Build spec: custom roles
@@ -62,7 +70,7 @@ Status: approved by the owner 6 Dec 2026; merged 7 Dec 2026 (security path: RBAC
 - Owner-only permissions can't go into a custom role: `role.manage`, `key.manage`, `setting.edit_security`, `server.update` and `token.manage`. The last one covers accounts, API tokens and single sign-on, so whoever holds it could make an account an Owner or reset an Owner's password. The rule in the code is general (`rbac::assignable`): a custom role may hold only what some built-in role other than Owner holds, checked when the role is stored and again whenever it is used. So no custom role is equivalent to Owner, and the last-Owner rules stay as they are.
 - Permissions are picked from the catalogue the server knows (`GET /api/v1/permissions`: every permission `required()` uses, with its area and plain words); unknown names are refused.
 - A role in use (by an account, token or mapping) can't be deleted; the answer lists who uses it.
-- Editing a role ends the sessions of the accounts holding it (as a role change on an account does today) and is audited with the permissions added and removed. Four-eyes approval of role changes comes with the approvals work, not here.
+- Editing a role ends the sessions of the accounts holding it (as a role change on an account does today) and is audited with the permissions added and removed. A second admin approves changes of roles where `roles.two_admin` is on ([below](#build-spec-a-second-admin-for-roles)).
 
 **API:** `GET/POST /api/v1/roles` (built-in and custom, with their permissions), `GET/PATCH/DELETE /api/v1/roles/{key}`, `GET /api/v1/roles/{key}/history`, `GET /api/v1/permissions`. Everything that takes a role today (accounts, API tokens, identity-provider mappings, account CSV import) also takes a custom role's key.
 
@@ -139,6 +147,21 @@ security). `GET|POST|DELETE /api/v1/break-glass`, `POST /api/v1/break-glass/pass
 **Upgrade.** Existing installations get nothing by themselves. The console suggests making the account while there is none,
 and then taking `MDM_ADMIN_TOKENS` out of the environment. An older release ignores the new columns: there the account
 would be a normal local Owner that is asked to set up a second step, so remove it before rolling back.
+
+**Starting without a bootstrap token** (built 25 Dec 2026, branch `feature/key-reminders`; security path: sign-in, the
+owner reviews the code). `MDM_ADMIN_TOKENS` was required, although the page above told Owners to take it out.
+Now it is optional; a token shorter than 32 characters still stops the start. With no token, `mdm-api` checks at its start,
+after the first-run wizard was opened or closed, that somebody can sign in (`mdm-api/src/way_in.rs` `check`):
+
+- the emergency account, enabled (it needs neither a second step nor the KEK), or
+- an enabled local Owner account, with `MDM_KEK` set (second factors are sealed under it). One that must use its
+  security key counts only with `MDM_CONSOLE_URL` set, or
+- the wizard is open, with its setup code from the log or `MDM_SETUP_CODE`, and `MDM_KEK` set.
+
+Otherwise the start fails with what to set. Single sign-on Owners don't count: the identity provider may be down, and the
+server can't know who still has the role there. A locked account counts, since the lock ends by itself. Nothing is let in
+because the list is empty: a caller's token then matches nothing. The emergency account can't be removed while it is the
+only one of these left. Test: `mdm-device/tests/way_in_flow.rs`.
 
 **Tests.** Sign-in with single sign-on broken and with second factors required; wrong passwords don't lock it; the warning
 reaches every Owner and only a normal Owner account confirms it; step-up actions refuse it; a replaced password and its
@@ -243,3 +266,209 @@ up a second step and lets the person skip. **Don't ask me again** keeps that cho
 (`admin_users.second_factor_prompt_off`). It counts only while skipping is allowed: once two-step sign-in is required,
 for everyone or through a security key for the account, the person has to set one up. Resetting the account's password
 clears the choice. A second step can be set up at any time under **Your account**.
+
+## Build spec: signing in the command line
+
+Status: built on branch `feature/mydmctl-single-sign-on` (25 Dec 2026); security path (console sign-in): the owner's
+review is needed before the merge.
+Code: `mdm-api/src/cli_signin.rs`, `mdm_db::cli_signin`, migration `20261228000400`, `mydmctl` in
+`server/tools/mdmctl/src/cli/browser_login.rs`, console `console/src/cliSignIn.tsx`, tests
+`mdm-device/tests/cli_sign_in_flow.rs` and `mdmctl/tests/cli.rs`.
+
+**Goal.** `mydmctl login --sso` signs in people whose sign-in the command line can't do itself: an identity provider
+(OpenID Connect or SAML) or a security key. It works over SSH and on machines without a browser.
+
+**How.** The command line asks the server for a request and prints an address and a code. The person opens the address
+in any browser, signs in to the console as always, compares the code and approves. The command line then collects a
+console session. The identity provider learns nothing about the command line and needs no new registration, and every
+way to sign in to the console works, now and later.
+
+```mermaid
+sequenceDiagram
+    participant C as mydmctl
+    participant S as mdm-api
+    participant P as Person in the console
+    C->>C: make a secret, keep it
+    C->>S: POST /auth/command-line (hash of the secret, computer, system)
+    S-->>C: request ID, code, console address
+    C-->>P: address and code, shown in the terminal
+    P->>S: sign in to the console as always
+    S-->>P: code, computer, system, address of the request
+    P->>S: approve (or deny)
+    loop every 3 seconds
+        C->>S: POST /auth/command-line/token (request ID, secret)
+    end
+    S-->>C: console session, once
+```
+
+A request (`cli_sign_ins.status`; `mdm_db::cli_signin` `start`, `decide` and `collect`):
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending: mydmctl login --sso
+    pending --> approved: Approve
+    pending --> denied: Deny
+    approved --> collected: mydmctl shows its secret within 2 minutes
+    pending --> [*]: 10 minutes over
+    approved --> [*]: 2 minutes over, or the approving session ended
+    denied --> [*]
+    collected --> [*]: session signed out, ended or run out
+```
+
+**Why a stolen or forged link is worth nothing**
+
+- The secret never leaves the `mydmctl` process; the server holds its SHA-256. Who has the address, the code or the
+  request ID can't collect the session. An unknown request and a wrong secret get the same bare 404, counted as a failed
+  sign-in, and change nothing.
+- Opening the address approves nothing. The danger left is that someone sends the address of their own request to an
+  administrator, as in every sign-in of this kind. So the page says what approving gives, shows the address the
+  request came from as the server saw it, warns when that isn't the browser's own, marks the computer's name as the
+  command line's own claim, and the button works only after the person ticks that their own terminal shows the code.
+- The code stands behind the `#` of the address, so opening it sends the code to no server or proxy, and it is not in
+  the audit log. The secret and the session travel only in request and answer bodies.
+- The page does nothing inside a frame of another site.
+- One use, 10 minutes to approve, 2 minutes to collect. At most 10 open requests from one address and 1000 in all, on
+  top of the limits per address in [security-design.md](security-design.md).
+
+**Who can approve.** A person signed in to the console with their own account, whatever their role. Not an API or
+bootstrap token, not the emergency account (`break_glass::normal_account`), not a session with another account's
+rights (`impersonate::refused`), and not a session that itself came from here: a command line could otherwise prolong
+itself for ever.
+
+**What the command line gets.** A session like the console's: the person's subject, role and device groups, copied from the
+approving session when the command line collects it, and only while that session is live and its local account enabled.
+It lasts `auth.session_hours` and follows `auth.idle_minutes`, ends with `mydmctl logout`, and ends by itself wherever the
+person's sessions are ended (account disabled, role or password changed, custom role removed). Signing out of the
+console doesn't end it. The person sees their signed-in command lines under **Your account** and on the approval page,
+and can end each there.
+
+**Setting.** `auth.command_line_sign_in` (Owner, on). It gives nobody a right they don't have, and accounts without a
+security key could use `mydmctl login` before. Off, new requests are refused; sessions already collected go on.
+
+**Audit.** `cli_sign_in.approved` and `cli_sign_in.denied` (computer, system, address of the request and of the person),
+`admin.sign_in` with `method: command_line`, `cli_sign_in.ended`. Starting a request is not audited: anyone can do it,
+and nothing comes of it.
+
+**API:** `POST /api/v1/auth/command-line` and `POST /api/v1/auth/command-line/token` (public, rate limited),
+`GET|POST /api/v1/me/command-line/requests/{code}`, `GET /api/v1/me/command-line`,
+`DELETE /api/v1/me/command-line/sessions/{id}`.
+
+## Build spec: a second admin for roles
+
+Status: built 27 Dec 2026 on `feature/role-change-approval`; **security path (RBAC), waits for the
+owner's review**. Code: `mdm-api/src/role_approval.rs`, `mdm_db::role_requests` (table
+`role_requests`, migration `20270101000600`), console `roleRequests.tsx`, `mydmctl roles
+requests|approve|deny`; test `mdm-device/tests/role_approval_flow.rs`. No agent, device API or signed
+format changes.
+
+The server setting `roles.two_admin` (Owner only, **off by default**) turns every change that gives
+somebody more rights into a request. One Owner asks, a different Owner approves, and only then does the
+server do it, with the same functions as without the setting. `roles.request_hours` (24, 1 to 168) says
+how long a request waits.
+
+### What waits for a second admin
+
+| Change | Waits | At once |
+| --- | --- | --- |
+| Custom role | making, changing and deleting one | saving it unchanged |
+| Console account | making or importing accounts; a role with a permission the old one lacks; more device groups; enabling a disabled account; another Owner's new password | a weaker role, fewer device groups, disabling, deleting, name and security key; a new password for anyone but another Owner |
+| API token | making one | revoking |
+| Single sign-on (OpenID Connect and SAML) | every save | |
+
+Locking only custom roles would leave three ways around it, so those are covered too: an account with a
+stronger role, an API token, and a group of the identity provider mapped to a role (or another identity
+provider altogether). Another Owner's password counts because whoever sets it could sign in as that Owner
+and approve their own requests. Changing a role waits even when it only loses permissions: what a role
+is named and says is what other Owners rely on when they give it to people. Taking rights from a person
+never waits, since that is what one does first when an account is misused.
+
+The endpoints stay as they are. With the setting on they answer `202` with `{"request": …}` instead of
+the role, account, token or provider; with it off nothing changes. New routes, all `role.manage`
+(Owners): `GET /api/v1/role-requests[?open=true]`, `POST /api/v1/role-requests/{id}/approve` with
+`{"digest": …}` and `POST /api/v1/role-requests/{id}/deny` (whoever asked withdraws it that way).
+
+### How a role request goes
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> pending: an Owner asks
+  [*] --> emergency: done at once with the emergency account
+  pending --> done: a different Owner approves
+  pending --> failed: it can't be done any more
+  pending --> stale: the role, account or provider changed
+  pending --> denied: a different Owner refuses
+  pending --> withdrawn: the requester withdraws it
+  pending --> expired: nobody decided in time
+```
+
+(`role_approval.rs` `gate`, `approve`, `deny` and `expire`, which runs every minute and before each new
+request.)
+
+- **Exactly what was asked for.** The row holds the change with every default written out, and a SHA-256
+  digest over its canonical JSON. The approver sees it in words and sends the digest back.
+- **Tried first.** A change that would be refused is refused when it is asked for: the server does it in a
+  transaction and rolls back.
+- **Checked again.** The row also holds the versions of the custom roles it gives, the account's name, role,
+  device groups and whether it is disabled, or when the provider was last changed. If any of that is
+  different at the approval, or whoever asked is no longer an Owner, the request closes as `stale`.
+  Otherwise the change runs through the same checks as without the setting: assignable permissions, a role
+  in use, a taken name, the last Owner.
+- **Once.** The change, the status `done` and the audit entries are one transaction under a lock on the row.
+- **Secrets.** A new password, a token's secret and a client secret are never in what a request shows.
+  The row keeps only the Argon2id or token hash, or the secret sealed under the KEK, and the digest covers
+  it, so it can't be swapped. It is deleted when the request closes, however it closes. While a sealed one
+  waits, its key-encryption key counts as needed ([What is sealed under the KEK](key-inventory-and-rotation.md#what-is-sealed-under-the-kek)).
+  A switch to the client certificate names the client key the provider accepted when it was asked for, and
+  fails when another key is active at the approval. A token's secret
+  and an import's first passwords are shown once, to the person who asks, and work only after the
+  approval. A token's lifetime starts then.
+- While a request with a secret waits, the same change can't be asked for again: only one of the two
+  secrets could work. Withdraw it first.
+
+### Who may ask and approve
+
+Both need a person signed in with their own normal account (`break_glass::normal_account`). API tokens,
+the bootstrap token and the emergency account can do neither, since one person could hold them beside
+their own account. The requester is known by account ID and by name in the audit log. A session as another
+account can't decide anything (`impersonate::refused`).
+
+Audit entries: `role_request.create`, `.approve`, `.denied`, `.withdrawn`, `.stale`, `.failed`, `.expired`
+(by `system`) and `.emergency`. The entry of the change itself (`role.update`, `user.create`, …) names the
+approver as the actor and carries `requested_by` and `request_id`. Log forwarding sends the requests as
+warnings.
+
+### The emergency account while the setting is on
+
+It must still bring back a way to sign in when no second Owner can be reached. So accounts and single
+sign-on changes made with it are done at once, listed as `emergency`, and their audit entries carry
+`without_second_admin`; every Owner sees the warning about its use anyway. It can't change custom roles,
+make API tokens or import accounts.
+
+One Owner who holds its sheet could therefore do without the other. While the setting is on, **making the
+emergency account and replacing its password are refused**. Make it first, and let the other Owner see the
+sheet go into the safe. After it was used, turn the setting off together, replace the password and turn
+the setting on again.
+
+### Turning it on and off
+
+- **On** only while two enabled, normal Owner accounts exist (people who signed in as Owner through single
+  sign-on in the last 30 days count).
+- **Off** needs another Owner's approval through the settings requests, whatever `settings.two_admin` says,
+  and a normal account on both sides. While the person asking is the only Owner there is, it applies at
+  once, also with `settings.two_admin` on, so nobody is locked out.
+- A change nobody could approve is refused with that advice, instead of waiting for nothing.
+- Requests that are open when the setting is turned off can still be decided, or expire.
+- The first-run wizard and demo mode make their first account directly.
+
+### What it doesn't prevent
+
+- An Owner can disable or delete every other Owner, which takes rights away and so doesn't wait, and is
+  then the only Owner, who may turn the setting off. The audit log and its warnings show it.
+- One person with two Owner accounts made before the setting was turned on, or with a local account and a
+  single sign-on identity that have different names, counts as two people. Check the list of Owners first.
+- The bootstrap token (`MDM_ADMIN_TOKENS`) can't ask or approve, but it can do everything that doesn't
+  wait. Take it out of the environment.
+- Whoever changes group membership at the identity provider gives roles without MyDM noticing.
+- Older consoles and scripts that read the token or account out of the answer find `request` instead.
+  That happens only once an Owner turns the setting on.

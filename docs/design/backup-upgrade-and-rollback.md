@@ -46,6 +46,16 @@ The supervisor also takes backups, applies upgrades and rolls them back. Every u
 
 **Database:** `backups` (type, target, size, started, finished, verified\_at) and `upgrades` (from, to, status, started, finished, rolled\_back).
 
+<!-- toc:begin -->
+**Contents**
+
+- [First build (approved by the owner 5 Dec 2026)](#first-build-approved-by-the-owner-5-dec-2026)
+  - [Life of a backup run](#life-of-a-backup-run)
+- [Numbers after a restore](#numbers-after-a-restore)
+  - [After a restore: what an admin does](#after-a-restore-what-an-admin-does)
+- [Upgrade and rollback drill](#upgrade-and-rollback-drill)
+<!-- toc:end -->
+
 ## First build (approved by the owner 5 Dec 2026)
 
 Scope of the first branch (`feature/backups`), the phase 1 item "Nightly backups with WAL archiving and weekly restore test". Everything below is additive; an installation that sets nothing takes no backups and behaves as today, apart from a warning on the status page.
@@ -56,7 +66,7 @@ Scope of the first branch (`feature/backups`), the phase 1 item "Nightly backups
 - **Where:** `MDM_BACKUP_DIR` (a mounted volume: local disk, NFS, SMB or USB mounted by the host). S3-compatible targets come later.
 - **When and how long:** nightly at the setting `backup.hour_utc` (default 2); retention settings `backup.keep_daily` 7, `backup.keep_weekly` 4, `backup.keep_monthly` 12. `POST /api/v1/backups/run` (Owner) runs one now.
 - **Verification without the private key:** before the dump is encrypted, the run restores it into a scratch database (`mdm_restore_check`, dropped afterwards) and compares row counts of every table; weekly by default, nightly when `backup.verify_every_run` is on. A failed check marks the backup `unverified` and warns on the console's Settings page and status page.
-- **Restore:** `mdm-supervisor restore --from <backup folder> --identity <age key file> [--at <time>]` into an empty database and content store (same or a new host), then starts normally. Restoring needs the offline key, so it is a deliberate step by an admin.
+- **Restore:** `mdm-supervisor restore --from <backup folder> --identity <age key file> [--at <time>]` into an empty database and content store (same or a new host), then starts normally; see [Numbers after a restore](#numbers-after-a-restore). Restoring needs the offline key, so it is a deliberate step by an admin.
 - **Records:** table `backups` (id, kind, target, started, finished, size, files, manifest SHA-256, status `running|done|failed|unverified`, verified_at, detail), insert-only except the row of a running backup; `GET /api/v1/backups` (`setting.view`), audited `backup.done`, `backup.failed`, `backup.verified`. `mydmctl backups list|run`.
 - **Failure cases:** no recipients set → no backups, a warning; target missing, not writable or full → `failed` with the reason and nothing half-written left as `done` (files are written under a temporary name and renamed when complete); `pg_dump` or the copy fails → `failed`; a run still going when the next is due → the next is skipped and recorded.
 - **Built so far** (branch `feature/backups`, 5 Dec 2026): crate `mdm-backup` (age encryption,
@@ -107,3 +117,99 @@ stateDiagram-v2
     failed --> [*]
     skipped --> [*]
 ```
+
+## Numbers after a restore
+
+*Built on `feature/restore-revisions` (25 Dec 2026). Security path: signing and downgrade
+protection. No contract, agent or migration change.*
+
+Devices refuse anything numbered lower than what they hold, which is what stops someone from
+replaying an old policy. A server restored from a backup used to count on from the backup, so
+devices refused its next changes until its numbers had passed theirs. The devices' checks stay as
+they are; the server now numbers its next versions above everything the lost copy gave out.
+
+**Noticing a restore** (`mdm_db::restored::notice`, at each start of `mdm-api` and every minute).
+The setup step `database_identity` names the copy: the transaction that wrote the row, the table's
+object ID and PostgreSQL's WAL timeline. `pg_restore` changes the first two, a point-in-time
+recovery the third. When they differ, the step `database_restored` gets the time and
+`server.restored` goes into the audit log. `mdm-supervisor restore` sets that mark itself, for
+backups of releases that didn't write the identity yet. A copied disk or virtual machine looks the
+same as the original: run `mdm-supervisor mark-restored` there. Moving to a newer PostgreSQL through
+a dump, and a standby that takes over, count as a restore too; that does no harm.
+
+**Signing again** (`mdm-api/src/restored.rs`). Every group that has a manifest gets one more, with
+the assignments of the backup and a new revision, so devices go back to the restored state at their
+next sync without an admin. Without the key-encryption key or an active policy key the mark waits.
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending: another copy noticed, or mark-restored
+    pending --> done: every group signed again
+    done --> pending: restored once more
+```
+
+| Number a device, edge or staging machine holds | After a restore | What the server does |
+| --- | --- | --- |
+| Group manifest `revision` | Refused while lower | Follows the clock on every server (seconds since 1970, or one more than the last), and each group is signed again |
+| Policy version | A lost number would be given out again with other content | Policies older than the restore go on at the restore's time as `YYMMDDHHMM`, e.g. 2612251430; the device's hash check then never meets two contents under one number |
+| Key manifest version | A lower one is refused, and so is another one with the same number | The next draft starts at the restore's time. Only the offline trust root can sign it, so the upgrade wizard asks (`restored_key_manifest`) and its section under Settings, Signing keys says what to do |
+| List of trusted server roots | As the key manifest | The next list starts at the restore's time. It is not published again by itself: that would take back a revocation made after the backup |
+| Signed group list `counter` | Safe | Already follows the clock |
+| Credential vault counters and epoch | Safe | A password the vault doesn't know is reported `unknown_to_vault` and changed at once (contract §13) |
+| Settings sync `seq` | The device would miss changes until the counter passed what it saw | A device that asks from beyond the server's counter gets a higher `complete_since` and starts over, merging what it has |
+| Settings sync `header_version` | Safe | Read anew each round. A sync password changed after the backup is the old one again |
+| Commands | No order, only IDs and an expiry | Nothing. One the device ran already is not run again and stays open until it expires |
+| Plan approvals, signed time, discovery | Safe | Answers to one request, or without an order |
+| Offline unlock codes | Safe | Made from the device's own challenge |
+| Agent releases | Safe | Compared by version; a release registered after the backup is missing |
+| Script versions | Safe | The agent compares the content's hash as well |
+| Staging work bundle number | Refused while lower | Raised to the restore's time |
+| Edges | No such number | Nothing |
+
+**What stays lost.** Everything written after the backup: policies, approvals, passwords escrowed
+since, devices enrolled or whose certificate was renewed since (the server doesn't know the
+certificate, so they need to enroll again), and keys made since. If a policy signing key was
+activated after the backup, devices accept the restored server's signatures only while their newer
+key manifest still lists the older key; the new manifest settles that as well.
+
+**One server at a time.** A test start of a restored copy on a network devices can reach also signs
+with new numbers. Then the original server's devices may follow the copy. Keep them apart, and never
+start the old server again after a restore.
+
+### After a restore: what an admin does
+
+1. Stop the old server for good. Restore, then start MyDM.
+2. Under **Settings → After the upgrade**, look at **Key manifest after a restore from a backup**. Repeat the
+   key changes made since the backup (new, activated and revoked keys), then sign a new key manifest
+   with the offline trust root. Do it also when you are not sure: a new manifest never does harm.
+3. Repeat certificate authority changes made since: revoked authorities and replaced roots.
+4. Look through open commands. One you cancelled after the backup is open again.
+5. Repeat other changes since the backup: policies, approvals, blocked admins and API tokens, agent
+   releases.
+6. Enroll devices again that were added, or renewed their certificate, after the backup.
+
+Tests: `mdm-device/tests/restore_flow.rs`.
+
+## Upgrade and rollback drill
+
+`server/deploy/lab-upgrade-drill.py` (phase 9; how to run it: [LAB-SETUP.md](../LAB-SETUP.md#container-and-load-tests)) plays an upgrade with the last release's image, an image of the current tree and the static Linux agents of the last two releases, in containers of its own. Run it before each release. **Written 27 Dec 2026, not run yet.**
+
+```mermaid
+flowchart TD
+    A[Last release with sample data and two older agents] --> B[Backup]
+    B --> C[New image]
+    C --> D[Last release on the upgraded database]
+    D --> E{Host updater}
+    E -->|database backup fails| D2[Nothing changed]
+    E -->|new image never ready| D3[Last release put back]
+    E -->|new image ready| F[New image again]
+    B --> G[Backup restored into an empty database, last release]
+```
+
+After each change of image it checks that every service runs, that no row of the tables that must not change is gone or different (policies, envelopes, key manifests, certificates, devices, reports, accounts, sessions, API tokens, the audit log), that the audit chain holds, that a session and an API token from before still work, that the log has no database errors, and that both agents apply a newly signed policy version, report it and carry out a signed command. The step back is the one that shows whether a migration really only added something.
+
+The host updater (`deploy/mdm-host-update.sh`) is the real script. Only the container engine it calls is a stand-in, limited to the drill's containers, and the update is entered into the database directly, because a drill has no signed agent index to approve it from.
+
+Not covered: the console, staging, edges, Android and Windows agents, agent self-update, MQTT push, and point-in-time restore (`lab-backup-test.sh` has that one).
+
+What an admin should know after restoring a backup: devices may hold newer policy versions than the restored server knows. A release that has [Numbers after a restore](#numbers-after-a-restore) numbers its next versions above them. With an older release, like the last one in the drill's restore, devices keep what they hold until the server has published past it.

@@ -7,7 +7,9 @@
 Run after lab-docs-seed.py, once the server's catalog has its sample apps with their icons
 (docs/LAB-SETUP.md "Pictures for the guides"). Every device then reports only installed apps whose
 real icon the catalog has (and MyDM's own), and sends that icon as an agent does (contract §62), so
-no list of installed apps shows a stand-in. The versions are the seed's.
+no list of installed apps shows a stand-in. The versions are the seed's. Apps the catalog has no
+icon for get it from the real packages of lab-real-apps.json (lab_real_apps.py: uploaded, not
+offered; OFFLINE=1 takes them from its cache, NO_DOWNLOADS=1 leaves them out).
     LAB=<folder> API=… DEVICE_API=… python server/deploy/lab-docs-icons-seed.py
 Prints the catalog's apps that have no icon yet. Needs Pillow for MyDM's own icon.
 """
@@ -19,6 +21,8 @@ import re
 import urllib.request
 
 from PIL import Image
+
+import lab_real_apps
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 LAB = os.environ["LAB"]
@@ -56,10 +60,20 @@ def small(picture):
 icons, without = {}, []
 for a in get("/apps?limit=500"):
     data, head = req("GET", f"{API}/apps/{a['id']}/icon?px=128")
-    if not re.match(r'(W/)?"?[0-9a-f]{64}', head.get("ETag") or "") or not data.startswith(b"\x89PNG"):
+    if not lab_real_apps.is_own_icon(head.get("ETag")) or not data.startswith(b"\x89PNG"):
         without.append(a["name"])
         continue
     icons.setdefault(plain(a["name"]), small(io.BytesIO(data)))
+if os.environ.get("NO_DOWNLOADS") != "1":
+    more = [a for a in lab_real_apps.load_list() if plain(a["name"]) not in icons]
+    try:
+        files = lab_real_apps.files(more, lab_real_apps.cache_folder(), offline=os.environ.get("OFFLINE") == "1")
+        pngs = lab_real_apps.package_icons(lab_real_apps.Server(API, TOKEN), more, files)
+    except lab_real_apps.Problem as e:
+        raise SystemExit(f"{e}\n(NO_DOWNLOADS=1 leaves these apps out)") from None
+    for a in more:
+        icons[plain(a["name"])] = small(io.BytesIO(pngs[a["id"]]))
+    without = [n for n in without if plain(n) not in icons]
 icons["mydmagent"] = icons["mydm"] = small(os.path.join(ROOT, "ui", "assets", "mydm.ico"))
 
 for host, d in FLEET.items():

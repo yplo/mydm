@@ -399,6 +399,22 @@ fn main() -> ExitCode {
         }
     }
     let args: Vec<String> = std::env::args().collect();
+    // In a Windows that was just reset: overwrite what the reset left (mdm_agent::overwrite).
+    #[cfg(windows)]
+    if args.get(1).map(String::as_str) == Some(mdm_agent::overwrite::COMMAND) {
+        let log = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into())
+            + r"\Logs\mydm-erase.log";
+        if let Ok(f) = std::fs::File::options().create(true).append(true).open(log) {
+            tracing_subscriber::fmt()
+                .with_ansi(false)
+                .with_writer(std::sync::Mutex::new(f))
+                .init();
+        }
+        return match mdm_agent::overwrite::run_as_service() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::FAILURE,
+        };
+    }
     let service = args.get(1).map(String::as_str) == Some("service");
     // `MDM_LOG` (lab runs) wins over the log controls of `mdm.agent_storage@1`.
     let env_filter = std::env::var("MDM_LOG").ok().filter(|v| !v.is_empty());

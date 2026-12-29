@@ -178,7 +178,16 @@ pub struct AlpinePackage {
     pub build_time: Option<i64>,
     pub size: u64,
     pub identity: Option<Identity>,
+    /// The packages it needs by name, for people to read.
     pub depends: Vec<String>,
+    /// Everything it needs, provides and is added for, separated by spaces, as `APKINDEX` writes
+    /// it (for working out what to bring along: [`crate::closure`]).
+    pub needs: String,
+    pub provides: String,
+    pub install_if: String,
+    pub provider_priority: u64,
+    /// The file relative to the index's directory; empty when its name can't be used.
+    pub file: String,
 }
 
 fn short(s: &str, n: usize) -> Option<String> {
@@ -224,7 +233,11 @@ pub fn parse_apkindex(text: &str, arch: &str) -> Vec<AlpinePackage> {
                 "t" => p.build_time = v.trim().parse().ok(),
                 "S" => p.size = v.trim().parse().unwrap_or(0),
                 "C" => p.identity = identity_of(v.trim()),
+                "p" => p.provides = v.trim().into(),
+                "i" => p.install_if = v.trim().into(),
+                "k" => p.provider_priority = v.trim().parse().unwrap_or(0),
                 "D" => {
+                    p.needs = v.trim().into();
                     p.depends = v
                         .split_whitespace()
                         .filter(|d| !d.starts_with("so:") && !d.starts_with('/'))
@@ -240,6 +253,46 @@ pub fn parse_apkindex(text: &str, arch: &str) -> Vec<AlpinePackage> {
         }
     }
     out
+}
+
+/// A list of dependencies in a v3 index, as `APKINDEX` writes them.
+fn dependency_list(o: Option<adb::Obj>) -> String {
+    let mut out = Vec::new();
+    let Some(list) = o else {
+        return String::new();
+    };
+    for d in (1..=list.len()).filter_map(|i| list.obj(i)) {
+        let Some(name) = d.text(adb::DEP_NAME, 300) else {
+            continue;
+        };
+        let version = d.text(adb::DEP_VERSION, 100);
+        let how = d.int(adb::DEP_MATCH).unwrap_or(adb::MATCH_EQUAL);
+        let mut s = String::new();
+        if how & adb::MATCH_CONFLICT != 0 {
+            s.push('!');
+        }
+        s.push_str(&name);
+        if let Some(v) = version {
+            for (bit, c) in [
+                (adb::MATCH_GREATER, '>'),
+                (adb::MATCH_LESS, '<'),
+                (adb::MATCH_FUZZY, '~'),
+                (adb::MATCH_EQUAL, '='),
+            ] {
+                if how & bit != 0 {
+                    s.push(c);
+                }
+            }
+            if !s.ends_with(['>', '<', '~', '=']) {
+                s.push('=');
+            }
+            s.push_str(&v);
+        }
+        if !s.contains(char::is_whitespace) {
+            out.push(s);
+        }
+    }
+    out.join(" ")
 }
 
 /// Parse a v3 index's packages, keeping `arch` and `noarch`.
@@ -284,6 +337,11 @@ pub fn parse_adb_index(root: &adb::Obj, arch: &str) -> Vec<AlpinePackage> {
             size: o.int(adb::PI_FILE_SIZE).unwrap_or(0),
             identity,
             depends,
+            needs: dependency_list(o.obj(adb::PI_DEPENDS)),
+            provides: dependency_list(o.obj(adb::PI_PROVIDES)),
+            install_if: dependency_list(o.obj(adb::PI_INSTALL_IF)),
+            provider_priority: o.int(adb::PI_PROVIDER_PRIORITY).unwrap_or(0),
+            file: String::new(),
         };
         if !p.name.is_empty() && !p.version.is_empty() && (p.arch == arch || p.arch == "noarch") {
             out.push(p);
@@ -311,93 +369,9 @@ pub struct Index {
 
 // ---------- versions ----------
 
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Clone, Copy)]
-enum Suffix {
-    Alpha,
-    Beta,
-    Pre,
-    Rc,
-    None,
-    Cvs,
-    Svn,
-    Git,
-    Hg,
-    P,
-}
-
-/// An apk version split as apk-tools compares it: numbers, an optional letter, suffixes,
-/// and the `-rN` revision.
-type Split = (Vec<u64>, Option<u8>, Vec<(Suffix, u64)>, u64);
-
-fn split_version(v: &str) -> Split {
-    let (main, rev) = match v.rsplit_once("-r") {
-        Some((m, r)) if !r.is_empty() && r.chars().all(|c| c.is_ascii_digit()) => {
-            (m, r.parse().unwrap_or(0))
-        }
-        _ => (v, 0),
-    };
-    let main = main.split('~').next().unwrap_or(main);
-    let (head, tail) = match main.find('_') {
-        Some(i) => (&main[..i], &main[i + 1..]),
-        None => (main, ""),
-    };
-    let mut nums = Vec::new();
-    let mut letter = None;
-    for part in head.split('.') {
-        let digits: String = part.chars().take_while(|c| c.is_ascii_digit()).collect();
-        nums.push(digits.parse().unwrap_or(0));
-        if let Some(c) = part[digits.len()..].bytes().next() {
-            letter = Some(c);
-        }
-    }
-    let mut suffixes = Vec::new();
-    for s in tail.split('_').filter(|s| !s.is_empty()) {
-        let name: String = s.chars().take_while(|c| c.is_ascii_alphabetic()).collect();
-        let n = s[name.len()..].parse().unwrap_or(0);
-        let k = match name.as_str() {
-            "alpha" => Suffix::Alpha,
-            "beta" => Suffix::Beta,
-            "pre" => Suffix::Pre,
-            "rc" => Suffix::Rc,
-            "cvs" => Suffix::Cvs,
-            "svn" => Suffix::Svn,
-            "git" => Suffix::Git,
-            "hg" => Suffix::Hg,
-            "p" => Suffix::P,
-            _ => Suffix::None,
-        };
-        suffixes.push((k, n));
-    }
-    (nums, letter, suffixes, rev)
-}
-
 /// Compare apk versions (`1.2.3_rc1-r0` < `1.2.3-r0` < `1.2.3_p1-r0` < `1.2.3a-r0` <
 /// `1.2.4-r0`).
-pub fn compare(a: &str, b: &str) -> std::cmp::Ordering {
-    let (na, la, sa, ra) = split_version(a);
-    let (nb, lb, sb, rb) = split_version(b);
-    let n = na.len().max(nb.len());
-    for i in 0..n {
-        match (na.get(i), nb.get(i)) {
-            (Some(x), Some(y)) if x != y => return x.cmp(y),
-            (Some(_), None) => return std::cmp::Ordering::Greater,
-            (None, Some(_)) => return std::cmp::Ordering::Less,
-            _ => {}
-        }
-    }
-    if la != lb {
-        return la.cmp(&lb);
-    }
-    let m = sa.len().max(sb.len());
-    for i in 0..m {
-        let x = sa.get(i).copied().unwrap_or((Suffix::None, 0));
-        let y = sb.get(i).copied().unwrap_or((Suffix::None, 0));
-        if x != y {
-            return x.cmp(&y);
-        }
-    }
-    ra.cmp(&rb)
-}
+pub use mdm_core::apk_pkg::compare;
 
 impl Index {
     /// Every build of one package, newest first (the configured architecture before noarch).
@@ -677,7 +651,7 @@ pub fn parse_index(
     ks: &[RsaPublicKey],
     o: &AlpineOptions,
 ) -> Result<Index> {
-    let (packages, signed, spec, description) = match format {
+    let (mut packages, signed, spec, description) = match format {
         IndexFormat::V2 => {
             let v = read_apkindex_tar(bytes, ks)?;
             (
@@ -715,6 +689,10 @@ pub fn parse_index(
         .filter_map(|p| p.build_time)
         .max()
         .and_then(|t| DateTime::from_timestamp(t, 0));
+    let spec = spec.unwrap_or_else(|| "${name}-${version}.apk".into());
+    for p in &mut packages {
+        p.file = file_path(&spec, p).unwrap_or_default();
+    }
     Ok(Index {
         release_sha256: String::new(),
         date,
@@ -722,7 +700,7 @@ pub fn parse_index(
         fetched_at: Utc::now(),
         signed,
         format: Some(format),
-        pkgname_spec: spec.unwrap_or_else(|| "${name}-${version}.apk".into()),
+        pkgname_spec: spec,
         dir: String::new(),
         description,
     })
@@ -887,6 +865,7 @@ pub fn resolve(index: &Index, id: &str, version: &str) -> Result<Resolved> {
         project_url: p.url.clone(),
         anti_features: vec![],
         package_sets: vec![],
+        signer: None,
         license: p.license.clone(),
     })
 }
@@ -1104,6 +1083,7 @@ mod tests {
         assert_eq!(p[0].depends, ["ncurses-terminfo-base"]);
         assert_eq!(p[0].identity.as_ref().unwrap().algorithm, "sha1");
         assert_eq!(p[0].identity.as_ref().unwrap().hex.len(), 40);
+        assert_eq!(p[0].needs, "so:libc.musl-x86_64.so.1 ncurses-terminfo-base");
         assert_eq!(p[1].arch, "noarch");
     }
 

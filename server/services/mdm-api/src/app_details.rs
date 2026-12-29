@@ -15,7 +15,7 @@ use serde_json::{Map, Value};
 use uuid::Uuid;
 
 /// Setting types that carry an app (the same as `app_arch`).
-const DESKTOP: [&str; 8] = crate::app_arch::DESKTOP_TYPES;
+const DESKTOP: [&str; 9] = crate::app_arch::DESKTOP_TYPES;
 const ANDROID: &str = crate::app_arch::ANDROID_TYPE;
 
 /// The app's details as the settings use them.
@@ -61,7 +61,7 @@ pub fn apply(setting_type: &str, value: &mut Value, d: &Details) {
                 put(o, "name", &cut(d.name.as_deref(), 100));
             }
         }
-        mdm_core::archive_app::SETTING_TYPE => {
+        mdm_core::archive_app::SETTING_TYPE | mdm_core::msix_app::SETTING_TYPE => {
             if let Some(o) = value.as_object_mut() {
                 put(o, "name", &cut(d.name.as_deref(), 100));
                 put(o, "publisher", &cut(d.publisher.as_deref(), 100));
@@ -134,7 +134,7 @@ pub async fn stamp(st: &AppState, settings: &mut [Setting]) -> ApiResult<()> {
             name: (app.name != app.identifier).then_some(app.name),
             category: app.category,
             publisher: app.publisher,
-            description: app.description,
+            description: app.description.or(app.borrowed_description),
         };
         apply(&s.setting_type, &mut s.value, &d);
     }

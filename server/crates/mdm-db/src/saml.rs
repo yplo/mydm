@@ -45,6 +45,9 @@ pub struct SamlProvider {
     pub user_id_attribute: String,
     pub email_attribute: String,
     pub name_attribute: String,
+    /// Encrypted assertions: `accept`, `offer` (our certificate is in the metadata) or `require`.
+    #[sqlx(rename = "saml_assertion_encryption")]
+    pub assertion_encryption: String,
     pub updated_by: String,
     pub updated_at: DateTime<Utc>,
 }
@@ -72,6 +75,7 @@ pub struct Values<'a> {
     pub user_id_attribute: &'a str,
     pub email_attribute: &'a str,
     pub name_attribute: &'a str,
+    pub assertion_encryption: &'a str,
 }
 
 /// Save the SAML provider, replacing an OIDC one (its client secret is cleared).
@@ -86,14 +90,15 @@ pub async fn upsert(
                 groups_claim, role_mappings, updated_by, subject_mode, roles_claim,
                 saml_metadata_url, saml_metadata_xml, saml_sso_url, saml_idp_certs,
                 saml_metadata_fetched_at, saml_metadata_error,
-                user_id_attribute, email_attribute, name_attribute)
-         VALUES ($1, 'saml', $2, $3, NULL, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, now(), NULL, $14, $15, $16)
+                user_id_attribute, email_attribute, name_attribute, saml_assertion_encryption)
+         VALUES ($1, 'saml', $2, $3, NULL, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, now(), NULL, $14, $15, $16, $17)
          ON CONFLICT (tenant_id) DO UPDATE SET kind = 'saml', issuer = $2, client_id = $3,
              client_secret_enc = NULL, redirect_uri = $4, groups_claim = $5, role_mappings = $6,
              updated_by = $7, updated_at = now(), subject_mode = $8, roles_claim = $9,
              saml_metadata_url = $10, saml_metadata_xml = $11, saml_sso_url = $12,
              saml_idp_certs = $13, saml_metadata_fetched_at = now(), saml_metadata_error = NULL,
-             user_id_attribute = $14, email_attribute = $15, name_attribute = $16
+             user_id_attribute = $14, email_attribute = $15, name_attribute = $16,
+             saml_assertion_encryption = $17
          RETURNING *",
     )
     .bind(tenant_id)
@@ -112,6 +117,7 @@ pub async fn upsert(
     .bind(v.user_id_attribute)
     .bind(v.email_attribute)
     .bind(v.name_attribute)
+    .bind(v.assertion_encryption)
     .fetch_one(conn)
     .await
 }
@@ -349,34 +355,4 @@ pub async fn retire_sp_key(
     .execute(conn)
     .await?;
     Ok(r.rows_affected() == 1)
-}
-
-/// Replace a key's seal after a KEK change.
-pub async fn reseal_sp_key(
-    conn: &mut PgConnection,
-    id: Uuid,
-    old: &[u8],
-    sealed: &str,
-    kek_kid: &str,
-) -> sqlx::Result<bool> {
-    let r = sqlx::query(
-        "UPDATE secret_keys SET wrapped_key = $3, wrapped_by_kid = $4 WHERE id = $1 AND wrapped_key = $2",
-    )
-    .bind(id)
-    .bind(old)
-    .bind(sealed.as_bytes())
-    .bind(kek_kid)
-    .execute(conn)
-    .await?;
-    Ok(r.rows_affected() == 1)
-}
-
-/// Every SP key still holding a private half, across tenants (for re-sealing under a new KEK).
-pub async fn sealed_sp_keys(pool: &PgPool) -> sqlx::Result<Vec<(Uuid, Uuid, String, Vec<u8>)>> {
-    sqlx::query_as(
-        "SELECT id, tenant_id, kid, wrapped_key FROM secret_keys
-          WHERE purpose = 'saml_sp' AND wrapped_key IS NOT NULL",
-    )
-    .fetch_all(pool)
-    .await
 }

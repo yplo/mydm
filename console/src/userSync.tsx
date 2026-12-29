@@ -11,7 +11,7 @@ import { api, type Group } from "./api";
 import { UserPicker } from "./endUsers";
 import { fail, Msg, useLoad, type Flash } from "./pages";
 import { formatBytes } from "./readable";
-import { InnerLink, LinkStat, Empty, Note, Section, Stat, Status } from "./ui";
+import { InnerLink, LinkStat, Empty, Note, ObjLink, Section, Stat, Status } from "./ui";
 import { fmtDateTime, t, tn } from "./i18n";
 import { DeviceAccountPicker } from "./knownPicker";
 
@@ -182,7 +182,7 @@ function GroupLimits({ limits, canManage, onSaved }: { limits: GroupLimit[]; can
               const l = byId.get(g.id);
               return (
                 <tr key={g.id}>
-                  <td>{g.name}</td>
+                  <td><ObjLink kind="group" id={g.id}>{g.name}</ObjLink></td>
                   <td>
                     {canManage ? <LimitBox value={l?.max_mb} onSave={(mb) => save(g, mb)} /> : l ? `${l.max_mb} MB` : <span className="muted">{t("default")}</span>}
                     {l && <div className="muted small-text">{t("Set by {who} on {when}", { who: l.updated_by, when: fmtDateTime(l.updated_at) })}</div>}

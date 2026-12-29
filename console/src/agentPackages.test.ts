@@ -62,6 +62,8 @@ describe("agent packages", () => {
     expect(versionToSign({ releases: [rel("26.12.2")], packages: [pkg("26.12.2", "deb-x86_64")] })).toBeNull();
     expect(versionToSign({ releases: [], packages: [] })).toBeNull();
     expect(signCommand("26.12.2", "t-1")).toContain("--tenant t-1 --version 26.12.2 --from-index agent-index.json");
+    expect(signCommand("26.12.2", "t-1")).not.toContain("--index-pq-keys");
+    expect(signCommand("26.12.2", "t-1", true)).toContain("--index-pq-keys");
   });
   it("takes only the public half of a release key", () => {
     expect(parseReleaseKey('{"kid":"release-1-a","role":"release","algorithm":"ed25519","public_key":"p"}')).toEqual({ kid: "release-1-a", algorithm: "ed25519", public_key: "p" });

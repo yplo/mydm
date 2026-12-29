@@ -166,11 +166,13 @@ public final class HttpClient implements SyncEngine.Http {
     static String edgeFailure(IOException e) {
         String m = String.valueOf(e.getMessage());
         if (m.startsWith("hash mismatch")) return "hash_mismatch";
-        if (e instanceof java.net.ConnectException || e instanceof java.net.UnknownHostException
-                || e instanceof java.net.SocketTimeoutException || e instanceof java.net.NoRouteToHostException) {
-            return "unreachable";
-        }
-        return "http_error";
+        return unreachable(e) ? "unreachable" : "http_error";
+    }
+
+    /** Whether nothing answered at all, so asking for something else now would fail as well. */
+    public static boolean unreachable(IOException e) {
+        return e instanceof java.net.ConnectException || e instanceof java.net.UnknownHostException
+                || e instanceof java.net.SocketTimeoutException || e instanceof java.net.NoRouteToHostException;
     }
 
     private static void noteEdgeFailure(String edge, String sha256, IOException e) {

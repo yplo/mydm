@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Agent packages from the publisher's signed index (PLAN.md, "Agent and server updates from
-//! the console"). Staging reads `agent_source.url` (and its `.sig`) every
+//! the console"). Staging reads `agent_source.url` (and its `.sig`, and its `.pq.sig` when an
+//! ML-DSA key is pinned) every
 //! `agent_source.check_hours`, or at once when an admin asks; checks the signature with the
 //! pinned `agent_source.keys`; records the index; and downloads a package only once something
 //! wants it (a device or install script asked for its hash, a signed release names it, an admin
@@ -10,6 +11,7 @@
 //! match the verified index. Packages bundled in the image are mdm-api's, not staging's.
 
 use crate::{Staging, ACTOR};
+use anyhow::Context;
 use chrono::{DateTime, Duration, Utc};
 use mdm_core::updates::{self, IndexSignature};
 use mdm_db::agent_updates as db;
@@ -58,21 +60,40 @@ impl Staging {
             .and_then(|s| s.serial)
             .map(|s| s as u64);
         let res = async {
-            let keys =
-                updates::parse_publisher_keys(&db::source_keys(&v)).map_err(anyhow::Error::msg)?;
+            let keys = db::index_keys(&v).map_err(anyhow::Error::msg)?;
             let c = self.plain_client(&url, self.current_egress().await?);
             let max = updates::INDEX_MAX_BYTES as u64;
             let body = fetch::download(&c, &url, max).await?;
             let sig = fetch::download(&c, &format!("{url}.sig"), 4096).await?;
             let sig: IndexSignature = serde_json::from_slice(&sig.bytes)?;
-            let idx = updates::open_index(&body.bytes, &sig, &keys, held, now)?;
-            Ok::<_, anyhow::Error>((idx, sig.kid))
+            let pq_sig = if keys.needs_ml_dsa() {
+                let pq_url = format!("{url}{}", updates::PQ_SIGNATURE_SUFFIX);
+                let d = fetch::download(&c, &pq_url, updates::PQ_SIGNATURE_MAX_BYTES)
+                    .await
+                    .with_context(|| {
+                        format!(
+                            "{}, which the pinned ML-DSA key requires",
+                            updates::PQ_SIGNATURE_FILE
+                        )
+                    })?;
+                Some(d.bytes)
+            } else {
+                None
+            };
+            let idx = updates::open_index(&body.bytes, &sig, pq_sig.as_deref(), &keys, held, now)?;
+            Ok::<_, anyhow::Error>((idx, sig, body.bytes, pq_sig))
         }
         .await;
         let mut tx = self.pool.begin().await?;
         match &res {
-            Ok((idx, kid)) => {
-                db::record_check(&mut tx, self.tenant_id, &url, Some((idx, kid)), None).await?;
+            Ok((idx, sig, bytes, pq_sig)) => {
+                let verified = db::VerifiedIndex {
+                    index: idx,
+                    sig,
+                    pq_sig: pq_sig.as_deref(),
+                    bytes,
+                };
+                db::record_check(&mut tx, self.tenant_id, &url, Some(verified), None).await?;
                 if held != Some(idx.serial) {
                     mdm_db::audit::append(
                         &mut tx,
@@ -80,7 +101,7 @@ impl Staging {
                         ACTOR,
                         "agent_source.index",
                         "agent_source",
-                        json!({"serial": idx.serial, "kid": kid,
+                        json!({"serial": idx.serial, "kid": sig.kid,
                                "agents": idx.agents.iter().map(|r| &r.version).collect::<Vec<_>>(),
                                "server": idx.server.iter().map(|s| &s.version).collect::<Vec<_>>()}),
                     )

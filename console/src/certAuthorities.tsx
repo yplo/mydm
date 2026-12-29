@@ -6,16 +6,18 @@
 // (docs/design/root-ca-rotation.md). Only certificates are sent from here; root keys are used offline
 // or, from the recovery kit, in the browser tab (nextRoot.tsx).
 // Certificate health (GET /api/v1/pki/health): when each CA ends, how the certificates issued to
-// devices, edges and staging machines stand, and the banner that warns admins before a CA in use ends.
+// devices, edges and staging machines stand, which certificate each of the server's own services
+// shows, and the banner that warns admins before a CA in use ends.
 
 import { Fragment, useEffect, useState } from "react";
 import { BadgeCheck, CircleCheck, Clock, Download, FileText, HeartPulse, Plus } from "lucide-react";
 import { api, ApiError, getToken } from "./api";
-import { fmtDate, t, tj, tn } from "./i18n";
+import { fmtDate, fmtDateTime, t, tj, tn } from "./i18n";
 import { Err, fail, Msg, useLoad, type Flash } from "./pages";
 import { intermediateOf, readCertificates, rootOf as rootInFile } from "./caFiles";
 import { CaFilePicker, CertView } from "./caFormats";
 import { NextRoot } from "./nextRoot";
+import { HeldError, keyApi } from "./keyRequests";
 import { nice, Note, Section, Status } from "./ui";
 
 export interface Ca {
@@ -134,7 +136,7 @@ export function CertAuthorities({ canManage }: { canManage: boolean }) {
       setMsg(ok);
       reload();
     } catch (e) {
-      setMsg(fail(e));
+      setMsg(e instanceof HeldError ? e.message : fail(e));
     }
   };
   if (!o) return <Section title={t("Certificate authorities")} icon={BadgeCheck}><Err msg={err} /></Section>;
@@ -167,13 +169,13 @@ export function CertAuthorities({ canManage }: { canManage: boolean }) {
   const now = phase(o);
   const d = o.rotation.devices;
   const withdraw = async (c: Ca, compromised: boolean, ok: string) => {
-    const post = (n?: number) => api.post(`/pki/intermediates/${c.id}/withdraw`, n === undefined ? { compromised } : { compromised, confirm_devices: n });
+    const post = (n?: number) => keyApi.post(`/pki/intermediates/${c.id}/withdraw`, n === undefined ? { compromised } : { compromised, confirm_devices: n });
     try {
       await post();
     } catch (e) {
       // Revoking cuts off the devices that hold its certificates: ask again with their number.
       const n = e instanceof ApiError && e.status === 409 ? devicesInRefusal(e.message) : null;
-      if (n === null) return setMsg(fail(e));
+      if (n === null) return setMsg(e instanceof HeldError ? e.message : fail(e));
       if (!confirm(tn(n, "1 device holds a certificate from this intermediate. It loses its connection and must be enrolled again. Go on?", "{n} devices hold a certificate from this intermediate. They lose their connection and must be enrolled again. Go on?"))) return;
       return act(() => post(n), ok);
     }
@@ -182,7 +184,7 @@ export function CertAuthorities({ canManage }: { canManage: boolean }) {
   };
   const step = (r: Ca, what: "activate" | "retire", missing: number, body: Record<string, unknown>, ask: string, ok: string) => {
     const left = missing ? `\n\n${tn(missing, "1 device does not know the new root yet and may lose its connection.", "{n} devices do not know the new root yet and may lose their connection.")}` : "";
-    if (confirm(ask + left)) void act(() => api.post(`/pki/roots/${r.id}/${what}`, missing ? { ...body, confirm_missing: missing } : body), ok);
+    if (confirm(ask + left)) void act(() => keyApi.post(`/pki/roots/${r.id}/${what}`, missing ? { ...body, confirm_missing: missing } : body), ok);
   };
   return (
     <Section title={t("Certificate authorities")} icon={BadgeCheck}>
@@ -269,7 +271,7 @@ export function CertAuthorities({ canManage }: { canManage: boolean }) {
               // Never leave a private key in the form.
               setLine("");
               if ("error" in r) setMsg(r);
-              else void act(() => api.post("/pki/roots", r), t("Root registered"));
+              else void act(() => keyApi.post("/pki/roots", r), t("Root registered"));
             }}
           >
             <Plus aria-hidden="true" />
@@ -281,7 +283,7 @@ export function CertAuthorities({ canManage }: { canManage: boolean }) {
             read={(m, file, password) => {
               const r = rootInFile(readCertificates(m, file, password));
               if (!r) throw new Error(t("There is no root CA certificate in this file."));
-              void act(() => api.post("/pki/roots", r), t("Root registered"));
+              void act(() => keyApi.post("/pki/roots", r), t("Root registered"));
             }}
           />
         </details>
@@ -322,7 +324,7 @@ export function CertAuthorities({ canManage }: { canManage: boolean }) {
                       read={(m, file, password) => {
                         const pem = intermediateOf(readCertificates(m, file, password));
                         if (!pem) throw new Error(t("There is no intermediate CA certificate in this file."));
-                        void act(() => api.post(`/pki/intermediates/${c.id}/certificate`, { certificate_pem: pem }), t("Intermediate in use"));
+                        void act(() => keyApi.post(`/pki/intermediates/${c.id}/certificate`, { certificate_pem: pem }), t("Intermediate in use"));
                       }}
                     />
                   </>
@@ -367,7 +369,7 @@ export function CertAuthorities({ canManage }: { canManage: boolean }) {
                 <option value="rsa-4096">{t("RSA 4096 (sign with the RSA root)")}</option>
               </select>
             )}
-            <button onClick={() => act(() => api.post("/pki/intermediates", { role, key_type: role === "server_tls" && rsa ? "rsa-4096" : "ecdsa-p384" }), t("Intermediate created: sign its request with your recovery kit, or download it and sign it offline."))}>
+            <button onClick={() => act(() => keyApi.post("/pki/intermediates", { role, key_type: role === "server_tls" && rsa ? "rsa-4096" : "ecdsa-p384" }), t("Intermediate created: sign its request with your recovery kit, or download it and sign it offline."))}>
               <Plus aria-hidden="true" />
               {t("New intermediate")}
             </button>
@@ -404,6 +406,60 @@ export interface PkiHealth {
   authorities: CaHealth[];
   issued: IssuedHealth[];
   server_renew_days: number;
+  /** The client certificate MyDM uses at the OpenID Connect provider, while it does. */
+  oidc_client?: { kid: string; days_left: number; state: string; warn: boolean };
+  /** What the server's own services show now. */
+  server_certs?: ServerCert[];
+}
+
+export interface ServerCert {
+  service: "device_api" | "mqtt" | "device_sso" | "reverse_proxy" | string;
+  host: string;
+  address: string;
+  /** `ca`: renewed by the service; `file`: read from files. */
+  source: "ca" | "file" | string;
+  names: string[];
+  issuer?: string | null;
+  key_family?: string | null;
+  sha256?: string | null;
+  not_after?: string | null;
+  days_left?: number | null;
+  renews_at?: string | null;
+  error?: string | null;
+  error_since?: string | null;
+  state: "ok" | "ending_soon" | "ended" | "failing" | "no_certificate" | string;
+  warn: boolean;
+}
+
+function serviceLabel(service: string): string {
+  if (service === "device_api") return t("Device API");
+  if (service === "mqtt") return t("MQTT push");
+  if (service === "device_sso") return t("Silent sign-in address");
+  if (service === "reverse_proxy") return t("Reverse proxy files");
+  return service;
+}
+
+/** The sentence for each of the server's own certificates that needs somebody, the worst first. */
+export function serverCertWarnings(h: PkiHealth): string[] {
+  return (h.server_certs ?? [])
+    .filter((c) => c.warn)
+    .sort((a, b) => (a.days_left ?? -1) - (b.days_left ?? -1))
+    .map((c) => {
+      const what = `${serviceLabel(c.service)} (${c.host})`;
+      if (c.state === "no_certificate") return t("{what} has no certificate.", { what });
+      if (c.state === "ended") return t("The certificate of {what} has ended.", { what });
+      if (c.state === "failing") return t("The certificate of {what} can't be replaced.", { what });
+      return tn(c.days_left ?? 0, "The certificate of {what} comes from files and ends in {n} day.", "The certificate of {what} comes from files and ends in {n} days.", { what });
+    });
+}
+
+/** The sentence about the client certificate sign-in depends on, once it ends soon or has ended. */
+export function signInCertWarning(h: PkiHealth): string | null {
+  const c = h.oidc_client;
+  if (!c?.warn) return null;
+  return c.state === "ended"
+    ? t("The client certificate for single sign-on has ended: people can't sign in through the identity provider.")
+    : tn(c.days_left, "The client certificate for single sign-on ends in {n} day; people can't sign in with it after that.", "The client certificate for single sign-on ends in {n} days; people can't sign in with it after that.");
 }
 
 /** The sentence for a CA admins are warned about, the soonest first. */
@@ -429,6 +485,69 @@ function kindLabel(kind: string): string {
   return kind;
 }
 
+function serverStateLabel(c: ServerCert): string {
+  if (c.state === "ok") return t("OK");
+  if (c.state === "ending_soon") return t("Ends soon");
+  if (c.state === "ended") return t("Ended");
+  if (c.state === "failing") return t("Can't be replaced");
+  if (c.state === "no_certificate") return t("No certificate");
+  return c.state;
+}
+
+/** The certificate each of the server's services shows, in certificate health. */
+export function ServerCerts({ rows }: { rows: ServerCert[] }) {
+  return (
+    <>
+      <h3>{t("Server certificates")}</h3>
+      {rows.length === 0 ? (
+        <p className="muted">{t("No service reports a certificate of its own.")}</p>
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>{t("Service")}</th>
+              <th>{t("Names")}</th>
+              <th>{t("Issuer")}</th>
+              <th>{t("Key")}</th>
+              <th>{t("Valid until")}</th>
+              <th>{t("Next renewal")}</th>
+              <th>{t("Health")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((c, i) => (
+              <tr key={i}>
+                <td>
+                  {serviceLabel(c.service)}
+                  <div className="muted small-text">
+                    {c.host} · {c.address}
+                  </div>
+                </td>
+                <td>
+                  {c.names.join(", ")}
+                  {c.sha256 && (
+                    <div className="muted mono small-text" title={c.sha256}>
+                      SHA-256 {c.sha256.slice(0, 16)}… {/* i18n-ignore */}
+                    </div>
+                  )}
+                </td>
+                <td>{c.issuer ?? "—"}</td>
+                <td>{c.key_family === "rsa" ? "RSA" : c.key_family === "ecdsa" ? "ECDSA" : "—"}</td>
+                <td>{c.not_after ? fmtDate(c.not_after) : "—"}</td>
+                <td>{c.source === "file" ? t("By you: it comes from files") : c.renews_at ? fmtDate(c.renews_at) : "—"}</td>
+                <td>
+                  {c.warn ? <Status value="failed" label={serverStateLabel(c)} /> : serverStateLabel(c)}
+                  {c.error && <div className="muted small-text">{c.error_since ? t("Since {when}: {error}", { when: fmtDateTime(c.error_since), error: c.error }) : c.error}</div>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </>
+  );
+}
+
 function stateLabel(c: CaHealth): string {
   if (c.state === "ok") return t("OK");
   if (c.state === "ending_soon") return t("Ends soon");
@@ -442,11 +561,19 @@ export function CertHealth() {
   const [h, err] = useLoad<PkiHealth>("/pki/health");
   if (!h) return <Section title={t("Certificate health")} icon={HeartPulse}><Err msg={err} /></Section>;
   const warnings = healthWarnings(h);
+  const signIn = signInCertWarning(h);
+  const server = serverCertWarnings(h);
   return (
     <Section title={t("Certificate health")} icon={HeartPulse}>
+      {server.length > 0 && <Note tone="bad">{server.join(" ")}</Note>}
       {warnings.length > 0 && (
         <Note tone="bad">
           {warnings.join(" ")} {t("Replace it before then: devices need time to learn the next one.")}
+        </Note>
+      )}
+      {signIn && (
+        <Note tone="bad">
+          {signIn} <a href="#/settings/sso">{t("Single sign-on")}</a>
         </Note>
       )}
       <table>
@@ -500,6 +627,7 @@ export function CertHealth() {
           </tbody>
         </table>
       )}
+      <ServerCerts rows={h.server_certs ?? []} />
       <p className="hint">
         {t("Each holder's newest certificate counts. Agents renew theirs at 70 % of the lifetime, so one that ends soon or has ended is usually a device that has been offline for long.")}{" "}
         {tn(h.server_renew_days, "Server certificates made from the server TLS CA renew themselves {n} day before they end.", "Server certificates made from the server TLS CA renew themselves {n} days before they end.")}
@@ -543,7 +671,7 @@ export function healthDue(c: HealthCache | null, session: string | null, now: nu
 // doesn't reload the page, so every read checks the session it belongs to.
 let loaded: HealthCache | null = null;
 
-/** The warning on every page while a certificate authority in use ends soon; hidden for this sign-in after "Later". */
+/** The warning on every page while a certificate authority in use ends soon or one of the server's own certificates needs somebody; hidden for this sign-in after "Later". */
 export function CertHealthBanner({ route }: { route: string }) {
   const [h, setH] = useState<PkiHealth | null>(() => cachedFor(loaded, getToken()));
   const [later, setLater] = useState(laterSet);
@@ -561,11 +689,21 @@ export function CertHealthBanner({ route }: { route: string }) {
     );
   }, []);
   if (!h || later || route.startsWith("settings/cert-authorities")) return null;
-  const warnings = healthWarnings(h);
-  if (!warnings.length) return null;
+  const ca = [...healthWarnings(h), ...serverCertWarnings(h)][0];
+  const signIn = signInCertWarning(h);
+  if (!ca && !signIn) return null;
   return (
     <Note tone="bad">
-      {warnings[0]} <a href="#/settings/cert-authorities">{t("See certificate health")}</a>{" "}
+      {ca && (
+        <>
+          {ca} <a href="#/settings/cert-authorities">{t("See certificate health")}</a>{" "}
+        </>
+      )}
+      {signIn && (
+        <>
+          {signIn} <a href="#/settings/sso">{t("Single sign-on")}</a>{" "}
+        </>
+      )}
       <button
         className="link"
         onClick={() => {

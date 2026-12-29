@@ -30,6 +30,8 @@ pub struct Replacement {
     pub retire_old: String,
     pub overlap_days: i32,
     pub token_id: Option<Uuid>,
+    /// Boot profile the old Linux computer is reinstalled with (§53).
+    pub erase_profile_id: Option<Uuid>,
     pub status: String,
     pub wipe_command_id: Option<Uuid>,
     pub requested_by: String,
@@ -55,7 +57,7 @@ pub struct Replacement {
     pub old_group_id: Option<Uuid>,
 }
 
-const COLS: &str = "r.id, r.old_device_id, r.new_device_id, r.method, r.serial, r.platform, r.retire_old, r.overlap_days, r.token_id, r.status, r.wipe_command_id, r.requested_by, r.created_at, r.expires_at, r.enrolled_at, r.completed_at, r.wait_hours, r.decided_by, r.decided_at, d.hostname AS old_hostname, d.serial AS old_serial, d.status AS old_status, d.device_group_id AS old_group_id";
+const COLS: &str = "r.id, r.old_device_id, r.new_device_id, r.method, r.serial, r.platform, r.retire_old, r.overlap_days, r.token_id, r.erase_profile_id, r.status, r.wipe_command_id, r.requested_by, r.created_at, r.expires_at, r.enrolled_at, r.completed_at, r.wait_hours, r.decided_by, r.decided_at, d.hostname AS old_hostname, d.serial AS old_serial, d.status AS old_status, d.device_group_id AS old_group_id";
 const FROM: &str = "device_replacements r JOIN devices d ON d.id = r.old_device_id";
 
 pub struct NewReplacement<'a> {
@@ -66,6 +68,7 @@ pub struct NewReplacement<'a> {
     pub retire_old: &'a str,
     pub overlap_days: i32,
     pub token_id: Option<Uuid>,
+    pub erase_profile_id: Option<Uuid>,
     pub requested_by: &'a str,
     pub expires_at: DateTime<Utc>,
     pub wait_hours: i32,
@@ -80,8 +83,8 @@ pub async fn create(
 ) -> sqlx::Result<Uuid> {
     sqlx::query_scalar(
         "INSERT INTO device_replacements
-           (id, tenant_id, old_device_id, method, serial, platform, retire_old, overlap_days, token_id, requested_by, expires_at, wait_hours, status)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+           (id, tenant_id, old_device_id, method, serial, platform, retire_old, overlap_days, token_id, requested_by, expires_at, wait_hours, status, erase_profile_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
          RETURNING id",
     )
     .bind(Uuid::now_v7())
@@ -97,6 +100,7 @@ pub async fn create(
     .bind(r.expires_at)
     .bind(r.wait_hours)
     .bind(r.status)
+    .bind(r.erase_profile_id)
     .fetch_one(conn)
     .await
 }

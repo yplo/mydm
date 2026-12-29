@@ -4,7 +4,7 @@
 // Narrow screens (phones): what CSS alone can't do. Tables turn into one card per row there (style.css,
 // "phones"), and each cell then needs its column's name beside it: `labelTables` copies the headings into
 // data-label attributes, so pages keep writing plain tables. `NarrowFold` folds a side list away.
-import { useEffect, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ChevronDown } from "lucide-react";
 
 /** What a cell holds: its colspan, whether it has text, and whether it has anything to see at all. */
@@ -104,19 +104,42 @@ function fitTables(root: ParentNode) {
 }
 
 /** A side list (settings sections, a policy's settings) that folds behind a button on narrow screens
- * and shows as it is on wide ones. Picking something in it folds it again. */
-export function NarrowFold({ label, children }: { label: ReactNode; children: ReactNode }) {
+ * and shows as it is on wide ones. Picking something in it folds it again, and so do Escape and any other
+ * way to another place (`at`): a link elsewhere on the page, the browser's Back, a new item made here. */
+export function NarrowFold({ label, at, children }: { label: ReactNode; /** Where the page is now. */ at?: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  // Folding hides what has the focus: hand it to the button, so the keyboard goes on from here.
+  const fold = () => {
+    if (open && body.current?.contains(document.activeElement)) toggle.current?.focus({ preventScroll: true });
+    setOpen(false);
+  };
+  useEffect(fold, [at]);
+  // The open list scrolls by itself: start it at the place that is open now.
+  useEffect(() => {
+    const box = body.current;
+    const now = open && box?.querySelector<HTMLElement>("a.active");
+    if (box && now) box.scrollTop += now.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight / 3;
+  }, [open]);
   return (
-    <div className={open ? "narrow-fold open" : "narrow-fold"}>
-      <button type="button" className="narrow-fold-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+    <div
+      className={open ? "narrow-fold open" : "narrow-fold"}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || !open) return; // i18n-ignore
+        fold();
+        toggle.current?.focus({ preventScroll: true });
+      }}
+    >
+      <button ref={toggle} type="button" className="narrow-fold-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
         <span>{label}</span>
         <ChevronDown size={18} aria-hidden="true" />
       </button>
       <div
+        ref={body}
         className="narrow-fold-body"
         onClick={(e) => {
-          if ((e.target as Element).closest("a, .nav-link:not(.cat)")) setOpen(false);
+          if ((e.target as Element).closest("a, .nav-link:not(.cat)")) fold();
         }}
       >
         {children}

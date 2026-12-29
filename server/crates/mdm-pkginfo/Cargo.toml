@@ -15,3 +15,10 @@ flate2.workspace = true
 lzma-rs.workspace = true
 ruzstd.workspace = true
 serde.workspace = true
+# MSIX packages: the zip, its manifests and its signature.
+base64.workspace = true
+mdm-codesign.workspace = true
+mdm-core.workspace = true
+roxmltree.workspace = true
+sha2.workspace = true
+zip.workspace = true

@@ -87,6 +87,13 @@ export function catalogEntries<A extends Listed>(apps: A[]): Entry<A>[] {
   return entries;
 }
 
+/** What an entry of the catalog says it is: a description one of its packages has itself, else one
+ * taken from elsewhere. One an admin wrote goes first. */
+export function entryDescription(members: { description?: string | null; borrowed_description?: string | null; details_edited_at?: string | null }[]): string | undefined {
+  const own = members.filter((m) => m.description);
+  return (own.find((m) => m.details_edited_at) ?? own[0])?.description ?? members.find((m) => m.borrowed_description)?.borrowed_description ?? undefined;
+}
+
 /** A package that is the same app (`GET /api/v1/app-updates/matches`). */
 export interface PackageMatch {
   feed_id: string;

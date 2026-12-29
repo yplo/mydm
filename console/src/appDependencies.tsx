@@ -37,7 +37,7 @@ export interface VersionNeeds {
   removed: string[];
 }
 
-/** What an apt or dnf version brings along. */
+/** What an apt, dnf or Alpine version brings along. */
 export interface VersionPackages {
   version: string;
   /** False: not worked out, so devices use their own repositories. */
@@ -117,11 +117,13 @@ const CODENAMES: Record<string, string> = {
   resolute: "Ubuntu 26.04", noble: "Ubuntu 24.04", jammy: "Ubuntu 22.04", focal: "Ubuntu 20.04", // i18n-ignore
   trixie: "Debian 13", bookworm: "Debian 12", bullseye: "Debian 11", // i18n-ignore
 };
-/** A release as people know it: `noble` is "Ubuntu 24.04 (noble)", `el9` is "Enterprise Linux 9". */
+/** A release as people know it: `noble` is "Ubuntu 24.04 (noble)", `el9` is "Enterprise Linux 9", `alpine3.23` is "Alpine 3.23". */
 export function releaseName(r: string): string {
   if (CODENAMES[r]) return `${CODENAMES[r]} (${r})`;
   const m = /^(el|f)(\d+)$/.exec(r);
   if (m) return `${m[1] === "el" ? "Enterprise Linux" : "Fedora"} ${m[2]}`; // i18n-ignore
+  const alpine = /^alpine-?(edge|\d+\.\d+)$/.exec(r);
+  if (alpine) return `Alpine ${alpine[1]}`; // i18n-ignore
   return r.charAt(0).toUpperCase() + r.slice(1);
 }
 
@@ -159,7 +161,7 @@ function PackageList({ v }: { v: VersionPackages }) {
   );
 }
 
-/** On the page of an apt or dnf app: the packages that come with each version. */
+/** On the page of an apt, dnf or Alpine app: the packages that come with each version. */
 function PackagesSection({ id, list, onDone }: { id: string; list: VersionPackages[]; onDone: (m: Flash) => void }) {
   const [busy, setBusy] = useState(false);
   const [pick, setPick] = useState<string | null>(null);

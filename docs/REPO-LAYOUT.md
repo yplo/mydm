@@ -12,8 +12,10 @@ mydm/
   scripts/check-copyright.py   checks (or with --fix adds) the copyright header on every source file
   scripts/with-build-lock.ps1  runs a build behind the PC-wide build lock ("Build limits" in §5)
   scripts/registry_cleanup.py  cleans and deletes published images (registry-cleanup.yml, by hand)
-  scripts/server-version.sh    the version a server image reports (build arg MDM_AGENT_VERSION): the release's or
-                               the commit's date and hash; used by both CIs and lab-container.sh
+  scripts/server-version.sh    the version a server build reports (MDM_AGENT_VERSION): the release's or the commit's
+                               date and hash. Used by both CIs, the lab and packaging scripts; programs and packages for
+                               devices leave the hash out. A plain `cargo build` of the agent, the desktop apps or
+                               mydmctl gets the date from ui/assets/version.rs, Android from its build.gradle; `0.1.0` only without git (mdm-http: whenever the variable isn't set)
   scripts/doc-tables.py        writes the generated tables (routes with permissions, setting type -> agent code,
                                files per module) into ARCHITECTURE.md and the module READMEs; --check in CI
   scripts/openapi_schemas.py   schema/openapi: request, query and answer schemas from the Rust types (used by doc-tables.py)
@@ -47,7 +49,12 @@ mydm/
                                `locale.region`; embedded by mdm-api (setup.rs `demo_region`); never real names
   schema/app-icons/            well-known apps by name -> icon kind, for apps without an icon: app-icons.json by hand,
                                app-icons-feeds.json from the winget, Chocolatey and Linux package lists, both packed
-                               into app-icons.bin (build.py, --pack after a change by hand); embedded by mdm-core, packaged in android/core; names only, never a maker's logo
+                               into app-icons.bin (build.py, --pack after a change by hand); embedded by mdm-core, packaged in android/core; names only, never a maker's logo (those are in app-logos)
+  schema/app-logos/            icons for well-known apps with a small icon, none, or one on a solid background (owner, 26 Dec
+                               2026: the project's own logo, else redrawn after the original by redraw.py; where the maker's
+                               rules allow neither, `generic`: only the platform's icon for its kind): app-logos.json,
+                               matched by package ID on a public feed, never by name; sources and rules in THIRD-PARTY.md;
+                               read by mdm-app-logos from MDM_APP_LOGOS_DIR, never built into a program
   schema/app-families/         known.json: packages of different feeds that are the same app (embedded by mdm-api app_family.rs)
   schema/agents/               variants.json: every agent file of a release (name, package key, platform,
                                architectures, supported systems with oldest and newest release); read by the
@@ -96,6 +103,9 @@ mydm/
                                user_sync (contract §36: vault header, Argon2id + HKDF key, XChaCha20-Poly1305
                                items, keyed item IDs, three-way merge, app definition guard rails, wire types
                                of /device/v1/user-sync/*; Java twin android/core UserSync);
+                               installed_name (which name in Apps and features is an app: the one rule for agent, server
+                               and the agent's PowerShell, and the narrower `is_to_remove` for whatever takes an app
+                               away; never compare `display_name` another way);
                                downloads (inventory section `downloads` and the pause events of
                                mdm.download_rules@1, contract §45; decisions in Java core/DownloadRules);
                                games (inventory section `games`, contract §63: launchers and games, what the
@@ -118,6 +128,7 @@ mydm/
                                `ring` (rcgen without default features, `p256`): never add mdm-pki or mdm-keytool to it;
                                formats.rs: CA files as PEM, DER and P12 (its certificate list never returns a key)
     crates/mdm-apk/            APK reader: package, versionCode, SDK levels, label (resources.arsc), v2/v3 signing certificates
+    crates/mdm-app-logos/      the icons that come with MyDM for well-known apps (schema/app-logos): which package each is for, drawing them
     crates/mdm-pkgicon/        an app's icon from its package (APK with adaptive icons drawn, EXE, MSI, .deb, .rpm) as PNGs in every size to 512;
                                raster.rs: every picture from outside decoded with limits; `--example icon <out> <file>...`
     crates/mdm-pkginfo/        desktop package reader (pure Rust): MSI Property table (incl. ALLUSERS scope), .deb
@@ -225,6 +236,8 @@ mydm/
                                with automatic approval, link installed copies, offer through a per-template policy;
                                replace.rs: replace device (contract §43: start, preview, list, cancel, and the 5-minute step
                                that sends the old hardware's wipe; enrollment links the new record in mdm-device);
+                               erase.rs: erasing Windows and Linux computers (contract §53: who may, the checks, the
+                               boot profile; `mdm-device` erase.rs takes the agent's answers; `mdm_db::erases`);
                                locations.rs: device locations, location sites, lost-mode and locate commands (contract §42);
                                cleanup.rs: nightly cleanup (replaced update approvals, old app versions, unused files);
                                storage.rs: hourly storage budget check of the content store (storage.*; report or prune
@@ -299,6 +312,9 @@ mydm/
                                Linux: LUKS2 unlocks reported; tests/disk_encryption.rs);
                                content.rs: package cache for settings that reference content by SHA-256;
                                removal.rs: removal requests and the notice before an approved unenroll (contract §51);
+                               erase.rs: erasing the computer (contract §53: its own checks, Windows' Reset this PC,
+                               a one-time GRUB entry into the boot profile's installer on Linux); overwrite.rs: the
+                               second pass that overwrites what Windows' reset left (free space, file slack)
                                clock.rs: wrong clocks and signed server time (contract §33: impossible-clock floor
                                for TLS and policy checks, `/device/v1/time`, `Sys::set_clock`, `os.clock`);
                                cpu.rs: the machine's own processor (registry PROCESSOR_ARCHITECTURE, uname -m);
@@ -357,6 +373,8 @@ mydm/
                                TOTP/HOTP/recovery checked offline with lockout on the monotonic clock, bypass code
                                tray_start.rs: the tray by default on every desktop: which Linux machines have one (same
                                rule as install.sh `has_desktop`), started once per agent version for people signed in
+                               tray_watch.rs: a tray that stopped, started again as the person; anything that closes
+                               the tray on purpose calls `tray_watch::hold` first, or it comes back meanwhile
                                fido_hid.rs: FIDO HID devices for security keys (Windows HID API as SYSTEM,
                                Linux /dev/hidraw*; tests swap in software keys with set_test_devices);
                                device_sso.rs: the OS session starts and ends the SSO session (contract §41);

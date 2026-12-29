@@ -320,13 +320,17 @@ pub async fn get(pool: &PgPool, tenant_id: Uuid, id: Uuid) -> sqlx::Result<Optio
 }
 
 /// The active CA of a role in the ECDSA chain (the one agents use).
-pub async fn active(pool: &PgPool, tenant_id: Uuid, role: &str) -> sqlx::Result<Option<Ca>> {
-    active_in(pool, tenant_id, role, ECDSA).await
+pub async fn active(
+    ex: impl sqlx::PgExecutor<'_>,
+    tenant_id: Uuid,
+    role: &str,
+) -> sqlx::Result<Option<Ca>> {
+    active_in(ex, tenant_id, role, ECDSA).await
 }
 
 /// The active CA of a role in a key family's chain.
 pub async fn active_in(
-    pool: &PgPool,
+    ex: impl sqlx::PgExecutor<'_>,
     tenant_id: Uuid,
     role: &str,
     family: &str,
@@ -339,7 +343,7 @@ pub async fn active_in(
     .bind(tenant_id)
     .bind(role)
     .bind(family)
-    .fetch_optional(pool)
+    .fetch_optional(ex)
     .await
 }
 

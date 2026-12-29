@@ -12,9 +12,9 @@ use chrono::{DateTime, Utc};
 use mdm_db::os_catalog as db;
 use mdm_feeds::authenticode::{self, Roots};
 use mdm_feeds::resume::{self, Outcome, Room, Validators};
-use mdm_feeds::FeedError;
+use mdm_feeds::{FeedClient, FeedError};
 use serde_json::json;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
 use std::time::Duration;
 
@@ -176,18 +176,51 @@ impl Staging {
             .await?
             .int("storage.min_free_gb")
             .max(0) as u64;
+        let room = || Room {
+            max: self.max_bytes,
+            free: self
+                .store
+                .volume()
+                .map(|(_, free)| free.saturating_sub(reserve << 30)),
+        };
+        let (pool, tenant) = (&self.pool, self.tenant_id);
+        let show = |done, total| async move {
+            // Only for show: the download goes on without it.
+            let _ = db::progress(pool, tenant, done, total).await;
+        };
+        let result = self.download_whole(&c, url, &path, held, room, show).await;
+        match result {
+            Ok(Outcome::Unchanged) => Ok(None),
+            Ok(Outcome::Complete(v)) => Ok(Some((path, v))),
+            Err(FeedError::TooLarge(max)) => anyhow::bail!(
+                "the catalog is larger than MDM_CONTENT_MAX_MB ({} MB)",
+                max >> 20
+            ),
+            Err(FeedError::NotFound(_)) => anyhow::bail!("there is no catalog at {url}"),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Download `url` to `path` in as many attempts as it takes while each gets further. `room`
+    /// is asked before each attempt; `show` gets the bytes there and the size about once a second.
+    /// Also used for update files (`update_files.rs`).
+    pub(crate) async fn download_whole<F>(
+        &self,
+        c: &FeedClient,
+        url: &str,
+        path: &Path,
+        held: &Validators,
+        room: impl Fn() -> Room,
+        show: impl Fn(i64, Option<i64>) -> F,
+    ) -> Result<Outcome, FeedError>
+    where
+        F: std::future::Future<Output = ()>,
+    {
         let (done, total) = (AtomicI64::new(0), AtomicI64::new(-1));
         let mut stuck = 0;
         loop {
             let before = done.load(Relaxed);
-            let room = Room {
-                max: self.max_bytes,
-                free: self
-                    .store
-                    .volume()
-                    .map(|(_, free)| free.saturating_sub(reserve << 30)),
-            };
-            let attempt = resume::download(&c, url, &path, held, room, |d, t| {
+            let attempt = resume::download(c, url, path, held, room(), |d, t| {
                 done.store(d as i64, Relaxed);
                 total.store(t.map_or(-1, |t| t as i64), Relaxed);
             });
@@ -201,16 +234,12 @@ impl Staging {
                         let (d, t) = (done.load(Relaxed), total.load(Relaxed));
                         if d != shown {
                             shown = d;
-                            let t = (t >= 0).then_some(t);
-                            // Only for show: the download goes on without it.
-                            let _ = db::progress(&self.pool, self.tenant_id, d, t).await;
+                            show(d, (t >= 0).then_some(t)).await;
                         }
                     }
                 }
             };
             match result {
-                Ok(Outcome::Unchanged) => return Ok(None),
-                Ok(Outcome::Complete(v)) => return Ok(Some((path.clone(), v))),
                 Err(e) if worth_another_try(&e) => {
                     stuck = if done.load(Relaxed) > before {
                         0
@@ -218,19 +247,14 @@ impl Staging {
                         stuck + 1
                     };
                     let Some(wait) = RETRY_WAITS.get(stuck) else {
-                        return Err(e.into());
+                        return Err(e);
                     };
-                    tracing::info!(error = %e, at = done.load(Relaxed), "catalog download broke off; going on with it");
+                    tracing::info!(error = %e, url, at = done.load(Relaxed), "download broke off; going on with it");
                     if c.lab_host().is_none() {
                         tokio::time::sleep(Duration::from_secs(*wait)).await;
                     }
                 }
-                Err(FeedError::TooLarge(max)) => anyhow::bail!(
-                    "the catalog is larger than MDM_CONTENT_MAX_MB ({} MB)",
-                    max >> 20
-                ),
-                Err(FeedError::NotFound(_)) => anyhow::bail!("there is no catalog at {url}"),
-                Err(e) => return Err(e.into()),
+                r => return r,
             }
         }
     }

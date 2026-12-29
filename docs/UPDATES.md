@@ -21,6 +21,7 @@ How MyDM's own software is kept up to date from the console: the agents on your 
   - [Replaced packages are removed](#replaced-packages-are-removed)
   - [Switch to the image with the agents inside](#switch-to-the-image-with-the-agents-inside)
 - [Releasing an agent version to devices](#releasing-an-agent-version-to-devices)
+  - [Release new versions automatically](#release-new-versions-automatically)
 - [Rollout of agent releases](#rollout-of-agent-releases)
   - [Rollout per group, Update now and Halt](#rollout-per-group-update-now-and-halt)
   - [Trial group, A/B test, Promote and stages](#trial-group-ab-test-promote-and-stages)
@@ -33,8 +34,8 @@ How MyDM's own software is kept up to date from the console: the agents on your 
 
 ## Two signatures
 
-- The **publisher's agent index** (`agent-index.json` with its signature, published with every MyDM release) tells your server which agent packages exist and their hashes. Your server accepts a downloaded package only when its SHA-256 and size match the index, and the index is signed by a key pinned in **Settings → Agent packages → Publisher keys**.
-- Your devices don't trust the index. They install only an **agent release** (`agent_release@1`) signed offline with your own release key (`mydmctl keytool release-sign`, see [ADMIN-CLI.md](ADMIN-CLI.md)). The server never holds that key.
+- The **publisher's agent index** (`agent-index.json` with its signature, published with every MyDM release) tells your server which agent packages exist and their hashes. Your server accepts a downloaded package only when its SHA-256 and size match the index, and the index is signed by a key pinned in **Settings → Agent packages → Publisher keys**. The index can carry a second, post-quantum signature (`agent-index.json.pq.sig`, ML-DSA-65). Once a key is pinned under **Publisher keys (ML-DSA)**, or the server image was built with one, your server refuses an index without it. If you mirror the release files or carry them to a site without internet access, copy that file too.
+- Your devices don't trust the index unless you allow it ([below](#release-new-versions-automatically)). They install only an **agent release** (`agent_release@1`) signed offline with your own release key (`mydmctl keytool release-sign`, see [ADMIN-CLI.md](ADMIN-CLI.md)). The server never holds that key.
 
 ## Where agent packages come from
 
@@ -113,6 +114,41 @@ A demo server (`MDM_DEMO=1`) has made its release key already: sign on the serve
 
 The first time, you also need a release key: make it offline with `mydmctl keytool release-key-new --version 1 --out release-1.json`, paste the line it prints (the public half) under **Settings → Signing keys → Register release key**, then download the draft key manifest, sign it offline, upload it and **Activate** the key. The console refuses the key file itself, which holds the private half.
 
+### Release new versions automatically
+
+With **Settings → Agent updates → Release new versions automatically** (Owner only, off by default), new agent versions go out without a release signed by you. Devices then check the signature MyDM's release run on GitHub makes on the publisher's index. You allow that once, by signing the publisher's key into your key manifest with the offline trust root. The server can't do this by itself, and no private key is added anywhere.
+
+**What you give up:** your signature on each version is the last check that no one else can pass. With this option, whoever takes over MyDM's GitHub repository and its index key could run software with full rights on all your devices. The wait gives you time to press **Halt**, and a trial group limits who gets a version first. The automatic halt notices agents that fail, not a harmful one that works.
+
+**Turn it on**
+
+1. Update the server and send your devices one more agent version signed by you: the first one that knows this option. **Agent releases** on the Updates page says how many devices still need it.
+2. **Settings → Signing keys → Add the publisher's key**, then **Download draft manifest**.
+3. On the offline machine, sign the draft and name the key as it is printed here, not as the draft shows it:
+
+   ```sh
+   mydmctl keytool manifest-show --in draft.json
+   mydmctl keytool manifest-sign --key root-1.json --in draft.json \
+     --allow-publisher index-1:qGbmCcsVCRl6n3nFc4AFNnZqDm1fhc3khoPTca6geGk --out signed.json
+   ```
+
+   Without `--allow-publisher`, or with another key in the draft, it refuses to sign. A server someone broke into could otherwise slip in a key of their own. Later manifests need the option too, for as long as they list the key.
+4. **Upload signed manifest**, then turn on the setting. It stays off with the reason while something is missing.
+
+   ![Release new versions automatically under Settings, Agent updates](images/console-auto-release-setting.png)
+
+**What happens then:** the server queues the newest version of the index, downloads its packages and waits (**Wait before an automatic release**, 24 hours, counted from when the server found the version). Then it follows the rules below: groups, pins, trial, stages, **Update now** and **Halt**. If the publisher replaces the packages during the wait, the wait starts again; if they take the version back, it is halted. An index without all desktop add-ons is not released.
+
+![An agent version released automatically, waiting to start, with Halt](images/console-auto-release.png)
+
+**Turn it off:** switch the setting off, and automatic versions are offered to no one from then on. To make devices refuse them whatever the server says, revoke the publisher's key under **Signing keys** and publish a new manifest.
+
+**With a publisher key pinned under Publisher keys (ML-DSA)**, or built into the image, an automatic version needs both signatures of the index. An index the server read before that key was pinned counts only once **Check now** has read it again with its second signature; until then the versions taken from it stop. Your devices check the first signature, the server checks both.
+
+**With two admins for key operations**, a second Owner approves adding the publisher's key and the manifest that lists it.
+
+**Not possible** while agent releases need your own ML-DSA-65 signature on this server: an automatic release doesn't have one. Android devices get their agent another way and aren't affected.
+
 ## Rollout of agent releases
 
 **Settings → Agent updates** sets the default: **Automatic** (with **Wait before the first devices update** and **Spread the rollout over** a number of days, the same devices first every time), **Manual (Update now only)**, or **Paused**. A device is never offered a version older than the one it runs.
@@ -122,6 +158,8 @@ The first time, you also need a release key: make it offline with `mydmctl keyto
 - **Rollout per group** overrides the default for one group: its own mode, an **Extra wait (hours)**, or **Stay at or below version** (a pin).
 - **Update now** sends a version to a group at once with the `update_agent` command; the group's devices update in their next round.
 - **Halt** stops a release everywhere (**Resume** starts it again). A release is also halted by itself when more than **Halt when failures exceed** of the devices that tried it rolled back.
+
+From the command line: `mydmctl agent-updates` ([ADMIN-CLI.md](ADMIN-CLI.md#what-it-covers)).
 
 ### Trial group, A/B test, Promote and stages
 
@@ -189,6 +227,6 @@ The first start of a new server version is recorded. Owners and Admins then see 
 
 ## What a device does
 
-At most once an hour the agent asks, during a sync, which release is offered to it (`/device/v1/agent-release`), checks the release's signature with your release key and the package's hash, installs it, and keeps a rollback watchdog: if the new agent can't sync within its time, the previous one is put back and the device reports the rollback, which counts towards the automatic halt. Installs follow the group's [business hours](WINDOWS-LINUX.md) where a policy sets them. Agents built into a Yocto image never update themselves ([yocto/README.md](../yocto/README.md)).
+At most once an hour the agent asks, during a sync, which release is offered to it (`/device/v1/agent-release`), checks the release's signature with your release key (or, for an automatic release, the index's signature with the publisher's key you allowed) and the package's hash, installs it, and keeps a rollback watchdog: if the new agent can't sync within its time, the previous one is put back and the device reports the rollback, which counts towards the automatic halt. Installs follow the group's [business hours](WINDOWS-LINUX.md) where a policy sets them. Agents built into a Yocto image never update themselves ([yocto/README.md](../yocto/README.md)).
 
 After an update (or a rollback) the first sync does in one go what otherwise waits for its turn: the device reports its new version with the capabilities and setting types it supports, asks for its whole policy again and applies what the older agent couldn't, reads which API versions the server serves, and tests its compliance profiles. So the console shows the new version within a minute or two. Agents before this release send their version with the next inventory, up to 6 hours later.

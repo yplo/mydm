@@ -31,10 +31,14 @@ pub struct EndUser {
     pub idp_groups: Vec<String>,
     /// When `idp_groups` was last read from the identity provider.
     pub groups_synced_at: Option<DateTime<Utc>>,
+    /// When the daily check last confirmed the groups at the directory (`directory_check`).
+    pub groups_checked_at: Option<DateTime<Utc>>,
+    /// What the directory last said about the person: `active`, `disabled` or `missing`.
+    pub directory_state: Option<String>,
 }
 
 const COLS: &str = "id, username, display_name, email, department, employee_id, notes, source, disabled_at, created_by, created_at, updated_at,
-     idp_groups, groups_synced_at,
+     idp_groups, groups_synced_at, groups_checked_at, directory_state,
      (SELECT count(*) FROM devices d WHERE d.primary_user_id = end_users.id AND d.status <> 'retired') AS device_count";
 
 /// The editable fields of a device user.
@@ -70,7 +74,7 @@ pub async fn upsert_from_idp(
 ) -> sqlx::Result<(Uuid, bool)> {
     let found: Option<Uuid> = sqlx::query_scalar(
         "UPDATE end_users SET display_name = $3, upn = $4, email = COALESCE($5, email),
-                idp_groups = $6, groups_synced_at = now(), updated_at = now()
+                idp_groups = $6, groups_synced_at = now(), directory_state = NULL, updated_at = now()
           WHERE tenant_id = $1 AND idp_subject = $2
           RETURNING id",
     )

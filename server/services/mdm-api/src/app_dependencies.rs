@@ -268,6 +268,7 @@ impl Index {
             held,
             may,
             seen: HashSet::from([src.id]),
+            msix: is_msix(v),
             out: Components::default(),
         };
         walk.collect(src, v, 0);
@@ -428,6 +429,9 @@ struct Walk<'a> {
     held: &'a [Value],
     may: May<'a>,
     seen: HashSet<Uuid>,
+    /// Only an MSIX app can bring MSIX packages along: agents install the parts of other apps
+    /// as MSI or EXE.
+    msix: bool,
     out: Components,
 }
 
@@ -442,6 +446,10 @@ impl Walk<'_> {
                 self.out.missing.push(need.id);
                 continue;
             };
+            if hit.is_some_and(is_msix) && !self.msix {
+                self.out.missing.push(need.id);
+                continue;
+            }
             if !self.seen.insert(s.id) {
                 // Already taken for another need: the higher minimum counts.
                 raise(&mut self.out.list, s.app_id, &need);
@@ -479,6 +487,10 @@ impl Walk<'_> {
             }
         }
     }
+}
+
+fn is_msix(v: &db::Upstream) -> bool {
+    v.setting.as_ref().is_some_and(crate::msix_apps::is_msix)
 }
 
 fn older(a: &Value, b: &Value) -> bool {
@@ -576,6 +588,11 @@ fn component(src: &db::Source, v: &db::Upstream, need: &Need) -> Value {
         if let Some(x) = s.get(k) {
             c[k] = x.clone();
         }
+    }
+    // Found by its family, as Windows names it (docs/design/msix-apps.md).
+    if let Some(f) = s.get("package_family_name") {
+        c["format"] = json!(mdm_core::msix_app::FORMAT);
+        c["package_family_name"] = f.clone();
     }
     let listed = s["version"].as_str();
     if let Some(m) = need.min.as_ref().and_then(|b| at_least(&b.version, listed)) {
@@ -909,7 +926,7 @@ pub struct Dependencies {
     /// Apps that shouldn't be on the same devices as this one (Chocolatey and winget). Only a
     /// warning: many apps run with a newer version than they state.
     pub conflicts: Vec<Conflict>,
-    /// apt and dnf: the packages devices get with each version, so they need no repository.
+    /// apt, dnf and Alpine: the packages devices get with each version, so they need no repository.
     /// Empty for other feeds.
     pub packages: Vec<VersionPackages>,
     /// Groups that have the app without components it could have (added before this feature, or
@@ -935,7 +952,7 @@ pub async fn get(
     let mut packages = Vec::new();
     if matches!(
         FeedKind::parse(&src.feed_kind),
-        FeedKind::Apt | FeedKind::Rpm
+        FeedKind::Apt | FeedKind::Rpm | FeedKind::Alpine
     ) {
         let asked = db::packages_waiting(&st.pool, st.tenant_id, id).await?;
         let mut rows = db::upstream_versions(&st.pool, st.tenant_id, id).await?;
@@ -1027,8 +1044,8 @@ pub struct PackagesAnswer {
     pub requested: bool,
 }
 
-/// `POST /api/v1/app-updates/sources/{id}/versions/{version}/packages`: work out again what an apt
-/// or dnf version needs, with today's repositories. For versions from before MyDM kept these
+/// `POST /api/v1/app-updates/sources/{id}/versions/{version}/packages`: work out again what an apt,
+/// dnf or Alpine version needs, with today's repositories. For versions from before MyDM kept these
 /// packages, and to bring in fixes of libraries. Needs the permission to approve, since it changes
 /// what devices install with an approved version.
 pub async fn rework_packages(
@@ -1040,10 +1057,10 @@ pub async fn rework_packages(
         .ok_or(ApiError::NotFound)?;
     if !matches!(
         FeedKind::parse(&src.feed_kind),
-        FeedKind::Apt | FeedKind::Rpm
+        FeedKind::Apt | FeedKind::Rpm | FeedKind::Alpine
     ) {
         return Err(ApiError::BadRequest(
-            "only packages of apt and dnf repositories come with a set of packages".into(),
+            "only packages of apt, dnf and Alpine repositories come with a set of packages".into(),
         ));
     }
     let mut tx = st.pool.begin().await?;

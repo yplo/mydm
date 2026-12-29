@@ -100,8 +100,10 @@ fn ask(q: &Value) -> Result<Value, String> {
         }
         "icon" => {
             let own = q["id"].as_str().and_then(common::picture);
-            let bytes = own.unwrap_or_else(|| {
-                common::category_icon(text("name"), q["category"].as_str(), set)
+            let unapproved: Option<CatalogApp> = serde_json::from_str(text("package")).ok();
+            let bytes = own.unwrap_or_else(|| match &unapproved {
+                Some(c) => common::catalog_icon(c, set),
+                None => common::category_icon(text("name"), q["category"].as_str(), set),
             });
             json!({ "url": data_url(&bytes) })
         }
@@ -241,6 +243,8 @@ mod tests {
             source: Some("Debian".into()),
             app_id: None,
             request: None,
+            icon: None,
+            icon_kind: None,
         };
         let (a, b) = (app(&StoreApp::default()), catalog_app(&c));
         let keys = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();

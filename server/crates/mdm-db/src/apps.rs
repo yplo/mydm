@@ -56,6 +56,22 @@ pub async fn blob(pool: &PgPool, tenant_id: Uuid, sha256: &str) -> sqlx::Result<
     .await
 }
 
+/// The newest files kept under a name (a package's file name in its repository).
+pub async fn blobs_named(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    filename: &str,
+) -> sqlx::Result<Vec<Blob>> {
+    sqlx::query_as(
+        "SELECT sha256, size, media_type, filename, created_by, created_at FROM content_blobs
+          WHERE tenant_id = $1 AND filename = $2 ORDER BY created_at DESC LIMIT 5",
+    )
+    .bind(tenant_id)
+    .bind(filename)
+    .fetch_all(pool)
+    .await
+}
+
 pub async fn blobs(pool: &PgPool, tenant_id: Uuid, limit: i64) -> sqlx::Result<Vec<Blob>> {
     sqlx::query_as(
         "SELECT sha256, size, media_type, filename, created_by, created_at FROM content_blobs
@@ -74,10 +90,16 @@ pub struct App {
     pub identifier: String,
     pub name: String,
     pub description: Option<String>,
+    /// While the app has no `description`: one of the same app elsewhere, which the store shows too.
+    pub borrowed_description: Option<String>,
+    /// Which app or package `borrowed_description` is from ("VLC media player · F-Droid").
+    pub borrowed_from: Option<String>,
     pub created_at: DateTime<Utc>,
     pub latest_version_code: Option<i64>,
     /// Content-store blob of the icon, served at `GET /api/v1/apps/{id}/icon`.
     pub icon_sha256: Option<String>,
+    /// The bundled icon it shows in place of its own small or missing one (`schema/app-logos`).
+    pub substitute_icon: Option<String>,
     /// Where the store files the app (free text, at most 60 characters).
     pub category: Option<String>,
     /// Shown under the name in the store (at most 100 characters).
@@ -93,13 +115,34 @@ pub struct App {
 }
 
 const APP_COLS: &str = concat!(
-    "a.id, a.platform, a.identifier, a.name, a.description, a.created_at, ",
+    "a.id, a.platform, a.identifier, a.name, a.description, a.created_at,
+    CASE WHEN a.description IS NULL THEN a.borrowed_description END AS borrowed_description,
+    CASE WHEN a.description IS NULL THEN a.borrowed_from END AS borrowed_from, ",
     crate::package_icons::app_icon_sql!(),
-    " AS icon_sha256,
+    " AS icon_sha256, a.substitute_icon,
     a.category, a.publisher, a.details_edited_by, a.details_edited_at, a.family,
     (SELECT s.untracked_at FROM app_sources s WHERE s.tenant_id = a.tenant_id AND s.app_id = a.id) AS untracked_at,
     (SELECT MAX(version_code) FROM app_versions v WHERE v.tenant_id = a.tenant_id AND v.app_id = a.id) AS latest_version_code"
 );
+
+/// Show an app without a description this one, taken from `from`; `None`: none was found.
+pub async fn set_borrowed_description(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    id: Uuid,
+    found: Option<(&str, &str)>,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE apps SET borrowed_description = $3, borrowed_from = $4 WHERE tenant_id = $1 AND id = $2",
+    )
+    .bind(tenant_id)
+    .bind(id)
+    .bind(found.map(|f| f.0))
+    .bind(found.map(|f| f.1))
+    .execute(pool)
+    .await?;
+    Ok(())
+}
 
 /// Put an app in a group of the same app on other platforms, or back to automatic (`None`).
 pub async fn set_family(

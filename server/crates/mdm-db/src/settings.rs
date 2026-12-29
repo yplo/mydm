@@ -447,6 +447,7 @@ pub const REGISTRY: &[Def] = &[
     def("auth.impersonation_minutes", "sign_in", "Sign in as another account: at most", "How long an Owner or Admin can use the console with another account's rights before returning to their own account by itself. 0 turns signing in as another account off.", int(0, 480, "minutes"), Default::Int(60), Edit::Owner),
     def("auth.break_glass_max_age_days", "sign_in", "Emergency account: replace the password after", "The console reminds Owners to replace the emergency account's printed password once it is older than this. 0 turns the reminder off; the password itself never runs out.", int(0, 3650, "days"), Default::Int(365), Edit::Owner),
     def("auth.require_second_factor", "sign_in", "Require two-step sign-in", "Local console accounts must set up a second step (authenticator app, hardware token or security key) at their first sign-in. Off: they may skip it and set it up later under Your account, or choose not to be asked again; every skip is in the audit log. While this is on, that choice doesn't count. Accounts that have a second step always use it, and accounts that must use a security key can never skip.", Kind::Boolean, Default::Bool(true), Edit::Owner),
+    def("auth.command_line_sign_in", "sign_in", "Sign in the command line from the console", "People can sign in mydmctl by approving it in the console (mydmctl login --sso). The command line then has their own role and device groups for the session length. Off: mydmctl signs in with a password and second step, or with an API token; command lines that are signed in stay signed in.", Kind::Boolean, Default::Bool(true), Edit::Owner),
     // MyDM as an identity provider for web apps (docs/design/identity-sso-and-sign-in-security.md)
     def("sso.mode", "web_sso", "Single sign-on source", "Where the organisation's web apps get single sign-on. Off: MyDM offers none. Upstream: from your own identity provider (apps are registered there; MyDM's SSO addresses stay off). MyDM: MyDM is the identity provider (apps are registered under SSO apps). Turning MyDM off ends every SSO session and revokes every token; registered apps are kept.", Kind::Choice(SSO_MODES), Default::Str("off"), Edit::Owner),
     def("sso.protocols", "web_sso", "Protocols", "Which protocols MyDM's SSO offers apps. SAML follows in a later release.", Kind::Choice(SSO_PROTOCOLS), Default::Str("oidc"), Edit::Owner),
@@ -471,7 +472,8 @@ pub const REGISTRY: &[Def] = &[
     def("user_sync.kdf_memory_mb", "user_sync", "Key derivation memory", "Memory each device spends turning a person's sync password into a key (Argon2id) when it makes a new vault or the password changes. More is harder to guess offline but slower on small devices. Existing vaults keep theirs until their next password change.", int(64, 1024, "MB"), Default::Int(128), Edit::Owner),
     // User groups (docs/design/user-groups.md)
     def(crate::user_groups::HELPDESK_SETTING, "user_groups", "Helpdesk may change who gets a user group's policies", "Assigning a device to a person whose user groups carry policies, or adding people to such a group, changes what the device gets. Off: that also needs the permission to assign policies to groups, which Helpdesk doesn't have.", Kind::Boolean, Default::Bool(false), Edit::Owner),
-    def(crate::user_groups::MAX_AGE_SETTING, "user_groups", "Groups from the identity provider count for", "MyDM learns a person's groups at their sign-in. With a limit, groups that no sign-in confirmed for this long stop counting, and the person's devices lose what those groups gave them until the next sign-in. People added by hand stay. 0: they always count.", int(0, 3650, "days"), Default::Int(0), Edit::Owner),
+    def(crate::user_groups::MAX_AGE_SETTING, "user_groups", "Groups from the identity provider count for", "MyDM learns a person's groups at their sign-in, and from Microsoft Entra ID also with the daily check. With a limit, groups that neither confirmed for this long stop counting, and the person's devices lose what those groups gave them until the next sign-in. People added by hand stay. 0: they always count.", int(0, 3650, "days"), Default::Int(0), Edit::Owner),
+    def(crate::directory_check::SETTING, "user_groups", "Check groups at Microsoft Entra ID every day", "Asks Microsoft Graph once a day which groups each device user is in, so leaving or joining a group counts before the person signs in again. Somebody the directory no longer knows is in no group. Needs single sign-on with Microsoft Entra ID, and an app registration that may read group memberships (GroupMember.Read.All, and User.Read.All to see disabled accounts).", Kind::Boolean, Default::Bool(false), Edit::Owner),
     // Devices: agent timing (mdm.agent_config@1, delivered in the per-group managed policy)
     device(def("agent.poll_interval_secs", "agent_timing", "Check-in interval", "How often agents sync when push isn't connected. Push delivers changes in seconds anyway.", int(60, 3600, "seconds"), Default::Int(300), Edit::Admin), "poll_interval_secs"),
     device(def("agent.backoff_start_secs", "agent_timing", "First retry after", "After a failed sync; doubles with every further failure.", int(30, 600, "seconds"), Default::Int(60), Edit::Admin), "backoff_start_secs"),
@@ -496,6 +498,10 @@ pub const REGISTRY: &[Def] = &[
     def("scripts.max_runs_per_device_hour", "scripts", "On-demand runs per device per hour", "More on-demand runs on one device within an hour are refused.", int(1, 1000, "runs"), Default::Int(60), Edit::Admin),
     def("settings.two_admin", "approvals", "Two-admin approval for security settings", "A change to an Owner-only setting (sign-in, vault, signing, proxy) waits until a different Owner approves it. Turning this off needs that approval too. Needs at least two Owners, or an Owner and the bootstrap token.", Kind::Boolean, Default::Bool(false), Edit::Owner),
     def("settings.request_hours", "approvals", "Change requests expire after", "An unapproved settings change request is closed after this long.", int(1, 168, "hours"), Default::Int(24), Edit::Owner),
+    def("keys.two_admin", "approvals", "Two-admin approval of key operations", "Making, activating and retiring signing keys, publishing a key manifest, and adding, switching, retiring or withdrawing certificate authorities waits until a different Owner approves it. Revoking a key or authority because it leaked still happens at once. Turn it on after key setup is complete and with at least two Owner accounts; turning it off needs another Owner's approval while there is one.", Kind::Boolean, Default::Bool(false), Edit::Owner),
+    def("keys.request_hours", "approvals", "Key requests expire after", "A key operation nobody has approved by then is never done.", int(1, 168, "hours"), Default::Int(24), Edit::Owner),
+    def("roles.two_admin", "approvals", "Two-admin approval of roles and accounts", "Changing a custom role, making an account or API token, giving an account more rights and changing single sign-on wait until a different Owner approves them. Taking rights away is done at once. Turning this off needs that approval too, unless you are the only Owner. Needs two Owner accounts. Make the emergency account first: it can't be made while this is on.", Kind::Boolean, Default::Bool(false), Edit::Owner),
+    def("roles.request_hours", "approvals", "Role and account requests expire after", "A request for a role or account that nobody approved is closed after this long.", int(1, 168, "hours"), Default::Int(24), Edit::Owner),
     // Credential vault
     env(def("vault.approval_required", "vault", "Four-eyes approval for viewing", "Every password or recovery key view needs a request approved by a different admin.", Kind::Boolean, Default::Bool(false), Edit::Owner), "MDM_VAULT_APPROVAL"),
     def("vault.request_hours", "vault", "View requests expire after", "An unanswered view request is closed after this long.", int(1, 168, "hours"), Default::Int(24), Edit::Owner),
@@ -510,6 +516,12 @@ pub const REGISTRY: &[Def] = &[
     def("pki.ca_warn_days", "signing", "Warn before a certificate authority ends", "Everyone who can see the keys (permission key.view) gets a warning on every page once the root CA or an intermediate in use ends within this time. Replacing a root takes devices time to learn the next one, so warn early.", int(7, 1095, "days"), Default::Int(180), Edit::Admin),
     def("pki.cert_warn_days", "signing", "Certificates ending soon", "Certificate health counts device, edge and staging certificates that end within this time as ending soon. Agents renew theirs at 70 % of the lifetime, so these are mostly devices that have been offline long.", int(1, 365, "days"), Default::Int(30), Edit::Admin),
     def("pki.key_warn_days", "signing", "Warn before a signing key ends", "Certificate health and the home page warn everyone who can see the keys (permission key.view) once an active policy, command, release or vault key or a trust root ends within this time. Replacing one needs a key manifest signed offline, so warn early.", int(7, 730, "days"), Default::Int(60), Edit::Admin),
+    def("pki.kek_max_age_days", "signing", "Replace the key-encryption key after", "The home page and Signing keys remind everyone who can see the keys once the first key in MDM_KEK has been in use this long. Counted from when this server first saw it. 0 turns the reminder off.", int(0, 3650, "days"), Default::Int(365), Edit::Admin),
+    def("pki.backup_key_max_age_days", "signing", "Replace the backup key after", "The same reminder for each key in MDM_BACKUP_RECIPIENTS. 0 turns the reminder off.", int(0, 3650, "days"), Default::Int(1095), Edit::Admin),
+    def("pki.proxy_key_max_age_days", "signing", "Replace the reverse proxy key after", "The same reminder for each key in MDM_DEVICE_PROXY_KEYS. 0 turns the reminder off.", int(0, 3650, "days"), Default::Int(365), Edit::Admin),
+    def("pki.diagnostics_key_max_age_days", "signing", "Replace diagnostics keys after", "The same reminder for each key in MDM_DIAGNOSTIC_KEYS. 0 turns the reminder off.", int(0, 3650, "days"), Default::Int(365), Edit::Admin),
+    def("pki.feed_key_max_age_days", "signing", "Replace the feed-credential key after", "The same reminder for the key in MDM_FEED_SEAL_KEY. 0 turns the reminder off.", int(0, 3650, "days"), Default::Int(365), Edit::Admin),
+    def("pki.admin_token_max_age_days", "signing", "Replace admin tokens of the environment after", "The same reminder for each token in MDM_ADMIN_TOKENS. It is better to take the token out once there is an Owner account or an emergency account. 0 turns the reminder off.", int(0, 3650, "days"), Default::Int(365), Edit::Admin),
     def("codesign.sign_unsigned", "code_signing", "Sign unsigned uploads", "An uploaded EXE or MSI without an Authenticode signature is signed, and the catalog uses the signed copy. The upload as it came is kept beside it. Off: uploads are used as they are.", Kind::Boolean, Default::Bool(true), Edit::Admin),
     def("codesign.publisher", "code_signing", "Publisher name", "The name Windows shows as the verified publisher of files MyDM signs. Empty: the organization name under Branding, else MyDM. A change issues a new certificate at the next signature; files signed before keep their name.", Kind::Text { max: 48 }, Default::Str(""), Edit::Admin),
     def("codesign.timestamp", "code_signing", "Time stamps", "A time stamp keeps a signature valid after the signing certificate ends. MyDM: the server's own time-stamping authority (works offline; devices trust it through the MyDM root). Server below: a public time-stamping server, with MyDM's own as the fallback when it can't be reached. Off: signatures end with the certificate (two years).", Kind::Choice(CODESIGN_TIMESTAMP), Default::Str("local"), Edit::Admin),
@@ -591,6 +603,11 @@ pub const REGISTRY: &[Def] = &[
     def("os_catalog.mode", "os_catalog", "Download the catalog", "On a schedule: staging asks Microsoft for a newer catalog at the interval below, and MyDM imports it; the automatic approval rules then run over its updates. It starts once a Windows device is enrolled or a catalog was imported. By hand: only when an admin presses Download and import now.", Kind::Choice(OS_CATALOG_MODES), Default::Str("automatic"), Edit::Admin),
     def("os_catalog.interval_days", "os_catalog", "Download every", "Days between two downloads on a schedule, counted from the last import. Microsoft usually publishes a new catalog on the second Tuesday of the month, and sometimes in between. A catalog that hasn't changed isn't downloaded again.", int(1, 90, "days"), Default::Int(7), Edit::Admin),
     def("os_catalog.keep_files", "os_catalog", "Catalog files kept", "How many of the newest catalog files stay in the content store (about 700 MB each). After an import, older ones MyDM downloaded itself are deleted, unless a policy still uses them.", int(1, 20, "files"), Default::Int(2), Edit::Admin),
+    def("os_catalog.update_policies", "os_catalog", "Move policies to the newest catalog", "After an import, MyDM publishes a new version of each assigned policy whose Windows updates setting names an older catalog, changing only the catalog. PCs then download it (about 700 MB) and scan again, so a PC can turn non-compliant for updates the older catalog didn't know. Policies with unpublished changes and groups left on an older version stay as they are. MyDM signs these versions by itself. Off: the Windows update catalog page lists such policies and moves them when you press the button.", Kind::Boolean, Default::Bool(false), Edit::Owner),
+    def("os_catalog.download_files", "os_catalog", "Download the files of approved updates", "Staging downloads the files of updates you approve or offer from Microsoft, checks them against the digests in the signed catalog and keeps them, so PCs get them from MyDM. A Windows PC's monthly update alone is often 1 GB or more, so look at the limits below first. Off: only files you add yourself are kept.", Kind::Boolean, Default::Bool(false), Edit::Admin),
+    def("os_catalog.files_max_gb", "os_catalog", "Space for update files", "Most space the files of Windows updates may take, those you added yourself included. When it is used up, nothing more is downloaded until files are cleaned up or the limit is raised. The free space of the storage settings is kept as well.", int(1, 100_000, "GB"), Default::Int(100), Edit::Admin),
+    def("os_catalog.file_max_mb", "os_catalog", "Largest update file", "Larger files are not downloaded. The largest upload allowed (MDM_CONTENT_MAX_MB, 4096 MB if not set) also counts.", int(1, 65_536, "MB"), Default::Int(8192), Edit::Admin),
+    def("os_catalog.files_at_once", "os_catalog", "Update files at a time", "How many update files staging downloads at the same time.", int(1, 8, "files"), Default::Int(2), Edit::Admin),
     // Driver updates (PLAN.md, "Driver updates from Windows Update")
     def("drivers.discovery", "drivers", "Look up driver updates", "Staging searches the Microsoft Update Catalog for the hardware IDs Windows devices report (only the IDs are sent, never device names or users). Off: no lookups; approved drivers already kept are still delivered.", Kind::Boolean, Default::Bool(true), Edit::Admin),
     def("drivers.recheck_days", "drivers", "Look again after", "Days before a hardware ID is searched again. New hardware is searched at the next staging round.", int(1, 90, "days"), Default::Int(7), Edit::Admin),
@@ -599,12 +616,15 @@ pub const REGISTRY: &[Def] = &[
     // Agent packages and updates (PLAN.md, "Agent and server updates from the console")
     def("agent_source.url", "agent_source", "Agent index", "Address of the publisher's signed agent index (agent-index.json, next to it agent-index.json.sig), for example https://github.com/yplo/mydm/releases/latest/download/agent-index.json. Read by staging (MDM_STAGING=connected). Empty: only packages bundled in the server image or uploaded by hand.", Kind::Url, Default::Str(""), Edit::Owner),
     def("agent_source.keys", "agent_source", "Publisher keys", "Public keys the index must be signed with, as kid:key, comma-separated (two while the publisher rolls its key). Also checks the index bundled in the image.", Kind::Text { max: 2000 }, Default::Str(""), Edit::Owner),
+    def("agent_source.pq_keys", "agent_source", "Publisher keys (ML-DSA)", "Post-quantum public keys (ML-DSA-65), as kid:key, comma-separated. With a key here, an index must also carry the signature agent-index.json.pq.sig from one of them, wherever it comes from (download, image or uploaded bundle), or it is refused. Empty: the key the server image was built with, if any, while the publisher keys above are the image's.", Kind::Text { max: 8000 }, Default::Str(""), Edit::Owner),
     def("agent_source.check_hours", "agent_source", "Check the index every", "How often staging reads the index for new versions.", int(1, 168, "hours"), Default::Int(6), Edit::Admin),
     def("agent_source.prefetch", "agent_source", "Download new versions at once", "Off: a package is downloaded the first time something needs it. On: every package of a new version is downloaded as soon as the index lists it.", Kind::Boolean, Default::Bool(false), Edit::Admin),
     def("agent_source.remove_old", "agent_source", "Remove replaced packages", "The nightly cleanup removes downloaded agent packages that newer versions replaced, and takes old versions off the list. It keeps the current version, versions devices still run, versions a group is pinned to, releases still rolling out, and the last package for an older system. Packages you uploaded yourself stay. A removed package can be fetched again while the publisher offers it.", Kind::Boolean, Default::Bool(true), Edit::Admin),
     def("agent_source.keep_previous", "agent_source", "Earlier versions kept", "How many versions before the current one stay stored for each package, to go back to. 0 keeps only the current version and those still needed.", int(0, 20, "versions"), Default::Int(1), Edit::Admin),
     def("agent_source.keep_days", "agent_source", "Keep replaced packages for", "A package is removed only once a newer version has been stored this long, and not sooner than this after it was downloaded again.", int(1, 365, "days"), Default::Int(7), Edit::Admin),
     def("agent_updates.mode", "agent_updates", "Rollout", "What devices do when a new signed agent release is published.", Kind::Choice(ROLLOUT_MODES), Default::Str("automatic"), Edit::Admin),
+    def(AUTO_RELEASE, "agent_updates", "Release new versions automatically", "New agent versions from MyDM's publisher go to devices without a release signed by you. Devices check the publisher's signature themselves, with the key you allowed once by signing it into the key manifest offline. Off: every version waits for your signature.", Kind::Boolean, Default::Bool(false), Edit::Owner),
+    def(AUTO_RELEASE_WAIT, "agent_updates", "Wait before an automatic release", "Hours between the server finding a new version and the first device getting it: your time to press Halt. The trial group, stages and spread below follow after it.", int(0, 720, "hours"), Default::Int(24), Edit::Owner),
     def("agent_updates.delay_hours", "agent_updates", "Wait before the first devices update", "Hours after a release is published before automatic rollout starts (time to halt it).", int(0, 720, "hours"), Default::Int(0), Edit::Admin),
     def("agent_updates.spread_days", "agent_updates", "Spread the rollout over", "Days in which automatic rollout reaches every device, a growing share each hour, the same devices first every time. 0: all at once.", int(0, 60, "days"), Default::Int(0), Edit::Admin),
     def("agent_updates.trial_group", "agent_updates", "Trial group", "Device group that gets every new release first. Everyone else waits until the trial has run its time on enough of these devices without failures. Empty: no trial.", Kind::Text { max: 100 }, Default::Str(""), Edit::Admin),
@@ -672,6 +692,7 @@ pub const REGISTRY: &[Def] = &[
     // App packages and icons (docs/design/console-look-and-feel-icons-and-layout.md, "Build spec: icon queue, sizes and refresh")
     def("app_icons.refresh_days", "app_icons", "Refresh icons every", "How often staging fetches the icons of tracked apps from their feeds again, and packages that couldn't be read to the end are tried again. An app's icon also follows each new version. 0 never fetches them again.", int(0, 365, "days"), Default::Int(30), Edit::Admin),
     def("app_icons.publish", "app_icons", "Send new icons to devices", "On: when the icon of an app in the App Store changes, MyDM publishes a new version of the assigned policies that offer or install it, with nothing but the icon changed. Policies with a draft or a newer version that isn't assigned are left alone. Off: devices get a new icon with the next version you publish.", Kind::Boolean, Default::Bool(true), Edit::Admin),
+    def("app_icons.substitutes", "app_icons", "Sharp icons from MyDM", "On: a well-known app whose own icon is small, missing or on a solid background shows a sharp one that comes with MyDM: the project's own logo, or one drawn after the app's icon. Where the maker's rules allow neither, it shows the icon for its category. Only for apps tracked from a public feed or added from Google Play. Off: such apps show their own small icon, or the one for their category.", Kind::Boolean, Default::Bool(true), Edit::Admin),
     def("app_icons.large_mb", "app_icons", "Large packages from", "Packages over this size are read only while the server has little else to do and enough free memory. Smaller ones are read at once.", int(1, 65536, "MB"), Default::Int(256), Edit::Admin),
     def("app_icons.large_wait_hours", "app_icons", "Large packages wait at most", "After this time a large package is read even when the server is busy, with the memory that is free then.", int(1, 720, "hours"), Default::Int(24), Edit::Admin),
     // Cleanup
@@ -1039,6 +1060,10 @@ impl Values {
 
 /// Whether install.ps1 may install an agent MSI without an Authenticode signature
 /// (`crate::apps::install_scripts`).
+/// Agent versions from the publisher's index go out without the tenant's signature
+/// (docs/design/automatic-agent-releases.md).
+pub const AUTO_RELEASE: &str = "agent_updates.auto_release";
+pub const AUTO_RELEASE_WAIT: &str = "agent_updates.auto_release_wait_hours";
 pub const ALLOW_UNSIGNED_WINDOWS_AGENT: &str = "enrollment.allow_unsigned_windows_agent";
 
 /// How long a process trusts its copy of the settings; changes made by another process show
@@ -1052,13 +1077,19 @@ pub struct Cache(Arc<Mutex<CacheEntries>>);
 type CacheEntries = HashMap<Uuid, (Instant, Arc<Values>)>;
 
 impl Cache {
-    pub async fn get(&self, pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Arc<Values>> {
+    /// `ex` is the pool, or the connection a caller already holds: never the pool then, or requests
+    /// that each hold one connection and wait for another block the service.
+    pub async fn get(
+        &self,
+        ex: impl sqlx::PgExecutor<'_>,
+        tenant_id: Uuid,
+    ) -> sqlx::Result<Arc<Values>> {
         if let Some((at, v)) = self.0.lock().expect("settings cache").get(&tenant_id) {
             if at.elapsed() < CACHE_TTL {
                 return Ok(v.clone());
             }
         }
-        let v = Arc::new(load(pool, tenant_id).await?);
+        let v = Arc::new(load(ex, tenant_id).await?);
         self.0
             .lock()
             .expect("settings cache")
@@ -1073,12 +1104,12 @@ impl Cache {
 
 const COLS: &str = "key, value, secret_sealed, version, updated_by, updated_at";
 
-pub async fn load(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Values> {
+pub async fn load(ex: impl sqlx::PgExecutor<'_>, tenant_id: Uuid) -> sqlx::Result<Values> {
     let rows: Vec<Stored> = sqlx::query_as(&format!(
         "SELECT {COLS} FROM server_settings WHERE tenant_id = $1"
     ))
     .bind(tenant_id)
-    .fetch_all(pool)
+    .fetch_all(ex)
     .await?;
     Ok(Values::from_rows(rows))
 }
@@ -1511,36 +1542,6 @@ pub async fn history(
     .bind(limit)
     .fetch_all(pool)
     .await
-}
-
-/// Every sealed secret, for re-wrapping under a new KEK.
-pub async fn sealed_secrets(pool: &PgPool) -> sqlx::Result<Vec<(Uuid, String, String)>> {
-    sqlx::query_as(
-        "SELECT tenant_id, key, secret_sealed FROM server_settings WHERE secret_sealed IS NOT NULL",
-    )
-    .fetch_all(pool)
-    .await
-}
-
-/// Replace a sealed secret with the same secret under another KEK, only if it is unchanged.
-/// The version stays: the value is the same.
-pub async fn rewrap(
-    conn: &mut PgConnection,
-    tenant_id: Uuid,
-    key: &str,
-    old: &str,
-    new: &str,
-) -> sqlx::Result<bool> {
-    let r = sqlx::query(
-        "UPDATE server_settings SET secret_sealed = $4 WHERE tenant_id = $1 AND key = $2 AND secret_sealed = $3",
-    )
-    .bind(tenant_id)
-    .bind(key)
-    .bind(old)
-    .bind(new)
-    .execute(conn)
-    .await?;
-    Ok(r.rows_affected() == 1)
 }
 
 #[cfg(test)]

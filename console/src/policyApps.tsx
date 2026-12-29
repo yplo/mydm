@@ -7,10 +7,11 @@
 // with Assign to a group, so a policy goes from apps to devices without leaving the page.
 import { useEffect, useState } from "react";
 import { AppWindow, Check, Hourglass, Plus, Trash2, Undo2, Users, Zap } from "lucide-react";
+import { lockedPolicies, type OnEveryGroup } from "./allGroups";
 import { api, type Group, type Setting } from "./api";
 import { AppIcon } from "./appIcon";
 import { fail, Msg, useLoad, type Flash } from "./pages";
-import { InnerLink, Empty, Note, Section, Status } from "./ui";
+import { InnerLink, Empty, Note, ObjLink, Section, Status } from "./ui";
 import { fmtDateTime, t, tn } from "./i18n";
 import type { CatalogApp } from "./apps";
 import { ruleLine } from "./approvalFollow";
@@ -25,6 +26,7 @@ export function appModeLabel(type: string): string {
     case "linux.apk_package@1":
     case "freebsd.pkg_package@1":
     case "windows.archive_app@1":
+    case "windows.msix_app@1":
       return t("Install everywhere");
     case "desktop.app_upgrade@1":
       return t("Upgrade where installed");
@@ -421,6 +423,8 @@ export function PolicyGroups({ policyId, latestVersion, users = false }: { polic
   const [loaded, err] = useLoad<Group[] | { items: Group[] }>(`/${base}`);
   const groups = Array.isArray(loaded) ? loaded : loaded?.items;
   const [byGroup, setByGroup] = useState<Record<string, Assignment[]> | null>(null);
+  // Groups that have it because it is on every device group: changed above, not here.
+  const [lockedIn, setLockedIn] = useState<string[]>([]);
   const [stamp, setStamp] = useState(0);
   const [pick, setPick] = useState("");
   const [msg, setMsg] = useState<Flash>(null);
@@ -430,11 +434,15 @@ export function PolicyGroups({ policyId, latestVersion, users = false }: { polic
     Promise.all(
       groups.map((g) =>
         api
-          .get<{ assignments: Assignment[] }>(`/${base}/${g.id}/policies`)
-          .then((r) => [g.id, r.assignments] as const)
-          .catch(() => [g.id, [] as Assignment[]] as const),
+          .get<{ assignments: Assignment[]; all_groups?: OnEveryGroup[] }>(`/${base}/${g.id}/policies`)
+          .then((r) => [g.id, r.assignments, lockedPolicies(r.all_groups).has(policyId)] as const)
+          .catch(() => [g.id, [] as Assignment[], false] as const),
       ),
-    ).then((all) => live && setByGroup(Object.fromEntries(all)));
+    ).then((all) => {
+      if (!live) return;
+      setByGroup(Object.fromEntries(all.map(([id, list]) => [id, list])));
+      setLockedIn(all.filter(([, , locked]) => locked).map(([id]) => id));
+    });
     return () => {
       live = false;
     };
@@ -473,30 +481,34 @@ export function PolicyGroups({ policyId, latestVersion, users = false }: { polic
                 const a = list.find((x) => x.policy_id === policyId)!;
                 return (
                   <tr key={g.id}>
-                    <td>{g.name}</td>
+                    <td><ObjLink kind={users ? "user-group" : "group"} id={g.id}>{g.name}</ObjLink></td>
                     <td>
                       v{a.version}
                       {latestVersion && a.version < latestVersion && <div className="small-text warn-text">{t("latest is v{version}", { version: latestVersion })}</div>}
                     </td>
                     <td>
-                      <div className="row">
-                        {latestVersion && a.version < latestVersion && (
-                          <button onClick={() => void set(g.id, list.map((x) => (x.policy_id === policyId ? { ...x, version: latestVersion } : x)), t("{group} moves to v{version}.", { group: g.name, version: latestVersion }))}>
-                            {t("Move to v{version}", { version: latestVersion })}
+                      {lockedIn.includes(g.id) ? (
+                        <span className="muted">{t("on every device group")}</span>
+                      ) : (
+                        <div className="row">
+                          {latestVersion && a.version < latestVersion && (
+                            <button onClick={() => void set(g.id, list.map((x) => (x.policy_id === policyId ? { ...x, version: latestVersion } : x)), t("{group} moves to v{version}.", { group: g.name, version: latestVersion }))}>
+                              {t("Move to v{version}", { version: latestVersion })}
+                            </button>
+                          )}
+                          <button
+                            className="icon-only"
+                            title={t("Unassign from {group}", { group: g.name })}
+                            aria-label={t("Unassign from {group}", { group: g.name })}
+                            onClick={() => {
+                              if (!confirm(t("Take this policy off {group}? Its settings are undone on the group's devices.", { group: g.name }))) return;
+                              void set(g.id, list.filter((x) => x.policy_id !== policyId), t("Unassigned from {group}.", { group: g.name }));
+                            }}
+                          >
+                            <Trash2 aria-hidden="true" />
                           </button>
-                        )}
-                        <button
-                          className="icon-only"
-                          title={t("Unassign from {group}", { group: g.name })}
-                          aria-label={t("Unassign from {group}", { group: g.name })}
-                          onClick={() => {
-                            if (!confirm(t("Take this policy off {group}? Its settings are undone on the group's devices.", { group: g.name }))) return;
-                            void set(g.id, list.filter((x) => x.policy_id !== policyId), t("Unassigned from {group}.", { group: g.name }));
-                          }}
-                        >
-                          <Trash2 aria-hidden="true" />
-                        </button>
-                      </div>
+                        </div>
+                      )}
                     </td>
                   </tr>
                 );

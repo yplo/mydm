@@ -207,9 +207,7 @@ public final class DpcBackend implements PolicyBackend {
     @Override
     public List<Result> apply(List<PolicyMerge.Merged> settings) {
         // Compliance profiles test what the round left, and add their fixes to it (contract §55).
-        List<Result> out = compliance.apply(settings, currentMode(ctx), this::applyAll);
-        StoreAppIcons.fetch(ctx, http, settings);
-        return out;
+        return compliance.apply(settings, currentMode(ctx), this::applyAll);
     }
 
     private List<Result> applyAll(List<PolicyMerge.Merged> settings) {
@@ -816,6 +814,12 @@ public final class DpcBackend implements PolicyBackend {
         store.saveBackendState(bs);
         // Lost mode holds the screen whatever this round changed (lock task, restrictions, home app).
         LostModeManager.enforce(ctx);
+        // Last, since nothing waits for them: icons of the apps the App Store offers.
+        try {
+            StoreAppIcons.refresh(ctx, http, settings);
+        } catch (RuntimeException e) {
+            android.util.Log.w("mydm", "app store icons: " + e);
+        }
         return out;
     }
 
@@ -1297,6 +1301,7 @@ public final class DpcBackend implements PolicyBackend {
         }
         try {
             WebAppShortcuts.removeAll(ctx);
+            StoreAppIcons.removeAll(ctx);
         } catch (RuntimeException ignored) {
             // best effort: shortcuts of a released device are harmless
         }

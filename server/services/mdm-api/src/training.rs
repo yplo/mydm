@@ -205,6 +205,7 @@ async fn apps(
                     | "linux.apk_package@1"
                     | "freebsd.pkg_package@1"
                     | "windows.archive_app@1"
+                    | "windows.msix_app@1"
             )
         });
         elsewhere.extend(apps_of(&settings));

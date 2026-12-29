@@ -151,6 +151,12 @@
         "package": "As the package is built"
       }
     },
+    "leave_manual_copies": {
+      "type": "boolean",
+      "default": false,
+      "title": "Leave copies installed by hand alone",
+      "description": "Where the application is already there and MyDM didn't install it, it stays as it is: no update, no older version put back, and people's own copies aren't removed. Copies MyDM installed or updated before still follow the policy. The device's report names the version it left alone. Agents older than this setting ignore it and update every copy."
+    },
     "remove_user_copies": {
       "type": "boolean",
       "default": false,
@@ -209,6 +215,13 @@
             "aarch64": "Arm64",
             "i686": "x86 (32-bit)"
           },
+          "x-from-app": true
+        },
+        "uninstall_key": {
+          "type": "string",
+          "pattern": "^[^\\\\/\"*?\\u0000-\\u001f]{1,200}$",
+          "title": "Registry key under Apps and features",
+          "description": "EXE only: the name of the app's key in the registry's Uninstall list, where the feed says it. The agent looks for it when no installed app has the installed name. Filled in from the feed; older agents ignore it.",
           "x-from-app": true
         },
         "package_sets": {

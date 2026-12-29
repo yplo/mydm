@@ -899,8 +899,9 @@ pub async fn set_converted(
 }
 
 /// What staging can read of a package. A version left in review without a setting by a staging
-/// that read less is read once more. 2: zip files and single programs.
-pub const READER: i64 = 2;
+/// that read less is read once more. 2: zip files and single programs; 3: MSIX
+/// packages.
+pub const READER: i64 = 3;
 
 /// Says that a version in review can be installed after all. It stays in review: only a person
 /// approves it.
@@ -1793,6 +1794,8 @@ pub struct PolicyAdd {
     pub policy_id: Uuid,
     pub policy_name: String,
     pub mode: String,
+    /// Copies that MyDM didn't install stay as they are.
+    pub leave_manual_copies: bool,
     pub status: String,
     pub error: Option<String>,
     pub requested_by: String,
@@ -1818,20 +1821,23 @@ pub async fn queue_policy_add(
     source_id: Uuid,
     policy_id: Uuid,
     mode: &str,
+    leave_manual_copies: bool,
     actor: &str,
 ) -> sqlx::Result<()> {
     sqlx::query(
-        "INSERT INTO app_policy_adds (tenant_id, source_id, policy_id, mode, requested_by)
-         VALUES ($1, $2, $3, $4, $5)
+        "INSERT INTO app_policy_adds (tenant_id, source_id, policy_id, mode, requested_by, leave_manual_copies)
+         VALUES ($1, $2, $3, $4, $5, $6)
          ON CONFLICT (tenant_id, source_id, policy_id) DO UPDATE
             SET mode = EXCLUDED.mode, status = 'waiting', error = NULL, done_at = NULL,
-                requested_by = EXCLUDED.requested_by, requested_at = now()",
+                requested_by = EXCLUDED.requested_by, requested_at = now(),
+                leave_manual_copies = EXCLUDED.leave_manual_copies",
     )
     .bind(tenant_id)
     .bind(source_id)
     .bind(policy_id)
     .bind(mode)
     .bind(actor)
+    .bind(leave_manual_copies)
     .execute(conn)
     .await?;
     Ok(())
@@ -1845,8 +1851,8 @@ pub async fn policy_adds(
     source: Option<Uuid>,
 ) -> sqlx::Result<Vec<PolicyAdd>> {
     sqlx::query_as(
-        "SELECT a.source_id, a.policy_id, p.name AS policy_name, a.mode, a.status, a.error,
-                a.requested_by, a.requested_at, v.version, v.status AS version_status, v.ready_at,
+        "SELECT a.source_id, a.policy_id, p.name AS policy_name, a.mode, a.leave_manual_copies, a.status,
+                a.error, a.requested_by, a.requested_at, v.version, v.status AS version_status, v.ready_at,
                 v.published_at, v.first_seen_at, v.baseline
            FROM app_policy_adds a JOIN policies p ON p.tenant_id = a.tenant_id AND p.id = a.policy_id
            LEFT JOIN LATERAL (

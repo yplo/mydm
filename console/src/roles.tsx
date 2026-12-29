@@ -7,9 +7,9 @@
 
 import { Fragment, useState } from "react";
 import { Copy, History, Pencil, Plus, Save, ShieldCheck, Trash2 } from "lucide-react";
-import { api } from "./api";
 import { fmtDateTime, t, tn } from "./i18n";
-import { fail, Msg, useLoad, type Flash } from "./pages";
+import { Msg, useLoad, type Flash } from "./pages";
+import { heldOrFail, roleApi, RoleHeldError } from "./roleRequests";
 import { nice, Note, Section } from "./ui";
 
 /** Built-in roles below Owner, for servers that don't list roles yet. */
@@ -186,7 +186,9 @@ export function Roles() {
       setMsg(ok);
       reload();
     } catch (e) {
-      setMsg(fail(e));
+      // Nothing to correct in the form of a change that waits for a second admin.
+      if (e instanceof RoleHeldError) setDraft(null);
+      setMsg(heldOrFail(e));
     }
   };
   const start = (d: Draft) => {
@@ -209,8 +211,8 @@ export function Roles() {
     act(
       async () => {
         const body = { name: d.name.trim(), description: d.description.trim(), permissions: d.permissions };
-        if (d.key) await api.patch(`/roles/${encodeURIComponent(d.key)}`, body);
-        else await api.post("/roles", { ...body, based_on: d.based_on });
+        if (d.key) await roleApi.patch(`/roles/${encodeURIComponent(d.key)}`, body);
+        else await roleApi.post("/roles", { ...body, based_on: d.based_on });
         setDraft(null);
       },
       t("Saved {name}.", { name: d.name.trim() }),
@@ -294,7 +296,7 @@ export function Roles() {
                         className="danger"
                         disabled={holders(r) > 0}
                         title={holders(r) > 0 ? t("In use: give its holders another role first.") : undefined}
-                        onClick={() => window.confirm(t("Delete the role {name}?", { name: r.name })) && void act(() => api.del(`/roles/${encodeURIComponent(r.key)}`), t("Deleted {name}.", { name: r.name }))}
+                        onClick={() => window.confirm(t("Delete the role {name}?", { name: r.name })) && void act(() => roleApi.del(`/roles/${encodeURIComponent(r.key)}`), t("Deleted {name}.", { name: r.name }))}
                       >
                         <Trash2 aria-hidden="true" />
                         {t("Delete")}

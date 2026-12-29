@@ -75,3 +75,21 @@ filter every query already has:
 **Enrollment:** each tenant gets its own enrollment address (for example `tenant.mdm.example.lan`) or token, so QR codes, installers and OIDC links always point devices at the right tenant and its CA pin.
 
 **Testing:** a cross-tenant test suite tries every API endpoint, MQTT topic and device call with another tenant's credentials and must fail every time; it runs in CI on every change.
+
+- **API and device calls:** `mdm-device/tests/tenant_isolation_flow.rs` makes real objects of every
+  kind in tenant A and takes the operations from `schema/openapi/api-v1.json` and
+  `device-v1.json`. Tenant B's Owner, or a device of B, calls each with A's IDs. B must be refused,
+  no answer may hold an ID or name of A, and a digest of A's rows over every table must stay the
+  same.
+- **No false greens:** each request is sent as A too. An operation is proven only when A gets
+  further than B with the same request; one that isn't must be in the test's `NOT_PROVEN` list with
+  the reason. A new endpoint is covered by itself; a new path parameter fails the test until it
+  names an object of A (`PATHS`, `ROWS`).
+- **Twice:** once on the services' own pool and once without row-level security, so a missing
+  `tenant_id` filter shows although row-level security would make up for it. That row-level
+  security catches a missing filter is tested in `mdm-db`'s `tests/row_level_security.rs`.
+- **Credentials:** B's bootstrap token, session and API token get `401` on every operation of A's
+  console, and so do a device's credential there and an admin's on the device API.
+- **MQTT:** `mdm-broker`'s `tests/broker.rs` (`another_tenants_topics_are_closed`).
+- **Not covered:** interfaces the OpenAPI documents don't list: `/staging/v1`, `/edge/v1`, `/sso`,
+  the built-in WSUS endpoint and network boot.

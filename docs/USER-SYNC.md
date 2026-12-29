@@ -162,7 +162,7 @@ Android: where a policy of the phone has `android.user_sync@1`, the MyDM app's s
 a **My settings** button. The screen lists the person's synced git logins, `gh` and `glab` tokens
 and environment variables, each with a **Copy** button.
 
-![The MyDM app's status screen on Android with its My settings button](images/android-status-my-settings.png)
+<img src="images/android-status-my-settings.png" alt="The MyDM app's status screen on Android with its My settings button" width="320">
 
 On the My settings screen:
 

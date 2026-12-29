@@ -3,26 +3,33 @@
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Small but valid packages for tests and lab tools: a `.deb` with only its control file, an
 //! `.rpm` with only its lead and headers, and an MSI with only its Property table and summary
-//! information. `inspect` reads them like real ones.
+//! information, and signed MSIX packages and bundles with only their manifest. `inspect` reads them
+//! like real ones.
 
 use std::io::{Cursor, Write};
+
+/// A `.tar.gz` with these files: also one member of an Alpine package or index.
+pub fn tar_gz(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut tar = tar::Builder::new(Vec::new());
+    for (name, data) in files {
+        let mut h = tar::Header::new_gnu();
+        h.set_size(data.len() as u64);
+        h.set_mode(0o644);
+        h.set_cksum();
+        tar.append_data(&mut h, name, *data).expect("tar in memory");
+    }
+    let tar = tar.into_inner().expect("tar in memory");
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    gz.write_all(&tar).expect("gzip in memory");
+    gz.finish().expect("gzip in memory")
+}
 
 /// A `.deb` whose control file names `package`, `version` and `arch` (Debian names: `amd64`).
 pub fn deb(package: &str, version: &str, arch: &str) -> Vec<u8> {
     let control = format!(
         "Package: {package}\nVersion: {version}\nArchitecture: {arch}\nMaintainer: MyDM tests\n"
     );
-    let mut tar = tar::Builder::new(Vec::new());
-    let mut h = tar::Header::new_gnu();
-    h.set_size(control.len() as u64);
-    h.set_mode(0o644);
-    h.set_cksum();
-    tar.append_data(&mut h, "./control", control.as_bytes())
-        .expect("tar in memory");
-    let tar = tar.into_inner().expect("tar in memory");
-    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
-    gz.write_all(&tar).expect("gzip in memory");
-    let gz = gz.finish().expect("gzip in memory");
+    let gz = tar_gz(&[("./control", control.as_bytes())]);
     let mut out = b"!<arch>\n".to_vec();
     for (name, data) in [
         ("debian-binary", &b"2.0\n"[..]),
@@ -119,6 +126,123 @@ pub fn msi(product: &str, version: &str, arch: &str) -> Vec<u8> {
     pkg.insert_rows(Insert::into("Property").rows(rows))
         .expect("Property rows");
     pkg.into_inner().expect("msi in memory").into_inner()
+}
+
+/// What a made-up MSIX package says about itself.
+#[derive(Debug, Clone, Copy)]
+pub struct App<'a> {
+    pub name: &'a str,
+    /// Must be the subject of the signer's certificate.
+    pub publisher: &'a str,
+    pub version: &'a str,
+    /// `x64`, `x86`, `arm64` or `neutral`
+    pub arch: &'a str,
+    pub display_name: &'a str,
+    /// Framework packages of the same publisher: name and oldest version.
+    pub needs: &'a [(&'a str, &'a str)],
+    pub framework: bool,
+}
+
+/// A zip file with these files, uncompressed.
+pub fn zip(files: &[(String, Vec<u8>)]) -> Vec<u8> {
+    let mut z = ::zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let stored = ::zip::write::SimpleFileOptions::default()
+        .compression_method(::zip::CompressionMethod::Stored);
+    for (name, data) in files {
+        z.start_file(name.as_str(), stored).expect("zip in memory");
+        z.write_all(data).expect("zip in memory");
+    }
+    z.finish().expect("zip in memory").into_inner()
+}
+
+fn escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('"', "&quot;")
+}
+
+/// The block map over one file, and the signature over the block map.
+fn seal(file: &str, data: &[u8], signer: &mdm_codesign::Signer) -> [(String, Vec<u8>); 2] {
+    use base64::Engine;
+    use sha2::{Digest, Sha256};
+    let blocks: String = data
+        .chunks(64 * 1024)
+        .map(|b| {
+            let hash = base64::engine::general_purpose::STANDARD.encode(Sha256::digest(b));
+            format!("<Block Hash=\"{hash}\"/>")
+        })
+        .collect();
+    let map = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><BlockMap xmlns=\"http://schemas.microsoft.com/appx/2010/blockmap\" HashMethod=\"http://www.w3.org/2001/04/xmlenc#sha256\"><File Name=\"{}\" Size=\"{}\" LfhSize=\"46\">{blocks}</File></BlockMap>",
+        file.replace('/', "\\"),
+        data.len()
+    );
+    let hash: [u8; 32] = Sha256::digest(map.as_bytes()).into();
+    let signature = mdm_codesign::testing::appx_signature(signer, &hash);
+    [
+        (crate::msix::BLOCK_MAP.to_string(), map.into_bytes()),
+        (crate::msix::SIGNATURE.to_string(), signature),
+    ]
+}
+
+/// The files of a signed MSIX package without any program in it.
+pub fn msix_parts(a: &App, signer: &mdm_codesign::Signer) -> Vec<(String, Vec<u8>)> {
+    let publisher = escape(a.publisher);
+    let needs: String = a
+        .needs
+        .iter()
+        .map(|(n, v)| {
+            format!(
+                "<PackageDependency Name=\"{n}\" MinVersion=\"{v}\" Publisher=\"{publisher}\"/>"
+            )
+        })
+        .collect();
+    let framework = if a.framework {
+        "<Framework>true</Framework>"
+    } else {
+        ""
+    };
+    let manifest = format!(
+        "\u{feff}<?xml version=\"1.0\" encoding=\"utf-8\"?><Package xmlns=\"http://schemas.microsoft.com/appx/manifest/foundation/windows10\"><Identity Name=\"{}\" Publisher=\"{publisher}\" Version=\"{}\" ProcessorArchitecture=\"{}\"/><Properties>{framework}<DisplayName>{}</DisplayName><PublisherDisplayName>Contoso</PublisherDisplayName></Properties><Dependencies><TargetDeviceFamily Name=\"Windows.Desktop\" MinVersion=\"10.0.17763.0\" MaxVersionTested=\"10.0.22621.0\"/>{needs}</Dependencies></Package>",
+        a.name,
+        a.version,
+        a.arch,
+        escape(a.display_name),
+    )
+    .into_bytes();
+    let mut out = vec![(crate::msix::MANIFEST.to_string(), manifest)];
+    let sealed = seal(crate::msix::MANIFEST, &out[0].1, signer);
+    out.extend(sealed);
+    out
+}
+
+/// A signed MSIX package that [`crate::inspect`] reads. Windows wouldn't install it: it has no
+/// content types and no program.
+pub fn msix(a: &App, signer: &mdm_codesign::Signer) -> Vec<u8> {
+    zip(&msix_parts(a, signer))
+}
+
+/// A signed bundle of packages of one app.
+pub fn msixbundle(apps: &[App], version: &str, signer: &mdm_codesign::Signer) -> Vec<u8> {
+    let mut files = vec![];
+    let mut packages = String::new();
+    for a in apps {
+        let file = format!("{}_{}.msix", a.name, a.arch);
+        packages.push_str(&format!(
+            "<Package Type=\"application\" Version=\"{}\" Architecture=\"{}\" FileName=\"{file}\"/>",
+            a.version, a.arch
+        ));
+        files.push((file, msix(a, signer)));
+    }
+    let manifest = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Bundle xmlns=\"http://schemas.microsoft.com/appx/2013/bundle\" SchemaVersion=\"5.0\"><Identity Name=\"{}\" Publisher=\"{}\" Version=\"{version}\"/><Packages>{packages}</Packages></Bundle>",
+        apps[0].name,
+        escape(apps[0].publisher),
+    )
+    .into_bytes();
+    files.extend(seal(crate::msix::BUNDLE_MANIFEST, &manifest, signer));
+    files.push((crate::msix::BUNDLE_MANIFEST.to_string(), manifest));
+    zip(&files)
 }
 
 #[cfg(test)]

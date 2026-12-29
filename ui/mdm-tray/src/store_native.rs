@@ -307,6 +307,8 @@ mod ui {
             }
             let answer = call(req);
             let mut want_icons = vec![];
+            // Pictures that came with the list of unapproved apps.
+            let mut sent = vec![];
             {
                 let mut m = model();
                 m.loading = false;
@@ -335,6 +337,18 @@ mod ui {
                             }
                             m.changes = a.history;
                         } else if unapproved {
+                            for c in a.catalog.iter().flat_map(|p| &p.items) {
+                                let key = catalog_picture(c);
+                                if m.icons.contains_key(&key) {
+                                    continue;
+                                }
+                                match &c.icon {
+                                    Some(i) => sent.push((key, i.data.clone())),
+                                    None => want_icons.push(key),
+                                }
+                            }
+                            want_icons.sort();
+                            want_icons.dedup();
                             m.catalog = a.catalog;
                         } else {
                             if let Some(p) = &a.store {
@@ -352,27 +366,41 @@ mod ui {
                 }
             }
             post(WM_LOADED);
+            show_icons(sent);
             if !want_icons.is_empty() {
                 fetch_icons(want_icons);
             }
         });
     }
 
-    /// Icons for apps that have one, decoded to BGRA on the worker.
+    /// The picture of an unapproved app: the one in the list, else the one for its kind.
+    fn catalog_picture(c: &mdm_core::store::CatalogApp) -> String {
+        match (&c.icon, c.icon_kind.as_deref()) {
+            (Some(_), _) => format!("catalog:{}/{}", c.feed_id, c.package_id),
+            (None, kind) => format!("kind:{}", kind.unwrap_or("apps")),
+        }
+    }
+
+    /// Icons for apps that have one.
     fn fetch_icons(ids: Vec<String>) {
         let mut got = vec![];
         for id in ids {
             let mut req = request(Op::StoreIcon);
             req.id = Some(id.clone());
-            let Some(icon) = call(req).ok().and_then(|a| a.icon) else {
-                continue;
-            };
-            use base64::Engine;
-            let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(icon.data.as_bytes())
-            else {
-                continue;
-            };
-            if let Ok(px) = decode_icon(&bytes) {
+            if let Some(icon) = call(req).ok().and_then(|a| a.icon) {
+                got.push((id, icon.data));
+            }
+        }
+        show_icons(got);
+    }
+
+    /// Icons (base64) decoded to BGRA on the worker and handed to the window.
+    fn show_icons(icons: Vec<(String, String)>) {
+        use base64::Engine;
+        let mut got = vec![];
+        for (id, data) in icons {
+            let bytes = base64::engine::general_purpose::STANDARD.decode(data);
+            if let Some(px) = bytes.ok().and_then(|b| decode_icon(&b).ok()) {
                 got.push((id, px));
             }
         }
@@ -812,11 +840,12 @@ mod ui {
                 .map(|c| c.items.as_slice())
                 .unwrap_or(&[]);
             for (i, c) in items.iter().enumerate() {
+                let img = m.icons.get(&catalog_picture(c)).copied().unwrap_or(0);
                 add_row(
                     u.list,
                     i as i32,
                     &label_in(v, &c.name, &catalog_status(c)),
-                    0,
+                    img,
                 );
                 set_cell(
                     u.list,

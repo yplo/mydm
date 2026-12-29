@@ -2,13 +2,15 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! A tiny identity provider for tests (feature `test-idp`): metadata and signed responses made with
-//! the same canonicalization the checks use, with knobs to break each rule.
+//! the same canonicalization the checks use, with knobs to break each rule, and assertions encrypted to
+//! a service provider's certificate in every way the checks accept or must refuse.
 
 use crate::c14n::{canonicalize, EXC_C14N};
 use crate::dsig::{DIGEST_SHA256, ENVELOPED, NS_DS, RSA_SHA256};
 use crate::metadata::{BINDING_REDIRECT, NS_MD};
 use crate::request::SpKey;
 use crate::response::{NS_SAML, NS_SAMLP};
+use crate::xmlenc::{self, NS_XENC, NS_XENC11};
 use base64::Engine;
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use sha2::{Digest, Sha256};
@@ -37,6 +39,134 @@ pub struct Issue {
     pub status: Option<String>,
     pub lifetime_secs: i64,
     pub assertion_id: Option<String>,
+    /// Encrypt the (signed) assertion before it goes into the response.
+    pub encrypt: Option<Encryption>,
+}
+
+/// How to encrypt an assertion.
+#[derive(Clone)]
+pub struct Encryption {
+    /// The service provider's certificate (DER).
+    pub cert_der: Vec<u8>,
+    /// Content cipher URI.
+    pub cipher: &'static str,
+    /// Key transport URI.
+    pub transport: &'static str,
+    /// OAEP digest URI; `None` leaves the element out (SHA-1).
+    pub digest: Option<&'static str>,
+    /// MGF URI (xmlenc11 `rsa-oaep` only); `None` leaves the element out (SHA-1).
+    pub mgf: Option<&'static str>,
+}
+
+impl Encryption {
+    /// AES-256-GCM with the RSA-OAEP of XML Encryption 1.0.
+    pub fn to(cert_der: &[u8]) -> Self {
+        Encryption {
+            cert_der: cert_der.to_vec(),
+            cipher: xmlenc::AES256_GCM,
+            transport: xmlenc::RSA_OAEP_MGF1P,
+            digest: Some(xmlenc::DIGEST_SHA1),
+            mgf: None,
+        }
+    }
+
+    fn seal(&self, plain: &[u8]) -> (Vec<u8>, Vec<u8>) {
+        use aes::cipher::BlockEncrypt;
+        use aes_gcm::{aead::Aead, KeyInit};
+        use rand::RngCore;
+        let mut rng = rand::rngs::OsRng;
+        let small = matches!(self.cipher, xmlenc::AES128_GCM | xmlenc::AES128_CBC);
+        let mut key = vec![0u8; if small { 16 } else { 32 }];
+        rng.fill_bytes(&mut key);
+        let mut out;
+        if matches!(self.cipher, xmlenc::AES128_CBC | xmlenc::AES256_CBC) {
+            let mut iv = [0u8; 16];
+            rng.fill_bytes(&mut iv);
+            out = iv.to_vec();
+            let mut padded = plain.to_vec();
+            let pad = 16 - plain.len() % 16;
+            // The padding bytes before the last one are arbitrary in XML encryption.
+            padded.resize(plain.len() + pad - 1, 0xa5);
+            padded.push(pad as u8);
+            let mut prev = iv;
+            for chunk in padded.as_chunks::<16>().0 {
+                let mut b = *chunk;
+                for (x, p) in b.iter_mut().zip(prev) {
+                    *x ^= p;
+                }
+                let mut b = aes::Block::from(b);
+                if small {
+                    aes::Aes128::new_from_slice(&key)
+                        .expect("key")
+                        .encrypt_block(&mut b);
+                } else {
+                    aes::Aes256::new_from_slice(&key)
+                        .expect("key")
+                        .encrypt_block(&mut b);
+                }
+                prev = b.into();
+                out.extend_from_slice(&prev);
+            }
+        } else {
+            let mut nonce = [0u8; 12];
+            rng.fill_bytes(&mut nonce);
+            out = nonce.to_vec();
+            let sealed = if small {
+                aes_gcm::Aes128Gcm::new_from_slice(&key)
+                    .expect("key")
+                    .encrypt(&nonce.into(), plain)
+            } else {
+                aes_gcm::Aes256Gcm::new_from_slice(&key)
+                    .expect("key")
+                    .encrypt(&nonce.into(), plain)
+            };
+            out.extend(sealed.expect("seal"));
+        }
+        let cert = crate::Certificate::from_der(&self.cert_der).expect("certificate");
+        let crate::dsig::PublicKey::Rsa(pk) = cert.key else {
+            panic!("an RSA certificate")
+        };
+        let wrapped = if self.transport == xmlenc::RSA_1_5 {
+            pk.encrypt(&mut rng, rsa::Pkcs1v15Encrypt, &key)
+        } else {
+            let hash = |sha256: bool| {
+                if sha256 {
+                    xmlenc::Hash::Sha256
+                } else {
+                    xmlenc::Hash::Sha1
+                }
+            };
+            let padding = xmlenc::oaep(
+                hash(self.digest == Some(DIGEST_SHA256)),
+                hash(self.mgf == Some(xmlenc::MGF1_SHA256)),
+            );
+            pk.encrypt(&mut rng, padding, &key)
+        };
+        (wrapped.expect("wrap"), out)
+    }
+
+    /// The `EncryptedAssertion` around `plain` (any text).
+    pub fn wrap(&self, plain: &str) -> String {
+        let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+        let (key, data) = self.seal(plain.as_bytes());
+        let digest = self
+            .digest
+            .map(|d| format!("<ds:DigestMethod Algorithm=\"{d}\"/>"))
+            .unwrap_or_default();
+        let mgf = self
+            .mgf
+            .map(|m| format!("<e11:MGF xmlns:e11=\"{NS_XENC11}\" Algorithm=\"{m}\"/>"))
+            .unwrap_or_default();
+        format!(
+            "<saml:EncryptedAssertion xmlns:saml=\"{NS_SAML}\"><e:EncryptedData xmlns:e=\"{NS_XENC}\" Type=\"{ty}\"><e:EncryptionMethod Algorithm=\"{cipher}\"/><ds:KeyInfo xmlns:ds=\"{NS_DS}\"><e:EncryptedKey><e:EncryptionMethod Algorithm=\"{transport}\">{digest}{mgf}</e:EncryptionMethod><ds:KeyInfo><ds:X509Data><ds:X509Certificate>{cert}</ds:X509Certificate></ds:X509Data></ds:KeyInfo><e:CipherData><e:CipherValue>{key}</e:CipherValue></e:CipherData></e:EncryptedKey></ds:KeyInfo><e:CipherData><e:CipherValue>{data}</e:CipherValue></e:CipherData></e:EncryptedData></saml:EncryptedAssertion>",
+            ty = xmlenc::TYPE_ELEMENT,
+            cipher = self.cipher,
+            transport = self.transport,
+            cert = b64(&self.cert_der),
+            key = b64(&key),
+            data = b64(&data),
+        )
+    }
 }
 
 impl Default for Issue {
@@ -60,6 +190,7 @@ impl Default for Issue {
             status: None,
             lifetime_secs: 300,
             assertion_id: None,
+            encrypt: None,
         }
     }
 }
@@ -163,7 +294,10 @@ impl TestIdp {
 
     /// A whole response document.
     pub fn response(&self, i: &Issue) -> String {
-        let assertion = self.assertion(i);
+        let mut assertion = self.assertion(i);
+        if let Some(e) = &i.encrypt {
+            assertion = e.wrap(&assertion);
+        }
         self.wrap(i, &assertion)
     }
 

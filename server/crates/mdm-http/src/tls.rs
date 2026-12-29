@@ -402,11 +402,18 @@ pub const SERVER_CERT_DAYS: i64 = 47;
 /// [`SERVER_CERT_DAYS`] ([`renewal_due`]), for certificate health.
 pub const SERVER_RENEW_BEFORE_DAYS: i64 = SERVER_CERT_DAYS - SERVER_CERT_DAYS * 2 / 3;
 
-/// Whether a certificate is due for replacement: two thirds of its lifetime have passed (a 47-day
-/// certificate about 16 days before it ends), or it can't be read.
-pub fn renewal_due(cert_der: &[u8], now: chrono::DateTime<chrono::Utc>) -> bool {
-    mdm_pki::validity(cert_der).map_or(true, |(start, end)| now >= start + (end - start) * 2 / 3)
+/// When a certificate is replaced: once two thirds of its lifetime have passed (a 47-day
+/// certificate about 16 days before it ends). `None` when it can't be read.
+pub fn renews_at(cert_der: &[u8]) -> Option<chrono::DateTime<chrono::Utc>> {
+    let (start, end) = mdm_pki::validity(cert_der).ok()?;
+    Some(start + (end - start) * 2 / 3)
 }
+
+/// Whether a certificate is due for replacement ([`renews_at`]), or can't be read.
+pub fn renewal_due(cert_der: &[u8], now: chrono::DateTime<chrono::Utc>) -> bool {
+    renews_at(cert_der).is_none_or(|at| now >= at)
+}
+
 /// How often a running service looks whether its certificate must be replaced.
 pub const RECHECK: std::time::Duration = std::time::Duration::from_secs(60);
 
@@ -439,12 +446,14 @@ pub async fn rsa_issue_due(pool: &sqlx::PgPool, chain: Option<&[Vec<u8>]>) -> an
 /// The TLS settings of a service whose certificate comes from the server TLS CA, from its first
 /// certificate on: replaced within a minute after the CA or the roots change, and before it ends,
 /// without a restart. When that fails the service keeps the certificate it has and tries again.
+/// `served` tells certificate health which certificate that is, and why replacing it fails.
 pub fn keep_issued(
     pool: sqlx::PgPool,
     kek: Option<mdm_signer::Kek>,
     names: Vec<String>,
     first: (Vec<Vec<u8>>, Vec<u8>),
     recheck: std::time::Duration,
+    mut served: crate::served::Reporter,
 ) -> anyhow::Result<tokio::sync::watch::Receiver<Arc<rustls::ServerConfig>>> {
     let (mut chain, mut key) = first;
     let (tx, rx) =
@@ -501,6 +510,16 @@ pub fn keep_issued(
                     }
                 }
             }
+            let error = (!last.is_empty()).then(|| last.clone());
+            let mut facts = vec![crate::served::issued(
+                crate::served::MAIN,
+                &chain,
+                error.clone(),
+            )];
+            if let Some((c, _)) = &rsa {
+                facts.push(crate::served::issued(crate::served::RSA, c, error));
+            }
+            served.report(facts).await;
         }
     });
     Ok(rx)

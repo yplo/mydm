@@ -12,6 +12,7 @@
 #   sh server/deploy/lab.sh drop <topic>    # down, and delete the lab's database
 #   sh server/deploy/lab.sh restart <topic> # restart it (its periodic rounds run at once at a start)
 #   sh server/deploy/lab.sh logs <topic>    # everything the container logged
+#   sh server/deploy/lab.sh apps <topic>    # real apps with their real icons (lab_real_apps.py)
 #   sh server/deploy/lab.sh list            # every lab container, with the worktree it belongs to
 #
 # labs/<topic>.env holds the lab's ports and options (no secrets). Secrets and content are in
@@ -45,7 +46,7 @@ MYDM_DB_PORT=${MYDM_DB_PORT:-5432}
 MYDM_DB_CONTAINER=${MYDM_DB_CONTAINER:-mdm-db}
 RUST_IMAGE=docker.io/library/rust:1-bookworm
 
-usage() { sed -n '9,15s/^#   //p' "$0" >&2; exit 2; }
+usage() { sed -n '9,16s/^#   //p' "$0" >&2; exit 2; }
 die() { echo "lab.sh: $*" >&2; exit 1; }
 LABHOST_IP=${LABHOST_IP:-192.168.243.10}
 LABHOST_KEY=${LABHOST_KEY:-$([ -f .lab/vm_ed25519 ] && echo .lab/vm_ed25519 || echo ../mydm/.lab/vm_ed25519)}
@@ -211,7 +212,9 @@ build)
   [ "$WHERE" != vm ] || die "$topic runs a ready image: IMAGE=localhost/mydm/mdm:$topic sh server/deploy/lab-container.sh build, then up with the same IMAGE"
   # The target folder is a volume per topic: worktrees never share one (stale crates are reused
   # silently), and it stays off the slow Windows mounts. Downloaded crates are shared.
-  pod run --rm --name "mydm-build-$topic" -v "$src:/src:ro" -v "$VOLUME:/target" -v mydm-cargo:/usr/local/cargo/registry \
+  # The version the server reports: a worktree's git folder isn't reachable in the container.
+  version=$(sh scripts/server-version.sh)
+  pod run --rm --name "mydm-build-$topic" -e "MDM_AGENT_VERSION=${MDM_AGENT_VERSION:-$version}" -v "$src:/src:ro" -v "$VOLUME:/target" -v mydm-cargo:/usr/local/cargo/registry \
     -e CARGO_TARGET_DIR=/target -e "CARGO_BUILD_JOBS=${MDM_BUILD_JOBS:-4}" -w /src/server "$RUST_IMAGE" \
     nice -n 10 cargo build --locked -p mdm-api -p mdm-device -p mdm-broker -p mdm-staging -p mdm-edge -p mdm-supervisor -p mdm-keytool
   ;;
@@ -265,6 +268,14 @@ drop)
   rm -f "$LAB/vault-user.json"
   note "server and database removed"
   echo "dropped: $NAME and database $DB"
+  ;;
+apps)
+  # Real apps with their real icons (lab_real_apps.py; docs/LAB-SETUP.md "Pictures for the guides").
+  own
+  shift 2
+  python=python3
+  "$python" -c '' 2>/dev/null || python=python
+  "$python" server/deploy/lab_real_apps.py --api "http://$ADDR:$API_PORT/api/v1" --token-file "$LAB/admin.txt" "$@"
   ;;
 restart)
   own

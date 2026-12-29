@@ -28,6 +28,7 @@ Every interface between parts of the MDM carries a version, and every new releas
 - New optional request fields have defaults that keep the old behaviour.
 - Signatures are computed over the exact bytes received (canonical JSON, RFC 8785), so adding a field never breaks verification for older readers.
 - Contract tests in CI replay recorded requests and responses from every supported older agent and API client against the current server.
+  - Device API: `mdm-device/tests/older_agents_flow.rs` replays the calls in `tests/older_agents/*.json` (one file per agent release, written from that release's source) and walks the version fallback below. For each release that changes what an agent sends, add a file; never change an older one. Agents have only device API v1 so far, so they don't carry the walk down to a lower path version yet: it must ship in an agent release before the server ever offers v2.
 
 **How agents negotiate and fall back:**
 

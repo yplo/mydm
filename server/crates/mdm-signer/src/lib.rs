@@ -11,6 +11,7 @@
 //!   command), and signs envelopes with the active key of the role that covers
 //!   the payload type. It refuses to sign with a key the latest key manifest
 //!   does not list, because devices could not verify it.
+//!   [`Signer::resign`] signs what is stored again when such a key is replaced.
 //! - Trust roots stay **offline** (`mdm-keytool`): the server only stores their
 //!   public halves, drafts the next manifest and checks the signed manifest
 //!   that comes back.
@@ -36,6 +37,9 @@ use serde::Serialize;
 use sqlx::{PgConnection, PgPool};
 use std::sync::Arc;
 use uuid::Uuid;
+
+mod resign;
+pub use resign::{Resigned, Unsigned};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SignerError {
@@ -400,54 +404,6 @@ impl Signer {
             pq.public_key,
         )))
     }
-
-    /// Sign the stored envelopes of `role` again with its active ML-DSA-65 key (dual signing,
-    /// §29), so devices that check both keys accept what was signed before the key existed:
-    /// policy versions and group manifests (policy role), open commands (command role). The
-    /// signatures go to `envelope_signatures` (the stored envelopes stay insert-only) and are
-    /// attached when served. Returns how many were added.
-    pub async fn backfill(&self, tenant_id: Uuid, role: KeyRole) -> Result<usize, SignerError> {
-        let Some((kid, key, public)) = self.pq_key(tenant_id, role).await? else {
-            return Ok(0);
-        };
-        let sql = match role {
-            KeyRole::Policy => {
-                "SELECT envelope FROM policy_versions WHERE tenant_id = $1
-                 UNION ALL SELECT envelope FROM group_manifests WHERE tenant_id = $1
-                 UNION ALL SELECT envelope FROM server_trust_versions WHERE tenant_id = $1"
-            }
-            KeyRole::Command => {
-                "SELECT envelope FROM device_commands WHERE tenant_id = $1
-                    AND status IN ('queued', 'pending') AND expires_at > now()"
-            }
-            _ => return Ok(0),
-        };
-        let rows: Vec<serde_json::Value> = sqlx::query_scalar(sql)
-            .bind(tenant_id)
-            .fetch_all(&self.pool)
-            .await?;
-        let mut added = 0;
-        let mut conn = self.pool.acquire().await?;
-        for v in rows {
-            let Ok(mut env) = serde_json::from_value::<Envelope>(v) else {
-                continue;
-            };
-            if !role.covers(env.payload_type) || env.sigs.iter().any(|x| x.kid == kid) {
-                continue;
-            }
-            let sha = env.payload_sha256()?;
-            env.sigs.clear();
-            env.add_mldsa(&kid, &key)?;
-            if !env.check_mldsa(&kid, &public) {
-                return Err(SignerError::SelfCheck(kid));
-            }
-            let x = env.sigs.pop().expect("added above");
-            if mdm_db::envelope_signatures::add(&mut conn, tenant_id, &env, &sha, &x).await? {
-                added += 1;
-            }
-        }
-        Ok(added)
-    }
 }
 
 /// The private half of a vault key, for opening escrowed passwords (PLAN.md, "Credential vault").
@@ -563,6 +519,8 @@ pub async fn draft_manifest(
         .await?
         .unwrap_or(0)
         + 1;
+    // After a restore: above any manifest signed since the backup, which devices may hold.
+    let version = version.max(mdm_db::restored::floor(&mut conn, tenant_id).await?);
     let status = |s: &str| s.parse::<KeyStatus>().unwrap_or(KeyStatus::Unknown);
     let mut trust_roots = Vec::new();
     let mut keys = Vec::new();

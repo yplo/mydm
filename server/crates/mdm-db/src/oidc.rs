@@ -33,6 +33,9 @@ pub struct Provider {
     pub graph_tenant_id: Option<String>,
     /// Microsoft Graph, asked for the person's groups when the token left them out (overage).
     pub graph_base_url: String,
+    /// How MyDM proves itself at the token endpoint: `client_secret`, or `private_key_jwt` with
+    /// the active key of [`crate::oidc_client_keys`].
+    pub client_auth: String,
 }
 
 /// What [`upsert`] stores besides the sealed secret (kept when `None`).
@@ -46,6 +49,7 @@ pub struct ProviderValues<'a> {
     pub roles_claim: &'a str,
     pub graph_tenant_id: Option<&'a str>,
     pub graph_base_url: &'a str,
+    pub client_auth: &'a str,
 }
 
 pub async fn upsert(
@@ -57,12 +61,13 @@ pub async fn upsert(
 ) -> sqlx::Result<Provider> {
     sqlx::query_as(
         "INSERT INTO identity_providers (tenant_id, kind, issuer, client_id, client_secret_enc, redirect_uri,
-                groups_claim, role_mappings, updated_by, subject_mode, roles_claim, graph_tenant_id, graph_base_url)
-         VALUES ($1, 'oidc', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                groups_claim, role_mappings, updated_by, subject_mode, roles_claim, graph_tenant_id, graph_base_url, client_auth)
+         VALUES ($1, 'oidc', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
          ON CONFLICT (tenant_id) DO UPDATE SET kind = 'oidc', issuer = $2, client_id = $3,
              client_secret_enc = COALESCE($4, identity_providers.client_secret_enc), redirect_uri = $5,
              groups_claim = $6, role_mappings = $7, updated_by = $8, updated_at = now(),
-             subject_mode = $9, roles_claim = $10, graph_tenant_id = $11, graph_base_url = $12
+             subject_mode = $9, roles_claim = $10, graph_tenant_id = $11, graph_base_url = $12,
+             client_auth = $13
          RETURNING *",
     )
     .bind(tenant_id)
@@ -77,6 +82,7 @@ pub async fn upsert(
     .bind(v.roles_claim)
     .bind(v.graph_tenant_id)
     .bind(v.graph_base_url)
+    .bind(v.client_auth)
     .fetch_one(conn)
     .await
 }
@@ -86,6 +92,20 @@ pub async fn get(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Option<Provider
         .bind(tenant_id)
         .fetch_optional(pool)
         .await
+}
+
+/// Which kind of provider is set up and when an admin last changed it, locked until the transaction
+/// ends. The daily refresh of SAML metadata doesn't count as a change.
+pub async fn stamp(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+) -> sqlx::Result<Option<(String, DateTime<Utc>)>> {
+    sqlx::query_as(
+        "SELECT kind, updated_at FROM identity_providers WHERE tenant_id = $1 FOR UPDATE",
+    )
+    .bind(tenant_id)
+    .fetch_optional(conn)
+    .await
 }
 
 pub async fn start_login(

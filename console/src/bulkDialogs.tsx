@@ -13,7 +13,7 @@ import { chosenApps, isWorkload, policyPlatforms, proposed, whereLive, type Choi
 import { packageText } from "./feedPackage";
 import { t, tn } from "./i18n";
 import { fail, Msg, useLoad, type Flash } from "./pages";
-import { ModeChoice } from "./policyAppRow";
+import { canLeave, ModeChoice } from "./policyAppRow";
 import { Dialog } from "./trackedApps";
 import { Note, PlatformIcon, platformLabel, Status } from "./ui";
 
@@ -54,11 +54,15 @@ export function modeFor(a: CatalogApp, mode: string): string {
   return installOnly(a) || (a.platform === "android" && mode !== "store") ? "install" : mode;
 }
 
+/** Whether an app's setting can leave copies alone that MyDM didn't install: Windows and Linux packages. */
+export const mayLeave = (a: CatalogApp, mode: string): boolean => canLeave(modeFor(a, mode)) && !installOnly(a) && a.platform !== "android";
+
 /** Add the ticked apps to one policy. */
 export function BulkAddDialog({ ticked, catalog, go, onClose, onDone }: { ticked: Ticked[]; catalog: CatalogApp[]; go: (r: string) => void; onClose: () => void; onDone: () => void }) {
   const [policies] = useLoad<{ id: string; name: string; managed_group_id?: string | null }[]>("/policies");
   const [policy, setPolicy] = useState("");
   const [mode, setMode] = useState("upgrade");
+  const [leave, setLeave] = useState(false);
   const [choices, setChoices] = useState<Choice[]>(() => proposed(ticked, catalog, ""));
   const all = [...new Set(choices.flatMap((c) => c.platforms.map((p) => p.platform)))];
   const [platforms, setPlatforms] = useState<string[]>(all);
@@ -89,7 +93,7 @@ export function BulkAddDialog({ ticked, catalog, go, onClose, onDone }: { ticked
         mode,
         when_approved: true,
         move_groups: move,
-        apps: chosen.map((a) => ({ app_id: a.id, mode: modeFor(a, mode) })),
+        apps: chosen.map((a) => ({ app_id: a.id, mode: modeFor(a, mode), leave_manual_copies: leave && mayLeave(a, mode) })),
       });
       const count = (s: string) => r.results.filter((x) => x.status === s).length;
       setDone(r);
@@ -179,7 +183,7 @@ export function BulkAddDialog({ ticked, catalog, go, onClose, onDone }: { ticked
           </tbody>
         </table>
       </div>
-      <ModeChoice modes={["upgrade", "install", "store"]} value={mode} onChange={setMode} />
+      <ModeChoice modes={["upgrade", "install", "store"]} value={mode} onChange={setMode} leave={leave} onLeave={setLeave} />
       {workloads.length > 0 && <Note>{t("Left out, because Helm charts and container images are managed on the device that runs them: {apps}", { apps: names(workloads) })}</Note>}
       {others.length > 0 && <Note>{t("Always installed, because their packages have no other way: {apps}", { apps: names(others) })}</Note>}
       <label className="check">

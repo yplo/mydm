@@ -32,6 +32,11 @@ const WM_STATUS: u32 = WM_APP + 2;
 const WM_BALLOON: u32 = WM_APP + 3;
 const WM_BLOCK_DIALOG: u32 = WM_APP + 4;
 const ICON_ID: u32 = 1;
+/// Looks whether Explorer still has the icon.
+const ICON_TIMER: usize = 1;
+const ICON_CHECK_MS: u32 = 30_000;
+/// Between tries while there is no notification area, or it is too busy to answer.
+const ICON_RETRY_MS: u32 = 3_000;
 /// NIN_SELECT | NINF_KEY: the icon chosen with the keyboard.
 const NIN_KEY_SELECT: u32 = NIN_SELECT | 1;
 
@@ -106,6 +111,7 @@ pub fn run(opts: Options) -> Result<()> {
         }
         allow_dark_menus();
     }
+    crate::hidden::clear();
     // The branding lock screen is the user's own setting (desktop.branding@1).
     crate::lockscreen::watch();
     let (tx, rx) = std::sync::mpsc::channel();
@@ -123,7 +129,16 @@ pub fn run(opts: Options) -> Result<()> {
     });
     let hwnd = unsafe { create_window()? };
     *app().hwnd.lock().unwrap() = hwnd as isize;
-    unsafe { add_icon(hwnd) };
+    unsafe {
+        // Explorer's broadcast also reaches a tray that runs with higher rights than Explorer.
+        ChangeWindowMessageFilterEx(
+            hwnd,
+            app().taskbar_created,
+            MSGFLT_ALLOW,
+            std::ptr::null_mut(),
+        );
+        show_icon(hwnd);
+    }
     let h = hwnd as isize;
     std::thread::spawn(move || {
         // App store installs as toasts with a progress bar (crate::toast), with how often each
@@ -313,25 +328,25 @@ unsafe fn icon_data(hwnd: HWND) -> NOTIFYICONDATAW {
     d
 }
 
-unsafe fn add_icon(hwnd: HWND) {
+/// Bring the icon up to date, and add it where Explorer doesn't have it: at the start, and after
+/// Explorer crashed or restarted. A notification area that is still starting may refuse or answer
+/// too late, so this repeats on a timer until the icon is there, and looks again now and then.
+unsafe fn show_icon(hwnd: HWND) {
     let mut d = icon_data(hwnd);
     d.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
     d.uCallbackMessage = WM_TRAY;
     d.hIcon = make_icon(tone());
     d.szTip = filled(&tooltip());
-    Shell_NotifyIconW(NIM_ADD, &d);
-    d.Anonymous.uVersion = NOTIFYICON_VERSION_4;
-    Shell_NotifyIconW(NIM_SETVERSION, &d);
+    let shown = Shell_NotifyIconW(NIM_MODIFY, &d) != 0 || Shell_NotifyIconW(NIM_ADD, &d) != 0;
     DestroyIcon(d.hIcon);
-}
-
-unsafe fn update_icon(hwnd: HWND) {
-    let mut d = icon_data(hwnd);
-    d.uFlags = NIF_ICON | NIF_TIP | NIF_SHOWTIP;
-    d.hIcon = make_icon(tone());
-    d.szTip = filled(&tooltip());
-    Shell_NotifyIconW(NIM_MODIFY, &d);
-    DestroyIcon(d.hIcon);
+    if shown {
+        // Every time: an icon whose adding timed out is there, but without its version.
+        d.uFlags = 0;
+        d.Anonymous.uVersion = NOTIFYICON_VERSION_4;
+        Shell_NotifyIconW(NIM_SETVERSION, &d);
+    }
+    let next = if shown { ICON_CHECK_MS } else { ICON_RETRY_MS };
+    SetTimer(hwnd, ICON_TIMER, next, None);
 }
 
 unsafe fn remove_icon(hwnd: HWND) {
@@ -521,6 +536,7 @@ unsafe fn command(hwnd: HWND, a: &Action) {
         Action::Details => details(hwnd),
         Action::About => crate::info_win::show("about"),
         Action::Hide => {
+            crate::hidden::set();
             DestroyWindow(hwnd);
         }
         Action::OpenStore => {
@@ -655,7 +671,7 @@ unsafe fn command(hwnd: HWND, a: &Action) {
         }
         Action::SetLanguage(tag) => {
             let _ = mdm_ui_core::i18n::choose(*tag);
-            update_icon(hwnd);
+            show_icon(hwnd);
         }
         Action::BlockedApp(id) => {
             let list = app()
@@ -1859,8 +1875,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             0
         }
+        WM_TIMER if wp == ICON_TIMER => {
+            show_icon(hwnd);
+            0
+        }
         WM_STATUS => {
-            update_icon(hwnd);
+            show_icon(hwnd);
             let first = {
                 let mut g = a.got_status.lock().unwrap();
                 !std::mem::replace(&mut *g, true)
@@ -1906,7 +1926,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         m if m == a.taskbar_created && m != 0 => {
             // Explorer restarted: put the icon back.
-            add_icon(hwnd);
+            show_icon(hwnd);
             0
         }
         _ => DefWindowProcW(hwnd, msg, wp, lp),

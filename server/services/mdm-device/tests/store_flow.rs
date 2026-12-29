@@ -596,6 +596,21 @@ async fn unapproved_apps_are_listed_requested_and_decided(
     assert_eq!(htop["value"]["category"], "System");
     assert_eq!(htop["value"]["publisher"], "Hisham Muhammad");
     assert_eq!(htop["value"]["mdm"]["size"], 16);
+    // A device downloads that icon like a package: once a policy of its group names it.
+    let icon_uri = format!("/device/v1/content/{icon}");
+    let (s, _) = dev(Method::GET, &icon_uri, None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, v) = call(
+        &admin,
+        Method::PUT,
+        &format!("/api/v1/device-groups/{gid}/policies"),
+        Some(ADMIN),
+        Some(json!({"assignments": [{"policy_id": pid2, "version": 1, "priority": 10}]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (s, _) = dev(Method::GET, &icon_uri, None).await;
+    assert_eq!(s, StatusCode::OK);
     let other = settings.iter().find(|s| s["id"] == "other").unwrap();
     assert!(other["value"]["mdm"].get("icon").is_none());
     assert_eq!(other["value"]["name"], "Other");
@@ -902,6 +917,193 @@ async fn apps_show_the_icon_of_their_package(opts: PgPoolOptions, connect: PgCon
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The icons that come with MyDM for well-known apps (the same design, "Build spec: substitute
+/// icons"): only for the package itself from a public feed, off with the setting, and gone as soon
+/// as the app has a sharp icon of its own.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn well_known_apps_get_a_bundled_icon(opts: PgPoolOptions, connect: PgConnectOptions) {
+    use mdm_api::{sharper_icons::round, substitute_icons::Set};
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let dir = std::env::temp_dir().join(format!("mdm-store-test-{}", Uuid::new_v4()));
+    let logos = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../schema/app-logos");
+    let st = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+        .with_app_logos(Set::load(&logos).unwrap())
+        .with_content(mdm_content::ContentStore::new(&dir));
+    let admin = mdm_api::router(st.clone());
+    let feed = |kind: &'static str, url: &'static str| {
+        let pool = pool.clone();
+        async move {
+            let id = Uuid::now_v7();
+            sqlx::query("INSERT INTO app_feeds (id, tenant_id, name, kind, url, created_by) VALUES ($1, $2, $3, $4, $5, 't')")
+                .bind(id).bind(DEFAULT_TENANT_ID).bind(id.to_string()).bind(kind).bind(url)
+                .execute(&pool).await.unwrap();
+            id
+        }
+    };
+    // All are called 7-Zip, whatever they are; each is tracked as `package` from its feed.
+    let app = |feed: Uuid, package: &'static str| {
+        let pool = pool.clone();
+        async move {
+            let id = Uuid::now_v7();
+            sqlx::query("INSERT INTO apps (id, tenant_id, platform, identifier, name, created_by) VALUES ($1, $2, 'windows', $3, '7-Zip', 't')")
+                .bind(id).bind(DEFAULT_TENANT_ID).bind(id.to_string())
+                .execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO app_sources (id, tenant_id, feed_id, package_id, app_id, created_by) VALUES ($1, $2, $3, $4, $5, 't')")
+                .bind(Uuid::now_v7()).bind(DEFAULT_TENANT_ID).bind(feed).bind(package).bind(id)
+                .execute(&pool).await.unwrap();
+            id
+        }
+    };
+    let winget = feed("winget_github", "https://github.com/microsoft/winget-pkgs").await;
+    let foreign = feed("nuget_v2", "https://packages.example.com/api/v2/").await;
+    let real = app(winget, "7zip.7zip").await;
+    let named = app(winget, "Someone.Else").await;
+    let copied = app(foreign, "7zip").await;
+    // An uploaded one, with the well-known name as its identifier too.
+    let uploaded = Uuid::now_v7();
+    sqlx::query("INSERT INTO apps (id, tenant_id, platform, identifier, name, created_by) VALUES ($1, $2, 'windows', '7zip.7zip', '7-Zip', 't')")
+        .bind(uploaded).bind(DEFAULT_TENANT_ID)
+        .execute(&pool).await.unwrap();
+
+    let shown = |id: Uuid| {
+        let admin = admin.clone();
+        async move {
+            let uri = format!("/api/v1/apps/{id}");
+            let (s, v) = call(&admin, Method::GET, &uri, Some(ADMIN), None).await;
+            assert!(s.is_success(), "{v}");
+            let app = v["app"].clone();
+            (app["icon_sha256"].clone(), app["substitute_icon"].clone())
+        }
+    };
+    assert_eq!(round(&st).await.unwrap(), 1);
+    assert_eq!(round(&st).await.unwrap(), 0);
+    let (icon, key) = shown(real).await;
+    assert_eq!(key, "7zip");
+    let sha = icon.as_str().unwrap().to_string();
+    for other in [named, copied, uploaded] {
+        assert_eq!(shown(other).await, (Value::Null, Value::Null));
+    }
+    // Kept in every size, as an icon read from a package.
+    let sizes: Vec<i32> =
+        sqlx::query_scalar("SELECT px FROM icon_pictures WHERE icon = $1 ORDER BY px")
+            .bind(&sha)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!((sizes.first(), sizes.last()), (Some(&128), Some(&512)));
+
+    let switch = |on: bool| {
+        let admin = admin.clone();
+        async move {
+            let v = json!({"values": {"app_icons.substitutes": on}});
+            let (s, v) = call(
+                &admin,
+                Method::PATCH,
+                "/api/v1/settings",
+                Some(ADMIN),
+                Some(v),
+            )
+            .await;
+            assert!(s.is_success(), "{v}");
+        }
+    };
+    switch(false).await;
+    assert_eq!(round(&st).await.unwrap(), 1);
+    assert_eq!(shown(real).await, (Value::Null, Value::Null));
+    switch(true).await;
+    assert_eq!(round(&st).await.unwrap(), 1);
+    assert_eq!(shown(real).await.0, sha.as_str());
+
+    // The feed brings a sharp one: that one, by itself.
+    let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+    png.extend([256u32.to_be_bytes(), 256u32.to_be_bytes()].concat());
+    let own = upload(&admin, png, "own.png").await;
+    sqlx::query("UPDATE apps SET icon_sha256 = $1, icon_type = 'image/png' WHERE id = $2")
+        .bind(&own)
+        .bind(real)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(round(&st).await.unwrap(), 1);
+    assert_eq!(shown(real).await, (json!(own), Value::Null));
+    // Still nothing for the others: they aren't that app, whatever their name says.
+    for other in [named, copied, uploaded] {
+        assert_eq!(shown(other).await, (Value::Null, Value::Null));
+    }
+
+    // A sharp one on a solid background (a JPEG has no other) gives way too, but only for an app
+    // MyDM has one for.
+    let jpeg = b"\xFF\xD8\xFF\xE0\0\x04ab\xFF\xC2\0\x0B\x08\x01\0\x01\0".to_vec();
+    let tile = upload(&admin, jpeg, "tile.jpg").await;
+    for id in [real, named] {
+        sqlx::query("UPDATE apps SET icon_sha256 = $1, icon_type = 'image/jpeg' WHERE id = $2")
+            .bind(&tile)
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    assert_eq!(round(&st).await.unwrap(), 1);
+    assert_eq!(shown(real).await, (json!(sha), json!("7zip")));
+    assert_eq!(shown(named).await, (json!(tile), Value::Null));
+    let solid: Option<bool> = sqlx::query_scalar("SELECT solid FROM icon_sizes WHERE icon = $1")
+        .bind(&tile)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(solid, Some(true));
+
+    // The maker's rules allow neither its icon nor a drawing after it: the icon for its kind goes
+    // before a small own one, never before a sharp one, also on a solid background.
+    let brave = app(winget, "Brave.Brave").await;
+    sqlx::query("UPDATE apps SET icon_sha256 = $1, icon_type = 'image/jpeg' WHERE id = $2")
+        .bind(&tile)
+        .bind(brave)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(round(&st).await.unwrap(), 0);
+    assert_eq!(shown(brave).await, (json!(tile), Value::Null));
+    let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+    png.extend([48u32.to_be_bytes(), 48u32.to_be_bytes()].concat());
+    let small = upload(&admin, png, "small.png").await;
+    sqlx::query("UPDATE apps SET icon_sha256 = $1, icon_type = 'image/png' WHERE id = $2")
+        .bind(&small)
+        .bind(brave)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(round(&st).await.unwrap(), 1);
+    assert_eq!(shown(brave).await, (Value::Null, Value::Null));
+    sqlx::query("UPDATE apps SET icon_sha256 = $1, icon_type = 'image/png' WHERE id = $2")
+        .bind(&own)
+        .bind(brave)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(round(&st).await.unwrap(), 1);
+    assert_eq!(shown(brave).await, (json!(own), Value::Null));
+
+    // VLC on Linux: MyDM's drawing, until the server has the real icon from VLC on Windows.
+    let ubuntu = feed("apt", "https://archive.ubuntu.com/ubuntu").await;
+    let linux = app(ubuntu, "vlc").await;
+    assert_eq!(round(&st).await.unwrap(), 1);
+    assert_eq!(shown(linux).await.1, "vlc");
+    let windows = app(winget, "VideoLAN.VLC").await;
+    sqlx::query("UPDATE apps SET icon_sha256 = $1, icon_type = 'image/png' WHERE id = $2")
+        .bind(&own)
+        .bind(windows)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(round(&st).await.unwrap(), 1);
+    assert_eq!(shown(linux).await, (json!(own), Value::Null));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The queue of packages to read (docs/design/console-look-and-feel-icons-and-layout.md, "Build
 /// spec: icon queue, sizes and refresh"): a large one waits until the server is quiet and has
 /// memory, an admin sees why and can have it read now; every size of the icon is in the database,
@@ -1125,4 +1327,242 @@ async fn large_packages_wait_for_a_quiet_server(opts: PgPoolOptions, connect: Pg
     assert_eq!(j["waiting"]["state"], "retry", "{j}");
     assert_eq!(j["icon_sha256"], icon.as_str());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Unapproved apps show the icon that comes with MyDM: only for the package itself on a public
+/// feed, else the picture for their kind; off with the setting, and small with every icon on one
+/// page (the same design).
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn unapproved_apps_show_a_bundled_icon(opts: PgPoolOptions, connect: PgConnectOptions) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let dir = std::env::temp_dir().join(format!("mdm-store-test-{}", Uuid::new_v4()));
+    let logos = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../schema/app-logos");
+    let set = mdm_app_logos::Set::load(&logos).unwrap();
+    let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
+    let admin = mdm_api::router(
+        mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+            .with_kek(kek.clone())
+            .with_content(mdm_content::ContentStore::new(&dir)),
+    );
+    // As the limited login of the service, so a right that is missing shows here.
+    let state = |s: Option<mdm_app_logos::Set>| {
+        let st = mdm_device::AppState::new(mdm_db::roles::as_device(&pool)).with_kek(kek.clone());
+        mdm_device::router(match s {
+            Some(s) => st.with_app_logos(s),
+            None => st,
+        })
+    };
+    let device = state(Some(mdm_app_logos::Set::load(&logos).unwrap()));
+    let without = state(None);
+    signing(&admin).await;
+
+    let generic = set.logos().iter();
+    let generic = generic
+        .clone()
+        .find(|l| l.is_kind() && !l.winget.is_empty());
+    let (generic, shows) = generic
+        .map(|l| (l.winget[0].as_str(), l.shows.as_str()))
+        .unwrap();
+    let all: Vec<&str> = set
+        .logos()
+        .iter()
+        .flat_map(|l| &l.winget)
+        .map(String::as_str)
+        .collect();
+    let mut packages = vec![("Someone.Else", "7-Zip", "only the same name")];
+    packages.extend(all.iter().map(|p| (*p, *p, "a well-known app")));
+    let winget = feed(&pool, "winget_github", "winget", &packages).await;
+    sqlx::query(
+        "UPDATE app_feeds SET url = 'https://github.com/microsoft/winget-pkgs' WHERE id = $1",
+    )
+    .bind(winget)
+    .execute(&pool)
+    .await
+    .unwrap();
+    // The well-known package name on a feed an admin added by its address.
+    let foreign = [("7zip", "Seven", "a copy")];
+    feed(&pool, "nuget_v2", "Own feed", &foreign).await;
+
+    let post = |m: Method, uri: String, body: Value| {
+        let admin = admin.clone();
+        async move {
+            let (s, v) = call(&admin, m, &uri, Some(ADMIN), Some(body)).await;
+            assert!(s.is_success(), "{uri}: {v}");
+            v
+        }
+    };
+    let g = post(
+        Method::POST,
+        "/api/v1/device-groups".into(),
+        json!({"name": "Office"}),
+    )
+    .await;
+    let gid = g["id"].as_str().unwrap().to_string();
+    let t = json!({"platform": "windows", "device_group_id": gid});
+    let t = post(Method::POST, "/api/v1/enrollment-tokens".into(), t).await;
+    let e = json!({"token": t["token"], "platform": "windows", "serial": "S1", "hostname": "pc-1"});
+    let (s, e) = call(&device, Method::POST, "/device/v1/enroll", None, Some(e)).await;
+    assert_eq!(s, StatusCode::CREATED, "{e}");
+    let cred = e["device_credential"].as_str().unwrap().to_string();
+    let p = post(
+        Method::POST,
+        "/api/v1/policies".into(),
+        json!({"name": "Store"}),
+    )
+    .await;
+    let pid = p["id"].as_str().unwrap().to_string();
+    let ui = json!({"show_app_store": true, "store_show_unapproved": true});
+    let v = json!({"settings": [{"type": "mdm.agent_ui@1", "id": "default", "value": ui}]});
+    post(Method::POST, format!("/api/v1/policies/{pid}/versions"), v).await;
+    let a = json!({"assignments": [{"policy_id": pid, "version": 1, "priority": 10}]});
+    post(
+        Method::PUT,
+        format!("/api/v1/device-groups/{gid}/policies"),
+        a,
+    )
+    .await;
+
+    let list = |router: &Router, q: &str| {
+        let (router, cred) = (router.clone(), cred.clone());
+        let uri = format!("/device/v1/store/catalog?{q}");
+        async move {
+            let (s, c) = call(&router, Method::GET, &uri, Some(&cred), None).await;
+            assert_eq!(s, StatusCode::OK, "{c}");
+            c
+        }
+    };
+    let item = |c: &Value, package: &str| {
+        let items = c["items"].as_array().unwrap();
+        let i = items.iter().find(|i| i["package_id"] == package);
+        i.unwrap_or_else(|| panic!("{package} isn't listed"))
+            .clone()
+    };
+    let c = list(&device, "q=&limit=200").await;
+    assert!(
+        c["total"].as_u64().unwrap() <= 200,
+        "one page holds them all"
+    );
+    let real = item(&c, "7zip.7zip");
+    assert_eq!(real["icon"]["media_type"], "image/png");
+    assert_eq!(real.get("icon_kind"), None);
+    use base64::Engine;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let png = b64.decode(real["icon"]["data"].as_str().unwrap()).unwrap();
+    assert_eq!(&png[..4], b"\x89PNG");
+    assert_eq!(
+        (&png[16..20], &png[20..24]),
+        (&128u32.to_be_bytes()[..], &128u32.to_be_bytes()[..])
+    );
+    for package in ["Someone.Else", "7zip", generic] {
+        let i = item(&c, package);
+        assert_eq!(i.get("icon"), None, "{package}");
+        assert!(i["icon_kind"].is_string(), "{i}");
+    }
+    assert_eq!(item(&c, generic)["icon_kind"], shows);
+    // The whole page with every icon there is.
+    let size = c.to_string().len();
+    assert!(size < 2 * 1024 * 1024, "{size} bytes");
+    // Pictures only for what is sent.
+    let c = list(&device, "q=7zip&limit=1").await;
+    assert_eq!(c["items"].as_array().unwrap().len(), 1);
+
+    // winget's index has no descriptions: one from a package of the same name on another feed.
+    sqlx::query("UPDATE feed_packages SET description = NULL, name = 'Seven' WHERE package_id = 'Someone.Else'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let c = list(&device, "q=&limit=200").await;
+    assert_eq!(item(&c, "Someone.Else")["description"], "a copy");
+
+    // No icons on this server, or the setting off: the kind of app.
+    let c = list(&without, "q=&limit=200").await;
+    assert_eq!(item(&c, "7zip.7zip").get("icon"), None);
+    let off = json!({"values": {"app_icons.substitutes": false}});
+    post(Method::PATCH, "/api/v1/settings".into(), off).await;
+    let fresh = state(Some(set));
+    let c = list(&fresh, "q=&limit=200").await;
+    let i = item(&c, "7zip.7zip");
+    assert_eq!(i.get("icon"), None);
+    assert!(i["icon_kind"].is_string(), "{i}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn apps_without_a_description_take_one_from_elsewhere(
+    opts: PgPoolOptions,
+    connect: PgConnectOptions,
+) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let state = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()]);
+    let admin = mdm_api::router(state.clone());
+    feed(
+        &pool,
+        "nuget_v2",
+        "Chocolatey",
+        &[
+            ("inkloom.install", "Inkloom (Install)", "Drawing program"),
+            ("empty", "Bare", ""),
+        ],
+    )
+    .await;
+    let add = |platform: &'static str, name: &'static str, description: Option<&'static str>| {
+        let pool = pool.clone();
+        async move {
+            let id = Uuid::now_v7();
+            sqlx::query(
+                "INSERT INTO apps (id, tenant_id, platform, identifier, name, description, created_by)
+                 VALUES ($1, $2, $3, $4, $5, $6, 't')",
+            )
+            .bind(id)
+            .bind(DEFAULT_TENANT_ID)
+            .bind(platform)
+            .bind(format!("t:{platform}:{name}"))
+            .bind(name)
+            .bind(description)
+            .execute(&pool)
+            .await
+            .unwrap();
+            id
+        }
+    };
+    let ink = add("windows", "Inkloom", None).await;
+    let bare = add("windows", "Bare", None).await;
+    let round = || async { mdm_api::app_descriptions::round(&state).await.unwrap() };
+    let app = |id: Uuid| {
+        let admin = admin.clone();
+        async move {
+            let uri = format!("/api/v1/apps/{id}");
+            call(&admin, Method::GET, &uri, Some(ADMIN), None).await.1["app"].clone()
+        }
+    };
+    assert_eq!(round().await, 1);
+    assert_eq!(round().await, 0, "nothing new, nothing written");
+    let a = app(ink).await;
+    assert_eq!(a["description"], Value::Null);
+    assert_eq!(a["borrowed_description"], "Drawing program");
+    assert_eq!(a["borrowed_from"], "Inkloom (Install) · Chocolatey");
+    assert_eq!(app(bare).await["borrowed_description"], Value::Null);
+
+    // The same app in the catalog goes before a feed's list.
+    let phone = add("android", "Inkloom", Some("Draw anywhere")).await;
+    assert_eq!(round().await, 1);
+    let a = app(ink).await;
+    assert_eq!(a["borrowed_description"], "Draw anywhere");
+    assert_eq!(a["borrowed_from"], "Inkloom · Android");
+
+    // What an admin writes counts at once, and is passed on.
+    let own = json!({"description": "Our drawing program"});
+    let uri = format!("/api/v1/apps/{ink}");
+    let (s, v) = call(&admin, Method::PATCH, &uri, Some(ADMIN), Some(own)).await;
+    assert!(s.is_success(), "{v}");
+    let a = app(ink).await;
+    assert_eq!(a["description"], "Our drawing program");
+    assert_eq!(a["borrowed_description"], Value::Null);
+    assert_eq!(app(phone).await["description"], "Draw anywhere");
 }

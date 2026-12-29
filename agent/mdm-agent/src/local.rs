@@ -559,6 +559,15 @@ impl Local {
                     ..Default::default()
                 }
             }
+            Op::DrivesReport => {
+                if let Some(d) = &req.drives {
+                    crate::plugins::mapped_drives::report(caller, d);
+                }
+                Response {
+                    v,
+                    ..Default::default()
+                }
+            }
             Op::ChangeStartupPin => match self.change_startup_pin(
                 req.pin.as_ref().map(|p| p.0.as_str()),
                 req.passphrase.as_ref().map(|p| p.0.as_str()),
@@ -1006,19 +1015,21 @@ impl Local {
 
     /// An app's icon, or with id `kind:<name>` one of the icons by kind (the policy's own picture
     /// for it, else the set's; added 5 Dec 2026, older agents answer nothing and clients use
-    /// their bundled copy).
+    /// their bundled copy). `kind:<name>/<category>` is an app's exact picture and its category, whose
+    /// own picture in the policy also counts (27 Dec 2026).
     fn store_icon(&self, id: &str, desktop: Option<&str>) -> Option<(String, Vec<u8>)> {
         let (st, merged) = self.held().ok()?;
         let set = self.icon_set(&ui_options(&merged).store_icons, desktop);
         if let Some(kind) = id.strip_prefix("kind:") {
-            let s = mdm_core::store_icons::known(kind)?;
-            return Some(crate::appstore::kind_icon(&self.dir, &merged, s, set));
+            let p = mdm_core::store_icons::Picture::parse(kind)?;
+            return Some(crate::appstore::kind_icon(&self.dir, &merged, p, set));
         }
         crate::appstore::icon(&self.dir, &merged, id, set)
             .or_else(|| crate::appstore::required_icon(&self.dir, &st, &merged, id, set))
             .or_else(|| {
                 // A Windows update, or no longer offered, or never: the history still shows it.
                 let kind = crate::store_updates::icon_of(&st, &merged, id)
+                    .map(mdm_core::store_icons::Picture::from)
                     .or_else(|| crate::store_history::icon_of(&self.dir, id))?;
                 Some(crate::appstore::kind_icon(&self.dir, &merged, kind, set))
             })
@@ -1332,12 +1343,13 @@ fn setting_app(
     use mdm_core::local::AppWant;
     let base = s.setting_type.split('@').next().unwrap_or_default();
     let want = match base {
-        "desktop.applications" | "linux.apk_package" | "freebsd.pkg_package" => {
-            match v["action"].as_str() {
-                Some("remove") => AppWant::Removed,
-                _ => AppWant::Required,
-            }
-        }
+        "desktop.applications"
+        | "windows.msix_app"
+        | "linux.apk_package"
+        | "freebsd.pkg_package" => match v["action"].as_str() {
+            Some("remove") => AppWant::Removed,
+            _ => AppWant::Required,
+        },
         "desktop.store_app" => AppWant::Available,
         "desktop.app_upgrade" => AppWant::Upgraded,
         _ => return None,
@@ -1463,6 +1475,7 @@ pub fn status_with(st: &State, syncing: bool, requests: &crate::appstore::Reques
         startup_install: None,
         // Filled by `Local::status_for`.
         removal: None,
+        mapped_drives: crate::plugins::mapped_drives::wanted(&merged, platform()),
         removal_tools: st
             .applied
             .iter()

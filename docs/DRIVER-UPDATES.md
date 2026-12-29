@@ -14,6 +14,11 @@ MyDM keeps the drivers of your Windows PCs up to date, and on Linux and FreeBSD 
   - [Drivers that did not come from Windows](#drivers-that-did-not-come-from-windows)
 - [Add a driver by hand](#add-a-driver-by-hand)
 - [When the catalog can't be read](#when-the-catalog-cant-be-read)
+- [Remove drivers a PC no longer needs](#remove-drivers-a-pc-no-longer-needs)
+  - [Look first](#look-first)
+  - [What may go](#what-may-go)
+  - [Old device records](#old-device-records)
+  - [Let a policy do it](#let-a-policy-do-it)
 - [Settings](#settings)
 - [What the PC does](#what-the-pc-does)
 - [Linux and FreeBSD](#linux-and-freebsd)
@@ -168,6 +173,70 @@ On the command line: `mydmctl drivers add <file.cab>` ([ADMIN-CLI.md](ADMIN-CLI.
 If the Microsoft Update Catalog changes its pages and MyDM can no longer read them, lookups stop and the page shows a warning. Drivers already approved and kept keep reaching devices, and you can still add drivers by hand. Lookups start again once MyDM is updated.
 
 The catalog sometimes answers every search with "no results" for a while. MyDM notices that by searching for a driver it knows is there, and looks your hardware up again a few minutes later instead of taking the answer as "no drivers".
+
+## Remove drivers a PC no longer needs
+
+Windows keeps every driver package it was ever given: old versions, and drivers of docks, phones and printers that were connected once. MyDM shows which of them a PC on Windows 10 or later no longer needs, and removes them if you want. It never touches Windows' own drivers.
+
+### Look first
+
+Open a Windows device and choose **Unneeded drivers**. The PC reports this list by itself every few hours, without any policy, and at once when its **Driver cleanup** setting changes:
+
+- **Unneeded drivers**: what could go, why, and how much space it takes.
+- **Removed by MyDM**: what was removed and when.
+- **Drivers that stay**: every other package from another maker, with the reason.
+
+![Unneeded drivers on a device's page: older versions of drivers, each with its reason and size](images/console-driver-cleanup.png)
+
+To remove some, tick them and choose **Remove chosen** (at most 25 at a time). You need the right to approve updates. The PC checks each package again right before removing it and keeps one that is needed by then.
+
+### What may go
+
+| Why it can go | When |
+| --- | --- |
+| **Older version** | A connected device uses a newer version of the same driver. The newest older version stays, so Windows can go back to it |
+| **Its hardware is gone** | It is an older version of a driver whose devices haven't been connected for 90 days |
+
+**The version an unplugged device last used stays.** Windows doesn't delete a driver while it still remembers a device that used it, also when that device was unplugged long ago. MyDM lists it under **Drivers that stay** with the reason **Windows still remembers its hardware**, and doesn't count it in the space you can free. To remove such drivers too, see [Old device records](#old-device-records).
+
+If Windows refuses another package, it moves to **Drivers that stay** with the reason **Windows refused to remove it**, and MyDM tries again after a week.
+
+![After a cleanup: what MyDM removed, and the drivers that stay, each with its reason](images/console-driver-cleanup-after.png)
+
+Everything else stays: drivers a connected device, a printer or a Windows service uses, what Windows needs to start, firmware, drivers approved in MyDM or needed to roll one back, and every package the PC can't tell about. Network filters, VPN and antivirus drivers belong to that last kind, because they never belong to a device. While Windows waits for a restart, nothing is removed.
+
+### Old device records
+
+**Also remove Windows' record of that hardware** in the **Driver cleanup** setting is off unless you turn it on. With it on, MyDM also makes Windows forget devices that have been unplugged for the time you set (90 days by default), and then removes their driver.
+
+**A device plugged in again is then set up as new.** It needs its driver again and may lose its own settings, such as its name, volume, COM port number or place among the monitors. Leave the option off where people use spare docks, monitors or measuring devices now and then.
+
+The list on the device's page names the devices whose record would go, and MyDM asks before you remove them. It does this only for things people plug in, such as monitors, sound devices, cameras, input devices, serial adapters and graphics cards. Records of system, storage, network and Bluetooth devices stay, and so does every record the PC can't judge. Each removed record is in the audit log (`device.event.drivers.device_record_removed`).
+
+![Unneeded drivers with the option on: the list names the unplugged dock whose record goes too](images/console-driver-cleanup-records.png)
+
+### Let a policy do it
+
+Add **Driver cleanup** (`windows.driver_cleanup@1`) to a policy:
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| What to do | Only report | **Remove it, once a day** makes the PCs remove what the list shows |
+| Older versions of a driver in use | On | Clean up older versions |
+| Older versions to keep | 1 | How many of the newest older versions of each driver stay (1 to 5) |
+| Drivers of hardware that is gone | On | Clean up older versions of drivers of absent hardware |
+| Hardware counts as gone after | 90 days | From 30 days to 2 years. Choose a longer time where people use a dock or device only now and then |
+| Also remove Windows' record of that hardware | Off | Removes [old device records](#old-device-records), so the drivers they hold can go. A device plugged in again is set up as new and may lose its own settings |
+
+![The Driver cleanup setting in a policy, on Only report](images/console-driver-cleanup-policy.png)
+
+Start with **Only report**, look at the lists of a few PCs, then switch to removing. Every removal is in the audit log (`device.event.drivers.removed`) and in the device's timeline.
+
+Removed packages don't come back by themselves, also not when you remove the setting. Hardware connected again later gets its driver from Windows Update, MyDM or its maker, as on a new PC. On a PC without internet access, keep that in mind for docks and spare devices.
+
+With `mydmctl`: `drivers store <device>` lists what could go (`--all` for everything), `drivers cleanup <device> [--package oem12.inf]` removes it.
+
+Devices with an older agent or Windows 7 to 8.1 don't send the list. They report the setting as unsupported, which doesn't make them non-compliant. Linux and FreeBSD keep no such packages; why, and how it works inside, is in the [design](design/driver-cleanup.md).
 
 ## Settings
 

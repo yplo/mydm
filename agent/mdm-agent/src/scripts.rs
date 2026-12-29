@@ -544,10 +544,11 @@ pub fn fire(
     b.once
         .retain(|k, _| ids.contains(k.split('|').next().unwrap_or("")));
     b.last.retain(|k, _| ids.contains(k.as_str()));
-    // Policy runs still waiting for a script that was removed are skipped.
+    // Policy runs still waiting for a script that was removed are skipped, also those the update
+    // schedule holds: they would run a script nobody assigns any more.
     for r in b.runs.iter_mut().filter(|r| {
         !r.manual()
-            && r.report.state == RunState::Queued
+            && matches!(r.report.state, RunState::Queued | RunState::Held)
             && !ids.contains(r.report.script_id.as_str())
     }) {
         finish_state(
@@ -1430,6 +1431,27 @@ mod tests {
         fire(&mut b, &[], &[], 1, Utc::now(), local(10));
         assert_eq!(b.runs[1].report.state, RunState::Skipped);
         assert!(b.sched.is_empty());
+    }
+
+    #[test]
+    fn a_held_run_of_a_removed_script_is_skipped() {
+        let mut b = Book::default();
+        let s = setting(&["once"], json!({"when": "allowed"}));
+        let now = Utc::now();
+        fire(&mut b, std::slice::from_ref(&s), &[], 1, now, local(9));
+        assert_eq!(b.runs.len(), 1);
+        b.runs[0].report.state = RunState::Held;
+        b.runs[0].held_since = Some(now);
+        // Still assigned: it keeps waiting.
+        fire(&mut b, std::slice::from_ref(&s), &[], 1, now, local(9));
+        assert_eq!(b.runs[0].report.state, RunState::Held);
+        // Taken out of the policy while the schedule holds it: it never runs.
+        fire(&mut b, &[], &[], 1, now, local(10));
+        assert_eq!(b.runs[0].report.state, RunState::Skipped);
+        assert_eq!(
+            b.runs[0].report.detail.as_deref(),
+            Some("the script is no longer assigned")
+        );
     }
 
     #[test]

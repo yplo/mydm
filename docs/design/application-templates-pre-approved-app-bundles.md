@@ -47,4 +47,28 @@ The answer lists every app as `added`, `already_tracked`, `not_in_feed` (e.g. Li
 1. Quarantine on template apps: keep it (recommended: a fresh upstream release still waits its watch time and scan), or approve the current version at once.
 2. ArtCraft and other alpha apps: listed but unticked (recommended), or ticked like the rest.
 3. Policy: one new policy per applied template (recommended: easy to see and remove), or add to a policy the admin picks.
-4. Admin-made templates (save a group's apps as a template, import and export): later (recommended), or in this change.
+4. Admin-made templates (save a group's apps as a template, import and export): later (recommended), or in this change. Built later: "Build spec: own templates" below.
+
+## Build spec: own templates
+
+Templates an admin makes (branch `feature/own-app-templates`, 27 Dec 2026; migration `20270101000500`; `mdm-api/src/own_app_templates.rs`, `mdm_db::own_app_templates`, console `ownTemplatesView.tsx`, `mydmctl app-templates`). They have the format above, are listed after the built-in ones with `own: true`, and `app_templates::apply` applies them: the same tracking, automatic approval, links, policy per template and group, and `app_template_items`.
+
+**Making one.** `POST /api/v1/app-templates` stores a template. `POST /api/v1/app-templates/draft` makes one to look over first, from exactly one of `template` (a copy), `sources` (tracked apps) or `group_id` (what the group's merged policy offers as `desktop.store_app@1`), and stores nothing. A draft takes the name, licence and link of a package from the built-in templates where they have it, and puts an app's Windows and Linux packages together only where they say so. Apps that can't be in a template are listed in `skipped`: uploads, F-Droid and other feed kinds, and single lines of a package. How an app is tracked (approval rule, processor, installer kind) isn't part of a template.
+
+**IDs** are `own-` and the name's letters and digits. No built-in template may start with `own-` (a test checks), so a later release can't collide with one. An ID that was ever stored or applied isn't given again, so a new template never takes over the groups of a deleted one. Names differ from every other template's, since the policy is named after the template.
+
+**Fields own templates add to format 1** (older servers have no import, so nothing reads them wrongly): `windows.chocolatey` instead of `windows.winget`; `feeds` on an app, IDs of feed presets or names of this server's feeds, which limit the packages of their kind to those feeds; the value `other` for `category`, `licensing` and `licence_kind`; `homepage`, `licence` and `group` may be empty.
+
+**Import** (`POST /api/v1/app-templates/import`) takes what `GET /api/v1/app-templates/{id}` answers and always adds a new template. It is checked like every other write: format, lengths, package names, `https` links without a user name, runtimes as in the built-in ones. **A template names feeds and never carries an address:** a feed that is neither a preset nor a feed of this server is refused by name, so a file can't bring in a new source of software. A feed of the same name may be another feed on another server, which is why presets go by ID. Fields this server doesn't know are left out and listed in `ignored`.
+
+**Changing or deleting one changes nothing on any device.** Applying keeps a copy of the apps the group got and of the keys the template had (`own_app_template_groups`). Apps still waiting for their first approved version are offered by that copy, also after the template was changed or deleted. `GET /api/v1/app-templates/{id}/groups` shows what is new, changed, gone and left out since; the admin applies again to add what is new. Apps no longer in the template stay in the group's policy until they are removed there. When applying again brings another package under the same key, a package still waiting for that key ends as `failed` with the reason. Deleting is final, so an export is the backup. `PUT` takes `If-Match` with the `revision`.
+
+**Settings** in the policy are `tpl-<template id>-<key>`; built-in ones stay `tpl-<key>`. An app with several packages (Windows and Linux, or `clang`, `lld`, `llvm`) gets `-2`, `-3` for the further ones, for built-in templates too: before, they asked for one ID.
+
+**Rights.** Making, changing, deleting, importing and drafting need `app.feed.manage` and a caller that isn't limited to some groups, as tracking does; a draft from a group also `policy.view`. Applying still needs `policy.publish` and `group.assign`. The groups list needs `group.view` and leaves out groups outside the caller's scope. Audited as `app_template.created`, `.imported`, `.updated` and `.deleted`. Both tables have forced row-level security, and `mdm-device` has no right to them. At most 200 own templates.
+
+**Older agents** see ordinary app settings, as from built-in templates.
+
+**Not built:** Android apps in templates, runtimes in the console's editor (they are kept when a template with them is copied), removing a template's apps from a group in one step.
+
+**Tests:** `own_app_templates` unit tests (every built-in template passes the checks as a copy; what a file must not bring; differences; drafts), `mdm-staging/tests/app_templates.rs` `own_templates_apply_and_groups_keep_what_they_got`, `mdmctl` `manages_app_feeds`, console `ownTemplates.test.ts`.

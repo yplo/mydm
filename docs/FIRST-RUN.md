@@ -1,6 +1,6 @@
 # The first start of a server
 
-What happens the first time a MyDM server starts, how to follow it, what you set up yourself afterwards, and how to try MyDM in demo mode. Starting the container is in the README's [Running it](../README.md#running-it). On a new installation the console opens the **first-run wizard** instead of the sign-in page: it creates the first administrator and sets up your organization. Its later steps (addresses, signing keys in the browser, backups and the recovery kit) are designed in [first-run setup, recovery and system status](design/first-run-setup-recovery-and-system-status-in-the-web-admin.md) and not built yet; until they are, you set those up as [What you set up yourself](#what-you-set-up-yourself) says.
+What happens the first time a MyDM server starts, how to follow it, what you set up yourself afterwards, and how to try MyDM in demo mode. Starting the container is in the README's [Running it](../README.md#running-it). On a new installation the console opens the **first-run wizard** instead of the sign-in page: it creates the first administrator and sets up your organization. The signing keys and the recovery kit follow in the browser on [Key setup](#key-setup). The wizard's later steps (addresses and backups) are designed in [first-run setup, recovery and system status](design/first-run-setup-recovery-and-system-status-in-the-web-admin.md) and not built yet; until they are, you set those up as [What you set up yourself](#what-you-set-up-yourself) says.
 
 **Contents**
 
@@ -27,6 +27,7 @@ What happens the first time a MyDM server starts, how to follow it, what you set
 - [Demo mode](#demo-mode)
   - [Stage 1: what any new server needs](#stage-1-what-any-new-server-needs)
   - [Stage 2: the demo add-ons](#stage-2-the-demo-add-ons)
+  - [Apps with their real icons right away](#apps-with-their-real-icons-right-away)
   - [Following and resuming the setup](#following-and-resuming-the-setup)
   - [Leaving demo mode](#leaving-demo-mode)
 <!-- toc:end -->
@@ -126,15 +127,17 @@ Until the policy key is active, policies stay unpublished and no command can be 
 - **Device address**: `MDM_PUBLIC_URL` for the one-liners and QR codes (they pin the registered root CA; `MDM_CA_SHA256` overrides it); `MDM_TLS_NAMES` for the device API's certificate.
 - **Agent packages**: the publisher's agent index under **Settings → Agent packages**, or the `-agents` image ([UPDATES.md](UPDATES.md)).
 - **Groups and enrollment tokens** on **Groups** and **Enrollment** ([WEB-ADMIN.md](WEB-ADMIN.md#enrollment)).
-- **More administrators**: the wizard made the first one or two; add others or single sign-on under **Settings → Console accounts** ([WEB-ADMIN.md](WEB-ADMIN.md#signing-in)). The bootstrap token (`MDM_ADMIN_TOKENS`) still works for automation and recovery.
+- **More administrators**: the wizard made the first one or two; add others or single sign-on under **Settings → Console accounts** ([WEB-ADMIN.md](WEB-ADMIN.md#signing-in)). An admin token in the environment (`MDM_ADMIN_TOKENS`) is optional. Make the [emergency account](WEB-ADMIN.md#the-emergency-account-owner) as the way back in, and use API tokens for automation.
 
 ## Demo mode
 
 `MDM_DEMO=1` on a new installation sets up a complete demo server by itself, asking nothing, in two stages: stage 1 does what any new server needs, with the wizard's suggested answers; stage 2 adds the demo's own content. The full list is in the README's [Trying it out: demo mode](../README.md#trying-it-out-demo-mode).
 
 ```sh
-MDM_DEMO=1 docker compose --env-file mdm.env up -d   # then sign in at http://<host>:8080 as demo / demo
+MDM_DEMO=1 MDM_STAGING=connected docker compose --env-file mdm.env up -d   # then sign in at http://<host>:8080 as demo / demo
 ```
+
+The sample apps, agent packages and boot images need `MDM_STAGING=connected`: without it nothing is downloaded and those steps keep waiting. Set it later and start the containers again, and they carry on.
 
 ### Stage 1: what any new server needs
 
@@ -148,6 +151,16 @@ MDM_DEMO=1 docker compose --env-file mdm.env up -d   # then sign in at http://<h
 ### Stage 2: the demo add-ons
 
 Device users, groups per platform, three [waiting devices](WEB-ADMIN.md#waiting-devices) for an emulator and two VMs, sample apps from the real feeds, kiosk groups, the Windows clean-up and service hardening templates, a theme, the **Workstation security** and **Phone security** policies with compliance baselines, a script library, web apps, the branch site **Branch office**, app control lists, Linux boot images for network installs (about 13 GB; `MDM_DEMO_BOOT_IMAGES` adds or, with `none`, skips them) network boot install profiles, and three sample devices that show where apps came from (names starting with **SAMPLE**, with Notepad++, WinMerge and 7-Zip on Windows, added once these are in the App Store; they never sync). To try anything else on a device, enroll a test VM or emulator with the enrollment commands.
+
+### Apps with their real icons right away
+
+The sample apps show their own icons once staging has downloaded their packages, which can take a while. For seven real apps with their icons within a minute or two (7-Zip, Notepad++, VLC, Firefox, CMake, Flameshot, AntennaPod), run this from a checkout of the repository, with a token of `MDM_ADMIN_TOKENS` in a file:
+
+```sh
+python server/deploy/lab_real_apps.py --api http://127.0.0.1:8080/api/v1 --token-file admin.txt
+```
+
+It offers them to a group of its own, **Real apps (lab)**. Nothing in demo mode resets its data; after you start over with an empty database, run the command again: it takes the packages from its cache, also without internet (`--offline`). More in [LAB-SETUP.md](LAB-SETUP.md#pictures-for-the-guides).
 
 ### Following and resuming the setup
 

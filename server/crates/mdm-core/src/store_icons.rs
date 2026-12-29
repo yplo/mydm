@@ -12,7 +12,8 @@
 //! sets ([`LINUX_SETS`]). `mdm.agent_ui@1` `store_icons` picks a set, `auto` (the default) the one that suits
 //! the device ([`resolve`]). A store category (free text from the admin, an app template or a
 //! feed) maps to a kind by its words; without one that says a kind, the app's name does when it is in
-//! the bundled lists of `schema/app-icons` ([`kind_for_app`]); anything else is `apps`. The agent hands an app's category
+//! the bundled lists of `schema/app-icons` ([`kind_for_app`]); anything else is `apps`. A few apps have a more
+//! exact picture there, which goes before the category ([`EXACT`]). The agent hands an app's category
 //! icon to every store when the app has no icon of its own (`agent_local@1` `store_icon`).
 
 /// The kinds, in the order the stores list them.
@@ -41,6 +42,24 @@ pub const KINDS: &[&str] = &[
     "file_transfer",
     "cloud_storage",
     "remote_control",
+];
+
+/// Pictures of [`EXTRA`] that the list written by hand (`schema/app-icons/app-icons.json`) may name for
+/// single apps, where one says more than the app's category. They are no categories: nobody picks them,
+/// and no name of one is sent to a device, since each program has its list and its pictures together.
+/// Beside each: the category such an app belongs to when none is known.
+pub const EXACT: &[(&str, &str)] = &[
+    ("mail", "communication"),
+    ("contacts", "communication"),
+    ("phone", "communication"),
+    ("maps", "travel"),
+    ("calculator", "utilities"),
+    ("calendar", "office"),
+    ("notes", "office"),
+    ("photo", "graphics"),
+    ("payment", "business"),
+    ("music", "media"),
+    ("files", "utilities"),
 ];
 
 /// Words that put a category into a kind; the first kind with a match wins.
@@ -300,7 +319,8 @@ struct Names {
 }
 
 fn kind_named(kind: &str) -> Option<&'static str> {
-    KINDS.iter().find(|k| **k == kind).copied()
+    let exact = EXACT.iter().map(|(k, _)| k);
+    KINDS.iter().chain(exact).find(|k| **k == kind).copied()
 }
 
 fn names() -> &'static Names {
@@ -388,11 +408,71 @@ pub fn kind_for_name(name: &str) -> Option<&'static str> {
     })
 }
 
-/// The kind of an app without an icon: by its category when that says one, else by its name.
+/// The kind of an app without an icon: an exact picture for its name ([`EXACT`]), else by its category
+/// when that says one, else by its name.
 pub fn kind_for_app(name: &str, category: Option<&str>) -> &'static str {
-    match kind_for(category) {
-        "apps" => kind_for_name(name).unwrap_or("apps"),
-        kind => kind,
+    picture_for_app(name, category).kind
+}
+
+/// Which picture an app without an icon shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Picture {
+    pub kind: &'static str,
+    /// For an exact picture ([`EXACT`]) the kind of the app's category: an admin who replaced that one's
+    /// picture and not the exact one sees their own on the app.
+    pub category: Option<&'static str>,
+}
+
+impl From<&'static str> for Picture {
+    fn from(kind: &'static str) -> Self {
+        Picture {
+            kind,
+            category: None,
+        }
+    }
+}
+
+impl Picture {
+    /// As `store_icon` takes it after `kind:`: `mail/communication`, `office`.
+    pub fn id(&self) -> String {
+        match self.category {
+            Some(c) => format!("{}/{c}", self.kind),
+            None => self.kind.to_string(),
+        }
+    }
+
+    /// What [`Picture::id`] wrote; None for a name there is no picture of.
+    pub fn parse(id: &str) -> Option<Picture> {
+        let (kind, category) = match id.split_once('/') {
+            Some((k, c)) => (k, Some(known(c)?)),
+            None => (id, None),
+        };
+        let kind = known(kind)?;
+        Some(Picture { kind, category })
+    }
+
+    /// The admin's own picture for it, from what `own` has by kind.
+    pub fn own<T>(&self, own: impl Fn(&str) -> Option<T>) -> Option<T> {
+        own(self.kind).or_else(|| own(self.category?))
+    }
+}
+
+/// The picture of an app without an icon ([`kind_for_app`]).
+pub fn picture_for_app(name: &str, category: Option<&str>) -> Picture {
+    let by_name = kind_for_name(name);
+    let category = kind_for(category);
+    let exact = EXACT.iter().find(|(k, _)| by_name == Some(*k));
+    match (exact, category) {
+        (Some(&(kind, usual)), "apps") => Picture {
+            kind,
+            category: Some(usual),
+        },
+        (Some(&(kind, _)), category) => Picture {
+            kind,
+            category: Some(category),
+        },
+        (None, "apps") => by_name.unwrap_or("apps").into(),
+        (None, category) => category.into(),
     }
 }
 
@@ -852,7 +932,8 @@ mod tests {
         for (kind, apps) in &known.kinds {
             let same = packed.kinds.get(kind) == Some(&lines(apps));
             assert!(same, "{kind}: run schema/app-icons/build.py --pack");
-            assert!(KINDS.contains(&kind.as_str()) && kind != "apps", "{kind}");
+            let named = kind_named(kind).is_some_and(|k| k != "apps");
+            assert!(named, "{kind}");
             let mut sorted = apps.clone();
             sorted.sort_by_key(|a| a.to_lowercase());
             assert_eq!(&sorted, apps, "{kind}: in alphabetical order");
@@ -887,6 +968,26 @@ mod tests {
             let kind = kind_for_app(c["name"].as_str().unwrap(), c["category"].as_str());
             assert_eq!(kind, c["kind"], "{c}");
         }
+    }
+
+    /// An admin's own picture: for the exact one, else for the app's category.
+    #[test]
+    fn an_admins_picture_of_the_category_counts() {
+        let mail = picture_for_app("Gmail", Some("Business"));
+        assert_eq!(mail.id(), "mail/business");
+        let mail = picture_for_app("Gmail", None);
+        assert_eq!(mail.id(), "mail/communication");
+        assert_eq!(Picture::parse("mail/communication"), Some(mail));
+        assert_eq!(picture_for_app("Krita", None).id(), "graphics");
+        assert_eq!(Picture::parse("graphics"), Some("graphics".into()));
+        assert_eq!(Picture::parse("mail/nope"), None);
+        assert_eq!(Picture::parse("nope"), None);
+        let own = |has: &'static [&'static str]| {
+            mail.own(|k| has.iter().find(|h| **h == k).map(|h| h.to_string()))
+        };
+        assert_eq!(own(&[]), None);
+        assert_eq!(own(&["communication"]).as_deref(), Some("communication"));
+        assert_eq!(own(&["communication", "mail"]).as_deref(), Some("mail"));
     }
 
     #[test]
@@ -1090,6 +1191,10 @@ mod tests {
         }
         for (k, _) in WORDS {
             assert!(KINDS.contains(k), "{k}");
+        }
+        for (k, usual) in EXACT {
+            assert!(EXTRA.contains(k) && !KINDS.contains(k), "{k}");
+            assert!(KINDS.contains(usual), "{k}: {usual}");
         }
     }
 }

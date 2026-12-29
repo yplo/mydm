@@ -1,0 +1,55 @@
+{
+  "about": "Real apps for lab and demo servers (lab_real_apps.py; docs/LAB-SETUP.md, 'Pictures for the guides'). Addresses name a fixed version, tried in order. checksum_from says where the SHA-256 comes from.",
+  "apps": [
+    {
+      "id": "7-zip", "name": "7-Zip", "publisher": "Igor Pavlov", "category": "Utilities",
+      "platform": "windows", "version": "26.06", "file": "7z2606-x64.msi", "size": 2003456,
+      "sha256": "6dc822569e777d9a3ecd5ffcbc22b55600af87e6c5d9810a64e8566cf5a4af9f",
+      "checksum_from": "GitHub's digest of the file in the maker's release ip7z/7zip 26.06 (the maker publishes no checksums)",
+      "urls": ["https://github.com/ip7z/7zip/releases/download/26.06/7z2606-x64.msi", "https://www.7-zip.org/a/7z2606-x64.msi"]
+    },
+    {
+      "id": "notepad-plus-plus", "name": "Notepad++", "publisher": "Notepad++ Team", "category": "Development",
+      "platform": "windows", "version": "8.9.9.1", "file": "npp.8.9.9.1.Installer.x64.msi", "size": 7933952,
+      "sha256": "e3b0607a092ce2604fbdac027db2c94915995e8e568ebd226f8c5493c2f61a80",
+      "checksum_from": "npp.8.9.9.1.checksums.sha256 in the maker's release",
+      "urls": ["https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.9.9.1/npp.8.9.9.1.Installer.x64.msi"]
+    },
+    {
+      "id": "vlc", "name": "VLC media player", "publisher": "VideoLAN", "category": "Media",
+      "platform": "windows", "version": "3.0.24", "file": "vlc-3.0.24-win64.msi", "size": 63389696,
+      "sha256": "22172095ce4c2d5f5b600bb4c142d78105db29a77fa59a931941876f3b20f6d0",
+      "checksum_from": "vlc-3.0.24-win64.msi.sha256 beside the file on videolan.org",
+      "urls": ["https://get.videolan.org/vlc/3.0.24/win64/vlc-3.0.24-win64.msi", "https://download.videolan.org/pub/videolan/vlc/3.0.24/win64/vlc-3.0.24-win64.msi"]
+    },
+    {
+      "id": "firefox", "name": "Firefox", "publisher": "Mozilla", "category": "Browsers",
+      "platform": "windows", "version": "162.0.2", "file": "Firefox-Setup-162.0.2.exe", "size": 97443160,
+      "sha256": "5c5920bc40f1bc130adfefa1a97ccf39153f9fac7ebcacbb40788f605a7d7b93",
+      "checksum_from": "SHA256SUMS of the release on ftp.mozilla.org",
+      "urls": ["https://ftp.mozilla.org/pub/firefox/releases/162.0.2/win64/en-US/Firefox%20Setup%20162.0.2.exe"],
+      "setting": {"version": "162.0.2", "display_name": "Mozilla Firefox", "display_name_match": "prefix", "install_args": ["/S"]}
+    },
+    {
+      "id": "cmake", "name": "CMake", "publisher": "Kitware", "category": "Development",
+      "platform": "windows", "version": "4.5.2", "file": "cmake-4.5.2-windows-x86_64.msi", "size": 40574976,
+      "sha256": "87e40df3f28ab18e12f01e5baa9e76664a6ad2ac0d3d8aa5fd8ec4534676d69e",
+      "checksum_from": "cmake-4.5.2-SHA-256.txt in the maker's release",
+      "urls": ["https://github.com/Kitware/CMake/releases/download/v4.5.2/cmake-4.5.2-windows-x86_64.msi"]
+    },
+    {
+      "id": "flameshot", "name": "Flameshot", "publisher": "Flameshot", "category": "Graphics",
+      "platform": "linux", "version": "13.3.0-1", "file": "flameshot-13.3.0-1.debian-12.amd64.deb", "size": 799752,
+      "sha256": "f8ce4dcd20758cd583571210cebb62ed0b2d1722e9fd7b231fb3fda7f2e84a46",
+      "checksum_from": "the .sha256sum file beside it in the maker's release",
+      "urls": ["https://github.com/flameshot-org/flameshot/releases/download/v13.3.0/flameshot-13.3.0-1.debian-12.amd64.deb"]
+    },
+    {
+      "id": "de.danoeh.antennapod", "name": "AntennaPod", "publisher": "AntennaPod", "category": "Media",
+      "platform": "android", "version": "3.13.0", "file": "de.danoeh.antennapod_3130095.apk", "size": 16592245,
+      "sha256": "61ebc5e7fba80c671e227363dd43b62ee0a1b572a5dcb66593877a9131765b95",
+      "checksum_from": "F-Droid's repository index (index-v2.json)",
+      "urls": ["https://f-droid.org/repo/de.danoeh.antennapod_3130095.apk", "https://f-droid.org/archive/de.danoeh.antennapod_3130095.apk"]
+    }
+  ]
+}

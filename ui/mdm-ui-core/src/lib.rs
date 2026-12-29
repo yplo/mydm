@@ -223,6 +223,16 @@ impl Client {
         self.call_req(req).map(|_| ())
     }
 
+    /// How the mapped drives are doing in this session (contract §74).
+    pub fn drives_report(
+        &mut self,
+        drives: Vec<mdm_core::mapped_drives::DriveReport>,
+    ) -> Result<()> {
+        let mut req = Request::new(self.v, Op::DrivesReport);
+        req.drives = Some(drives);
+        self.call_req(req).map(|_| ())
+    }
+
     /// **Troubleshoot connection** (docs/design/network-troubleshooter.md): the checks and, with
     /// `recover`, the steps the policy allows. Older agents answer `unsupported`.
     pub fn network_check(&mut self, recover: bool) -> Result<SyncAccepted> {

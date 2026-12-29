@@ -278,3 +278,80 @@ async fn a_search_can_be_stopped(pool: PgPool) {
     let (s, _) = admin(&lab.app, Method::DELETE, &uri, None).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
 }
+
+/// A NuGet v2 feed with two versions of one package, and how often it was asked.
+async fn versions_feed() -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = asked.clone();
+    let answer = move || {
+        count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let entry = |version: &str, notes: &str| {
+            format!(
+                r#"<entry><title type="text">wordtool</title><m:properties><d:Id>wordtool</d:Id><d:Version>{version}</d:Version><d:Published m:type="Edm.DateTime">2026-11-01T00:00:00</d:Published><d:ReleaseNotes>{notes}</d:ReleaseNotes></m:properties></entry>"#
+            )
+        };
+        let page = format!(
+            r#"<?xml version="1.0" encoding="utf-8"?><feed xmlns="http://www.w3.org/2005/Atom" xmlns:d="http://schemas.microsoft.com/ado/2007/08/dataservices" xmlns:m="http://schemas.microsoft.com/ado/2007/08/dataservices/metadata">{}{}</feed>"#,
+            entry("1.9.0", "https://example.org/notes/1.9"),
+            entry("1.10.0", "Opens files twice as fast"),
+        );
+        async move { ([(header::CONTENT_TYPE, "application/atom+xml")], page) }
+    };
+    let app = Router::new().route("/api/v2/FindPackagesById()", get(answer));
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    (format!("{base}/api/v2/"), asked)
+}
+
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn release_notes_are_read_when_asked_for(pool: PgPool) {
+    let lab = lab(&pool).await;
+    let (url, asked) = versions_feed().await;
+    let feed = lab.add("Chocolatey", url).await;
+    let (s, src) = admin(
+        &lab.app,
+        Method::POST,
+        "/api/v1/app-updates/sources",
+        Some(json!({"feed_id": feed, "package_id": "wordtool", "name": "Wordtool"})),
+    )
+    .await;
+    assert!(s.is_success(), "{s} {src}");
+    let id = src["id"].as_str().or(src["source"]["id"].as_str()).unwrap();
+    // A version the server saw that the feed no longer lists.
+    sqlx::query(
+        "INSERT INTO app_upstream_versions (tenant_id, source_id, version) VALUES ($1, $2, '1.8.0')",
+    )
+    .bind(DEFAULT_TENANT_ID)
+    .bind(id.parse::<Uuid>().unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(asked.load(std::sync::atomic::Ordering::Relaxed), 0);
+
+    let uri = format!("/api/v1/app-updates/sources/{id}/releases");
+    let (s, first) = admin(&lab.app, Method::POST, &uri, None).await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{first}");
+    // Asking again while it waits doesn't queue another.
+    let (_, again) = admin(&lab.app, Method::POST, &uri, None).await;
+    assert_eq!(again["id"], first["id"]);
+    assert_eq!(lab.run().await.unwrap(), 1);
+
+    let (s, l) = admin(&lab.app, Method::POST, &uri, None).await;
+    assert_eq!((s, &l["status"]), (StatusCode::OK, &json!("done")), "{l}");
+    assert_eq!(l["id"], first["id"]);
+    let r = l["results"]["releases"].as_array().unwrap();
+    let versions: Vec<_> = r.iter().map(|r| r["version"].as_str().unwrap()).collect();
+    assert_eq!(versions, ["1.10.0", "1.9.0", "1.8.0"]);
+    assert_eq!(r[0]["notes"], "Opens files twice as fast");
+    assert_eq!(r[1]["url"], "https://example.org/notes/1.9");
+    assert_eq!(
+        (&r[1]["notes"], &r[2]["notes"]),
+        (&Value::Null, &Value::Null)
+    );
+    assert_eq!(asked.load(std::sync::atomic::Ordering::Relaxed), 1);
+
+    let gone = format!("/api/v1/app-updates/sources/{}/releases", Uuid::new_v4());
+    let (s, _) = admin(&lab.app, Method::POST, &gone, None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}

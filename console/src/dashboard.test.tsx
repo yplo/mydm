@@ -135,6 +135,12 @@ describe("needs attention", () => {
     expect(hrefs(h)).toEqual(["#/scripts"]);
     expect(h).not.toContain("Nothing needs your attention.");
     expect(hrefs(html({ ...quiet, certificates: { ...quiet.certificates!, keys: [{ warn: true }] } }))).toEqual(["#/settings/signing-keys"]);
+    const env = html({ ...quiet, certificates: { ...quiet.certificates!, environment_keys: [{ warn: true }, { warn: false }] } });
+    expect(hrefs(env)).toEqual(["#/settings/signing-keys"]);
+    expect(env).toContain("Keys in the server");
+    const server = html({ ...quiet, certificates: { ...quiet.certificates!, server_certs: [{ warn: true }, { warn: false }] } });
+    expect(hrefs(server)).toEqual(["#/settings/cert-authorities"]);
+    expect(server).toContain("Server certificates to look at");
     expect(hrefs(html({ ...quiet, failed_commands: { days: 7, commands: 1, by_type: [] } }))).toEqual(["#/failed-commands"]);
   });
 

@@ -665,10 +665,8 @@ impl Store {
     fn add_catalog(self: &Rc<Self>, c: CatalogApp) {
         let (row, image) = plain_row(&c.name);
         subtitle(&row, &common::catalog_line(&c), c.description.as_deref());
-        let (set, name) = (self.icon_set.borrow().clone(), c.name.clone());
-        draw_icon(image, move || {
-            common::category_icon(&name, None, set.as_deref())
-        });
+        let (set, app) = (self.icon_set.borrow().clone(), c.clone());
+        draw_icon(image, move || common::catalog_icon(&app, set.as_deref()));
         if let Some((words, tone)) = common::request_line(&c) {
             let l = gtk::Label::builder()
                 .label(words)

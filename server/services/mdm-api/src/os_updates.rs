@@ -103,12 +103,15 @@ pub async fn import(
         let _slot = slot;
         let started = std::time::Instant::now();
         match run_import(&st2, &path, &sha2, &actor).await {
-            Ok((n, approved)) => tracing::info!(
-                updates = n,
-                approvals = approved,
-                secs = started.elapsed().as_secs(),
-                "update catalog imported"
-            ),
+            Ok((n, approved)) => {
+                tracing::info!(
+                    updates = n,
+                    approvals = approved,
+                    secs = started.elapsed().as_secs(),
+                    "update catalog imported"
+                );
+                crate::os_catalog::follow(&st2).await;
+            }
             Err(e) => tracing::error!(error = %e, "update catalog import failed"),
         }
     });
@@ -225,7 +228,7 @@ pub(crate) async fn run_import(
 }
 
 /// The catalog writes dates as `2026-10-13T03:51:55.000Z` or without a zone.
-fn parse_time(s: &str) -> Option<DateTime<Utc>> {
+pub(crate) fn parse_time(s: &str) -> Option<DateTime<Utc>> {
     s.parse::<DateTime<Utc>>().ok().or_else(|| {
         chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S%.f")
             .ok()

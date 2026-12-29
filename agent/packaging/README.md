@@ -20,6 +20,12 @@ sh agent/packaging/build.sh windows    # cross-built exes and unsigned MSIs
 ```
 
 `MDM_AGENT_VERSION` sets the version (CI sets it from the release tag); `MDM_BUILD_JOBS` limits the build (default 4).
+Without it the programs and packages carry the commit's date in the form of a release (`26.12.27`, `version.sh`).
+Two builds of one day therefore have the same version, also as that day's release: set the version yourself, a higher
+one each time, for packages you install over one another. Windows doesn't install an MSI over one of the same version,
+dnf leaves the package that is there, and the agent's updater takes only a newer release. An agent also doesn't notice that a second build of the day
+replaced it, so its full round comes at the usual time, and a phone refuses an app built without the variable over
+one built with it (version code 1).
 
 ## Windows 7 import check
 
@@ -80,6 +86,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `linux-desktop-setup.sh` | Lab only: installs the desktop, the virtual screen and a browser inside linux-desktop.Containerfile's image. |
 | `sign-rpm.sh` | Signs .rpm packages with the release OpenPGP key (rpmsign --addsign), so dnf, yum and zypper can check them with gpgcheck=1 once the public key is imported (docs/design/key-inventory-and-rotation.md, "Release signing"). |
 | `tray-desktop.sh` | Lab only: show mdm-tray on an Ubuntu 24.04 desktop in a container and take screenshots, without a desktop VM. |
+| `version.sh` | Sourced by the packaging scripts with SRC set to the repository. |
 | `make-freebsd-pkg.py` | Write a FreeBSD package (.pkg) without FreeBSD's `pkg create` (docs/design/freebsd-agent.md). |
 | `tray-fake-agent.py` | Lab only: answers agent_local@1 on a Unix socket with a fixed, enrolled status, so the tray can be shown on a desktop container without an enrolled agent (agent/packaging/tray-desktop.sh). |
 | `tray-menu.py` | Lab only: list the tray's dbusmenu items, or click one by label (python3 menu.py [label]). |

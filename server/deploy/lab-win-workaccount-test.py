@@ -252,6 +252,9 @@ try:
             time.sleep(int(os.environ.get("TILE_WAIT", "60")))
         shot("00-lock.png", keys=" ")
         time.sleep(6)
+        # A PC enrolled again keeps its owner, so one that another test on this server gave to jane.doe
+        # would turn ana away ("This device is assigned to someone else").
+        api("PATCH", f"/devices/{state['device']}", {"primary_user_id": None})
         ok = shot("01-qr.png")
         code = psql("SELECT code FROM signin_requests WHERE status = 'pending' "
                     "ORDER BY created_at DESC LIMIT 1")

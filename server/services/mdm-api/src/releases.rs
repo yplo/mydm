@@ -7,6 +7,7 @@
 //! `mdm-keytool release-sign` after checking them (`POST /api/v1/agent-releases/signed`).
 //! Devices fetch the newest from `GET /device/v1/agent-release`.
 
+use crate::key_approval::{gate, Held, Op, Run};
 use crate::AppState;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -17,28 +18,41 @@ use mdm_core::keys::{KeyRole, PayloadType};
 use mdm_core::release::{self, AgentRelease};
 use mdm_db::{audit, keys as dbkeys, releases};
 use mdm_http::{ApiError, ApiResult};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sqlx::PgConnection;
 
-#[derive(Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct NewOfflineKey {
-    role: KeyRole,
-    public_key: String,
+    pub(crate) role: KeyRole,
+    pub(crate) public_key: String,
     /// `ed25519` (default) or `ml-dsa-65` (dual-signed releases, docs/contracts/v1.md §29).
     #[serde(default)]
-    algorithm: Option<String>,
+    pub(crate) algorithm: Option<String>,
     /// The kid `mdm-keytool` printed: checked against the version the server would assign.
-    kid: String,
+    pub(crate) kid: String,
     #[serde(default)]
-    lifetime_days: Option<i64>,
+    pub(crate) lifetime_days: Option<i64>,
 }
 
 /// `POST /api/v1/key-manifests/offline-keys`: register the public half of an offline key
 /// (role `release`) in status `next`; list it in a key manifest, then activate it.
+/// `202` with `request` when a second admin must approve it (`keys.two_admin`).
 pub async fn add_offline_key(
     State(st): State<AppState>,
     Json(body): Json<NewOfflineKey>,
-) -> ApiResult<(StatusCode, Json<dbkeys::SigningKey>)> {
+) -> ApiResult<Held<dbkeys::SigningKey>> {
+    gate(&st, Op::AddReleaseKey(body))
+        .await?
+        .key(StatusCode::CREATED)
+}
+
+pub(crate) async fn register_release_key(
+    st: &AppState,
+    conn: &mut PgConnection,
+    body: &NewOfflineKey,
+    run: &Run,
+) -> ApiResult<dbkeys::SigningKey> {
     if body.role != KeyRole::Release {
         return Err(ApiError::BadRequest(
             "only `release` keys are registered here (trust roots: /key-manifests/trust-roots)"
@@ -70,10 +84,9 @@ pub async fn add_offline_key(
             "`public_key` must be a base64url Ed25519 (or, with `algorithm: ml-dsa-65`, ML-DSA-65) public key".into(),
         ));
     }
-    let mut tx = st.pool.begin().await?;
     let now = Utc::now();
     let k = dbkeys::add_next(
-        &mut tx,
+        conn,
         st.tenant_id,
         &dbkeys::NewSigningKey {
             role: KeyRole::Release,
@@ -86,23 +99,140 @@ pub async fn add_offline_key(
     )
     .await?;
     if k.kid != body.kid {
-        // Rolled back: nothing registered.
+        // The caller rolls back: nothing registered.
         return Err(ApiError::BadRequest(format!(
             "this would be release key version {} ({}); create it with `mdm-keytool release-key-new --version {}`",
             k.version, k.kid, k.version
         )));
     }
     audit::append(
-        &mut tx,
+        conn,
         st.tenant_id,
         &crate::rbac::actor(),
         "release_key.register",
         &format!("signing_key:{}", k.kid),
-        json!({"status": k.status}),
+        run.detail(json!({"status": k.status})),
     )
     .await?;
-    tx.commit().await?;
-    Ok((StatusCode::CREATED, Json(k)))
+    Ok(k)
+}
+
+/// The publisher keys to register, written out: a second admin approves these keys, not whatever
+/// `agent_source.keys` says by then.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct NewPublisherKeys {
+    pub(crate) keys: Vec<NewPublisherKey>,
+    pub(crate) lifetime_days: i64,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct NewPublisherKey {
+    /// The publisher's own name for it.
+    pub(crate) name: String,
+    /// base64url Ed25519.
+    pub(crate) public_key: String,
+}
+
+#[derive(Serialize)]
+pub struct PublisherKeys {
+    /// Newly registered, status `next`.
+    added: Vec<dbkeys::SigningKey>,
+    /// Pinned keys that were registered before.
+    known: usize,
+}
+
+/// `POST /api/v1/key-manifests/publisher-keys`: register the publisher keys pinned in
+/// `agent_source.keys` for the next key manifest, so that automatic agent releases can be turned
+/// on (docs/design/automatic-agent-releases.md). This alone changes nothing on devices: they
+/// trust the key only once the offline trust root signed a manifest that lists it.
+/// `202` with `request` when a second admin must approve it (`keys.two_admin`).
+pub async fn add_publisher_keys(State(st): State<AppState>) -> ApiResult<Held<PublisherKeys>> {
+    let v = crate::settings::values(&st).await?;
+    let pinned = mdm_core::updates::parse_publisher_keys(&mdm_db::agent_updates::source_keys(&v))
+        .map_err(|e| ApiError::BadRequest(format!("agent_source.keys: {e}")))?;
+    if pinned.is_empty() {
+        return Err(ApiError::Conflict(
+            "no publisher key is set (Settings, Agent packages, Publisher keys)".into(),
+        ));
+    }
+    let known = known_publisher_keys(&st).await?;
+    let total = pinned.len();
+    let keys: Vec<NewPublisherKey> = pinned
+        .into_iter()
+        .map(|(name, key)| NewPublisherKey {
+            name,
+            public_key: mdm_core::envelope::b64(key.as_bytes()),
+        })
+        .filter(|k| !known.contains(&k.public_key))
+        .collect();
+    let before = total - keys.len();
+    if keys.is_empty() {
+        let nothing = PublisherKeys {
+            added: vec![],
+            known: before,
+        };
+        return Ok(Held::Done(StatusCode::CREATED, Box::new(nothing)));
+    }
+    let op = Op::AddPublisherKeys(NewPublisherKeys {
+        keys,
+        lifetime_days: 1095,
+    });
+    gate(&st, op)
+        .await?
+        .publisher_keys(StatusCode::CREATED, |added| PublisherKeys {
+            added,
+            known: before,
+        })
+}
+
+async fn known_publisher_keys(st: &AppState) -> ApiResult<Vec<String>> {
+    Ok(
+        dbkeys::verification_set(&st.pool, st.tenant_id, KeyRole::Publisher)
+            .await?
+            .into_iter()
+            .map(|k| k.public_key)
+            .collect(),
+    )
+}
+
+pub(crate) async fn register_publisher_keys(
+    st: &AppState,
+    conn: &mut PgConnection,
+    body: &NewPublisherKeys,
+    run: &Run,
+) -> ApiResult<Vec<dbkeys::SigningKey>> {
+    let known = known_publisher_keys(st).await?;
+    let now = Utc::now();
+    let mut added = vec![];
+    for new in &body.keys {
+        if known.contains(&new.public_key) {
+            continue;
+        }
+        let k = dbkeys::add_next(
+            conn,
+            st.tenant_id,
+            &dbkeys::NewSigningKey {
+                role: KeyRole::Publisher,
+                algorithm: mdm_core::envelope::PRIMARY_ALG,
+                public_key: &new.public_key,
+                key_ref: Some("publisher"),
+                valid_from: now,
+                valid_until: now + Duration::days(body.lifetime_days),
+            },
+        )
+        .await?;
+        audit::append(
+            conn,
+            st.tenant_id,
+            &crate::rbac::actor(),
+            "publisher_key.register",
+            &format!("signing_key:{}", k.kid),
+            run.detail(json!({"publisher_kid": new.name, "public_key": new.public_key})),
+        )
+        .await?;
+        added.push(k);
+    }
+    Ok(added)
 }
 
 #[derive(Deserialize)]

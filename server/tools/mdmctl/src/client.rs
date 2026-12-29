@@ -79,7 +79,7 @@ impl Client {
         // reqwest is built without a default provider (workspace setting); a second install is a no-op.
         let _ = rustls::crypto::ring::default_provider().install_default();
         let mut b = reqwest::Client::builder()
-            .user_agent(concat!("mydmctl/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("mydmctl/", env!("MYDM_VERSION")))
             .connect_timeout(std::time::Duration::from_secs(15));
         if let Some(p) = ca_cert {
             let pem = std::fs::read(p).with_context(|| format!("reading {}", p.display()))?;

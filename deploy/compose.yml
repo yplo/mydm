@@ -1,7 +1,8 @@
 # Single-host deployment: the mdm container and PostgreSQL 17 (PLAN.md, "Server deployment (Docker)").
 # Interim until mdm-gateway terminates TLS: put a TLS proxy in front of 8080/8081, or use plain HTTP
 # only on a lab network. Secrets come from an env file that is not committed:
-#   MDM_KEK=kek-1:<base64url 32 bytes>   MDM_ADMIN_TOKENS=<32+ chars>   MDM_PUBLIC_URL=https://mdm.lan
+#   MDM_KEK=kek-1:<base64url 32 bytes>   MDM_PUBLIC_URL=https://mdm.lan
+#   MDM_ADMIN_TOKENS=<32+ chars> (optional)
 #   MDM_STAGING_DB_PASSWORD=<16+ chars> (with MDM_STAGING=connected)
 #   podman compose -f deploy/compose.yml --env-file deploy/mdm.env up -d
 # Backups (docs/design/backup-upgrade-and-rollback.md): set MDM_BACKUP_RECIPIENTS to the line
@@ -45,7 +46,10 @@ services:
       # and 49 with staging. PostgreSQL allows 100 unless you raise its max_connections.
       MDM_DB_CONNECTIONS: ${MDM_DB_CONNECTIONS:-}
       MDM_KEK: ${MDM_KEK:?set MDM_KEK}
-      MDM_ADMIN_TOKENS: ${MDM_ADMIN_TOKENS:?set MDM_ADMIN_TOKENS}
+      # Optional: tokens (32+ characters, comma-separated) that sign in as Owner. A new installation
+      # doesn't need one: the first-run wizard makes the first Owner. Without a token the server starts
+      # only while an Owner account or the emergency account can sign in.
+      MDM_ADMIN_TOKENS: ${MDM_ADMIN_TOKENS:-}
       MDM_PUBLIC_URL: ${MDM_PUBLIC_URL:-}
       # Base of the issuer and revocation list addresses in issued certificates (default: the above).
       MDM_PKI_URL: ${MDM_PKI_URL:-}

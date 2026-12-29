@@ -28,4 +28,5 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | File | What it holds |
 | --- | --- |
 | `lib.rs` | Online signing and secrets at rest (PLAN.md, "Key inventory and rotation"; docs/contracts/v1.md §3-4). |
+| `resign.rs` | Signing stored envelopes again when a policy or command key is replaced (docs/design/key-inventory-and-rotation.md, "Signing stored envelopes again"). |
 <!-- modules:end -->

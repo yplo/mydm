@@ -152,12 +152,16 @@ pub async fn commands_(
         .map(|m| serde_json::from_value(m.body).map_err(|e| ApiError::Internal(e.into())))
         .collect::<ApiResult<Vec<_>>>()?;
     let mut conn = st.pool.acquire().await?;
-    let commands = commands::pending(&mut conn, dev.id, 100)
+    let mut commands = commands::pending(&mut conn, dev.id, 100)
         .await?
         .into_iter()
         .filter(|c| RECOVERY_COMMANDS.contains(&c.command_type.as_str()))
         .map(|c| serde_json::from_value(c.envelope).map_err(|e| ApiError::Internal(e.into())))
-        .collect::<ApiResult<Vec<_>>>()?;
+        .collect::<ApiResult<Vec<mdm_core::envelope::Envelope>>>()?;
+    // As in a sync: signatures of the keys that replaced the ones these were signed with.
+    mdm_db::envelope_signatures::attach(&mut *conn, dev.tenant_id, &mut commands).await?;
+    // Given back before anything else asks for one.
+    drop(conn);
     Ok(Json(SyncResponse {
         server_time: Utc::now(),
         key_manifests,

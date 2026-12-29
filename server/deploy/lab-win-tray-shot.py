@@ -106,7 +106,7 @@ try:
     time.sleep(int(os.environ.get("ROUND_WAIT", "150")))  # first round: settings, store offers, wallpaper
     # The VM's own tray (if any) holds the one-tray mutex.
     # So is OneDrive, whose sign-in prompts would cover the menu.
-    vm("Stop-Process -Name mdm-tray,OneDrive -Force -ErrorAction SilentlyContinue")
+    vm("Stop-Process -Name mydm-tray, mdm-tray, OneDrive -Force -ErrorAction SilentlyContinue")
     wanted = os.environ.get("SHOTS", "menu,details").split(",")
     for name, flag in (("windows-11-tray-menu", "--show-menu"), ("windows-11-tray-details", "--details")):
         if name.rsplit("-", 1)[1] not in wanted:

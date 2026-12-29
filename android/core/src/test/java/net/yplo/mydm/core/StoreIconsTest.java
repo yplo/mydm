@@ -4,6 +4,7 @@
 package net.yplo.mydm.core;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
@@ -45,6 +46,17 @@ public class StoreIconsTest {
             com.github.openjson.JSONObject c = checks.getJSONObject(i);
             String category = c.isNull("category") ? null : c.getString("category");
             assertEquals(c.toString(), c.getString("kind"), StoreIcons.kindForApp(c.getString("name"), category));
+        }
+    }
+
+    @Test
+    public void anExactPictureKnowsItsCategory() {
+        assertEquals("communication", StoreIcons.categoryBehind("mail", null));
+        assertEquals("communication", StoreIcons.categoryBehind("mail", "Something of our own"));
+        assertEquals("business", StoreIcons.categoryBehind("mail", "Business"));
+        assertEquals(null, StoreIcons.categoryBehind("office", "Office"));
+        for (String usual : StoreIcons.EXACT.values()) {
+            assertTrue(usual, java.util.Arrays.asList(StoreIcons.KINDS).contains(usual));
         }
     }
 

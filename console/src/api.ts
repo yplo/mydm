@@ -334,6 +334,9 @@ export interface EndUser {
   /** Groups the identity provider gave at the person's last sign-in through it (older servers leave it out). */
   idp_groups?: string[];
   groups_synced_at?: string | null;
+  /** The daily check at the directory: when it last confirmed the groups, and `active`, `disabled` or `missing`. */
+  groups_checked_at?: string | null;
+  directory_state?: string | null;
 }
 
 export interface Group {

@@ -1,6 +1,6 @@
 # App icons by name
 
-Two lists (`app_icons_format` 1) sort well-known apps into the kinds of the App Store's icon sets (`mdm_core::store_icons`, [styles](../../docs/design/icon-styles.md)), so an app without an icon of its own gets a fitting one by its name: LibreOffice the office icon, Steam the games icon. The pictures are MyDM's own drawings, in every set. The lists hold names only and ship no maker's logo, since logos are trademarks with terms of their own.
+Two lists (`app_icons_format` 1) sort well-known apps into the kinds of the App Store's icon sets (`mdm_core::store_icons`, [styles](../../docs/design/icon-styles.md)), so an app without an icon of its own gets a fitting one by its name: LibreOffice the office icon, Steam the games icon. The pictures are MyDM's own drawings, in every set. The lists hold names only and ship no maker's logo, since logos are trademarks with terms of their own. Since 26 Dec 2026 (owner) some well-known apps do have a picture of their own, with the project's logo where its terms allow: that is a separate set, [`schema/app-logos`](../app-logos/README.md), matched by package and never by name.
 
 | File | What it holds |
 | --- | --- |
@@ -10,7 +10,9 @@ Two lists (`app_icons_format` 1) sort well-known apps into the kinds of the App 
 | `build.py` | Writes `app-icons-feeds.json` and `app-icons.bin` |
 | `checks.json` | Examples that the Rust and the Java tests both run |
 
-**Which kind an app gets:** its category, when that says one; else its name in these lists; else the general icon.
+**Which kind an app gets:** a more exact picture for its name, when `app-icons.json` has one; else its category, when that says one; else its name in these lists; else the general icon.
+
+**More exact pictures** (27 Dec 2026): `app-icons.json` may also name mail, contacts, phone, maps, calculator, calendar, notes, photo, payment, music and files (`store_icons::EXACT`, Java `StoreIcons.EXACT`), so Gmail shows an envelope and not the speech bubble of its category. They are pictures of the same sets, not categories: no admin picks one, the console's filters don't list them, and their names never reach a device, because every program has its list and its pictures together. An older agent keeps the icon of the app's category. An admin's own picture (**Own icons**) for the exact one goes first, then their own for the app's category (`store_icons::Picture`, Java `StoreIcons.categoryBehind`).
 
 **How names are matched** (`store_icons::kind_for_name`, Java `StoreIcons.kindForName`). Case and punctuation don't count.
 

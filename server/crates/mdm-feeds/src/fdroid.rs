@@ -20,6 +20,7 @@
 //!
 //! Options (`app_feeds.options`): `{"fingerprint": "43238d51…"}`.
 
+use crate::releases::Release;
 use crate::{
     join, read_capped, Checksum, FeedClient, FeedError, FeedPackage, Format, InstallerPlan,
     Resolved, Result, UpstreamVersion,
@@ -197,6 +198,8 @@ struct VersionV2 {
     #[serde(default)]
     release_channels: Vec<String>,
     #[serde(default)]
+    whats_new: Localized<String>,
+    #[serde(default)]
     anti_features: HashMap<String, IgnoredAny>,
 }
 
@@ -255,6 +258,8 @@ pub struct Apk {
     /// In a release channel such as Beta.
     pub beta: bool,
     pub anti_features: Vec<String>,
+    /// What this version changed.
+    pub whats_new: Option<String>,
 }
 
 /// One app of the repository.
@@ -357,6 +362,7 @@ pub fn parse_index(bytes: &[u8]) -> Result<(Option<String>, Option<i64>, Vec<App
                     min_sdk: v.manifest.uses_sdk.and_then(|u| u.min_sdk_version),
                     added: v.added.and_then(millis),
                     beta: !v.release_channels.is_empty(),
+                    whats_new: v.whats_new.0,
                     anti_features: {
                         let mut a: Vec<String> = v.anti_features.into_keys().collect();
                         a.sort();
@@ -522,6 +528,27 @@ pub fn to_feed_package(a: &App) -> FeedPackage {
 }
 
 /// Every version (version name) of an app, newest first by version code.
+pub fn releases(index: &Index, id: &str) -> Vec<Release> {
+    let apks = index.app(id).map(|a| a.apks.as_slice()).unwrap_or_default();
+    let mut out: Vec<Release> = Vec::new();
+    for a in apks {
+        // One version may have an APK for each kind of processor.
+        match out.iter_mut().find(|r| r.version == a.version_name) {
+            Some(r) if r.notes.is_none() => {
+                *r = Release::new(r.version.clone(), r.published_at, a.whats_new.clone(), None)
+            }
+            Some(_) => {}
+            None => out.push(Release::new(
+                a.version_name.clone(),
+                a.added,
+                a.whats_new.clone(),
+                None,
+            )),
+        }
+    }
+    out
+}
+
 pub fn versions(index: &Index, id: &str) -> Vec<UpstreamVersion> {
     let Some(a) = index.app(id) else {
         return vec![];
@@ -669,6 +696,7 @@ pub fn resolve(
         project_url: app.website.clone(),
         anti_features: anti,
         package_sets: vec![],
+        signer: None,
         license: app.license.clone(),
     })
 }

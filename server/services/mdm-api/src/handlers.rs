@@ -110,6 +110,10 @@ pub async fn create_group(
     if let Err(e) = crate::agent_settings::sync_group(&st, group.id, &crate::rbac::actor()).await {
         tracing::warn!(group = %group.id, "settings policy for the new group: {e}");
     }
+    // So do policies on every device group (a failure is made good within a minute).
+    if let Err(e) = crate::all_groups::sync_group(&st, group.id, &crate::rbac::actor()).await {
+        tracing::warn!(group = %group.id, "policies on every group for the new group: {e}");
+    }
     Ok((StatusCode::CREATED, Json(group)))
 }
 
@@ -578,10 +582,9 @@ pub async fn list_devices(
     let policy = one_of("policy", q.policy.as_deref(), devices::POLICY_HOLD)?;
     let (policy_sha256, own) = match (policy, q.device_group_id, q.platform) {
         (None, ..) => (None, BTreeMap::new()),
-        (Some(_), Some(group), Some(platform)) => (
-            crate::effective::expected_sha(&st, group, platform).await?,
-            crate::effective::expected_by_person(&st, group, platform).await?,
-        ),
+        (Some(_), Some(group), Some(platform)) => {
+            crate::effective::expected_hashes(&st, group, platform).await?
+        }
         _ => {
             return Err(ApiError::BadRequest(
                 "policy needs device_group_id and platform".into(),

@@ -290,12 +290,7 @@ pub async fn create_rule(
     let mut tx = st.pool.begin().await?;
     let rule = mdm_db::approval_rules::create(&mut tx, st.tenant_id, &r, &actor)
         .await
-        .map_err(|e| match e {
-            sqlx::Error::Database(d) if d.is_unique_violation() => {
-                ApiError::Conflict("a rule with this name exists".into())
-            }
-            e => e.into(),
-        })?;
+        .map_err(rule_name_taken)?;
     audit::append(
         &mut tx,
         st.tenant_id,
@@ -307,6 +302,15 @@ pub async fn create_rule(
     .await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(rule)))
+}
+
+fn rule_name_taken(e: sqlx::Error) -> ApiError {
+    match &e {
+        sqlx::Error::Database(d) if d.is_unique_violation() => {
+            ApiError::Conflict("a rule with this name exists".into())
+        }
+        _ => e.into(),
+    }
 }
 
 pub async fn update_rule(
@@ -322,7 +326,8 @@ pub async fn update_rule(
     let actor = crate::rbac::actor();
     let mut tx = st.pool.begin().await?;
     let rule = mdm_db::approval_rules::update(&mut tx, st.tenant_id, id, &r, &actor)
-        .await?
+        .await
+        .map_err(rule_name_taken)?
         .ok_or(ApiError::NotFound)?;
     audit::append(
         &mut tx,

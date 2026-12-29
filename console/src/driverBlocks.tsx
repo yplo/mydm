@@ -8,7 +8,7 @@
 import { useState } from "react";
 import { Ban, Trash2 } from "lucide-react";
 import { api } from "./api";
-import { Empty, Note, Section } from "./ui";
+import { Empty, Note, ObjLink, Section } from "./ui";
 import { fmtDate, t } from "./i18n";
 import { Picker } from "./picker";
 
@@ -208,7 +208,7 @@ export function BlockList({
                 <td>
                   <strong>{blockLabel(b)}</strong>
                 </td>
-                <td>{groupName(b.device_group_id)}</td>
+                <td><ObjLink kind="group" id={b.device_group_id}>{groupName(b.device_group_id)}</ObjLink></td>
                 <td>
                   {b.reason || "—"}
                   <div className="hint">{t("{who}, {when}", { who: b.created_by, when: fmtDate(b.created_at) })}</div>

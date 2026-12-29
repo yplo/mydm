@@ -690,10 +690,8 @@ impl Store {
 
     fn add_catalog(self: &Rc<Self>, c: CatalogApp) {
         let (r, image) = self.add(&c.package_id, &c.name);
-        let (set, name) = (self.icon_set.borrow().clone(), c.name.clone());
-        draw_icon(image, move || {
-            common::category_icon(&name, None, set.as_deref())
-        });
+        let (set, app) = (self.icon_set.borrow().clone(), c.clone());
+        draw_icon(image, move || common::catalog_icon(&app, set.as_deref()));
         r.words(&common::catalog_line(&c), c.description.as_deref());
         if let Some((words, tone)) = common::request_line(&c) {
             r.state.set_label(&words);

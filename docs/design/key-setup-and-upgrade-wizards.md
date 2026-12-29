@@ -133,7 +133,7 @@ Checks are code, not text parsing, in `mdm-api/src/upgrade_checks.rs`: a list of
 | --- | --- |
 | `signing_keys` | No active trust root, policy, command or vault key, or no device identity or server TLS CA (from `/key-setup`); opens Part 1 |
 | `ca_pin` | The device address is set but no root CA hash is known, or `MDM_CA_SHA256` differs from the database's root |
-| `kek` | `MDM_KEK` unset (signing, commands and offline codes are off) |
+| `kek` | `MDM_KEK` unset (signing, commands and offline codes are off), or without a key that stored secrets still need |
 | `staging_intermediate` | A staging machine is paired but there is no active `staging` intermediate |
 | `break_glass` | No emergency Owner account exists (UPGRADING.md, emergency Owner) |
 | `settings_locked_stale` | An environment variable locks a setting to a value the setting's validation now refuses |

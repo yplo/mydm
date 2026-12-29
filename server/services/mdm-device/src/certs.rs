@@ -44,13 +44,13 @@ pub async fn issue(
     device_id: Uuid,
     csr_text: &str,
 ) -> ApiResult<Option<(Vec<String>, chrono::DateTime<Utc>)>> {
-    let Some(ca) = pki::active(&st.pool, tenant_id, "device_identity").await? else {
+    let Some(ca) = pki::active(&mut *conn, tenant_id, "device_identity").await? else {
         return Ok(None);
     };
     // `devices.cert_days` (default DEVICE_CERT_DAYS).
     let cert_days = st
         .settings
-        .get(&st.pool, tenant_id)
+        .get(&mut *conn, tenant_id)
         .await?
         .int("devices.cert_days");
     let kek = st

@@ -223,6 +223,21 @@ fn start(e: &BytesStart, parent_scope: &[(String, String)]) -> Result<Element, E
 
 /// Parse `bytes` strictly into its root element.
 pub fn parse(bytes: &[u8]) -> Result<Element, Error> {
+    parse_at(bytes, None)
+}
+
+/// Parse a decrypted element as the content of `parent`, which sits `depth` levels deep: the
+/// namespaces declared around `parent` apply to it, and the limits count from there. The same strict
+/// reader; an XML declaration is refused too, since this isn't a document.
+pub fn parse_fragment(bytes: &[u8], parent: &Element, depth: usize) -> Result<Element, Error> {
+    parse_at(bytes, Some((parent, depth)))
+}
+
+fn parse_at(bytes: &[u8], inside: Option<(&Element, usize)>) -> Result<Element, Error> {
+    let (outer, depth): (&[(String, String)], usize) = match inside {
+        Some((p, d)) => (p.scope.as_slice(), d),
+        None => (&[], 0),
+    };
     if bytes.len() > MAX_BYTES {
         return Err(Error::Invalid("message too large".into()));
     }
@@ -241,7 +256,7 @@ pub fn parse(bytes: &[u8]) -> Result<Element, Error> {
             .map_err(|e| Error::Invalid(format!("XML: {e}")))?;
         match ev {
             Event::Decl(_) => {
-                if seen_decl || !stack.is_empty() || root.is_some() {
+                if inside.is_some() || seen_decl || !stack.is_empty() || root.is_some() {
                     return Err(Error::Invalid("misplaced XML declaration".into()));
                 }
                 seen_decl = true;
@@ -258,15 +273,16 @@ pub fn parse(bytes: &[u8]) -> Result<Element, Error> {
                 return Err(Error::Invalid("more than one root element".into()));
             }
             Event::Start(e) => {
-                if stack.len() >= MAX_DEPTH {
+                if depth + stack.len() >= MAX_DEPTH {
                     return Err(Error::Invalid("nested too deeply".into()));
                 }
-                let scope = stack.last().map(|p| p.scope.clone()).unwrap_or_default();
-                stack.push(start(&e, &scope)?);
+                let scope = stack.last().map_or(outer, |p| p.scope.as_slice());
+                let el = start(&e, scope)?;
+                stack.push(el);
             }
             Event::Empty(e) => {
-                let scope = stack.last().map(|p| p.scope.clone()).unwrap_or_default();
-                let el = start(&e, &scope)?;
+                let scope = stack.last().map_or(outer, |p| p.scope.as_slice());
+                let el = start(&e, scope)?;
                 match stack.last_mut() {
                     Some(p) => p.children.push(Node::Element(el)),
                     None => root = Some(el),
@@ -356,6 +372,20 @@ mod tests {
         }
         let deep = "<a>".repeat(MAX_DEPTH + 1) + &"</a>".repeat(MAX_DEPTH + 1);
         assert!(parse(deep.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn a_fragment_inherits_namespaces_and_depth() {
+        let doc = parse(br#"<a:x xmlns:a="urn:a" xmlns="urn:d"><h/></a:x>"#).unwrap();
+        let h = doc.elements().next().unwrap();
+        let f = parse_fragment(br#"<a:y><z/></a:y>"#, h, 1).unwrap();
+        assert!(f.is("urn:a", "y") && f.elements().next().unwrap().is("urn:d", "z"));
+        assert!(parse_fragment(br#"<b:y/>"#, h, 1).is_err());
+        assert!(parse_fragment(br#"<?xml version="1.0"?><a:y/>"#, h, 1).is_err());
+        assert!(parse_fragment(b"<a:y/><a:y/>", h, 1).is_err());
+        let deep = "<a>".repeat(MAX_DEPTH) + &"</a>".repeat(MAX_DEPTH);
+        assert!(parse(deep.as_bytes()).is_ok());
+        assert!(parse_fragment(deep.as_bytes(), h, 1).is_err());
     }
 
     #[test]

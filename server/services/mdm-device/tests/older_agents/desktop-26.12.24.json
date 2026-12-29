@@ -1,0 +1,60 @@
+{
+  "agent": "26.12.24",
+  "platform": "linux",
+  "header": "26.12.24; device-api=1",
+  "source": "agent/mdm-agent of release 26.12.24 (agent.rs enroll and round, net.rs Client, inventory.rs collect)",
+  "enroll": {
+    "body": {
+      "token": "{token}",
+      "platform": "linux",
+      "hostname": "older-two",
+      "serial": "OLD-261224",
+      "os_version": "Linux (Rocky Linux 9.5)",
+      "agent_version": "26.12.24",
+      "inventory": {
+        "observed_at": "{now}",
+        "sections": {
+          "hardware": {"manufacturer": "Example", "model": "Model 2", "product_name": "Example Model 2", "serial": "OLD-261224", "serial_source": null, "asset_tag": null, "cpu": "Example CPU", "cpu_count": 8, "arch": "x86_64", "memory_bytes": 17179869184, "storage_bytes": 128849018880, "disks": [{"mount": "/", "fs": "xfs", "total_bytes": 128849018880, "free_bytes": 64424509440, "removable": false}]},
+          "os": {"platform": "linux", "hostname": "older-two", "name": "Rocky Linux", "version": "Linux (Rocky Linux 9.5)", "os_version": "9.5", "kernel": "5.14.0-503.el9.x86_64", "distribution": "rocky", "boot_time": 1734998400, "windows_update_client_id": null, "releases": ["el9"]},
+          "network": {"interfaces": [{"name": "eth0", "mac": "02:00:00:00:00:02", "addresses": ["192.0.2.11/24"]}]}
+        }
+      },
+      "detected": null,
+      "management_mode": null,
+      "csr": "{csr}"
+    },
+    "status": 201,
+    "needs": ["device_id", "tenant_id", "status", "device_credential", "trust_roots", "key_manifest", "offline_secret"]
+  },
+  "sync": {
+    "path": "/device/v1/sync?km={km}&st=0",
+    "status": 200,
+    "needs": ["server_time", "key_manifests", "group_manifests", "group_membership", "policies", "commands", "cursor", "poll_interval_secs"]
+  },
+  "acks": {
+    "body": {"results": [{"command_id": "{command_id}", "status": "done", "detail": null, "at": "{now}"}]},
+    "status": 200,
+    "needs": ["accepted"]
+  },
+  "reports": {
+    "body": {
+      "observed_at": "{now}",
+      "merged_policy_sha256": "{merged_sha256}",
+      "settings": [{"type": "linux.sysctl@1", "id": "default", "scope": "device", "state": "compliant", "detail": null}],
+      "events": [{"type": "verification_failed", "at": "{now}", "data": {"detail": "example"}}]
+    },
+    "status": 200,
+    "needs": ["report_id"]
+  },
+  "inventory": {
+    "body": {
+      "observed_at": "{now}",
+      "sections": {
+        "apps": [{"app_key": "rpm:curl", "name": "curl", "version": "7.76.1-31.el9", "publisher": "Rocky Enterprise Software Foundation", "source": "os"}],
+        "mdm": {"agent_version": "26.12.24", "agent": "rust", "management_mode": "agent", "capabilities": ["unenroll_keep_settings", "update_agent_command", "account_existing"], "setting_types": ["linux.sysctl@1"], "os_build": null, "storage": null}
+      }
+    },
+    "status": 200,
+    "needs": ["changed", "unchanged", "hashes"]
+  }
+}

@@ -14,14 +14,16 @@
 //! role mappings like groups. When Entra leaves the groups out of the token (group overage:
 //! `_claim_names.groups` or `hasgroups`), they are read from Microsoft Graph
 //! (`/v1.0/users/{oid}/transitiveMemberOf`) with a client-credentials token from the provider's
-//! token endpoint and the sealed client secret; without a secret the sign-in is refused with a
-//! message naming the fixes. The audit entry says where the groups came from.
+//! token endpoint and the client secret or certificate (`oidc_client_key.rs`); with neither the
+//! sign-in is refused with a message naming the fixes. The audit entry says where the groups came from.
 //!
 //! The session is a random bearer secret (`mdmses_…`, stored hashed, 12 hours). It reaches the
 //! console in the URL fragment of the final redirect, which browsers never send to a server, so it
 //! can't land in access logs.
 
+use crate::oidc_client_key;
 use crate::rbac::actor;
+use crate::role_approval::{gate, mixed_up, Answer, Op, Outcome, RoleHeld, Run};
 use crate::AppState;
 use axum::{
     extract::{Query, State},
@@ -32,7 +34,7 @@ use axum::{
 use base64::Engine;
 use chrono::{Duration, Utc};
 use mdm_core::secrets;
-use mdm_db::{audit, oidc};
+use mdm_db::{audit, oidc, oidc_client_keys};
 use mdm_http::{bearer, check_len, ApiError, ApiResult};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
@@ -43,7 +45,7 @@ use uuid::Uuid;
 /// Default of `auth.session_hours`; the effective value comes from the global settings.
 pub const SESSION_HOURS: i64 = 12;
 
-fn random_b64(n: usize) -> String {
+pub(crate) fn random_b64(n: usize) -> String {
     let mut b = vec![0u8; n];
     rand::rngs::OsRng.fill_bytes(&mut b);
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b)
@@ -57,14 +59,17 @@ pub(crate) fn http() -> reqwest::Client {
 }
 
 #[derive(Debug, Deserialize)]
-struct Discovery {
+pub(crate) struct Discovery {
     issuer: String,
     authorization_endpoint: String,
-    token_endpoint: String,
+    pub(crate) token_endpoint: String,
     jwks_uri: String,
+    /// What client assertions may be signed with; many providers leave it out.
+    #[serde(default)]
+    pub(crate) token_endpoint_auth_signing_alg_values_supported: Vec<String>,
 }
 
-async fn discover(issuer: &str) -> ApiResult<Discovery> {
+pub(crate) async fn discover(issuer: &str) -> ApiResult<Discovery> {
     let url = format!(
         "{}/.well-known/openid-configuration",
         issuer.trim_end_matches('/')
@@ -117,13 +122,18 @@ pub struct ProviderIn {
     /// Microsoft Graph's address (default `https://graph.microsoft.com`). Not given: kept.
     #[serde(default)]
     graph_base_url: Option<String>,
+    /// How MyDM proves itself at the token endpoint: `client_secret`, or `private_key_jwt` with
+    /// the active key of `/api/v1/oidc/client-keys`, which the provider must accept before this is
+    /// saved. Not given: kept; `client_secret` for a new provider.
+    #[serde(default)]
+    client_auth: Option<String>,
 }
 
 /// Microsoft Entra ID's sign-in host: its issuers default to `subject_mode = entra_oid`.
 const ENTRA_HOST: &str = "login.microsoftonline.com";
 pub const DEFAULT_GRAPH_URL: &str = "https://graph.microsoft.com";
 
-fn is_entra(issuer: &str) -> bool {
+pub(crate) fn is_entra(issuer: &str) -> bool {
     reqwest::Url::parse(issuer)
         .ok()
         .and_then(|u| u.host_str().map(|h| h.eq_ignore_ascii_case(ENTRA_HOST)))
@@ -148,10 +158,31 @@ pub async fn get_provider(State(st): State<AppState>) -> ApiResult<Json<OidcConf
     Ok(Json(OidcConfig { provider: p }))
 }
 
+/// The provider as it is saved, without its client secret.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct OidcPlan {
+    pub(crate) issuer: String,
+    pub(crate) client_id: String,
+    pub(crate) redirect_uri: String,
+    pub(crate) groups_claim: String,
+    pub(crate) role_mappings: Vec<Value>,
+    pub(crate) subject_mode: String,
+    pub(crate) roles_claim: String,
+    pub(crate) graph_tenant_id: Option<String>,
+    pub(crate) graph_base_url: String,
+    pub(crate) client_auth: String,
+    /// The client key the provider accepted when this was asked for: the only one it may be saved
+    /// with. `None` when how MyDM signs in there stays as it is.
+    pub(crate) client_key: Option<String>,
+    /// A new client secret comes with it; otherwise the stored one is kept.
+    pub(crate) new_client_secret: bool,
+}
+
+/// Save the OIDC provider (replacing a SAML one).
 pub async fn put_provider(
     State(st): State<AppState>,
     Json(b): Json<ProviderIn>,
-) -> ApiResult<Json<oidc::Provider>> {
+) -> ApiResult<RoleHeld<oidc::Provider>> {
     for (k, v) in [
         ("issuer", &b.issuer),
         ("client_id", &b.client_id),
@@ -223,6 +254,52 @@ pub async fn put_provider(
             "`graph_base_url` must be https (http only for localhost)".into(),
         ));
     }
+    // SAML in between forgets the method: its certificate may be long gone from the provider.
+    let old = old.filter(|o| o.kind == "oidc");
+    let client_auth = b
+        .client_auth
+        .clone()
+        .or_else(|| old.as_ref().map(|o| o.client_auth.clone()))
+        .unwrap_or_else(|| oidc_client_key::CLIENT_SECRET.into());
+    let mut client_key = None;
+    match client_auth.as_str() {
+        oidc_client_key::CLIENT_SECRET => {}
+        oidc_client_key::PRIVATE_KEY_JWT => {
+            // Only a change of whom we talk to, or how, is tested: role mappings can still be
+            // saved while the provider can't be reached.
+            let same = old.as_ref().is_some_and(|o| {
+                o.client_auth == client_auth
+                    && o.issuer == b.issuer
+                    && o.client_id == b.client_id
+                    && o.subject_mode == subject_mode
+            });
+            if !same {
+                let p = oidc::Provider {
+                    tenant_id: st.tenant_id,
+                    issuer: b.issuer.clone(),
+                    client_id: b.client_id.clone(),
+                    client_secret_enc: None,
+                    redirect_uri: b.redirect_uri.clone(),
+                    groups_claim: String::new(),
+                    role_mappings: Value::Null,
+                    updated_by: String::new(),
+                    updated_at: Utc::now(),
+                    kind: "oidc".into(),
+                    subject_mode: subject_mode.clone(),
+                    roles_claim: roles_claim.clone(),
+                    graph_tenant_id: graph_tenant_id.clone(),
+                    graph_base_url: graph_base_url.clone(),
+                    client_auth: client_auth.clone(),
+                };
+                client_key = Some(oidc_client_key::check_before_save(&st, &p).await?);
+            }
+        }
+        _ => {
+            return Err(ApiError::BadRequest(
+                "`client_auth` must be `client_secret` or `private_key_jwt`".into(),
+            ))
+        }
+    }
     let sealed = match &b.client_secret {
         Some(s) => {
             let kek = &st
@@ -237,43 +314,89 @@ pub async fn put_provider(
         }
         None => None,
     };
-    let mut tx = st.pool.begin().await?;
+    let plan = OidcPlan {
+        issuer: b.issuer,
+        client_id: b.client_id,
+        redirect_uri: b.redirect_uri,
+        groups_claim: b.groups_claim.unwrap_or_else(|| "groups".into()),
+        role_mappings: b.role_mappings,
+        subject_mode,
+        roles_claim,
+        graph_tenant_id,
+        graph_base_url,
+        client_auth,
+        client_key,
+        new_client_secret: sealed.is_some(),
+    };
+    let held = sealed.map(|s| json!({ "client_secret_enc": s }));
+    match gate(&st, Op::ConfigureOidc(Box::new(plan)), held).await? {
+        Outcome::Done(Answer::Oidc(p)) => Ok(RoleHeld::Done(StatusCode::OK, p)),
+        Outcome::Waiting(r) => Ok(RoleHeld::waiting(r)),
+        Outcome::Done(_) => mixed_up(),
+    }
+}
+
+pub(crate) async fn do_put_provider(
+    st: &AppState,
+    conn: &mut sqlx::PgConnection,
+    b: &OidcPlan,
+    sealed: Option<&str>,
+    run: &Run,
+) -> ApiResult<oidc::Provider> {
     for m in &b.role_mappings {
         let role = m.get("role").and_then(Value::as_str).unwrap_or_default();
-        crate::roles::assign(&mut tx, st.tenant_id, role).await?;
+        crate::roles::assign(&mut *conn, st.tenant_id, role).await?;
     }
     let mappings = json!(b.role_mappings);
     let p = oidc::upsert(
-        &mut tx,
+        &mut *conn,
         st.tenant_id,
         &oidc::ProviderValues {
             issuer: &b.issuer,
             client_id: &b.client_id,
             redirect_uri: &b.redirect_uri,
-            groups_claim: b.groups_claim.as_deref().unwrap_or("groups"),
+            groups_claim: &b.groups_claim,
             role_mappings: &mappings,
-            subject_mode: &subject_mode,
-            roles_claim: &roles_claim,
-            graph_tenant_id: graph_tenant_id.as_deref(),
-            graph_base_url: &graph_base_url,
+            subject_mode: &b.subject_mode,
+            roles_claim: &b.roles_claim,
+            graph_tenant_id: b.graph_tenant_id.as_deref(),
+            graph_base_url: &b.graph_base_url,
+            client_auth: &b.client_auth,
         },
-        sealed.as_deref(),
+        sealed,
         &actor(),
     )
     .await?;
+    // The provider's row is locked now: a key retired or replaced since the test, also while a
+    // request waited for its approval, is seen here.
+    if b.client_auth == oidc_client_key::PRIVATE_KEY_JWT {
+        let Some(active) = oidc_client_keys::active_kid(&mut *conn, st.tenant_id).await? else {
+            return Err(ApiError::Conflict(
+                "no client certificate is active; nothing was saved".into(),
+            ));
+        };
+        if let Some(tested) = b.client_key.as_ref().filter(|k| **k != active) {
+            return Err(ApiError::Conflict(format!(
+                "the identity provider accepted `{tested}`, but `{active}` is the active client \
+                 key now; nothing was saved"
+            )));
+        }
+    }
     audit::append(
-        &mut tx,
+        &mut *conn,
         st.tenant_id,
         &actor(),
         "oidc.configure",
         "oidc",
-        json!({"issuer": b.issuer, "client_id": b.client_id, "mappings": b.role_mappings,
-            "subject_mode": subject_mode, "roles_claim": roles_claim,
-            "graph_tenant_id": graph_tenant_id, "graph_base_url": graph_base_url}),
+        run.detail(
+            json!({"issuer": b.issuer, "client_id": b.client_id, "mappings": b.role_mappings,
+            "subject_mode": b.subject_mode, "roles_claim": b.roles_claim,
+            "graph_tenant_id": b.graph_tenant_id, "graph_base_url": b.graph_base_url,
+            "client_auth": b.client_auth}),
+        ),
     )
     .await?;
-    tx.commit().await?;
-    Ok(Json(p))
+    Ok(p)
 }
 
 // ---- sign-in (public) ----
@@ -599,25 +722,14 @@ async fn finish(
         .await?
         .ok_or(ApiError::NotFound)?;
     let d = discover(&p.issuer).await?;
-    let mut form = vec![
+    let form = vec![
         ("grant_type", "authorization_code".to_string()),
         ("code", code),
         ("redirect_uri", p.redirect_uri.clone()),
-        ("client_id", p.client_id.clone()),
         ("code_verifier", verifier),
     ];
-    if let Some(secret) = client_secret(st, &p)? {
-        form.push(("client_secret", secret));
-    }
-    let tok: TokenResponse = http()
-        .post(&d.token_endpoint)
-        .form(&form)
-        .send()
-        .await
-        .and_then(|r| r.error_for_status())
-        .map_err(|e| ApiError::Unavailable(format!("token exchange failed: {e}")))?
-        .json()
-        .await
+    let tok = oidc_client_key::token_request(st, &p, &d, form, "token exchange").await?;
+    let tok: TokenResponse = serde_json::from_value(tok)
         .map_err(|e| ApiError::Unavailable(format!("bad token response: {e}")))?;
     let claims = verify_id_token(&tok.id_token, &d, &p.client_id).await?;
     if claims.get("nonce").and_then(Value::as_str) != Some(nonce.as_str()) {
@@ -772,7 +884,7 @@ pub(crate) async fn new_session(
 }
 
 /// The provider's client secret, opened from its KEK seal; `None` when none is set.
-fn client_secret(st: &AppState, p: &oidc::Provider) -> ApiResult<Option<String>> {
+pub(crate) fn client_secret(st: &AppState, p: &oidc::Provider) -> ApiResult<Option<String>> {
     let Some(sealed) = &p.client_secret_enc else {
         return Ok(None);
     };
@@ -842,69 +954,119 @@ struct AccessToken {
 /// The most pages of group memberships read from Microsoft Graph (100 per page by default).
 const GRAPH_MAX_PAGES: usize = 50;
 
-/// The person's groups (object IDs, nested groups included) from Microsoft Graph, for a token
-/// with group overage. Needs the client secret (the app needs `GroupMember.Read.All` as an
-/// application permission); without one the sign-in is refused with what to change.
-async fn graph_groups(
-    st: &AppState,
-    p: &oidc::Provider,
-    d: &Discovery,
-    claims: &Value,
-) -> ApiResult<Vec<String>> {
-    let refuse = |message| ApiError::Forbidden {
-        code: "oidc",
-        message,
-    };
-    let Some(secret) = client_secret(st, p)? else {
-        return Err(refuse(
-            "too many groups to fit in the sign-in token, and no client secret is set to read them \
-             from Microsoft Graph: map app roles instead of groups, or give the app a client secret \
-             and the GroupMember.Read.All application permission",
-        ));
-    };
-    let oid = claims
-        .get("oid")
-        .and_then(Value::as_str)
-        .filter(|o| !o.is_empty() && o.chars().all(|c| c.is_ascii_hexdigit() || c == '-'))
-        .ok_or_else(|| refuse("the ID token has too many groups and no oid claim"))?;
-    if let Some(want) = &p.graph_tenant_id {
-        if claims.get("tid").and_then(Value::as_str) != Some(want.as_str()) {
-            return Err(refuse(
-                "the ID token's tenant is not the one MyDM reads groups for",
-            ));
-        }
-    }
+/// Whether the provider's app registration can ask Microsoft Graph in its own name, with its client
+/// secret or certificate.
+pub(crate) fn can_ask_graph(p: &oidc::Provider) -> bool {
+    oidc_client_key::can_authenticate(p)
+}
+
+/// An access token for Microsoft Graph in the app's own name (client credentials).
+async fn graph_token(st: &AppState, p: &oidc::Provider, d: &Discovery) -> ApiResult<String> {
     let base = p.graph_base_url.trim_end_matches('/');
     let scope = format!("{base}/.default");
-    let tok: AccessToken = http()
-        .post(&d.token_endpoint)
-        .form(&[
-            ("grant_type", "client_credentials"),
-            ("client_id", p.client_id.as_str()),
-            ("client_secret", secret.as_str()),
-            ("scope", scope.as_str()),
-        ])
+    let form = vec![
+        ("grant_type", "client_credentials".to_string()),
+        ("scope", scope),
+    ];
+    let tok = oidc_client_key::token_request(st, p, d, form, "Graph token request").await?;
+    let tok: AccessToken = serde_json::from_value(tok)
+        .map_err(|e| ApiError::Unavailable(format!("bad Graph token response: {e}")))?;
+    Ok(tok.access_token)
+}
+
+/// [`graph_token`] outside a sign-in, for the daily check of people's groups
+/// (`directory_groups.rs`).
+pub(crate) async fn graph_access(st: &AppState, p: &oidc::Provider) -> ApiResult<String> {
+    let d = discover(&p.issuer).await?;
+    graph_token(st, p, &d).await
+}
+
+/// Why Microsoft Graph gave no answer about a person.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum GraphError {
+    /// Graph says the person doesn't exist (its own answer, not just any `404`).
+    NotFound,
+    /// The app lacks the permission; Graph's code.
+    Denied(String),
+    /// The access token isn't accepted (any more).
+    Unauthorized,
+    /// Too many requests, or Graph is busy: come back after this many seconds.
+    Busy(Option<u64>),
+    Failed(String),
+}
+
+impl std::fmt::Display for GraphError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            GraphError::NotFound => f.write_str("the person doesn't exist"),
+            GraphError::Denied(code) => write!(f, "permission denied ({code})"),
+            GraphError::Unauthorized => f.write_str("the access token was refused"),
+            GraphError::Busy(_) => f.write_str("too many requests"),
+            GraphError::Failed(m) => f.write_str(m),
+        }
+    }
+}
+
+/// What a refusal of Graph means. `code` is `error.code` of its answer.
+fn graph_refusal(status: u16, code: &str, retry_after: Option<u64>) -> GraphError {
+    match status {
+        401 => GraphError::Unauthorized,
+        403 => GraphError::Denied(code.to_string()),
+        404 if code == "Request_ResourceNotFound" => GraphError::NotFound,
+        429 | 503 | 504 => GraphError::Busy(retry_after),
+        _ => GraphError::Failed(format!("HTTP {status} {code}").trim_end().to_string()),
+    }
+}
+
+async fn graph_get(client: &reqwest::Client, url: &str, token: &str) -> Result<Value, GraphError> {
+    let failed = |e: reqwest::Error| GraphError::Failed(e.without_url().to_string());
+    let r = client
+        .get(url)
+        .bearer_auth(token)
         .send()
         .await
-        .and_then(|r| r.error_for_status())
-        .map_err(|e| ApiError::Unavailable(format!("Graph token request failed: {e}")))?
-        .json()
-        .await
-        .map_err(|e| ApiError::Unavailable(format!("bad Graph token response: {e}")))?;
+        .map_err(failed)?;
+    if r.status().is_success() {
+        return r.json().await.map_err(failed);
+    }
+    let status = r.status().as_u16();
+    let retry_after = r
+        .headers()
+        .get(header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse().ok());
+    let body: Value = r.json().await.unwrap_or(Value::Null);
+    let code: String = body["error"]["code"]
+        .as_str()
+        .unwrap_or_default()
+        .chars()
+        .take(100)
+        .collect();
+    Err(graph_refusal(status, &code, retry_after))
+}
+
+/// Whether this can be the object ID of a person, so it can stand in Graph's address.
+pub(crate) fn is_oid(oid: &str) -> bool {
+    !oid.is_empty() && oid.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
+}
+
+/// The groups (object IDs, nested groups included) Graph lists for the person `oid`, and whether
+/// that is all of them. The app needs `GroupMember.Read.All` as an application permission.
+pub(crate) async fn graph_member_groups(
+    client: &reqwest::Client,
+    base: &str,
+    token: &str,
+    oid: &str,
+) -> Result<(Vec<String>, bool), GraphError> {
+    let base = base.trim_end_matches('/');
     let mut url = format!("{base}/v1.0/users/{oid}/transitiveMemberOf?$select=id");
     let mut groups = Vec::new();
     for _ in 0..GRAPH_MAX_PAGES {
-        let page: Value = http()
-            .get(&url)
-            .bearer_auth(&tok.access_token)
-            .send()
-            .await
-            .and_then(|r| r.error_for_status())
-            .map_err(|e| ApiError::Unavailable(format!("Microsoft Graph refused: {e}")))?
-            .json()
-            .await
-            .map_err(|e| ApiError::Unavailable(format!("bad Microsoft Graph answer: {e}")))?;
-        for item in page["value"].as_array().into_iter().flatten() {
+        let page = graph_get(client, &url, token).await?;
+        let Some(items) = page["value"].as_array() else {
+            return Err(GraphError::Failed("an answer without a list".into()));
+        };
+        for item in items {
             let kind = item.get("@odata.type").and_then(Value::as_str);
             if kind.is_none_or(|k| k == "#microsoft.graph.group") {
                 if let Some(id) = item.get("id").and_then(Value::as_str) {
@@ -915,9 +1077,61 @@ async fn graph_groups(
         // Follow the next page only on the same Graph address.
         match page.get("@odata.nextLink").and_then(Value::as_str) {
             Some(next) if next.starts_with(&format!("{base}/")) => url = next.to_string(),
-            _ => return Ok(groups),
+            Some(_) => return Ok((groups, false)),
+            None => return Ok((groups, true)),
         }
     }
+    Ok((groups, false))
+}
+
+/// Whether the person's account is enabled at the directory; `None` when Graph doesn't say. The
+/// app needs `User.Read.All`.
+pub(crate) async fn graph_account_enabled(
+    client: &reqwest::Client,
+    base: &str,
+    token: &str,
+    oid: &str,
+) -> Result<Option<bool>, GraphError> {
+    let base = base.trim_end_matches('/');
+    let url = format!("{base}/v1.0/users/{oid}?$select=id,accountEnabled");
+    Ok(graph_get(client, &url, token).await?["accountEnabled"].as_bool())
+}
+
+/// The person's groups from Microsoft Graph, for a token with group overage. Without a client
+/// secret or certificate the sign-in is refused with what to change.
+async fn graph_groups(
+    st: &AppState,
+    p: &oidc::Provider,
+    d: &Discovery,
+    claims: &Value,
+) -> ApiResult<Vec<String>> {
+    let refuse = |message| ApiError::Forbidden {
+        code: "oidc",
+        message,
+    };
+    if !can_ask_graph(p) {
+        return Err(refuse(
+            "too many groups to fit in the sign-in token, and no client secret or certificate is \
+             set to read them from Microsoft Graph: map app roles instead of groups, or give the \
+             app a certificate or client secret and the GroupMember.Read.All application permission",
+        ));
+    }
+    let oid = claims
+        .get("oid")
+        .and_then(Value::as_str)
+        .filter(|o| is_oid(o))
+        .ok_or_else(|| refuse("the ID token has too many groups and no oid claim"))?;
+    if let Some(want) = &p.graph_tenant_id {
+        if claims.get("tid").and_then(Value::as_str) != Some(want.as_str()) {
+            return Err(refuse(
+                "the ID token's tenant is not the one MyDM reads groups for",
+            ));
+        }
+    }
+    let token = graph_token(st, p, d).await?;
+    let (groups, _) = graph_member_groups(&http(), &p.graph_base_url, &token, oid)
+        .await
+        .map_err(|e| ApiError::Unavailable(format!("Microsoft Graph refused: {e}")))?;
     Ok(groups)
 }
 
@@ -989,4 +1203,43 @@ pub async fn status(State(st): State<AppState>) -> ApiResult<Response> {
         Json(json!({"oidc": p.is_some(), "saml": kind.as_deref() == Some("saml"), "kind": kind})),
     )
         .into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only Graph's own "not found" means that the person is gone: a proxy's or a wrong address's
+    /// `404` must never take anybody's groups away.
+    #[test]
+    fn what_graph_refuses_with() {
+        let gone = "Request_ResourceNotFound";
+        assert_eq!(graph_refusal(404, gone, None), GraphError::NotFound);
+        assert!(matches!(
+            graph_refusal(404, "", None),
+            GraphError::Failed(_)
+        ));
+        assert!(matches!(
+            graph_refusal(404, "ResourceNotFound", None),
+            GraphError::Failed(_)
+        ));
+        assert_eq!(graph_refusal(429, "", Some(7)), GraphError::Busy(Some(7)));
+        assert_eq!(graph_refusal(401, "x", None), GraphError::Unauthorized);
+        assert!(matches!(
+            graph_refusal(403, "x", None),
+            GraphError::Denied(_)
+        ));
+        assert!(matches!(
+            graph_refusal(500, "x", None),
+            GraphError::Failed(_)
+        ));
+    }
+
+    #[test]
+    fn object_ids_for_addresses() {
+        assert!(is_oid("00000000-0000-0000-0000-0000000000aa"));
+        for bad in ["", "../me", "a?b", "x@example.org"] {
+            assert!(!is_oid(bad), "{bad}");
+        }
+    }
 }

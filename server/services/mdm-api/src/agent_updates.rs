@@ -29,6 +29,7 @@ use mdm_core::release::{is_newer, parse_version};
 use mdm_core::updates::{self, AgentIndex, IndexSignature, RolloutMode, ServerImage};
 use mdm_db::agent_updates as db;
 use mdm_db::audit;
+use mdm_db::settings::{AUTO_RELEASE, AUTO_RELEASE_WAIT};
 use mdm_http::{ApiError, ApiResult};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -79,6 +80,8 @@ pub struct UpdateSettings {
     /// Address of the publisher's signed agent index.
     source_url: String,
     source_keys_set: bool,
+    /// An ML-DSA publisher key is pinned: indexes need their second signature.
+    source_pq_keys_set: bool,
     prefetch: bool,
     trial_group: String,
     /// The trial group named above exists.
@@ -91,6 +94,55 @@ pub struct UpdateSettings {
     /// Shares in percent of a gradual rollout.
     stages: Vec<u8>,
     max_failure_percent: u8,
+    auto_release: bool,
+    auto_release_wait_hours: i64,
+}
+
+/// Whether new versions of the publisher's index can go out without the tenant's signature.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutoReleaseState {
+    /// The published key manifest lists the key that signed the index.
+    Ready,
+    /// The publisher's key isn't registered yet.
+    NoKey,
+    /// Registered, but no published key manifest lists it.
+    NotInManifest,
+    /// Agent releases need the tenant's ML-DSA-65 signature here, which an automatic one lacks.
+    DualSigning,
+    /// An ML-DSA publisher key is pinned, and the held index has no valid signature of it.
+    NoSecondSignature,
+    /// No index was read yet.
+    NoIndex,
+    /// The held index has expired or can't be read.
+    BadIndex,
+}
+
+impl AutoReleaseState {
+    fn why(self) -> &'static str {
+        match self {
+            Self::Ready => "ready",
+            Self::NoKey => "allow the publisher's key first, under Settings, Signing keys",
+            Self::NotInManifest => {
+                "publish a key manifest that lists the publisher's key first, under Settings, Signing keys"
+            }
+            Self::DualSigning => {
+                "agent releases need your own ML-DSA-65 signature on this server, which an automatic release doesn't have"
+            }
+            Self::NoSecondSignature => {
+                "the publisher's agent index was read without the ML-DSA signature this server requires: check for new versions again"
+            }
+            Self::NoIndex => "the server hasn't read the publisher's agent index yet",
+            Self::BadIndex => "the publisher's agent index on this server has expired or can't be read",
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct AutoReleaseView {
+    state: AutoReleaseState,
+    /// Devices whose agent is too old to take these versions: they need one more signed release.
+    devices_need_signed: i64,
 }
 
 #[derive(Serialize)]
@@ -110,6 +162,8 @@ pub struct ReleaseView {
     kid: String,
     created_at: chrono::DateTime<Utc>,
     created_by: String,
+    /// `signed` by the tenant, or taken from the `publisher`'s index automatically.
+    source: String,
     expires_at: chrono::DateTime<Utc>,
     expired: bool,
     halted_at: Option<chrono::DateTime<Utc>>,
@@ -151,6 +205,7 @@ pub struct SourceView {
 #[derive(Serialize)]
 pub struct AgentUpdates {
     settings: UpdateSettings,
+    auto_release: AutoReleaseView,
     releases: Vec<ReleaseView>,
     groups: Vec<db::GroupRule>,
     /// Devices per platform and agent version.
@@ -208,7 +263,7 @@ pub async fn overview(State(st): State<AppState>) -> ApiResult<Json<AgentUpdates
     let releases = releases
         .into_iter()
         .map(|r| {
-            let start = r.created_at + chrono::Duration::hours(delay);
+            let start = r.created_at + chrono::Duration::hours(first_delay(&r, delay, &v));
             let share = updates::share(now - start, spread);
             ReleaseView {
                 packages: release_packages(&r.envelope),
@@ -233,6 +288,7 @@ pub async fn overview(State(st): State<AppState>) -> ApiResult<Json<AgentUpdates
                 kid: r.kid,
                 created_at: r.created_at,
                 created_by: r.created_by,
+                source: r.source,
                 expires_at: r.expires_at,
                 expired: r.expires_at <= now,
                 rollout_starts_at: start,
@@ -272,6 +328,7 @@ pub async fn overview(State(st): State<AppState>) -> ApiResult<Json<AgentUpdates
             spread_days: spread,
             source_url: db::source_url(&v),
             source_keys_set: !db::source_keys(&v).trim().is_empty(),
+            source_pq_keys_set: !db::source_pq_keys(&v).trim().is_empty(),
             prefetch: v.bool("agent_source.prefetch"),
             trial_group: v.str("agent_updates.trial_group"),
             trial_group_found: trial_group.is_some(),
@@ -282,6 +339,15 @@ pub async fn overview(State(st): State<AppState>) -> ApiResult<Json<AgentUpdates
             require_promotion: strategy.require_promotion,
             stages: strategy.stages,
             max_failure_percent: strategy.max_failure_percent,
+            auto_release: v.bool(AUTO_RELEASE),
+            auto_release_wait_hours: v.int(AUTO_RELEASE_WAIT),
+        },
+        auto_release: AutoReleaseView {
+            state: match trusted_index(&st).await? {
+                Ok(_) => AutoReleaseState::Ready,
+                Err(state) => state,
+            },
+            devices_need_signed: db::need_signed_release(&st.pool, st.tenant_id).await?,
         },
         releases,
         groups: db::group_rules(&st.pool, st.tenant_id).await?,
@@ -425,6 +491,19 @@ pub async fn update_now(
             b.version
         )));
     }
+    if rel.from_publisher() && !crate::settings::values(&st).await?.bool(AUTO_RELEASE) {
+        return Err(ApiError::Conflict(format!(
+            "{} came from the publisher and automatic releases are off; sign it to send it",
+            b.version
+        )));
+    }
+    let keys = db::index_keys(&*crate::settings::values(&st).await?);
+    if !mdm_db::releases::second_signature_ok(&st.pool, st.tenant_id, &rel, &keys).await? {
+        return Err(ApiError::Conflict(format!(
+            "{} came from the publisher without the ML-DSA signature this server requires; check for new versions again, or sign it to send it",
+            b.version
+        )));
+    }
     if db::halted(&st.pool, st.tenant_id)
         .await?
         .iter()
@@ -504,6 +583,13 @@ pub async fn update_now(
             .find(|r| r.section == "mdm")
             .map(|r| r.data)
             .unwrap_or(Value::Null);
+        if rel.from_publisher()
+            && !mdm_core::api::has_capability(&mdm, mdm_core::api::CAP_PUBLISHER_RELEASES)
+        {
+            // Its agent takes only releases the tenant signed.
+            skipped += 1;
+            continue;
+        }
         let ty = if mdm_core::api::has_capability(&mdm, mdm_core::api::CAP_UPDATE_AGENT_COMMAND) {
             CommandType::UpdateAgent
         } else {
@@ -964,11 +1050,15 @@ pub async fn register_bundle(st: &AppState) -> anyhow::Result<usize> {
         return Ok(0);
     };
     let v = st.settings.get(&st.pool, st.tenant_id).await?;
-    let keys = updates::parse_publisher_keys(&db::source_keys(&v)).map_err(anyhow::Error::msg)?;
+    let keys = db::index_keys(&v).map_err(anyhow::Error::msg)?;
     let bytes = tokio::fs::read(dir.join("agent-index.json")).await?;
     let sig: IndexSignature =
         serde_json::from_slice(&tokio::fs::read(dir.join("agent-index.json.sig")).await?)?;
-    let idx = updates::open_index(&bytes, &sig, &keys, None, Utc::now())?;
+    // Missing: refused below when an ML-DSA key is pinned, of no interest otherwise.
+    let pq_sig = tokio::fs::read(dir.join(updates::PQ_SIGNATURE_FILE))
+        .await
+        .ok();
+    let idx = updates::open_index(&bytes, &sig, pq_sig.as_deref(), &keys, None, Utc::now())?;
     let mut tx = st.pool.begin().await?;
     let n = db::upsert_packages(&mut tx, st.tenant_id, &idx, true).await?;
     // The bundled index also tells the console which server image it came with, when staging
@@ -981,7 +1071,12 @@ pub async fn register_bundle(st: &AppState) -> anyhow::Result<usize> {
             &mut tx,
             st.tenant_id,
             "bundle",
-            Some((&idx, &sig.kid)),
+            Some(db::VerifiedIndex {
+                index: &idx,
+                sig: &sig,
+                pq_sig: pq_sig.as_deref(),
+                bytes: &bytes,
+            }),
             None,
         )
         .await?;
@@ -1092,11 +1187,12 @@ pub fn spawn_bundle(st: AppState) {
 // ---------------------------------------------------------------------------------------------
 // Offline bundles uploaded in the console (air-gapped sites).
 
-/// Files read from an uploaded bundle: the index, its signature and every other regular file by
+/// Files read from an uploaded bundle: the index, its signatures and every other regular file by
 /// base name (at most `max` bytes in all).
 struct BundleFiles {
     index: Vec<u8>,
     sig: Vec<u8>,
+    pq_sig: Option<Vec<u8>>,
     files: std::collections::HashMap<String, Vec<u8>>,
 }
 
@@ -1111,7 +1207,7 @@ fn read_bundle(path: &std::path::Path, max: u64) -> anyhow::Result<BundleFiles> 
         Box::new(f)
     };
     let mut ar = tar::Archive::new(reader);
-    let (mut index, mut sig) = (None, None);
+    let (mut index, mut sig, mut pq_sig) = (None, None, None);
     let mut files = std::collections::HashMap::new();
     let mut total = 0u64;
     for e in ar.entries()? {
@@ -1134,6 +1230,7 @@ fn read_bundle(path: &std::path::Path, max: u64) -> anyhow::Result<BundleFiles> 
         match name.as_str() {
             "agent-index.json" => index = Some(buf),
             "agent-index.json.sig" => sig = Some(buf),
+            updates::PQ_SIGNATURE_FILE => pq_sig = Some(buf),
             "" => {}
             _ => {
                 files.insert(name, buf);
@@ -1143,6 +1240,7 @@ fn read_bundle(path: &std::path::Path, max: u64) -> anyhow::Result<BundleFiles> 
     Ok(BundleFiles {
         index: index.ok_or_else(|| anyhow::anyhow!("no agent-index.json in the bundle"))?,
         sig: sig.ok_or_else(|| anyhow::anyhow!("no agent-index.json.sig in the bundle"))?,
+        pq_sig,
         files,
     })
 }
@@ -1162,8 +1260,8 @@ pub struct BundleStored {
 }
 
 /// `POST /api/v1/agent-source/bundle`: an offline bundle (`.tar` or `.tar.gz` with
-/// `agent-index.json`, its `.sig` and the packages it lists). The index must verify with the
-/// pinned publisher keys and not be older than the one held; every package whose SHA-256 and size
+/// `agent-index.json`, its `.sig` and `.pq.sig` and the packages it lists). The index must verify
+/// with the pinned publisher keys (the `.pq.sig` too when an ML-DSA key is pinned); every package whose SHA-256 and size
 /// match it is stored and registered; anything else in the archive is ignored.
 pub async fn upload_bundle(
     State(st): State<AppState>,
@@ -1174,8 +1272,7 @@ pub async fn upload_bundle(
     let store = crate::apps::store(&st)?.clone();
     let v = crate::settings::values(&st).await?;
     let max = v.int("content.max_upload_mb") as u64 * 1024 * 1024;
-    let keys = updates::parse_publisher_keys(&db::source_keys(&v))
-        .map_err(|e| ApiError::BadRequest(format!("agent_source.keys: {e}")))?;
+    let keys = db::index_keys(&v).map_err(ApiError::BadRequest)?;
     // The archive goes through the content store (streamed, size-limited) and is removed again.
     let tarball = store
         .put_stream(body.into_data_stream(), max, None)
@@ -1197,7 +1294,7 @@ pub async fn upload_bundle(
         .await?
         .and_then(|s| s.serial)
         .map(|s| s as u64);
-    let idx = updates::open_index(&b.index, &sig, &keys, None, Utc::now())
+    let idx = updates::open_index(&b.index, &sig, b.pq_sig.as_deref(), &keys, None, Utc::now())
         .map_err(|e| ApiError::BadRequest(format!("agent index: {e}")))?;
     let actor = crate::rbac::actor();
     let mut tx = st.pool.begin().await?;
@@ -1208,7 +1305,12 @@ pub async fn upload_bundle(
             &mut tx,
             st.tenant_id,
             "upload",
-            Some((&idx, &sig.kid)),
+            Some(db::VerifiedIndex {
+                index: &idx,
+                sig: &sig,
+                pq_sig: b.pq_sig.as_deref(),
+                bytes: &b.index,
+            }),
             None,
         )
         .await?;
@@ -1272,11 +1374,257 @@ pub async fn upload_bundle(
 
 const ROLLOUT_ACTOR: &str = "system:rollout";
 
+/// Hours before a release may start: the usual wait, and for one from the publisher at least the
+/// wait before an automatic release.
+fn first_delay(
+    r: &mdm_db::releases::SignedRelease,
+    delay_hours: i64,
+    v: &mdm_db::settings::Values,
+) -> i64 {
+    if r.from_publisher() {
+        delay_hours.max(v.int(AUTO_RELEASE_WAIT))
+    } else {
+        delay_hours
+    }
+}
+
+/// The held index, checked as a device will check it: with the publisher key of the published key
+/// manifest, never the one pinned in the settings. On top of that comes the ML-DSA key pinned in
+/// the settings, which devices don't know.
+struct TrustedIndex {
+    index: AgentIndex,
+    published: db::IndexText,
+    /// The key manifest's kid of the publisher key.
+    kid: String,
+}
+
+async fn trusted_index(st: &AppState) -> ApiResult<Result<TrustedIndex, AutoReleaseState>> {
+    use mdm_core::envelope::{parse_payload, Envelope, KeyManifest, TrustStore};
+    let registered: Vec<String> =
+        mdm_db::keys::verification_set(&st.pool, st.tenant_id, mdm_core::keys::KeyRole::Publisher)
+            .await?
+            .into_iter()
+            .map(|k| k.kid)
+            .collect();
+    if registered.is_empty() {
+        return Ok(Err(AutoReleaseState::NoKey));
+    }
+    let Some(published) = db::source_text(&st.pool, st.tenant_id).await? else {
+        return Ok(Err(AutoReleaseState::NoIndex));
+    };
+    // From the database, not the cache: a key pinned a moment ago counts, also for an index read
+    // before it was pinned.
+    let v = mdm_db::settings::load(&st.pool, st.tenant_id).await?;
+    if !db::index_keys(&v).is_ok_and(|keys| published.check(&keys).is_ok()) {
+        return Ok(Err(AutoReleaseState::NoSecondSignature));
+    }
+    let manifest = mdm_db::keys::latest_manifest(&st.pool, st.tenant_id)
+        .await?
+        .and_then(|m| serde_json::from_value::<Envelope>(m.body).ok())
+        .and_then(|e| e.payload_bytes().ok())
+        .and_then(|b| parse_payload::<KeyManifest>(&b).ok());
+    let mut trust = TrustStore::new(st.tenant_id, vec![]);
+    trust.manifest = manifest;
+    let Ok(parsed) = serde_json::from_value::<IndexSignature>(published.sig.clone()) else {
+        return Ok(Err(AutoReleaseState::BadIndex));
+    };
+    Ok(
+        match updates::open_index_trusted(&trust, published.text.as_bytes(), &parsed, Utc::now()) {
+            // Retired or revoked here since that manifest: no longer used either.
+            Ok((_, kid)) if !registered.contains(&kid) => Err(AutoReleaseState::NotInManifest),
+            Ok((index, kid)) => Ok(TrustedIndex {
+                index,
+                published,
+                kid,
+            }),
+            Err(updates::IndexError::NotTrusted) => Err(AutoReleaseState::NotInManifest),
+            Err(updates::IndexError::DualSigning) => Err(AutoReleaseState::DualSigning),
+            Err(_) => Err(AutoReleaseState::BadIndex),
+        },
+    )
+}
+
+/// Turning automatic releases on needs a publisher key devices already trust, so the switch never
+/// looks on while nothing can go out.
+pub async fn check_auto_release(st: &AppState, turning_on: bool) -> ApiResult<()> {
+    if turning_on {
+        if let Err(state) = trusted_index(st).await? {
+            return Err(ApiError::Conflict(format!(
+                "automatic releases can't be turned on: {}",
+                state.why()
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// A version queued before an ML-DSA key was pinned stops until its index has that signature. Once
+/// the held index has it and still lists the same packages, the version goes on with that index.
+async fn refresh_queued(
+    st: &AppState,
+    t: &TrustedIndex,
+    releases: &[mdm_db::releases::SignedRelease],
+) -> anyhow::Result<()> {
+    let v = mdm_db::settings::load(&st.pool, st.tenant_id).await?;
+    let keys = db::index_keys(&v);
+    let hashes = |r: mdm_core::release::AgentRelease| -> std::collections::BTreeSet<String> {
+        r.packages.into_iter().map(|p| p.sha256).collect()
+    };
+    for r in releases {
+        if mdm_db::releases::second_signature_ok(&st.pool, st.tenant_id, r, &keys).await? {
+            continue;
+        }
+        let listed = updates::index_release(&t.index, &r.version, st.tenant_id).map(hashes);
+        if listed.is_none() || listed != r.payload().map(hashes) {
+            continue;
+        }
+        let mut conn = st.pool.acquire().await?;
+        mdm_db::releases::replace_publisher_index(
+            &mut conn,
+            st.tenant_id,
+            &r.version,
+            &t.kid,
+            &t.published,
+        )
+        .await?;
+        tracing::info!(version = %r.version, "automatic agent release goes on with the index signed with ML-DSA");
+    }
+    Ok(())
+}
+
+/// Queue the newest version of the publisher's index while automatic releases are on
+/// (docs/design/automatic-agent-releases.md). From then on it is a release like any other: it
+/// waits, can be halted, and rolls out by the same rules.
+async fn queue_automatic(st: &AppState, v: &mdm_db::settings::Values) -> anyhow::Result<()> {
+    use mdm_core::updates::{AutoStep, KnownRelease, Phase};
+    if !v.bool(AUTO_RELEASE) {
+        return Ok(());
+    }
+    let t = match trusted_index(st)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e:?}"))?
+    {
+        Ok(t) => t,
+        Err(state) => {
+            tracing::warn!(reason = state.why(), "no automatic agent release");
+            return Ok(());
+        }
+    };
+    let phases: std::collections::HashMap<String, Phase> = db::rollouts(&st.pool, st.tenant_id)
+        .await?
+        .into_iter()
+        .map(|r| (r.version, Phase::parse(&r.phase)))
+        .collect();
+    let halted: std::collections::HashSet<String> = db::halted(&st.pool, st.tenant_id)
+        .await?
+        .into_iter()
+        .map(|(v, _)| v)
+        .collect();
+    let releases = mdm_db::releases::list(&st.pool, st.tenant_id).await?;
+    refresh_queued(st, &t, &releases).await?;
+    let known: Vec<KnownRelease> = releases
+        .iter()
+        .map(|r| KnownRelease {
+            waiting: r.from_publisher()
+                && !halted.contains(&r.version)
+                && phases.get(&r.version).is_none_or(|p| *p == Phase::Waiting),
+            hashes: r
+                .payload()
+                .map(|p| p.packages.into_iter().map(|p| p.sha256).collect())
+                .unwrap_or_default(),
+            version: r.version.clone(),
+        })
+        .collect();
+    let (version, requeue) = match updates::auto_step(&t.index, &known) {
+        AutoStep::Nothing => return Ok(()),
+        AutoStep::Queue(v) => (v, false),
+        AutoStep::Requeue(v) => (v, true),
+        AutoStep::Withdraw(version) => {
+            let mut tx = st.pool.begin().await?;
+            db::set_halted(&mut tx, st.tenant_id, &version, Some(ROLLOUT_ACTOR)).await?;
+            audit::append(
+                &mut tx,
+                st.tenant_id,
+                ROLLOUT_ACTOR,
+                "agent_release.halt",
+                &format!("agent_release:{version}"),
+                json!({"reason": "the publisher took this version off its list"}),
+            )
+            .await?;
+            tx.commit().await?;
+            tracing::warn!(%version, "agent release halted: withdrawn by the publisher");
+            return Ok(());
+        }
+    };
+    let Some(release) = updates::index_release(&t.index, &version, st.tenant_id) else {
+        return Ok(());
+    };
+    let missing = release.missing_desktop_addons();
+    if !missing.is_empty() {
+        // The same rule `release-sign` has: a desktop device would lose its tray.
+        tracing::warn!(%version, missing = %missing.join(", "), "no automatic agent release: desktop add-ons are missing");
+        return Ok(());
+    }
+    let payload = mdm_core::canonical::to_canonical(&release)?;
+    // Only a container for the payload: without a signature no device takes it.
+    let envelope = json!({
+        "format": "unsigned", "type": "agent_release", "kid": t.kid,
+        "payload": mdm_core::envelope::b64(&payload), "sig": "",
+    });
+    let mut tx = st.pool.begin().await?;
+    let stored = mdm_db::releases::put_publisher(
+        &mut tx,
+        st.tenant_id,
+        &mdm_db::releases::NewRelease {
+            version: &version,
+            kid: &t.kid,
+            envelope: &envelope,
+            payload_sha256: &mdm_core::secrets::sha256_hex(&payload),
+            expires_at: release.expires_at,
+            created_by: ROLLOUT_ACTOR,
+        },
+        &t.published,
+        requeue,
+    )
+    .await?;
+    if !stored {
+        return Ok(()); // another round was faster
+    }
+    if requeue {
+        let hashes: Vec<String> = release.packages.iter().map(|p| p.sha256.clone()).collect();
+        db::forget_replaced(&mut tx, st.tenant_id, &version, &hashes).await?;
+    }
+    for p in &release.packages {
+        db::want(&mut tx, st.tenant_id, &p.sha256, "agent_release").await?;
+    }
+    audit::append(
+        &mut tx,
+        st.tenant_id,
+        ROLLOUT_ACTOR,
+        if requeue {
+            "agent_release.requeue"
+        } else {
+            "agent_release.queue"
+        },
+        &format!("agent_release:{version}"),
+        json!({"kid": t.kid, "serial": t.index.serial, "packages": release.packages.len(),
+               "wait_hours": v.int(AUTO_RELEASE_WAIT)}),
+    )
+    .await?;
+    tx.commit().await?;
+    tracing::info!(%version, "agent release queued from the publisher's index");
+    Ok(())
+}
+
 /// One round over the tenant's unexpired releases: measure each one's health and move its phase
 /// on (or halt it), writing every change to the audit log.
 pub async fn rollout_round(st: &AppState) -> anyhow::Result<()> {
     use mdm_core::updates::{next_phase, Phase, Step};
     let v = st.settings.get(&st.pool, st.tenant_id).await?;
+    if let Err(e) = queue_automatic(st, &v).await {
+        // The releases already there still move on.
+        tracing::warn!(error = %format!("{e:#}"), "automatic agent release");
+    }
     let (strategy, trial_group) = db::strategy(&st.pool, st.tenant_id, &v).await?;
     let rows: std::collections::HashMap<String, db::RolloutRow> =
         db::rollouts(&st.pool, st.tenant_id)
@@ -1290,7 +1638,19 @@ pub async fn rollout_round(st: &AppState) -> anyhow::Result<()> {
         .map(|(v, _)| v)
         .collect();
     let now = Utc::now();
+    let index_keys = db::index_keys(&v);
     for rel in mdm_db::releases::unexpired(&st.pool, st.tenant_id, 20).await? {
+        if rel.from_publisher() && !v.bool(AUTO_RELEASE) {
+            continue; // offered to no one: it stays where it is
+        }
+        if !mdm_db::releases::second_signature_ok(&st.pool, st.tenant_id, &rel, &index_keys).await?
+        {
+            continue; // the same: no ML-DSA signature, though a key for it is pinned
+        }
+        let strategy = mdm_core::updates::Strategy {
+            delay_hours: first_delay(&rel, strategy.delay_hours, &v),
+            ..strategy.clone()
+        };
         let (health, stats) = db::release_health(
             &st.pool,
             st.tenant_id,

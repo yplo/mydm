@@ -36,10 +36,20 @@ import {
 import { api, type Group } from "./api";
 import { HardwareImport } from "./hardwareImport";
 import { fail, Msg, useLoad, type Flash } from "./pages";
-import { InnerLink, PlatformIcon, Empty, Note, Section, Status } from "./ui";
+import { InnerLink, PlatformIcon, Empty, Note, ObjLink, Section, Status } from "./ui";
 import { fmtDateTime, t, tj, tn } from "./i18n";
 import { Picker } from "./picker";
 import { KnownPicker, plain } from "./knownPicker";
+import {
+  buttonText,
+  confirmText,
+  startBody,
+  StartChoices,
+  StartStatus,
+  usableChoice,
+  type ReinstallView,
+  type StartChoice,
+} from "./networkStart";
 
 interface Image {
   id: string;
@@ -1315,7 +1325,7 @@ function Profiles({ l, reload }: { l: Lookup; reload: () => void }) {
                   <dt>{t("Boot image")}</dt>
                   <dd>{img?.name ?? "—"}</dd>
                   <dt>{t("Device group")}</dt>
-                  <dd>{group ?? t("none")}</dd>
+                  <dd>{group ? <ObjLink kind="group" id={p.device_group_id}>{group}</ObjLink> : t("none")}</dd>
                   <dt>{t("Host name rule")}</dt>
                   <dd className="mono">
                     {p.settings.hostname || "pc-{serial}" /* i18n-ignore */}
@@ -2655,15 +2665,21 @@ export function DeviceReinstall({
   deviceId,
   platform,
   canManage,
+  canWipe,
 }: {
   deviceId: string;
   platform: string;
   canManage: boolean;
+  canWipe: boolean;
 }) {
   const [profiles] = useLoad<Profile[]>("/boot/profiles");
   const [images] = useLoad<Image[]>("/boot/images");
   const [groups] = useLoad<Group[]>("/device-groups");
   const [hosts, , reloadHosts] = useLoad<Host[]>("/boot/hosts");
+  const [view, , reloadView] = useLoad<ReinstallView>(
+    `/devices/${deviceId}/reinstall`,
+  );
+  const [start, setStart] = useState<StartChoice>("now");
   const [profile, setProfile] = useState("");
   const [msg, setMsg] = useState<Flash>(null);
   const l: Lookup = {
@@ -2674,6 +2690,17 @@ export function DeviceReinstall({
   const host = hosts?.find((h) => (h.device?.id ?? h.device_id) === deviceId);
   const armed =
     host?.reinstall_until && new Date(host.reinstall_until) > new Date();
+  // The device answers within seconds: show how far it got.
+  useEffect(() => {
+    if (!armed) return;
+    const timer = setInterval(() => {
+      reloadHosts();
+      reloadView();
+    }, 10_000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [!!armed]);
+  const how = usableChoice(start, view, canWipe);
   const last = l.profiles.find(
     (p) => p.id === knownProfile(host) && !p.retired_at,
   );
@@ -2697,24 +2724,15 @@ export function DeviceReinstall({
     }
   };
   const arm = async () => {
-    if (
-      !confirm(
-        t(
-          "At its next network boot this device's disk is erased and its OS reinstalled. Its group, name, policies, apps and accounts come back; user files do not. Continue?",
-        ),
-      )
-    )
-      return;
+    if (!confirm(confirmText(how))) return;
     try {
       await api.post(`/devices/${deviceId}/reinstall`, {
         profile_id: choice || undefined,
+        ...startBody(how),
       });
-      setMsg(
-        t(
-          "Armed for 24 hours. Start the device from the network (PXE) to reinstall it.",
-        ),
-      );
+      setMsg(t("Armed for 24 hours."));
       reloadHosts();
+      reloadView();
     } catch (e) {
       setMsg(fail(e));
     }
@@ -2724,6 +2742,7 @@ export function DeviceReinstall({
       await api.del(`/devices/${deviceId}/reinstall`);
       setMsg(t("Cancelled. The device boots its own disk."));
       reloadHosts();
+      reloadView();
     } catch (e) {
       setMsg(fail(e));
     }
@@ -2736,6 +2755,7 @@ export function DeviceReinstall({
         )}
       </p>
       {armed ? (
+        <>
         <div className="row">
           <Status
             value="pending"
@@ -2748,6 +2768,8 @@ export function DeviceReinstall({
             {t("Cancel reinstall")}
           </button>
         </div>
+        {view?.armed_until && <StartStatus view={view} />}
+        </>
       ) : (
         <>
           <div className="field-label">
@@ -2772,6 +2794,7 @@ export function DeviceReinstall({
               (platform === "windows")
             }
           />
+          <StartChoices view={view} value={start} canWipe={canWipe} onChange={setStart} />
           <div className="row">
             {canManage && (
               <button
@@ -2784,7 +2807,7 @@ export function DeviceReinstall({
             )}
             <button className="danger" onClick={arm}>
               <RotateCcw aria-hidden="true" />
-              {t("Reinstall at next network boot")}
+              {buttonText(how)}
             </button>
           </div>
         </>

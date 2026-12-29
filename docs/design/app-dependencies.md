@@ -14,6 +14,7 @@ Spec of 12 Dec 2026, asked for by the owner that day ("make the UI easy to use; 
 - [The setting: `mdm.components`](#the-setting-mdmcomponents)
 - [On the device](#on-the-device)
 - [Linux packages](#linux-packages)
+  - [Alpine](#alpine)
 - [API and permissions](#api-and-permissions)
 - [Console](#console)
 - [Failure cases](#failure-cases)
@@ -47,7 +48,7 @@ sequenceDiagram
 
 - Chocolatey and NuGet: the `.nuspec`'s dependencies with their version ranges (`1.0`, `[1.0]`, `[1.0,2.0)`).
 - winget: the `PackageDependencies` of the installer MyDM picked (not of the installers for other processors), with `MinimumVersion`.
-- apt and dnf: `Depends` and `Pre-Depends`, or `requires`, resolved to packages by staging ("Linux packages" below).
+- apt, dnf and Alpine: `Depends` and `Pre-Depends`, `requires`, or `D:`, resolved to packages by staging ("Linux packages" below).
 
 Each need of a Chocolatey or winget version has one state, worked out whenever it is looked at and never stored, so it is right as soon as something is tracked or approved:
 
@@ -120,7 +121,7 @@ The signed install plan (contract §38) covers components through the app's item
 
 ## Linux packages
 
-MyDM is not a mirror of apt or dnf repositories and doesn't change the devices' repository lists. For each new version of a tracked package:
+MyDM is not a mirror of apt, dnf or Alpine repositories and doesn't change the devices' repository lists. For each new version of a tracked package:
 
 1. Staging works the **set** out from the signed indexes it already checks: the package, what it needs, what those need, and so on, choosing among alternatives and virtual packages as apt and dnf do (first alternative that exists; the package of that name before one that provides it). It looks in the app's feed and in the other feeds of the same distribution release and processor, so a vendor's repository finds its libraries in the distribution's. Nothing comes from a repository that isn't signed, unless the app itself does. Packages every installation has (`Essential: yes`, priority `required`) are left out.
 2. A set is for **one distribution release** (`noble`, `bookworm`, `el9`): a library of Ubuntu 24.04 must never reach Debian 12. A distribution's feed is for its own release; for a vendor's feed that serves every release, staging makes a set for each release the Linux devices of this installation run (at most 6).
@@ -156,16 +157,27 @@ stateDiagram-v2
 
 A full mirror (repositories served by MyDM, system updates from it) is a separate project: `TODO.md`, phase 7.
 
+### Alpine
+
+`linux.apk_package@1` carries `mdm.package_sets` like the desktop settings (contract §46.2). What differs (`mdm_core::apk_pkg`, `mdm_feeds::closure`, `mdm-staging/src/package_sets.rs`, agent `package_set.rs`):
+
+- **Release and processor.** A set is for `alpine3.23` or `alpine-edge`, taken from the feed's address, and names its `architecture`, because an app for every processor (`noarch`) still needs packages for one. A `latest-stable` address changes its release every half year, so nothing is worked out from it and the app's page says so. Only `ID=alpine` counts: a derivative has packages of its own.
+- **Choices follow apk.** Dependencies mostly name what packages provide (`so:libz.so.1`, `cmd:git`, `pc:x`). The newest version of what is asked for wins, then the highest `provider_priority`. What packages provide without a version or a priority (`mta`) is for a person to choose: it is listed as missing. Packages every Alpine system has (`musl`, `busybox`, `apk-tools`, …) are left out.
+- **`install_if`.** Only a service's start scripts (`nginx-openrc`) are brought along, for devices that have OpenRC (`only_with`); documentation, translations and shell completions aren't.
+- **Checks.** The index gives a checksum of a part of each file, so `alpine::verify_package` ties the whole file to the signed index before its SHA-256 goes into the set. The device then checks that SHA-256.
+- **On the device** each dependency is compared as it is written (`asks`) with what is installed and what that provides, since a newer library may no longer provide what is asked for. A set that would replace a newer package, or one held at another version in `/etc/apk/world`, isn't used at all.
+- **One command:** `apk add --no-network --repositories-file /dev/null` with the app's file and all others. apk puts every file it is given on the list of what the device wants, in exactly that build. The agent therefore notes the packages and their earlier entries first (`apk-members.json`), and afterwards takes them off the list again, or puts the earlier entry back; a round that was interrupted is finished by the next one. The device's own updates can then move the libraries, and apk removes them with the last app that needs them. Packages that aren't in the note are never named.
+
 ## API and permissions
 
 | Route | Permission | What |
 | --- | --- | --- |
-| `GET /api/v1/app-updates/sources/{id}/dependencies` | `app.view` | Needs per version with state and changes, the tracked apps that need this one, the groups that have the app without its components; for apt and dnf the sets per version |
+| `GET /api/v1/app-updates/sources/{id}/dependencies` | `app.view` | Needs per version with state and changes, the tracked apps that need this one, the groups that have the app without its components; for apt, dnf and Alpine the sets per version |
 | `POST /api/v1/app-updates/sources/{id}/dependencies/track` | `app.feed.manage` | Track the named needs, or all missing ones |
 | `PATCH /api/v1/app-updates/sources/{id}` | as today | New optional fields `track_dependencies`, `ignored_dependencies` |
 | `POST …/versions/{v}/approve` | as today | New optional field `with_dependencies` |
 | `POST …/rollout` | as today | New optional field `components_only`: groups get the components and keep the version they have |
-| `POST …/versions/{v}/packages` | `app.update.approve` | apt and dnf: work the sets out again |
+| `POST …/versions/{v}/packages` | `app.update.approve` | apt, dnf and Alpine: work the sets out again |
 
 Blocked packages are never tracked this way. Everything is audited (`app_source.create` with `needed_by`, `app_source.update`, `app_update.approve`, `app_update.rollout`, `app_update.packages_requested`).
 
@@ -174,7 +186,7 @@ Blocked packages are never tracked this way. Everything is audited (`app_source.
 - **Tracking**: "Also track what it needs" is ticked; the dialog says nothing else.
 - **The app's page** has a **What it needs** section: one line per need with a state in plain words and at most one button, and **Track what's missing** on top when something is. "Needed by" lists the other way round, and what changed since the version before stands next to each need.
 - **Older versions** are under **Other versions** in the same section; one without a record says so.
-- **apt and dnf apps** show the packages per distribution release with their size, the list on opening it, and one button: **Work out again**, or **Add its packages** for a version from before.
+- **apt, dnf and Alpine apps** show the packages per distribution release with their size, the list on opening it, and one button: **Work out again**, or **Add its packages** for a version from before.
 - The tracked apps list marks apps that wait for a dependency.
 
 ## Failure cases
@@ -194,4 +206,5 @@ Blocked packages are never tracked this way. Everything is audited (`app_source.
 - Staging and API: a Chocolatey app whose second version adds a dependency and whose third drops it; automatic approval holds and goes on; policies get and lose the component; an app with a known gap keeps updating.
 - Agent: order, newer version present, failure, undetectable component, older server without the field.
 - Linux: a set from two signed test repositories, and `server/deploy/lab-linux-appdeps-test.py`: Midnight Commander from the real Ubuntu 24.04 and Rocky 9 repositories on containers whose repository lists are deleted (32 of 32, 13 Dec 2026).
+- Alpine: a set from two test repositories (`mdm-staging/tests/app_dependencies.rs`), with a file that isn't the one its index means and a second release beside it. No run on a real Alpine system yet.
 - Windows: `server/deploy/lab-win-appdeps-test.py` on the Windows 11 VM without any Visual C++ runtime: KeePassXC from Chocolatey, its `vcredist140` tracked by itself from winget's `Microsoft.VCRedist.2015+.x64`, one approval with what it needs, **Add to policy**, the runtime installed before the app, `keepassxc-cli` runs, compliant at the next round, the app removed when dropped and the runtime kept (16 of 16, 14 Dec 2026). Microsoft's 14.52 runtime calls itself "Microsoft Visual C++ v14 Redistributable (x64)": detection by prefix of the names MyDM keeps for the family found it.

@@ -13,6 +13,11 @@
 //!   with the publisher keys pinned in the setting `agent_source.keys` (`kid:public key`, several
 //!   at once so the publisher key can roll; AGENTS.md rule 2). It only decides **what staging may
 //!   download**: a package is stored only when its SHA-256 and size match the verified index.
+//!   A second detached signature over the same bytes, made with an ML-DSA-65 key of its own,
+//!   travels in `agent-index.json.pq.sig` ([`PqIndexSignature`]). A server requires it once the
+//!   setting `agent_source.pq_keys` (or the image) pins such a key; until then it isn't looked at.
+//!   It is a file and a setting apart because servers up to 26.12.24 read at most 4096 bytes of
+//!   `.sig` and refuse every index when a key in `agent_source.keys` isn't Ed25519.
 //!   Devices still trust nothing but the tenant's own `agent_release@1`, signed offline with the
 //!   tenant's release key (docs/contracts/v1.md §14).
 //! - **The rollout rule** ([`offered`]): which signed releases the server lists for a device in
@@ -191,6 +196,49 @@ pub struct IndexSignature {
     pub sig: String,
 }
 
+/// What is added to the index's address (or file name) for its ML-DSA-65 signature.
+pub const PQ_SIGNATURE_SUFFIX: &str = ".pq.sig";
+/// Its file name beside `agent-index.json`.
+pub const PQ_SIGNATURE_FILE: &str = "agent-index.json.pq.sig";
+/// Largest such file read (the signature is 4412 characters).
+pub const PQ_SIGNATURE_MAX_BYTES: u64 = 16 * 1024;
+
+/// `agent-index.json.pq.sig`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PqIndexSignature {
+    /// `ml-dsa-65` ([`crate::pq::ALG`]).
+    pub alg: String,
+    pub kid: String,
+    /// base64url ML-DSA-65 signature (empty context) over the exact bytes of `agent-index.json`.
+    pub sig: String,
+}
+
+/// The publisher keys a server pins.
+#[derive(Debug, Clone, Default)]
+pub struct IndexKeys {
+    /// Setting `agent_source.keys`.
+    pub ed25519: Vec<(String, VerifyingKey)>,
+    /// Setting `agent_source.pq_keys`: ML-DSA-65 public keys. Any entry makes the second
+    /// signature mandatory.
+    pub ml_dsa: Vec<(String, Vec<u8>)>,
+}
+
+impl IndexKeys {
+    /// Parse both lists; the error names the setting.
+    pub fn parse(keys: &str, pq_keys: &str) -> Result<Self, String> {
+        Ok(IndexKeys {
+            ed25519: parse_publisher_keys(keys).map_err(|e| format!("agent_source.keys: {e}"))?,
+            ml_dsa: parse_publisher_pq_keys(pq_keys)
+                .map_err(|e| format!("agent_source.pq_keys: {e}"))?,
+        })
+    }
+
+    /// Whether an index needs its ML-DSA-65 signature too.
+    pub fn needs_ml_dsa(&self) -> bool {
+        !self.ml_dsa.is_empty()
+    }
+}
+
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum IndexError {
     #[error("no publisher key is pinned (setting agent_source.keys)")]
@@ -199,17 +247,28 @@ pub enum IndexError {
     UnknownKid(String),
     #[error("bad signature")]
     Signature,
+    #[error("the ML-DSA signature agent-index.json.pq.sig is missing, and agent_source.pq_keys (or the image) pins a key for it")]
+    MissingPqSignature,
+    #[error("publisher key {0} is not pinned in agent_source.pq_keys")]
+    UnknownPqKid(String),
+    #[error("bad ML-DSA signature")]
+    PqSignature,
     #[error("index: {0}")]
     Invalid(String),
     #[error("index expired at {0}")]
     Expired(DateTime<Utc>),
     #[error("index serial {got} is older than the one held ({held})")]
     Rollback { got: u64, held: u64 },
+    #[error("the key manifest lists no publisher key that signed this index")]
+    NotTrusted,
+    #[error(
+        "agent releases need an ML-DSA-65 signature of the tenant here, which an automatic release has not"
+    )]
+    DualSigning,
 }
 
-/// Parse the setting `agent_source.keys`: `kid:<base64url 32 bytes>` separated by commas or
-/// whitespace. Bad entries are errors, so a typo can't silently pin nothing.
-pub fn parse_publisher_keys(s: &str) -> Result<Vec<(String, VerifyingKey)>, String> {
+/// The `kid:key` entries of a pinned list, separated by commas or whitespace.
+fn key_entries(s: &str) -> Result<Vec<(&str, &str)>, String> {
     let mut out = Vec::new();
     for part in s
         .split([',', ' ', '\n', '\t'])
@@ -223,11 +282,64 @@ pub fn parse_publisher_keys(s: &str) -> Result<Vec<(String, VerifyingKey)>, Stri
         if kid.is_empty() || kid.len() > 64 {
             return Err(format!("{part:?}: bad kid"));
         }
-        let vk = crate::envelope::verifying_key(key.trim())
-            .map_err(|_| format!("{kid}: not a base64url Ed25519 public key"))?;
-        out.push((kid.to_string(), vk));
+        out.push((kid, key.trim()));
     }
     Ok(out)
+}
+
+/// Parse the setting `agent_source.keys`: `kid:<base64url 32 bytes>` separated by commas or
+/// whitespace. Bad entries are errors, so a typo can't silently pin nothing.
+pub fn parse_publisher_keys(s: &str) -> Result<Vec<(String, VerifyingKey)>, String> {
+    key_entries(s)?
+        .into_iter()
+        .map(|(kid, key)| {
+            let vk = crate::envelope::verifying_key(key)
+                .map_err(|_| format!("{kid}: not a base64url Ed25519 public key"))?;
+            Ok((kid.to_string(), vk))
+        })
+        .collect()
+}
+
+/// Parse the setting `agent_source.pq_keys`: `kid:<base64url 1952 bytes>`, separated the same
+/// way. Bad entries are errors, so a typo can't silently turn the requirement off.
+pub fn parse_publisher_pq_keys(s: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
+    key_entries(s)?
+        .into_iter()
+        .map(|(kid, key)| {
+            let pk = crate::envelope::unb64(key)
+                .filter(|k| k.len() == crate::pq::PUBLIC_KEY_LEN)
+                .ok_or_else(|| format!("{kid}: not a base64url ML-DSA-65 public key"))?;
+            Ok((kid.to_string(), pk))
+        })
+        .collect()
+}
+
+/// Which ML-DSA keys count: `set_pq` (setting `agent_source.pq_keys`) when it isn't empty, else
+/// the image's `image_pq`. The image's keys are the publisher's own, so they don't apply to a
+/// server whose `set_keys` (setting `agent_source.keys`) pins only keys of another publisher. One
+/// key shared with the image's `image_keys` is enough for them to apply: when in doubt the
+/// second signature is required.
+pub fn effective_pq_keys<'a>(
+    set_pq: &'a str,
+    set_keys: &str,
+    image_pq: &'a str,
+    image_keys: &str,
+) -> &'a str {
+    if !set_pq.trim().is_empty() {
+        return set_pq;
+    }
+    let publics = |s: &str| -> Vec<String> {
+        s.split([',', ' ', '\n', '\t'])
+            .filter_map(|p| p.split_once(':'))
+            .map(|(_, k)| k.trim().trim_end_matches('=').to_string())
+            .collect()
+    };
+    let (set, image) = (publics(set_keys), publics(image_keys));
+    if set.is_empty() || image.is_empty() || set.iter().any(|k| image.contains(k)) {
+        image_pq
+    } else {
+        ""
+    }
 }
 
 fn hex64(s: &str) -> bool {
@@ -265,25 +377,77 @@ pub fn flavour_platform(f: &str) -> &'static str {
     }
 }
 
-/// Verify `bytes` against `sig` with the pinned keys, then parse and check the index. `held` is
-/// the serial staging already has (refuses anything older).
+/// The ML-DSA half of [`open_index`] for an index read before: a key pinned since then counts for
+/// it too. Whatever uses a stored index on its own (automatic releases) asks this each time.
+pub fn check_second_signature(
+    bytes: &[u8],
+    pq_sig: Option<&[u8]>,
+    keys: &IndexKeys,
+) -> Result<(), IndexError> {
+    check_pq(bytes, pq_sig, &keys.ml_dsa)
+}
+
+/// Check the content of `agent-index.json.pq.sig` over `bytes`. Without a pinned ML-DSA key it
+/// isn't looked at; with one it must be there and valid.
+fn check_pq(
+    bytes: &[u8],
+    pq_sig: Option<&[u8]>,
+    keys: &[(String, Vec<u8>)],
+) -> Result<(), IndexError> {
+    if keys.is_empty() {
+        return Ok(());
+    }
+    let s: PqIndexSignature = serde_json::from_slice(pq_sig.ok_or(IndexError::MissingPqSignature)?)
+        .map_err(|e| IndexError::Invalid(format!("{PQ_SIGNATURE_FILE}: {e}")))?;
+    if s.alg != crate::pq::ALG {
+        return Err(IndexError::Invalid(format!(
+            "{PQ_SIGNATURE_FILE}: algorithm {:?}",
+            s.alg
+        )));
+    }
+    let (_, pk) = keys
+        .iter()
+        .find(|(k, _)| *k == s.kid)
+        .ok_or(IndexError::UnknownPqKid(s.kid))?;
+    let raw = crate::envelope::unb64(&s.sig).ok_or(IndexError::PqSignature)?;
+    if !crate::pq::verify(pk, bytes, &raw) {
+        return Err(IndexError::PqSignature);
+    }
+    Ok(())
+}
+
+/// Verify `bytes` with the pinned keys, then parse and check the index: against `sig` (Ed25519)
+/// always, and against `pq_sig`, the content of `agent-index.json.pq.sig`, when an ML-DSA key is
+/// pinned. `held` is the serial staging already has (refuses anything older).
 pub fn open_index(
     bytes: &[u8],
     sig: &IndexSignature,
-    keys: &[(String, VerifyingKey)],
+    pq_sig: Option<&[u8]>,
+    keys: &IndexKeys,
     held: Option<u64>,
     now: DateTime<Utc>,
 ) -> Result<AgentIndex, IndexError> {
-    if keys.is_empty() {
+    if keys.ed25519.is_empty() {
         return Err(IndexError::NoKeys);
     }
     let (_, vk) = keys
+        .ed25519
         .iter()
         .find(|(k, _)| *k == sig.kid)
         .ok_or_else(|| IndexError::UnknownKid(sig.kid.clone()))?;
     let raw = crate::envelope::unb64(&sig.sig).ok_or(IndexError::Signature)?;
     let s = Signature::from_slice(&raw).map_err(|_| IndexError::Signature)?;
     vk.verify(bytes, &s).map_err(|_| IndexError::Signature)?;
+    check_pq(bytes, pq_sig, &keys.ml_dsa)?;
+    read_index(bytes, held, now)
+}
+
+/// Parse and check an index whose signature was verified.
+fn read_index(
+    bytes: &[u8],
+    held: Option<u64>,
+    now: DateTime<Utc>,
+) -> Result<AgentIndex, IndexError> {
     if bytes.len() > INDEX_MAX_BYTES {
         return Err(IndexError::Invalid("too large".into()));
     }
@@ -334,12 +498,163 @@ pub fn open_index(
     Ok(idx)
 }
 
+/// What a device does with the publisher's index (docs/contracts/v1.md §14.1): it counts only when
+/// a key of role `publisher` from the **key manifest** signed these exact bytes. The trust root
+/// signs that manifest offline, so neither the server nor its settings can name another key.
+/// Returns the index and the manifest's kid of that key.
+///
+/// Where the tenant asks for ML-DSA-65 on agent releases (an active release key of that algorithm,
+/// or `require_algs`), the index is refused: the manifest delegates an Ed25519 key only, so a
+/// device can't check the index's ML-DSA-65 signature. The server does
+/// ([`check_second_signature`]).
+pub fn open_index_trusted(
+    trust: &crate::envelope::TrustStore,
+    bytes: &[u8],
+    sig: &IndexSignature,
+    now: DateTime<Utc>,
+) -> Result<(AgentIndex, String), IndexError> {
+    use crate::envelope::{PRIMARY_ALG, VALID_FROM_SKEW_HOURS};
+    use crate::keys::{KeyRole, KeyStatus};
+    let m = trust.manifest.as_ref().ok_or(IndexError::NotTrusted)?;
+    let usable =
+        |k: &&crate::envelope::ManifestKey| k.status.verifies() && !m.revoked.contains(&k.kid);
+    if m.require_algs.iter().any(|a| a != PRIMARY_ALG)
+        || m.keys.iter().filter(usable).any(|k| {
+            k.role == KeyRole::Release && k.alg != PRIMARY_ALG && k.status == KeyStatus::Active
+        })
+    {
+        return Err(IndexError::DualSigning);
+    }
+    let raw = crate::envelope::unb64(&sig.sig).ok_or(IndexError::Signature)?;
+    let s = Signature::from_slice(&raw).map_err(|_| IndexError::Signature)?;
+    // `sig.kid` is the publisher's own name for the key; the manifest has the tenant's.
+    let key = m
+        .keys
+        .iter()
+        .filter(usable)
+        .filter(|k| {
+            k.role == KeyRole::Publisher
+                && k.alg == PRIMARY_ALG
+                && now <= k.valid_until
+                && now >= k.valid_from - Duration::hours(VALID_FROM_SKEW_HOURS)
+        })
+        .find(|k| {
+            crate::envelope::verifying_key(&k.public_key)
+                .is_ok_and(|vk| vk.verify_strict(bytes, &s).is_ok())
+        })
+        .ok_or(IndexError::NotTrusted)?;
+    Ok((read_index(bytes, None, now)?, key.kid.clone()))
+}
+
+/// A version of a trusted index as the release a device installs: the same packages, limits and
+/// expiry checks as one the tenant signed.
+pub fn index_release(
+    idx: &AgentIndex,
+    version: &str,
+    tenant_id: Uuid,
+) -> Option<crate::release::AgentRelease> {
+    let r = idx.agents.iter().find(|r| r.version == version)?;
+    Some(crate::release::AgentRelease {
+        format: crate::release::RELEASE_FORMAT.into(),
+        tenant_id,
+        version: r.version.clone(),
+        issued_at: r.published_at.unwrap_or(idx.published_at),
+        expires_at: idx.expires_at,
+        packages: r
+            .packages
+            .iter()
+            .map(|p| crate::release::ReleasePackage {
+                flavour: p.flavour.clone(),
+                sha256: p.sha256.clone(),
+                size: p.size,
+                os: p.os.clone(),
+            })
+            .collect(),
+        notes: r.notes.clone(),
+    })
+}
+
+/// `GET /device/v1/agent-release?publisher=1`, field `publisher` (docs/contracts/v1.md §14.1).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PublisherOffer {
+    /// The exact text of `agent-index.json`.
+    pub index: String,
+    pub signature: IndexSignature,
+    /// The versions rolled out to this device; the index may list others.
+    pub versions: Vec<String>,
+}
+
+/// What the server does with the newest version of the index while automatic releases are on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AutoStep {
+    Nothing,
+    /// Queue this version; its waiting time starts now.
+    Queue(String),
+    /// The publisher replaced the packages of a version still waiting: queue it afresh.
+    Requeue(String),
+    /// The publisher took a waiting version off the list: hold it back.
+    Withdraw(String),
+}
+
+/// A release the server already has, as [`auto_step`] sees it.
+#[derive(Debug, Clone)]
+pub struct KnownRelease {
+    pub version: String,
+    /// It came from the index and no device was offered it yet.
+    pub waiting: bool,
+    pub hashes: std::collections::BTreeSet<String>,
+}
+
+/// Decide the next step (see [`AutoStep`]). Never a version at or below one the server has, so a
+/// version an admin halted is not queued again.
+pub fn auto_step(idx: &AgentIndex, known: &[KnownRelease]) -> AutoStep {
+    for k in known.iter().filter(|k| k.waiting) {
+        match idx.agents.iter().find(|r| r.version == k.version) {
+            Some(r) => {
+                let now: std::collections::BTreeSet<String> =
+                    r.packages.iter().map(|p| p.sha256.clone()).collect();
+                if now != k.hashes {
+                    return AutoStep::Requeue(k.version.clone());
+                }
+            }
+            // The index keeps the newest few versions, so one missing between those it lists was
+            // taken off on purpose.
+            None if idx.agents.iter().any(|r| is_newer(&k.version, &r.version)) => {
+                return AutoStep::Withdraw(k.version.clone());
+            }
+            None => {}
+        }
+    }
+    let Some(newest) = idx
+        .agents
+        .iter()
+        .filter(|r| !r.packages.is_empty())
+        .max_by_key(|r| parse_version(&r.version))
+    else {
+        return AutoStep::Nothing;
+    };
+    if known.iter().all(|k| is_newer(&newest.version, &k.version)) {
+        AutoStep::Queue(newest.version.clone())
+    } else {
+        AutoStep::Nothing
+    }
+}
+
 /// Sign an index (publisher side, `mdm-keytool index-sign`).
 pub fn sign_index(bytes: &[u8], kid: &str, key: &ed25519_dalek::SigningKey) -> IndexSignature {
     use ed25519_dalek::Signer;
     IndexSignature {
         kid: kid.into(),
         sig: crate::envelope::b64(&key.sign(bytes).to_bytes()),
+    }
+}
+
+/// The second signature of an index, with the publisher's ML-DSA-65 key.
+pub fn sign_index_pq(bytes: &[u8], kid: &str, key: &crate::pq::MlDsaKey) -> PqIndexSignature {
+    PqIndexSignature {
+        alg: crate::pq::ALG.into(),
+        kid: kid.into(),
+        sig: crate::envelope::b64(&key.sign(bytes)),
     }
 }
 
@@ -986,10 +1301,130 @@ mod tests {
         .unwrap()
     }
 
-    fn key(n: u8) -> (SigningKey, Vec<(String, VerifyingKey)>) {
+    fn key(n: u8) -> (SigningKey, IndexKeys) {
         let sk = SigningKey::from_bytes(&[n; 32]);
-        let pin = vec![(format!("index-{n}"), sk.verifying_key())];
+        let pin = IndexKeys {
+            ed25519: vec![(format!("index-{n}"), sk.verifying_key())],
+            ml_dsa: vec![],
+        };
         (sk, pin)
+    }
+
+    /// Both signatures: valid, stripped, tampered, by another key, malformed; and a server that
+    /// pins no ML-DSA key, which reads the same release without looking at the second one.
+    #[test]
+    fn pinned_ml_dsa_key_makes_the_second_signature_mandatory() {
+        use crate::pq::MlDsaKey;
+        let now = "2026-12-02T00:00:00Z".parse().unwrap();
+        let (sk, plain) = key(1);
+        let pq = MlDsaKey::from_seed(&[11; 32]);
+        let pins = IndexKeys::parse(
+            &format!(
+                "index-1:{}",
+                crate::envelope::b64(sk.verifying_key().as_bytes())
+            ),
+            &format!("index-pq-1:{}", crate::envelope::b64(&pq.public_key())),
+        )
+        .unwrap();
+        assert!(pins.needs_ml_dsa() && !plain.needs_ml_dsa());
+        let b = idx(5);
+        let sig = sign_index(&b, "index-1", &sk);
+        let second = |bytes: &[u8], kid: &str, k: &MlDsaKey| {
+            serde_json::to_vec(&sign_index_pq(bytes, kid, k)).unwrap()
+        };
+        let good = second(&b, "index-pq-1", &pq);
+        assert!(good.len() as u64 <= PQ_SIGNATURE_MAX_BYTES);
+        // Too long for the `.sig` older servers read.
+        assert!(good.len() > 4096);
+        assert_eq!(
+            open_index(&b, &sig, Some(&good), &pins, None, now)
+                .unwrap()
+                .serial,
+            5
+        );
+        let refused =
+            |pq_sig: Option<&[u8]>| open_index(&b, &sig, pq_sig, &pins, None, now).unwrap_err();
+        assert_eq!(refused(None), IndexError::MissingPqSignature);
+        assert_eq!(
+            refused(Some(&second(&idx(6), "index-pq-1", &pq))),
+            IndexError::PqSignature
+        );
+        let other = MlDsaKey::from_seed(&[12; 32]);
+        assert_eq!(
+            refused(Some(&second(&b, "index-pq-1", &other))),
+            IndexError::PqSignature
+        );
+        assert_eq!(
+            refused(Some(&second(&b, "index-pq-2", &pq))),
+            IndexError::UnknownPqKid("index-pq-2".into())
+        );
+        assert!(matches!(refused(Some(b"{}")), IndexError::Invalid(_)));
+        let mut v: serde_json::Value = serde_json::from_slice(&good).unwrap();
+        v["alg"] = "ed25519".into();
+        assert!(matches!(
+            refused(Some(&serde_json::to_vec(&v).unwrap())),
+            IndexError::Invalid(_)
+        ));
+        // The second signature never replaces the first.
+        let (sk2, _) = key(2);
+        assert_eq!(
+            open_index(
+                &b,
+                &sign_index(&b, "index-1", &sk2),
+                Some(&good),
+                &pins,
+                None,
+                now
+            ),
+            Err(IndexError::Signature)
+        );
+        // An index read before the key was pinned.
+        let later = |pq_sig: Option<&[u8]>| check_second_signature(&b, pq_sig, &pins);
+        assert_eq!(later(None), Err(IndexError::MissingPqSignature));
+        assert_eq!(
+            later(Some(&second(&b, "index-pq-1", &other))),
+            Err(IndexError::PqSignature)
+        );
+        assert_eq!(later(Some(&good)), Ok(()));
+        assert_eq!(check_second_signature(&b, None, &plain), Ok(()));
+        for ignored in [None, Some(good.as_slice()), Some(b"nonsense".as_slice())] {
+            assert!(open_index(&b, &sig, ignored, &plain, None, now).is_ok());
+        }
+    }
+
+    /// Why the ML-DSA keys have a list of their own: a server that knows only `agent_source.keys`
+    /// refuses the whole list when one entry isn't Ed25519.
+    #[test]
+    fn pinned_lists_keep_the_algorithms_apart() {
+        let (sk, _) = key(1);
+        let ed = format!(
+            "index-1:{}",
+            crate::envelope::b64(sk.verifying_key().as_bytes())
+        );
+        let pq = format!(
+            "index-pq-1:{}",
+            crate::envelope::b64(&crate::pq::MlDsaKey::from_seed(&[11; 32]).public_key())
+        );
+        assert!(parse_publisher_keys(&format!("{ed},{pq}")).is_err());
+        let e = IndexKeys::parse(&ed, &ed).unwrap_err();
+        assert!(e.starts_with("agent_source.pq_keys: index-1"), "{e}");
+        let two = format!("{pq}, index-pq-2:{}", pq.split_once(':').unwrap().1);
+        assert_eq!(parse_publisher_pq_keys(&two).unwrap().len(), 2);
+        assert!(!IndexKeys::parse(&ed, " ").unwrap().needs_ml_dsa());
+    }
+
+    #[test]
+    fn the_images_ml_dsa_key_is_for_its_own_publisher() {
+        let f = effective_pq_keys;
+        assert_eq!(f("", "", "pq:P", "index-1:A"), "pq:P");
+        assert_eq!(f("own:Q", "index-1:A", "pq:P", "index-1:A"), "own:Q");
+        // The image's publisher pinned by hand, also under another name or beside another key.
+        assert_eq!(f("", "index-1:A", "pq:P", "index-1:A"), "pq:P");
+        assert_eq!(f("", "x:B, y:A", "pq:P", "index-1:A,index-2:C"), "pq:P");
+        // Only another publisher's keys.
+        assert_eq!(f("", "x:B", "pq:P", "index-1:A"), "");
+        assert_eq!(f("", "x:B", "pq:P", ""), "pq:P");
+        assert_eq!(f(" ", "", "", ""), "");
     }
 
     #[test]
@@ -998,54 +1433,61 @@ mod tests {
         let (sk, pins) = key(1);
         let b = idx(5);
         let sig = sign_index(&b, "index-1", &sk);
-        let i = open_index(&b, &sig, &pins, Some(5), now).unwrap();
+        let i = open_index(&b, &sig, None, &pins, Some(5), now).unwrap();
         assert_eq!(i.agents[0].packages.len(), 2);
         // Another key, an unknown kid, a changed byte, an older serial, no keys.
         let (sk2, _) = key(2);
         assert_eq!(
-            open_index(&b, &sign_index(&b, "index-1", &sk2), &pins, None, now),
+            open_index(&b, &sign_index(&b, "index-1", &sk2), None, &pins, None, now),
             Err(IndexError::Signature)
         );
         assert!(matches!(
-            open_index(&b, &sign_index(&b, "index-9", &sk), &pins, None, now),
+            open_index(&b, &sign_index(&b, "index-9", &sk), None, &pins, None, now),
             Err(IndexError::UnknownKid(_))
         ));
         let mut t = b.clone();
         t[10] ^= 1;
         assert_eq!(
-            open_index(&t, &sig, &pins, None, now),
+            open_index(&t, &sig, None, &pins, None, now),
             Err(IndexError::Signature)
         );
         assert!(matches!(
-            open_index(&b, &sig, &pins, Some(6), now),
+            open_index(&b, &sig, None, &pins, Some(6), now),
             Err(IndexError::Rollback { .. })
         ));
         assert_eq!(
-            open_index(&b, &sig, &[], None, now),
+            open_index(&b, &sig, None, &IndexKeys::default(), None, now),
             Err(IndexError::NoKeys)
         );
         let late = "2027-04-01T00:00:00Z".parse().unwrap();
         assert!(matches!(
-            open_index(&b, &sig, &pins, None, late),
+            open_index(&b, &sig, None, &pins, None, late),
             Err(IndexError::Expired(_))
         ));
     }
 
     #[test]
     fn two_pinned_keys_while_the_publisher_key_rolls() {
-        let (sk1, mut pins) = key(1);
-        let (sk2, p2) = key(2);
-        pins.extend(p2);
+        let (sk1, _) = key(1);
+        let (sk2, _) = key(2);
         let text = format!(
             "index-1:{}, index-2:{}",
             crate::envelope::b64(sk1.verifying_key().as_bytes()),
             crate::envelope::b64(sk2.verifying_key().as_bytes())
         );
-        let parsed = parse_publisher_keys(&text).unwrap();
-        assert_eq!(parsed.len(), 2);
+        let parsed = IndexKeys::parse(&text, "").unwrap();
+        assert_eq!(parsed.ed25519.len(), 2);
         let now = "2026-12-02T00:00:00Z".parse().unwrap();
         let b = idx(1);
-        assert!(open_index(&b, &sign_index(&b, "index-2", &sk2), &parsed, None, now).is_ok());
+        assert!(open_index(
+            &b,
+            &sign_index(&b, "index-2", &sk2),
+            None,
+            &parsed,
+            None,
+            now
+        )
+        .is_ok());
         assert!(parse_publisher_keys("index-1:nonsense").is_err());
         assert!(parse_publisher_keys("").unwrap().is_empty());
     }
@@ -1157,5 +1599,156 @@ mod tests {
         assert!(!offered("0.5.0", rel, false, &pinned, d, later));
         assert!(offered("0.4.2", rel, false, &pinned, d, later));
         assert_eq!(RolloutMode::parse("later"), RolloutMode::Unknown);
+    }
+
+    fn trust(
+        role: crate::keys::KeyRole,
+        status: crate::keys::KeyStatus,
+        key: &ed25519_dalek::SigningKey,
+        now: DateTime<Utc>,
+    ) -> crate::envelope::TrustStore {
+        let mut t = crate::envelope::TrustStore::new(Uuid::nil(), vec![]);
+        t.manifest = Some(crate::envelope::KeyManifest {
+            format: crate::envelope::KEY_MANIFEST_FORMAT.into(),
+            tenant_id: Uuid::nil(),
+            version: 1,
+            issued_at: now,
+            trust_roots: vec![],
+            keys: vec![crate::envelope::ManifestKey {
+                kid: "publisher-1-x".into(),
+                role,
+                alg: "ed25519".into(),
+                public_key: crate::envelope::b64(key.verifying_key().as_bytes()),
+                status,
+                valid_from: now - Duration::days(1),
+                valid_until: now + Duration::days(1),
+            }],
+            revoked: vec![],
+            require_algs: vec![],
+        });
+        t
+    }
+
+    fn one_version(version: &str, sha: char, now: DateTime<Utc>) -> AgentIndex {
+        AgentIndex {
+            format: INDEX_FORMAT.into(),
+            serial: 1,
+            published_at: now,
+            expires_at: now + Duration::days(30),
+            agents: vec![IndexRelease {
+                version: version.into(),
+                published_at: None,
+                packages: vec![IndexPackage {
+                    flavour: "static-x86_64".into(),
+                    sha256: sha.to_string().repeat(64),
+                    size: 1,
+                    url: "a".into(),
+                    ..Default::default()
+                }],
+                other_downloads: vec![],
+                notes: None,
+            }],
+            server: vec![],
+        }
+    }
+
+    /// A device takes the index only from a publisher key its key manifest lists.
+    #[test]
+    fn index_trusted_only_through_the_manifest() {
+        use crate::keys::{KeyRole, KeyStatus};
+        let now = Utc::now();
+        let key = ed25519_dalek::SigningKey::from_bytes(&[5; 32]);
+        let other = ed25519_dalek::SigningKey::from_bytes(&[6; 32]);
+        let bytes = serde_json::to_vec(&one_version("2.0.0", 'a', now)).unwrap();
+        let sig = sign_index(&bytes, "index-1", &key);
+        let good = trust(KeyRole::Publisher, KeyStatus::Next, &key, now);
+        let (idx, kid) = open_index_trusted(&good, &bytes, &sig, now).unwrap();
+        assert_eq!(kid, "publisher-1-x");
+        let r = index_release(&idx, "2.0.0", Uuid::nil()).unwrap();
+        assert_eq!(r.packages[0].sha256, "a".repeat(64));
+        assert_eq!(r.expires_at, idx.expires_at);
+        assert!(index_release(&idx, "3.0.0", Uuid::nil()).is_none());
+
+        let refused = |t: &crate::envelope::TrustStore, b: &[u8], s: &IndexSignature, at| {
+            open_index_trusted(t, b, s, at).unwrap_err()
+        };
+        // Another key, even under the publisher's name for the right one.
+        let forged = sign_index(&bytes, "index-1", &other);
+        assert_eq!(refused(&good, &bytes, &forged, now), IndexError::NotTrusted);
+        // A changed package.
+        let changed = serde_json::to_vec(&one_version("2.0.0", 'b', now)).unwrap();
+        assert_eq!(refused(&good, &changed, &sig, now), IndexError::NotTrusted);
+        // No manifest, another role, a key that ended, was revoked or expired.
+        let none = crate::envelope::TrustStore::new(Uuid::nil(), vec![]);
+        assert_eq!(refused(&none, &bytes, &sig, now), IndexError::NotTrusted);
+        for t in [
+            trust(KeyRole::Release, KeyStatus::Active, &key, now),
+            trust(KeyRole::Command, KeyStatus::Active, &key, now),
+            trust(KeyRole::Unknown, KeyStatus::Active, &key, now),
+            trust(KeyRole::Publisher, KeyStatus::Retired, &key, now),
+            trust(KeyRole::Publisher, KeyStatus::Revoked, &key, now),
+        ] {
+            assert_eq!(refused(&t, &bytes, &sig, now), IndexError::NotTrusted);
+        }
+        let mut revoked = good.clone();
+        revoked.manifest.as_mut().unwrap().revoked = vec!["publisher-1-x".into()];
+        assert_eq!(refused(&revoked, &bytes, &sig, now), IndexError::NotTrusted);
+        let late = now + Duration::days(2);
+        assert_eq!(refused(&good, &bytes, &sig, late), IndexError::NotTrusted);
+        // An index that ran out.
+        let mut long = good.clone();
+        long.manifest.as_mut().unwrap().keys[0].valid_until = now + Duration::days(90);
+        assert!(matches!(
+            refused(&long, &bytes, &sig, now + Duration::days(31)),
+            IndexError::Expired(_)
+        ));
+        // Where releases need ML-DSA too, Ed25519 alone is not enough.
+        let mut pq = good.clone();
+        pq.manifest.as_mut().unwrap().require_algs = vec![crate::pq::ALG.into()];
+        assert_eq!(refused(&pq, &bytes, &sig, now), IndexError::DualSigning);
+        let mut pq = good;
+        let m = pq.manifest.as_mut().unwrap();
+        let mut k = m.keys[0].clone();
+        (k.role, k.status, k.alg) = (KeyRole::Release, KeyStatus::Active, crate::pq::ALG.into());
+        m.keys.push(k);
+        assert_eq!(refused(&pq, &bytes, &sig, now), IndexError::DualSigning);
+    }
+
+    #[test]
+    fn automatic_releases_queue_replace_and_withdraw() {
+        let now = Utc::now();
+        let known = |v: &str, waiting, sha: char| KnownRelease {
+            version: v.into(),
+            waiting,
+            hashes: [sha.to_string().repeat(64)].into(),
+        };
+        let idx = one_version("2.0.0", 'a', now);
+        assert_eq!(auto_step(&idx, &[]), AutoStep::Queue("2.0.0".into()));
+        assert_eq!(
+            auto_step(&idx, &[known("1.0.0", false, 'x')]),
+            AutoStep::Queue("2.0.0".into())
+        );
+        // Known already (signed, halted or waiting unchanged), or older than what is known.
+        for k in [
+            known("2.0.0", false, 'x'),
+            known("2.0.0", true, 'a'),
+            known("2.1.0", false, 'x'),
+        ] {
+            assert_eq!(auto_step(&idx, &[k]), AutoStep::Nothing);
+        }
+        assert_eq!(
+            auto_step(&idx, &[known("2.0.0", true, 'b')]),
+            AutoStep::Requeue("2.0.0".into())
+        );
+        // 2.1.0 waited and is gone while 2.0.0 is still listed.
+        assert_eq!(
+            auto_step(&idx, &[known("2.1.0", true, 'b')]),
+            AutoStep::Withdraw("2.1.0".into())
+        );
+        // It only fell off the end of the list.
+        assert_eq!(
+            auto_step(&idx, &[known("1.0.0", true, 'b')]),
+            AutoStep::Queue("2.0.0".into())
+        );
     }
 }

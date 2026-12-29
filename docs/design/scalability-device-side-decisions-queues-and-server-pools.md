@@ -58,6 +58,7 @@ The server never computes applicability for each device across the whole catalog
 - [Build spec: connections and CPU](#build-spec-connections-and-cpu)
 - [Build spec: monthly partitions](#build-spec-monthly-partitions)
 - [Build spec: download pacing per group](#build-spec-download-pacing-per-group)
+- [Build spec: load test with simulated devices](#build-spec-load-test-with-simulated-devices)
 <!-- toc:end -->
 
 ## Build spec: ingest queue
@@ -393,3 +394,77 @@ Lab: ten agents in containers and a group limit of 2, counting transfers at the 
 2. Windows updates through the built-in WSUS endpoint are left out: Windows Update's own
    client fetches those, and an error there shows up as a failed update. They can be spread with
    **Settings, Windows update deployment**.
+
+## Build spec: load test with simulated devices
+
+Checks the design targets above: 10,000 devices per node and 50,000 per three-node pool, with a check-in
+every 15 minutes. The tool is `server/services/mdm-device/examples/device_load/`, a lab program that is
+in no package and not in the image; `server/deploy/lab-device-load.sh` runs it against a server and a
+PostgreSQL of its own with limited CPU and memory ([how to run it](../LAB-SETUP.md#container-and-load-tests)).
+Tool and script were written on 25 Dec 2026; the first runs were on 28 Dec 2026 (**Figures** below).
+The connections to `mdm-broker` have their own load test
+([Load spike](messaging-and-push-mqtt.md#load-spike)).
+
+**A simulated device** follows the agent's code: HTTP/1.1 over one new TLS connection per round with its
+own certificate, then `sync` with the last `ETag`, `acks` when there are commands (answered
+`unsupported`), sign-in factors (not on Android) and a report with 40 settings, also after a `304`. At the
+agent's rates it adds an inventory with 150 apps, one of them changed (every 6 hours), and asks for an
+agent update (hourly). Of 20 devices 11 are Windows, 4 Linux, 4 Android and 1 FreeBSD.
+
+**Phases**
+
+| Phase | What happens | Limit (option) |
+| --- | --- | --- |
+| Enroll | Devices missing in the state file enroll, 64 at a time, and sync once | every device enrolls |
+| Steady | Rounds spread evenly over the interval, compressed by `--speed` | 95th percentile of every route 1 s, 0.1 % errors, 1 % busy answers |
+| Policy | A new policy version for every group, then every device at once, as after a push | all on the new policy within 900 s |
+| Reconnect | Every device at the same moment, with four failed rounds behind it (a 15-minute outage) | all synced within 1,800 s |
+
+The design names device counts and the 15-minute interval only. The other limits were chosen for this
+test and can be changed with options: a policy change should be through within one interval. A reconnect
+gets two, because a device that was away for 15 minutes and is turned away once waits up to 15 minutes
+by its own backoff, whatever the server asks for. The reconnect is the worst case on purpose: real
+devices come back spread over their backoff.
+
+**Waits are real.** A device that is turned away (`503` with `Retry-After`) or gets no answer waits as
+`mdm_core::backoff` says, in real seconds, also in a compressed steady phase.
+
+**The tool must not measure itself**
+
+- Signatures are checked by one device in 100 (`--verify-every`), with the agents' own code; the output
+  says so. A bad one fails the run. The server's certificate chain is checked once and then compared
+  byte by byte; its signature in the handshake is checked on every connection.
+- Before it starts, it compares the open files it may have and the ports of its addresses with what the
+  run needs, and refuses with exit code 3 if that is too little. Errors that mean this machine ran out of
+  sockets or ports are counted apart from the server's, and make the result invalid.
+- It measures how late its own timers are. More than 100 ms at the 99th percentile means the machine is
+  overloaded: a missed limit is then "not valid" (exit code 3), a met one still counts.
+- Times are those of served requests. Busy answers are counted beside them, since they are quick and
+  would make a crowded server look fast.
+
+**Safety.** The server's address has no default. An address that is neither this machine nor in a private
+network is refused unless `--allow-public-address` is given. That doesn't recognise a real server in a
+private network: never give it one. Tokens come from the environment or a file. The state file holds the
+devices' keys, readable by its owner only, and belongs to one server.
+
+**Figures** (28 Dec 2026, one lab PC running everything: server with 2 CPUs and 2 GB, PostgreSQL 17 with
+1.5 CPUs and 2 GB). With 500 devices every limit is met. With 20,000 devices:
+
+| Phase | Result | Limit |
+| --- | --- | --- |
+| Enroll | all in 549 s (36 a second), no errors | met |
+| Steady, at the rate of 50,000 devices (55.5 rounds a second) | `sync` 47 ms and reports 6 ms at the 95th percentile, no busy answer, no error | met |
+| Policy for all 20 groups at once | half after 183 s, 95 % after 336 s, all after 612 s | met (900 s) |
+| Reconnect, all at the same moment | half after 905 s, 95 % after 1,822 s; 430 devices (2 %) not back when the tool gave up after 2,700 s | **missed** (1,800 s) |
+
+The server used at most 1.2 GB of memory; PostgreSQL reached its 2 GB, file cache included. No wrong
+signature. So one small node carries the everyday load of 50,000 devices, but not the return of 20,000
+at once within two intervals. In both all-at-once phases about half of the `sync` requests were answered
+busy, and some connections got no answer within 15 seconds (1,816 of 51,155 and 4,576 of 47,207). Each
+such failure sends the device into its own backoff of up to 15 minutes, which is why devices come back in
+waves with idle minutes between them. Whether the server or this PC, which also ran the simulated
+devices, left the connections waiting isn't known yet.
+
+**Not covered:** real networks, several nodes, content downloads, signed time, install plans, compliance
+results, the MQTT connections, and an outage of the server itself (it isn't stopped; the devices come
+back all at once).

@@ -1321,22 +1321,6 @@ pub async fn retire_all_of(
     .rows_affected())
 }
 
-/// Re-wrap a key under the current KEK.
-pub async fn rewrap_signing_key(
-    pool: &PgPool,
-    id: Uuid,
-    wrapped: &[u8],
-    wrapped_by: &str,
-) -> sqlx::Result<()> {
-    sqlx::query("UPDATE secret_keys SET wrapped_key = $2, wrapped_by_kid = $3 WHERE id = $1")
-        .bind(id)
-        .bind(wrapped)
-        .bind(wrapped_by)
-        .execute(pool)
-        .await?;
-    Ok(())
-}
-
 /// The person an app sees: device user fields, subject and device groups.
 #[derive(Debug, Clone, FromRow)]
 pub struct Person {

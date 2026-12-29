@@ -8,6 +8,7 @@ import { UnsignedAgentNote } from "./unsignedAgent";
 import { useEffect, useState } from "react";
 import { ArrowLeftRight, Copy, Eye, EyeOff } from "lucide-react";
 import { api } from "./api";
+import { EraseConfirm, eraseProblem, eraseWords } from "./erase";
 import { nice, Note, QrCode, Section } from "./ui";
 import { t } from "./i18n";
 
@@ -19,6 +20,8 @@ export interface ReplaceForm {
   retireOld: RetireOld;
   overlapDays: number;
   hours: number;
+  /** A Linux computer that is erased: the boot profile it is reinstalled with. */
+  profileId?: string;
 }
 
 export interface OpenReplacement {
@@ -33,6 +36,7 @@ export interface OpenReplacement {
 export interface Preview {
   carries: { device_group_id?: string | null; primary_user_name?: string | null; management_mode?: string | null };
   retire_old: RetireOld[];
+  needs_boot_profile?: boolean;
   open_replacement?: OpenReplacement | null;
   warnings: { code: string; message: string }[];
 }
@@ -51,6 +55,7 @@ export function replaceBody(f: ReplaceForm): Record<string, unknown> {
   const b: Record<string, unknown> = { method: f.method, retire_old: f.retireOld };
   if (f.method === "serial") b.serial = f.serial.trim();
   if (f.retireOld === "overlap") b.overlap_days = f.overlapDays;
+  if (f.retireOld !== "retire" && f.profileId) b.boot_profile_id = f.profileId;
   if (f.hours !== 72) b.expires_in_hours = f.hours;
   return b;
 }
@@ -90,28 +95,32 @@ export function commandRows(commands: OneLinerCommands | undefined, platform: st
 }
 
 /** Replace this device with new hardware: the new one gets this one's group, user and mode. */
-export function ReplacePanel({ deviceId, platform, onDone, onCancel }: { deviceId: string; platform: string; onDone: (msg: string) => void; onCancel: () => void }) {
+export function ReplacePanel({ deviceId, name, platform, onDone, onCancel }: { deviceId: string; name: string; platform: string; onDone: (msg: string) => void; onCancel: () => void }) {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [form, setForm] = useState<ReplaceForm>({ method: "token", serial: "", retireOld: "wipe_on_contact", overlapDays: 7, hours: 72 });
   const [started, setStarted] = useState<Started | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [show, setShow] = useState(false);
+  const [typed, setTyped] = useState("");
 
   useEffect(() => {
     api
       .get<Preview>(`/devices/${deviceId}/replace/preview`)
       .then((p) => {
         setPreview(p);
-        // The Windows, Linux and FreeBSD agents answer a wipe with "unsupported".
+        // A computer is erased only when the admin picks it.
         if (platform !== "android" || !p.retire_old.includes("wipe_on_contact")) setForm((f) => ({ ...f, retireOld: "retire" }));
       })
       .catch((e) => setErr(e instanceof Error ? e.message : String(e)));
   }, [deviceId, platform]);
 
-  const problem = replaceProblem(form);
+  // Erasing a computer is confirmed by typing its name (docs/design/erase-windows-and-linux-devices.md).
+  const erasesComputer = platform !== "android" && form.retireOld !== "retire";
+  const needsProfile = !!preview?.needs_boot_profile;
+  const problem = replaceProblem(form) ?? (erasesComputer ? eraseProblem(name, typed, needsProfile, form.profileId ?? "") : null);
   const go = async () => {
-    if (form.retireOld !== "retire" && !confirm(t("The old device will be erased. Go ahead?"))) return;
+    if (form.retireOld !== "retire" && !erasesComputer && !confirm(t("The old device will be erased. Go ahead?"))) return;
     setBusy(true);
     setErr(null);
     try {
@@ -221,6 +230,12 @@ export function ReplacePanel({ deviceId, platform, onDone, onCancel }: { deviceI
             <label>
               {t("Days")} <input type="number" min={1} max={90} value={form.overlapDays} onChange={(e) => setForm({ ...form, overlapDays: Number(e.target.value) })} />
             </label>
+          )}
+          {erasesComputer && (
+            <>
+              <p className="muted">{eraseWords(needsProfile ? "linux_reinstall" : "windows_reset")}</p>
+              <EraseConfirm name={name} typed={typed} onTyped={setTyped} needsProfile={needsProfile} profileId={form.profileId ?? ""} onProfile={(profileId) => setForm({ ...form, profileId })} />
+            </>
           )}
         </fieldset>
           <label>

@@ -203,12 +203,13 @@ pub async fn deny(
 /// The settings whose app the App Store on devices shows with its icon: offered apps, and those
 /// the policy installs or upgrades by itself (owner, 26 Dec 2026: with their icon also before they
 /// are installed).
-pub(crate) const WITH_ICON: [&str; 8] = [
+pub(crate) const WITH_ICON: [&str; 9] = [
     "desktop.store_app@1",
     "android.applications@1",
     "desktop.applications@1",
     "desktop.app_upgrade@1",
     "windows.archive_app@1",
+    "windows.msix_app@1",
     "windows.vm_guest_app@1",
     "linux.apk_package@1",
     "freebsd.pkg_package@1",

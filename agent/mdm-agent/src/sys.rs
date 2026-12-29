@@ -130,14 +130,25 @@ pub enum SvcChange {
 /// A Windows shortcut (`.lnk`) the agent makes (web apps, contract §28.4): `arguments` is one
 /// string already quoted by the caller; `app_user_model_id` groups the window under its own
 /// taskbar icon.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Shortcut {
     pub path: PathBuf,
     pub target: String,
     pub arguments: String,
+    /// Empty: the target's own.
     pub icon: PathBuf,
+    /// Empty: none.
     pub app_user_model_id: String,
     pub description: String,
+    /// These two are left out of the records of apps that don't use them.
+    #[serde(default, skip_serializing_if = "first_icon")]
+    pub icon_index: u16,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub working_dir: String,
+}
+
+fn first_icon(n: &u16) -> bool {
+    *n == 0
 }
 
 /// One person's desktop session (`crate::device_sso`, contract §41).
@@ -237,6 +248,10 @@ pub trait Sys: Send + Sync {
     fn exists(&self, path: &Path) -> bool {
         matches!(self.read(path), Ok(Some(_)))
     }
+    /// Waits for something another program is still doing. Tests don't wait.
+    fn pause(&self, time: std::time::Duration) {
+        std::thread::sleep(time);
+    }
     fn run(&self, program: &str, args: &[&str]) -> io::Result<Output>;
     /// Run a command that may leave a daemon behind (an rc.d `start`): its output goes through a
     /// temporary file instead of pipes, so a daemon that keeps the descriptors it inherited
@@ -259,6 +274,18 @@ pub trait Sys: Send + Sync {
     fn run_env(&self, program: &str, args: &[&str], env: &[(&str, &str)]) -> io::Result<Output> {
         let _ = (program, args, env);
         Err(io::Error::new(io::ErrorKind::Unsupported, "run_env"))
+    }
+    /// How this computer starts (crate::network_boot).
+    fn firmware(&self) -> mdm_core::network_boot::Firmware {
+        mdm_core::network_boot::Firmware::Unknown
+    }
+    /// The value of one of UEFI's own variables (`BootOrder`), without its attributes.
+    fn efi_var(&self, _name: &str) -> io::Result<Option<Vec<u8>>> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    /// Sets a UEFI variable, or removes it with `None`.
+    fn set_efi_var(&self, _name: &str, _value: Option<&[u8]>) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
     }
     /// Whether only administrators can change a program, the folders above it and its uninstall
     /// entry (crate::uninstall_guard); the error is written for the admin.
@@ -483,6 +510,10 @@ pub trait Sys: Send + Sync {
             "only on Windows",
         ))
     }
+    /// Windows 10 and later: every device, connected or not ([`crate::pnp_nodes`]).
+    fn pnp_nodes(&self) -> io::Result<Vec<crate::pnp_nodes::PnpNode>> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
     /// Windows: one service or driver (`None`: not installed) ([`crate::winsvc`]).
     fn svc_query(&self, _name: &str) -> io::Result<Option<SvcInfo>> {
         Err(io::Error::new(
@@ -684,6 +715,9 @@ impl Sys for OsSys {
     fn set_computer_name(&self, name: &str) -> io::Result<()> {
         crate::host_name::set_computer_name(name)
     }
+    fn pnp_nodes(&self) -> io::Result<Vec<crate::pnp_nodes::PnpNode>> {
+        crate::pnp_nodes::read()
+    }
     #[cfg(windows)]
     fn svc_query(&self, name: &str) -> io::Result<Option<SvcInfo>> {
         crate::winsvc::query(name)
@@ -695,6 +729,30 @@ impl Sys for OsSys {
     #[cfg(windows)]
     fn svc_change(&self, name: &str, change: &SvcChange) -> io::Result<()> {
         crate::winsvc::change(name, change)
+    }
+    #[cfg(windows)]
+    fn firmware(&self) -> mdm_core::network_boot::Firmware {
+        crate::network_boot::os::firmware()
+    }
+    #[cfg(windows)]
+    fn efi_var(&self, name: &str) -> io::Result<Option<Vec<u8>>> {
+        crate::network_boot::os::get(name)
+    }
+    #[cfg(windows)]
+    fn set_efi_var(&self, name: &str, value: Option<&[u8]>) -> io::Result<()> {
+        crate::network_boot::os::set(name, value)
+    }
+    #[cfg(target_os = "linux")]
+    fn firmware(&self) -> mdm_core::network_boot::Firmware {
+        crate::network_boot::os::firmware(&self.at(Path::new("/sys/firmware/efi")))
+    }
+    #[cfg(target_os = "linux")]
+    fn efi_var(&self, name: &str) -> io::Result<Option<Vec<u8>>> {
+        crate::network_boot::os::get(&self.at(Path::new("/sys/firmware/efi")), name)
+    }
+    #[cfg(target_os = "linux")]
+    fn set_efi_var(&self, name: &str, value: Option<&[u8]>) -> io::Result<()> {
+        crate::network_boot::os::set(&self.at(Path::new("/sys/firmware/efi")), name, value)
     }
     fn platform(&self) -> mdm_core::Platform {
         this_platform()
@@ -1191,6 +1249,12 @@ pub struct FakeSys {
     /// The Windows domain the PC is in, and the computer name set for the next start.
     pub domain: Mutex<Option<String>>,
     pub computer_name: Mutex<Option<String>>,
+    /// Windows devices, connected or not; `None`: they can't be read.
+    pub nodes: Mutex<Option<Vec<crate::pnp_nodes::PnpNode>>>,
+    /// UEFI variables by name; `None`: a legacy BIOS.
+    pub efi: Mutex<Option<BTreeMap<String, Vec<u8>>>>,
+    /// The firmware refuses to change its variables.
+    pub efi_locked: Mutex<bool>,
     /// Programs ordinary users can change ([`Sys::admins_only`]).
     pub changeable: Mutex<Vec<String>>,
 }
@@ -1244,12 +1308,15 @@ impl FakeSys {
             signed_in: Default::default(),
             os_sessions: Default::default(),
             desktops: Default::default(),
+            efi: Default::default(),
+            efi_locked: Default::default(),
             charge: Default::default(),
             closed: Default::default(),
             dir_links: Default::default(),
             busy: Default::default(),
             domain: Default::default(),
             computer_name: Default::default(),
+            nodes: Default::default(),
             changeable: Default::default(),
         }
     }
@@ -1300,6 +1367,34 @@ impl FakeSys {
 }
 
 impl Sys for FakeSys {
+    fn pause(&self, time: std::time::Duration) {
+        self.commands
+            .lock()
+            .unwrap()
+            .push(format!("pause {}", time.as_secs()));
+    }
+    fn firmware(&self) -> mdm_core::network_boot::Firmware {
+        match *self.efi.lock().unwrap() {
+            Some(_) => mdm_core::network_boot::Firmware::Uefi,
+            None => mdm_core::network_boot::Firmware::Bios,
+        }
+    }
+    fn efi_var(&self, name: &str) -> io::Result<Option<Vec<u8>>> {
+        let vars = self.efi.lock().unwrap();
+        Ok(vars.as_ref().and_then(|v| v.get(name).cloned()))
+    }
+    fn set_efi_var(&self, name: &str, value: Option<&[u8]>) -> io::Result<()> {
+        if *self.efi_locked.lock().unwrap() {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let mut vars = self.efi.lock().unwrap();
+        let vars = vars.as_mut().ok_or(io::ErrorKind::Unsupported)?;
+        match value {
+            Some(v) => vars.insert(name.into(), v.to_vec()),
+            None => vars.remove(name),
+        };
+        Ok(())
+    }
     fn admins_only(&self, program: &str, _entry: &str) -> Result<(), String> {
         if self.changeable.lock().unwrap().iter().any(|p| p == program) {
             return Err(format!("ordinary users can change {program}"));
@@ -1326,6 +1421,10 @@ impl Sys for FakeSys {
     }
     fn platform(&self) -> mdm_core::Platform {
         self.platform
+    }
+    fn pnp_nodes(&self) -> io::Result<Vec<crate::pnp_nodes::PnpNode>> {
+        let l = self.nodes.lock().unwrap().clone();
+        l.ok_or_else(|| io::ErrorKind::Unsupported.into())
     }
     fn joined_domain(&self) -> io::Result<Option<String>> {
         Ok(self.domain.lock().unwrap().clone())

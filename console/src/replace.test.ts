@@ -25,6 +25,10 @@ describe("replace device form", () => {
       expires_in_hours: 24,
     });
   });
+  it("names the boot profile only when the old computer is erased", () => {
+    expect(replaceBody({ ...base, profileId: "p1" }).boot_profile_id).toBe("p1");
+    expect(replaceBody({ ...base, retireOld: "retire", profileId: "p1" }).boot_profile_id).toBeUndefined();
+  });
   it("offers what the status allows, and nothing for one it doesn't know", () => {
     expect(openActions("waiting_approval")).toEqual(["approve", "deny", "cancel"]);
     expect(openActions("approved")).toEqual(["start", "cancel"]);

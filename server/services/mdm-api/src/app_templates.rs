@@ -9,13 +9,20 @@
 //! to the template's policy as `desktop.store_app@1` and assigns that policy to the group, so
 //! users find it in the App Store. Nothing new reaches devices: older agents already know the
 //! setting type.
+//!
+//! Templates an admin made (`own_app_templates.rs`) are listed, read and applied here like the
+//! built-in ones; what a group got from one is kept as it was applied, so changing or deleting the
+//! template changes nothing for the group.
 
 use crate::AppState;
 use axum::{
     extract::{Path, State},
     Json,
 };
-use mdm_db::{app_discovery, app_templates as db, app_updates, audit, groups, policies};
+use mdm_db::{
+    app_discovery, app_templates as db, app_updates, audit, groups, own_app_templates as own_db,
+    policies,
+};
 use mdm_feeds::FeedKind;
 use mdm_http::{ApiError, ApiResult};
 use serde::{Deserialize, Serialize};
@@ -34,10 +41,13 @@ const SYSTEM: &str = "system";
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AppTemplate {
     pub app_template_format: u32,
+    /// The file name of a built-in template; `own-...` for one an admin made.
+    #[serde(default)]
     pub id: String,
     pub name: String,
     pub category: String,
-    /// `open_source` (every app OSI-licensed) or `freeware` (free of charge).
+    /// `open_source` (every app OSI-licensed), `freeware` (free of charge) or, for own templates,
+    /// `other` (licences of any kind).
     pub licensing: String,
     pub description: String,
     pub apps: Vec<TemplateApp>,
@@ -57,6 +67,10 @@ pub struct TemplateApp {
     pub windows: Option<WindowsRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub linux: Option<LinuxRef>,
+    /// Feeds to take the app from, in order: IDs of feed presets, or names of this server's
+    /// feeds. They count for packages of their kind; empty = any feed of the kind.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub feeds: Vec<String>,
     /// The app is a shared runtime: these packages are installed (`desktop.runtime@1`), each on
     /// the releases it names, instead of being offered in the App Store.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -71,7 +85,7 @@ pub struct TemplateApp {
 /// devices it is for.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct TemplateRuntime {
-    /// Unique over all templates; the setting is `tpl-<key>`.
+    /// Unique over all built-in templates; the setting is `tpl-<key>`.
     pub key: String,
     pub name: String,
     pub source: Source,
@@ -90,21 +104,25 @@ pub struct TemplateRuntime {
 }
 
 /// A package to track for a template app.
-struct Package<'a> {
-    source: Source,
-    id: &'a str,
-    runtime: Option<&'a TemplateRuntime>,
+pub(crate) struct Package<'a> {
+    pub(crate) source: Source,
+    pub(crate) id: &'a str,
+    pub(crate) runtime: Option<&'a TemplateRuntime>,
 }
 
 impl Package<'_> {
-    fn variant(&self) -> &str {
+    pub(crate) fn variant(&self) -> &str {
         self.runtime.map_or("", |r| &r.variant)
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+/// One of the two; the built-in templates name winget packages only.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct WindowsRef {
-    pub winget: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub winget: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chocolatey: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -134,13 +152,19 @@ impl Source {
             Source::Dnf => "dnf",
         }
     }
-    fn platform(self) -> &'static str {
+    pub(crate) fn platform(self) -> &'static str {
         match self {
             Source::Winget | Source::Chocolatey => "windows",
             Source::Apt | Source::Dnf => "linux",
         }
     }
-    fn takes(self, kind: FeedKind) -> bool {
+    /// The source a feed of this kind is; `None` for kinds templates don't use.
+    pub(crate) fn of(kind: FeedKind) -> Option<Source> {
+        [Source::Winget, Source::Chocolatey, Source::Apt, Source::Dnf]
+            .into_iter()
+            .find(|s| s.takes(kind))
+    }
+    pub(crate) fn takes(self, kind: FeedKind) -> bool {
         match self {
             Source::Winget => matches!(kind, FeedKind::WingetGithub | FeedKind::WingetRest),
             Source::Chocolatey => matches!(kind, FeedKind::NugetV2 | FeedKind::NugetV3),
@@ -160,7 +184,7 @@ impl Source {
 
 impl TemplateApp {
     /// Every (feed kind, package) the app needs.
-    fn packages(&self) -> Vec<Package<'_>> {
+    pub(crate) fn packages(&self) -> Vec<Package<'_>> {
         let plain = |source, id| Package {
             source,
             id,
@@ -168,7 +192,8 @@ impl TemplateApp {
         };
         let mut out = Vec::new();
         if let Some(w) = &self.windows {
-            out.push(plain(Source::Winget, &w.winget));
+            out.extend(w.winget.iter().map(|p| plain(Source::Winget, p)));
+            out.extend(w.chocolatey.iter().map(|p| plain(Source::Chocolatey, p)));
         }
         if let Some(l) = &self.linux {
             out.extend(l.apt.iter().map(|p| plain(Source::Apt, p)));
@@ -194,7 +219,7 @@ impl TemplateApp {
 }
 
 impl AppTemplate {
-    fn installs(&self) -> bool {
+    pub(crate) fn installs(&self) -> bool {
         self.apps.iter().any(|a| !a.runtimes.is_empty())
     }
 }
@@ -219,21 +244,31 @@ pub fn embedded() -> Arc<Vec<AppTemplate>> {
     .clone()
 }
 
-fn templates(st: &AppState) -> Arc<Vec<AppTemplate>> {
+/// The built-in templates.
+pub(crate) fn templates(st: &AppState) -> Arc<Vec<AppTemplate>> {
     st.app_templates.clone().unwrap_or_else(embedded)
 }
 
-fn find(st: &AppState, id: &str) -> ApiResult<AppTemplate> {
+/// A template by ID, with its revision when an admin made it.
+pub(crate) async fn find(st: &AppState, id: &str) -> ApiResult<(AppTemplate, Option<i64>)> {
+    if crate::own_app_templates::is_own(id) {
+        let row = own_db::get(&st.pool, st.tenant_id, id)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        let revision = row.revision;
+        return Ok((crate::own_app_templates::parsed(row)?, Some(revision)));
+    }
     templates(st)
         .iter()
         .find(|t| t.id == id)
         .cloned()
+        .map(|t| (t, None))
         .ok_or(ApiError::NotFound)
 }
 
 /// The site's feed made from a preset: the same address (and suite, for apt), whatever it is
 /// called now.
-fn is_preset(f: &app_updates::Feed, p: &mdm_feeds::presets::Preset) -> bool {
+pub(crate) fn is_preset(f: &app_updates::Feed, p: &mdm_feeds::presets::Preset) -> bool {
     let url = |u: &str| u.trim_end_matches('/').to_ascii_lowercase();
     f.kind == p.kind
         && url(&f.url) == url(&p.url)
@@ -254,39 +289,67 @@ pub struct TemplateSummary {
     preview: usize,
     /// Its apps are runtimes: installed on the group's devices, not offered in the App Store.
     installs: bool,
+    /// An admin made it; a built-in template can only be copied.
+    own: bool,
+    /// Own templates: the revision (`If-Match` when changing it), and who changed it last.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    revision: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    updated_by: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    updated_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
-/// `GET /api/v1/app-templates`: every template with its counts (not the app lists).
+impl TemplateSummary {
+    fn of(t: &AppTemplate) -> TemplateSummary {
+        let count = |f: &dyn Fn(&TemplateApp) -> bool| t.apps.iter().filter(|a| f(a)).count();
+        TemplateSummary {
+            apps: t.apps.len(),
+            windows: count(&|a| a.runs_on("windows")),
+            linux: count(&|a| a.runs_on("linux")),
+            preview: count(&|a| a.maturity.is_some()),
+            installs: t.installs(),
+            id: t.id.clone(),
+            name: t.name.clone(),
+            category: t.category.clone(),
+            licensing: t.licensing.clone(),
+            description: t.description.clone(),
+            own: false,
+            revision: None,
+            updated_by: None,
+            updated_at: None,
+        }
+    }
+
+    pub(crate) fn own(row: own_db::OwnTemplate) -> ApiResult<TemplateSummary> {
+        let (revision, by, at) = (row.revision, row.updated_by.clone(), row.updated_at);
+        Ok(TemplateSummary {
+            own: true,
+            revision: Some(revision),
+            updated_by: Some(by),
+            updated_at: Some(at),
+            ..TemplateSummary::of(&crate::own_app_templates::parsed(row)?)
+        })
+    }
+}
+
+/// `GET /api/v1/app-templates`: every template with its counts (not the app lists), the built-in
+/// ones first.
 pub async fn list(State(st): State<AppState>) -> ApiResult<Json<Vec<TemplateSummary>>> {
-    Ok(Json(
-        templates(&st)
-            .iter()
-            .map(|t| {
-                let count =
-                    |f: &dyn Fn(&TemplateApp) -> bool| t.apps.iter().filter(|a| f(a)).count();
-                TemplateSummary {
-                    apps: t.apps.len(),
-                    windows: count(&|a| a.runs_on("windows")),
-                    linux: count(&|a| a.runs_on("linux")),
-                    preview: count(&|a| a.maturity.is_some()),
-                    installs: t.installs(),
-                    id: t.id.clone(),
-                    name: t.name.clone(),
-                    category: t.category.clone(),
-                    licensing: t.licensing.clone(),
-                    description: t.description.clone(),
-                }
-            })
-            .collect(),
-    ))
+    let mut out: Vec<TemplateSummary> = templates(&st).iter().map(TemplateSummary::of).collect();
+    for row in own_db::list(&st.pool, st.tenant_id).await? {
+        out.push(TemplateSummary::own(row)?);
+    }
+    Ok(Json(out))
 }
 
-/// `GET /api/v1/app-templates/{id}`: the template with every app.
+/// `GET /api/v1/app-templates/{id}`: the template with every app. The answer is also the file to
+/// share it with (`POST /api/v1/app-templates/import`).
 pub async fn get(
     State(st): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<AppTemplate>> {
-    Ok(Json(find(&st, &id)?))
+    Ok(Json(find(&st, &id).await?.0))
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -363,7 +426,7 @@ pub async fn apply(
             });
         }
     }
-    let t = find(&st, &id)?;
+    let (t, revision) = find(&st, &id).await?;
     let group_name = groups::list(&st.pool, st.tenant_id)
         .await?
         .into_iter()
@@ -450,6 +513,8 @@ pub async fn apply(
 
     let actor = crate::rbac::actor();
     let mut results = Vec::new();
+    // The apps a package was found for (own templates: what the group got).
+    let mut taken: BTreeSet<&str> = BTreeSet::new();
     // (source id, app key) to record, and (platform, app key, source id, name, publisher) links.
     let mut to_record: Vec<(Uuid, String)> = Vec::new();
     let mut to_link: Vec<(String, String, Uuid, String, Option<String>)> = Vec::new();
@@ -469,26 +534,15 @@ pub async fn apply(
             }
             let mut r = json!({"key": app.key, "name": name, "platform": src.platform(),
                                "source": src.name(), "package_id": pkg});
-            let named = p.runtime.map_or(&[][..], |r| &r.feeds);
-            // In the order of the presets the runtime names; without any, the site's order.
-            let candidates: Vec<&app_updates::Feed> = if named.is_empty() {
-                feeds[&src].iter().collect()
-            } else {
-                named
-                    .iter()
-                    .filter_map(|id| presets.iter().find(|x| x.id == *id))
-                    .flat_map(|x| feeds[&src].iter().filter(move |f| is_preset(f, x)))
-                    .collect()
+            let named: &[String] = match p.runtime {
+                Some(r) => &r.feeds,
+                None => &app.feeds,
             };
+            let (candidates, missing) = feeds_for(src, named, &feeds[&src], &all_feeds, &presets);
             if candidates.is_empty() {
                 r["result"] = json!("no_feed");
-                if !named.is_empty() {
-                    let names: Vec<&str> = presets
-                        .iter()
-                        .filter(|x| named.contains(&x.id))
-                        .map(|x| x.name.as_str())
-                        .collect();
-                    r["error"] = json!(format!("needs the feed {}", names.join(" or ")));
+                if !missing.is_empty() {
+                    r["error"] = json!(format!("needs the feed {}", missing.join(" or ")));
                 }
                 results.push(r);
                 continue;
@@ -614,6 +668,7 @@ pub async fn apply(
             r["installed_linked"] = json!(links);
             if let Some(sid) = source_id {
                 to_record.push((sid, p.runtime.map_or(&app.key, |r| &r.key).clone()));
+                taken.insert(&app.key);
             }
             results.push(r);
         }
@@ -690,6 +745,12 @@ pub async fn apply(
                     created_by: actor.clone(),
                     created_at: chrono::Utc::now(),
                 },
+            )
+            .await?;
+        }
+        if let Some(revision) = revision {
+            crate::own_app_templates::keep_applied(
+                &mut tx, &st, &t, revision, b.group_id, &taken, &actor,
             )
             .await?;
         }
@@ -807,28 +868,34 @@ pub async fn offer_approved(st: &AppState) -> ApiResult<usize> {
         if !approved {
             continue;
         }
-        let setting_id = format!("tpl-{}", item.app_key);
-        let all = templates(st);
-        let template = all.iter().find(|t| t.id == item.template_id);
-        let category = template.map(|t| store_category(&t.category));
-        // A runtime is installed where its release fits; everything else is offered.
-        let runtime = template
-            .into_iter()
-            .flat_map(|t| &t.apps)
-            .flat_map(|a| &a.runtimes)
-            .find(|r| r.key == item.app_key);
+        // How to put the app into the policy; own templates as they were when applied.
+        let Some(how) = how_to_offer(st, item).await? else {
+            let mut conn = st.pool.acquire().await?;
+            db::mark(
+                &mut conn,
+                st.tenant_id,
+                item.group_id,
+                item.source_id,
+                "failed",
+                Some("the template was applied again with another package for this app"),
+            )
+            .await?;
+            continue;
+        };
+        let setting_id = free_setting_id(st, item.policy_id, how.setting_id).await?;
         let res = crate::app_discovery::add_app_setting(
             st,
             item.source_id,
             item.policy_id,
-            if runtime.is_some() {
+            if how.runtime.is_some() {
                 "runtime"
             } else {
                 "store"
             },
             Some(setting_id),
-            category,
-            runtime.map(|r| &r.runtime),
+            how.category.as_deref(),
+            how.runtime.as_ref(),
+            false,
             SYSTEM,
         )
         .await;
@@ -881,6 +948,126 @@ pub async fn offer_approved(st: &AppState) -> ApiResult<usize> {
     }
     Ok(offered)
 }
+
+/// The feeds a package may come from, in the order the template names them; without any of its
+/// kind, the site's order. Also the names of those this server doesn't have or doesn't use.
+fn feeds_for<'a>(
+    src: Source,
+    named: &[String],
+    site: &'a [app_updates::Feed],
+    all: &[app_updates::Feed],
+    presets: &[mdm_feeds::presets::Preset],
+) -> (Vec<&'a app_updates::Feed>, Vec<String>) {
+    let mut found: Vec<&app_updates::Feed> = Vec::new();
+    let mut missing = Vec::new();
+    // Whether a named feed is (or may be) of this kind; feeds of other kinds say nothing here.
+    let mut limits = false;
+    for n in named {
+        let (hits, name): (Vec<&app_updates::Feed>, &str) =
+            if let Some(p) = presets.iter().find(|p| p.id == *n) {
+                if !src.takes(FeedKind::parse(&p.kind)) {
+                    continue;
+                }
+                let hits = site.iter().filter(|f| is_preset(f, p)).collect();
+                (hits, p.name.as_str())
+            } else {
+                if all
+                    .iter()
+                    .any(|f| f.name == *n && !src.takes(FeedKind::parse(&f.kind)))
+                {
+                    continue;
+                }
+                (site.iter().filter(|f| f.name == *n).collect(), n.as_str())
+            };
+        limits = true;
+        if hits.is_empty() {
+            missing.push(name.to_string());
+        }
+        for f in hits {
+            if !found.iter().any(|x| x.id == f.id) {
+                found.push(f);
+            }
+        }
+    }
+    if limits {
+        (found, missing)
+    } else {
+        (site.iter().collect(), vec![])
+    }
+}
+
+/// How a waiting template app goes into its policy.
+struct Offer {
+    setting_id: String,
+    category: Option<String>,
+    /// A runtime is installed where its release fits; everything else is offered.
+    runtime: Option<mdm_core::runtimes::Runtime>,
+}
+
+/// `None`: an own template was applied again with another package under the same key, so what this
+/// one was is no longer known.
+async fn how_to_offer(st: &AppState, item: &db::Item) -> ApiResult<Option<Offer>> {
+    if crate::own_app_templates::is_own(&item.template_id) {
+        return Ok(crate::own_app_templates::offered_as(st, item).await?.map(
+            |(category, runtime)| Offer {
+                // Built-in templates share app keys on purpose; own ones may use a key for
+                // another app, so theirs name the template too.
+                setting_id: format!("tpl-{}-{}", item.template_id, item.app_key),
+                category,
+                runtime,
+            },
+        ));
+    }
+    let all = templates(st);
+    let template = all.iter().find(|t| t.id == item.template_id);
+    Ok(Some(Offer {
+        setting_id: format!("tpl-{}", item.app_key),
+        category: template.map(|t| store_category(&t.category).to_string()),
+        runtime: template
+            .into_iter()
+            .flat_map(|t| &t.apps)
+            .flat_map(|a| &a.runtimes)
+            .find(|r| r.key == item.app_key)
+            .map(|r| r.runtime.clone()),
+    }))
+}
+
+/// An ID the policy's newest version has no setting with. An app has one tracked package per
+/// platform and sometimes several (`clang`, `lld`, `llvm`), all under one key.
+async fn free_setting_id(st: &AppState, policy_id: Uuid, base: String) -> ApiResult<String> {
+    let latest = policies::versions(&st.pool, st.tenant_id, policy_id)
+        .await?
+        .into_iter()
+        .next();
+    let settings = match latest {
+        Some(v) => crate::app_updates::payload_of(&v.envelope)?.settings,
+        None => vec![],
+    };
+    let mut id = base.clone();
+    let mut n = 2;
+    while settings.iter().any(|s| s.id == id) {
+        id = format!("{base}-{n}");
+        n += 1;
+    }
+    Ok(id)
+}
+
+/// The categories templates are filed under. Own templates also have `other`: their apps keep
+/// the category they have in the catalog.
+pub const CATEGORIES: &[&str] = &[
+    "ai",
+    "containers",
+    "development",
+    "engineering",
+    "entertainment",
+    "games",
+    "graphics",
+    "it_admin",
+    "media",
+    "office",
+    "runtimes",
+    "science",
+];
 
 /// The store category (`desktop.store_app@1` `category`, shown to people as written) of a
 /// template category: English words the stores' icons map to their kind
@@ -962,6 +1149,9 @@ mod tests {
                 ["open_source", "freeware"].contains(&t.licensing.as_str()),
                 "{file}"
             );
+            // Own templates (own_app_templates.rs) have this prefix, so they never collide.
+            assert!(!crate::own_app_templates::is_own(&t.id), "{file}");
+            assert!(CATEGORIES.contains(&t.category.as_str()), "{file}");
             assert!(
                 !t.name.is_empty() && !t.description.is_empty() && !t.apps.is_empty(),
                 "{file}"
@@ -1007,8 +1197,8 @@ mod tests {
         }
     }
 
-    /// Runtime keys are unique over every template (they name settings), each package names feed
-    /// presets that exist, and the setting it makes is for the platform of its source.
+    /// Runtime keys are unique over every template (they name settings); the rest is what own
+    /// templates are held to as well.
     fn check_runtimes(file: &str, a: &TemplateApp) {
         let presets = mdm_feeds::presets::all();
         for r in &a.runtimes {
@@ -1019,33 +1209,8 @@ mod tests {
                 .filter(|x| x.key == r.key)
                 .count();
             assert_eq!(same, 1, "{file}: {} twice", r.key);
-            assert_ne!(
-                r.runtime.runtime,
-                mdm_core::runtimes::Kind::Unknown,
-                "{file}: {}",
-                r.key
-            );
-            assert!(
-                !r.runtime.os.is_empty(),
-                "{file}: {} names no release",
-                r.key
-            );
-            let windows = r.source.platform() == "windows";
-            assert!(
-                r.runtime.os.iter().all(|o| (o.id == "windows") == windows),
-                "{file}: {}",
-                r.key
-            );
-            assert!(windows || !r.feeds.is_empty(), "{file}: {}", r.key);
-            for f in &r.feeds {
-                let p = presets
-                    .iter()
-                    .find(|p| p.id == *f)
-                    .unwrap_or_else(|| panic!("{file}: no feed preset {f}"));
-                assert!(r.source.takes(FeedKind::parse(&p.kind)), "{file}: {f}");
-            }
-            let framework = r.runtime.runtime == mdm_core::runtimes::Kind::DotnetFramework;
-            assert_eq!(r.runtime.release.is_some(), framework, "{file}: {}", r.key);
+            let problem = crate::own_app_templates::runtime_problem(r, &presets);
+            assert_eq!(problem, None, "{file}: {}", r.key);
         }
     }
 
@@ -1079,6 +1244,7 @@ mod tests {
             group: "g".into(),
             windows: None,
             linux: None,
+            feeds: vec![],
             runtimes: vec![],
             maturity: None,
             note: None,

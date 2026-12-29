@@ -3,7 +3,7 @@
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 import { describe, expect, it } from "vitest";
 import { archiveValue, below, twice, type Row } from "./archiveApps";
-import { isArchive, settingTypeOf } from "./appUpdates";
+import { isArchive, isMsix, settingTypeOf } from "./appUpdates";
 
 const rows: Row[] = [
   { path: "app-1.0/bin/tool.exe", name: "tool", command: true, shortcut: false },
@@ -31,5 +31,9 @@ describe("apps without an installer", () => {
     expect(isArchive({ format: "msi" })).toBe(false);
     expect(settingTypeOf("winget", { kind: "zip", folder: "tool" })).toBe("windows.archive_app@1");
     expect(settingTypeOf("winget", { format: "msi" })).toBe("desktop.applications@1");
+    const msix = { kind: "bundle", package_family_name: "A.B_8wekyb3d8bbwe" };
+    expect(isArchive(msix)).toBe(false);
+    expect(isMsix(msix)).toBe(true);
+    expect(settingTypeOf("winget", msix)).toBe("windows.msix_app@1");
   });
 });

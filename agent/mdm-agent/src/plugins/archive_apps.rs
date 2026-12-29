@@ -220,6 +220,7 @@ fn wanted(s: &Spec, dir: &str) -> Wanted {
             icon: at(&current, &c.path).into(),
             app_user_model_id: format!("MyDM.App.{}", s.folder),
             description: s.name.clone(),
+            ..Default::default()
         })
         .collect();
     let text = |t: &str| RegValue::String(t.to_string());

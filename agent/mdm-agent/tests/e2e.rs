@@ -344,27 +344,33 @@ async fn linux_agent_end_to_end(_: PgPoolOptions, connect: PgConnectOptions) {
     let r = agent::round(&store, &sys, &plugins).await.unwrap();
     assert!(r.commands_run.is_empty(), "never run twice");
 
-    // A wipe is not available on desktops yet: reported unsupported, nothing run.
-    admin(
+    // This computer doesn't start with GRUB, so it can't be erased: the server refuses the wipe
+    // and the device never hears of it (contract §53; `tests/erase.rs` has the ones that can).
+    let (s, v) = admin(
         &api,
         Method::POST,
         &format!("/api/v1/devices/{}/commands", st.device_id),
         Some(json!({"type": "wipe"})),
     )
     .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
     let n = sys.ran().len();
     let r = agent::round(&store, &sys, &plugins).await.unwrap();
-    assert_eq!(
-        r.commands_run,
-        vec![(CommandType::Wipe, CommandStatus::Unsupported)]
-    );
-    // Only the look at the installed packages that ends every round (mdm_agent::provenance).
+    assert!(r.commands_run.is_empty(), "{:?}", r.commands_run);
+    // Only the look at the installed packages that ends every round (mdm_agent::provenance), and
+    // whether this is a container (mdm_agent::network_boot): once per run of a real agent, in
+    // every round of a test.
     let ran: Vec<String> = sys.ran()[n..]
         .iter()
         .filter(|c| {
-            !["dpkg-query -W ", "rpm -qa ", "opkg list-installed"]
-                .iter()
-                .any(|q| c.starts_with(q))
+            ![
+                "dpkg-query -W ",
+                "rpm -qa ",
+                "opkg list-installed",
+                "systemd-detect-virt ",
+            ]
+            .iter()
+            .any(|q| c.starts_with(q))
         })
         .cloned()
         .collect();
@@ -1635,6 +1641,10 @@ async fn desktop_app_store_installs_on_request(_: PgPoolOptions, connect: PgConn
     // Icons by kind (`kind:<name>`): any known name, nothing for others.
     assert!(local
         .answer(r#"{"v":1,"op":"store_icon","id":"kind:install"}"#)
+        .icon
+        .is_some());
+    assert!(local
+        .answer(r#"{"v":1,"op":"store_icon","id":"kind:mail/communication"}"#)
         .icon
         .is_some());
     assert!(local

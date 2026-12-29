@@ -10,6 +10,7 @@
 //! branding endpoint for the sign-in page.
 
 use crate::answers::Items;
+use crate::{key_approval, role_approval};
 use crate::{rbac, AppState};
 use axum::{
     extract::{Path, Query, State},
@@ -237,6 +238,14 @@ fn plan(st: &AppState, values: &Map<String, Value>) -> ApiResult<Vec<(&'static r
     Ok(plan)
 }
 
+/// Whether the plan switches automatic agent releases on.
+fn turns_on_auto_release(current: &Values, plan: &[(&'static reg::Def, Change)]) -> bool {
+    !current.bool(reg::AUTO_RELEASE)
+        && plan.iter().any(|(d, c)| {
+            d.key == reg::AUTO_RELEASE && matches!(c, Change::Value(v) if v.as_bool() == Some(true))
+        })
+}
+
 /// Write planned changes inside `tx`, each audited. `Err(key)` when `key` changed since the
 /// version in `versions` (the caller rolls back).
 async fn write(
@@ -345,11 +354,23 @@ pub async fn change(
     mdm_http::check_len("reason", reason, 500)?;
     let plan = plan(st, values)?;
     let actor = rbac::actor();
+    let owners = role_approval::Owners::load(st).await?;
     let mut tx = st.pool.begin().await?;
     let current = reg::load_for_update(&mut tx, st.tenant_id).await?;
     crate::windows_update::check_change(st, &current, &plan)?;
-    let needs_second =
-        current.bool("settings.two_admin") && plan.iter().any(|(d, _)| d.edit == reg::Edit::Owner);
+    crate::agent_updates::check_auto_release(st, turns_on_auto_release(&current, &plan)).await?;
+    // Two settings can call for a second Owner by themselves: `keys.two_admin` and
+    // `roles.two_admin`. Turning either off needs one, even in a batch with the other.
+    let keys = key_approval::switching(st, &current, &plan).await?;
+    let roles = owners.switching(&current, &plan)?;
+    let off = keys == key_approval::Switch::Off || roles == role_approval::Switch::Off;
+    let off_alone =
+        keys == key_approval::Switch::OffAlone || roles == role_approval::Switch::OffAlone;
+    let needs_second = off
+        // The only Owner can always turn it off, so nobody is locked out.
+        || !(off_alone && plan.len() == 1)
+            && current.bool("settings.two_admin")
+            && plan.iter().any(|(d, _)| d.edit == reg::Edit::Owner);
     if needs_second {
         let mut changes = Map::new();
         let mut seen = Map::new();
@@ -458,6 +479,7 @@ pub async fn approve(
 ) -> ApiResult<Json<SettingsAnswer>> {
     crate::break_glass::refuse_as_second_admin(&st).await?;
     let actor = rbac::actor();
+    let owners = role_approval::Owners::load(&st).await?;
     let mut tx = st.pool.begin().await?;
     let r = open_request(&mut tx, &st, id).await?;
     if r.requested_by == actor {
@@ -478,6 +500,9 @@ pub async fn approve(
     let versions: BTreeMap<String, i32> =
         serde_json::from_value(r.versions.clone()).unwrap_or_default();
     crate::windows_update::check_change(&st, &current, &plan)?;
+    crate::agent_updates::check_auto_release(&st, turns_on_auto_release(&current, &plan)).await?;
+    key_approval::switching(&st, &current, &plan).await?;
+    owners.switching(&current, &plan)?;
     let windows_update = plan.iter().any(|(d, _)| {
         crate::windows_update::is_key(d.key) || crate::codesign::delivered_key(d.key)
     });
@@ -654,6 +679,10 @@ pub async fn import(
             Some("set by an environment variable on this server")
         } else if !rbac::grants(d.edit.permission()) {
             Some("your role may not change it")
+        } else if d.key == key_approval::TWO_ADMIN && raw == &json!(true) && !v.bool(d.key) {
+            key_approval::cannot_turn_on(&st).await?
+        } else if d.key == role_approval::TWO_ADMIN && raw == &json!(true) && !v.bool(d.key) {
+            role_approval::Owners::load(&st).await?.cannot_turn_on()
         } else {
             None
         };
@@ -732,40 +761,6 @@ pub async fn branding(State(st): State<AppState>) -> ApiResult<Json<Map<String, 
     Ok(Json(v.public()))
 }
 
-/// Re-seal secret settings made under an older KEK with the newest one (at start, audited).
-pub async fn rewrap_secrets(pool: &sqlx::PgPool, kek: &mdm_signer::Kek) -> anyhow::Result<usize> {
-    let mut n = 0;
-    for (tenant, key, sealed) in reg::sealed_secrets(pool).await? {
-        if !kek.needs_rewrap(&sealed) {
-            continue;
-        }
-        let aad = reg::secret_aad(tenant, &key);
-        let plain = match kek.open(&aad, &sealed) {
-            Ok(p) => p,
-            Err(e) => {
-                tracing::warn!(%tenant, %key, "can't re-wrap setting: {e}");
-                continue;
-            }
-        };
-        let new = kek.seal(&aad, &plain);
-        let mut tx = pool.begin().await?;
-        if reg::rewrap(&mut tx, tenant, &key, &sealed, &new).await? {
-            audit::append(
-                &mut tx,
-                tenant,
-                "system",
-                "setting.rewrapped",
-                &format!("setting:{key}"),
-                json!({"key": key, "kek_kid": kek.current_kid()}),
-            )
-            .await?;
-            n += 1;
-        }
-        tx.commit().await?;
-    }
-    Ok(n)
-}
-
 /// Configuration that stays in the environment (PLAN.md: infrastructure, secrets and addresses),
 /// shown read-only. Secrets are never shown: only whether they are set (and the KEK's key IDs).
 fn server_config(st: &AppState) -> Vec<EnvValue> {
@@ -809,11 +804,13 @@ fn server_config(st: &AppState) -> Vec<EnvValue> {
         ),
         ("MDM_CONTENT_DIR", "Content store directory", ""),
         ("MDM_CONSOLE_DIR", "Console files", ""),
+        ("MDM_APP_LOGOS_DIR", "Substitute app icons", ""),
         ("MDM_BIN_DIR", "Service binaries", ""),
         ("MDM_NETBOOT_URL", "Network boot address", ""),
         ("MDM_NETBOOT_DIR", "Network boot files", ""),
         ("MDM_BOOT_IMAGE_DIR", "Boot image folder", ""),
         ("MDM_NETBOOT_TFTP_LISTEN", "TFTP listener", ""),
+        ("MDM_NETBOOT_PROXYDHCP_LISTEN", "ProxyDHCP listener", ""),
     ];
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
     let item = |env: &'static str, title, note, value, secret| EnvValue {

@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-pub const DESKTOP_TYPES: [&str; 8] = [
+pub const DESKTOP_TYPES: [&str; 9] = [
     "desktop.applications@1",
     "desktop.store_app@1",
     "desktop.app_upgrade@1",
@@ -31,6 +31,7 @@ pub const DESKTOP_TYPES: [&str; 8] = [
     "windows.vm_guest_app@1",
     // Zip files don't say it: what the feed or the admin said stays.
     "windows.archive_app@1",
+    "windows.msix_app@1",
     // Alpine packages: the server doesn't read .apk files here, so the list staging wrote from
     // the signed index stays (cut to known names).
     "linux.apk_package@1",
@@ -52,6 +53,7 @@ fn read_desktop(path: &std::path::Path) -> Read {
     let info = mdm_pkginfo::inspect_path(path).ok()?;
     match info.format {
         "msi" | "deb" | "rpm" => Some(arch::list_for(info.architecture.as_deref())),
+        "msix" => info.msix.map(|m| m.architectures),
         _ => None,
     }
 }

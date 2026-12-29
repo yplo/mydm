@@ -66,6 +66,10 @@
     <h2>Backups</h2>
     <p class="sub" id="backup"></p>
   </section>
+  <section class="card warn" id="keyscard" hidden>
+    <h2>Keys</h2>
+    <p class="sub" id="keys"></p>
+  </section>
   <section class="card">
     <h2>Services</h2>
     <table><tbody id="services"></tbody></table>
@@ -106,6 +110,8 @@
     }
     $("backupcard").hidden = !s.backup_warning;
     $("backup").textContent = s.backup_warning || "";
+    $("keyscard").hidden = !s.keys_warning;
+    $("keys").textContent = s.keys_warning || "";
     $("services").innerHTML = s.services.map((x) => {
       const pill = x.failing ? '<span class="pill bad">failing</span>' : x.running ? '<span class="pill ok">running</span>' : '<span class="pill wait">starting</span>';
       const extra = x.restarts ? x.restarts + " restart" + (x.restarts === 1 ? "" : "s") : "";

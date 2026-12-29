@@ -220,6 +220,49 @@ pub async fn replace_counted(
     Ok(())
 }
 
+/// A package with a description, from any enabled feed.
+#[derive(Debug, Clone, FromRow, PartialEq)]
+pub struct Described {
+    pub feed_id: Uuid,
+    pub feed_name: String,
+    pub feed_kind: String,
+    pub feed_url: String,
+    pub package_id: String,
+    pub name: Option<String>,
+    pub description: String,
+}
+
+/// The names a feed may list an app called `name` under, for [`described`].
+pub fn listed_names(name: &str) -> [String; 2] {
+    let name = name.trim().to_lowercase();
+    // Chocolatey packages of an installer say so in their title.
+    let install = format!("{name} (install)");
+    [name, install]
+}
+
+/// The packages with a description that have one of `names` or `ids` (both in lower case).
+pub async fn described(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    names: &[String],
+    ids: &[String],
+) -> sqlx::Result<Vec<Described>> {
+    sqlx::query_as(
+        "SELECT p.feed_id, f.name AS feed_name, f.kind AS feed_kind, f.url AS feed_url, p.package_id,
+                p.name, p.description
+           FROM mdm_feed_packages_described($1, $2, $3) k
+           JOIN feed_packages p ON p.tenant_id = $1 AND p.feed_id = k.feed_id AND p.package_id = k.package_id
+           JOIN app_feeds f ON f.tenant_id = p.tenant_id AND f.id = p.feed_id AND f.enabled
+          WHERE p.description IS NOT NULL
+          ORDER BY f.name, f.id, length(p.package_id), p.package_id",
+    )
+    .bind(tenant_id)
+    .bind(names)
+    .bind(ids)
+    .fetch_all(pool)
+    .await
+}
+
 /// The stored category of a package: one of `mdm_core::store_icons::KINDS`, or `''` for none.
 pub fn category_of(section: Option<&str>, keywords: Option<&str>) -> &'static str {
     mdm_core::store_icons::kind_for_package(section, keywords).unwrap_or("")

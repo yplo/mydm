@@ -21,7 +21,7 @@ const DESKTOP: Record<string, AppMode> = {
   "desktop.app_upgrade@1": "upgrade",
   "desktop.store_app@1": "store",
 };
-const OWN_TYPE = ["linux.apk_package@1", "freebsd.pkg_package@1"];
+const OWN_TYPE = ["linux.apk_package@1", "freebsd.pkg_package@1", "windows.msix_app@1"];
 const ANDROID: Partial<Record<AppMode, string>> = { install: "FORCE_INSTALLED", store: "AVAILABLE", remove: "BLOCKED" };
 
 type Value = Record<string, unknown>;
@@ -54,6 +54,11 @@ export function withMode(s: Setting, mode: AppMode): Setting {
   if (OWN_TYPE.includes(s.type)) return { ...s, value: { ...v, action: mode } };
   delete v.action;
   delete v.detect;
+  // Only installing and upgrading change what is there already.
+  if (mode === "store" || mode === "remove") {
+    delete v.leave_manual_copies;
+    delete v.remove_user_copies;
+  }
   if (mode === "store") return { ...s, type: "desktop.store_app@1", value: v };
   if (mode === "upgrade") {
     delete v.uninstall_on_removal;
@@ -95,6 +100,29 @@ export function modeHint(m: AppMode): string {
   }
 }
 
+/** Whether a setting of this mode can leave copies alone that MyDM didn't install
+ * (docs/design/leave-manual-copies.md): only what installs or upgrades by itself changes them. */
+export const canLeave = (m: string | null): boolean => m === "install" || m === "upgrade";
+
+/** The setting with copies that MyDM didn't install left alone, or not. */
+export function withLeave(s: Setting, leave: boolean): Setting {
+  const v = { ...((s.value ?? {}) as Value) };
+  delete v.leave_manual_copies;
+  return { ...s, value: leave ? { ...v, leave_manual_copies: true } : v };
+}
+
+function LeaveCopies({ checked, onChange }: { checked: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <label className="leave-copies">
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      <span>
+        {t("Leave copies installed by hand alone")}
+        <span className="small-text muted mode-hint">{t("Where someone else installed the app, it stays as it is. Needs the newest MyDM agent; older ones still update it.")}</span>
+      </span>
+    </label>
+  );
+}
+
 /** What a device can hold when the policy arrives, for the table that compares the modes. */
 export const APP_CASES = ["missing", "older", "newer", "uninstalled"] as const;
 export type AppCase = (typeof APP_CASES)[number];
@@ -132,7 +160,7 @@ export function outcome(m: Compared, c: AppCase): string {
 }
 
 /** The modes side by side, the chosen one marked. */
-function ModeTable({ modes, value }: { modes: AppMode[]; value: string }) {
+function ModeTable({ modes, value, leave }: { modes: AppMode[]; value: string; leave: boolean }) {
   const shown = COMPARED.filter((m) => modes.includes(m));
   if (shown.length < 2) return null;
   const mark = (m: AppMode) => (m === value ? "chosen" : undefined);
@@ -164,13 +192,13 @@ function ModeTable({ modes, value }: { modes: AppMode[]; value: string }) {
           </tbody>
         </table>
       </div>
-      <p className="hint">{t("A copy that someone installed by hand is treated the same way. An app that may update itself keeps its newer version.")}</p>
+      <p className="hint">{leave ? t("This is for copies MyDM installed; others stay as they are. An app that may update itself keeps its newer version.") : t("A copy that someone installed by hand is treated the same way. An app that may update itself keeps its newer version.")}</p>
     </>
   );
 }
 
 /** The choice of a mode with what each does beside it, for the dialogs that add an app to a policy. */
-export function ModeChoice({ modes, value, onChange }: { modes: AppMode[]; value: string; onChange: (m: AppMode) => void }) {
+export function ModeChoice({ modes, value, onChange, leave, onLeave }: { modes: AppMode[]; value: string; onChange: (m: AppMode) => void; leave: boolean; /** Without it the choice isn't offered: the package's setting type has no such field. */ onLeave?: (on: boolean) => void }) {
   const name = useId();
   return (
     <fieldset className="choices">
@@ -184,7 +212,8 @@ export function ModeChoice({ modes, value, onChange }: { modes: AppMode[]; value
           </span>
         </label>
       ))}
-      <ModeTable modes={modes} value={value} />
+      <ModeTable modes={modes} value={value} leave={leave && canLeave(value)} />
+      {onLeave && canLeave(value) && <LeaveCopies checked={leave} onChange={onLeave} />}
     </fieldset>
   );
 }
@@ -225,6 +254,7 @@ export function PolicyAppRow({ s, app, state, fallback, onChange, onRemove, chil
           <Trash2 aria-hidden="true" />
         </button>
         {mode && <div className="small-text muted mode-hint">{modeHint(mode)}</div>}
+        {canLeave(mode) && DESKTOP[s.type] && <LeaveCopies checked={(s.value as Value | null)?.leave_manual_copies === true} onChange={(on) => onChange(withLeave(s, on))} />}
       </div>
       <details>
         <summary>{t("Advanced")}</summary>

@@ -349,6 +349,7 @@ fn shortcut(value: &Value, id: &str, exe: &str, engine: &str) -> Result<Shortcut
         icon: PathBuf::from(win_icon(value, id)),
         app_user_model_id: format!("MyDM.WebApp.{id}"),
         description: text(value, "description").unwrap_or_default().to_string(),
+        ..Default::default()
     })
 }
 

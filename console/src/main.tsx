@@ -21,7 +21,7 @@ import { forgetPicks } from "./selection";
 import { AboutPage } from "./about";
 import { ApiDocsPage } from "./apiDocsView";
 import { Audit, can, MyFactors, type Me } from "./access";
-import { Braces, Info, KeyRound, LogOut, Menu, MonitorSmartphone, X } from "lucide-react";
+import { Braces, Info, KeyRound, LogOut, Menu, MonitorSmartphone, SquareTerminal, X } from "lucide-react";
 import { loadBranding, productName, useBranding } from "./branding";
 import { fillRegionFromBrowser } from "./region";
 import { SettingsPage } from "./settings";
@@ -39,6 +39,7 @@ import { NAV, navPath, pageInfo, pageKey, visibleNav, setLinkPermissions } from 
 import { settingsRedirect } from "./settingsTree";
 import { NavTree, PartStrip } from "./sidebar";
 import { SignIn } from "./signin";
+import { CliSignInPage, CommandLines, keepForSignIn, takeAfterSignIn } from "./cliSignIn";
 import { FirstRunWizard, wizardInfo, type WizardInfo } from "./wizard";
 import { AdminTemplates } from "./admx";
 import { AppPage, AppsPage, AppUpdateRedirect, appsRedirect } from "./apps";
@@ -69,7 +70,7 @@ loadBranding().then((b) => {
   const m = window.location.hash.match(/^#\/auth\/(mdmses_[A-Za-z0-9_-]+)$/);
   if (m) {
     setToken(m[1]);
-    history.replaceState(null, "", window.location.pathname + "#/dashboard");
+    history.replaceState(null, "", window.location.pathname + `#/${takeAfterSignIn() ?? "dashboard"}`);
   }
 }
 
@@ -106,6 +107,9 @@ function App() {
   useEffect(() => {
     if (!signed) void wizardInfo().then(setWizard);
   }, [signed]);
+  useEffect(() => {
+    if (!signed) keepForSignIn(route);
+  }, [signed, route]);
   // Narrow screens: the navigation is a drawer opened from the top bar.
   const [menu, setMenu] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
@@ -174,6 +178,16 @@ function App() {
         <>
           <PageHeader icon={KeyRound} title={t("Your account")} subtitle={t("Your own sign-in steps: authenticator app, security key, hardware token and recovery codes.")} />
           {me?.impersonating ? <Note>{t("Return to your own account to see and change your sign-in steps.")}</Note> : <MyFactors />}
+          {!me?.impersonating && <CommandLines />}
+        </>
+      );
+      break;
+    case "command-line":
+      // `mydmctl login --sso` opens this address with its code.
+      body = (
+        <>
+          <PageHeader icon={SquareTerminal} title={t("Sign in the command line")} subtitle={t("mydmctl on a computer asks to be signed in with your account.")} />
+          {me && <CliSignInPage code={arg} own={!me.impersonating} go={go} />}
         </>
       );
       break;
@@ -194,7 +208,7 @@ function App() {
       );
       break;
     case "device":
-      body = <DeviceDetail id={arg} tab={route.split("/")[2]} canWipe={can(me, "device.wipe")} canAssign={can(me, "user.manage")} canSeeUsers={can(me, "user.view")} canResetFactors={can(me, "end_user.factors.manage")} canResetPasswords={can(me, "device.password_reset")} scriptPerms={scriptPerms(me)} canSeeSync={can(me, "user_sync.view")} canManageSync={can(me, "user_sync.manage")} canManageBoot={can(me, "boot.manage")} canLocate={can(me, "device.locate")} canLostMode={can(me, "device.lost_mode")} canSetup={can(me, "device.setup")} canReconnect={can(me, "device.reconnect")} canRename={can(me, "device.command")} canSeeRansomware={can(me, "ransomware.view")} canManageRansomware={can(me, "ransomware.manage")} canSeeUsb={can(me, "usb.view")} canManageUsb={can(me, "usb.manage")} go={go} />;
+      body = <DeviceDetail id={arg} tab={route.split("/")[2]} canWipe={can(me, "device.wipe")} canAssign={can(me, "user.manage")} canSeeUsers={can(me, "user.view")} canResetFactors={can(me, "end_user.factors.manage")} canResetPasswords={can(me, "device.password_reset")} scriptPerms={scriptPerms(me)} canSeeSync={can(me, "user_sync.view")} canManageSync={can(me, "user_sync.manage")} canManageBoot={can(me, "boot.manage")} canLocate={can(me, "device.locate")} canLostMode={can(me, "device.lost_mode")} canSetup={can(me, "device.setup")} canReconnect={can(me, "device.reconnect")} canRename={can(me, "device.command")} canSeeRansomware={can(me, "ransomware.view")} canManageRansomware={can(me, "ransomware.manage")} canSeeUsb={can(me, "usb.view")} canManageUsb={can(me, "usb.manage")} canCleanDrivers={can(me, "app.update.approve")} go={go} />;
       break;
     case "user-sync":
       body = <UserSyncPage query={route.split("?")[1]} canManage={can(me, "user_sync.manage")} canManageApps={can(me, "user_sync.manage_apps")} />;
@@ -293,11 +307,11 @@ function App() {
       body = <Devices go={go} route={route} />;
   }
   const nav = visibleNav(NAV, (p) => can(me, p));
-  const path = page === "about" || page === "account" ? [] : navPath(nav, route);
+  const path = page === "about" || page === "account" || page === "command-line" ? [] : navPath(nav, route);
   // A page the menu hides for want of permissions still has its title and its process diagram.
   const info = pageInfo(path.length ? path : navPath(NAV, route));
   // Detail pages (one device, one policy) carry their own title.
-  const header = page !== "device" && page !== "policy" && page !== "app-update" && page !== "app" && page !== "end-user" && page !== "account" && page !== "about" && page !== "api-docs";
+  const header = page !== "device" && page !== "policy" && page !== "app-update" && page !== "app" && page !== "end-user" && page !== "account" && page !== "command-line" && page !== "about" && page !== "api-docs";
   const who = me?.impersonating ? me.impersonating.username : me ? (me.actor.startsWith("user:") ? me.actor.slice(5) : me.actor.split(":")[0]) : "";
   return (
     <div className="shell">

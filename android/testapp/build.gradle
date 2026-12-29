@@ -13,7 +13,8 @@ android {
         // Lab runs that need several different apps (the app store screenshots) pass
         // -PtestappId=… -PtestappLabel=… to build the same app under another name.
         applicationId project.findProperty("testappId") ?: "net.yplo.mydm.testapp"
-        manifestPlaceholders = [appLabel: project.findProperty("testappLabel") ?: "MyDM test app"]
+        manifestPlaceholders = [appLabel: project.findProperty("testappLabel") ?: "MyDM test app",
+                                appIcon : project.findProperty("testappIcon") ? "@drawable/testapp_icon" : "@android:drawable/sym_def_app_icon"]
         minSdk 26
         targetSdk 35
         versionCode Integer.parseInt(project.findProperty("testappVersionCode") ?: "1")
@@ -22,6 +23,15 @@ android {
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
+    }
+    // -PtestappIcon=<PNG file> gives the app an icon of its own, for pictures of installed apps.
+    def iconFile = project.findProperty("testappIcon")
+    if (iconFile) {
+        def resDir = layout.buildDirectory.dir("generated/icon/res").get().asFile
+        def png = new File(resDir, "drawable-nodpi/testapp_icon.png")
+        png.parentFile.mkdirs()
+        png.bytes = new File(iconFile).bytes
+        sourceSets.main.res.srcDirs += resDir
     }
     // -PtestappPadMb=N adds N MB of random bytes as an asset, for lab runs that need an app over
     // a size limit (download-rules-emulator-test.sh: the metered limit). Random, so the APK's

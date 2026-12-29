@@ -1,0 +1,298 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/windows.msix_app@1",
+  "title": "Windows app package (MSIX)",
+  "description": "Installs an app that comes as an MSIX or APPX package or bundle, for everyone on the PC. Windows itself installs it: no installer and no script runs. The package must be signed with a certificate the device trusts. For Windows 10 version 1809 and later. One setting id per app.",
+  "x-category": "Apps",
+  "x-platforms": [
+    "windows"
+  ],
+  "x-impact": "People get the app when they next sign in. A newer version that is installed already stays: the app is never moved to an older one. Removing the app closes it. An app that was on the PC before MyDM is updated, but never removed by this setting. Agents too old for this setting report \"unsupported\".",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android; use android.applications@1"
+  },
+  "type": "object",
+  "required": [
+    "name",
+    "version",
+    "kind",
+    "package_family_name"
+  ],
+  "properties": {
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "title": "Name",
+      "description": "Shown in reports and the console, e.g. \"Windows Terminal\".",
+      "x-from-app": true
+    },
+    "publisher": {
+      "type": "string",
+      "maxLength": 100,
+      "title": "Publisher",
+      "description": "Shown in the App Store on devices.",
+      "x-from-app": true
+    },
+    "action": {
+      "type": "string",
+      "enum": [
+        "install",
+        "remove"
+      ],
+      "default": "install",
+      "title": "Action",
+      "x-enum-descriptions": {
+        "install": "Install and keep installed (put back or update when needed)",
+        "remove": "Remove and keep it removed (only an app MyDM installed)"
+      }
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]{1,5}(\\.[0-9]{1,5}){3}$",
+      "title": "Version",
+      "description": "The version of the package or bundle, four numbers, e.g. 1.21.2361.0. Devices with an older version are updated.",
+      "x-from-app": true
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "package",
+        "bundle"
+      ],
+      "title": "Package",
+      "x-enum-descriptions": {
+        "package": "One package (.msix, .appx)",
+        "bundle": "A bundle with packages for several processors (.msixbundle, .appxbundle)"
+      },
+      "x-from-app": true
+    },
+    "package_family_name": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9.-]{3,50}_[a-z0-9]{13}$",
+      "maxLength": 64,
+      "title": "Package family name",
+      "description": "How Windows names the app, e.g. Microsoft.WindowsTerminal_8wekyb3d8bbwe. Read from the package.",
+      "x-from-app": true
+    },
+    "min_windows": {
+      "type": "string",
+      "pattern": "^[0-9]{1,5}(\\.[0-9]{1,5}){3}$",
+      "title": "Oldest Windows",
+      "description": "The oldest Windows the package runs on, e.g. 10.0.19041.0. Older devices report the app as not for them.",
+      "x-from-app": true
+    },
+    "needs": {
+      "type": "array",
+      "maxItems": 32,
+      "title": "Packages it needs",
+      "description": "Framework packages the app needs, read from the package. Devices take them from Windows or from the packages that come with the app, and say which one is missing.",
+      "x-from-app": true,
+      "items": {
+        "type": "object",
+        "required": [
+          "package_family_name"
+        ],
+        "properties": {
+          "package_family_name": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9.-]{3,50}_[a-z0-9]{13}$",
+            "maxLength": 64,
+            "title": "Package family name"
+          },
+          "min_version": {
+            "type": "string",
+            "pattern": "^[0-9]{1,5}(\\.[0-9]{1,5}){3}$",
+            "title": "Oldest version"
+          }
+        }
+      }
+    },
+    "uninstall_on_removal": {
+      "type": "boolean",
+      "default": false,
+      "title": "Uninstall when this setting is removed",
+      "description": "Off: dropping the setting from the policy leaves the app installed. On: the agent removes the app if MyDM installed it."
+    },
+    "mdm": {
+      "type": "object",
+      "title": "Package",
+      "description": "The package in the MDM's content store.",
+      "required": [
+        "sha256"
+      ],
+      "properties": {
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Package SHA-256",
+          "description": "Filled in when you upload the package under Apps.",
+          "x-from-app": true
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0,
+          "title": "Size (bytes)",
+          "x-from-app": true
+        },
+        "architectures": {
+          "type": "array",
+          "maxItems": 3,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "x86_64",
+              "aarch64",
+              "i686"
+            ]
+          },
+          "title": "Processor architectures",
+          "description": "Read from the package. Devices with another processor skip the app and report it as not for this device (not a failure). Empty: every processor.",
+          "x-enum-descriptions": {
+            "x86_64": "x64 (64-bit Intel and AMD)",
+            "aarch64": "Arm64",
+            "i686": "x86 (32-bit)"
+          },
+          "x-from-app": true
+        },
+        "components": {
+          "type": "array",
+          "maxItems": 64,
+          "x-from-app": true,
+          "title": "What it needs",
+          "description": "Packages installed with the app where the device lacks them (framework packages, runtimes such as Visual C++), in this order. Filled in from the tracked app's approved versions; for your own upload, add framework packages here.",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "format",
+              "mdm"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "format": {
+                "type": "string",
+                "maxLength": 8,
+                "description": "msi, exe, or msix for a framework package."
+              },
+              "version": {
+                "type": "string",
+                "maxLength": 128
+              },
+              "at_least": {
+                "type": "string",
+                "maxLength": 64,
+                "description": "The oldest installed version that will do; absent: any."
+              },
+              "product_code": {
+                "type": "string",
+                "maxLength": 38
+              },
+              "install_args": {
+                "type": "array",
+                "maxItems": 32,
+                "items": {
+                  "type": "string",
+                  "maxLength": 500
+                }
+              },
+              "msi_properties": {
+                "type": "array",
+                "maxItems": 32,
+                "items": {
+                  "type": "string",
+                  "maxLength": 500
+                }
+              },
+              "detect": {
+                "type": "object",
+                "description": "How the device recognises an installed copy.",
+                "properties": {
+                  "display_names": {
+                    "type": "array",
+                    "maxItems": 20,
+                    "items": {
+                      "type": "string",
+                      "maxLength": 200
+                    }
+                  },
+                  "match": {
+                    "type": "string",
+                    "enum": [
+                      "prefix",
+                      "exact"
+                    ]
+                  }
+                }
+              },
+              "mdm": {
+                "type": "object",
+                "required": [
+                  "sha256"
+                ],
+                "properties": {
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "size": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "architectures": {
+                    "type": "array",
+                    "maxItems": 3,
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "app_id": {
+                    "type": "string",
+                    "maxLength": 64
+                  }
+                }
+              },
+              "package_family_name": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9.-]{3,50}_[a-z0-9]{13}$",
+                "maxLength": 64,
+                "description": "Only with format msix."
+              }
+            }
+          }
+        },
+        "app_id": {
+          "type": "string",
+          "format": "uuid",
+          "title": "Tracked app",
+          "description": "The catalog app this setting follows. When the app is tracked on a feed (App updates), approved new versions replace the package here automatically or when you roll them out. Agents ignore it."
+        },
+        "icon": {
+          "type": "object",
+          "title": "Icon",
+          "description": "Filled in from the app catalogue when the policy is published, so the App Store on devices shows it also before the app is installed; never set it yourself.",
+          "properties": {
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "size": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "media_type": {
+              "type": "string",
+              "maxLength": 40
+            }
+          }
+        }
+      }
+    }
+  }
+}

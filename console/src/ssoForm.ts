@@ -20,6 +20,7 @@ export interface Provider {
   roles_claim?: string;
   graph_tenant_id?: string | null;
   graph_base_url?: string;
+  client_auth?: string;
 }
 
 export interface SsoForm {
@@ -34,6 +35,8 @@ export interface SsoForm {
   roles_claim: string;
   graph_tenant_id: string;
   graph_base_url: string;
+  /** How MyDM proves itself: `client_secret`, or `private_key_jwt` (its own certificate). */
+  client_auth: string;
 }
 
 export const DEFAULT_GRAPH_URL = "https://graph.microsoft.com";
@@ -51,6 +54,7 @@ export function ssoForm(p: Provider | null | undefined, origin: string): SsoForm
     roles_claim: p?.roles_claim ?? "roles",
     graph_tenant_id: p?.graph_tenant_id ?? "",
     graph_base_url: p?.graph_base_url ?? DEFAULT_GRAPH_URL,
+    client_auth: p?.client_auth ?? "client_secret",
   };
 }
 
@@ -80,5 +84,6 @@ export function ssoBody(f: SsoForm) {
     roles_claim: f.roles_claim.trim() || "roles",
     graph_tenant_id: f.graph_tenant_id.trim(),
     graph_base_url: f.graph_base_url.trim() || DEFAULT_GRAPH_URL,
+    client_auth: f.client_auth,
   };
 }

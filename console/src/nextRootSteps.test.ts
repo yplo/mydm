@@ -111,4 +111,19 @@ describe("the next root in the browser", () => {
     expect(kitFits(kit, state)).toBe("root-ca");
     expect(kitFileName("Example Co", new Date("2031-01-02T00:00:00Z"), 2)).toBe("mydm-recovery-kit-example-co-2031-01-02-root-2.age");
   });
+
+  it("asks for every waiting request although each waits for a second admin", async () => {
+    const asked: string[] = [];
+    const held = Object.assign(new Error("waits"), { name: "HeldError" });
+    const api: Api = {
+      get: () => Promise.reject(new Error("no reads")),
+      post: (path: string) => {
+        asked.push(path);
+        return Promise.reject(held);
+      },
+    };
+    const o = overview(rootA, rootR, ca("i1", "server_tls", "pending", { csr_pem: "CSR1" }), ca("i2", "server_tls", "pending", { csr_pem: "CSR2", key_family: "rsa" }));
+    await expect(signWaiting(api, c, kit, o)).rejects.toBe(held);
+    expect(asked).toEqual(["/pki/intermediates/i1/certificate", "/pki/intermediates/i2/certificate"]);
+  });
 });

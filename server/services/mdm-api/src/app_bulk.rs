@@ -186,6 +186,9 @@ pub struct AddItem {
     /// How this app lands on devices; default the request's `mode`.
     #[serde(default)]
     mode: Option<String>,
+    /// As the request's `leave_manual_copies`, for this app; default the request's.
+    #[serde(default)]
+    leave_manual_copies: Option<bool>,
 }
 
 /// Body of `POST /api/v1/apps/add-to-policy`.
@@ -202,6 +205,10 @@ pub struct AddApps {
     /// (`group.assign`).
     #[serde(default)]
     move_groups: bool,
+    /// Apps tracked from a feed, `install` and `upgrade`: copies on devices that MyDM didn't
+    /// install stay as they are.
+    #[serde(default)]
+    leave_manual_copies: bool,
 }
 
 /// What became of one app.
@@ -272,9 +279,9 @@ pub async fn add(State(st): State<AppState>, Json(b): Json<AddApps>) -> ApiResul
 
     let mut settings = now.settings.clone();
     let mut results: Vec<AddResult> = vec![];
-    // (place in `results`, setting) and (source, app, mode).
+    // (place in `results`, setting) and (source, app, mode, leave_manual_copies).
     let mut new: Vec<(usize, Setting)> = vec![];
-    let mut wait: Vec<(Uuid, Uuid, String)> = vec![];
+    let mut wait: Vec<(Uuid, Uuid, String, bool)> = vec![];
     let mut seen = BTreeSet::new();
     for item in &b.apps {
         if !seen.insert(item.app_id) {
@@ -285,6 +292,7 @@ pub async fn add(State(st): State<AppState>, Json(b): Json<AddApps>) -> ApiResul
             continue;
         };
         let mode = item.mode.as_deref().unwrap_or(&b.mode);
+        let leave = item.leave_manual_copies.unwrap_or(b.leave_manual_copies);
         let src = sources.get(&app.id);
         if let Some(why) = src.and_then(workload) {
             results.push(AddResult::failed(app.id, &app.name, why.into()));
@@ -292,7 +300,7 @@ pub async fn add(State(st): State<AppState>, Json(b): Json<AddApps>) -> ApiResul
         }
         if let Some(src) = src {
             if !crate::apps::has_approved(&st, src.id).await? && b.when_approved {
-                if let Err(e) = crate::app_discovery::check_mode(&src.feed_kind, mode) {
+                if let Err(e) = crate::app_discovery::check_waiting(&src.feed_kind, mode, leave) {
                     results.push(AddResult::failed(app.id, &app.name, reason_of(e)?));
                     continue;
                 }
@@ -300,14 +308,14 @@ pub async fn add(State(st): State<AppState>, Json(b): Json<AddApps>) -> ApiResul
                 results.push(if settings.iter().any(|s| is_for(s, &id, None)) {
                     AddResult::new(app.id, &app.name, "has")
                 } else {
-                    wait.push((src.id, app.id, mode.to_string()));
+                    wait.push((src.id, app.id, mode.to_string(), leave));
                     AddResult::new(app.id, &app.name, "waiting")
                 });
                 continue;
             }
         }
         let made = match src {
-            Some(src) => app_setting(&st, &index, src, mode, None, None, None).await,
+            Some(src) => app_setting(&st, &index, src, mode, None, None, None, leave).await,
             None => crate::apps::uploaded_setting(&st, app, mode).await,
         };
         let mut made = match made {
@@ -397,8 +405,17 @@ pub async fn add(State(st): State<AppState>, Json(b): Json<AddApps>) -> ApiResul
             .await?;
         }
     }
-    for (source, app, mode) in &wait {
-        db::queue_policy_add(&mut tx, st.tenant_id, *source, b.policy_id, mode, &actor).await?;
+    for (source, app, mode, leave) in &wait {
+        db::queue_policy_add(
+            &mut tx,
+            st.tenant_id,
+            *source,
+            b.policy_id,
+            mode,
+            *leave,
+            &actor,
+        )
+        .await?;
         audit::append(
             &mut tx,
             st.tenant_id,
@@ -406,7 +423,7 @@ pub async fn add(State(st): State<AppState>, Json(b): Json<AddApps>) -> ApiResul
             "app.add_to_policy_queued",
             &format!("app:{app}"),
             json!({"policy_id": b.policy_id, "policy_name": out.policy_name, "mode": mode,
-                   "waiting": true}),
+                   "leave_manual_copies": leave, "waiting": true}),
         )
         .await?;
     }
@@ -1254,9 +1271,12 @@ mod tests {
             identifier: identifier.into(),
             name: "App".into(),
             description: None,
+            borrowed_description: None,
+            borrowed_from: None,
             created_at: Utc::now(),
             latest_version_code: None,
             icon_sha256: None,
+            substitute_icon: None,
             category: None,
             publisher: None,
             details_edited_by: None,

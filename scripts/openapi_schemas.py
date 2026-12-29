@@ -644,6 +644,26 @@ class Source:
                 s = self.literal(mod, body)
             answer = {"description": "Success.", "content": {"application/json": {"schema": s}}}
             return OrderedDict((c, answer if c != "204" else {"description": "Success, no body."}) for c in codes)
+        if names == ["Held"] and parts[0][2]:
+            # mdm-api `key_approval::Held<T>`: done with one of the function's codes, or 202 with the
+            # request that waits for a second admin.
+            def answer(t, text):
+                return {"description": text, "content": {"application/json": {"schema": self.schema(mod, t, "out")}}}
+
+            found = sorted({CODES[c] for c in re.findall(r"StatusCode::(\w+)", skel) if c in CODES}) or ["200"]
+            out = OrderedDict((c, answer(parts[0][2][0], "Success.")) for c in found)
+            out["202"] = answer(parse_type("crate::key_approval::WaitingAnswer"), "Waits for a second admin.")
+            return out
+        if names == ["RoleHeld"] and parts[0][2]:
+            # mdm-api `role_approval::RoleHeld<T>`: done with one of the function's codes, or 202 with
+            # the request that waits for a second admin.
+            def held(t, text):
+                return {"description": text, "content": {"application/json": {"schema": self.schema(mod, t, "out")}}}
+
+            found = sorted({CODES[c] for c in re.findall(r"StatusCode::(\w+)", skel) if c in CODES}) or ["200"]
+            out = OrderedDict((c, held(parts[0][2][0], "Success.") if c != "204" else {"description": "Success, no body."}) for c in found)
+            out["202"] = held(parse_type("crate::role_approval::RoleWaiting"), "Waits for a second admin.")
+            return out
         if names == ["StatusCode"] or t == ("tuple", []):
             return OrderedDict((c, {"description": "Success, no body."}) for c in codes)
         # A hand-made answer: its status codes as far as the function names them.

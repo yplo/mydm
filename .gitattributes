@@ -37,3 +37,6 @@ server/crates/mdm-feeds/tests/fixtures/freebsd/*.pub -text
 server/crates/mdm-ceremony/tests/fixtures/*.p12 -text
 server/crates/mdm-ceremony/tests/fixtures/*.der -text
 server/crates/mdm-pkgicon/tests/fixtures/icon.* binary
+# Bundled app icons are checked by hash, and the logos are passed on unchanged.
+schema/app-logos/icons/** -text
+schema/app-logos/originals/** -text

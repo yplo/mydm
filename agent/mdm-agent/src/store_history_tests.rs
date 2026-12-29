@@ -378,11 +378,11 @@ fn drivers_that_were_asked_for() {
     );
     // Its picture stays when no policy names the driver any more, also for an entry without one.
     assert_eq!(last.icon.as_deref(), Some("graphics_card"));
-    assert_eq!(icon_of(&pc.dir, "driver:aa"), Some("graphics_card"));
+    assert_eq!(icon_of(&pc.dir, "driver:aa"), Some("graphics_card".into()));
     let mut book = load(&pc.dir);
     book.entries.iter_mut().for_each(|k| k.entry.icon = None);
     std::fs::write(file(&pc.dir), serde_json::to_vec(&book).unwrap()).unwrap();
-    assert_eq!(icon_of(&pc.dir, "driver:aa"), Some("graphics_card"));
+    assert_eq!(icon_of(&pc.dir, "driver:aa"), Some("graphics_card".into()));
     assert_eq!(icon_of(&pc.dir, "driver:never"), None);
 }
 

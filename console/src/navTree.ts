@@ -220,8 +220,8 @@ export function mayOpen(href: string): boolean {
 }
 
 /** The kinds of things a name can open, and the address of one. */
-export type Openable = "device" | "group" | "policy" | "app" | "end-user" | "script";
+export type Openable = "device" | "group" | "user-group" | "policy" | "app" | "end-user" | "script";
 
 export function objectHref(kind: Openable, id: string): string {
-  return kind === "group" ? `#/groups/${id}` : `#/${kind}/${id}`;
+  return kind === "group" || kind === "user-group" ? `#/${kind}s/${id}` : `#/${kind}/${id}`;
 }

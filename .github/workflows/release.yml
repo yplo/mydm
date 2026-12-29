@@ -1,13 +1,18 @@
 name: release
 # On a version tag (v1.2.3), once the ci workflow for it succeeded: publish a GitHub Release with
 # every agent package (all architectures), the signed agent master list (agent-index.json and its
-# .sig, also reachable as releases/latest/download/agent-index.json), and the "-agents" image
+# .sig files, also reachable as releases/latest/download/agent-index.json), and the "-agents" image
 # variant with the packages bundled (PLAN.md, "Agent and server updates from the console").
 #
 # Needs the repository secret MDM_INDEX_KEY: the index key file from
 # `mydmctl keytool index-key-new --kid index-1 --out index-1.json` (the whole JSON). Its public half
 # goes in the repository variable MDM_AGENT_INDEX_KEYS (`index-1:<key>`), which the image job
 # bakes into the image as the default publisher key.
+# Optional secret MDM_INDEX_PQ_KEY (`index-key-new --alg ml-dsa-65 --out index-pq-1.json`): each
+# index then also gets the ML-DSA-65 signature agent-index.json.pq.sig. Its public half goes in the
+# variable MDM_AGENT_INDEX_PQ_KEYS once a release with that signature is out: images built with it
+# refuse an index without the signature, so with the variable set and the secret missing nothing is
+# published (docs/design/key-inventory-and-rotation.md, "The agent index's second signature").
 # Optional Docker Hub copy of the -agents image: repository variable DOCKERHUB_USERNAME and secret
 # DOCKERHUB_TOKEN (a Docker Hub access token with read/write), image <DOCKERHUB_USERNAME>/mydm.
 on:
@@ -60,9 +65,30 @@ jobs:
       - name: Agent index (master list of the newest agent packages)
         env:
           MDM_INDEX_KEY: ${{ secrets.MDM_INDEX_KEY }}
+          MDM_INDEX_PQ_KEY: ${{ secrets.MDM_INDEX_PQ_KEY }}
+          INDEX_KEYS: ${{ vars.MDM_AGENT_INDEX_KEYS }}
+          INDEX_PQ_KEYS: ${{ vars.MDM_AGENT_INDEX_PQ_KEYS }}
         run: |
           set -eu
           [ -n "$MDM_INDEX_KEY" ] || { echo "::error::secret MDM_INDEX_KEY is not set"; exit 1; }
+          pq=""
+          if [ -n "$MDM_INDEX_PQ_KEY" ]; then
+            pq="--key-env MDM_INDEX_PQ_KEY"
+          elif [ -n "$INDEX_PQ_KEYS" ]; then
+            echo "::error::MDM_AGENT_INDEX_PQ_KEYS is set, so servers require the ML-DSA signature, but the secret MDM_INDEX_PQ_KEY is not"; exit 1
+          else
+            echo "::notice::MDM_INDEX_PQ_KEY is not set: the agent index gets no ML-DSA signature"
+          fi
+          # Sign an index, then check it with the public keys the images carry.
+          sign_index() {
+            server/target/release/mydmctl keytool index-sign --key-env MDM_INDEX_KEY $pq --in "$1"
+            [ -n "$INDEX_KEYS" ] || return 0
+            if [ -n "$INDEX_PQ_KEYS" ]; then
+              server/target/release/mydmctl keytool index-verify --in "$1" --index-keys "$INDEX_KEYS" --index-pq-keys "$INDEX_PQ_KEYS"
+            else
+              server/target/release/mydmctl keytool index-verify --in "$1" --index-keys "$INDEX_KEYS"
+            fi
+          }
           version="${TAG#v}"
           # Date versions yy.m.d, no leading zeros (semver; MSI versions stay under 256).
           echo "$version" | grep -Eq '^[0-9]{2}\.([1-9]|1[0-2])\.([1-9]|[12][0-9]|3[01])$'             || { echo "::error::release tags are v<yy>.<m>.<d> without leading zeros, e.g. v26.12.2"; exit 1; }
@@ -84,7 +110,7 @@ jobs:
             --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG" \
             --serial "$(date +%s)" --complete $without $prev --image "$IMAGE" --digest "$digest" \
             --notes "MyDM $version" --out dist/agent-index.json
-          server/target/release/mydmctl keytool index-sign --key-env MDM_INDEX_KEY --in dist/agent-index.json
+          sign_index dist/agent-index.json
           # Offline bundles for sites without internet access, uploaded on the console's Updates
           # page: one per architecture (agent + desktop add-on for every OS) and one with all.
           # Each carries its own signed index listing only what is inside.
@@ -96,13 +122,13 @@ jobs:
             server/target/release/mydmctl keytool index-make --version "$version" --dir "$d" \
               --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG" \
               --serial "$serial" --notes "MyDM $version offline bundle ($arch)" --out "$d/agent-index.json"
-            server/target/release/mydmctl keytool index-sign --key-env MDM_INDEX_KEY --in "$d/agent-index.json"
+            sign_index "$d/agent-index.json"
             # NOTICE's GPL-3.0 section 7(b) terms ask for it with every copy in object code form.
             cp LICENSE LICENSE.GPL-3.0 NOTICE "$d/"
             tar -C "$d" -czf "dist/mydm-agents-$version-$arch.tar.gz" .
           done
           cp LICENSE LICENSE.GPL-3.0 NOTICE dist/
-          tar -C dist -czf "bundles/all.tar.gz" $(cd dist && ls mydm-agent-* agent-index.json agent-index.json.sig LICENSE LICENSE.GPL-3.0 NOTICE)
+          tar -C dist -czf "bundles/all.tar.gz" $(cd dist && ls mydm-agent-* agent-index.json agent-index.json.*sig LICENSE LICENSE.GPL-3.0 NOTICE)
           mv bundles/all.tar.gz "dist/mydm-agents-$version-all.tar.gz"
           (cd dist && sha256sum mydm-agent* mydm-tray* agent-index.json > SHA256SUMS)
       # SHA256SUMS signed with the release OpenPGP key (the .deb packages and static binaries are
@@ -157,7 +183,7 @@ jobs:
         run: |
           set -eu
           mkdir bundle
-          cp dist/mydm-agent-* dist/agent-index.json dist/agent-index.json.sig bundle/
+          cp dist/mydm-agent-* dist/agent-index.json dist/agent-index.json.*sig bundle/
           rm -f bundle/*.apk      # servers take the Android app only as an upload
           v="${TAG#v}"
           docker build -f deploy/Containerfile.agents --build-arg BASE="$IMAGE@$DIGEST" \

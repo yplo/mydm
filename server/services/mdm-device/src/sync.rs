@@ -284,9 +284,12 @@ pub async fn apply_acks(
     Ok(accepted)
 }
 
-/// Whether an event goes into the audit log: offline unlock, tamper.
+/// Whether an event goes into the audit log: offline unlock, tamper, removed driver packages and
+/// device records.
 fn audited(e: &mdm_core::api::DeviceEvent) -> bool {
-    e.event_type.starts_with("offline_unlock") || e.event_type.starts_with("security.")
+    e.event_type.starts_with("offline_unlock")
+        || e.event_type.starts_with("security.")
+        || e.event_type.starts_with("drivers.")
 }
 
 pub async fn reports(
@@ -520,22 +523,66 @@ pub async fn rollout_rule(
 /// device's platform that supports its OS (from its inventory), so an agent that only reads
 /// `envelope` never gets a release that dropped its OS. `204` when there is none. Agents verify
 /// with a release key from their key manifest and check the OS requirements again themselves.
+///
+/// An agent that asks with `?publisher=1` also gets versions released from the publisher's index
+/// (§14.1) in `publisher`: the index as published, its signature, and the versions meant for this
+/// device. `envelope` is then left out when no signed release fits.
 pub async fn agent_release(
     State(st): State<AppState>,
     AuthedDevice(dev): AuthedDevice,
+    Query(q): Query<ReleaseQuery>,
 ) -> ApiResult<axum::response::Response> {
     use axum::response::IntoResponse;
     let offer = offered_releases(&st, &dev).await?;
-    let Some(best) = offer.best() else {
+    let fitting = |publisher: bool| {
+        offer
+            .offered
+            .iter()
+            .zip(&offer.fits)
+            .filter(move |(r, fits)| **fits && r.from_publisher() == publisher)
+            .map(|(r, _)| r)
+    };
+    let mut answer = serde_json::Map::new();
+    if let Some(best) = fitting(false).next() {
+        answer.insert("envelope".into(), best.envelope.clone());
+        answer.insert(
+            "envelopes".into(),
+            offer
+                .offered
+                .iter()
+                .filter(|r| !r.from_publisher())
+                .map(|r| r.envelope.clone())
+                .collect(),
+        );
+    }
+    if q.publisher == Some(1) {
+        let mut versions: Vec<String> = fitting(true).map(|r| r.version.clone()).collect();
+        versions.sort_by_key(|v| std::cmp::Reverse(mdm_core::release::parse_version(v)));
+        if let Some(newest) = versions.first() {
+            // One index is enough: it lists the newest versions, older ones among them.
+            if let Some(i) =
+                mdm_db::releases::publisher_index(&st.pool, dev.tenant_id, newest).await?
+            {
+                answer.insert(
+                    "publisher".into(),
+                    serde_json::json!({"index": i.text, "signature": i.sig, "versions": versions}),
+                );
+            }
+        }
+    }
+    if answer.is_empty() {
         // No release, or releases exist but none supports this OS: the device stays on its
         // version.
         return Ok(StatusCode::NO_CONTENT.into_response());
-    };
-    Ok(Json(serde_json::json!({
-        "envelope": best.envelope,
-        "envelopes": offer.offered.iter().map(|r| r.envelope.clone()).collect::<Vec<_>>(),
-    }))
-    .into_response())
+    }
+    Ok(Json(serde_json::Value::Object(answer)).into_response())
+}
+
+#[derive(serde::Deserialize)]
+pub struct ReleaseQuery {
+    /// `1`: the agent also takes versions from the publisher's index (contract §14.1).
+    #[serde(default)]
+    publisher: Option<u8>,
 }
 
 /// The agent releases rolled out to a device (newest first), which of them fit its OS, and the
@@ -547,22 +594,21 @@ pub struct ReleaseOffer {
     pub halted: std::collections::HashSet<String>,
 }
 
-impl ReleaseOffer {
-    pub fn best(&self) -> Option<&mdm_db::releases::SignedRelease> {
-        self.offered
-            .iter()
-            .zip(&self.fits)
-            .find(|(_, f)| **f)
-            .map(|(r, _)| r)
-    }
-}
-
 /// See [`ReleaseOffer`].
 pub async fn offered_releases(
     st: &AppState,
     dev: &devices::DeviceIdentity,
 ) -> ApiResult<ReleaseOffer> {
-    let all = mdm_db::releases::unexpired(&st.pool, dev.tenant_id, 20).await?;
+    let mut all = mdm_db::releases::unexpired(&st.pool, dev.tenant_id, 20).await?;
+    // Automatic releases switched off: what came from the publisher's index is offered to no one.
+    if !st
+        .settings
+        .get(&st.pool, dev.tenant_id)
+        .await?
+        .bool(mdm_db::settings::AUTO_RELEASE)
+    {
+        all.retain(|r| !r.from_publisher());
+    }
     if all.is_empty() {
         return Ok(ReleaseOffer {
             offered: vec![],
@@ -631,7 +677,7 @@ pub async fn offered_releases(
         bucket: mdm_core::updates::bucket(dev.id),
         extra_delay_hours: rule.delay_hours - v.int("agent_updates.delay_hours"),
     };
-    let all: Vec<_> = all
+    let mut all: Vec<_> = all
         .into_iter()
         .filter(|r| {
             let halted = halted.contains(&r.version);
@@ -639,12 +685,25 @@ pub async fn offered_releases(
                 Some(p) => {
                     mdm_core::updates::offered_with_phase(&r.version, halted, &rule, p, &slot, now)
                 }
+                // Its waiting time is the rollout engine's to count.
+                None if r.from_publisher() => false,
                 None => {
                     mdm_core::updates::offered(&r.version, r.created_at, halted, &rule, dev.id, now)
                 }
             }
         })
         .collect();
+    // An ML-DSA publisher key pinned after a version was queued counts for it too.
+    if all.iter().any(|r| r.from_publisher()) {
+        let keys = mdm_db::agent_updates::index_keys(&v);
+        let mut checked = Vec::with_capacity(all.len());
+        for r in all {
+            if mdm_db::releases::second_signature_ok(&st.pool, dev.tenant_id, &r, &keys).await? {
+                checked.push(r);
+            }
+        }
+        all = checked;
+    }
     let fits: Vec<bool> = all.iter().map(fits).collect();
     Ok(ReleaseOffer {
         offered: all,

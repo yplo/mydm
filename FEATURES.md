@@ -34,6 +34,7 @@ What MyDM does today: everything below is built and on `main`. What is planned, 
 - [Policies and hardening](#policies-and-hardening)
   - [Policies and groups](#policies-and-groups)
   - [Windows and Linux settings](#windows-and-linux-settings)
+  - [Network drives and shortcuts](#network-drives-and-shortcuts)
   - [Android settings and commands](#android-settings-and-commands)
   - [Setting types by platform](#setting-types-by-platform)
   - [Policy templates](#policy-templates)
@@ -118,7 +119,7 @@ Each name links to its description below.
 | [Server and platform](#server-and-platform) | [One container server](#one-container-server) · [Updates from the console](#updates-from-the-console) · [Branch sites and edges](#branch-sites-and-edges) · [Versioned APIs](#versioned-apis) · [MQTT push](#mqtt-push) · [Languages](#languages) |
 | [Enrollment and provisioning](#enrollment-and-provisioning) | [One-line install for Windows and Linux](#one-line-install-for-windows-and-linux) · [Android enrollment](#android-enrollment) · [Removal requests](#removal-requests) · [Waiting devices](#waiting-devices) · [Agent self-update](#agent-self-update) · [Older Windows versions](#older-windows-versions) · [Unenroll keeping the hardening](#unenroll-keeping-the-hardening) · [Sign in with a MyDM account](#sign-in-with-a-mydm-account) · [Linux sign-in with directory accounts](#linux-sign-in-with-directory-accounts) · [Kiosks](#kiosks) |
 | [Network boot](#network-boot) | [Network boot installs](#network-boot-installs) · [Reinstall and recovery](#reinstall-and-recovery) · [Device names](#device-names) · [Replace device](#replace-device) · [Boot menu with IPv4 and IPv6](#boot-menu-with-ipv4-and-ipv6) |
-| [Policies and hardening](#policies-and-hardening) | [Policies and groups](#policies-and-groups) · [Windows and Linux settings](#windows-and-linux-settings) · [Android settings and commands](#android-settings-and-commands) · [Setting types by platform](#setting-types-by-platform) · [Policy templates](#policy-templates) · [CIS hardening templates](#cis-hardening-templates) · [Administrative Templates](#administrative-templates) · [Compare and merge policies](#compare-and-merge-policies) · [Effective policy](#effective-policy) · [Policy drafts](#policy-drafts) · [Stacked policies](#stacked-policies) · [Untrusted device template](#untrusted-device-template) · [Network troubleshooter](#network-troubleshooter) · [Install plans](#install-plans) · [Readiness report](#readiness-report) · [Automatic setup](#automatic-setup) · [Virtual machines](#virtual-machines) · [Branding images](#branding-images) · [Icon styles](#icon-styles) |
+| [Policies and hardening](#policies-and-hardening) | [Policies and groups](#policies-and-groups) · [Windows and Linux settings](#windows-and-linux-settings) · [Network drives and shortcuts](#network-drives-and-shortcuts) · [Android settings and commands](#android-settings-and-commands) · [Setting types by platform](#setting-types-by-platform) · [Policy templates](#policy-templates) · [CIS hardening templates](#cis-hardening-templates) · [Administrative Templates](#administrative-templates) · [Compare and merge policies](#compare-and-merge-policies) · [Effective policy](#effective-policy) · [Policy drafts](#policy-drafts) · [Stacked policies](#stacked-policies) · [Untrusted device template](#untrusted-device-template) · [Network troubleshooter](#network-troubleshooter) · [Install plans](#install-plans) · [Readiness report](#readiness-report) · [Automatic setup](#automatic-setup) · [Virtual machines](#virtual-machines) · [Branding images](#branding-images) · [Icon styles](#icon-styles) |
 | [Apps and updates](#apps-and-updates) | [App store and install progress](#app-store-and-install-progress) · [Remove installed apps](#remove-installed-apps) · [Desktop applications](#desktop-applications) · [Upstream app updates](#upstream-app-updates) · [Application templates](#application-templates) · [Package browser](#package-browser) · [F-Droid and Google Play apps](#f-droid-and-google-play-apps) · [Windows updates from the offline catalog](#windows-updates-from-the-offline-catalog) · [Built-in WSUS endpoint](#built-in-wsus-endpoint) · [Driver updates](#driver-updates) · [Business hours and update timing](#business-hours-and-update-timing) · [Ask before updates and restarts](#ask-before-updates-and-restarts) · [Roaming, metered networks and pauses](#roaming-metered-networks-and-pauses) · [Nightly cleanup](#nightly-cleanup) · [Storage budget](#storage-budget) |
 | [Security](#security) | [Signing and key rotation](#signing-and-key-rotation) · [Certificates and mutual TLS](#certificates-and-mutual-tls) · [Wrong device clocks](#wrong-device-clocks) · [Devices out of contact](#devices-out-of-contact) · [Credential vault](#credential-vault) · [Remote password reset](#remote-password-reset) · [BitLocker recovery keys](#bitlocker-recovery-keys) · [Disk encryption and startup PIN](#disk-encryption-and-startup-pin) · [Offline codes and break-glass codes](#offline-codes-and-break-glass-codes) · [Settings sync](#settings-sync) · [Temporary admin rights](#temporary-admin-rights) · [App allow and block lists](#app-allow-and-block-lists) · [USB device control](#usb-device-control) · [Ransomware protection](#ransomware-protection) · [Windows service hardening](#windows-service-hardening) · [Access control and sign-in](#access-control-and-sign-in) · [Audit log](#audit-log) · [Quiet to strangers and bans](#quiet-to-strangers-and-bans) · [Log forwarding](#log-forwarding) |
 | [Inventory and compliance](#inventory-and-compliance) | [Device inventory](#device-inventory) · [Security tools inventory](#security-tools-inventory) · [Container inventory](#container-inventory) · [Games inventory](#games-inventory) · [Compliance profiles](#compliance-profiles) |
@@ -350,7 +351,7 @@ Walkthrough with screenshots: [Installing and recovering PCs from the network](d
 
 ### Network boot installs
 
-PXE boot through netboot.xyz into unattended installs: Ubuntu autoinstall, Windows 10/11 through WinPE, Rocky/Alma/RHEL kickstart, and Bazzite and other bootc container images (Fedora netinstall ISO, kickstart `ostreecontainer`, signature-checked updates afterwards). Unknown machines pair from the console, take an enrollment code or get a boot profile assigned from the hardware list (several at once), and enroll at the end of the install. Tested on Ubuntu 24.04 and Windows 11 VMs.
+PXE boot through netboot.xyz into unattended installs: Ubuntu autoinstall, Windows 10/11 through WinPE, Rocky/Alma/RHEL kickstart, and Bazzite and other bootc container images (Fedora netinstall ISO, kickstart `ostreecontainer`, signature-checked updates afterwards). Unknown machines pair from the console, take an enrollment code or get a boot profile assigned from the hardware list (several at once), and enroll at the end of the install. Tested on Ubuntu 24.04 and Windows 11 VMs. The router names the boot loader, or MyDM tells each machine the right one for its firmware itself (proxyDHCP, optional, not tried on a real network yet).
 
 <!-- os:network-boot-installs:begin -->
 | Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
@@ -364,7 +365,7 @@ PXE boot through netboot.xyz into unattended installs: Ubuntu autoinstall, Windo
 
 ### Reinstall and recovery
 
-Known devices reinstall back to their group, name, apps and accounts (same OS family); the old device record is retired.
+Known devices reinstall back to their group, name, apps and accounts (same OS family); the old device record is retired. On UEFI computers the agent restarts the PC into the network install by itself, once, without changing its boot order.
 
 <!-- os:reinstall-and-recovery:begin -->
 | Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
@@ -390,7 +391,7 @@ Give a device a name of your own that shows everywhere in MyDM and stays when th
 
 ### Replace device
 
-New hardware takes over a device's group, user and management mode, by a one-use QR code or command or by its serial number; the old device is wiped when the new one enrolls, at once, after an overlap, or retired without a wipe. [Guide](docs/REPLACE-AND-RESET.md), which also says how to reset an old PC.
+New hardware takes over a device's group, user and management mode, by a one-use QR code or command or by its serial number; the old device is wiped when the new one enrolls, at once, after an overlap, or retired without a wipe. [Guide](docs/REPLACE-AND-RESET.md), which also says how to reset an old PC. Windows 10 and 11 reset themselves and Linux computers that start with GRUB reinstall themselves from a boot profile, after an admin typed the device's name; others are only retired, with the reason shown.
 
 <!-- os:replace-device:begin -->
 | Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
@@ -422,6 +423,8 @@ Policies with forms generated from the setting JSON Schemas, published as immuta
 
 Every installation comes with a built-in default policy per platform (Windows, Linux, Android, FreeBSD) that only keeps the MyDM agent loaded and running (on Windows with the agent watchdog), on a default group that devices enrolled without a group join. Admins edit and extend them; they can't be deleted ([guide](docs/WEB-ADMIN.md#built-in-default-policies)).
 
+**On every device group**: a policy can go to every device group at once, also to groups made later and devices without a group, with exceptions ([guide](docs/WEB-ADMIN.md#a-policy-on-every-device-group)).
+
 <!-- os:policies-and-groups:begin -->
 | Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
 | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
@@ -445,6 +448,18 @@ Password and screen lock rules, firewall (Windows Defender Firewall, nftables), 
 
 ![Windows and Linux settings](docs/images/console-policy.png)
 <!-- os:windows-and-linux-settings:end -->
+
+### Network drives and shortcuts
+
+Shared folders connected to drive letters for everyone who signs in to a Windows PC, with the person's own sign-in and no stored password; shortcuts to programs, files, shares and web addresses on everyone's desktop and in the Start menu. Drives and shortcuts people made themselves are never touched. Guide: [Network drives and shortcuts](docs/WINDOWS-LINUX.md#network-drives-and-shortcuts).
+
+<!-- os:network-drives-and-shortcuts:begin -->
+| Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
+| :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| ✓ | ✓ | — | — | — | — | — | — | — |
+
+**Guide:** [Windows and Linux devices](docs/WINDOWS-LINUX.md) · **Setting types:** `windows.mapped_drives@1`, `windows.shortcuts@1`
+<!-- os:network-drives-and-shortcuts:end -->
 
 ### Android settings and commands
 
@@ -680,14 +695,14 @@ A full-screen company app store on every device (WinUI 3 on Windows, a web store
 
 ### Desktop applications
 
-Required applications on Windows and Linux (MSI, silent EXE, .deb, .rpm) from the server's content store; import detects NSIS, Inno Setup and WiX installers, installs for all users and can remove added desktop shortcuts. Upgrade-only settings update apps where an older version is installed.
+Required applications on Windows and Linux (MSI, silent EXE, .deb, .rpm) from the server's content store; import detects NSIS, Inno Setup and WiX installers, installs for all users and can remove added desktop shortcuts. Packages are uploaded, tracked from a feed, or downloaded by the server from a public https address. Upgrade-only settings update apps where an older version is installed.
 
 <!-- os:desktop-applications:begin -->
 | Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
 | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ◐ | ✓ | — |
 
-**Guide:** [App store management](docs/APP-STORE.md) · **Setting types:** `desktop.applications@1`, `windows.archive_app@1`, `desktop.runtime@1`, `linux.apk_package@1`, `freebsd.pkg_package@1`
+**Guide:** [App store management](docs/APP-STORE.md) · **Setting types:** `desktop.applications@1`, `windows.archive_app@1`, `windows.msix_app@1`, `desktop.runtime@1`, `linux.apk_package@1`, `freebsd.pkg_package@1`
 
 ![Desktop applications](docs/images/console-apps.png)
 <!-- os:desktop-applications:end -->
@@ -724,7 +739,7 @@ Runs on the server: works the same for devices of every operating system.
 
 ### Application templates
 
-Ready-made sets of free apps applied to a device group in one step: development (VS Code or VSCodium, IntelliJ IDEA, Eclipse, LLVM, build tools, TortoiseGit, WinMerge, hex editors, Notepad++ and their Linux equivalents), office (LibreOffice and the ArtCraft apps), graphics and design, audio and video, entertainment, games (Steam, Epic, Ubisoft, EA, GOG, Heroic), engineering and CAD, IT and administration, science, and local AI (Ollama, llama.cpp, Jan, GPT4All, ComfyUI, Unsloth, LM Studio), each as an open-source and, where it differs, a free-of-charge set. Every app is linked to its official page. Applying tracks each app from your own feeds with automatic approval, links copies already installed and offers the apps in the group's App Store once their first version has passed the quarantine; an urgent patch can be released at once. Runtime templates (Visual C++, .NET with .NET Framework, ASP.NET Core) install the latest runtime on every device of the group instead, each release the version made for it, down to Windows 7. [Guide](docs/APP-STORE.md#application-templates)
+Ready-made sets of free apps applied to a device group in one step: development (VS Code or VSCodium, IntelliJ IDEA, Eclipse, LLVM, build tools, TortoiseGit, WinMerge, hex editors, Notepad++ and their Linux equivalents), office (LibreOffice and the ArtCraft apps), graphics and design, audio and video, entertainment, games (Steam, Epic, Ubisoft, EA, GOG, Heroic), engineering and CAD, IT and administration, science, and local AI (Ollama, llama.cpp, Jan, GPT4All, ComfyUI, Unsloth, LM Studio), each as an open-source and, where it differs, a free-of-charge set. Every app is linked to its official page. Applying tracks each app from your own feeds with automatic approval, links copies already installed and offers the apps in the group's App Store once their first version has passed the quarantine; an urgent patch can be released at once. Runtime templates (Visual C++, .NET with .NET Framework, ASP.NET Core) install the latest runtime on every device of the group instead, each release the version made for it, down to Windows 7. Make templates of your own: from scratch, as a copy, from tracked apps or from what a group's App Store offers, and share them as files. [Guide](docs/APP-STORE.md#application-templates)
 
 <!-- os:application-templates:begin -->
 Runs on the server: works the same for devices of every operating system.
@@ -774,7 +789,7 @@ F-Droid repositories (f-droid.org or your own) as feeds, read from their signed 
 
 ### Windows updates from the offline catalog
 
-Windows updates from the offline wsusscn2.cab catalog, installed through Windows Update with the files served by MyDM; works with the PC cut off from the internet. The server downloads the catalog from Microsoft every week, on a schedule of your choice or at the press of a button, and checks Microsoft's signature before it imports it. Guide: [The Windows update catalog](docs/WEB-ADMIN.md#the-windows-update-catalog).
+Windows updates from the offline wsusscn2.cab catalog, installed through Windows Update with the files served by MyDM; works with the PC cut off from the internet. The server downloads the catalog from Microsoft every week, on a schedule of your choice or at the press of a button, and checks Microsoft's signature before it imports it. Policies move to the newest catalog at the press of a button, or by themselves if you turn that on. Guide: [The Windows update catalog](docs/WEB-ADMIN.md#the-windows-update-catalog).
 
 <!-- os:windows-updates-from-the-offline-catalog:begin -->
 | Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
@@ -800,12 +815,14 @@ Windows Update itself uses MyDM as its update server and installs only the appro
 
 Driver updates for the hardware Windows devices report, found on staging in the Microsoft Update Catalog and approved or rolled back per group on the **Driver updates** page. MyDM downloads only approved drivers, within a size cap (20 GB by default), and devices install them from MyDM where the driver fits their hardware and is newer: they never contact Microsoft for drivers. Drivers can be blocked per group or everywhere (one driver, a class or maker such as NVIDIA graphics drivers, or all), and the drivers' dates decide which one is newer, however different the version numbers of the maker and Windows Update are. A working driver that didn't come from Windows, such as one from NVIDIA's own installer, is never replaced ([how it decides](docs/DRIVER-UPDATES.md#which-drivers-get-replaced)). If the catalog's pages change, lookups stop with a warning on the page, approved drivers keep reaching devices, and drivers can be added by hand from a downloaded .cab, whose name, version and hardware IDs MyDM reads from the package. A driver can also be **offered** instead of required: it then shows in the tray's App store on PCs it fits, and installs when the user picks it. Tested on a Windows 11 lab VM: a display driver found, installed from MyDM and rolled back. The server keeps a driver file only when it is signed by Microsoft, checked in Rust against Microsoft's pinned root certificates. Linux and FreeBSD devices report their PCI and USB hardware too, and get driver packages from your own apt, dnf and FreeBSD feeds: packages that declare the hardware they serve, or that you link to it by hand, approved, rolled back or blocked (held) per group, each platform on its own ([guide](docs/DRIVER-UPDATES.md#linux-and-freebsd)). Linux PCs with `fwupd` also get **firmware updates** for docks, disks, mainboards and other parts: signed releases of the Linux Vendor Firmware Service, matched on your server so nobody outside learns your hardware, approved per group, and written only with enough power and when an encrypted drive can still be opened ([guide](docs/DRIVER-UPDATES.md#firmware-of-linux-devices)).
 
+On Windows 10 and later MyDM also shows which driver packages a PC no longer needs (older versions, also of drivers whose hardware is long gone) with the space they take, and removes them on the device's page or by policy ([how](docs/DRIVER-UPDATES.md#remove-drivers-a-pc-no-longer-needs)). It keeps every driver in use, the previous version, what Windows needs to start and whatever the PC can't tell about; Windows' own drivers are never touched.
+
 <!-- os:driver-updates:begin -->
 | Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
 | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
 | ✓ | — | ✓ | ✓ | ✓ | — | — | ✓ | — |
 
-**Guide:** [Driver updates](docs/DRIVER-UPDATES.md) · **Setting types:** `windows.driver_updates@1`, `desktop.driver_package@1`, `linux.firmware_updates@1`
+**Guide:** [Driver updates](docs/DRIVER-UPDATES.md) · **Setting types:** `windows.driver_updates@1`, `windows.driver_cleanup@1`, `desktop.driver_package@1`, `linux.firmware_updates@1`
 
 ![Driver updates](docs/images/console-drivers.png)
 <!-- os:driver-updates:end -->
@@ -1216,7 +1233,7 @@ Compliance profiles on Windows, Linux, FreeBSD and Android (audit or enforce; on
 
 ### Admin command line
 
-`mydmctl` for Windows, Linux and macOS over the same public API as the console: sign in with a console account or API token, devices and remote actions, groups, policies and templates, enrollment one-liners and QR codes, apps, Windows updates, network boot, device users, settings and audit, as tables or JSON. Guide: [docs/ADMIN-CLI.md](docs/ADMIN-CLI.md).
+`mydmctl` for Windows, Linux and macOS over the same public API as the console: sign in with a console account, through the console in the browser (single sign-on, security keys) or with an API token, devices and remote actions, groups, policies and templates, enrollment one-liners and QR codes, apps, Windows updates, network boot, device users, settings and audit, as tables or JSON. Guide: [docs/ADMIN-CLI.md](docs/ADMIN-CLI.md).
 
 <!-- os:admin-command-line:begin -->
 Runs on the server: works the same for devices of every operating system.
@@ -1276,7 +1293,7 @@ Runs on the server: works the same for devices of every operating system.
 
 The people who use your devices, created or imported from CSV after enrollment and assigned to one or more devices; shown, filtered and searched on the device list.
 
-**User groups** hold policies that follow people: every device of a person in the group gets them beside its device group's, and loses them when the person leaves the group or the device goes to somebody else. Groups are filled by hand or from the identity provider's groups. Needs agent 26.12.17 or newer; settings about the device itself, such as disk encryption, stay with device groups ([guide](docs/WEB-ADMIN.md#user-groups)).
+**User groups** hold policies that follow people: every device of a person in the group gets them beside its device group's, and loses them when the person leaves the group or the device goes to somebody else. Groups are filled by hand or from the identity provider's groups, which MyDM can check every day at Microsoft Entra ID. Needs agent 26.12.17 or newer; settings about the device itself, such as disk encryption, stay with device groups ([guide](docs/WEB-ADMIN.md#user-groups)).
 
 <!-- os:device-users:begin -->
 Runs on the server: works the same for devices of every operating system.

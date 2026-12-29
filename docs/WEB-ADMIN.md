@@ -43,6 +43,7 @@ public admin API (`/api/v1`), so anything it does can also be scripted.
   - [App control](#app-control)
   - [Package browser](#package-browser)
   - [Keys](#keys)
+  - [Keys in the server's environment](#keys-in-the-servers-environment)
   - [Certificate authorities](#certificate-authorities)
   - [Code signing](#code-signing)
   - [Access](#access)
@@ -80,7 +81,7 @@ console's address (`MDM_CONSOLE_URL`); open the console at that address (in the 
 Once single sign-on is set up, click **Sign in with single sign-on**: you sign in at your identity
 provider (any OIDC or SAML 2.0 provider: Keycloak, Authentik, Entra ID, AD FS, Okta…) and come back with a 12-hour
 session. Your role comes from your groups there. You can always sign in with a **token** instead (the
-bootstrap token from `MDM_ADMIN_TOKENS`, or an API token). A link you open in a new tab or window uses the
+bootstrap token from `MDM_ADMIN_TOKENS` if the server has one, or an API token). A link you open in a new tab or window uses the
 session of the console tab that's already open, so you don't sign in again. The session is never saved to disk:
 once every console tab is closed, the browser is signed out. **Sign out** ends the session on the server and in every
 console tab that uses it. A tab where you are signed in as another account keeps that to itself: new tabs open as you.
@@ -133,8 +134,15 @@ Make it before you need it.
 1. Under **Settings → Console accounts → Emergency account**, press **Make the emergency account**, choose
    its name and confirm with your own second step.
 2. **Print the sheet** and lock it away. The password is shown only this once.
-3. If the server still accepts a token from `MDM_ADMIN_TOKENS`, the page says so. With the sheet in the safe you can
-   take the token out of the environment and restart the server.
+3. If the server still accepts a token from `MDM_ADMIN_TOKENS`, the page says so. The server needs at
+   least one token there to start, so with the sheet in the safe, replace a token that people know with a new random
+   one that nobody keeps, and restart the server.
+
+**Without a token** the server starts only while somebody can sign in with a password: an enabled Owner account, this
+emergency account, or on a new installation the first-run wizard. An Owner who comes through single sign-on doesn't
+count, since the identity provider may be down. If nobody could sign in, the server doesn't start, and its log says to
+set `MDM_ADMIN_TOKENS` to a random value of at least 32 characters. For the same reason you can't remove the emergency
+account while it is the only way in.
 
 ![The emergency account under Console accounts](images/console-break-glass.png)
 
@@ -152,6 +160,8 @@ sheet: the old password and any session opened with it end at once.
   and bans per address apply.
 - The page reminds you to replace the password after a year (setting **auth.break_glass_max_age_days**, 0 turns
   it off).
+- While [a second admin approves roles and accounts](#a-second-admin-for-roles-and-accounts), the emergency account
+  can't be made and its password can't be replaced. Turn that setting off together first.
 - There is one such account. It can't be edited, get a second step or another role, and doesn't count as the last
   Owner account that must stay.
 
@@ -170,6 +180,33 @@ The server needs to reach the identity provider; on an air-gapped site that mean
 A mapping's group is matched against the groups claim and the roles claim (`roles` by default), so
 app roles of your identity provider can be mapped the same way as groups.
 
+#### A certificate instead of the client secret
+
+A client secret is a password that has to be copied between two systems. MyDM can use a key of its
+own instead: it makes the key, the private half never leaves the server, and your identity provider
+only gets a certificate. This works with Microsoft Entra ID and with any OpenID Connect provider that
+supports `private_key_jwt` with a certificate or a public key.
+
+1. Save the provider first (with a client secret, or without one).
+2. Under **Client certificate**, click **Make a client key**, then **Certificate** to download it.
+3. Upload the file at your identity provider. In Entra ID: **App registrations → (the app) →
+   Certificates & secrets → Certificates → Upload certificate**. A provider that takes a public key
+   (JWK) instead gets `public_jwk` from `GET /api/v1/oidc/client-keys`.
+4. Click **Test**. Entra ID can take a few minutes to know a new certificate. Then click **Activate**.
+5. Set **MyDM proves itself with** to **Client certificate** and save. MyDM asks the provider once
+   more, and saves only if it accepts the certificate.
+
+Sign-in and the group lookup in Microsoft Graph then both use the certificate. The client secret stays
+stored, so you can switch back; delete it at the identity provider once you no longer want that.
+
+The certificate lasts two years. From 30 days before it ends (**Certificates ending soon** in the
+settings) the console warns on every page. To replace it: **Prepare next key**, upload the new
+certificate beside the old one, **Activate**. The old key is kept so you can go back with **Activate**;
+**Retire** it when all is well, and remove its certificate at the provider.
+
+If the provider refuses the certificate, the sign-in page says so. Sign in with a local account or an
+API token, and test the key or switch back to the client secret.
+
 #### SAML 2.0
 
 Choose **SAML 2.0** under **Protocol** on **Settings → Single sign-on** when your identity provider
@@ -181,8 +218,7 @@ use at a time: saving a SAML provider replaces an OIDC one and the other way rou
    saved). By hand: entity ID `https://<server>/api/v1/saml/metadata`, ACS (HTTP-POST)
    `https://<server>/api/v1/saml/acs`, and MyDM's signing certificate (**Certificate** under
    **MyDM's signing keys**) if it checks request signatures.
-2. Have it sign the response or the assertion (or both), **not** encrypt the assertion, and send
-   attributes for groups (`groups` by default) or roles (`roles`), the e-mail address (`email`) and
+2. Have it sign the response or the assertion (or both), and send attributes for groups (`groups` by default) or roles (`roles`), the e-mail address (`email`) and
    the display name (`displayName`). A persistent or username NameID names the person, unless you
    name a **User ID attribute**.
 3. In MyDM, enter the identity provider's metadata address (MyDM reads it again every day; it must
@@ -202,12 +238,43 @@ in again (`ForceAuthn`).
 and MyDM accepts every listed certificate; with pasted metadata, add the next certificate under
 **Extra identity provider certificates**. MyDM's own: **Prepare next key** puts the next certificate
 into MyDM's metadata; once the identity provider knows it, **Activate** it and **Retire** the old one.
+If assertions are encrypted, import the new certificate for encryption too before you retire the old
+key: answers encrypted to the old one open only until then.
+
+**Encrypted assertions.** MyDM opens them with the key under **MyDM's signing keys**; they must be
+signed as well. **Encrypted assertions** on the page has three choices:
+
+| Choice | What it does |
+| --- | --- |
+| Accept them when they come (default) | Encrypted and plain assertions both work |
+| Offer MyDM's certificate in its metadata | The same, and MyDM's metadata lists the certificate for encryption. An identity provider that reads the metadata by itself may start encrypting at once |
+| Require them, refuse plain ones | Plain assertions are refused. Choose it only after an encrypted sign-in worked, and keep a local Owner account or the emergency account at hand |
+
+MyDM takes AES-GCM, and AES-CBC only when the **whole response** is signed; the key must be encrypted
+with RSA-OAEP (not RSA 1.5). First download the active key's **Certificate** on the page, then:
+
+- **Microsoft Entra ID** (encrypts with AES-256-CBC): in the Entra admin center open **Enterprise
+  applications**, your app, **Single sign-on**, edit **SAML Certificates** and set **Signing option**
+  to **Sign SAML response and assertion**. Then open **Token encryption**, **Import certificate**,
+  choose the file, and in the certificate's menu choose **Activate token encryption certificate**.
+- **AD FS** (encrypts with AES-256-CBC): first have it sign the response too, in PowerShell on the AD
+  FS server: `Set-AdfsRelyingPartyTrust -TargetName "MyDM" -SamlResponseSignature MessageAndAssertion`.
+  Then **AD FS Management → Relying Party Trusts → MyDM → Properties → Encryption → Browse**, choose
+  the file. AD FS checks the certificate's revocation; MyDM's is self-signed, so if sign-ins fail
+  there, add `-EncryptionCertificateRevocationCheck None` with the same command.
+- **Keycloak**: open the client, turn on **Sign documents** under **Settings**, then **Keys → Encrypt
+  assertions** and import the certificate (PEM). Where your version offers a choice of algorithm, take
+  AES-256-GCM with RSA-OAEP.
+
+Sign in once in another browser window before you close this one. The reason for a refusal is in the
+audit log (`saml.response_refused`).
 
 #### Microsoft Entra ID (Microsoft 365)
 
 1. In the Entra admin center, **App registrations → New registration**: a single-tenant app, platform
    **Web**, redirect URI `https://<server>/api/v1/auth/oidc/callback`. Under **Certificates &
-   secrets** add a client secret.
+   secrets** add a client secret, or upload
+   [MyDM's certificate](#a-certificate-instead-of-the-client-secret).
 2. **Recommended: app roles.** Under **App roles** create one role per MyDM role you hand out (e.g.
    value `MyDM.Admin`, `MyDM.Helpdesk`), then in **Enterprise applications → (the app) → Users and
    groups** assign people or groups to them. Map the role values in MyDM. App roles always fit in the
@@ -227,11 +294,12 @@ single sign-on, or expect to match their accounts again. **App roles claim** nam
 carries app roles (default `roles`).
 
 **Too many groups (group overage).** When a person is in more than about 200 groups, Entra leaves
-the groups out of the token. MyDM then reads them from Microsoft Graph with the app's client secret:
-give the app the **Microsoft Graph → Application permission → GroupMember.Read.All** and grant admin
-consent. Without a client secret such a person is refused with a message saying so; map app roles
-instead, or set the secret and permission. Nested groups count. The audit entry of each sign-in says
-whether the groups came from the token or from Graph. Under **Microsoft Graph (group overage)**:
+the groups out of the token. MyDM then reads them from Microsoft Graph with the app's client secret
+or certificate: give the app the **Microsoft Graph → Application permission → GroupMember.Read.All** and grant admin
+consent. With neither such a person is refused with a message saying so; map app roles
+instead, or set one of them and the permission. Nested groups count. The audit entry of each sign-in says
+whether the groups came from the token or from Graph. The same app registration can check people's
+groups every day ([User groups](#checking-groups-every-day)). Under **Microsoft Graph (group overage)**:
 **Graph tenant ID** (read groups only for tokens of this tenant; empty for any tenant,
 `graph_tenant_id` in `PUT /api/v1/oidc`) and **Graph address** (default
 `https://graph.microsoft.com`; national clouds use their own Graph address, `graph_base_url`).
@@ -475,14 +543,17 @@ may open none of them, the section is left out.
 
 - **Certificates and keys** (permission to view keys): certificate authorities in use that end
   within **Warn before a certificate authority ends**, active signing keys that end within **Warn
-  before a signing key ends** (default 60 days), and device, edge and staging certificates ending
+  before a signing key ends** (default 60 days), certificates of the server itself that can't be
+  renewed or come from files and end soon, and device, edge and staging certificates ending
   soon or ended. They come from the same certificate health as **Settings → Certificate
-  authorities** and **Signing keys**.
+  authorities** and **Signing keys**. [Keys in the server's environment](#keys-in-the-servers-environment)
+  past their lifetime have a tile of their own.
 - **Approvals waiting**, one tile per kind, each with the permission of its own list: admin rights
   requests (**People → Admin rights**), password views waiting for a second admin (**Devices →
   Password views to approve**, permission to view admin passwords), App Store requests (**Apps →
   Catalog → App Store requests**), app control requests (**Apps → App control → Requests**), settings changes waiting for
-  a second Owner (top of **Settings**) and script versions waiting for a second admin (**Scripts**,
+  a second Owner (top of **Settings**), changes of roles and accounts waiting for a second Owner
+  (**Settings → Roles**) and script versions waiting for a second admin (**Scripts**,
   permission to approve scripts). Requests bound to a device count only devices in your groups.
 - **Commands failed** within **Settings → Enrollment and devices → Failed commands shown for**
   (default 7 days): commands a device ran and that failed, or refused. Commands an older agent
@@ -800,9 +871,28 @@ What to know:
 - **A policy goes to device groups or to user groups, not to both**, and has the same version in every user group. To use one in both, stack a second policy on it.
 - **Settings about the device itself** can't come through a user group: disk encryption, agent settings, update servers, kiosks, sign-in and administrator accounts, and drivers. The console says which setting is in the way.
 - **Agents before 26.12.17** get only their device group's policies. The device's page says so.
-- **MyDM learns a person's groups when they sign in.** Somebody taken out of a group at the identity provider keeps its policies until their next sign-in. **Settings → Device users → Groups from the identity provider count for** sets a limit in days, after which groups that no sign-in confirmed stop counting. People added by hand stay.
+- **MyDM learns a person's groups when they sign in.** Somebody taken out of a group at the identity provider keeps its policies until their next sign-in, or with Microsoft Entra ID until the [daily check](#checking-groups-every-day). **Settings → Device users → Groups from the identity provider count for** sets a limit in days, after which groups that neither confirmed stop counting. People added by hand stay.
 - **Helpdesk** can't assign a device to a person whose user groups carry policies, because that changes what the device gets. An Owner can allow it under **Settings → Device users**. Admins limited to some device groups can't use user groups.
 - A group with policies can't be deleted: take the policies off first. Disabled people are in no group.
+
+#### Checking groups every day
+
+With Microsoft Entra ID, MyDM can ask once a day which groups each device user is in, so leaving or joining a group counts before the person signs in again. It is off until an Owner turns it on.
+
+1. In the Entra admin center, open the app registration MyDM signs in with, **API permissions → Add a permission → Microsoft Graph → Application permissions**, and add:
+   - **GroupMember.Read.All**: which groups people are in. Needed.
+   - **User.Read.All**: whether an account is disabled. Without it groups are checked all the same.
+2. Press **Grant admin consent**. The app also needs a client secret or a [client certificate](#a-certificate-instead-of-the-client-secret), set up in MyDM's single sign-on settings.
+3. In MyDM, turn on **Settings → Device users → Check groups at Microsoft Entra ID every day**.
+4. **People → User groups** shows when the last check ran, what it changed and when the next one comes. **Check now** starts one at once. If something is in the way, such as a missing permission or an expired secret, it says what.
+
+What to know:
+
+- It covers device users who signed in to MyDM through Microsoft Entra ID, not console accounts (their role is worked out at each sign-in) and not people added by hand or from a CSV file.
+- **Somebody deleted at the directory** loses the identity provider's groups, and the devices drop those policies. If an unusually large part of the people can't be found, MyDM changes nothing and says so.
+- **Somebody disabled at the directory** is only marked on their page. Disable the person in MyDM to take the policies away.
+- **App roles** can't be checked this way: they stay as they were at the last sign-in. Fill user groups from groups, by object ID.
+- If Microsoft doesn't answer, everybody's groups stay as they are, and MyDM tries again an hour later.
 
 ### Compliance
 
@@ -1022,6 +1112,28 @@ and approvals go, while its history stays in the audit log and its name is free 
 
 ![Groups](images/console-groups.png)
 
+#### A policy on every device group
+
+For a policy every device should have, such as your organization's own root CA, open the policy and
+choose **Put on every device group** under **Every device group**. Every group gets its latest
+version, also groups you make later, and devices without a group get it through the built-in group
+**Devices without a group**. User groups don't.
+
+There you also change it for all groups at once:
+
+- **Version:** publishing a new version moves no group. Choose **Move every group to v…**; an older
+  version is a rollback.
+- **Priority:** the same in every group, 10 at first. Give a group's own policy a higher one where
+  it should win.
+- **Exceptions:** a group on this list loses the policy. You can then assign it to that group by
+  hand with a version and priority of its own.
+
+A group's page shows such a policy with its version and priority locked. **Stop, groups keep it**
+ends it without a change on any device: the groups keep an ordinary assignment, and new groups no
+longer get the policy. **Take it off every group** also removes it from all but the exceptions, and
+devices undo its settings. The policy can't be deleted before. Only admins who aren't limited to
+some device groups can change this. On the command line: `mydmctl policies all-groups-set`.
+
 #### Default groups
 
 Every installation has one default group per platform: **Windows (default)**, **Linux
@@ -1060,6 +1172,12 @@ policies are merged, the same way the devices merge them:
   merged policy (**In sync**), an older one (**Not yet applied**) or none yet (**Not reported**),
   and lists the devices by the merged policy they last reported, up to 50 each, with links to
   them (the names need the permission to view devices).
+- When people of these devices are in [user groups](#user-groups), not every device should hold the
+  same merged policy. Each is measured against its own, and a table names the groups each merged
+  policy comes from, such as *Office, with user groups Finance*, with how many devices hold it.
+  **Show the settings** shows what those devices end up with, each setting with the user group it
+  comes from. A device whose person left a user group counts as **Not yet applied** until it syncs.
+  The tab of a user group shows the same for the devices it reaches, in every device group.
 - On a device, the merge is for its own platform and group. The **Device** figure says whether the
   device holds this merged policy (**In sync**), still has an older one (**Not yet applied**, it
   picks the new one up at its next sync), or hasn't reported one (**Not reported**, for instance an
@@ -1750,6 +1868,38 @@ copied into the server (PNG, JPEG, GIF, WebP or ICO up to 256 KB; SVG icons are 
 console never loads anything from the internet. Untick **Take the icon and description from the
 feed** on a tracked app to keep your own.
 
+**An app without a description takes one from elsewhere.** MyDM looks at the other packages of its
+group first, one you wrote yourself before all others, then at the same app on your other feeds, and
+last at an app or package of the same name in another group. So a winget package can show the text of
+the Chocolatey one. The app's page says under **Details** where the text is from. Only the text is
+taken: versions, approvals and policies stay with their own package. An app you showed separately, or
+put in a group by hand, takes nothing only because of a name, and neither do Helm charts and
+container images. If the text is wrong, write your own under **Edit details**; it always goes first.
+The catalog shows the start of the description under each app. Devices get a new text when a policy that
+offers the app is next published. Unapproved apps in the App Store take a missing description from a
+package of the same name on another feed for that platform.
+
+![An app's details with a description taken from another package](images/console-app-description-elsewhere.png)
+
+**Release notes** on a tracked app's page show what each version changed. MyDM asks the feed only when
+you choose **Show release notes**, and keeps the answer for 12 hours. The newest 20 versions are
+listed with their dates, the approved ones marked:
+
+| Feed | What it gives |
+| --- | --- |
+| Chocolatey and other NuGet v2 feeds | The notes of each version, often only an address |
+| winget | The notes or their address, for the newest 8 versions |
+| F-Droid | "What's new" of the versions in the repository |
+| Ubuntu, Debian | The package's changelog from the distribution's server |
+| Helm | The changes the chart lists (`artifacthub.io/changes`) |
+| Other Linux and FreeBSD repositories, NuGet v3, container images | Versions and dates only |
+
+Where the feed has no text but names a release on GitHub, or the app's website is a repository there,
+MyDM reads the notes from GitHub. Only the staging service does this, so a site without internet
+shows the versions alone.
+
+![Release notes on an app's page](images/console-app-release-notes.png)
+
 #### Icons of apps
 
 An app without an icon from its feed shows **the icon inside its package**: an Android app's
@@ -1761,6 +1911,18 @@ the app's category (office, games, security and so on) or, without one, for its 
 about 9,000 well-known apps (from the winget, Chocolatey and Linux package lists), in the style of its platform: Windows 11,
 Material on Android, GNOME on Linux and FreeBSD. Set the category on the app's page. App Stores use the
 icon set chosen in the **MyDM agent** setting.
+
+An icon on a solid background, such as the square pictures F-Droid shows, gives way to the one inside
+the app's own package when that is at least 128 pixels and has a shape of its own.
+
+**Well-known apps with a small icon, none, or one on a solid background show a sharp one that comes with
+MyDM** (GIMP, 7-Zip, VLC and about 90 others): the project's own logo, or one drawn after the app's icon. Where the
+maker's rules allow neither, as with Microsoft, Google and FileZilla, the app shows the platform's icon
+for its kind, unless it has a sharp one of its own on a solid background. They must be tracked from a public feed MyDM knows, or be an app from Google Play; an
+uploaded package, or one that only has the same name, doesn't get it. A sharp icon of the app's own with
+a transparent background, or of the same app on another platform, always goes first.
+Point at the icon on the app's page to see whether it comes with MyDM. To keep the small icons, turn off
+**Sharp icons from MyDM** under **Settings → App icons**.
 
 The server reads packages **in the background**, so an upload is finished before its icon is there. Small
 packages take seconds. Packages over 256 MB wait until the server has little else to do and
@@ -1801,6 +1963,12 @@ What each choice does on a Windows or Linux device (the dialog shows the same ta
 The agent goes by the version it finds, not by who installed it: a copy that someone installed by hand
 is treated the same way. An app that may update itself keeps its newer version. Automatic updates wait for the update schedule, if the policy has one.
 
+To keep copies that MyDM didn't install as they are, tick **Leave copies installed by hand alone** under
+**Upgrade where installed** or **Install everywhere**, there, when you add several apps, or on the app's row in the policy. The table
+then holds for the copies MyDM installed, and the device's report names the version it left alone. It is
+off unless you tick it, and agents older than this choice still update every copy
+([how MyDM tells them apart](design/leave-manual-copies.md)).
+
 **Pause and roll back.** On a tracked app's page, **Pause rollout** stops automatic approval and
 rollout of new versions for every group (groups keep what they have; manual rollouts still work)
 until **Resume automatic rollout**. **Roll back** on an approved version moves every group on it to
@@ -1809,6 +1977,8 @@ no group gets it again, and pauses. Devices then install the older package; an i
 refuses to downgrade reports failed, and **Upgrade where installed** never downgrades. **On
 devices** names the devices that run each version, each opening its page (from linked installed apps). For a Windows update,
 approve it with the action **uninstall** to take it back.
+
+From the command line: `mydmctl apps rollback`, `pause`, `resume` and `rollout` ([guide](ADMIN-CLI.md#what-it-covers)).
 
 **Import a list of packages** tracks up to 200 packages from one feed at once: paste one package ID
 per line (anything after the ID and lines starting with `#` are ignored) and pick the approval mode,
@@ -1836,6 +2006,32 @@ others) get their silent switches and installed name filled in; for any other EX
 switches and the name it shows under Apps and features.
 
 ![An uploaded installer with what the server read from it, its icon beside the name](images/console-upload-desktop-app.png)
+
+#### From an address
+
+Instead of downloading an installer yourself and uploading it, give MyDM its address, under **Apps →
+Feeds → From an address**:
+
+1. Paste the address of the file itself (.msi, .exe, .deb, .rpm or .apk), not of the page around it.
+   It must be a public `https://` address. MyDM refuses an address with a user name, a password or a
+   token in it, because addresses are kept in the audit log, and any address inside your network;
+   upload such a file by hand.
+2. If the publisher states a **SHA-256**, paste it too. A file with another one is refused.
+3. Select **Download the installer**. The staging service downloads it, shows the progress, and reads
+   it. **Cancel** stops it.
+4. Check what it is: name, version, size, SHA-256, who signed it and the malware scan. The signer's
+   name comes from the certificate; MyDM doesn't check whether that publisher can be trusted.
+5. Select **Add**. From here it is the same as an uploaded file: an APK is in the catalog, and a
+   desktop package gives the setting for a policy. **Discard** drops it. A file nobody adds is dropped
+   after 7 days.
+
+**New versions at the address are not picked up.** For an app that should stay up to date, track it
+[from a feed](APP-STORE.md#adding-feeds).
+
+This needs `app.upload`, as an upload does, and the staging service running beside the server
+(`MDM_STAGING=connected`); a paired remote staging machine doesn't take these downloads. Files are
+limited by **Settings → Largest upload**. The same from the command line: `mydmctl apps fetch-url`,
+`downloads`, `add-download` and `cancel-download`.
 
 ### Web apps
 
@@ -1866,7 +2062,13 @@ being installed on devices, and Linux apps from **apt repositories** (see Packag
    mode. You can approve earlier or despite review notes with a reason. Versions that couldn't be
    converted, whose install script or download host changed since the last approved version, or
    whose installed name is only a guess show **Needs review** with the reasons, the install script
-   and the script steps left out (shims, messages).
+   and the script steps left out (shims, messages). So does a version whose EXE or MSI is signed by
+   another company than the last approved one, or no longer signed. A renewed certificate of the
+   same company from the same certificate authority doesn't hold a version. If the publisher really
+   changed (a new owner or name, another certificate authority), approve the version with a reason:
+   later versions are then compared with that signer. The version's row says who signed the
+   installer. MyDM checks that the signature fits the file, not whether Windows trusts the
+   certificate.
 5. Put the app in a policy as a `desktop.applications@1` setting with `mdm.app_id` set to the app ID
    shown on its page (the **setting** of an approved version is a ready value). The **Groups** table
    then shows, per group, the version it has and its target. Groups roll out **automatically** by
@@ -2048,8 +2250,37 @@ checks Microsoft's signature and imports it; new updates then go through your ap
   (`go.microsoft.com/fwlink/?LinkId=76054`) on another PC and choose it there.
 
 MyDM keeps the newest two downloaded catalogs and any a policy names, and deletes older ones
-(**Catalog files kept** in the same settings). A policy with **Windows updates** keeps the catalog it
-was published with; publish it again with the newer one to scan devices against it.
+(**Catalog files kept** in the same settings).
+
+A policy with **Windows updates** keeps the catalog it was published with. **Policies with an older
+catalog** on this page lists the assigned ones. **Move to the newest catalog now** publishes a new
+version of each policy that can move, with nothing changed but the catalog. PCs then download it
+(about 700 MB each) and scan again, so some may show updates as missing that the older catalog didn't
+know. The list says what to do about the others:
+
+| Status | What to do |
+| --- | --- |
+| It has unpublished changes | Publish or discard them |
+| These groups don't have the policy's newest version | Assign the newest version, if you want them to follow |
+| The catalog comes from a policy or template it is built on | Change it there, then publish this policy again |
+| Its catalog was never imported here | Choose a catalog in the policy |
+
+To have MyDM do this by itself after each import, an Owner turns on **Move policies to the newest
+catalog** in the same settings. It is off by default.
+
+**Files of approved updates**, further down, are what PCs install from. Tick **Download the files of
+approved updates** and MyDM gets them from Microsoft as soon as you approve or offer an update, and
+checks each one against Microsoft's signed catalog. It is off by default, because one monthly update
+for Windows is often 1 GB or more. The limits are in the same settings: **Space for update files**
+(100 GB), **Largest update file** (8 GB) and **Update files at a time** (2).
+
+- The list shows the files still missing, how far each download is, or why it failed. A failed file
+  is tried again by itself; **Try the failed files again now** doesn't wait for that.
+- Uploads allowed on your server (`MDM_CONTENT_MAX_MB`, 4096 MB if not set) limit these files too.
+  Raise it if a file is reported as too large.
+- When the space is used up, nothing more is downloaded. Raise the limit, or let
+  **Settings → Storage and cleanup** delete files no longer used.
+- With your own WSUS server MyDM downloads no update files.
 
 #### Where PCs get Windows updates
 
@@ -2158,14 +2389,99 @@ and [Android](ANDROID-MANAGEMENT.md).
 
 ### Keys
 
-**Settings → Keys and secrets → Signing keys** (the old address `#/keys` opens it). Signing keys and the key manifest. Online keys (policy, command) are generated here; the trust root
+**Settings → Keys and secrets → Signing keys** (the old address `#/keys` opens it). Signing keys and the key manifest. Online keys (policy, command, vault) are generated here; the trust root
 stays offline: **Download draft manifest**, sign it on the offline machine with
 `mdm-keytool manifest-sign`, then **Upload signed manifest**. Activate a new key only after devices
 have the manifest that announces it; **Revoke** is the emergency path. A role's active key can only
 be revoked together with a replacement: create a next key, publish a manifest that lists it, and
 **Revoke** then offers to activate it in the same step. The last valid trust root can't be revoked.
 
+**New vault key** makes the next key that devices seal admin passwords and recovery keys to. When you
+activate it, the server seals every stored password again with it in the background; the old key still
+opens what hasn't been moved yet. To replace a vault key that may have leaked, activate the new one
+first, then revoke the old one. From the command line: `mydmctl keys`
+([guide](ADMIN-CLI.md#replacing-a-signing-key)).
+
+After a change of keys MyDM signs stored policies, group assignments and open commands again with
+the active key, so you don't publish them again. The page lists what the active keys haven't signed.
+An item without a reason is signed within the hour. A refused item isn't what the audit log says
+MyDM signed: find out who changed the database, then publish the policy, assign the group's
+policies or send the command again.
+
 ![Signing keys](images/console-keys.png)
+
+#### The key-encryption key
+
+The server seals the secrets it stores (signing keys, CA keys, offline codes, second factors, secret
+settings and more) under the first key in the environment variable `MDM_KEK`. **Key-encryption key**
+on the same page shows how many are under which key. To replace the key, once a year or after a leak:
+
+1. Take a backup. Make a new key with a new name, for example `kek-2:` followed by 32 random bytes in
+   base64url (`openssl rand 32 | basenc --base64url | tr -d =`).
+2. Put it **in front** in `MDM_KEK` and keep the old one after a comma: `kek-2:…,kek-1:…`. Restart.
+3. Everything moves to the new key by itself, usually within a minute. Wait until the page says that
+   the old key can be removed.
+4. Remove the old key from `MDM_KEK` and restart. Keep it with the backups made until then: they
+   can't be used without it.
+
+| Status | What it means |
+| --- | --- |
+| In use | New secrets are sealed under this key |
+| Still needed | Something is still under this older key: keep it |
+| Can be removed | Nothing on the server needs it |
+| Missing from MDM_KEK | Stored secrets need this key and can't be used. Put it back after the newest key and restart |
+
+If the page says that secrets don't open with the key they name, they are damaged or were made with
+another key of the same name. MyDM keeps them as they are, and the server log names their kind.
+
+#### A second admin for key operations
+
+With **Settings → Changes and approvals → Two-admin approval of key operations** on, one Owner asks for a
+change to a signing key or certificate authority and a different Owner approves it. It is off by
+default. Finish key setup and add a second Owner account before you turn it on.
+
+- The page says that the change **waits for a second admin**, and nothing has changed yet. The request is
+  at the top of **Signing keys**, **Certificate authorities** and **Key setup**, and on the home page
+  under **Needs attention**.
+- The other Owner sees there what will be done: the key and its fingerprint, what it replaces, or which
+  keys a manifest adds and revokes. **Approve** does it at once, exactly as asked for. **Deny** closes it.
+  You can **Withdraw** your own request.
+- A request nobody approves ends after 24 hours (**Key requests expire after**). If the keys changed in
+  between, it is closed and you ask again.
+- **Revoking a leaked key or authority doesn't wait.** Neither does a manifest that only revokes. Both are
+  listed as **Done at once by one admin**. Revoking an active key needs an announced replacement, so keep
+  a next policy key and command key ready.
+- Asking and approving take a person's own account. API tokens and the emergency account can't do it.
+- Turning the setting off needs the other Owner's approval too. If you are the only Owner left, you can
+  turn it off alone.
+
+[How a request goes](design/key-inventory-and-rotation.md#a-request) shows its states.
+
+### Keys in the server's environment
+
+Some keys come from the server's settings outside the console, usually the `.env` file beside the compose
+file. **Settings → Keys and secrets → Signing keys** lists them below the signing keys, with the date this
+server first saw each. Once one has been used longer than its lifetime, the page says what to do and the
+[home page](#home-page) shows a tile. Nothing stops working when a key is overdue.
+
+The server never shows, logs or stores a key, nor a hash that could be used to guess it. Keys without a name
+are listed by their place in the variable. A key that was already there when the server began to keep these dates
+says **may be older**: replace it now if you know it is.
+
+| Key | Variable | Replace after | How |
+| --- | --- | --- | --- |
+| Key-encryption key | `MDM_KEK` | 1 year | [Put a new one in front and take the old one out once the page says so](#the-key-encryption-key) |
+| Backup key | `MDM_BACKUP_RECIPIENTS` | 3 years | `mydmctl keytool backup-key-new --kid backup-2 --out backup-2.txt` on an offline computer. Add its public half, restart, and take the old one out after the next backup. Keep the old private key as long as the backups it opens |
+| Reverse proxy key | `MDM_DEVICE_PROXY_KEYS` | 1 year | [Change it on both sides](REVERSE-PROXY.md) |
+| Diagnostics key | `MDM_DIAGNOSTIC_KEYS` | 1 year | Put a new one beside it, restart, change what sends it, then take the old one out. Not needed: just take it out |
+| Feed-credential key | `MDM_FEED_SEAL_KEY` | 1 year | `mdm-staging --new-feed-key feed-2` makes a pair. The private half goes in front of `MDM_FEED_KEYS` on staging, the public half replaces `MDM_FEED_SEAL_KEY`. Take the old private half out once staging has sealed the credentials again (audit entry `app_feed.credential_resealed`) |
+| Admin token | `MDM_ADMIN_TOKENS` | 1 year | Take it out if you have an Owner account or [an emergency account](#the-emergency-account-owner). Otherwise put a new one beside it, change what uses it, then take the old one out |
+
+A new random key: `openssl rand -hex 32`; for `MDM_KEK`, `openssl rand 32 | basenc --base64url | tr -d =`. Give a new
+key a new name (`kek-2`, not `kek-1` again): the server tells named keys apart by name only.
+
+The lifetimes are settings under **Settings → Keys and secrets → Signing and certificates**; 0 turns a reminder off.
+`mydmctl pki health` prints the same reminders.
 
 ### Certificate authorities
 
@@ -2243,13 +2559,27 @@ that know only that root must then be enrolled again; the page shows how many th
 with the days left, and how many device, edge and staging certificates are valid, end soon or have
 ended. Only each holder's newest certificate counts, and retired devices and revoked certificates are
 left out. Agents renew their certificate at 70 % of its lifetime, so one that ends soon or has ended
-is usually a device that has been offline for a long time. Server certificates made from the server
-TLS CA aren't stored: each service renews its own once two thirds of its 47 days have passed (16
-days before it ends). The **Key** column tells ECDSA and RSA authorities apart.
+is usually a device that has been offline for a long time. The **Key** column tells ECDSA and RSA
+authorities apart.
+
+**Server certificates**, below that, lists the certificate each part of the server shows right now:
+the **Device API**, **MQTT push**, the **Silent sign-in address** and the **Reverse proxy files**
+MyDM writes for your own proxy. Each row gives the machine or container it runs on, the names, the
+issuer, the first digits of the SHA-256 (point at them for all of it), the end and the next renewal.
+
+- Certificates made from the server TLS CA renew themselves once two thirds of their 47 days have
+  passed (16 days before they end). When that fails, the row says why and since when; after an hour
+  you get a warning. The service goes on with the certificate it has and tries again every minute.
+- A certificate from files (`MDM_TLS_CERT`, `MDM_SSO_DEVICE_CERT`) is yours to renew. You get a
+  warning once it ends within **Certificates ending soon**, or in the last quarter of its lifetime if
+  that is shorter. After replacing the files of `MDM_TLS_CERT`, restart the server: until then the
+  row shows the old certificate, because that is still the one in use.
+- A part of the server that stops disappears from the list within 15 minutes.
 
 Once the root or an intermediate in use ends within **Settings → Signing keys and certificates → Signing and certificates → Warn
 before a certificate authority ends** (default 180 days), everyone who can see the keys gets a
-warning on every page, which **Later** hides until the next sign-in. Start a replacement then:
+warning on every page, which **Later** hides until the next sign-in. The same warning appears for a
+server certificate that needs you. Start a replacement then:
 devices need time to learn the next root. **Certificates ending soon** (default 30 days) sets what
 counts as ending soon for the issued certificates. `mydmctl pki health` shows the same.
 
@@ -2379,6 +2709,36 @@ to device groups work as with built-in roles.
 ![Roles](images/console-roles.png)
 
 ![Choosing a role's permissions](images/console-role-edit.png)
+
+#### A second admin for roles and accounts
+
+With **Settings → Changes and approvals → Two-admin approval of roles and accounts** on, one Owner asks for
+a change that gives somebody more rights and a different Owner approves it. It is off by default. Before you
+turn it on, add a second Owner account and make [the emergency account](#the-emergency-account-owner): it
+can't be made, nor get a new password, while the setting is on.
+
+- These wait: making, changing or deleting a custom role; making or importing accounts; a role that allows
+  more, more device groups, enabling a disabled account, or a new password for another Owner; making an API
+  token; saving single sign-on.
+- Any right gained waits, even one: from Helpdesk to Read-only waits, because Read-only also sees enrollment
+  and sites.
+- Taking rights away never waits: a role that allows nothing new, fewer device groups, disabling or deleting an account,
+  revoking a token. Nor does a new password for somebody who isn't an Owner.
+- The page says that the change **waits for a second admin**, and nothing has changed yet. The request is at
+  the top of **Console accounts**, **Roles**, **API tokens** and **Single sign-on**, and on the home page.
+- Copy a new token, or an import's first passwords, when they are shown. They are shown only then and work
+  once the request is approved.
+- The other Owner sees there what will change. **Approve** does it at once, exactly as asked for. **Deny**
+  closes it. You can **Withdraw** your own request.
+- A request nobody approves ends after 24 hours (**Role and account requests expire after**). If the role or
+  account changed in between, it is closed and you ask again.
+- Asking and approving take a person's own account; API tokens can't do it. The emergency account can still
+  repair accounts and single sign-on, at once and visibly.
+- Turning the setting off needs the other Owner's approval too. If you are the only Owner left, you can turn
+  it off alone.
+
+[How a role request goes](design/role-based-access-control-for-admins.md#how-a-role-request-goes) shows its
+states.
 
 ### API documentation
 
@@ -2567,6 +2927,9 @@ Branding and the helpdesk contact also appear on the sign-in page ([Signing in](
 Your own sign-in steps as a local account: an authenticator app (TOTP), security keys, a hardware token and recovery codes. Every local account reaches this page, whatever its role, also one that skipped setting up a second step at sign-in. Single sign-on users manage their sign-in at their identity provider.
 
 ![Your account](images/console-account.png)
+
+**Signed-in command lines** lists where you signed in `mydmctl` through the console, each with **End**
+([guide](ADMIN-CLI.md#through-the-console-single-sign-on-security-keys)).
 
 ### About
 

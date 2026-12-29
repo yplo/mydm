@@ -55,6 +55,7 @@ fn windows(sys: &dyn Sys, show: bool) -> io::Result<()> {
         arguments: "--store".into(),
         app_user_model_id: "MyDM.AppStore".into(),
         description: "Install the apps your organization offers".into(),
+        ..Default::default()
     })
 }
 

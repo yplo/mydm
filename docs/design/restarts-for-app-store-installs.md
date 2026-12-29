@@ -92,4 +92,12 @@ Third request of the owner, 25 Dec 2026. Everything here works there too: the vi
 ## Checks
 
 - Unit tests with a made-up system: `agent/mdm-agent/src/store_restart_tests.rs`.
-- To do before the merge: lab runs on Windows 11 (an installer that answers 3010, one that answers 1604 first, the view over the sign-in screen, the time limit, the agent ended, a flag that never clears, automatic sign-in), and required apps at every start with and without the network, fast startup, and the same on Windows 7 and 8.1.
+- Lab runs with real restarts, 26 to 28 Dec 2026 (`server/deploy/lab-win-restart-test.py`; its head says what each part does):
+
+| Windows | Passed with the final code | Passed with an earlier build of the branch |
+| --- | --- | --- |
+| 7 | All parts but the agent ended for good (53 checks) | The agent ended for good |
+| 8.1 | Before the sign-in, a flag that never clears, automatic sign-in (20 checks) | Restart now, the time limit, the agent ended, every start |
+| 11 | Restart now, automatic sign-in (15 checks) | An installer that wants a restart first, before the sign-in, a flag that never clears, the time limit, the agent ended, every start |
+
+- Not tried on a device: fast startup (the lab VMs made a normal start after such a shutdown, so only unit tests cover it), an installer that wants a restart first on Windows 8.1 since that part was corrected, Windows 10, and a real restart on Linux.

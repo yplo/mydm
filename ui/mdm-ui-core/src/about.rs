@@ -14,12 +14,9 @@ pub const PROJECT_URL: &str = "https://github.com/yplo/mydm";
 pub const COPYRIGHT: &str = "© 2026 MyDM contributors";
 /// SPDX identifier of the licence (NOTICE adds attribution terms under GPL-3.0 section 7(b)).
 pub const LICENCE: &str = "LGPL-3.0-only";
-/// The apps' version: the date version release builds set (`MDM_AGENT_VERSION`, the same as the
-/// agent's), otherwise the crate version.
-pub const VERSION: &str = match option_env!("MDM_AGENT_VERSION") {
-    Some(v) => v,
-    None => env!("CARGO_PKG_VERSION"),
-};
+/// The apps' version, the same as the agent's: a release's date version (`MDM_AGENT_VERSION`), in
+/// any other build the commit's date (`ui/assets/version.rs`).
+pub const VERSION: &str = env!("MYDM_VERSION");
 
 /// The lines an About view shows, in order: version, copyright, licence.
 pub fn lines() -> [String; 3] {

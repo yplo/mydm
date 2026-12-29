@@ -473,7 +473,7 @@ async fn bundled_packages_rollout_and_server_update(
 
     // An offline bundle uploaded in the console: a tar of the same signed index and packages is
     // accepted; one whose index another key signed is refused.
-    let tar_of = |sig: &mdm_core::updates::IndexSignature| {
+    let tar_with = |sig: &mdm_core::updates::IndexSignature, pq_sig: Option<&[u8]>| {
         let mut b = tar::Builder::new(Vec::new());
         let mut add = |name: &str, data: &[u8]| {
             let mut h = tar::Header::new_gnu();
@@ -484,10 +484,14 @@ async fn bundled_packages_rollout_and_server_update(
         };
         add("agent-index.json", &index_bytes);
         add("agent-index.json.sig", &serde_json::to_vec(sig).unwrap());
+        if let Some(s) = pq_sig {
+            add("agent-index.json.pq.sig", s);
+        }
         add("mydm-agent_99.0.0_this.deb", &deb);
         add("mydm-agent_99.0.0_arm64.deb", &other);
         b.into_inner().unwrap()
     };
+    let tar_of = |sig: &mdm_core::updates::IndexSignature| tar_with(sig, None);
     let upload = |bytes: Vec<u8>| {
         let api = api.clone();
         async move {
@@ -514,6 +518,50 @@ async fn bundled_packages_rollout_and_server_update(
         mdm_core::updates::sign_index(&index_bytes, "index-1", &SigningKey::from_bytes(&[6; 32]));
     let (s, v) = upload(tar_of(&forged)).await;
     assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+
+    // An ML-DSA publisher key pinned (security path): a bundle with the Ed25519 signature alone,
+    // as an attacker who strips the second one would send it, is refused, uploaded or in the image.
+    let pq = mdm_core::pq::MlDsaKey::from_seed(&[15; 32]);
+    let (s, v) = admin(
+        &api,
+        Method::PATCH,
+        "/api/v1/settings",
+        Some(json!({"values": {
+            "agent_source.pq_keys": format!("index-pq-1:{}", mdm_core::envelope::b64(&pq.public_key())),
+        }})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (_, o) = admin(&api, Method::GET, "/api/v1/agent-updates", None).await;
+    assert_eq!(o["settings"]["source_pq_keys_set"], true, "{o}");
+    let (s, v) = upload(tar_of(&sig)).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert!(v.to_string().contains("agent-index.json.pq.sig"), "{v}");
+    let e = mdm_api::agent_updates::register_bundle(&state)
+        .await
+        .unwrap_err();
+    assert!(e.to_string().contains("agent-index.json.pq.sig"), "{e}");
+    let second = |k: &mdm_core::pq::MlDsaKey| {
+        serde_json::to_vec(&mdm_core::updates::sign_index_pq(
+            &index_bytes,
+            "index-pq-1",
+            k,
+        ))
+        .unwrap()
+    };
+    let wrong = second(&mdm_core::pq::MlDsaKey::from_seed(&[16; 32]));
+    let (s, v) = upload(tar_with(&sig, Some(&wrong))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    let good = second(&pq);
+    // Both keys are checked: a good second signature doesn't make up for a forged first one.
+    let (s, v) = upload(tar_with(&forged, Some(&good))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    let (s, v) = upload(tar_with(&sig, Some(&good))).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    std::fs::write(bundle.join("agent-index.json.pq.sig"), &good).unwrap();
+    mdm_api::agent_updates::register_bundle(&state)
+        .await
+        .unwrap();
 
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&blobs);

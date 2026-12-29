@@ -157,6 +157,13 @@
           },
           "x-from-app": true
         },
+        "uninstall_key": {
+          "type": "string",
+          "pattern": "^[^\\\\/\"*?\\u0000-\\u001f]{1,200}$",
+          "title": "Registry key under Apps and features",
+          "description": "EXE only: the name of the app's key in the registry's Uninstall list, where the feed says it. The agent looks for it when no installed app has the installed name. Filled in from the feed; older agents ignore it.",
+          "x-from-app": true
+        },
         "package_sets": {
           "type": "array",
           "maxItems": 8,

@@ -102,6 +102,7 @@ async fn the_edge_signs_in_with_its_certificate_over_tls(pool: PgPool) {
         vec!["localhost".into()],
         (chain, key),
         std::time::Duration::from_millis(100),
+        mdm_device::tls::reporter(&dstate, mdm_db::served_certs::DEVICE_API, "127.0.0.1:0"),
     )
     .unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

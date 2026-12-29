@@ -11,7 +11,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Ban, Check, Cpu, Link2, RotateCcw, ShieldCheck, Trash2 } from "lucide-react";
 import { api } from "./api";
 import { usePaged } from "./readable";
-import { Empty, Note, Section, Stat, Status } from "./ui";
+import { Empty, Note, ObjLink, Section, Stat, Status } from "./ui";
 import { useLoad } from "./pages";
 import { can, type Me } from "./access";
 import { t, tn } from "./i18n";
@@ -337,7 +337,7 @@ export function DriverPackages({ platform }: { platform: DriverPlatform }) {
                 <tr key={b.id}>
                   <td>
                     <strong>{b.package ?? t("Every driver")}</strong>
-                    <div className="hint">{groupName(b.device_group_id)}</div>
+                    <div className="hint"><ObjLink kind="group" id={b.device_group_id}>{groupName(b.device_group_id)}</ObjLink></div>
                   </td>
                   <td className="actions">
                     {editable && (

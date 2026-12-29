@@ -107,6 +107,10 @@ public final class StoreActivity extends AgentActivity {
     private boolean showHistory;
     private int catalogTotal;
     private int catalogGen;
+    /** The kept icon of each app the history may tell of: package to SHA-256. */
+    private java.util.Map<String, String> historyIcons = java.util.Collections.emptyMap();
+    /** Decoded icons of offered apps by SHA-256: rows are made again on every scroll. */
+    private final android.util.LruCache<String, android.graphics.Bitmap> icons = new android.util.LruCache<>(64);
 
     @Override
     protected void onCreate(Bundle b) {
@@ -193,6 +197,7 @@ public final class StoreActivity extends AgentActivity {
     protected void onResume() {
         super.onResume();
         all = available();
+        fetchIcons();
         drawPause();
         pauseWatch.start();
         JSONObject agentUi = StatusActivity.agentUi(AgentStore.get(this));
@@ -233,15 +238,7 @@ public final class StoreActivity extends AgentActivity {
 
     /** Install types the agent carries out by itself: listed without a button to install. */
     private static boolean required(JSONObject v) {
-        switch (v.optString("installType")) {
-            case "FORCE_INSTALLED":
-            case "PREINSTALLED":
-            case "REQUIRED_FOR_SETUP":
-            case "KIOSK":
-                return true;
-            default:
-                return false;
-        }
+        return net.yplo.mydm.core.AppIcons.required(v.optString("installType"));
     }
 
     /**
@@ -337,6 +334,7 @@ public final class StoreActivity extends AgentActivity {
         boolean required = !"off".equals(StatusActivity.agentUi(store).optString("show_settings", "basic"));
         JSONObject kiosk = store.backendState().optJSONObject("kiosk");
         boolean inKiosk = kiosk != null && !kiosk.optBoolean("suspended");
+        historyIcons = net.yplo.mydm.agent.backend.StoreAppIcons.byPackage(this);
         rows.clear();
         for (InstallHistory.Entry e : StoreHistory.list(this, q, required)) {
             if (!inKiosk || contains(kiosk.optJSONArray("apps"), e.pkg)) rows.add(e);
@@ -570,6 +568,39 @@ public final class StoreActivity extends AgentActivity {
         if (!WebAppShortcuts.pin(this, app)) Snackbar.make(grid, R.string.web_app_not_added, Snackbar.LENGTH_LONG).show();
     }
 
+    /**
+     * The icon of an app that isn't installed: the one of {@code sha} (the policy's, or the one
+     * kept for the history), else the picture of its category.
+     */
+    private void setServerIcon(ImageView icon, String sha, String name, String category) {
+        android.graphics.Bitmap b = sha == null ? null : icons.get(sha);
+        if (b == null && sha != null) {
+            b = net.yplo.mydm.agent.backend.StoreAppIcons.icon(this, sha, Ui.dp(this, 48));
+            if (b != null) icons.put(sha, b);
+        }
+        if (b != null) icon.setImageBitmap(b);
+        else setCategoryIcon(icon, name, category);
+    }
+
+    /** Fetches icons the last sync didn't bring, and draws them once they are here. */
+    private void fetchIcons() {
+        android.content.Context app = getApplicationContext();
+        new Thread(() -> {
+            try {
+                PolicyMerge.Result m = StatusActivity.held(AgentStore.get(app));
+                if (m == null || !net.yplo.mydm.agent.backend.StoreAppIcons.missing(app, m.settings)) return;
+                if (net.yplo.mydm.agent.backend.StoreAppIcons.refresh(app, http(), m.settings)) {
+                    ui.post(() -> {
+                        if (showHistory) refresh();
+                        else adapter.notifyDataSetChanged();
+                    });
+                }
+            } catch (Exception e) {
+                // Not enrolled any more: the categories' pictures stay.
+            }
+        }).start();
+    }
+
     private View appRow(StoreList.Item it) {
         if (it.data instanceof WebApps.App) return webAppRow(it);
         JSONObject v = (JSONObject) it.data;
@@ -579,10 +610,8 @@ public final class StoreActivity extends AgentActivity {
         try {
             icon.setImageDrawable(pm.getApplicationIcon(pkg));
         } catch (PackageManager.NameNotFoundException e) {
-            // Not installed yet: the icon its policy names, else its category's.
-            android.graphics.Bitmap b = net.yplo.mydm.agent.backend.StoreAppIcons.of(this, v);
-            if (b != null) icon.setImageBitmap(b);
-            else setCategoryIcon(icon, it.name, it.category);
+            // Not installed: the icon its policy names, else its category's.
+            setServerIcon(icon, net.yplo.mydm.core.AppIcons.ofApp(v), it.name, it.category);
         }
         boolean fromPlay = v.optBoolean(FROM_PLAY, false);
         LinearLayout words = Ui.column(this);
@@ -637,7 +666,7 @@ public final class StoreActivity extends AgentActivity {
         try {
             icon.setImageDrawable(getPackageManager().getApplicationIcon(e.pkg));
         } catch (PackageManager.NameNotFoundException gone) {
-            setCategoryIcon(icon, e.name, null);
+            setServerIcon(icon, historyIcons.get(e.pkg), e.name, null);
         }
         LinearLayout words = Ui.column(this);
         TextView title = Ui.title(this, e.name);
@@ -718,8 +747,26 @@ public final class StoreActivity extends AgentActivity {
             act.setOnClickListener(x -> ask(c, name));
         }
         ImageView icon = new ImageView(this);
-        setCategoryIcon(icon, c.optString("name", null), c.optString("category", null));
+        android.graphics.Bitmap own = sentIcon(c.optJSONObject("icon"));
+        if (own != null) icon.setImageBitmap(own);
+        else setKindIcon(icon, c.optString("name", null), null, c.optString("icon_kind", null));
         return rowShell(words, icon, act);
+    }
+
+    /** The small PNG a catalogue item carries (contract §25), or null. */
+    private static android.graphics.Bitmap sentIcon(JSONObject icon) {
+        String data = icon == null ? "" : icon.optString("data");
+        if (data.isEmpty() || data.length() > 64 * 1024) return null;
+        try {
+            byte[] png = android.util.Base64.decode(data, android.util.Base64.DEFAULT);
+            android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            android.graphics.BitmapFactory.decodeByteArray(png, 0, png.length, o);
+            if (o.outWidth < 1 || o.outWidth > 512 || o.outHeight > 512) return null;
+            return android.graphics.BitmapFactory.decodeByteArray(png, 0, png.length);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 
     /**
@@ -728,9 +775,17 @@ public final class StoreActivity extends AgentActivity {
      * ({@link StoreIcons}, {@link IconPacks}).
      */
     private void setCategoryIcon(ImageView icon, String name, String category) {
+        setKindIcon(icon, name, category, null);
+    }
+
+    /** As {@link #setCategoryIcon}, with the kind the server names ({@code mail/communication}), if it does. */
+    private void setKindIcon(ImageView icon, String name, String category, String named) {
         JSONObject ui = StatusActivity.agentUi(AgentStore.get(this));
-        String kind = StoreIcons.kindForApp(name, category);
+        String kind = named == null || named.isEmpty() ? StoreIcons.kindForApp(name, category) : named.split("/", 2)[0];
         android.graphics.Bitmap b = net.yplo.mydm.agent.backend.StoreIconOverrides.forKind(this, ui, kind);
+        // An app's exact picture (an envelope for Gmail) gives way to the admin's own of its category.
+        String behind = b != null ? null : StoreIcons.categoryBehind(kind, category);
+        if (behind != null) b = net.yplo.mydm.agent.backend.StoreIconOverrides.forKind(this, ui, behind);
         if (b == null) b = IconPacks.of(this, StoreIcons.resolve(ui.optString("store_icons", "auto")), kind);
         if (b != null) icon.setImageBitmap(b);
         else icon.setImageResource(R.mipmap.ic_launcher);

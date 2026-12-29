@@ -522,6 +522,9 @@ pub fn spawn(st: AppState) {
             if let Err(e) = crate::sharper_icons::round(&st).await {
                 tracing::warn!(error = %format!("{e:#}"), "sharper app icons");
             }
+            if let Err(e) = crate::app_descriptions::round(&st).await {
+                tracing::warn!(error = %format!("{e:#}"), "descriptions from elsewhere");
+            }
             if let Err(e) = keep_feed_icons(&st).await {
                 tracing::warn!(error = %format!("{e:#}"), "app icons from feeds");
             }

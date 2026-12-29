@@ -65,15 +65,34 @@ namespace MyDMStore
     Frame MakeFrame(winrt::Microsoft::UI::Xaml::Window const& window, std::wstring const& title, int kind, int width,
                     int height, double wide);
 
-    // The pictures of apps as the agent has them (`store_icon`), read once per window.
+    // The pictures of apps as the agent has them (`store_icon`), read once per window and scaled for
+    // the pixels of the screen, again when its scaling changes.
     class Pictures
     {
     public:
         // The picture for `id`; until it is there, and with an older agent, the first letter.
         winrt::Microsoft::UI::Xaml::FrameworkElement Get(std::wstring const& id, std::wstring const& name, double size);
+        // A picture that came with a list: `Get` shows it without asking the agent.
+        void Put(std::wstring const& id, std::vector<uint8_t> data);
 
     private:
         winrt::fire_and_forget Fill(winrt::Microsoft::UI::Xaml::Controls::Grid host, std::wstring id, double size);
+        // The scaling (1.0 = 100 %) `host` is shown with, or the last one known before it is shown.
+        double Scale(winrt::Microsoft::UI::Xaml::Controls::Grid const& host);
+        void Scaled(winrt::Microsoft::UI::Xaml::XamlRoot const& root);
+
+        struct Shown
+        {
+            winrt::weak_ref<winrt::Microsoft::UI::Xaml::Controls::Grid> host;
+            std::wstring id;
+            double size;
+        };
+        std::vector<Shown> shown;
+        double scale = GetDpiForSystem() / 96.0;
+        bool watching = false;
+        // By app: the file as the agent has it, empty when there is none.
+        std::map<std::wstring, std::vector<uint8_t>> files;
+        // By app and width in pixels.
         std::map<std::wstring, winrt::Microsoft::UI::Xaml::Media::Imaging::BitmapImage> held;
     };
 }

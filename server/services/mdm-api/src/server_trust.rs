@@ -99,7 +99,10 @@ pub async fn ensure(st: &AppState) -> anyhow::Result<Option<i64>> {
             return Ok(None);
         }
     }
-    let version = latest.map_or(1, |(v, _)| v + 1);
+    // After a restore: above any list published since the backup, which devices may hold.
+    let version = latest
+        .map_or(1, |(v, _)| v + 1)
+        .max(mdm_db::restored::floor(&mut tx, t).await?);
     let list = ServerTrust {
         format: FORMAT.into(),
         tenant_id: t,
@@ -116,7 +119,7 @@ pub async fn ensure(st: &AppState) -> anyhow::Result<Option<i64>> {
         "system",
         "pki.server_trust.publish",
         &format!("server_trust:{version}"),
-        json!({"version": version, "kid": env.kid,
+        json!({"version": version, "kid": env.kid, "sha256": env.payload_sha256()?,
             "roots": list.roots.iter().map(|r| json!({"sha256": r.sha256, "status": r.status})).collect::<Vec<_>>(),
             "revoked": list.revoked.iter().map(|r| &r.sha256).collect::<Vec<_>>()}),
     )
@@ -157,6 +160,10 @@ pub fn spawn(st: AppState) {
                         tracing::warn!(error = %format!("{e:#}"), "MyDM connection policy not updated")
                     }
                 }
+            }
+            // Groups that lack a policy an admin put on every device group.
+            if let Err(e) = crate::all_groups::sync(&st).await {
+                tracing::warn!(error = %format!("{e:#}"), "policies on every device group not updated");
             }
             tick += 1;
             tokio::time::sleep(EVERY).await;

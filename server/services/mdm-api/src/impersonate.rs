@@ -38,6 +38,7 @@ pub struct Impersonating {
 /// accounts, roles, tokens or sign-in, start another such session, or touch anyone's own factors.
 pub fn refused(method: &Method, path: &str, perm: &str) -> bool {
     path.starts_with("/api/v1/me/factors")
+        || path.starts_with("/api/v1/me/command-line")
         || (method != Method::GET
             && matches!(
                 perm,

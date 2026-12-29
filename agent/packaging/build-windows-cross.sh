@@ -67,6 +67,8 @@ for a in $ARCHES; do (
       export WINDRES=aarch64-w64-mingw32-windres AR=aarch64-w64-mingw32-ar ;;
   esac
   rustup target add "$target" >/dev/null
+  # The programs and the MSI around them get one version.
+  . "$SRC/agent/packaging/version.sh"
   cargo build --release --locked -p mdm-agent -p mdm-tray -p mdm-user-sync -p mdm-credprov --target "$target"
   bin="$OUT/win-$a"
   mkdir -p "$bin"

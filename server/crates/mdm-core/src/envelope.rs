@@ -326,6 +326,14 @@ impl TrustStore {
         self.manifest.as_ref().map_or(0, |m| m.version)
     }
 
+    /// Whether the held manifest was stored by a build that didn't know the role of one of its
+    /// keys. The role is lost in the stored state, so a newer build asks for that manifest again.
+    pub fn has_unknown_roles(&self) -> bool {
+        self.manifest
+            .as_ref()
+            .is_some_and(|m| m.keys.iter().any(|k| k.role == KeyRole::Unknown))
+    }
+
     fn revoked(&self) -> BTreeSet<&str> {
         self.manifest
             .as_ref()
@@ -389,6 +397,9 @@ impl TrustStore {
         let held = self.manifest_version();
         if m.version == held && held > 0 {
             return if self.manifest_sha256.as_deref() == Some(hash.as_str()) {
+                // The same signed bytes, read by a build that may know more roles than the one
+                // that stored them: keep what this build reads.
+                self.manifest = Some(m);
                 Ok(false)
             } else {
                 Err(VerifyError::Conflict(held))

@@ -36,6 +36,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `admin_access.rs` | Temporary admin rights: users of a Windows or Linux device ask for local administrator rights for a limited time, an admin approves (or the policy approves chosen accounts at once), the agent adds the account to the local Administrators … |
 | `android_privacy.rs` | Android management modes and the privacy of personal phones (docs/design/android-management-modes.md, "Build spec: work profiles"; contract §31). |
 | `api.rs` | Wire contract for `/device/v1` (enrollment, check-in, inventory). |
+| `apk_pkg.rs` | Alpine packages as apk-tools reads them (docs/design/app-dependencies.md "Alpine"): the order of versions, one dependency (`so:libz.so.1`, `name>=1.2`, `name~1.2`), and the list of what is installed (`/lib/apk/db/installed`). |
 | `app_control.rs` | Application allow and block lists (PLAN.md, "Application allow and block lists (app control)"). |
 | `app_icon.rs` | Icons of installed apps (docs/contracts/v1.md, "Icons of installed apps"): the limits the agents and the server share. |
 | `arch.rs` | Which processor architectures an app package runs on (PLAN.md, "App catalog": packages for another CPU). |
@@ -56,8 +57,10 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `directory_signin.rs` | Linux sign-in with directory accounts (contract §39; docs/design/identity-sso-and-sign-in-security.md, "Linux sign-in"): the setting `linux.directory_signin@1`, its checks, and the configuration files the agent writes for each provider … |
 | `disk_encryption.rs` | Disk encryption and pre-boot authentication (docs/contracts/v1.md §22; PLAN.md, "Disk encryption status and key escrow"). |
 | `downloads.rs` | Roaming, metered networks and the user's pause (docs/contracts/v1.md §45; docs/design/roaming-metered-networks-and-user-pause.md): the inventory section `downloads` and the report events of a pause. |
+| `driver_store.rs` | Driver packages Windows keeps and no longer needs (`windows.driver_cleanup@1`, docs/design/driver-cleanup.md, docs/contracts/v1.md §76): what the agent finds in the driver store, the rules that decide which packages may go, the inventory … |
 | `drivers.rs` | Driver updates (PLAN.md, "Driver updates from Windows Update"; for Linux and FreeBSD docs/design/driver-updates-on-every-platform.md): the hardware a device has, which drivers it uses, and the rules the agent and the server share to decide … |
 | `envelope.rs` | Signed envelope `envelope@1` and key manifest `key_manifest@1` (docs/contracts/v1.md §3–4; PLAN.md, "Key inventory and rotation"). |
+| `erase.rs` | Erasing Windows and Linux devices: `wipe` on a computer (docs/contracts/v1.md §53, docs/design/erase-windows-and-linux-devices.md). |
 | `evidence.rs` | Signed compliance evidence reports for auditors (`compliance_evidence@1`, contract §30; docs/design/compliance-configuration.md, "Signed evidence reports"). |
 | `fido/client.rs` | Registering a security key and signing in with one, over whatever keys are plugged in: CTAP2 where the key speaks it, U2F otherwise (contract §35.9). |
 | `fido/ctap2.rs` | CTAP2 commands (FIDO CTAP 2.1 §6): getInfo, makeCredential, getAssertion and the clientPIN steps that turn the person's key PIN into a token (PIN/UV auth protocols 1 and 2, §6.5). |
@@ -75,16 +78,20 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `install.rs` | One-line enrollment for Windows and Linux (PLAN.md, "One-line enrollment scripts for Windows and Linux"). |
 | `install_plan.rs` | Install plans and short-lived approvals (`plan_approval@1`, docs/contracts/v1.md §38; docs/design/policy-drafts-and-install-plans.md, "B. |
 | `install_prompts.rs` | `mdm.install_prompts@1`: asking the person before an app update closes an app or the device restarts, with **Later** a few times and a deadline (docs/contracts/v1.md §56; docs/design/progress-and-notifications-on-devices.md, "Build spec: … |
+| `installed_name.rs` | Whether a name under Windows' Apps and features is an app a setting names by the start of its name (`display_name_match: prefix`), for the agent and the server. |
 | `inventory.rs` | Inventory sections: validation, normalisation, hashing and diffing. |
 | `k3s.rs` | k3s on Linux devices (docs/design/container-hosts-and-build-runners.md): the settings `linux.k3s@1` (the cluster) and `linux.k3s_app@1` (a Helm chart on it), their checks and the files the agent writes for them. |
 | `keys.rs` | Signing-key roles, statuses and key ids (PLAN.md, "Key inventory and rotation"). |
 | `lib.rs` | Shared types for the MDM server and agents: platforms, device states, secrets, inventory normalisation and diffing, and the device API contract. |
-| `linux_pkg.rs` | Linux packages and the set an app brings along (`mdm.package_set`, docs/design/app-dependencies.md "Linux packages"): version order as dpkg and rpm have it, the distribution release a set is for, and which members a device lacks. |
+| `linux_pkg.rs` | Linux packages and the set an app brings along (`mdm.package_set`, docs/design/app-dependencies.md "Linux packages"): version order as dpkg, rpm and apk have it, the distribution release a set is for, and which members a device lacks. |
 | `local.rs` | `agent_local@1`: what the desktop agent service tells the user's apps (tray, company portal, `mdm-agent status`) over its local socket (PLAN.md, "Optional settings view and app store", "How it works"; ARCHITECTURE.md, privilege split). |
 | `location.rs` | Location and lost mode (docs/contracts/v1.md §42): the wire types of `POST /device/v1/locations`, their checks, the parameters of `start_lost_mode`, and which management modes may report. |
+| `mapped_drives.rs` | `windows.mapped_drives@1` (docs/design/windows-group-policy-without-a-domain.md, contract §74): network drives for everyone who signs in. |
 | `msi.rs` | Settings for MSI packages that come from a feed (docs/design/app-lifecycle-and-internal-app-store.md). |
+| `msix_app.rs` | `windows.msix_app@1` (docs/design/msix-apps.md, contract §75): apps that come as an MSIX or APPX package or bundle. |
 | `netcheck.rs` | The network troubleshooter's rules (docs/design/network-troubleshooter.md), shared by the desktop agent and (as `core/NetCheck`) the Android agent: the setting `mdm.network_recovery@1`, the recovery ladder and which of MyDM's own settings … |
 | `network_access.rs` | Company Wi-Fi on Android (docs/contracts/v1.md §54): what an enterprise network in `android.wifi@1` must hold, which devices need a network certificate, and the wire types of `/device/v1/network-certificate`. |
+| `network_boot.rs` | Starting a computer from the network once (docs/contracts/v1.md, `network_boot_once`): for an approved reinstall the agent sets UEFI's `BootNext`, which the firmware forgets after that one start, so the normal boot order never changes. |
 | `otp.rs` | One-time passwords: HOTP (RFC 4226) and TOTP (RFC 6238, SHA-1, 6 digits, 30 s steps), plus the base32 that authenticator apps use. |
 | `pairing.rs` | Pairing codes of waiting devices (docs/design/waiting-devices-and-pairing-codes.md): the short, typed form of a one-use enrollment token. |
 | `password_reset.rs` | Remote password reset for local accounts (docs/design/remote-unlock-and-password-reset.md; docs/contracts/v1.md §40): the inventory section `local_accounts` with the device's seal key, the parameters of `reset_password`, who may be reset, … |
@@ -109,6 +116,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `server_access.rs` | `mdm.server_access@1`: keeping devices able to reach MyDM (docs/design/server-access-policy.md). |
 | `server_trust.rs` | The signed list of root CAs a device trusts its server by (`server_trust@1`, docs/contracts/v1.md §50; docs/design/root-ca-rotation.md). |
 | `services.rs` | Windows service hardening (PLAN.md, Windows service hardening; docs/contracts/v1.md §26): the setting `windows.service@1` (one setting per service, id = the service's short name in lower case), the agent's own protection setting … |
+| `shortcuts.rs` | `windows.shortcuts@1` (docs/design/windows-group-policy-without-a-domain.md, contract §74): shortcuts on every person's desktop and in the Start menu. |
 | `signed_time.rs` | Signed server time and wrong device clocks (`timestamp@1`, docs/contracts/v1.md §33; docs/design/expired-certificates-and-reconnecting.md, "Wrong device clocks"). |
 | `signin.rs` | Codes and loopback addresses of the sign-in broker (contract §34; docs/design/identity-sso-and-sign-in-security.md, "One web sign-in for every device flow"), shared by the server, which makes and reads the codes, and the agents, which show … |
 | `signin_factor.rs` | Second factors at the OS sign-in (contract §35; docs/design/identity-sso-and-sign-in-security.md, "Second factors at the OS sign-in", "Registering and removing factors", "Lost factors and recovery"): the setting `desktop.signin_factor@1`, … |

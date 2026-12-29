@@ -50,7 +50,11 @@ export interface GroupRate {
 export interface CertHealthPart {
   authorities: { warn: boolean }[];
   keys?: { warn: boolean }[];
+  /** Keys from the server's environment; absent on an older server. */
+  environment_keys?: { warn: boolean }[];
   issued: { kind: string; ending_soon: number; ended: number }[];
+  /** The server's own certificates. */
+  server_certs?: { warn: boolean }[];
 }
 
 export interface Waiting {
@@ -85,16 +89,20 @@ export const APPROVAL_PAGES: Record<string, { label: () => string; icon: LucideI
   store: { label: () => t("App Store requests"), icon: AppWindow, href: "#/apps/requests" },
   app_control: { label: () => t("App control requests"), icon: ShieldBan, href: "#/apps/control/requests" },
   settings: { label: () => t("Settings changes to approve"), icon: FileCog, href: "#/settings" },
+  keys: { label: () => t("Key operations to approve"), icon: KeyRound, href: "#/settings/signing-keys" },
   script: { label: () => t("Script versions to approve"), icon: ScrollText, href: "#/scripts" },
   reconnect: { label: () => t("Devices asking to come back"), icon: RotateCcw, href: "#/devices?reconnect=waiting" },
   replacement: { label: () => t("Replacements to approve"), icon: ArrowLeftRight, href: "#/devices?replacement=waiting" },
+  roles: { label: () => t("Changes of roles and accounts to approve"), icon: ShieldCheck, href: "#/settings/roles" },
 };
 
-/** CAs and keys that need replacing and issued certificates ending soon or ended. */
-export function certCounts(c: CertHealthPart): { cas: number; keys: number; issued: number } {
+/** CAs, signing keys, keys of the server's environment and the server's own certificates that need somebody, and issued certificates ending soon or ended. */
+export function certCounts(c: CertHealthPart): { cas: number; keys: number; environment: number; server: number; issued: number } {
   return {
     cas: c.authorities.filter((a) => a.warn).length,
     keys: (c.keys ?? []).filter((k) => k.warn).length,
+    environment: (c.environment_keys ?? []).filter((k) => k.warn).length,
+    server: (c.server_certs ?? []).filter((s) => s.warn).length,
     issued: c.issued.reduce((n, i) => n + i.ending_soon + i.ended, 0),
   };
 }
@@ -111,7 +119,7 @@ export function Attention({ d }: { d: Dashboard }) {
   const logs = d.log_forwarding_failing_since;
   if (!certs && approvals.length === 0 && !failed && !logs) return null;
   const waiting = approvals.filter((a) => a.waiting > 0);
-  const nothing = !certs?.cas && !certs?.keys && !certs?.issued && waiting.length === 0 && !failed?.commands && !logs;
+  const nothing = !certs?.cas && !certs?.keys && !certs?.environment && !certs?.server && !certs?.issued && waiting.length === 0 && !failed?.commands && !logs;
   return (
     <Section title={t("Needs attention")} icon={CircleAlert}>
       {nothing ? (
@@ -120,6 +128,8 @@ export function Attention({ d }: { d: Dashboard }) {
         <div className="stats">
           {!!certs?.cas && <LinkStat href="#/settings/cert-authorities" icon={BadgeCheck} label={t("Certificate authorities to replace")} value={certs.cas} tone="bad" />}
           {!!certs?.keys && <LinkStat href="#/settings/signing-keys" icon={KeyRound} label={t("Signing keys to replace")} value={certs.keys} tone="bad" />}
+          {!!certs?.environment && <LinkStat href="#/settings/signing-keys" icon={KeyRound} label={t("Keys in the server's environment to replace")} value={certs.environment} tone="warn" />}
+          {!!certs?.server && <LinkStat href="#/settings/cert-authorities" icon={BadgeCheck} label={t("Server certificates to look at")} value={certs.server} tone="bad" />}
           {!!certs?.issued && <LinkStat href="#/settings/cert-authorities" icon={BadgeCheck} label={t("Certificates ending or ended")} value={certs.issued} tone="warn" />}
           {waiting.map((a) => {
             const p = APPROVAL_PAGES[a.kind];

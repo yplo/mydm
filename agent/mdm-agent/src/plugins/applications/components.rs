@@ -74,6 +74,10 @@ fn listed(sys: &dyn Sys) -> Vec<(String, String)> {
 
 /// Whether the PC has a component: the newest copy counts, under any of its names.
 fn component_present(sys: &dyn Sys, c: &Value, apps: &[(String, String)]) -> Found {
+    // Windows takes these with the app itself, and lists them nowhere people see.
+    if windows_adds(c) {
+        return Found::No;
+    }
     if let Some(found) = runtime_present(sys, c) {
         return found;
     }
@@ -146,6 +150,12 @@ fn done(record: &Value, c: &Value) -> bool {
     record["done"].as_str().is_some() && record["done"] == c["mdm"]["sha256"]
 }
 
+/// An MSIX package an MSIX app needs: installed together with the app
+/// (`plugins::msix_apps`), not one by one.
+fn windows_adds(c: &Value) -> bool {
+    c["format"] == mdm_core::msix_app::FORMAT
+}
+
 /// Before the downloads of a round: marks the components the PC has (`present`, agent-side
 /// only), so the content cache leaves them out and the plugins don't look again.
 pub fn mark(sys: &dyn Sys, merged: &mut MergedPolicy, applied: &BTreeMap<String, Value>) {
@@ -205,7 +215,7 @@ pub fn ensure(sys: &dyn Sys, id: &str, value: &Value, prev: Option<&Value>) -> E
     }
     for c in of(value) {
         // Another processor's copy isn't for this PC.
-        if crate::cpu::mismatch(sys, c).is_some() {
+        if windows_adds(c) || crate::cpu::mismatch(sys, c).is_some() {
             continue;
         }
         let k = key(c);

@@ -141,6 +141,8 @@ stateDiagram-v2
   queued --> rejected: hash, size or target check failed
   queued --> skipped: no user signed in, already running, platform mismatch
   queued --> expired: command expired before it could run
+  held --> expired: command expired while waiting
+  held --> skipped: script no longer assigned, user signed out
   running --> succeeded: exit code 0
   running --> failed: non-zero exit, could not start, agent restarted
   running --> timed_out: timeout reached, process tree killed
@@ -212,7 +214,7 @@ The console shows history per device (**Scripts** tab), per script (runs across 
 
 ## Quiet hours
 
-`when: allowed` asks the same device-side gate as updates (`mdm_core::update_schedule`, from `feature/quiet-hours`): it holds the run during quiet hours and outside maintenance windows, and while the user is active, in a call, or on battery, until `max_deferral_hours` passes. The schedule's own `applies_to` list is not changed (a published schema is never edited); a script opts in with its own `when`. Without an `mdm.update_schedule@1` on the device, `allowed` means now. A held run waits in the agent as `held` with the reason (`mdm_core::update_schedule::decide_opted_in`, held-since kept on the run in the agent's book); only final states are sent, so the result's detail says how long it was held, or that it ran at the deferral limit. Agents before the gate was wired in run `allowed` at once and say so.
+`when: allowed` asks the same device-side gate as updates (`mdm_core::update_schedule`, from `feature/quiet-hours`): it holds the run during quiet hours and outside maintenance windows, and while the user is active, in a call, or on battery, until `max_deferral_hours` passes. The schedule's own `applies_to` list is not changed (a published schema is never edited); a script opts in with its own `when`. Without an `mdm.update_schedule@1` on the device, `allowed` means now. A held run waits in the agent as `held` with the reason (`mdm_core::update_schedule::decide_opted_in`, held-since kept on the run in the agent's book); a policy run whose script is taken out of the policy meanwhile is skipped; only final states are sent, so the result's detail says how long it was held, or that it ran at the deferral limit. Agents before the gate was wired in run `allowed` at once and say so.
 
 ## API, RBAC and audit
 

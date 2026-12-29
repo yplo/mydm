@@ -14,7 +14,8 @@ import { fail, Msg, useLoad, type Flash } from "./pages";
 import { can, type Me } from "./access";
 import { bytesLabel } from "./appUpdates";
 import { fmtDateTime, t, tn } from "./i18n";
-import { Note } from "./ui";
+import { InnerLink, Note } from "./ui";
+import { UpdateFiles } from "./updateFiles";
 
 /** `GET /api/v1/os-updates/catalog-sync`. */
 export interface CatalogSync {
@@ -35,6 +36,35 @@ export interface CatalogSync {
   /** PCs use the organization's own WSUS server: MyDM doesn't take in the catalog. */
   own_wsus?: boolean;
 }
+
+/** `GET /api/v1/os-updates/catalog-policies`. */
+export interface CatalogPolicies {
+  newest_sha256?: string | null;
+  newest_created?: string | null;
+  automatic: boolean;
+  items: { policy_id: string; name: string; version: number; state: string; groups: string[] }[];
+}
+
+/** Why a policy still has another catalog than the newest, and what to do about it. */
+export function policyState(state: string, automatic: boolean): string {
+  switch (state) {
+    case "ready":
+      return automatic ? t("Moves by itself within minutes") : t("Can be moved now");
+    case "draft":
+      return t("It has unpublished changes: publish or discard them first");
+    case "older_version":
+      return t("These groups don't have the policy's newest version: assign that first");
+    case "stacked":
+      return t("The catalog comes from a policy or template it is built on: change it there, then publish this policy again");
+    case "unknown_catalog":
+      return t("Its catalog was never imported here: choose one in the policy");
+    default:
+      return state;
+  }
+}
+
+/** Whether this person may move policies: it publishes them and assigns them to every group. */
+export const mayMove = (me: Me | null) => can(me, "policy.publish") && can(me, "group.assign") && !me?.device_groups;
 
 const when = (v: string) => fmtDateTime(v);
 
@@ -92,6 +122,7 @@ export function scheduleChoices(s: CatalogSync): [string, string][] {
 export function WindowsCatalog({ onDone, inSettings = false }: { onDone: () => void; inSettings?: boolean }) {
   const [sync, syncError, reloadSync] = useLoad<CatalogSync>("/os-updates/catalog-sync");
   const [catalogs, , reloadCatalogs] = useLoad<{ items: { sha256: string; imported_at: string; updates: number }[]; importing: boolean }>("/os-updates/catalogs");
+  const [behind, , reloadBehind] = useLoad<CatalogPolicies>("/os-updates/catalog-policies");
   const [upload, setUpload] = useState<"idle" | "upload" | "import">("idle");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<Flash>(null);
@@ -106,6 +137,7 @@ export function WindowsCatalog({ onDone, inSettings = false }: { onDone: () => v
     const timer = setInterval(() => {
       reloadSync();
       reloadCatalogs();
+      if (!running) reloadBehind();
     }, running ? 2000 : 30_000);
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -118,6 +150,7 @@ export function WindowsCatalog({ onDone, inSettings = false }: { onDone: () => v
     const now = last?.imported_at ?? "";
     if (seen.current !== undefined && seen.current !== now) {
       setUpload("idle");
+      reloadBehind();
       onDone();
     }
     seen.current = now;
@@ -135,6 +168,13 @@ export function WindowsCatalog({ onDone, inSettings = false }: { onDone: () => v
     reloadSync();
   };
   const schedule = (v: string) => act(() => api.patch("/settings", { values: v === "manual" ? { "os_catalog.mode": "manual" } : { "os_catalog.mode": "automatic", "os_catalog.interval_days": Number(v) } }));
+  const move = () =>
+    act(async () => {
+      const r = await api.post<{ items: unknown[] }>("/os-updates/catalog-policies", {});
+      setMsg(tn(r.items.length, "{n} policy moved to the newest catalog.", "{n} policies moved to the newest catalog."));
+      reloadBehind();
+    });
+  const ready = behind?.items.filter((p) => p.state === "ready").length ?? 0;
   const send = async (file?: File) => {
     if (!file) return;
     setMsg(null);
@@ -208,6 +248,41 @@ export function WindowsCatalog({ onDone, inSettings = false }: { onDone: () => v
           <span className="muted">{run.text}</span>
         </div>
       )}
+      {!!behind?.items.length && (
+        <section>
+          <h4>{t("Policies with an older catalog")}</h4>
+          <p className="hint">{t("PCs with these policies are still checked against an older catalog. Moving publishes a new version with the newest catalog and nothing else changed. PCs then download it and scan again, so some may show updates as missing that the older catalog didn't know.")}</p>
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>{t("Policy")}</th>
+                  <th>{t("Version")}</th>
+                  <th>{t("Groups")}</th>
+                  <th>{t("Status")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {behind.items.map((p) => (
+                  <tr key={`${p.policy_id}:${p.version}`}>
+                    <td>
+                      <InnerLink href={`#/policy/${p.policy_id}`}>{p.name}</InnerLink>
+                    </td>
+                    <td>{p.version}</td>
+                    <td>{p.groups.join(", ") || "—"}</td>
+                    <td>{policyState(p.state, behind.automatic)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p>
+            <button disabled={busy || !ready || !mayMove(me)} onClick={() => void move()}>
+              {t("Move to the newest catalog now")}
+            </button>
+          </p>
+        </section>
+      )}
       <details>
         <summary>{t("Upload the file instead")}</summary>
         <p className="hint">{t("For a server without internet access: get the file on another PC from Microsoft (go.microsoft.com/fwlink/?LinkId=76054), then upload it here.")}</p>
@@ -223,6 +298,7 @@ export function WindowsCatalog({ onDone, inSettings = false }: { onDone: () => v
         </div>
       )}
       <Msg msg={msg ?? (syncError ? { error: syncError } : null)} />
+      <UpdateFiles me={me} inSettings={inSettings} />
     </div>
   );
 }

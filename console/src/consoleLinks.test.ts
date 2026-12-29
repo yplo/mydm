@@ -70,7 +70,7 @@ describe("links in the console", () => {
       opens(resultsHref(f));
       expect(parseResultFilter(resultsHref(f).split("?")[1])).toEqual(f);
     }
-    for (const kind of ["device", "group", "policy", "app", "end-user", "script"] as Openable[]) opens(objectHref(kind, "00000000-0000-0000-0000-000000000001"));
+    for (const kind of ["device", "group", "user-group", "policy", "app", "end-user", "script"] as Openable[]) opens(objectHref(kind, "00000000-0000-0000-0000-000000000001"));
     const id = "00000000-0000-0000-0000-000000000001";
     opens(auditTargetHref(`device:${id}`, {})!);
     expect(auditTargetHref(`device_group:${id}`, { groups: [] })).toBeNull();

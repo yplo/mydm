@@ -13,6 +13,7 @@ import { readOwnRoot } from "./caFiles";
 import { CaFilePicker } from "./caFormats";
 import { ceremony, download } from "./ceremonyModule";
 import { t, tj } from "./i18n";
+import { HeldError, keyApi } from "./keyRequests";
 import { Note, Section } from "./ui";
 import { type Ceremony, type Choices, type Kit, type KeySetupState, type StepId, defaultChoices, kitFileName, kitFits, makeKeys, sameKeys, stage, steps } from "./keySetupSteps";
 
@@ -74,6 +75,7 @@ export function KitOpener({ c, onOpen, label }: { c: Ceremony; onOpen: (k: Kit) 
 export function KeySetup({ canManage }: { canManage: boolean }) {
   const [state, setState] = useState<KeySetupState | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [held, setHeld] = useState<string | null>(null);
   const [c, setC] = useState<Ceremony | null>(null);
   const [choices, setChoices] = useState<Choices | null>(null);
   const [pass, setPass] = useState("");
@@ -109,6 +111,7 @@ export function KeySetup({ canManage }: { canManage: boolean }) {
   }, [canManage, state?.complete]);
 
   if (err) return <Note tone="bad">{err}</Note>;
+  if (held) return <Note>{held}</Note>;
   if (!state || !choices) return <p className="muted">{t("Loading…")}</p>;
 
   const where = stage(state);
@@ -138,7 +141,7 @@ export function KeySetup({ canManage }: { canManage: boolean }) {
     setRunning(true);
     try {
       const s = await api.get<KeySetupState>("/key-setup");
-      const list = steps(api, c, k, choices, s);
+      const list = steps(keyApi, c, k, choices, s);
       setProgress(list.map((x) => ({ id: x.id, done: false })));
       for (const [i, x] of list.entries()) {
         await x.run();
@@ -147,7 +150,9 @@ export function KeySetup({ canManage }: { canManage: boolean }) {
       // Reload the page so no private key stays in this tab's memory.
       location.reload();
     } catch (e) {
-      setErr((e as Error).message);
+      // A step that waits for a second admin ends the run here; opening the kit again goes on.
+      if (e instanceof HeldError) setHeld(e.message);
+      else setErr((e as Error).message);
     } finally {
       setRunning(false);
     }

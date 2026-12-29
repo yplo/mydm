@@ -671,6 +671,7 @@ pub fn resolve(index: &Index, id: &str, version: &str) -> Result<Resolved> {
         project_url: p.www.clone(),
         anti_features: vec![],
         package_sets: vec![],
+        signer: None,
         license: p.license.clone(),
     })
 }

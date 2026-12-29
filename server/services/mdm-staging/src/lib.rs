@@ -23,6 +23,7 @@
 //! are the same.
 
 pub mod agent_source;
+pub mod app_downloads;
 pub mod boot_images;
 pub mod drivers;
 pub mod feed_search;
@@ -35,10 +36,12 @@ pub mod remote;
 mod remote_https;
 pub mod removal_tools;
 pub mod scan;
+pub mod update_files;
 pub mod web_app_icons;
 
 use anyhow::Context;
 use chrono::{DateTime, Utc};
+use mdm_codesign::publisher::Publisher;
 use mdm_core::archive_app;
 use mdm_core::helm_release::Release;
 use mdm_db::app_updates as db;
@@ -110,6 +113,10 @@ pub fn forget_indexes() {
         .unwrap_or_else(|e| e.into_inner())
         .clear();
     RPM_INDEXES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+    ALPINE_INDEXES
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clear();
@@ -996,7 +1003,7 @@ impl Staging {
             .map(|a| a != "x86")
             .unwrap_or(true);
         let mut icon_bytes: Option<Vec<u8>> = None;
-        // What an apt or dnf package needs.
+        // What an apt, dnf or Alpine package needs.
         let mut sets = package_sets::Sets::default();
         let (resolved, bytes) = if client.kind.is_nuget() {
             let offered = offered.context("version is no longer on the feed")?;
@@ -1131,6 +1138,8 @@ impl Staging {
                 }
                 None => None,
             };
+            sets = self.package_sets(src, &r.id, version).await?;
+            r.package_sets = std::mem::take(&mut sets.notes);
             (r, bytes)
         } else if client.kind == FeedKind::Freebsd {
             // The .pkg from the repository, checked against the checksum its signed catalogue
@@ -1224,6 +1233,12 @@ impl Staging {
             (r, bytes)
         };
         let mut resolved = resolved;
+        // Who signed it, from the file as downloaded.
+        if let (Some(f), Some(p)) = (&bytes, &resolved.installer) {
+            if matches!(p.format, Format::Msi | Format::Exe) {
+                resolved.signer = Some(publisher_of(f.path()).await);
+            }
+        }
         if let (Some(f), Some(plan)) = (
             &bytes,
             resolved.installer.as_ref().and_then(|p| p.archive.clone()),
@@ -1238,6 +1253,32 @@ impl Staging {
                 }
                 (Err(e), _) => resolved.review.push(format!("archive: {e}")),
                 _ => {}
+            }
+        }
+        let msix = resolved
+            .installer
+            .as_ref()
+            .is_some_and(|p| p.format == Format::Msix);
+        if let (Some(f), true) = (&bytes, msix) {
+            let path = f.path().to_path_buf();
+            let read =
+                tokio::task::spawn_blocking(move || mdm_pkginfo::inspect_path(&path)).await?;
+            match (read.map(|i| i.msix), resolved.installer.as_mut()) {
+                (Ok(Some(m)), Some(plan)) => {
+                    let named = plan.product_code.as_deref();
+                    if let Some(n) = named.filter(|n| *n != m.package_family_name) {
+                        resolved.review.push(format!(
+                            "the package is {}, not {n} as the feed says",
+                            m.package_family_name
+                        ));
+                    }
+                    plan.product_code = Some(m.package_family_name);
+                    plan.display_name = Some(m.signer);
+                }
+                (Ok(_), _) => resolved
+                    .review
+                    .push("the downloaded file isn't an MSIX package".into()),
+                (Err(e), _) => resolved.review.push(format!("MSIX package: {e}")),
             }
         }
         if let Some(prev) = self.previous_approved(src, version).await? {
@@ -1613,10 +1654,15 @@ impl Staging {
                     Format::Chart => "chart",
                     // Read whole in convert (read_archive).
                     Format::Archive => "zip",
+                    Format::Msix => "msix",
                 };
                 let checked = matches!(
                     plan.format,
-                    Format::Alpine | Format::Freebsd | Format::Chart | Format::Archive
+                    Format::Alpine
+                        | Format::Freebsd
+                        | Format::Chart
+                        | Format::Archive
+                        | Format::Msix
                 );
                 if !checked && info.as_ref().map(|i| i.format) != Some(expect) {
                     resolved.review.push(format!(
@@ -2127,6 +2173,12 @@ pub fn build_setting(
             {
                 v["display_name_match"] = json!("prefix");
             }
+            // The feed names the registry key of the app's entry: found by it whatever Windows
+            // lists as its name.
+            let key = plan.product_code.as_deref().map(str::trim);
+            if let Some(k) = key.filter(|k| valid_uninstall_key(k)) {
+                v["mdm"]["uninstall_key"] = json!(k);
+            }
             let from_display = plan.display_version.clone().filter(|x| valid_version(x));
             let from_file = info
                 .and_then(|i| i.version.clone())
@@ -2227,6 +2279,26 @@ pub fn build_setting(
             }
             None => notes.push("the archive's programs are unknown".into()),
         },
+        Format::Msix => match info.and_then(|i| i.msix.as_ref()) {
+            // `windows.msix_app@1`, from the package's own manifest.
+            Some(m) => {
+                let mut spec = m.spec(&name);
+                if let Some(p) = &r.publisher {
+                    spec.publisher = Some(p.chars().take(100).collect());
+                }
+                match serde_json::to_value(spec) {
+                    Ok(Value::Object(o)) => {
+                        for (k, x) in o {
+                            v[k.as_str()] = x;
+                        }
+                    }
+                    _ => notes.push("the package's details can't be kept".into()),
+                }
+                put_architectures(&mut v, &m.architectures);
+            }
+            // Never a value that a policy would take for an installer's.
+            None => v["package_family_name"] = json!(""),
+        },
         // APKs go through build_android_setting; never here.
         Format::Apk => notes.push("an APK is not a desktop package".into()),
         Format::Unknown => notes.push("installer format unknown to this server".into()),
@@ -2234,9 +2306,28 @@ pub fn build_setting(
     (v, notes)
 }
 
+/// The signer of a downloaded EXE or MSI. The file is untrusted: whatever goes wrong while
+/// reading it is an answer (not verified), never a failed conversion.
+async fn publisher_of(path: &std::path::Path) -> Publisher {
+    let path = path.to_path_buf();
+    tokio::task::spawn_blocking(move || Publisher::of_file(&path))
+        .await
+        .unwrap_or_else(|_| Publisher::unverified("the signature can't be read"))
+}
+
+/// `mdm.architectures` of a package that says itself where it runs.
+fn put_architectures(v: &mut Value, list: &[String]) {
+    if let Some(m) = v["mdm"].as_object_mut() {
+        m.remove("architectures");
+        if !list.is_empty() {
+            m.insert("architectures".into(), json!(list));
+        }
+    }
+}
+
 /// Review notes when a version differs from the last approved one in ways a malicious release
 /// would: the install script changed beyond versions and checksums, the installer comes from
-/// another host, or the installer type changed.
+/// another host or is signed by another company or by nobody, or the installer type changed.
 pub fn changed_since(prev: &(String, Resolved), now: &Resolved) -> Vec<String> {
     let (pv, p) = prev;
     let mut notes = Vec::new();
@@ -2244,6 +2335,9 @@ pub fn changed_since(prev: &(String, Resolved), now: &Resolved) -> Vec<String> {
         if choco::script_shape(a) != choco::script_shape(b) {
             notes.push(format!("install script changed since approved version {pv} (beyond version numbers and checksums)"));
         }
+    }
+    if let (Some(a), Some(b)) = (&p.signer, &now.signer) {
+        notes.extend(b.changed_since(a, pv));
     }
     if let (Some(a), Some(b)) = (&p.installer, &now.installer) {
         let (ha, hb) = (
@@ -2290,6 +2384,20 @@ pub fn changed_since(prev: &(String, Resolved), now: &Resolved) -> Vec<String> {
                             .unwrap_or_else(|| "it isn't signed".into())
                     )),
                     _ => {}
+                }
+            }
+        }
+        if (a.format, b.format) == (Format::Msix, Format::Msix) {
+            for (what, x, y) in [
+                ("package", &a.product_code, &b.product_code),
+                ("signer", &a.display_name, &b.display_name),
+            ] {
+                if let (Some(x), Some(y)) = (x, y) {
+                    if x != y {
+                        notes.push(format!(
+                            "{what} changed since approved version {pv}: {y} instead of {x}"
+                        ));
+                    }
                 }
             }
         }
@@ -2534,6 +2642,12 @@ mod progress_tests {
     }
 }
 
+/// A registry key's own name, as the setting schema allows it.
+fn valid_uninstall_key(k: &str) -> bool {
+    (1..=200).contains(&k.chars().count())
+        && !k.chars().any(|c| c.is_control() || "\\/\"*?".contains(c))
+}
+
 #[cfg(test)]
 mod setting_tests {
     use super::*;
@@ -2561,5 +2675,96 @@ mod setting_tests {
         let sha = "a".repeat(64);
         let (v, _) = build_setting(&resolved, &plan, None, &json!({}), Uuid::nil(), &sha, 1);
         assert_eq!(v["msi_properties"], json!(["ALLUSERS=1"]), "{v}");
+    }
+
+    /// The value comes from the package's own manifest, and another signer or package needs a
+    /// person (docs/design/msix-apps.md).
+    #[test]
+    fn an_msix_package_describes_itself() {
+        let signer = mdm_codesign::testing::self_signed(&[("2.5.4.3", "Contoso")], true);
+        let app = mdm_pkginfo::build::App {
+            name: "Contoso.Notes",
+            publisher: "CN=Contoso",
+            version: "1.2.0.0",
+            arch: "x64",
+            display_name: "Notes",
+            needs: &[],
+            framework: false,
+        };
+        let info = mdm_pkginfo::inspect(&mdm_pkginfo::build::msix(&app, &signer)).unwrap();
+        let manifest: Value = json!([{
+            "Architecture": "x64", "InstallerType": "msix",
+            "InstallerUrl": "https://example.org/notes.msix", "InstallerSha256": "AA"
+        }]);
+        let mut plan = mdm_feeds::winget::plan(
+            manifest.as_array().unwrap(),
+            &Default::default(),
+            &mut vec![],
+        )
+        .unwrap();
+        plan.product_code = Some("Contoso.Notes_a".into());
+        plan.display_name = Some("Contoso".into());
+        let mut r = Resolved {
+            id: "Contoso.Notes".into(),
+            version: "1.2".into(),
+            name: Some("Contoso Notes".into()),
+            installer: Some(plan.clone()),
+            ..Default::default()
+        };
+        let sha = "a".repeat(64);
+        let (v, notes) = build_setting(&r, &plan, Some(&info), &json!({}), Uuid::nil(), &sha, 1);
+        assert!(notes.is_empty(), "{notes:?}");
+        let spec = mdm_core::msix_app::Spec::parse(&v).unwrap();
+        assert_eq!(
+            (spec.name.as_str(), spec.version.as_str()),
+            ("Contoso Notes", "1.2.0.0")
+        );
+        assert_eq!(v["mdm"]["architectures"], json!(["x86_64"]));
+        // A file that couldn't be read never becomes an installer's setting.
+        let (v, _) = build_setting(&r, &plan, None, &json!({}), Uuid::nil(), &sha, 1);
+        assert!(mdm_core::msix_app::is_msix(&v));
+        assert!(mdm_core::msix_app::Spec::parse(&v).is_err());
+
+        let before = ("1.1".to_string(), r.clone());
+        assert!(changed_since(&before, &r).is_empty());
+        r.installer.as_mut().unwrap().display_name = Some("Somebody".into());
+        let notes = changed_since(&before, &r);
+        assert!(
+            notes[0].contains("Somebody instead of Contoso"),
+            "{notes:?}"
+        );
+    }
+
+    /// winget's Firefox: no installed name in the manifest, and an installer whose version can't be
+    /// read, so the package's title and version are looked for.
+    #[test]
+    fn firefox_is_looked_for_by_its_title_and_package_version() {
+        let installer = json!({
+            "InstallerType": "nullsoft", "Scope": "machine", "ProductCode": "Mozilla Firefox",
+            "InstallerSwitches": {"Silent": "/S /PreventRebootRequired=true"},
+            "Installers": [{"Architecture": "x64",
+                "InstallerUrl": "https://example.org/firefox.exe", "InstallerSha256": "AA"}]
+        });
+        let r = mdm_feeds::winget::resolve_manifests(
+            "Mozilla.Firefox",
+            "162.0.2",
+            &installer,
+            &json!({"PackageName": "Mozilla Firefox (en-US)"}),
+            &Default::default(),
+        );
+        let plan = r.installer.clone().unwrap();
+        let sha = "a".repeat(64);
+        let (v, _) = build_setting(&r, &plan, None, &json!({}), Uuid::nil(), &sha, 1);
+        assert_eq!(v["version"], "162.0.2", "{v}");
+        assert_eq!(v["mdm"]["uninstall_key"], "Mozilla Firefox", "{v}");
+        assert!(valid_uninstall_key(
+            "{8D1A3E92-6A55-4E1B-9B8C-2E6E1A5C3F01}_is1"
+        ));
+        assert!(!valid_uninstall_key(r"..\Run") && !valid_uninstall_key("a\nb"));
+        assert!(mdm_core::installed_name::is(
+            v["display_name"].as_str().unwrap(),
+            v["display_name_match"] == "prefix",
+            "Mozilla Firefox (x64 en-US)"
+        ));
     }
 }

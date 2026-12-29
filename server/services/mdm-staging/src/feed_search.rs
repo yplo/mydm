@@ -8,8 +8,10 @@
 
 use crate::{package_json, Staging, PAGE};
 use anyhow::Context;
+use chrono::{DateTime, Utc};
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use mdm_db::{app_discovery, app_updates as db};
+use mdm_feeds::releases::{Release, MAX_RELEASES};
 use mdm_feeds::{matching, FeedKind, FeedPackage};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -27,6 +29,9 @@ const KEEP_BROWSER: usize = 100;
 const LOOK_AGAIN: Duration = Duration::from_secs(2);
 /// Packages read from the stored lists for one search, before they are ranked.
 const STORED: i64 = 200;
+
+/// How long a feed has for its release notes: staging may have to read its whole index first.
+const RELEASES_LIMIT: Duration = Duration::from_secs(120);
 
 static SEARCHES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(SEARCHES_AT_ONCE);
 
@@ -74,6 +79,25 @@ fn results(found: &[(u32, Value)], feeds: &[Progress], keep: usize) -> Value {
     json!({"packages": packages, "feed_errors": errors, "feeds": feeds})
 }
 
+/// The feed's releases, in its order (newest first), with the dates the server knows; and the
+/// versions the server saw that the feed says nothing about, each before the first older one.
+fn with_seen<'a>(
+    mut told: Vec<Release>,
+    seen: impl Iterator<Item = (&'a str, Option<DateTime<Utc>>)>,
+) -> Vec<Release> {
+    for (version, published_at) in seen {
+        if let Some(r) = told.iter_mut().find(|r| r.version == version) {
+            r.published_at = r.published_at.or(published_at);
+            continue;
+        }
+        let older = |r: &Release| mdm_feeds::version::compare(&r.version, version).is_lt();
+        let at = told.iter().position(older).unwrap_or(told.len());
+        told.insert(at, Release::new(version.into(), published_at, None, None));
+    }
+    told.truncate(MAX_RELEASES);
+    told
+}
+
 impl Staging {
     /// Answer every waiting package search (PLAN.md, "Installed apps linked to feed packages").
     /// Several of these may run at once: each search is claimed by one of them.
@@ -84,7 +108,9 @@ impl Staging {
             let Some(l) = app_discovery::claim_lookup(&self.pool, self.tenant_id).await? else {
                 break;
             };
-            let answer = if l.feed_id.is_some() {
+            let answer = if let Some(id) = l.source_id {
+                self.releases(id).await.map(Some)
+            } else if l.feed_id.is_some() {
                 self.one_page(&l).await
             } else {
                 self.every_feed(&l).await
@@ -112,6 +138,37 @@ impl Staging {
             app_discovery::prune_lookups(&self.pool, self.tenant_id).await?;
         }
         Ok(done)
+    }
+
+    /// What each version of a tracked app changed: the feed's notes, and the versions the server
+    /// saw there that they leave out.
+    async fn releases(&self, source_id: Uuid) -> anyhow::Result<Value> {
+        let src = db::any_source(&self.pool, self.tenant_id, source_id)
+            .await?
+            .context("the app is gone")?;
+        let feed = db::feed(&self.pool, self.tenant_id, src.feed_id)
+            .await?
+            .context("feed is gone")?;
+        let seen = db::upstream_versions(&self.pool, self.tenant_id, source_id).await?;
+        let home = seen
+            .iter()
+            .filter_map(|v| v.resolved.as_ref()?.get("project_url")?.as_str())
+            .find(|u| u.starts_with("https://"));
+        let known: Vec<String> = seen.iter().map(|v| v.version.clone()).collect();
+        let ask = async {
+            let c = self.client(&feed).await?;
+            Ok::<_, anyhow::Error>(c.releases(&src.package_id, home, &known).await?)
+        };
+        let told = tokio::time::timeout(RELEASES_LIMIT, ask)
+            .await
+            .map_err(|_| {
+                anyhow::anyhow!("no answer within {} seconds", RELEASES_LIMIT.as_secs())
+            })??;
+        let releases = with_seen(
+            told,
+            seen.iter().map(|v| (v.version.as_str(), v.published_at)),
+        );
+        Ok(json!({"releases": releases, "project_url": home}))
     }
 
     async fn search_limit(&self) -> anyhow::Result<Duration> {
@@ -375,5 +432,19 @@ mod tests {
         );
         assert_eq!(v["feeds"][1]["state"], "timed_out");
         assert!(v["feeds"][0].get("error").is_none());
+    }
+
+    #[test]
+    fn seen_versions_join_the_feeds_own_order() {
+        let new = |v: &str| Release::new(v.into(), None, None, None);
+        // Debian's own order: a release candidate (~rc2) goes before its release.
+        let told = vec![new("3.0.20-1"), new("3.0.18-1"), new("3.0.18~rc2-1")];
+        let order = |l: Vec<Release>| l.into_iter().map(|r| r.version).collect::<Vec<_>>();
+        let at = "2026-12-01T00:00:00Z".parse().ok();
+        let seen = [("3.0.20-1", at), ("3.0.19-1", None), ("2.0-1", None)];
+        let all = with_seen(told, seen.into_iter());
+        assert_eq!(all[0].published_at, at);
+        let want = ["3.0.20-1", "3.0.19-1", "3.0.18-1", "3.0.18~rc2-1", "2.0-1"];
+        assert_eq!(order(all), want);
     }
 }

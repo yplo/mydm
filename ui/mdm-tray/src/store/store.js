@@ -75,6 +75,19 @@ function iconFor(app) {
   return iconSet ? glyph({ category: app.category || "", name: app.name || "" }, "icon") : letter(app.name);
 }
 
+/** The icon that comes with the list, else the picture for the app's kind. */
+function catalogIcon(c) {
+  if (c.icon && c.icon.media_type === "image/png") {
+    const img = el("img", "icon");
+    img.alt = "";
+    img.src = "data:image/png;base64," + c.icon.data;
+    img.onerror = () => img.replaceWith(letter(c.name));
+    return img;
+  }
+  if (!iconSet) return letter(c.name);
+  return glyph(c.icon_kind ? { kind: c.icon_kind } : { category: "", name: c.name || "" }, "icon");
+}
+
 function letter(name) {
   const d = el("div", "icon", (name || "?").trim().charAt(0).toUpperCase());
   d.setAttribute("aria-hidden", "true");
@@ -200,7 +213,7 @@ async function restart() {
 
 function catalogCard(c) {
   const li = el("li", "app");
-  li.appendChild(iconSet ? glyph({ category: c.category || "", name: c.name || "" }, "icon") : letter(c.name));
+  li.appendChild(catalogIcon(c));
   const info = el("div", "info");
   info.appendChild(el("p", "name", c.name));
   const meta = [c.publisher, c.version, c.source ? t("From {source}", { source: c.source }) : null].filter(Boolean).join(" · ");

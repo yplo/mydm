@@ -31,7 +31,9 @@ esac
 # checkout; cargo judges freshness by mtime, so a branch with older edits needs its own).
 # Build limits (AGENTS.md): at most MDM_BUILD_JOBS rustc at once (default 4).
 envs="-e CARGO_BUILD_JOBS=${MDM_BUILD_JOBS:-4}"
-[ -n "${MDM_AGENT_VERSION:-}" ] && envs="$envs -e MDM_AGENT_VERSION=$MDM_AGENT_VERSION"
+# Without a version the build gets the commit's, asked for here: a worktree's git folder isn't in the container.
+SRC=$ROOT; . "$ROOT/agent/packaging/version.sh"
+envs="$envs -e MDM_AGENT_VERSION=$MDM_AGENT_VERSION"
 [ -n "${MDM_AGENT_LAB_FAIL_SYNC:-}" ] && envs="$envs -e MDM_AGENT_LAB_FAIL_SYNC=1"
 [ -n "${VARIANT:-}" ] && envs="$envs -e VARIANT=$VARIANT"
 [ -n "${ARCHES:-}" ] && envs="$envs -e ARCHES=$(printf %s "$ARCHES" | tr ' ' ',')"

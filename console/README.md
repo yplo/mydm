@@ -100,7 +100,8 @@ Navigation shows only what the signed-in role may use (`GET /api/v1/me`); the se
   subtitle in `NAV` in `src/main.tsx`. Below 860 px wide it is a drawer behind
   the top bar's menu button.
 - **Narrow screens** (`src/narrow.tsx`, the last block of `src/style.css`): below 1100 px side lists fold
-  (`NarrowFold`), below 860 px forms are one column, below 700 px table rows are cards. Write tables
+  (`NarrowFold`: closed until opened, at most 40% of the window high so the page's content stays in sight, and
+  closed again by every move to another place, which `at` tells it), below 860 px forms are one column, below 700 px table rows are cards. Write tables
   as usual, with a `<thead>`: `useNarrowLayout` copies the headings onto the cells, the first cell with text
   names the card, and a table too wide for its place scrolls by itself. Check a new page with
   `node scripts/narrow-check.mjs <route>` (no route: every page; it lists pages that scroll sideways at

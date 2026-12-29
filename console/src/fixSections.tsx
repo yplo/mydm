@@ -12,6 +12,7 @@ import { api } from "./api";
 import { makeEmergencyAccount } from "./breakGlass";
 import { PKI_CHANGED, type PkiOverview } from "./certAuthorities";
 import { t, tj } from "./i18n";
+import { HeldError, keyApi } from "./keyRequests";
 import { NextRoot } from "./nextRoot";
 import { useLoad } from "./pages";
 import { TREE } from "./settingsTree";
@@ -33,7 +34,7 @@ export function fixPart(link: string): string | null {
 /** Whether a button can fix it. The others need a change in the server's environment, or a key made offline. */
 export function hasButton(c: Check): boolean {
   if (c.id === "ca_key_types") return !!c.fix?.old_root || !!c.fix?.intermediates?.length;
-  return c.id !== "kek" && c.id !== "settings_locked_stale" && !(c.id === "ca_pin" && c.fix?.mismatch);
+  return c.id !== "kek" && c.id !== "restored_key_manifest" && c.id !== "settings_locked_stale" && !(c.id === "ca_pin" && c.fix?.mismatch);
 }
 
 /** Whether this account may open the page a check's link leads to. */
@@ -79,7 +80,17 @@ function Intermediates({ wanted, allowed }: { wanted: Wanted[]; allowed: boolean
     setBusy(true);
     setFailed(null);
     try {
-      for (const w of withoutRequest(wanted, o)) await api.post("/pki/intermediates", w);
+      // With two-admin approval each one waits by itself: ask for all of them, then say so.
+      let held: HeldError | null = null;
+      for (const w of withoutRequest(wanted, o)) {
+        try {
+          await keyApi.post("/pki/intermediates", w);
+        } catch (e) {
+          if (!(e instanceof HeldError)) throw e;
+          held = e;
+        }
+      }
+      if (held) throw held;
       setSigning(true);
     } catch (e) {
       setFailed((e as Error).message);
@@ -237,6 +248,13 @@ function body(c: Check, can: (perm: string) => boolean, owner: boolean, onFixed:
       );
     case "windows_agent_signed":
       return <UnsignedAgent packages={fix.packages ?? []} allowed={owner} onFixed={onFixed} />;
+    case "restored_key_manifest":
+      return (
+        <>
+          <p>{t("This server was restored from a backup. If a key manifest was signed after that backup, devices hold it and refuse the older one the server has now.")}</p>
+          <p>{t("No button can do this: the key manifest is signed with the trust root, which is offline. Repeat the key changes made since the backup, download the draft manifest under Signing keys below, sign it on the offline machine and upload the result. That is safe even when nothing was changed.")}</p>
+        </>
+      );
     case "settings_locked_stale":
       return (
         <>

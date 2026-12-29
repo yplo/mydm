@@ -241,18 +241,13 @@ async fn server_settings(opts: PgPoolOptions, connect: PgConnectOptions) {
     // KEK roll: the secret is re-wrapped under the new KEK and still opens.
     let rolled = format!("{},{kek1}", mdm_signer::Kek::generate_spec("kek-2"));
     let kek2 = mdm_signer::Kek::parse(&rolled).unwrap();
-    assert_eq!(
-        mdm_api::settings::rewrap_secrets(&pool, &kek2)
+    for moved in [1, 0] {
+        let round = mdm_api::kek_rewrap::run_once(&pool, &kek2, DEFAULT_TENANT_ID)
             .await
-            .unwrap(),
-        1
-    );
-    assert_eq!(
-        mdm_api::settings::rewrap_secrets(&pool, &kek2)
-            .await
-            .unwrap(),
-        0
-    );
+            .unwrap()
+            .unwrap();
+        assert_eq!(round.moved.get("settings").copied().unwrap_or(0), moved);
+    }
     let sealed: String = sqlx::query_scalar(
         "SELECT secret_sealed FROM server_settings WHERE key = 'network.proxy_password'",
     )

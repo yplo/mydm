@@ -29,6 +29,8 @@ DATABASE_URL=postgres://mdm:mdm@127.0.0.1:5432/mdm cargo test -p mdm-device
 
 `tests/` holds the server's end-to-end flows; each starts `mdm-api` and `mdm-device` against a fresh database: `flow` and `policy_flow` (enrollment, signed policy, commands), `apps_flow`, `store_flow`, `web_apps_flow`, `drivers_flow`, `deployments_flow`, `wsus_flow`, `boot_flow`, `pki_flow`, `oidc_flow`, `accounts_flow`, `rbac_flow`, `quiet_flow`, `settings_flow`, `app_control_flow`, `user_signin_flow`, `end_users_flow`, `retire_flow`, `group_delete_flow`, `cleanup_flow`, `admx_flow`, `branding_flow`.
 
+`examples/device_load/` is a load test with thousands of simulated devices, for a lab server only: `sh server/deploy/lab-device-load.sh` ([LAB-SETUP](../../../docs/LAB-SETUP.md#container-and-load-tests)). Its own tests: `cargo test -p mdm-device --example device_load`.
+
 ## Configuration
 
 `MDM_DATABASE_URL`, `MDM_DEVICE_LISTEN`, `MDM_DEVICE_TLS_LISTEN`, `MDM_TLS_CERT` / `MDM_TLS_KEY` or `MDM_TLS_NAMES`, `MDM_KEK`, `MDM_PUBLIC_URL`, `MDM_BOOTSTRAP_URL`, `MDM_CA_SHA256`, `MDM_CONTENT_DIR`, `MDM_VAULT_RETENTION_DAYS`, `MDM_VAULT_KEEP_MIN`, `MDM_WSUS_URL`, `MDM_NETBOOT_URL`, `MDM_NETBOOT_URL6`, `MDM_NETBOOT_TFTP_LISTEN`, `MDM_NETBOOT_DIR`, `MDM_NETBOOT_TENANT`, `MDM_NETBOOT_UPSTREAM`, `MDM_TRUSTED_PROXIES`, `MDM_DIAGNOSTIC_KEYS`. Every variable is described in [`AGENTS.md`](../../../AGENTS.md) §5 and [`server/README.md`](../../../server/README.md); numbers an admin may change are server settings (Settings page), not variables.
@@ -50,11 +52,13 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `boot.rs` | `/boot/v1`: the network boot API that PXE clients reach through netboot.xyz (PLAN.md, Network boot installs and recovery (PXE)). |
 | `busy.rs` | Back-pressure for the device API (docs/design/scalability-device-side-decisions-queues-and-server-pools.md, "Everything is queued"; docs/contracts/v1.md §37). |
 | `byod.rs` | Personal phone enrollment page (docs/design/android-management-modes.md, "Build spec: work profiles"; contract §31): `GET /mdm/byod` explains what the organisation can and can't see and hands the enrollment details from the link's fragment … |
+| `catalog_icons.rs` | Icons for the unapproved apps in a device's store (docs/design/console-look-and-feel-icons-and-layout.md, "Build spec: substitute icons"): the ones that come with MyDM for well-known packages, as one small PNG in the list itself. |
 | `certs.rs` | Device identity certificates (PLAN.md, "Built-in certificate authority"; ARCHITECTURE.md §7.3): issued at enrollment from the device's own CSR, renewed over the existing identity, and checked when a device connects with a client … |
 | `compliance.rs` | Device side of compliance profiles: `POST /device/v1/compliance/results` (PLAN.md, Compliance configuration; docs/contracts/v1.md §20). |
 | `content.rs` | Downloads from the content store (PLAN.md "Offline content"). |
 | `discovery.rs` | `GET /device/discovery` (unversioned; docs/contracts/v1.md §8, docs/design/versioned-apis-and-backward-compatibility.md "Discovery"). |
 | `edge.rs` | `/edge/v1`: the server side of branch-site edges (docs/design/network-edge-and-staging-sites.md, phase 1). |
+| `erase.rs` | A computer about to erase itself (docs/contracts/v1.md §53.3): it says it starts, gets the installer's files, and is noticed when it calls in again afterwards. |
 | `factors.rs` | Device side of sign-in factors (contract §35; docs/design/identity-sso-and-sign-in-security.md, "Registering and removing factors"). |
 | `ingest.rs` | Ingest queue (docs/design/scalability-device-side-decisions-queues-and-server-pools.md, "Build spec: ingest queue"): while the process is more than three quarters busy ([`crate::busy`]), inventory, reports and compliance results are … |
 | `install_plans.rs` | Install plans and short-lived approvals (`plan_approval@1`, docs/contracts/v1.md §38; docs/design/policy-drafts-and-install-plans.md, part B). |
@@ -194,8 +198,12 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/device/v1/recover/renew` | POST | `recover` |
 | `/device/v1/recover/commands` | GET | `recover` |
 | `/device/v1/recover/acks` | POST | `recover` |
+| `/device/v1/recover/erase/start` | POST | `erase` |
+| `/device/v1/recover/erase/{command_id}/{file}` | GET | `erase` |
 | `/device/v1/time` | POST | `time` |
 | `/device/v1/install-plans` | POST | `install_plans` |
+| `/device/v1/erase/start` | POST | `erase` |
+| `/device/v1/erase/{command_id}/{file}` | GET | `erase` |
 | `/device/v1/removal-request` | GET/POST/DELETE | `removal` |
 | `/device/v1/locations` | POST | `locations` |
 | `/device/v1/ransomware/incidents` | POST | `ransomware` |

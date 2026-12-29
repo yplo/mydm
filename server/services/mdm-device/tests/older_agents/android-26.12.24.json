@@ -1,0 +1,51 @@
+{
+  "agent": "26.12.24",
+  "platform": "android",
+  "header": "26.12.24; device-api=1",
+  "source": "android/ of release 26.12.24 (provisioning/Enrollment.java, core SyncEngine.java, HttpClient.java): enrollment must answer exactly 201, the other calls exactly 200",
+  "enroll": {
+    "body": {
+      "token": "{token}",
+      "platform": "android",
+      "hostname": "Example Phone",
+      "os_version": "Android 15 (API 35)",
+      "agent_version": "26.12.24",
+      "management_mode": "fully_managed",
+      "serial": "OLD-ANDROID-1",
+      "csr": "{csr}"
+    },
+    "status": 201,
+    "needs": ["device_id", "tenant_id", "status", "device_credential", "trust_roots", "key_manifest", "offline_secret"]
+  },
+  "sync": {
+    "path": "/device/v1/sync?km={km}&st=0",
+    "status": 200,
+    "needs": ["key_manifests", "group_manifests", "group_membership", "policies", "commands", "poll_interval_secs"]
+  },
+  "acks": {
+    "body": {"results": [{"command_id": "{command_id}", "status": "done", "at": "{now}"}]},
+    "status": 200,
+    "needs": ["accepted"]
+  },
+  "reports": {
+    "body": {
+      "observed_at": "{now}",
+      "merged_policy_sha256": "{merged_sha256}",
+      "settings": [{"type": "android.restrictions@1", "id": "default", "state": "applied"}],
+      "events": []
+    },
+    "status": 200,
+    "needs": ["report_id"]
+  },
+  "inventory": {
+    "body": {
+      "observed_at": "{now}",
+      "sections": {
+        "apps": [{"app_key": "com.example.notes", "name": "Notes", "version": "1.2.3"}],
+        "mdm": {"agent_version": "26.12.24", "management_mode": "fully_managed"}
+      }
+    },
+    "status": 200,
+    "needs": ["changed", "unchanged", "hashes"]
+  }
+}

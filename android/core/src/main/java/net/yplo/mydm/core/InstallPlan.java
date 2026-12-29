@@ -144,6 +144,7 @@ public final class InstallPlan {
                 case "linux.apk_package@1":
                 case "freebsd.pkg_package@1":
                 case "windows.archive_app@1":
+                case "windows.msix_app@1":
                     if (!removing && hash(mdm) != null) add(out, new Item("app", sid, text(v, "version"), hash(mdm), size(mdm)));
                     break;
                 case "desktop.store_app@1":

@@ -53,6 +53,92 @@
     "security": []
    }
   },
+  "/api/v1/auth/command-line": {
+   "post": {
+    "operationId": "cli_signin.start",
+    "summary": "Ask for a sign-in of the command line, to be approved in the console.",
+    "tags": [
+     "/api/v1/auth"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.cli_signin.StartCliSignIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.cli_signin.CliSignInStarted"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "public",
+    "security": []
+   }
+  },
+  "/api/v1/auth/command-line/token": {
+   "post": {
+    "operationId": "cli_signin.collect",
+    "summary": "Whether the sign-in was approved; hands out its session, once.",
+    "tags": [
+     "/api/v1/auth"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.cli_signin.CollectCliSignIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.cli_signin.CliSignInState"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "public",
+    "security": []
+   }
+  },
   "/api/v1/auth/login": {
    "post": {
     "operationId": "accounts.login",
@@ -520,6 +606,117 @@
      "challenge",
      "kind",
      "code"
+    ]
+   },
+   "api.cli_signin.CliSignInStarted": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "code": {
+      "type": "string",
+      "description": "Shown in the terminal, compared (or typed) on the console's page."
+     },
+     "console_url": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The console's address (`MDM_CONSOLE_URL`), when the server knows it."
+     },
+     "expires_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "interval_secs": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "id",
+     "code",
+     "console_url",
+     "expires_at",
+     "interval_secs"
+    ]
+   },
+   "api.cli_signin.CliSignInState": {
+    "type": "object",
+    "properties": {
+     "status": {
+      "type": "string",
+      "description": "`pending`, `approved` (with the session), `denied`, `expired` or `used`."
+     },
+     "token": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The console session, in this answer only."
+     },
+     "expires_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "description": "When that session ends."
+     }
+    },
+    "required": [
+     "status"
+    ]
+   },
+   "api.cli_signin.CollectCliSignIn": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "verifier": {
+      "type": "string",
+      "description": "The secret whose hash started the request."
+     }
+    },
+    "required": [
+     "id",
+     "verifier"
+    ]
+   },
+   "api.cli_signin.StartCliSignIn": {
+    "type": "object",
+    "properties": {
+     "verifier_sha256": {
+      "type": "string",
+      "description": "SHA-256 (hex) of the secret the command line keeps for [`collect`]."
+     },
+     "hostname": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Name of the computer, as it says itself."
+     },
+     "system": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Its operating system."
+     },
+     "version": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Version of the command line."
+     }
+    },
+    "required": [
+     "verifier_sha256"
     ]
    },
    "api.wizard.Account": {

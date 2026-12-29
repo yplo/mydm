@@ -16,6 +16,7 @@ use crate::AppState;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::Json;
+use mdm_core::installed_name;
 use mdm_core::policy::Setting;
 use mdm_core::uninstall::{self, like};
 use mdm_core::Platform;
@@ -110,16 +111,9 @@ fn applies(s: &Setting, p: Platform) -> bool {
 }
 
 /// Whether a desktop app setting's installed name (`display_name`, or `detect.display_names`)
-/// is this one.
-fn finds_name(v: &Value, name: &str) -> bool {
-    let eq = |n: &str, prefix: bool| {
-        let (n, name) = (n.to_lowercase(), name.to_lowercase());
-        name == n
-            || (prefix
-                && name
-                    .strip_prefix(&n)
-                    .is_some_and(|r| r.starts_with([' ', '(', '[', '-'])))
-    };
+/// is this one, by the rule for finding or for removing an app (`mdm_core::installed_name`).
+fn finds_name(v: &Value, name: &str, rule: fn(&str, bool, &str) -> bool) -> bool {
+    let eq = |n: &str, prefix: bool| rule(n, prefix, name);
     v["display_name"]
         .as_str()
         .is_some_and(|n| eq(n, v["display_name_match"] == "prefix"))
@@ -161,10 +155,11 @@ fn brings(s: &Setting, t: &Target) -> bool {
                     | "desktop.runtime"
                     | "windows.vm_guest_app"
                     | "windows.archive_app"
+                    | "windows.msix_app"
             ) && (by_app
-                || finds_name(v, &t.name)
+                || finds_name(v, &t.name, installed_name::is)
                 // An app without an installer is listed under its setting's name.
-                || (ty == "windows.archive_app"
+                || (matches!(ty, "windows.archive_app" | "windows.msix_app")
                     && v["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(&t.name)))
                 || v["product_code"]
                     .as_str()
@@ -190,7 +185,7 @@ fn removes(s: &Setting, t: &Target) -> bool {
         "desktop.applications" | "freebsd.pkg_package" | "linux.apk_package" => {
             takes_away(s)
                 && if t.platform == Platform::Windows {
-                    finds_name(v, &t.name)
+                    finds_name(v, &t.name, installed_name::is_to_remove)
                 } else {
                     v["package_name"] == t.name
                 }
@@ -971,6 +966,19 @@ mod tests {
             &t
         ));
         assert!(brings(&w(json!({"product_code": "{abc}"})), &t));
+        // A title that finds a later version doesn't take it away, as on the device.
+        let py = Target {
+            platform: Platform::Windows,
+            name: "Python 3.14.11 (64-bit)".into(),
+            entry: None,
+            apps: vec![],
+        };
+        let named = |n: &str, action: &str| {
+            w(json!({"display_name": n, "display_name_match": "prefix", "action": action}))
+        };
+        assert!(brings(&named("Python 3.14", "install"), &py));
+        assert!(!removes(&named("Python 3.14", "remove"), &py));
+        assert!(removes(&named("Python 3.14.11", "remove"), &py));
         let linked = json!({"mdm": {"app_id": "11111111-1111-1111-1111-111111111111"}});
         assert!(brings(&w(linked.clone()), &t));
         let mut gone = linked;

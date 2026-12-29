@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Linux packages and the set an app brings along (`mdm.package_set`,
-//! docs/design/app-dependencies.md "Linux packages"): version order as dpkg and rpm have it, the
-//! distribution release a set is for, and which members a device lacks.
+//! docs/design/app-dependencies.md "Linux packages"): version order as dpkg, rpm and apk have it,
+//! the distribution release a set is for, and which members a device lacks.
 
+use crate::apk_pkg;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,6 +17,8 @@ pub const MAX_MEMBERS: usize = 300;
 pub enum Style {
     Deb,
     Rpm,
+    /// Alpine; its rules are in [`apk_pkg`].
+    Apk,
 }
 
 impl Style {
@@ -23,6 +26,7 @@ impl Style {
         match format {
             "deb" => Some(Style::Deb),
             "rpm" => Some(Style::Rpm),
+            "apk" => Some(Style::Apk),
             _ => None,
         }
     }
@@ -37,6 +41,10 @@ pub struct Need {
     /// What else would do: names of packages, or of what packages provide.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub or: Vec<String>,
+    /// Alpine: everything it asks this package for, as the index writes it (`so:libz.so.1`,
+    /// `zlib>=1.3`). The device needs the package unless what it has meets all of it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub asks: Vec<String>,
 }
 
 /// One package the app's installation may need.
@@ -48,6 +56,9 @@ pub struct Member {
     /// not installed.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub needed_by: BTreeMap<String, Need>,
+    /// Alpine: only on devices that have all of these (`openrc`, for a service's start script).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub only_with: Vec<String>,
     pub sha256: String,
     #[serde(default)]
     pub size: u64,
@@ -56,8 +67,13 @@ pub struct Member {
 /// Everything an app needs besides itself, from the same distribution release.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PackageSet {
-    /// `noble`, `bookworm`, `el9`, `f45`: devices with another release leave the set alone.
+    /// `noble`, `bookworm`, `el9`, `f45`, `alpine3.23`: devices with another release leave the
+    /// set alone.
     pub release: String,
+    /// The processor it is for, as the distribution names it. Given for Alpine, where an app for
+    /// every processor (`noarch`) still needs packages for one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub architecture: Option<String>,
     pub packages: Vec<Member>,
 }
 
@@ -168,19 +184,22 @@ fn rpm_part<'a>(mut a: &'a str, mut b: &'a str) -> Ordering {
 /// Compare two full versions (`[epoch:]version[-release]`). For rpm a side without a release
 /// matches every release, as in a requirement `foo >= 1.2`.
 pub fn compare(style: Style, a: &str, b: &str) -> Ordering {
+    if style == Style::Apk {
+        return apk_pkg::compare(a, b);
+    }
     let ((ea, a), (eb, b)) = (epoch(a), epoch(b));
     let (va, ra) = a.rsplit_once('-').map_or((a, None), |(v, r)| (v, Some(r)));
     let (vb, rb) = b.rsplit_once('-').map_or((b, None), |(v, r)| (v, Some(r)));
     let part = match style {
-        Style::Deb => deb_part,
         Style::Rpm => rpm_part,
+        _ => deb_part,
     };
     ea.cmp(&eb)
         .then_with(|| part(va, vb))
         .then_with(|| match (style, ra, rb) {
-            (Style::Deb, _, _) => part(ra.unwrap_or(""), rb.unwrap_or("")),
             (Style::Rpm, Some(x), Some(y)) => part(x, y),
             (Style::Rpm, _, _) => Ordering::Equal,
+            _ => part(ra.unwrap_or(""), rb.unwrap_or("")),
         })
 }
 
@@ -193,6 +212,10 @@ pub fn releases(os_release: &str) -> Vec<String> {
             f.insert(k.trim(), v.trim().trim_matches(['"', '\'']).to_lowercase());
         }
     }
+    // Alpine names no codename. Only Alpine itself: its derivatives have packages of their own.
+    let alpine = (f.get("ID").map(String::as_str) == Some("alpine"))
+        .then(|| apk_pkg::release_of(f.get("VERSION_ID")?))
+        .flatten();
     // `platform:el9`, `platform:f45`.
     let platform = f
         .get("PLATFORM_ID")
@@ -203,12 +226,16 @@ pub fn releases(os_release: &str) -> Vec<String> {
         .chain(platform)
         .filter(|r| !r.is_empty())
         .map(str::to_string)
+        .chain(alpine)
         .collect()
 }
 
 /// The release of a distribution by its os-release `ID` and `VERSION_ID`, for agents that don't
 /// report [`releases`].
 pub fn release_of(id: &str, version: &str) -> Option<String> {
+    if id == "alpine" {
+        return apk_pkg::release_of(version);
+    }
     let major = version.split('.').next().unwrap_or_default();
     let name = match (id, version, major) {
         ("ubuntu", "22.04", _) => "jammy",
@@ -227,9 +254,12 @@ pub fn release_of(id: &str, version: &str) -> Option<String> {
     Some(name.to_string())
 }
 
-/// `el9` and `f45` are dnf releases, names such as `noble` apt ones.
+/// `el9` and `f45` are dnf releases, `alpine3.23` and `alpine-edge` apk ones, names such as
+/// `noble` apt ones.
 pub fn style_of_release(release: &str) -> Style {
-    if release.ends_with(|c: char| c.is_ascii_digit()) {
+    if release.starts_with("alpine") {
+        Style::Apk
+    } else if release.ends_with(|c: char| c.is_ascii_digit()) {
         Style::Rpm
     } else {
         Style::Deb
@@ -238,7 +268,8 @@ pub fn style_of_release(release: &str) -> Style {
 
 /// The members a device lacks for `app`: those something being installed needs, where the device
 /// has neither the package in a version that will do nor another that does the same job
-/// (`provided`). What only installed packages need is left alone, as the package manager would.
+/// (`provided`; for Alpine: whether something installed meets a dependency). What only installed
+/// packages need is left alone, as the package manager would.
 pub fn lacking<'a>(
     style: Style,
     app: &str,
@@ -247,6 +278,8 @@ pub fn lacking<'a>(
     mut provided: impl FnMut(&str) -> bool,
 ) -> Vec<&'a Member> {
     let mut unmet = |m: &Member, n: &Need| match installed.get(&m.name) {
+        _ if !m.only_with.iter().all(|o| provided(o)) => false,
+        _ if !n.asks.is_empty() => !n.asks.iter().all(|a| provided(a)),
         Some(have) => n
             .at_least
             .as_ref()
@@ -317,6 +350,15 @@ mod tests {
         assert_eq!(release_of("almalinux", "9.6").as_deref(), Some("el9"));
         assert_eq!(release_of("ubuntu", "24.04").as_deref(), Some("noble"));
         assert_eq!(release_of("arch", "rolling"), None);
+        let alpine = "NAME=\"Alpine Linux\"\nID=alpine\nVERSION_ID=3.23.2\n";
+        assert_eq!(releases(alpine), ["alpine3.23"]);
+        assert!(releases("ID=postmarketos\nID_LIKE=alpine\nVERSION_ID=25.12\n").is_empty());
+        assert_eq!(
+            release_of("alpine", "3.22.0").as_deref(),
+            Some("alpine3.22")
+        );
+        assert_eq!(style_of_release("alpine3.23"), Style::Apk);
+        assert_eq!(style_of_release("alpine-edge"), Style::Apk);
         assert_eq!(style_of_release("f45"), Style::Rpm);
         assert_eq!(style_of_release("trixie"), Style::Deb);
     }
@@ -330,7 +372,7 @@ mod tests {
                 "app".to_string(),
                 Need {
                     at_least: at_least.map(Into::into),
-                    or: vec![],
+                    ..Default::default()
                 },
             )]),
             ..Default::default()
@@ -342,6 +384,7 @@ mod tests {
                 m("old", Some("1.5")),
                 m("fine", Some("1.5")),
             ],
+            ..Default::default()
         };
         let have = [("old", "1.4-9"), ("fine", "1.5-1")]
             .map(|(n, v)| (n.to_string(), v.to_string()))
@@ -366,6 +409,7 @@ mod tests {
                     let need = Need {
                         at_least: min.map(Into::into),
                         or: or.iter().map(|o| o.to_string()).collect(),
+                        ..Default::default()
                     };
                     (n.to_string(), need)
                 })
@@ -385,6 +429,7 @@ mod tests {
                 m("slang", &[("app", &[], None)]),
                 m("exim", &[("app", &["mta"], None)]),
             ],
+            ..Default::default()
         };
         let names = |have: &[&str], provided: &[&str]| -> Vec<String> {
             let have = have.iter().map(|n| (n.to_string(), "1-1".into())).collect();
@@ -399,5 +444,46 @@ mod tests {
         assert_eq!(names(&libc, &["mta"]), ["terminfo", "slang"]);
         assert_eq!(names(&["glibc", "glibc-common", "slang"], &[]), ["exim"]);
         assert_eq!(names(&[], &[]).len(), 6);
+    }
+
+    #[test]
+    fn alpine_packages_that_no_longer_provide_what_is_asked() {
+        let m = |name: &str, by: &str, asks: &[&str]| Member {
+            name: name.into(),
+            version: "2.0-r0".into(),
+            needed_by: BTreeMap::from([(
+                by.to_string(),
+                Need {
+                    asks: asks.iter().map(|a| a.to_string()).collect(),
+                    ..Default::default()
+                },
+            )]),
+            ..Default::default()
+        };
+        let mut openrc = m("app-openrc", "app", &["app-openrc=2.0-r0"]);
+        openrc.only_with = vec!["openrc".into()];
+        let set = PackageSet {
+            release: "alpine3.23".into(),
+            packages: vec![
+                m("libold", "app", &["so:libold.so.2"]),
+                m("libfine", "app", &["so:libfine.so.1", "libfine>=1.5"]),
+                m("libdeep", "libfine", &["so:libdeep.so.1"]),
+                openrc,
+            ],
+            ..Default::default()
+        };
+        let names = |db: &str| -> Vec<String> {
+            let have = apk_pkg::Installed::parse(db);
+            lacking(Style::Apk, "app", &set, &have.packages, |d| have.meets(d))
+                .iter()
+                .map(|m| m.name.clone())
+                .collect()
+        };
+        let db = "P:libold\nV:1.0-r0\np:so:libold.so.1=1.0\n\nP:libfine\nV:1.5-r2\np:so:libfine.so.1=1.5\n";
+        // Installed but without the library asked for; what libfine needs is there with it.
+        assert_eq!(names(db), ["libold"]);
+        let served = format!("{db}\nP:openrc\nV:0.60-r0\n");
+        assert_eq!(names(&served), ["libold", "app-openrc"]);
+        assert_eq!(names(""), ["libold", "libfine", "libdeep"]);
     }
 }

@@ -10,7 +10,7 @@ import { Download, Upload, Zap, PackageCheck, Pause, Play, RefreshCw, Rocket, Se
 import { isReplaced, ReplacedToggle } from "./agentPackages";
 import { api } from "./api";
 import { Err, useLoad } from "./pages";
-import { Empty, Note, Section, Status } from "./ui";
+import { Empty, Note, ObjLink, Section, Status } from "./ui";
 import { fmtDate, fmtDateTime, t, tn } from "./i18n";
 import { AgentVersion } from "./onDevices";
 import { Picker } from "./picker";
@@ -20,6 +20,8 @@ interface Release {
   version: string;
   created_at: string;
   created_by: string;
+  /** `publisher`: released automatically from the publisher's index, not signed here. */
+  source?: string;
   expires_at: string;
   expired: boolean;
   halted_at?: string | null;
@@ -70,6 +72,8 @@ export interface Overview {
     spread_days: number;
     source_url: string;
     source_keys_set: boolean;
+    /** An ML-DSA publisher key is pinned (absent from older servers). */
+    source_pq_keys_set?: boolean;
     prefetch: boolean;
     trial_group?: string;
     trial_group_found?: boolean;
@@ -80,7 +84,11 @@ export interface Overview {
     require_promotion?: boolean;
     stages?: number[];
     max_failure_percent?: number;
+    auto_release?: boolean;
+    auto_release_wait_hours?: number;
   };
+  /** Whether new versions can go out without a release signed here (docs/design/automatic-agent-releases.md). */
+  auto_release?: { state: string; devices_need_signed: number };
   releases: Release[];
   groups: GroupRule[];
   versions: { platform: string; agent_version?: string | null; devices: number }[];
@@ -243,6 +251,7 @@ function ReleasesSection({ ov, groups, busy, run }: { ov: Overview; groups: Grou
         {t("Change this under Settings, Agent updates.")}
       </p>
       {s.mode === "automatic" && <Strategy s={s} />}
+      <AutoRelease ov={ov} />
       {ov.versions.length > 0 && (
         <p className="small-text">
           {t("In use:")}{" "}
@@ -270,6 +279,7 @@ function ReleasesSection({ ov, groups, busy, run }: { ov: Overview; groups: Grou
                 <td>
                   <span className="mono">{r.version}</span>
                   <div className="muted small-text">{fmtDate(r.created_at)}</div>
+                  {r.source === "publisher" && <div className="muted small-text">{t("Released automatically")}</div>}
                 </td>
                 <td>
                   {r.halted_at ? (
@@ -331,6 +341,42 @@ function ReleasesSection({ ov, groups, busy, run }: { ov: Overview; groups: Grou
   );
 }
 
+/** What automatic releases do now, or what is missing to turn them on. */
+export function autoReleaseText(ov: Overview): string {
+  const on = !!ov.settings.auto_release;
+  const state = ov.auto_release?.state;
+  if (on && state === "ready") return t("New versions are released automatically, {hours} hours after the server finds them. Press Halt before that to stop one.", { hours: ov.settings.auto_release_wait_hours ?? 0 });
+  if (!on && state === "ready") return t("Every new version waits for a release you sign. Automatic releases are ready to be turned on.");
+  if (!on) return t("Every new version waits for a release you sign. To release them automatically, allow the publisher's key first.");
+  switch (state) {
+    case "dual_signing":
+      return t("Automatic releases stopped: this server needs your own ML-DSA-65 signature on agent releases, which automatic ones don't have.");
+    case "no_index":
+      return t("Automatic releases wait for the publisher's list of versions, which the server hasn't read yet.");
+    case "no_second_signature":
+      return t("Automatic releases stopped: the publisher's list of versions has no valid ML-DSA signature, which this server requires. Check for new versions again.");
+    case "bad_index":
+      return t("Automatic releases stopped: the publisher's list of versions has expired or can't be read.");
+    default:
+      return t("Automatic releases stopped: the publisher's key isn't in the key manifest any more.");
+  }
+}
+
+function AutoRelease({ ov }: { ov: Overview }) {
+  if (!ov.auto_release) return null;
+  const on = !!ov.settings.auto_release;
+  const state = ov.auto_release.state;
+  const old = ov.auto_release.devices_need_signed;
+  const body = (
+    <>
+      {autoReleaseText(ov)} {(state === "no_key" || state === "not_in_manifest") && <a href="#/settings/signing-keys">{t("Signing keys")}</a>}
+      {state === "ready" && <a href="#/settings/agent_updates">{t("Agent updates")}</a>}
+      {on && old > 0 && <> {tn(old, "{n} device has an older agent and needs one more release signed by you.", "{n} devices have an older agent and need one more release signed by you.")}</>}
+    </>
+  );
+  return on && state !== "ready" ? <Note tone="bad">{body}</Note> : <p className="small-text">{body}</p>;
+}
+
 const PHASES = (): Record<string, string> => ({
   waiting: t("Waiting to start"),
   trial: t("Trial group"),
@@ -370,6 +416,7 @@ function RolloutCell({ r, busy, run }: { r: Release; busy: boolean; run: Run }) 
   return (
     <div>
       <Status value={tone} label={ro.phase === "gradual" ? `${label}: ${ro.percent}%` : label} />
+      {ro.phase === "waiting" && <div className="muted small-text">{t("Starts {time}", { time: fmtDateTime(r.rollout_starts_at) })}</div>}
       <div className="muted small-text">
         {t("{updated} running it, {failed} rolled back", { updated: st.updated ?? 0, failed: st.failed ?? 0 })}
       </div>
@@ -561,7 +608,7 @@ function GroupsSection({ ov, groups, busy, run }: { ov: Overview; groups: Group[
             const set = (p: Partial<GroupRule>) => setEdit({ ...edit, [g.id]: { ...cur, ...p } });
             return (
               <tr key={g.id}>
-                <td>{g.name}</td>
+                <td><ObjLink kind="group" id={g.id}>{g.name}</ObjLink></td>
                 <td>
                   <select value={cur.mode ?? ""} onChange={(e) => set({ mode: e.target.value || null })} aria-label={t("Rollout")}>
                     {MODES().map(([k, l]) => (

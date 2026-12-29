@@ -9,6 +9,7 @@ image to the one that carries the agent packages, see
 **Contents**
 
 - [Next release (not released yet)](#next-release-not-released-yet)
+- [26.12.29](#261229)
 - [26.12.28](#261228)
 - [26.12.27](#261227)
 - [26.12.26](#261226)
@@ -25,6 +26,210 @@ image to the one that carries the agent packages, see
 ## Next release (not released yet)
 
 Nothing yet.
+
+## 26.12.29
+
+- **Erase Windows and Linux computers** ([guide](REPLACE-AND-RESET.md), contract §53). **Wipe** works on Windows 10 and 11 (except Home) through Windows' own reset, and on Linux computers that start with GRUB by reinstalling them with a boot profile. Windows resets with **Clean the drive**; Microsoft warns that on some PCs an interrupted reset can leave the PC unable to start, so keep it on power. Both also overwrite the internal drives once (on Windows through the file system, after the reset). It isn't a certified erasure (see the guide). Migration `20261231000600` adds the table `device_erases` and a column to `device_replacements`.
+  - **Runs by itself:** updated agents report whether their computer can be erased with their next inventory. Nothing is erased until an admin asks for it.
+  - **By hand:** for Linux, network boot must be set up (`MDM_NETBOOT_URL`) with a boot profile. If you run `mdm-api` apart from `mdm-device`, give it `MDM_NETBOOT_URL` too.
+  - **API clients:** a `wipe` for a computer that can't be erased is answered `409` with the reason instead of being queued. A replacement of a computer without `retire_old` now retires the old record instead of sending a wipe.
+  - **Older agents:** are never sent the command; the console says to update the agent.
+  - **Rolling back:** cancel waiting erases of computers first. Updated agents answer a wipe from the older server with `failed` and erase nothing.
+
+- **Windows app packages (MSIX)** ([guide](APP-STORE.md#windows-app-packages-msix)). Signed MSIX and APPX packages and bundles from winget or your own upload install on Windows 10 version 1809 and later with the new setting type `windows.msix_app@1`. No migration, variable, secret or port.
+  - **Runs by itself:** staging reads the tracked versions once more that waited in review because of their installer type. They stay in review and say that MyDM can install them now. Nothing is installed until a policy has the app. Older agents report the setting as not supported and stay compliant.
+  - **By hand:** nothing. Approve such versions if you want them, and add the app to a policy. For packages signed with your own certificate, send its root to the PCs with a **CA certificates** setting.
+  - **Rolling back:** the older server refuses to publish policies with the new setting type. Take the apps out of them first.
+
+- **Network drives and shortcuts on Windows** ([guide](WINDOWS-LINUX.md#network-drives-and-shortcuts), contract §74). New setting types `windows.mapped_drives@1` and `windows.shortcuts@1`. No migration, variable, secret or port.
+  - **Runs by itself:** nothing changes until a policy has one of them.
+  - **By hand:** nothing. PCs need the new agent; older ones report the settings as unsupported, which counts as compliant.
+  - **Rolling back:** an older server refuses to publish policies with these settings, so take them out first; the PCs then remove the drives and shortcuts.
+
+- **New agent versions can be released automatically** ([guide](UPDATES.md#release-new-versions-automatically)). Off by default: every version keeps waiting for your signature until you allow the publisher's key with your offline trust root and turn on **Release new versions automatically**.
+  - **Runs by itself:** the migration `20261231000100`, which only adds columns and a key role.
+  - **By hand, only to use it:** sign one more agent version as before, so that the devices have an agent that knows the option, then follow the guide. Older agents skip automatic releases and keep waiting for one you sign. Where an ML-DSA publisher key is pinned, automatic versions need that signature on the index too.
+  - **API:** `GET /api/v1/agent-updates` gains `auto_release`, two settings and `source` on each release; new `POST /api/v1/key-manifests/publisher-keys`; `GET /device/v1/agent-release` takes `publisher=1`. `mydmctl keytool manifest-sign` gains `--allow-publisher`.
+  - **Rolling back:** turn the setting off first. The older server lists versions that were released automatically as if they were signed; devices refuse those and take the newest one you did sign, and the older server can't add your signature for such a version. The publisher's key in the manifest does no harm: the older server and agents read its role as unknown.
+
+- **A policy on every device group** ([guide](WEB-ADMIN.md#a-policy-on-every-device-group)). An admin can put a policy on every device group at once, also groups made later and devices without a group, with exceptions. Migration `20270101000100_policy_all_groups` adds the tables `policy_all_groups` and `policy_all_groups_exceptions`. No variable, secret or port.
+  - **Runs by itself:** nothing changes until an admin uses it.
+  - **By hand:** nothing. A policy you assigned to each group yourself can be put on every group on its page; groups that should keep another version become exceptions.
+  - **Rolling back:** the groups keep these policies as ordinary assignments; groups made on the older server don't get them.
+
+- **A server restored from a backup is followed by its devices** ([what to do after a restore](design/backup-upgrade-and-rollback.md#after-a-restore-what-an-admin-does)). Devices refuse numbers lower than those they hold, so they ignored a restored server's changes for a while. MyDM now notices a restore, signs every group's policies again and starts its numbers above the lost ones. No migration, variable, secret or port.
+  - **Changed:** the revision of a group's policies is now a large number that follows the clock (seconds since 1970) instead of 1, 2, 3. After a restore, new versions of existing policies are numbered by its date, such as 2612251430. Scripts must not expect small numbers.
+  - **Runs by itself:** group revisions jump at each group's next change. Nothing is signed again on a server that was not restored.
+  - **By hand:** nothing now. After a restore, sign a new key manifest: the upgrade wizard asks for it. After going back to a copied disk or virtual machine, run `mdm-supervisor mark-restored` in the container, since MyDM can't notice that itself. Restored before this release and devices still ignore changes? Any new assignment to the group reaches them now.
+  - **Older agents:** take the larger numbers as they are.
+  - **Rolling back:** the older release counts on from the large numbers, so devices keep following.
+
+- **Replacing a signing key needs no publishing by hand** ([design](design/key-inventory-and-rotation.md#signing-stored-envelopes-again)). When a policy or command key is activated, retired or revoked, the server signs stored policies, group assignments and open commands again with the active key. **Settings, Signing keys** lists what it hasn't signed. No migration, variable, secret or port.
+  - **Runs by itself:** after the start, the server signs what an earlier key change left behind, also when that key is retired or revoked already. Devices fetch their policy once more then and change nothing.
+  - **By hand:** look at **Settings, Signing keys** after the update. A refused item isn't what the audit log says MyDM signed: find out why. Commands sent before this update are refused if their key is revoked while they are open: send them again.
+  - **Rolling back:** the older release sends policies with their first signature again. If the key of that signature is retired or revoked by then, publish and assign those policies again, as before.
+
+- **A certificate instead of the client secret for single sign-on** ([guide](WEB-ADMIN.md#a-certificate-instead-of-the-client-secret)). MyDM can sign in at your OpenID Connect provider, and read groups from Microsoft Graph, with a key it makes itself. Migration `20261228000300_oidc_client_certificate` adds the column `client_auth` to `identity_providers` and allows a new kind of key in `secret_keys`. No variable, secret or port.
+  - **Runs by itself:** the migration. Your provider keeps using its client secret.
+  - **By hand:** nothing, unless you want the certificate.
+  - **Rolling back:** the older release uses the stored client secret again. If you deleted the secret at the identity provider, make a new one before rolling back.
+
+- **Installers from an address** ([guide](WEB-ADMIN.md#from-an-address)). Under **Apps → Feeds**, an admin can give the public https address of an installer; staging downloads it and the admin adds it like an upload. Migration `20261229000200` adds the table `app_downloads`; no variable, secret or port.
+  - **Runs by itself:** the migration, and the staging login's right on the new table.
+  - **By hand:** nothing, unless a staging service logs in with a role you made yourself: run the statements of `mdm-staging --db-grants <role>` again.
+  - **Rolling back:** the older release leaves the table alone. Files waiting to be added then count as unused and may be cleaned up.
+
+- **Reminders to replace keys in the server's environment** ([guide](WEB-ADMIN.md#keys-in-the-servers-environment)). The home page and **Settings → Signing keys** now say when the key-encryption key, the backup key, the reverse proxy key, diagnostics keys, the feed-credential key or an admin token should be replaced. Migration `20261230000400` adds the table `environment_keys`. New settings `pki.kek_max_age_days`, `pki.backup_key_max_age_days`, `pki.proxy_key_max_age_days`, `pki.diagnostics_key_max_age_days`, `pki.feed_key_max_age_days` and `pki.admin_token_max_age_days`. No variable, secret or port.
+  - **Runs by itself:** the migration. The server counts from its first start with this release and never stores a key. Nothing stops working when a key is overdue.
+  - **By hand:** the server can't know how old your keys are today, so the first reminder comes after a whole lifetime. Replace now what you know to be older. Take an old key out of `MDM_KEK` only once **Settings → Signing keys** says it can be removed.
+  - **Rolling back:** the older release ignores the table.
+
+- **The server starts without an admin token** ([guide](WEB-ADMIN.md#the-emergency-account-owner)). `MDM_ADMIN_TOKENS` is optional once an Owner account or the emergency account can sign in with its password. No migration, secret or port.
+  - **Runs by itself:** nothing changes while the variable is set. A new installation needs no token: the first-run wizard makes the first Owner.
+  - **By hand:** only if you want the token gone. Make the emergency account, print its sheet, remove the token from the `.env` file and restart. In your own compose file, change `${MDM_ADMIN_TOKENS:?set MDM_ADMIN_TOKENS}` to `${MDM_ADMIN_TOKENS:-}` first. If nobody could sign in, the server doesn't start and its log says what to set. Owners who come through single sign-on don't count.
+  - **Rolling back:** the older release doesn't start without a token, so set one again first.
+
+- **The key-encryption key can be replaced** ([guide](WEB-ADMIN.md#the-key-encryption-key)). After a new key is put in front in `MDM_KEK`, everything stored under an older key moves to it in the background, and the console says when the old one can be removed. Until now only secret settings and the keys of single sign-on and SAML moved. No migration, setting, port or new variable.
+  - **Runs by itself:** if your `MDM_KEK` lists several keys, everything still under an older one moves to the first after the update.
+  - **By hand:** nothing. If you removed an old key earlier, **Settings, Signing keys** and the server log now say what still needs it: put it back after the newest one and restart.
+  - **Rolling back:** the older release reads everything as long as `MDM_KEK` keeps the same keys. Don't go back to a list with only the old key.
+
+- **Alpine apps bring the packages they need** ([guide](APP-STORE.md#what-an-app-needs)). As apt and dnf apps already do, a tracked app from an Alpine feed comes with its libraries, kept on the server and installed in one step without a repository. No migration, variable, secret or port.
+  - **Runs by itself:** versions staging reads after the upgrade get their packages, which need space in the content store (at most 2 GB per version and release). Devices use them once they have the new agent; older agents go on using their own repositories.
+  - **By hand:** for versions you already have, choose **Add its packages** on the app's page. Feeds with a `latest-stable` address get none: add the numbered release (`v3.23`), `main` and `community`.
+  - **Rolling back:** the older server keeps the packages in settings it has already published; the older agent ignores them.
+
+- **Policies can follow the newest Windows update catalog** ([guide](WEB-ADMIN.md#the-windows-update-catalog)). The Windows update catalog page lists the policies that still use an older catalog and moves them at the press of a button. The new Owner setting `os_catalog.update_policies` (off) does it after each import. New routes `GET` and `POST /api/v1/os-updates/catalog-policies`. No migration, variable, secret or port.
+  - **Runs by itself:** nothing while the setting is off.
+  - **By hand:** nothing. If you turn the setting on, MyDM signs new versions of those policies by itself, and PCs download the new catalog (about 700 MB each) after an import.
+  - **Rolling back:** published versions stay valid. To return a group to the older catalog, assign the policy's earlier version; its catalog file is kept only while a policy names it.
+
+- **App updates wait when the signer changes** ([guide](WEB-ADMIN.md#app-updates)). A new version of a tracked Windows app whose installer is signed by another company than the last approved version, or no longer signed, goes to **Needs review** instead of being approved automatically. No migration, variable, secret or port.
+  - **Runs by itself:** staging records the signer of each version it converts from now on. Versions converted before the upgrade have no signer on record and hold nothing, so the comparison starts with the second version after it.
+  - **By hand:** nothing. A held version is approved with a reason, like any version that needs review.
+  - **Rolling back:** the older release ignores the recorded signers. Versions already held stay held until an admin approves them.
+
+- **The publisher's agent index can be signed with ML-DSA too** ([guide](UPDATES.md#two-signatures)). New setting `agent_source.pq_keys` (**Publisher keys (ML-DSA)**, Owner only) and variable `MDM_AGENT_INDEX_PQ_KEYS`, which a published image may carry. No migration, secret or port.
+  - **Runs by itself:** nothing changes while neither names a key. Once an image carries the publisher's key, the server also requires the signature `agent-index.json.pq.sig` on every index: downloaded, in the `-agents` image or in an uploaded bundle.
+  - **By hand:** only if you mirror the release files: copy `agent-index.json.pq.sig` beside the other two. Offline bundles of releases without that file are refused by a server that requires it; use the bundle of a newer release. If you sign an index of your own and pin only your own key, the image's key doesn't apply.
+  - **Rolling back:** the older release ignores the setting, the variable and the file.
+
+- **Encrypted SAML assertions** ([guide](WEB-ADMIN.md#saml-20)). A SAML identity provider may encrypt its assertions to MyDM's certificate; until now such answers were refused. Migration `20261228000200_saml_assertion_encryption` adds a column to `identity_providers`. No variable, secret or port: the existing SAML key opens them.
+  - **Runs by itself:** the migration. Sign-ins and MyDM's metadata stay as they are.
+  - **By hand:** nothing. To use encryption, turn it on at the identity provider as the guide says; MyDM can then require it.
+  - **Rolling back:** turn encryption off at the identity provider first, or nobody can sign in through it: the older release refuses encrypted assertions. The column stays and does no harm.
+
+- **Signing in `mydmctl` through the console** ([guide](ADMIN-CLI.md#through-the-console-single-sign-on-security-keys), [design](design/role-based-access-control-for-admins.md#build-spec-signing-in-the-command-line)). `mydmctl login --sso` prints an address and a code; people approve it in the console, however they sign in there (single sign-on, security key). Migration `20261228000400_cli_sign_ins` adds the table `cli_sign_ins`. New setting `auth.command_line_sign_in` (Owner, on), new public routes `/api/v1/auth/command-line` and `/api/v1/auth/command-line/token`, new routes under `/api/v1/me/command-line`. No new variable, secret or port.
+  - **Runs by itself:** the migration. Needs the new `mydmctl` and the new server; the other ways to sign in stay as they are.
+  - **By hand:** nothing. To leave this way off, an Owner turns the setting off.
+  - **Rolling back:** the older server ignores the table. Command lines signed in this way stay signed in until their session ends; the older console doesn't list them, so end them with `mydmctl logout` first if that matters.
+
+- **Two admins for key operations** ([guide](WEB-ADMIN.md#a-second-admin-for-key-operations)). New server settings `keys.two_admin` (off, Owner) and `keys.request_hours` (24). Migration `20261228000100_key_requests` adds the table `key_requests` with row-level security. No variable, secret or port.
+  - **Runs by itself:** the migration. While the setting is off, nothing changes.
+  - **By hand:** nothing. If you turn it on, scripts that manage keys or certificate authorities with an API token are refused: a signed-in Owner asks and another one approves.
+  - **Rolling back:** the older release does key operations at once again and ignores open requests.
+
+- **MyDM can tell machines which boot loader to fetch** ([guide](NETBOOT.md#letting-mydm-answer-proxydhcp)). The new optional variable `MDM_NETBOOT_PROXYDHCP_LISTEN` turns on proxyDHCP, for routers that can name only one boot file or none. It uses UDP 67 and 4011 and never hands out addresses. No migration or secret. Tested with packets only, not on a network.
+  - **Runs by itself:** nothing; it is off while the variable is unset.
+  - **By hand:** only to use it: take the network boot settings off the router, and give the container the host's network or a DHCP relay.
+  - **Rolling back:** the older release ignores the variable. Put the router's network boot settings back first.
+
+- **MyDM can download the files of approved Windows updates** ([guide](WEB-ADMIN.md#the-windows-update-catalog)). Until now you added them yourself. New settings `os_catalog.download_files` (off), `os_catalog.files_max_gb` (100), `os_catalog.file_max_mb` (8192) and `os_catalog.files_at_once` (2). New routes `GET` and `POST /api/v1/os-updates/file-downloads`. Migration `20261229000100_os_update_downloads` adds a table. No variable, secret or port.
+  - **Runs by itself:** the migration. Nothing is downloaded while the setting is off.
+  - **By hand:** to use it, look at the free disk space and the approvals you already have, since their files are downloaded too, then turn it on under **Settings → Windows and driver updates → Windows update catalog**. Where a firewall lists allowed hosts, allow staging HTTPS to `*.download.windowsupdate.com` and `*.dl.delivery.mp.microsoft.com`. Set `MDM_CONTENT_MAX_MB` above 4096 if you need larger files. With a separate staging login you manage yourself, run `mdm-staging --db-grants <role>` again.
+  - **Rolling back:** downloaded files stay and are served by the older release; it downloads no more. The table can stay.
+
+- **Effective policy says which user groups change what devices should hold** ([guide](WEB-ADMIN.md#effective-policy)). A device group's view lists the different merged policies its devices should hold and the groups each comes from, and a user group's view shows whether the devices it reaches hold theirs. `GET /api/v1/device-groups/{id}/effective-policy` adds `devices.expected`, `with_user_groups` and the parameter `user_groups`; `GET /api/v1/user-groups/{id}/effective-policy` adds `devices`. No migration, variable, secret or port, and nothing changes for devices.
+  - **Changed:** `devices.held` marks every entry whose devices hold what they should as `current`, so there can be more than one, and the same hash can appear twice. Scripts that took the first `current` entry as the only one should add them up.
+  - **Runs by itself:** with the server's update.
+  - **By hand:** nothing.
+  - **Rolling back:** the counts stay right; only the explanation is gone.
+
+- **People's groups checked every day at Microsoft Entra ID** ([guide](WEB-ADMIN.md#checking-groups-every-day)). With it on, leaving a group counts within a day instead of at the next sign-in. Off by default (**Settings → Device users**, Owner). Migration `20270101000200_directory_group_check` adds three columns to `end_users` and the table `directory_group_checks`. No variable, secret or port.
+  - **Runs by itself:** nothing until an Owner turns it on.
+  - **By hand, if you want it:** give the app registration the Microsoft Graph application permissions `GroupMember.Read.All` and `User.Read.All` with admin consent, then turn the setting on. A firewall must let `mdm-api` reach the Graph address, as for people with too many groups for the sign-in token.
+  - **Rolling back:** the older server doesn't check. Groups the check changed stay as they are until the person signs in; with a limit on their age, only sign-ins count again.
+
+- **Certificate health shows the server's own certificates** ([guide](WEB-ADMIN.md#certificate-authorities)). **Settings → Signing keys and certificates → Certificate authorities** lists the certificate the device API, MQTT push, the silent sign-in address and the reverse proxy's files show right now, with the next renewal and the reason when a renewal fails; the home page and the banner warn when one needs you. `GET /api/v1/pki/health` adds `server_certs`. Migration `20270101000300_served_certs` adds the table `served_certs`; it holds no keys. No variable, secret or port.
+  - **Runs by itself:** the services report within a minute of their start. How certificates are issued and renewed doesn't change.
+  - **By hand:** nothing. If you use `MDM_TLS_CERT` or `MDM_SSO_DEVICE_CERT` with a certificate near its end, you now get a warning.
+  - **Rolling back:** the older server ignores the table.
+
+- **Application templates of your own** ([guide](APP-STORE.md#your-own-templates)). Make a template from scratch, as a copy, from tracked apps or from what a group's App Store offers, and export or import it as a file. Migration `20270101000500_own_app_templates` adds two tables. No variable, secret or port.
+  - **Runs by itself:** nothing changes until you make a template. Templates applied before stay as they are.
+  - **Fixed:** a ready-made template's app with several packages (Windows and Linux, or a Linux app of several packages) used one setting ID for all of them. Each further package now gets its own ID when it is added to the policy.
+  - **By hand:** nothing. If `mydmctl app-templates status <group>` lists an app as `failed` because a setting appears twice, add that app to the policy from the catalog.
+  - **Rolling back:** export your templates first; the older server doesn't show them. Apps already offered stay. Apps still waiting for their first version are offered without a category, and runtimes among them go into the App Store instead of being installed.
+
+- **A second admin for roles and accounts** ([guide](WEB-ADMIN.md#a-second-admin-for-roles-and-accounts)). New server settings `roles.two_admin` (off, Owner) and `roles.request_hours` (24). Migration `20270101000600_role_requests` adds the table `role_requests`. Nothing changes while the setting is off.
+  - **Changed only once it is on:** calls that make or change a role, account, API token or the single sign-on configuration can answer `202` with `request` instead of the usual answer, and refuse API tokens. Check scripts that make accounts or tokens before you turn it on.
+  - **Runs by itself:** the migration.
+  - **By hand:** nothing. To use it, add a second Owner account, make the emergency account, then turn it on.
+  - **Rolling back:** the older release makes these changes at once again and ignores requests that wait. Turn the setting off first if you go back for good.
+
+- **A script taken out of a policy no longer runs later** (fix, [guide](SCRIPTS.md)). A policy script set to run only when updates are allowed, and waiting for that, still ran once after an admin had taken it out of the policy. It is now skipped, with "the script is no longer assigned" as its result.
+  - **Runs by itself:** with the agent's update.
+  - **By hand:** nothing.
+  - **Rolling back:** the older agent runs such a waiting script again.
+
+- **Driver cleanup on Windows 10 and later** ([guide](DRIVER-UPDATES.md#remove-drivers-a-pc-no-longer-needs)). A Windows device's page shows under **Unneeded drivers** which driver packages from other makers the PC no longer needs. An admin can remove them there, or with the new setting **Driver cleanup** (`windows.driver_cleanup@1`). Its option to also remove Windows' record of devices unplugged long ago is off: a device plugged in again is then set up as new and may lose its own settings. No migration, variable, secret or port.
+  - **Runs by itself:** devices report the list once their agent is updated. Nothing is removed until you ask for it.
+  - **By hand:** nothing. To clean up automatically, add the setting to a policy and set **What to do** to remove.
+  - **Rolling back:** older agents report the setting as unsupported and remove nothing. Packages already removed don't come back; Windows Update, MyDM or the maker provides them again.
+
+- **Leave copies installed by hand alone** ([design](design/leave-manual-copies.md)). A new choice for apps that a policy installs or upgrades, off by default. One database migration runs by itself (`20261228000500_leave_manual_copies.sql`, a new column). No variable, secret or port.
+  - **Runs by itself:** nothing changes for apps already in your policies: every copy is updated as before.
+  - **By hand:** turn the choice on when you add an app to a policy, or on the app's row in the policy and publish. Update the agents first: older ones ignore it and still update every copy.
+  - **Rolling back:** an older server keeps the setting in published policies. Apps that wait for their first approved version lose the choice.
+
+- **Sharp app icons on enlarged displays** (fix). On Windows displays scaled above 100 %, the App Store and the MyDM window showed app icons blurred, because they were made for 100 % and then stretched. They are now made for the display, also when its scaling changes while the window is open. Comes with the agent update; nothing to do by hand.
+
+- **Sharp icons for well-known apps** ([guide](WEB-ADMIN.md#icons-of-apps)). Apps tracked from a public feed whose own icon is small, missing or on a solid background show one that comes with MyDM, or, where the maker's rules allow no other, the platform's icon for their kind in place of a small or missing one. Any app whose feed has its icon on a solid background shows a sharp one with a shape of its own from its package, if there is one. Migration `20261230001300_substitute_icons` adds the column `substitute_icon` to `apps`, and `20261230001400_icon_backgrounds` the column `solid` to `icon_sizes`. The new setting **Sharp icons from MyDM** (`app_icons.substitutes`) is on. New optional variable `MDM_APP_LOGOS_DIR`, set in the image. No secret or port.
+  - **Changed:** these apps look different in the console and the App Stores. With **Send new icons to devices** on, MyDM publishes new versions of the policies that offer them, with nothing but the icon changed.
+  - **Changed:** well-known apps without an icon of their own show what they do instead of their category, for example an envelope for Gmail and a calculator for Google Calculator. If you replaced the icon of a category with your own picture, its apps keep showing yours.
+  - **Changed:** unapproved apps in the App Stores show these icons too, or the picture for their kind of app. Windows and Linux PCs need the new agent for it, phones the new app; older ones keep the general picture. An installation without the image sets `MDM_APP_LOGOS_DIR` for `mdm-device` as well.
+  - **Runs by itself:** within minutes after the upgrade.
+  - **By hand:** nothing. To keep the small icons, turn the setting off. Icons from an app's own package stay in use then.
+  - **Rolling back:** older servers keep showing these pictures until the app gets another icon. Turn the setting off and wait a few minutes before you roll back if you don't want that.
+
+- **Descriptions and release notes of apps** ([guide](WEB-ADMIN.md#app-feeds-and-refresh)). An app without a description shows one of the same app from its group, another feed or another group, and a tracked app's page shows release notes when you ask for them. Migration `20261230001500_app_descriptions_and_history` adds `borrowed_description` and `borrowed_from` to `apps`, `source_id` to `feed_lookups`, and a function that finds packages by name. No variable, secret or port.
+  - **Runs by itself:** within minutes after the upgrade. Descriptions reach devices when a policy that offers the app is next published; nothing is published for them alone.
+  - **By hand:** nothing. Write your own description on an app's page where the text doesn't fit.
+  - **Network:** for release notes the staging service also reads `changelogs.ubuntu.com`, `metadata.ftp-master.debian.org` and `api.github.com`. If your firewall blocks them, the notes show versions and addresses only, or an error for Ubuntu and Debian packages.
+  - **Rolling back:** an older server ignores the new columns.
+
+- **App icons in the Android App Store** ([guide](ANDROID-MANAGEMENT.md#apps)). Apps that aren't installed yet show their own icon once the phone has the new agent. No migration, setting, variable, secret or port.
+  - **Runs by itself:** at the next sync after the agent's update each phone downloads the icons of the apps it is offered, at most 512 KB each and 64 MB together. Older agents keep showing the category's drawing.
+  - **By hand:** nothing.
+  - **Rolling back:** an older agent ignores the icons it finds in its folder.
+
+- **Apps with an EXE installer are recognised by what they register** (28 Dec 2026). Feeds know only a package's title and version, and installers often write others under Apps and features. The agent now compares that list before and after an install, keeps the name and version the app's entry has, and counts them as the package's. No migration, variable, secret, port or setting.
+  - **Runs by itself:** the agent learns an entry at the next install of the app. An app that fails today is tried once more after the update.
+  - **winget's registry key:** a new version of a winget app carries the key its installer registers under, and agents of this release look for it where the name isn't found. Older agents ignore it.
+  - **The console shows whether an app has worked:** the app's page and **Add to policy** say on how many devices a policy installed it, where it failed and why (`GET /api/v1/apps/{id}/outcomes`, `mydmctl apps outcomes`).
+  - **An EXE installer that ends well but installs nothing** runs again after a day, not in every round, and the report names what it did add. Changed install options, another package or **Try again** in the App Store run it at once.
+  - **Removing** an app that MyDM installed takes the entry its install added, also where its name differs from the setting's.
+  - **By hand:** nothing. **Rolling back:** an older agent ignores what was learned and reports such apps as failed again.
+
+- **Firefox, Thunderbird and similar apps from winget are found after they install** (fix, 27 Dec 2026). winget calls the package "Mozilla Firefox (en-US)", Windows lists it as "Mozilla Firefox (x64 en-US)", so devices reported "the installer finished but Mozilla Firefox (en-US) is not detected" although it was installed. Titles that end in the start of a version ("Python 3.14" for "Python 3.14.11 (64-bit)") are found now too. No migration, variable, secret, port or setting.
+  - **Runs by itself:** updated agents find the installed app by its title, without installing it again.
+  - **Removing apps takes nothing more than before:** a setting that removes an app, or removes people's own copies, still takes only names that go on after the title with a space, a bracket or a dash. What changes is the report: where a setting set to remove an app finds only a similar name ("Python 3.14.11 (64-bit)" for "Python 3.14"), it now fails with "found under a similar name, not removed" and that name, where it said compliant before. To remove that app, set **Installed name** to the name shown.
+  - **By hand:** nothing. An **Installed name** set by hand keeps working.
+  - **Older agents:** still don't find these apps. For them set **Installed name** to the name Windows shows, such as `Mozilla Firefox (x64 en-US)`.
+  - **Rolling back:** an older agent reports these apps as failed again.
+
+- **The MyDM tray icon comes back by itself** ([guide](WINDOWS-LINUX.md#what-users-see-the-mydm-tray-icon)). After Explorer or the Linux panel crashed, the icon could stay away until the next sign-in, and so did a tray that stopped. Now the tray puts its icon back, and the agent starts a stopped tray again for each person who is signed in. No migration, variable, secret, port or setting.
+  - **Runs by itself:** with the agent's update.
+  - **By hand:** nothing. Tell people who end the tray in Task Manager that it comes back; **Hide until next sign-in** in its menu keeps it closed.
+  - **Rolling back:** the older agent starts the tray only at sign-in and after an update.
+
+- **A reinstall can start the computer from the network by itself** ([guide](NETBOOT.md#starting-from-the-network-by-itself)). On UEFI computers with Windows or Linux, the page **Reinstall from the network** offers **MyDM restarts it now** and **By itself, the next time somebody restarts it**. No migration, variable, secret or port.
+  - **Changed:** where the computer can do it, the page starts with **MyDM restarts it now** chosen. The question before it starts says that the computer restarts in a minute. Scripts that call `POST /api/v1/devices/{id}/reinstall` or `mydmctl devices reinstall` work as before: they only arm it. The two new choices need the permission to wipe devices, so the Helpdesk role still only arms.
+  - **Runs by itself:** once a device has the new agent, it reports whether its firmware can do it. Until then the page says so and offers starting it by hand.
+  - **By hand:** nothing. Computers with network boot turned off, or Secure Boot on, need that changed in their firmware setup first, as for any network install.
+  - **Rolling back:** cancel armed reinstalls first. An older server doesn't take a one-time start back, but the agent does when its time is over, and a computer that starts from the network without an armed reinstall starts its own disk.
+
+- **Flat MyDM pictures at the Windows 10 and 11 sign-in** ([guide](WINDOWS-LINUX.md#signing-in-with-a-mydm-account)). The tile **Sign in with your work account** and the pictures of the accounts it makes have no gloss any more, like the MyDM icon. Windows 7 to 8.1 and Linux keep the glossy ones. No migration, variable, secret, port or setting.
 
 ## 26.12.28
 

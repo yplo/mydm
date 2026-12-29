@@ -88,19 +88,10 @@ async fn serve() -> anyhow::Result<()> {
 
     let db_url = std::env::var("MDM_DATABASE_URL").context("MDM_DATABASE_URL is not set")?;
     let listen = std::env::var("MDM_API_LISTEN").unwrap_or_else(|_| "127.0.0.1:8080".into());
-    // MDM_ADMIN_TOKENS: comma-separated, so old and new can overlap during a roll.
-    let raw = std::env::var("MDM_ADMIN_TOKENS")
-        .or_else(|_| std::env::var("MDM_ADMIN_TOKEN"))
-        .context("MDM_ADMIN_TOKENS (or MDM_ADMIN_TOKEN) is not set")?;
-    let admin_tokens: Vec<String> = raw
-        .split(',')
-        .map(str::trim)
-        .filter(|t| !t.is_empty())
-        .map(String::from)
-        .collect();
-    if admin_tokens.is_empty() || admin_tokens.iter().any(|t| t.len() < 32) {
-        bail!("every admin token must be at least 32 characters");
-    }
+    // MDM_ADMIN_TOKENS: comma-separated, so old and new can overlap during a roll. Optional:
+    // way_in::check below makes sure somebody can sign in.
+    let admin_tokens =
+        mdm_api::way_in::admin_tokens(|k| std::env::var(k).ok()).map_err(anyhow::Error::msg)?;
 
     let pool = mdm_db::connect(&db_url, mdm_db::pool_size(10))
         .await
@@ -134,31 +125,26 @@ async fn serve() -> anyhow::Result<()> {
     match std::env::var("MDM_KEK") {
         Ok(spec) => {
             let kek = mdm_signer::Kek::parse(&spec)?;
-            // Secret settings sealed under an older KEK move to the newest one.
-            match mdm_api::settings::rewrap_secrets(&state.pool, &kek).await {
-                Ok(0) => {}
-                Ok(n) => tracing::info!(n, "re-wrapped secret settings under the newest KEK"),
-                Err(e) => tracing::warn!("re-wrapping secret settings: {e:#}"),
-            }
-            // Single sign-on signing keys likewise.
-            match mdm_api::sso::keys::rewrap(&state.pool, &kek).await {
-                Ok(0) => {}
-                Ok(n) => tracing::info!(n, "re-wrapped SSO signing keys under the newest KEK"),
-                Err(e) => tracing::warn!("re-wrapping SSO signing keys: {e:#}"),
-            }
-            // MyDM's SAML signing keys likewise.
-            match mdm_api::saml::rewrap_keys(&state.pool, &kek).await {
-                Ok(0) => {}
-                Ok(n) => tracing::info!(n, "re-wrapped SAML signing keys under the newest KEK"),
-                Err(e) => tracing::warn!("re-wrapping SAML signing keys: {e:#}"),
-            }
             state = state.with_kek(kek);
         }
         Err(_) => tracing::warn!("MDM_KEK is not set; policy publishing and commands are disabled"),
     }
+    // What is sealed under an older KEK moves to the newest one in the background; a KEK that is
+    // missing is reported, also when none is set (mdm_api::kek_rewrap).
+    mdm_api::kek_rewrap::spawn(state.clone());
     // MDM_CONTENT_DIR: where blobs live, by SHA-256 (default ./content).
     let content_dir = std::env::var("MDM_CONTENT_DIR").unwrap_or_else(|_| "content".into());
     state = state.with_content(mdm_content::ContentStore::new(content_dir));
+    // MDM_APP_LOGOS_DIR: substitute icons (schema/app-logos). A server without them only shows small icons.
+    if let Some(dir) = env("MDM_APP_LOGOS_DIR") {
+        match mdm_api::substitute_icons::Set::load(dir.as_ref()) {
+            Ok(set) => state = state.with_app_logos(set),
+            Err(e) => tracing::warn!(error = %format!("{e:#}"), "no substitute app icons"),
+        }
+    }
+    if let Some(url) = env("MDM_NETBOOT_URL") {
+        state = state.with_netboot_url(&url);
+    }
     // MDM_BOOT_IMAGE_DIR: a mounted folder of installation ISOs, added as boot images on request.
     if let Some(dir) = env("MDM_BOOT_IMAGE_DIR") {
         state = state.with_boot_image_dir(dir);
@@ -234,6 +220,20 @@ async fn serve() -> anyhow::Result<()> {
     if let Err(e) = mdm_api::upgrade::record_start(&state).await {
         tracing::warn!(error = %e, "could not record the server version for the upgrade wizard");
     }
+    // A database that came back from a backup, before anything publishes: its next versions start
+    // above those the lost server gave out, and every group is signed again (mdm_api::restored).
+    if let Err(e) = mdm_api::restored::run(&state).await {
+        tracing::warn!(error = %format!("{e:#}"), "could not check for a restored database; trying again in a minute");
+    }
+    mdm_api::restored::spawn(state.clone());
+    // Since when each key from the environment is in use, for the reminders to replace it. Before
+    // first_start as well: a new installation's keys are new.
+    if let Some(signer) = &state.signer {
+        let keys = mdm_api::environment_keys::present(&signer.kek, &admin_tokens, env);
+        if let Err(e) = mdm_api::environment_keys::record(&state, &keys).await {
+            tracing::warn!(error = %e, "could not record the keys of the environment; reminders to replace them may be late");
+        }
+    }
     // First start of a new installation: the public feed presets as feeds (MDM_DEFAULT_FEEDS,
     // default `all`) and, with MDM_DEMO=1, demo data (a `demo` Owner, device users, a group per
     // platform). Each step runs once per tenant (mdm_api::setup).
@@ -270,6 +270,8 @@ async fn serve() -> anyhow::Result<()> {
         }
         mdm_api::wizard::Opened::Closed(_) => {}
     }
+    // Without a bootstrap token somebody else must be able to sign in.
+    mdm_api::way_in::check(&state).await?;
     // Started by the host updater: let it see the new version until it reports (the updater of
     // v26.12.2 reads it without a credential and would otherwise put the old image back).
     if mdm_api::agent_updates::host_update_running(&state)
@@ -304,6 +306,8 @@ async fn serve() -> anyhow::Result<()> {
     mdm_api::syslog::spawn(state.clone());
     // SAML identity provider metadata, fetched again daily.
     mdm_api::saml::spawn(state.clone());
+    // People's groups at Microsoft Entra ID, checked daily where the setting is on.
+    mdm_api::directory_groups::spawn(state.clone());
     mdm_api::backups::spawn(state.clone());
     // Compliance by framework: index policy versions published before the index existed.
     {
@@ -340,6 +344,8 @@ async fn serve() -> anyhow::Result<()> {
     mdm_api::replace::spawn(state.clone());
     // Device naming rules: once a minute.
     mdm_api::naming::spawn(state.clone());
+    // Requests for a second admin on roles and accounts that nobody decided: once a minute.
+    mdm_api::role_approval::spawn(state.clone());
     // Branch sites: each site's `Edges:` policy follows its edges (also after mdm-device revoked one).
     if state.signer.is_some() {
         mdm_api::sites::spawn(state.clone());
@@ -348,6 +354,8 @@ async fn serve() -> anyhow::Result<()> {
     mdm_api::staging_machines::spawn(state.clone());
     // The signed list of trusted roots follows the roots and the policy key (contract §50).
     mdm_api::server_trust::spawn(state.clone());
+    // What a replaced signing key signed is signed again (also after a round that was cut off).
+    mdm_api::resign::spawn(state.clone());
     {
         // Categories of feed packages stored before they had one (migration 20261205000500).
         let pool = state.pool.clone();

@@ -20,6 +20,8 @@ Writes:
 - mydm-tile.bmp: the "Sign in with your work account" tile (mdm-credprov), 192 px, 24-bit;
 - mydm-account-{48,192,448}.png and mydm-account-admin-*.png: pictures of the accounts the
   sign-in makes (mdm-agent signin.rs), a person, and for administrators a person with a shield;
+- mydm-tile-flat.bmp, mydm-account-flat-*.png, mydm-account-admin-flat-*.png: the same pictures for
+  Windows 10 and 11, without gloss (`make-icon.py signin` draws only these);
 - icon-packs/<set>.mdmicons: every icon set bundled into one package (mdm_core::icon_pack, Java
   IconPack): the App Store's category icons and the status and app icons (EXTRA), 128 px PNG,
   in the sets an admin chooses from (mdm.agent_ui@1 `store_icons`; styles described in
@@ -2688,6 +2690,66 @@ def flat_icons():
         flat_mark(mode, 56).save(os.path.join(HERE, f"mydm-{mode}-56.png"), optimize=True)
 
 
+def flat_square(n, stops):
+    """A square of n pixels in a soft diagonal gradient, no gloss: the ground of the flat pictures."""
+    return soft_gradient((n, n), [hexrgb(s) for s in stops], 0.6).convert("RGBA")
+
+
+def flat_tile_picture(n=192):
+    """The work-account tile on Windows 10 and 11: the flat mark of dark mode on deep navy. The
+    sign-in screen is dark in both of Windows' modes and doesn't say which one is on. Windows shows
+    the same bitmap at 192 pixels and, in the list of accounts, at about 40, so the mark fills more
+    of the square than the glossy one does."""
+    img = flat_square(n, ("#22375c", "#14233f", "#0b1629"))
+    size = round(n * 0.74)
+    size -= (n - size) % 2
+    img.alpha_composite(flat_mark("dark", size), ((n - size) // 2, (n - size) // 2))
+    return img
+
+
+def flat_account(admin, n):
+    """An account picture on Windows 10 and 11: the same person as the glossy one, white on the
+    screen's blue, and for administrators the shield with its check, all without gloss. Below 64
+    pixels the shield is larger and its check thicker."""
+    k = max(2, 1024 // n)
+    side = n * k
+    img = flat_square(side, FLAT_SCREEN)
+    g = Glyph((0, 0, M, M), (0, 0, 0))
+    g.circle(16, 12.2, 5.4, fill=WHITE)
+    g.rrect(6.2, 20, 25.8, 44, 6, fill=WHITE)
+    img.alpha_composite(g.img.resize((side, side), Image.LANCZOS))
+    if admin:
+        small = n < 64
+        s = round(side * (0.56 if small else 0.44))
+        x0, y0 = side - s - round(side * 0.03), side - s - round(side * 0.03)
+
+        def shield(grow, stops):
+            pts = [(x0 + s * (0.5 + (x - 0.5) * grow), y0 + s * (0.5 + (y - 0.5) * grow)) for x, y in shield_unit()]
+            m = Image.new("L", (side, side), 0)
+            ImageDraw.Draw(m).polygon(pts, fill=255)
+            face = flat_square(side, stops)
+            face.putalpha(m)
+            img.alpha_composite(face)
+        # A gap in the ground's blue keeps the shield apart from the white shoulder.
+        shield(1.0, ("#1a78d8", "#1466c4", "#0a4fb8"))
+        shield(0.82, ("#ffd75a", "#ffc02e", "#f59a00"))
+        d = ImageDraw.Draw(img)
+        w = round(s * (0.13 if small else 0.095))
+        pts = [(x0 + s * x, y0 + s * y) for x, y in ((0.32, 0.50), (0.45, 0.63), (0.69, 0.36))]
+        d.line(pts, fill=hexrgb("#5a3a00") + (255,), width=w, joint="curve")
+        for x, y in (pts[0], pts[-1]):
+            d.ellipse((x - w / 2, y - w / 2, x + w / 2, y + w / 2), fill=hexrgb("#5a3a00") + (255,))
+    return img.resize((n, n), Image.BOX)
+
+
+def flat_pictures():
+    """mydm-tile-flat.bmp and mydm-account-flat-*.png, mydm-account-admin-flat-*.png."""
+    save_rgb(flat_tile_picture(), os.path.join(HERE, "mydm-tile-flat.bmp"), 192, "BMP")
+    for kind, admin in (("", False), ("-admin", True)):
+        for n in (48, 192, 448):
+            save_rgb(flat_account(admin, n), os.path.join(HERE, f"mydm-account{kind}-flat-{n}.png"), n, "PNG")
+
+
 def program_icon():
     """mydm.ico and mydm-{48,128}.png: the mark's own shape, glossy, without a background box. It
     fills the picture from edge to edge (owner, 25 Dec 2026: bigger), since Windows shows it as
@@ -2711,6 +2773,7 @@ def program_icon():
 def main():
     program_icon()
     flat_icons()
+    flat_pictures()
 
     save_rgb(tile("#62a8ff", "#1a56c8", mydm_mark, full_bleed=True),
              os.path.join(HERE, "mydm-tile.bmp"), 192, "BMP")
@@ -2742,6 +2805,8 @@ if __name__ == "__main__":
     import sys
     if len(sys.argv) >= 4 and sys.argv[1] == "pack":
         pack_folder(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else "custom")
+    elif sys.argv[1:] == ["signin"]:
+        flat_pictures()
     elif sys.argv[1:] == ["program"]:
         program_icon()
         flat_icons()

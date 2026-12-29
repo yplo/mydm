@@ -1,0 +1,3276 @@
+{
+ "app_logos_format": 1,
+ "icons": [
+  {
+   "key": "libreoffice",
+   "name": "LibreOffice",
+   "file": "libreoffice.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "Not read: the site refuses automated reading or didn't answer",
+    "url": "https://wiki.documentfoundation.org/TradeMark_Policy",
+    "read": "2026-12-26",
+    "unread": true
+   },
+   "sha256": "f9d6037afe024c75280e699709ab9c87bc9f89bf98811af0d8e4e5dd587e2194",
+   "winget": [
+    "TheDocumentFoundation.LibreOffice"
+   ],
+   "chocolatey": [
+    "libreoffice-fresh",
+    "libreoffice-still"
+   ],
+   "apt": [
+    "libreoffice"
+   ],
+   "dnf": [
+    "libreoffice"
+   ]
+  },
+  {
+   "key": "libreoffice-writer",
+   "name": "LibreOffice Writer",
+   "file": "libreoffice-writer.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "Not read: the site refuses automated reading or didn't answer",
+    "url": "https://wiki.documentfoundation.org/TradeMark_Policy",
+    "read": "2026-12-26",
+    "unread": true
+   },
+   "sha256": "0ba8007907266af44216469a98296883c380fa28eefb9e972dab7d4dedab1b20",
+   "apt": [
+    "libreoffice-writer"
+   ],
+   "dnf": [
+    "libreoffice-writer"
+   ]
+  },
+  {
+   "key": "libreoffice-calc",
+   "name": "LibreOffice Calc",
+   "file": "libreoffice-calc.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "Not read: the site refuses automated reading or didn't answer",
+    "url": "https://wiki.documentfoundation.org/TradeMark_Policy",
+    "read": "2026-12-26",
+    "unread": true
+   },
+   "sha256": "9564ccccc2d99f35469f83eb48e8fd543185a04b29654c41634c66ba677da30f",
+   "apt": [
+    "libreoffice-calc"
+   ],
+   "dnf": [
+    "libreoffice-calc"
+   ]
+  },
+  {
+   "key": "libreoffice-draw",
+   "name": "LibreOffice Draw",
+   "file": "libreoffice-draw.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "Not read: the site refuses automated reading or didn't answer",
+    "url": "https://wiki.documentfoundation.org/TradeMark_Policy",
+    "read": "2026-12-26",
+    "unread": true
+   },
+   "sha256": "2d1233ee726cd019f7d3f1f368949287b3db9e7b73bc08fcea45d2a90c4f9492",
+   "apt": [
+    "libreoffice-draw"
+   ],
+   "dnf": [
+    "libreoffice-draw"
+   ]
+  },
+  {
+   "key": "libreoffice-impress",
+   "name": "LibreOffice Impress",
+   "file": "libreoffice-impress.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "Not read: the site refuses automated reading or didn't answer",
+    "url": "https://wiki.documentfoundation.org/TradeMark_Policy",
+    "read": "2026-12-26",
+    "unread": true
+   },
+   "sha256": "34edecca09145418f156b3effb97580f1f9e38ac6839c2721874d220346fdefa",
+   "apt": [
+    "libreoffice-impress"
+   ],
+   "dnf": [
+    "libreoffice-impress"
+   ]
+  },
+  {
+   "key": "microsoft-365",
+   "name": "Microsoft 365 and Office",
+   "kind": "generic",
+   "shows": "office",
+   "rules": {
+    "says": "No logo, graphic or image from a Microsoft website may be copied or retransmitted unless Microsoft expressly permits it.",
+    "url": "https://learn.microsoft.com/en-us/legal/termsofuse",
+    "read": "2026-12-26"
+   },
+   "winget": [
+    "Microsoft.Office"
+   ],
+   "chocolatey": [
+    "office365business",
+    "office365proplus",
+    "office2019proplus"
+   ]
+  },
+  {
+   "key": "7zip",
+   "name": "7-Zip",
+   "file": "7zip.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "No rule for its logo found",
+    "url": "https://www.7-zip.org/license.txt",
+    "read": "2026-12-26"
+   },
+   "sha256": "e555848d48dd5569786efec183824d46fccabd72af5bebc9016183630ff26ce1",
+   "over_small": true,
+   "winget": [
+    "7zip.7zip"
+   ],
+   "chocolatey": [
+    "7zip",
+    "7zip.install"
+   ]
+  },
+  {
+   "key": "java",
+   "name": "Java 8",
+   "kind": "generic",
+   "shows": "development",
+   "rules": {
+    "says": "Oracle's logos generally can't be used without a licence.",
+    "url": "https://www.oracle.com/legal/logos/",
+    "read": "2026-12-26"
+   },
+   "winget": [
+    "Oracle.JavaRuntimeEnvironment"
+   ],
+   "chocolatey": [
+    "jre8",
+    "javaruntime"
+   ]
+  },
+  {
+   "key": "google-drive",
+   "name": "Google Drive",
+   "kind": "generic",
+   "shows": "cloud_storage",
+   "rules": {
+    "says": "Don't imitate Google's logo or visual identity, product icons included.",
+    "url": "https://about.google/brand-resource-center/guidance/",
+    "read": "2026-12-26"
+   },
+   "winget": [
+    "Google.GoogleDrive"
+   ],
+   "chocolatey": [
+    "googledrive"
+   ],
+   "play": [
+    "com.google.android.apps.docs"
+   ]
+  },
+  {
+   "key": "paintdotnet",
+   "name": "Paint.NET",
+   "kind": "generic",
+   "shows": "graphics",
+   "rules": {
+    "says": "Logo and icon are under CC BY-NC-ND 2.5: not for commercial use, no changed versions.",
+    "url": "https://www.getpaint.net/license.html",
+    "read": "2026-12-26"
+   },
+   "winget": [
+    "dotPDN.PaintDotNet"
+   ],
+   "chocolatey": [
+    "paint.net"
+   ]
+  },
+  {
+   "key": "simple-scan",
+   "name": "Document Scanner",
+   "original": "simple-scan.svgz",
+   "file": "simple-scan.webp",
+   "kind": "logo",
+   "licence": "GPL-3.0-or-later",
+   "copyright": "Document Scanner contributors",
+   "source": "https://gitlab.gnome.org/GNOME/simple-scan/-/raw/9971a3f18d7a1cd59bbea7fb309cb5c2a9e15ccb/data/icons/hicolor/scalable/org.gnome.SimpleScan.svg",
+   "rules": {
+    "says": "The rules are for the GNOME logo and names; this isn't one",
+    "url": "https://foundation.gnome.org/trademark-and-logo",
+    "read": "2026-12-26"
+   },
+   "sha256": "c0dac5e1120698723f17f7b4cd10c4946351918ce240e1bc1ab14e6ad2eae008",
+   "apt": [
+    "simple-scan"
+   ],
+   "dnf": [
+    "simple-scan"
+   ]
+  },
+  {
+   "key": "synaptic",
+   "name": "Synaptic",
+   "original": "synaptic.png",
+   "file": "synaptic.webp",
+   "kind": "logo",
+   "licence": "GPL-2.0-or-later",
+   "copyright": "Synaptic contributors",
+   "source": "https://raw.githubusercontent.com/mvo5/synaptic/e7f593490aadb094b28b83db9b2545590cf741fe/pixmaps/hicolor/256x256/apps/synaptic.png",
+   "rules": {
+    "says": "No policy found",
+    "url": "https://github.com/mvo5/synaptic",
+    "read": "2026-12-26"
+   },
+   "sha256": "0553760d080bbfbfe1a2de0be9e28d917adba3863f7ca5c98824f0362c5b922b",
+   "apt": [
+    "synaptic"
+   ]
+  },
+  {
+   "key": "powershell",
+   "name": "PowerShell",
+   "kind": "generic",
+   "shows": "development",
+   "rules": {
+    "says": "No logo, graphic or image from a Microsoft website may be copied or retransmitted unless Microsoft expressly permits it.",
+    "url": "https://learn.microsoft.com/en-us/legal/termsofuse",
+    "read": "2026-12-26"
+   },
+   "winget": [
+    "Microsoft.PowerShell"
+   ],
+   "chocolatey": [
+    "powershell-core",
+    "pwsh"
+   ]
+  },
+  {
+   "key": "dropbox",
+   "name": "Dropbox",
+   "kind": "generic",
+   "shows": "cloud_storage",
+   "rules": {
+    "says": "Its logos may not be edited, changed, distorted or recoloured.",
+    "url": "https://www.dropbox.com/branding",
+    "read": "2026-12-26"
+   },
+   "winget": [
+    "Dropbox.Dropbox"
+   ],
+   "chocolatey": [
+    "dropbox"
+   ],
+   "play": [
+    "com.dropbox.android"
+   ]
+  },
+  {
+   "key": "putty",
+   "name": "PuTTY",
+   "original": "putty.svgz",
+   "file": "putty.webp",
+   "kind": "logo",
+   "licence": "MIT",
+   "copyright": "Simon Tatham and the PuTTY team",
+   "source": "https://archive.ubuntu.com/ubuntu/pool/universe/p/putty/ (file usr/share/icons/hicolor/scalable/apps/putty.svg in the package putty)",
+   "rules": {
+    "says": "No policy found",
+    "url": "https://www.chiark.greenend.org.uk/~sgtatham/putty/faq.html",
+    "read": "2026-12-26"
+   },
+   "sha256": "d2e4ed7d8184049c5d4e146fcac954c8327b5211a6758c14fe97808fce7886f8",
+   "winget": [
+    "PuTTY.PuTTY"
+   ],
+   "chocolatey": [
+    "putty",
+    "putty.install"
+   ],
+   "apt": [
+    "putty"
+   ]
+  },
+  {
+   "key": "nautilus",
+   "name": "Files (Nautilus)",
+   "original": "nautilus.svgz",
+   "file": "nautilus.webp",
+   "kind": "logo",
+   "licence": "GPL-3.0-or-later",
+   "copyright": "GNOME Files contributors",
+   "source": "https://gitlab.gnome.org/GNOME/nautilus/-/raw/7997534d38efbcff33f3b7876363749c697d554f/data/icons/hicolor/scalable/apps/org.gnome.Nautilus.svg",
+   "rules": {
+    "says": "The rules are for the GNOME logo and names; this isn't one",
+    "url": "https://foundation.gnome.org/trademark-and-logo",
+    "read": "2026-12-26"
+   },
+   "sha256": "1fa3432924a3a6229b0c49ebfa2681a88b97ba95c0f7caffa6cc73df132526d9",
+   "apt": [
+    "nautilus"
+   ],
+   "dnf": [
+    "nautilus"
+   ]
+  },
+  {
+   "key": "filezilla",
+   "name": "FileZilla",
+   "kind": "generic",
+   "shows": "file_transfer",
+   "rules": {
+    "says": "Its trademark policy doesn't allow its logos on other products.",
+    "url": "https://filezilla-project.org/trademark.php",
+    "read": "2026-12-26"
+   },
+   "chocolatey": [
+    "filezilla"
+   ],
+   "apt": [
+    "filezilla"
+   ],
+   "dnf": [
+    "filezilla"
+   ]
+  },
+  {
+   "key": "totem",
+   "name": "Videos (Totem)",
+   "original": "totem.svgz",
+   "file": "totem.webp",
+   "kind": "logo",
+   "licence": "GPL-2.0-or-later",
+   "copyright": "Totem contributors",
+   "source": "https://gitlab.gnome.org/GNOME/totem/-/raw/a49f7185e3a8291989c71c7aafa8c2bcbfb278d5/data/icons/scalable/org.gnome.Totem.svg",
+   "rules": {
+    "says": "The rules are for the GNOME logo and names; this isn't one",
+    "url": "https://foundation.gnome.org/trademark-and-logo",
+    "read": "2026-12-26"
+   },
+   "sha256": "0a129a0f25de9484e64045db3bad79e52a64fffbeff8e4f446262c2c2bcd4053",
+   "apt": [
+    "totem"
+   ],
+   "dnf": [
+    "totem"
+   ]
+  },
+  {
+   "key": "shotwell",
+   "name": "Shotwell",
+   "original": "shotwell.svgz",
+   "file": "shotwell.webp",
+   "kind": "logo",
+   "licence": "LGPL-2.1-or-later",
+   "copyright": "Jakub Steiner and Lapo Calamandrei",
+   "source": "https://gitlab.gnome.org/GNOME/shotwell/-/raw/07d64f7fb3983a663b90356f691cd81edf21e003/data/icons/hicolor/scalable/apps/org.gnome.Shotwell.svg",
+   "rules": {
+    "says": "The rules are for the GNOME logo and names; this isn't one",
+    "url": "https://foundation.gnome.org/trademark-and-logo",
+    "read": "2026-12-26"
+   },
+   "sha256": "d257b3041bcddc7d8700b6c4d9503b1f648fd845e24c904aa74e183960b77956",
+   "apt": [
+    "shotwell"
+   ],
+   "dnf": [
+    "shotwell"
+   ]
+  },
+  {
+   "key": "advanced-ip-scanner",
+   "name": "Advanced IP Scanner",
+   "file": "advanced-ip-scanner.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "No rule for its logo found",
+    "url": "https://www.advanced-ip-scanner.com/",
+    "read": "2026-12-26"
+   },
+   "sha256": "8892e7bd51e05eb703d9527e3a8975649ae76cf9b64d3966b4b45b685bb5dda3",
+   "over_small": true,
+   "winget": [
+    "Famatech.AdvancedIPScanner"
+   ],
+   "chocolatey": [
+    "advanced-ip-scanner"
+   ]
+  },
+  {
+   "key": "klite",
+   "name": "K-Lite Codec Pack",
+   "file": "klite.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "No rule for its logo found",
+    "url": "https://codecguide.com/",
+    "read": "2026-12-26"
+   },
+   "sha256": "6a32d4aae1ac30a78d9900fe8fb5d8c239a81cc0e66f9534b9bcf69784bf1384",
+   "winget": [
+    "CodecGuide.K-LiteCodecPack.Full",
+    "CodecGuide.K-LiteCodecPack.Mega",
+    "CodecGuide.K-LiteCodecPack.Standard",
+    "CodecGuide.K-LiteCodecPack.Basic"
+   ],
+   "chocolatey": [
+    "k-litecodecpackfull",
+    "k-litecodecpackmega",
+    "k-litecodecpack-standard",
+    "k-litecodecpackbasic"
+   ]
+  },
+  {
+   "key": "evolution",
+   "name": "Evolution",
+   "original": "evolution.svgz",
+   "file": "evolution.webp",
+   "kind": "logo",
+   "licence": "LGPL-2.1-or-later",
+   "copyright": "Evolution contributors",
+   "source": "https://gitlab.gnome.org/GNOME/evolution/-/raw/00f4f4abe0d7032efbc269d518d600d77c425925/data/icons/hicolor_apps_scalable_evolution.svg",
+   "rules": {
+    "says": "The rules are for the GNOME logo and names; this isn't one",
+    "url": "https://foundation.gnome.org/trademark-and-logo",
+    "read": "2026-12-26"
+   },
+   "sha256": "ca83f447d1488ae62f2b12bc52251132a99816fa4ede00052f7c723d06659ee1",
+   "apt": [
+    "evolution"
+   ],
+   "dnf": [
+    "evolution"
+   ]
+  },
+  {
+   "key": "brave",
+   "name": "Brave",
+   "kind": "generic",
+   "shows": "internet",
+   "rules": {
+    "says": "Its logos may not be used without Brave's written consent.",
+    "url": "https://brave.com/terms-of-use/",
+    "read": "2026-12-26"
+   },
+   "winget": [
+    "Brave.Brave"
+   ],
+   "chocolatey": [
+    "brave"
+   ],
+   "play": [
+    "com.brave.browser"
+   ]
+  },
+  {
+   "key": "eid-belgium",
+   "name": "Belgium eID",
+   "file": "eid-belgium.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "No rule for its logo found",
+    "url": "https://eid.belgium.be/",
+    "read": "2026-12-26"
+   },
+   "sha256": "06a0f3badf7253f11e8a371ebe02bc8fcbeec60fc7770272211df51d4376316b",
+   "winget": [
+    "BelgianGovernment.eIDmiddleware",
+    "BelgianGovernment.eIDViewer"
+   ],
+   "chocolatey": [
+    "eid-belgium",
+    "eid-belgium-viewer"
+   ]
+  },
+  {
+   "key": "gimp",
+   "name": "GIMP",
+   "original": "gimp.svgz",
+   "file": "gimp.webp",
+   "kind": "logo",
+   "licence": "CC-BY-SA-4.0",
+   "copyright": "Aryeom and GIMP contributors",
+   "source": "https://gitlab.gnome.org/GNOME/gimp-data/-/raw/3113ba00cb3173948d034c0e32c885f515124ecb/images/logo/gimp-logo.svg",
+   "rules": {
+    "says": "Allowed: its logo can be copied and used freely",
+    "url": "https://www.gimp.org/about/linking.html",
+    "read": "2026-12-26"
+   },
+   "sha256": "9d2b24128ec2c8895b8cefc6b656cf8c47ee733f8784fed94aa681080534b048",
+   "winget": [
+    "GIMP.GIMP",
+    "GIMP.GIMP.2",
+    "GIMP.GIMP.3"
+   ],
+   "chocolatey": [
+    "gimp"
+   ],
+   "apt": [
+    "gimp"
+   ],
+   "dnf": [
+    "gimp"
+   ]
+  },
+  {
+   "key": "limbo",
+   "name": "Limbo x86 PC Emulator",
+   "file": "limbo.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "No rule for its logo found",
+    "url": "https://github.com/limboemu/limbo",
+    "read": "2026-12-26"
+   },
+   "sha256": "696f165ea7f284e0e1d6336f24526e5757e67d0a89a1b90e7d8a70103dd6f166",
+   "fdroid": [
+    "com.limbo.emu.main"
+   ]
+  },
+  {
+   "key": "vlc",
+   "name": "VLC media player",
+   "file": "vlc.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "Its trademarks may be used for open-source programs.",
+    "url": "https://www.videolan.org/videolan/policy.html",
+    "read": "2026-12-26"
+   },
+   "sha256": "bafde4ef02791bd3914815fe6e72543925851a2ba410f88132944981450854a6",
+   "winget": [
+    "VideoLAN.VLC"
+   ],
+   "chocolatey": [
+    "vlc",
+    "vlc.install"
+   ],
+   "apt": [
+    "vlc"
+   ],
+   "dnf": [
+    "vlc"
+   ],
+   "fdroid": [
+    "org.videolan.vlc"
+   ],
+   "play": [
+    "org.videolan.vlc"
+   ]
+  },
+  {
+   "key": "kdeconnect",
+   "name": "KDE Connect",
+   "original": "kdeconnect.svgz",
+   "file": "kdeconnect.webp",
+   "kind": "logo",
+   "licence": "GPL-2.0-only OR GPL-3.0-only",
+   "copyright": "KDE Connect contributors",
+   "source": "https://invent.kde.org/network/kdeconnect-kde/-/raw/751576655099eeda3a79e757e553f14afb5f4ecd/icons/app/sc-apps-kdeconnect.svg",
+   "rules": {
+    "says": "Allowed: the KDE logo in it may be used freely to refer to KDE's own projects",
+    "url": "https://kde.org/stuff/clipart/",
+    "read": "2026-12-26"
+   },
+   "sha256": "d9d9959234faa82adff5884d488bf9933169af8964766822eb15a802228a2918",
+   "winget": [
+    "KDE.KDEConnect"
+   ],
+   "chocolatey": [
+    "kdeconnect-kde"
+   ],
+   "apt": [
+    "kdeconnect"
+   ],
+   "dnf": [
+    "kde-connect"
+   ],
+   "fdroid": [
+    "org.kde.kdeconnect_tp"
+   ]
+  },
+  {
+   "key": "irfanview",
+   "name": "IrfanView",
+   "file": "irfanview.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "No rule for its logo found",
+    "url": "https://www.irfanview.com/",
+    "read": "2026-12-26"
+   },
+   "sha256": "d8cbb0805e7a306fdcc164bfa707294d5245bdb91a2214eab62ae7a5cf64c6bf",
+   "winget": [
+    "IrfanSkiljan.IrfanView"
+   ],
+   "chocolatey": [
+    "irfanview"
+   ]
+  },
+  {
+   "key": "transmission",
+   "name": "Transmission",
+   "original": "transmission.svgz",
+   "file": "transmission.webp",
+   "kind": "logo",
+   "licence": "GPL-2.0-only OR GPL-3.0-only",
+   "copyright": "Transmission contributors",
+   "source": "https://raw.githubusercontent.com/transmission/transmission/4c99ee734cd91797f003b66efc371c7e5915ece2/icons/hicolor_apps_scalable_transmission.svg",
+   "rules": {
+    "says": "No policy found",
+    "url": "https://transmissionbt.com/",
+    "read": "2026-12-26"
+   },
+   "sha256": "c35e76ed32c7f2af339696ddca297227e70155a20705f7137132cfd06f2bc81b",
+   "winget": [
+    "Transmission.Transmission"
+   ],
+   "apt": [
+    "transmission-gtk"
+   ],
+   "dnf": [
+    "transmission-gtk"
+   ]
+  },
+  {
+   "key": "rhythmbox",
+   "name": "Rhythmbox",
+   "file": "rhythmbox.svg",
+   "kind": "logo",
+   "licence": "GPL-2.0-or-later",
+   "copyright": "Rhythmbox contributors",
+   "source": "https://gitlab.gnome.org/GNOME/rhythmbox/-/raw/2a5eb8b2f74248cdec762b68ccb7693fe4464d5d/data/icons/hicolor/scalable/apps/org.gnome.Rhythmbox3.svg",
+   "rules": {
+    "says": "The rules are for the GNOME logo and names; this isn't one",
+    "url": "https://foundation.gnome.org/trademark-and-logo",
+    "read": "2026-12-26"
+   },
+   "sha256": "707a97102ebc76f813a39a534375ad6a5cdcad564ac529c15d1c0ef8a9498b4e",
+   "apt": [
+    "rhythmbox"
+   ],
+   "dnf": [
+    "rhythmbox"
+   ]
+  },
+  {
+   "key": "postman",
+   "name": "Postman",
+   "kind": "generic",
+   "shows": "development",
+   "rules": {
+    "says": "Its logo may not be changed, and its use needs approval.",
+    "url": "https://www.postman.com/company/press-media/",
+    "read": "2026-12-26"
+   },
+   "winget": [
+    "Postman.Postman"
+   ],
+   "chocolatey": [
+    "postman"
+   ]
+  },
+  {
+   "key": "thunar",
+   "name": "Thunar",
+   "original": "thunar.svgz",
+   "file": "thunar.webp",
+   "kind": "logo",
+   "licence": "GPL-2.0-or-later",
+   "copyright": "Thunar contributors",
+   "source": "https://gitlab.xfce.org/xfce/thunar/-/raw/07b22e78366adb6358b7d51609da260b4db5deb5/icons/scalable/org.xfce.thunar.svg",
+   "rules": {
+    "says": "No policy found",
+    "url": "https://docs.xfce.org/faq",
+    "read": "2026-12-26"
+   },
+   "sha256": "331f6347a93985269f87fc8cad6859e151c6e462f7f64e7f0f904922dbd807d9",
+   "apt": [
+    "thunar"
+   ],
+   "dnf": [
+    "Thunar"
+   ]
+  },
+  {
+   "key": "power-bi",
+   "name": "Power BI Desktop",
+   "kind": "generic",
+   "shows": "business",
+   "rules": {
+    "says": "No logo, graphic or image from a Microsoft website may be copied or retransmitted unless Microsoft expressly permits it.",
+    "url": "https://learn.microsoft.com/en-us/legal/termsofuse",
+    "read": "2026-12-26"
+   },
+   "winget": [
+    "Microsoft.PowerBI"
+   ],
+   "chocolatey": [
+    "powerbi"
+   ]
+  },
+  {
+   "key": "php",
+   "name": "PHP",
+   "original": "php.svgz",
+   "file": "php.webp",
+   "kind": "logo",
+   "licence": "CC-BY-SA-4.0",
+   "copyright": "Colin Viebrock and The PHP Group",
+   "source": "https://www.php.net/images/logos/new-php-logo.svg",
+   "rules": {
+    "says": "Allowed: the logo is under CC BY-SA 4.0",
+    "url": "https://www.php.net/download-logos.php",
+    "read": "2026-12-26"
+   },
+   "sha256": "42719fc99cf46d67f3802871201c82a7dbff909636cb393b69cb2f82adea71eb",
+   "winget": [
+    "PHP.PHP.8.2",
+    "PHP.PHP.8.3",
+    "PHP.PHP.8.4",
+    "PHP.PHP.8.5",
+    "PHP.PHP.8.6",
+    "PHP.PHP.NTS.8.2",
+    "PHP.PHP.NTS.8.3",
+    "PHP.PHP.NTS.8.4",
+    "PHP.PHP.NTS.8.5"
+   ],
+   "chocolatey": [
+    "php"
+   ]
+  },
+  {
+   "key": "dolphin",
+   "name": "Dolphin",
+   "file": "dolphin.svg",
+   "kind": "logo",
+   "licence": "LGPL-3.0-or-later",
+   "copyright": "KDE Visual Design Group",
+   "source": "https://invent.kde.org/frameworks/breeze-icons/-/raw/a78b6ab91177c7ba1bc4ab8b8ae0419ef159d56a/icons/apps/48/system-file-manager.svg",
+   "rules": {
+    "says": "The rules are for the KDE logo; this isn't it",
+    "url": "https://kde.org/stuff/clipart/",
+    "read": "2026-12-26"
+   },
+   "sha256": "bce0ac3acba1a9d8512dfc87264df33607ed67bf1c423ee8449f168c21cab464",
+   "apt": [
+    "dolphin"
+   ],
+   "dnf": [
+    "dolphin"
+   ]
+  },
+  {
+   "key": "3cx",
+   "name": "3CX",
+   "kind": "generic",
+   "shows": "phone",
+   "rules": {
+    "says": "Its logo needs 3CX's written consent and may not be redrawn.",
+    "url": "https://www.3cx.com/",
+    "read": "2026-12-26"
+   },
+   "winget": [
+    "3CX.Softphone"
+   ],
+   "chocolatey": [
+    "3cx"
+   ]
+  },
+  {
+   "key": "autohotkey",
+   "name": "AutoHotkey",
+   "file": "autohotkey.svg",
+   "kind": "logo",
+   "licence": "GPL-2.0-or-later",
+   "copyright": "AutoHotkey contributors",
+   "source": "https://raw.githubusercontent.com/AutoHotkey/AutoHotkey/f8ac9a2e1377c1bf30c7c6ecc08d569f2ee331e2/source/resources/icons.svg",
+   "rules": {
+    "says": "No policy found",
+    "url": "https://www.autohotkey.com/docs/v2/license.htm",
+    "read": "2026-12-26"
+   },
+   "sha256": "010d67b0559c5b7e3b7fbb677d48b06f3922ed02b62fc17b16766f11d2e924a3",
+   "winget": [
+    "AutoHotkey.AutoHotkey"
+   ],
+   "chocolatey": [
+    "autohotkey",
+    "autohotkey.install"
+   ]
+  },
+  {
+   "key": "konsole",
+   "name": "Konsole",
+   "file": "konsole.svg",
+   "kind": "logo",
+   "licence": "LGPL-3.0-or-later",
+   "copyright": "KDE Visual Design Group",
+   "source": "https://invent.kde.org/frameworks/breeze-icons/-/raw/a78b6ab91177c7ba1bc4ab8b8ae0419ef159d56a/icons/apps/48/utilities-terminal.svg",
+   "rules": {
+    "says": "The rules are for the KDE logo; this isn't it",
+    "url": "https://kde.org/stuff/clipart/",
+    "read": "2026-12-26"
+   },
+   "sha256": "87838237b73dbfc8fd01e8ccb46018acf2acba6c0bc4b2c293cf9bbdc126b4a1",
+   "apt": [
+    "konsole"
+   ],
+   "dnf": [
+    "konsole"
+   ]
+  },
+  {
+   "key": "gotomeeting",
+   "name": "GoTo Meeting",
+   "kind": "generic",
+   "shows": "communication",
+   "rules": {
+    "says": "Not read (its page refuses automated reading); its partner guide allows only the artwork it provides.",
+    "url": "https://www.goto.com/",
+    "read": "2026-12-26"
+   },
+   "winget": [
+    "GoTo.GoToMeeting"
+   ],
+   "chocolatey": [
+    "gotomeeting"
+   ]
+  },
+  {
+   "key": "kate",
+   "name": "Kate",
+   "file": "kate.svg",
+   "kind": "logo",
+   "licence": "LGPL-2.0-or-later",
+   "copyright": "Kate contributors",
+   "source": "https://invent.kde.org/utilities/kate/-/raw/43aef6d5b83216f8664834d2ee4101d50cb83b4c/apps/kate/icons/unix/sc-apps-kate.svg",
+   "rules": {
+    "says": "The rules are for the KDE logo; this isn't it",
+    "url": "https://kde.org/stuff/clipart/",
+    "read": "2026-12-26"
+   },
+   "sha256": "71fbf9ef9151d1dfd5456b9f40818b8f9997c061ba837d69fe3d38a4d829b4d7",
+   "winget": [
+    "KDE.Kate"
+   ],
+   "apt": [
+    "kate"
+   ],
+   "dnf": [
+    "kate"
+   ]
+  },
+  {
+   "key": "atril",
+   "name": "Atril",
+   "kind": "generic",
+   "shows": "office",
+   "rules": {
+    "says": "Its icon holds the shape of Adobe's Acrobat logo. Adobe's page refuses automated reading; treated as not allowed.",
+    "url": "https://www.adobe.com/legal/permissions/trademarks.html",
+    "read": "2026-12-26"
+   },
+   "apt": [
+    "atril"
+   ],
+   "dnf": [
+    "atril"
+   ]
+  },
+  {
+   "key": "ruby",
+   "name": "Ruby",
+   "original": "ruby.png",
+   "file": "ruby.webp",
+   "kind": "logo",
+   "licence": "CC-BY-SA-2.5",
+   "copyright": "Yukihiro Matsumoto",
+   "source": "https://cache.ruby-lang.org/pub/misc/logo/ruby-logo-kit.zip (file ruby-kit/ruby.png)",
+   "rules": {
+    "says": "Allowed under its licence",
+    "url": "https://www.ruby-lang.org/en/about/logo/",
+    "read": "2026-12-26"
+   },
+   "sha256": "88a4d6db6686afdc69b3132b2b12dde5507bf7e25447e62c3d356a8cca54c3e2",
+   "winget": [
+    "RubyInstallerTeam.Ruby.3.2",
+    "RubyInstallerTeam.Ruby.3.3",
+    "RubyInstallerTeam.Ruby.3.4",
+    "RubyInstallerTeam.Ruby.4.0",
+    "RubyInstallerTeam.RubyWithDevKit.3.2",
+    "RubyInstallerTeam.RubyWithDevKit.3.3",
+    "RubyInstallerTeam.RubyWithDevKit.3.4",
+    "RubyInstallerTeam.RubyWithDevKit.4.0"
+   ],
+   "chocolatey": [
+    "ruby"
+   ]
+  },
+  {
+   "key": "opera",
+   "name": "Opera",
+   "kind": "generic",
+   "shows": "internet",
+   "rules": {
+    "says": "Nobody may create their own art for the Opera logo or icon.",
+    "url": "https://brand.opera.com/",
+    "read": "2026-12-26"
+   },
+   "winget": [
+    "Opera.Opera"
+   ],
+   "chocolatey": [
+    "opera"
+   ],
+   "play": [
+    "com.opera.browser"
+   ]
+  },
+  {
+   "key": "openvpn",
+   "name": "OpenVPN",
+   "kind": "generic",
+   "shows": "security",
+   "rules": {
+    "says": "The keyhole logo may not be used without OpenVPN's written consent.",
+    "url": "https://openvpn.net/legal/",
+    "read": "2026-12-26"
+   },
+   "winget": [
+    "OpenVPNTechnologies.OpenVPN"
+   ],
+   "chocolatey": [
+    "openvpn"
+   ],
+   "play": [
+    "net.openvpn.openvpn"
+   ]
+  },
+  {
+   "key": "eog",
+   "name": "Eye of GNOME",
+   "original": "eog.svgz",
+   "file": "eog.webp",
+   "kind": "logo",
+   "licence": "GPL-2.0-or-later",
+   "copyright": "Eye of GNOME contributors",
+   "source": "https://gitlab.gnome.org/GNOME/eog/-/raw/f703807b81c28de34fd339861778d1ba675d0889/data/icons/scalable/apps/org.gnome.eog.svg",
+   "rules": {
+    "says": "The rules are for the GNOME logo and names; this isn't one",
+    "url": "https://foundation.gnome.org/trademark-and-logo",
+    "read": "2026-12-26"
+   },
+   "sha256": "fd8ed8b40928a09c28deff80da4403234bda174f68ec7ed479f9f8656b4e766c",
+   "apt": [
+    "eog"
+   ],
+   "dnf": [
+    "eog"
+   ]
+  },
+  {
+   "key": "bginfo",
+   "name": "BGInfo",
+   "kind": "generic",
+   "shows": "utilities",
+   "rules": {
+    "says": "No logo, graphic or image from a Microsoft website may be copied or retransmitted unless Microsoft expressly permits it.",
+    "url": "https://learn.microsoft.com/en-us/legal/termsofuse",
+    "read": "2026-12-26"
+   },
+   "winget": [
+    "Microsoft.Sysinternals.BGInfo"
+   ],
+   "chocolatey": [
+    "bginfo"
+   ]
+  },
+  {
+   "key": "imagemagick",
+   "name": "ImageMagick",
+   "file": "imagemagick.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "Its licence grants no rights in its trademarks; no rule for its logo found",
+    "url": "https://imagemagick.org/script/license.php",
+    "read": "2026-12-26"
+   },
+   "sha256": "7e84da895df08059c644c23258fc9ce039340e0efc926aafceed8fb5d65d31bb",
+   "winget": [
+    "ImageMagick.ImageMagick"
+   ],
+   "chocolatey": [
+    "imagemagick",
+    "imagemagick.app"
+   ]
+  },
+  {
+   "key": "zoiper",
+   "name": "Zoiper",
+   "kind": "generic",
+   "shows": "phone",
+   "rules": {
+    "says": "Content of its site, logos and icons included, may not be reproduced or changed.",
+    "url": "https://www.zoiper.com/en/terms-and-conditions",
+    "read": "2026-12-26"
+   },
+   "chocolatey": [
+    "zoiper"
+   ]
+  },
+  {
+   "key": "tightvnc",
+   "name": "TightVNC",
+   "file": "tightvnc.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "No rule for its logo found",
+    "url": "https://www.tightvnc.com/",
+    "read": "2026-12-26"
+   },
+   "sha256": "9f6ad079635f4b1acbe734eb793b5e2d26e2fc3adb1ba9b669899c5b56524470",
+   "over_small": true,
+   "winget": [
+    "GlavSoft.TightVNC"
+   ],
+   "chocolatey": [
+    "tightvnc"
+   ]
+  },
+  {
+   "key": "jabra-direct",
+   "name": "Jabra Direct",
+   "kind": "generic",
+   "shows": "communication",
+   "rules": {
+    "says": "Its logo needs a licence; other use may violate the trademark.",
+    "url": "https://www.jabra.com/footerpages/trademarks",
+    "read": "2026-12-26"
+   },
+   "winget": [
+    "Jabra.Direct"
+   ],
+   "chocolatey": [
+    "jabra-direct"
+   ]
+  },
+  {
+   "key": "discord",
+   "name": "Discord",
+   "kind": "generic",
+   "shows": "communication",
+   "rules": {
+    "says": "Its marks need Discord's permission, except to say that a product works with Discord.",
+    "url": "https://discord.com/branding",
+    "read": "2026-12-26"
+   },
+   "winget": [
+    "Discord.Discord"
+   ],
+   "chocolatey": [
+    "discord",
+    "discord.install"
+   ],
+   "play": [
+    "com.discord"
+   ]
+  },
+  {
+   "key": "kcalc",
+   "name": "KCalc",
+   "file": "kcalc.svg",
+   "kind": "logo",
+   "licence": "LGPL-3.0-or-later",
+   "copyright": "KDE Visual Design Group",
+   "source": "https://invent.kde.org/frameworks/breeze-icons/-/raw/a78b6ab91177c7ba1bc4ab8b8ae0419ef159d56a/icons/apps/48/accessories-calculator.svg",
+   "rules": {
+    "says": "The rules are for the KDE logo; this isn't it",
+    "url": "https://kde.org/stuff/clipart/",
+    "read": "2026-12-26"
+   },
+   "sha256": "1740813fad25452f87a1e178a1fcaebc3081e8e6778f60a0aed50a0a4b739a05",
+   "apt": [
+    "kcalc"
+   ],
+   "dnf": [
+    "kcalc"
+   ]
+  },
+  {
+   "key": "imageglass",
+   "name": "ImageGlass",
+   "kind": "generic",
+   "shows": "graphics",
+   "rules": {
+    "says": "Written permission is needed before its logo is used in a distributed work.",
+    "url": "https://imageglass.org/license",
+    "read": "2026-12-26"
+   },
+   "winget": [
+    "DuongDieuPhap.ImageGlass"
+   ],
+   "chocolatey": [
+    "imageglass"
+   ]
+  },
+  {
+   "key": "cheese",
+   "name": "Cheese",
+   "original": "cheese.svgz",
+   "file": "cheese.webp",
+   "kind": "logo",
+   "licence": "GPL-2.0-or-later",
+   "copyright": "Cheese contributors",
+   "source": "https://gitlab.gnome.org/GNOME/cheese/-/raw/c059d4f1cdfa209ac98d9df82adcc2ade9001c24/data/icons/scalable/org.gnome.Cheese.svg",
+   "rules": {
+    "says": "The rules are for the GNOME logo and names; this isn't one",
+    "url": "https://foundation.gnome.org/trademark-and-logo",
+    "read": "2026-12-26"
+   },
+   "sha256": "b68a9712e616cac3d6d2e89500490f0bf6ad295de43f848b086de2ca9351c431",
+   "apt": [
+    "cheese"
+   ],
+   "dnf": [
+    "cheese"
+   ]
+  },
+  {
+   "key": "xfburn",
+   "name": "Xfburn",
+   "original": "xfburn.svgz",
+   "file": "xfburn.webp",
+   "kind": "logo",
+   "licence": "GPL-2.0-or-later",
+   "copyright": "Xfburn contributors",
+   "source": "https://gitlab.xfce.org/apps/xfburn/-/raw/2c07a35cb101dcbf011570b7e896a7bb866615e3/icons/scalable/stock_xfburn.svg",
+   "rules": {
+    "says": "No policy found",
+    "url": "https://docs.xfce.org/faq",
+    "read": "2026-12-26"
+   },
+   "sha256": "0518b40b754f05746de1aa253f031fcc82be05a70929ebf47136db9094efee44",
+   "apt": [
+    "xfburn"
+   ],
+   "dnf": [
+    "xfburn"
+   ]
+  },
+  {
+   "key": "nmap",
+   "name": "Nmap and Zenmap",
+   "file": "nmap.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "Its licence grants no rights in its trademarks; no rule for its logo found",
+    "url": "https://nmap.org/npsl/",
+    "read": "2026-12-26"
+   },
+   "sha256": "0d3729acfa12066efe90a0919f198f9c5f08e000110421af404dd2de8ab9f946",
+   "winget": [
+    "Insecure.Nmap"
+   ],
+   "chocolatey": [
+    "nmap"
+   ]
+  },
+  {
+   "key": "intellij-idea",
+   "name": "IntelliJ IDEA Community",
+   "kind": "generic",
+   "shows": "development",
+   "rules": {
+    "says": "Files only under a licence that can't be passed on, and imitating them isn't allowed.",
+    "url": "https://www.jetbrains.com/company/brand/",
+    "read": "2026-12-26"
+   },
+   "winget": [
+    "JetBrains.IntelliJIDEA.Community"
+   ],
+   "chocolatey": [
+    "intellijidea-community"
+   ]
+  },
+  {
+   "key": "thunderbird",
+   "name": "Thunderbird",
+   "original": "thunderbird.svgz",
+   "file": "thunderbird.webp",
+   "kind": "logo",
+   "licence": "MPL-2.0",
+   "copyright": "Mozilla and Thunderbird contributors",
+   "source": "https://raw.githubusercontent.com/mozilla/releases-comm-central/677bc88551fd7e7a9459708329af7eaead1ddce5/mail/branding/thunderbird/content/about-logo.svg",
+   "rules": {
+    "says": "Mozilla's logos may be used unchanged to refer to its products truthfully.",
+    "url": "https://www.mozilla.org/en-US/foundation/trademarks/policy/",
+    "read": "2026-12-26"
+   },
+   "sha256": "199f3484c0a98816ab07d80e4b4672c9b7f8dd1cdadb324c2ca8bb911895925d",
+   "winget": [
+    "Mozilla.Thunderbird"
+   ],
+   "chocolatey": [
+    "thunderbird"
+   ],
+   "apt": [
+    "thunderbird"
+   ],
+   "fdroid": [
+    "net.thunderbird.android"
+   ],
+   "play": [
+    "net.thunderbird.android"
+   ]
+  },
+  {
+   "key": "gedit",
+   "name": "gedit",
+   "original": "gedit.png",
+   "file": "gedit.webp",
+   "kind": "logo",
+   "licence": "GPL-2.0-or-later",
+   "copyright": "gedit contributors",
+   "source": "https://gitlab.gnome.org/World/gedit/gedit/-/raw/5815dafe36c97ac574118595019ed17d9eb72d43/data/icons/org.gnome.gedit-256x256.png",
+   "rules": {
+    "says": "No policy found",
+    "url": "https://gedit-text-editor.org/",
+    "read": "2026-12-26"
+   },
+   "sha256": "122bf5ae99661826091bb690fe3ceb5379fb25d7aebc76c55cce06ecbaa4d5ab",
+   "apt": [
+    "gedit"
+   ],
+   "dnf": [
+    "gedit"
+   ]
+  },
+  {
+   "key": "gparted",
+   "name": "GParted",
+   "original": "gparted.svgz",
+   "file": "gparted.webp",
+   "kind": "logo",
+   "licence": "GPL-2.0-or-later",
+   "copyright": "GParted contributors",
+   "source": "https://gitlab.gnome.org/GNOME/gparted/-/raw/80d3a81474302c656eb1890d9e55da04b6afb1a7/data/icons/hicolor_apps_scalable_gparted.svg",
+   "rules": {
+    "says": "No policy found",
+    "url": "https://gparted.org/faq.php",
+    "read": "2026-12-26"
+   },
+   "sha256": "f8ef8ab6be762904b7361ea80f237b63557f439a734b0ad49c0d60e16565aa9f",
+   "apt": [
+    "gparted"
+   ],
+   "dnf": [
+    "gparted"
+   ]
+  },
+  {
+   "key": "fiddler",
+   "name": "Fiddler Classic",
+   "kind": "generic",
+   "shows": "development",
+   "rules": {
+    "says": "No Progress logo may be used without its written consent.",
+    "url": "https://www.progress.com/legal/trademarks/trademarks-use-policy",
+    "read": "2026-12-26"
+   },
+   "chocolatey": [
+    "fiddler"
+   ]
+  },
+  {
+   "key": "xnview",
+   "name": "XnView",
+   "file": "xnview.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "No rule for its logo found",
+    "url": "https://www.xnview.com/",
+    "read": "2026-12-26"
+   },
+   "sha256": "e12be4ae0ae142b29166fd210faec34c590e6d3dd3113bbf501f428307ac08fa",
+   "winget": [
+    "XnSoft.XnView.Classic"
+   ],
+   "chocolatey": [
+    "xnview"
+   ]
+  },
+  {
+   "key": "sourcetree",
+   "name": "Sourcetree",
+   "kind": "generic",
+   "shows": "development",
+   "rules": {
+    "says": "Logos only exactly as shown; other uses need Atlassian's written approval.",
+    "url": "https://www.atlassian.com/legal/trademark",
+    "read": "2026-12-26"
+   },
+   "winget": [
+    "Atlassian.Sourcetree"
+   ],
+   "chocolatey": [
+    "sourcetree"
+   ]
+  },
+  {
+   "key": "remmina",
+   "name": "Remmina",
+   "original": "remmina.svgz",
+   "file": "remmina.webp",
+   "kind": "logo",
+   "licence": "GPL-2.0-or-later",
+   "copyright": "Remmina contributors",
+   "source": "https://gitlab.com/Remmina/Remmina/-/raw/a81f2abc7932aca674788799724a392392338457/data/desktop/scalable/apps/org.remmina.Remmina.svg",
+   "rules": {
+    "says": "No policy found",
+    "url": "https://remmina.org/",
+    "read": "2026-12-26"
+   },
+   "sha256": "406119be70bf6ce01919e58d934ee3bc0728b5b4c21afe3fd8fdcd120879aa98",
+   "apt": [
+    "remmina"
+   ],
+   "dnf": [
+    "remmina"
+   ]
+  },
+  {
+   "key": "gdebi",
+   "name": "GDebi",
+   "file": "gdebi.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "No rule for its logo found",
+    "url": "https://launchpad.net/gdebi",
+    "read": "2026-12-26"
+   },
+   "sha256": "6deca4adb5ba41eafe8cedf581cd4661d3db585d09cfd3eec37739ddeb915363",
+   "apt": [
+    "gdebi"
+   ]
+  },
+  {
+   "key": "peazip",
+   "name": "PeaZip",
+   "file": "peazip.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "No rule for its logo found",
+    "url": "https://peazip.github.io/",
+    "read": "2026-12-26"
+   },
+   "sha256": "d7b900614cff19e500902fc8e9510a763066a64a1aa4699a837cb2414159b784",
+   "over_small": true,
+   "winget": [
+    "Giorgiotani.Peazip"
+   ],
+   "chocolatey": [
+    "peazip",
+    "peazip.install"
+   ]
+  },
+  {
+   "key": "brasero",
+   "name": "Brasero",
+   "original": "brasero.png",
+   "file": "brasero.webp",
+   "kind": "logo",
+   "licence": "GPL-2.0-or-later",
+   "copyright": "Brasero contributors",
+   "source": "https://gitlab.gnome.org/GNOME/brasero/-/raw/bf6e6d3299c0b39ed80bd00be22c7d0b9bdd3517/data/icons/hicolor_apps_256x256_brasero.png",
+   "rules": {
+    "says": "The rules are for the GNOME logo and names; this isn't one",
+    "url": "https://foundation.gnome.org/trademark-and-logo",
+    "read": "2026-12-26"
+   },
+   "sha256": "842874d421215e51874211ad127feb4847281d722eaadbeefe6a4a010eba3be2",
+   "apt": [
+    "brasero"
+   ],
+   "dnf": [
+    "brasero"
+   ]
+  },
+  {
+   "key": "audacity",
+   "name": "Audacity",
+   "file": "audacity.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "No rule for its logo found",
+    "url": "https://www.audacityteam.org/",
+    "read": "2026-12-26"
+   },
+   "sha256": "1ce6eaca35229729a1385fd4047937e22ee5da867eba4d96399ffc980261edb1",
+   "winget": [
+    "Audacity.Audacity"
+   ],
+   "chocolatey": [
+    "audacity"
+   ],
+   "apt": [
+    "audacity"
+   ],
+   "dnf": [
+    "audacity"
+   ]
+  },
+  {
+   "key": "advanced-port-scanner",
+   "name": "Advanced Port Scanner",
+   "file": "advanced-port-scanner.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "No rule for its logo found",
+    "url": "https://www.advanced-port-scanner.com/",
+    "read": "2026-12-26"
+   },
+   "sha256": "f76e4bd534cb0f2c29c74c6ddd397334ba7f4208db1cbbd6d9a36eec2b1b3b95",
+   "chocolatey": [
+    "advanced-port-scanner"
+   ]
+  },
+  {
+   "key": "hexchat",
+   "name": "HexChat",
+   "original": "hexchat.svgz",
+   "file": "hexchat.webp",
+   "kind": "logo",
+   "licence": "GPL-2.0-or-later",
+   "copyright": "HexChat contributors",
+   "source": "https://raw.githubusercontent.com/hexchat/hexchat/b544ac3350e85d4cc41fe3414cbdb82d75ce5d7a/data/icons/hexchat.svg",
+   "rules": {
+    "says": "No policy found",
+    "url": "https://hexchat.github.io/",
+    "read": "2026-12-26"
+   },
+   "sha256": "e863ea2e41253ed5c3c80baecefb64dd7fcfa2a858af63e1c7d1b5294417ff1d",
+   "winget": [
+    "HexChat.HexChat"
+   ],
+   "apt": [
+    "hexchat"
+   ],
+   "dnf": [
+    "hexchat"
+   ]
+  },
+  {
+   "key": "nemo",
+   "name": "Nemo",
+   "file": "nemo.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "No rule for its logo found",
+    "url": "https://github.com/linuxmint/nemo",
+    "read": "2026-12-26"
+   },
+   "sha256": "1dd1441625441bb92270c98d8c7a1503217803b63cc4b256a240809a517b62d3",
+   "apt": [
+    "nemo"
+   ],
+   "dnf": [
+    "nemo"
+   ]
+  },
+  {
+   "key": "cppcheck",
+   "name": "Cppcheck",
+   "file": "cppcheck.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "No rule for its logo found",
+    "url": "https://cppcheck.sourceforge.io/",
+    "read": "2026-12-26"
+   },
+   "sha256": "4cae8461c9605cea8a7cd76020f3c50ba299605adff7a37e853b16470b5edc9a",
+   "over_small": true,
+   "winget": [
+    "Cppcheck.Cppcheck"
+   ],
+   "chocolatey": [
+    "cppcheck"
+   ]
+  },
+  {
+   "key": "mobaxterm",
+   "name": "MobaXterm",
+   "file": "mobaxterm.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "No rule for its logo found",
+    "url": "https://mobaxterm.mobatek.net/",
+    "read": "2026-12-26"
+   },
+   "sha256": "4606721b4e192da256d1693791b81f8155c9956ca51fb5559cb01d40fafa4867",
+   "over_small": true,
+   "winget": [
+    "Mobatek.MobaXterm"
+   ],
+   "chocolatey": [
+    "mobaxterm"
+   ]
+  },
+  {
+   "key": "pidgin",
+   "name": "Pidgin",
+   "file": "pidgin.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "No rule for its logo found",
+    "url": "https://pidgin.im/",
+    "read": "2026-12-26"
+   },
+   "sha256": "445282750a9f00491174b6d282d0c5672f3750035d516175e4448785ee5aafbf",
+   "winget": [
+    "Pidgin.Pidgin"
+   ],
+   "chocolatey": [
+    "pidgin"
+   ],
+   "apt": [
+    "pidgin"
+   ],
+   "dnf": [
+    "pidgin"
+   ]
+  },
+  {
+   "key": "gucharmap",
+   "name": "Character Map",
+   "file": "gucharmap.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "No rule for its logo found",
+    "url": "https://foundation.gnome.org/trademark-and-logo",
+    "read": "2026-12-26"
+   },
+   "sha256": "cb8828354a76280e45b63fa0109ad433d39af0d97d7ac0763c3537c54910d55c",
+   "apt": [
+    "gucharmap"
+   ],
+   "dnf": [
+    "gucharmap"
+   ]
+  },
+  {
+   "key": "nanazip",
+   "name": "NanaZip",
+   "file": "nanazip.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "No rule for its logo found",
+    "url": "https://github.com/M2Team/NanaZip",
+    "read": "2026-12-26"
+   },
+   "sha256": "23f3b86146195f75ecc740f865d167d67f03f695ec2f7a350cb1de07b9275eb4",
+   "over_small": true,
+   "winget": [
+    "M2Team.NanaZip"
+   ],
+   "chocolatey": [
+    "nanazip"
+   ]
+  },
+  {
+   "key": "wireshark",
+   "name": "Wireshark",
+   "file": "wireshark.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "No rule for its logo found",
+    "url": "https://www.wireshark.org/",
+    "read": "2026-12-26"
+   },
+   "sha256": "d18da678a06b34bea378aee6037342c82a8df83474941b089b2dfbb1e9e210f0",
+   "winget": [
+    "WiresharkFoundation.Wireshark"
+   ],
+   "chocolatey": [
+    "wireshark"
+   ],
+   "apt": [
+    "wireshark"
+   ],
+   "dnf": [
+    "wireshark"
+   ]
+  },
+  {
+   "key": "emacs",
+   "name": "GNU Emacs",
+   "file": "emacs.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "Not read: the site refuses automated reading or didn't answer",
+    "url": "https://www.gnu.org/software/emacs/",
+    "read": "2026-12-26",
+    "unread": true
+   },
+   "sha256": "2103e02109ddba42122d4b7feddbdf5e598cfe0bb982d804f72e3b814d46a2fb",
+   "winget": [
+    "GNU.Emacs"
+   ],
+   "chocolatey": [
+    "emacs"
+   ],
+   "apt": [
+    "emacs-gtk",
+    "emacs"
+   ],
+   "dnf": [
+    "emacs"
+   ],
+   "fdroid": [
+    "org.gnu.emacs"
+   ]
+  },
+  {
+   "key": "engrampa",
+   "name": "Engrampa",
+   "original": "engrampa.svgz",
+   "file": "engrampa.webp",
+   "kind": "logo",
+   "licence": "GPL-2.0-or-later",
+   "copyright": "Engrampa contributors",
+   "source": "https://raw.githubusercontent.com/mate-desktop/engrampa/ab95bf007e87d7311bf105db79d42644e0d428f1/data/icons/scalable/apps/engrampa.svg",
+   "rules": {
+    "says": "No policy found",
+    "url": "https://mate-desktop.org/about/",
+    "read": "2026-12-26"
+   },
+   "sha256": "7c3e4ca960ee8849a30ae960b56f18b5f30f0b814bdcfe117fa0b9e823711ea8",
+   "apt": [
+    "engrampa"
+   ],
+   "dnf": [
+    "engrampa"
+   ]
+  },
+  {
+   "key": "caja",
+   "name": "Caja",
+   "original": "caja.png",
+   "file": "caja.webp",
+   "kind": "logo",
+   "licence": "LGPL-3.0-or-later OR CC-BY-SA-3.0",
+   "copyright": "GNOME icon theme and MATE contributors",
+   "source": "https://raw.githubusercontent.com/mate-desktop/mate-icon-theme/15df93ae1d5fbea067eb3d9d5d2a8b3b4a5cbec4/mate/256x256/apps/system-file-manager.png",
+   "rules": {
+    "says": "No policy found",
+    "url": "https://mate-desktop.org/about/",
+    "read": "2026-12-26"
+   },
+   "sha256": "b7fc3dac0c8011f18b389b2cd58e0b733c5521137b2e4eae646a8aa9129f003f",
+   "apt": [
+    "caja"
+   ],
+   "dnf": [
+    "caja"
+   ]
+  },
+  {
+   "key": "weasis",
+   "name": "Weasis",
+   "file": "weasis.svg",
+   "kind": "logo",
+   "licence": "EPL-2.0 OR Apache-2.0",
+   "copyright": "Weasis Team",
+   "source": "https://raw.githubusercontent.com/nroduit/Weasis/c9c3f5beb7bb47022690c9a2b1d9f91f61437e06/weasis-distributions/resources/svg/logo/Weasis.svg",
+   "rules": {
+    "says": "No policy found",
+    "url": "https://weasis.org/en/",
+    "read": "2026-12-26"
+   },
+   "sha256": "35f19aff0b64f9c428b7bf868c36de87bb8b4609aeedaca3d4d55b0157f0c98b",
+   "winget": [
+    "WeasisTeam.Weasis"
+   ],
+   "chocolatey": [
+    "weasis"
+   ]
+  },
+  {
+   "key": "eom",
+   "name": "Eye of MATE",
+   "file": "eom.svg",
+   "kind": "logo",
+   "licence": "GPL-2.0-or-later",
+   "copyright": "Eye of MATE contributors",
+   "source": "https://raw.githubusercontent.com/mate-desktop/eom/1c6706bc589bae740a8cd16daceb39f64a4b50b4/data/icons/scalable/apps/eom.svg",
+   "rules": {
+    "says": "No policy found",
+    "url": "https://mate-desktop.org/about/",
+    "read": "2026-12-26"
+   },
+   "sha256": "eaf709b6782fac9bd893088a2224d034c83dcadf6ada7f0e9e6110c8d4a531c9",
+   "apt": [
+    "eom"
+   ],
+   "dnf": [
+    "eom"
+   ]
+  },
+  {
+   "key": "pluma",
+   "name": "Pluma",
+   "original": "pluma.png",
+   "file": "pluma.webp",
+   "kind": "logo",
+   "licence": "LGPL-3.0-or-later OR CC-BY-SA-3.0",
+   "copyright": "GNOME icon theme and MATE contributors",
+   "source": "https://raw.githubusercontent.com/mate-desktop/mate-icon-theme/15df93ae1d5fbea067eb3d9d5d2a8b3b4a5cbec4/mate/256x256/apps/accessories-text-editor.png",
+   "rules": {
+    "says": "No policy found",
+    "url": "https://mate-desktop.org/about/",
+    "read": "2026-12-26"
+   },
+   "sha256": "f6ca2d016a1c60c7b0960982e5e223bac0b9ea3c52369abe0dd2f19201c511d0",
+   "apt": [
+    "pluma"
+   ],
+   "dnf": [
+    "pluma"
+   ]
+  },
+  {
+   "key": "mate-calc",
+   "name": "MATE Calculator",
+   "original": "mate-calc.png",
+   "file": "mate-calc.webp",
+   "kind": "logo",
+   "licence": "LGPL-3.0-or-later OR CC-BY-SA-3.0",
+   "copyright": "GNOME icon theme and MATE contributors",
+   "source": "https://raw.githubusercontent.com/mate-desktop/mate-icon-theme/15df93ae1d5fbea067eb3d9d5d2a8b3b4a5cbec4/mate/256x256/apps/accessories-calculator.png",
+   "rules": {
+    "says": "No policy found",
+    "url": "https://mate-desktop.org/about/",
+    "read": "2026-12-26"
+   },
+   "sha256": "d1ef0bd65e2f3cb39d5d611265c96125432d985f740554a5a66ff4e9cb403976",
+   "apt": [
+    "mate-calc"
+   ],
+   "dnf": [
+    "mate-calc"
+   ]
+  },
+  {
+   "key": "gpg4win",
+   "name": "Gpg4win",
+   "file": "gpg4win.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "No rule for its logo found",
+    "url": "https://www.gpg4win.org/",
+    "read": "2026-12-26"
+   },
+   "sha256": "1b4fb87b4680967ba4bb0be150748b6390810d1b21211b6f6758dde499c0383c",
+   "over_small": true,
+   "winget": [
+    "GnuPG.Gpg4win"
+   ],
+   "chocolatey": [
+    "gpg4win"
+   ]
+  },
+  {
+   "key": "librewolf",
+   "name": "LibreWolf",
+   "file": "librewolf.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "No rule for its logo found",
+    "url": "https://librewolf.net/",
+    "read": "2026-12-26"
+   },
+   "sha256": "04596744aeeb2176ca69aebf5a337ebe68533aa35f8c72b8db4003394f7f9633",
+   "over_small": true,
+   "winget": [
+    "LibreWolf.LibreWolf"
+   ],
+   "chocolatey": [
+    "librewolf"
+   ]
+  },
+  {
+   "key": "pcmanfm",
+   "name": "PCManFM",
+   "file": "pcmanfm.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "No rule for its logo found",
+    "url": "https://github.com/lxde/pcmanfm",
+    "read": "2026-12-26"
+   },
+   "sha256": "94dd58727eb68ed26b838e91f83dd57a81f0c197cd40b7dec1c962ad9dc96ff3",
+   "apt": [
+    "pcmanfm"
+   ],
+   "dnf": [
+    "pcmanfm"
+   ]
+  },
+  {
+   "key": "bluescreenview",
+   "name": "BlueScreenView",
+   "file": "bluescreenview.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "No rule for its logo found",
+    "url": "https://www.nirsoft.net/utils/blue_screen_view.html",
+    "read": "2026-12-26"
+   },
+   "sha256": "ce37bcf16b35b10706723db876180972d7633573e32da275cf2c8e4ca99c1390",
+   "winget": [
+    "NirSoft.BlueScreenView"
+   ],
+   "chocolatey": [
+    "bluescreenview"
+   ]
+  },
+  {
+   "key": "qemu",
+   "name": "QEMU",
+   "file": "qemu.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "Not read: the site refuses automated reading or didn't answer",
+    "url": "https://wiki.qemu.org/Logo",
+    "read": "2026-12-26",
+    "unread": true
+   },
+   "sha256": "7482d8599ac48d910a19fae5e8c088cf2a4e0f5e2f789bbb2af029a8de27aa9c",
+   "over_small": true,
+   "winget": [
+    "SoftwareFreedomConservancy.QEMU"
+   ],
+   "chocolatey": [
+    "qemu"
+   ]
+  },
+  {
+   "key": "idle",
+   "name": "IDLE",
+   "original": "idle.png",
+   "file": "idle.webp",
+   "kind": "logo",
+   "licence": "PSF-2.0",
+   "copyright": "Python Software Foundation",
+   "source": "https://raw.githubusercontent.com/python/cpython/aff6db70c0574c19e1d7ac0bf295dd597923b028/Lib/idlelib/Icons/idle_256.png",
+   "rules": {
+    "says": "Allowed: the unaltered logo may refer to Python",
+    "url": "https://www.python.org/psf/trademarks/",
+    "read": "2026-12-26"
+   },
+   "sha256": "b38ccc0c654cf6f25c2080ca7bf67c356055dae90674174bd6d43321027840c2",
+   "apt": [
+    "idle"
+   ]
+  },
+  {
+   "key": "k3b",
+   "name": "K3b",
+   "original": "k3b.svgz",
+   "file": "k3b.webp",
+   "kind": "logo",
+   "licence": "GPL-2.0-or-later",
+   "copyright": "K3b contributors",
+   "source": "https://invent.kde.org/multimedia/k3b/-/raw/bfaa5a88f5c86a7d0ce6378701f6ca847c4b0ce1/src/icons/apps/sc-apps-k3b.svgz",
+   "rules": {
+    "says": "The rules are for the KDE logo; this isn't it",
+    "url": "https://kde.org/stuff/clipart/",
+    "read": "2026-12-26"
+   },
+   "sha256": "5e3c29c90887241befc7cf45a49d109a4737cc5ea1411f21eba1cf31d693b9db",
+   "apt": [
+    "k3b"
+   ],
+   "dnf": [
+    "k3b"
+   ]
+  },
+  {
+   "key": "spacesniffer",
+   "name": "SpaceSniffer",
+   "file": "spacesniffer.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "No rule for its logo found",
+    "url": "http://www.uderzo.it/main_products/space_sniffer/",
+    "read": "2026-12-26"
+   },
+   "sha256": "9dd62e86008a8e829b7575882fbc81b75e921cabcdc8aa71392427a8bdeb48d5",
+   "over_small": true,
+   "winget": [
+    "UderzoSoftware.SpaceSniffer"
+   ],
+   "chocolatey": [
+    "spacesniffer"
+   ]
+  },
+  {
+   "key": "freecommander",
+   "name": "FreeCommander XE",
+   "file": "freecommander.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "Not read: the site refuses automated reading or didn't answer",
+    "url": "https://freecommander.com/",
+    "read": "2026-12-26",
+    "unread": true
+   },
+   "sha256": "12fa6a3e38bf080737eed2213d32bea24dc7be60ed18e413072e8b14244d9560",
+   "winget": [
+    "MarekJasinski.FreeCommanderXE"
+   ],
+   "chocolatey": [
+    "freecommander",
+    "freecommander-xe.install"
+   ]
+  },
+  {
+   "key": "terminals",
+   "name": "Terminals",
+   "file": "terminals.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "No rule for its logo found",
+    "url": "https://github.com/terminals-Origin/Terminals",
+    "read": "2026-12-26"
+   },
+   "sha256": "270fce2bbffd03609de4d9332ad1651d1a9d03f786ab601400712fa192e8fcca",
+   "over_small": true,
+   "winget": [
+    "Terminals.Terminals"
+   ],
+   "chocolatey": [
+    "terminals"
+   ]
+  },
+  {
+   "key": "dotpeek",
+   "name": "dotPeek",
+   "kind": "generic",
+   "shows": "development",
+   "rules": {
+    "says": "Files only under a licence that can't be passed on, and imitating them isn't allowed.",
+    "url": "https://www.jetbrains.com/company/brand/",
+    "read": "2026-12-26"
+   },
+   "winget": [
+    "JetBrains.dotPeek"
+   ],
+   "chocolatey": [
+    "dotpeek"
+   ]
+  },
+  {
+   "key": "kdenlive",
+   "name": "Kdenlive",
+   "file": "kdenlive.svg",
+   "kind": "logo",
+   "licence": "LGPL-3.0-or-later",
+   "copyright": "Nara Oliveira and Farid Abdelnour",
+   "source": "https://invent.kde.org/multimedia/kdenlive/-/raw/68bcd111f4dde55f66c35e12cce1ecdece52dd52/data/icons/sc-apps-kdenlive.svg",
+   "rules": {
+    "says": "Allowed: the app icon may be used in app stores",
+    "url": "https://kdenlive.org/trademark-logo/",
+    "read": "2026-12-26"
+   },
+   "sha256": "d352167b719391a814d624571ae8de8bd681d573abd6fb14ff72a0c843a55560",
+   "winget": [
+    "KDE.Kdenlive"
+   ],
+   "chocolatey": [
+    "kdenlive"
+   ],
+   "apt": [
+    "kdenlive"
+   ],
+   "dnf": [
+    "kdenlive"
+   ]
+  },
+  {
+   "key": "hxd",
+   "name": "HxD",
+   "file": "hxd.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "Not read: the site refuses automated reading or didn't answer",
+    "url": "https://mh-nexus.de/en/hxd/",
+    "read": "2026-12-26",
+    "unread": true
+   },
+   "sha256": "c30cc24ebc45fc3b776f64584b37d52ee040b34de3eb718bd7f05b09764585fd",
+   "over_small": true,
+   "winget": [
+    "MHNexus.HxD"
+   ],
+   "chocolatey": [
+    "hxd"
+   ]
+  },
+  {
+   "key": "geany",
+   "name": "Geany",
+   "file": "geany.svg",
+   "kind": "logo",
+   "licence": "GPL-2.0-or-later",
+   "copyright": "Geany contributors",
+   "source": "https://raw.githubusercontent.com/geany/geany/36d963df7c490cce6713f03afd994bf2633cf503/icons/scalable/geany.svg",
+   "rules": {
+    "says": "No policy found",
+    "url": "https://www.geany.org/",
+    "read": "2026-12-26"
+   },
+   "sha256": "0ab38a4c312cc0fe259aa3ce8b362dde4f1517a6385f0608e2f67866f775d140",
+   "winget": [
+    "Geany.Geany"
+   ],
+   "apt": [
+    "geany"
+   ],
+   "dnf": [
+    "geany"
+   ]
+  },
+  {
+   "key": "blender",
+   "name": "Blender",
+   "file": "blender.svg",
+   "kind": "logo",
+   "licence": "GPL-2.0-or-later",
+   "copyright": "Blender Foundation",
+   "source": "https://raw.githubusercontent.com/blender/blender/322b32c6356a3eb85a78b3a3d7151f6478610f55/release/freedesktop/icons/scalable/apps/blender.svg",
+   "rules": {
+    "says": "Allowed: others may use the logo to point to Blender",
+    "url": "https://www.blender.org/about/logo/",
+    "read": "2026-12-26"
+   },
+   "sha256": "fd18ae29afd0743a6eee912fdfab71476f6da0f6699a16c1ecd7db7ea8a5de59",
+   "winget": [
+    "BlenderFoundation.Blender"
+   ],
+   "chocolatey": [
+    "blender"
+   ],
+   "apt": [
+    "blender"
+   ],
+   "dnf": [
+    "blender"
+   ]
+  },
+  {
+   "key": "handbrake",
+   "name": "HandBrake",
+   "original": "handbrake.png",
+   "file": "handbrake.webp",
+   "kind": "logo",
+   "licence": "GPL-2.0-only",
+   "copyright": "HandBrake Team",
+   "source": "https://raw.githubusercontent.com/HandBrake/HandBrake/6b5c0a13ce5d541e916a92340b7d2d1fc7e0de7c/gtk/icons/256x256/apps/fr.handbrake.ghb.png",
+   "rules": {
+    "says": "No policy found",
+    "url": "https://handbrake.fr/",
+    "read": "2026-12-26"
+   },
+   "sha256": "bf02351a10abb55b507a134ea208c25364249add12a0f6527dff38b77d33159b",
+   "winget": [
+    "HandBrake.HandBrake"
+   ],
+   "chocolatey": [
+    "handbrake",
+    "handbrake.install"
+   ],
+   "apt": [
+    "handbrake"
+   ]
+  },
+  {
+   "key": "vinagre",
+   "name": "Vinagre",
+   "file": "vinagre.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "No rule for its logo found",
+    "url": "https://foundation.gnome.org/trademark-and-logo",
+    "read": "2026-12-26"
+   },
+   "sha256": "9b9082a6913af78f79bc8b289cf848af2790cf84f1db6834d12a0a07e3c1fec3",
+   "apt": [
+    "vinagre"
+   ]
+  },
+  {
+   "key": "caffeine",
+   "name": "Caffeine",
+   "file": "caffeine.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "No rule for its logo found",
+    "url": "https://www.zhornsoftware.co.uk/caffeine/",
+    "read": "2026-12-26"
+   },
+   "sha256": "b891b32e95789993b5041363311eceb5d153ecb51f0744c4cab4c85d467ab509",
+   "over_small": true,
+   "winget": [
+    "ZhornSoftware.Caffeine"
+   ],
+   "chocolatey": [
+    "caffeine"
+   ]
+  },
+  {
+   "key": "nettime",
+   "name": "NetTime",
+   "file": "nettime.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "No rule for its logo found",
+    "url": "https://www.timesynctool.com/",
+    "read": "2026-12-26"
+   },
+   "sha256": "d5bfa6a0cc6e1dfeb06c32b8af8567700ee61f07642fe83b634f6b4543522fbd",
+   "over_small": true,
+   "winget": [
+    "MarkGriffiths.NetTime"
+   ],
+   "chocolatey": [
+    "nettime"
+   ]
+  },
+  {
+   "key": "nextcloud",
+   "name": "Nextcloud Desktop",
+   "kind": "generic",
+   "shows": "cloud_storage",
+   "rules": {
+    "says": "For its desktop app no Nextcloud mark may be used beyond fair use.",
+    "url": "https://nextcloud.com/trademarks/",
+    "read": "2026-12-26"
+   },
+   "winget": [
+    "Nextcloud.NextcloudDesktop"
+   ],
+   "chocolatey": [
+    "nextcloud-client"
+   ],
+   "apt": [
+    "nextcloud-desktop"
+   ],
+   "dnf": [
+    "nextcloud-client"
+   ],
+   "fdroid": [
+    "com.nextcloud.client"
+   ],
+   "play": [
+    "com.nextcloud.client"
+   ]
+  },
+  {
+   "key": "dia",
+   "name": "Dia",
+   "file": "dia.svg",
+   "kind": "logo",
+   "licence": "GPL-2.0-or-later",
+   "copyright": "Dia contributors",
+   "source": "https://gitlab.gnome.org/GNOME/dia/-/raw/893e23f2e09a2d03eaa1e56e502548c99214723d/data/org.gnome.Dia.svg",
+   "rules": {
+    "says": "The rules are for the GNOME logo and names; this isn't one",
+    "url": "https://foundation.gnome.org/trademark-and-logo",
+    "read": "2026-12-26"
+   },
+   "sha256": "efc9d4b7eb9ff18f698ccee4df819ee2adcf819c4046bd2c1ac68892098f2c33",
+   "apt": [
+    "dia"
+   ],
+   "dnf": [
+    "dia"
+   ]
+  },
+  {
+   "key": "xpdf",
+   "name": "Xpdf",
+   "file": "xpdf.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "No rule for its logo found",
+    "url": "https://www.xpdfreader.com/",
+    "read": "2026-12-26"
+   },
+   "sha256": "887aa703bff3ee1b112cb0d40ced2c18904497181606345c3a9d8f08c3c4a9a8",
+   "apt": [
+    "xpdf"
+   ],
+   "dnf": [
+    "xpdf"
+   ]
+  },
+  {
+   "key": "krdc",
+   "name": "KRDC",
+   "file": "krdc.svg",
+   "kind": "logo",
+   "licence": "GPL-2.0-or-later",
+   "copyright": "KRDC contributors",
+   "source": "https://invent.kde.org/network/krdc/-/raw/e1fe227ce2042e9ef96fff417b52ab2e59f75162/sc-apps-krdc.svg",
+   "rules": {
+    "says": "The rules are for the KDE logo; this isn't it",
+    "url": "https://kde.org/stuff/clipart/",
+    "read": "2026-12-26"
+   },
+   "sha256": "8dcb23e9a600273cebe8ca6f435b99b13d8bc35169bfe9109d56dde9c3800533",
+   "apt": [
+    "krdc"
+   ],
+   "dnf": [
+    "krdc"
+   ]
+  },
+  {
+   "key": "octave",
+   "name": "GNU Octave",
+   "file": "octave.svg",
+   "kind": "logo",
+   "licence": "GPL-3.0-or-later",
+   "copyright": "The Octave Project Developers",
+   "source": "https://raw.githubusercontent.com/gnu-octave/octave/f4e69f82c9991db5fe7ee918beae16cc3786b036/etc/icons/octave-logo.svg",
+   "rules": {
+    "says": "No policy found",
+    "url": "https://octave.org/license",
+    "read": "2026-12-26"
+   },
+   "sha256": "57f121fdbc6a227c8341cb0d79b25391e7c400801402cb9ddaf1a63f45d6f879",
+   "winget": [
+    "GNU.Octave"
+   ],
+   "apt": [
+    "octave"
+   ],
+   "dnf": [
+    "octave"
+   ]
+  },
+  {
+   "key": "scribus",
+   "name": "Scribus",
+   "file": "scribus.svg",
+   "kind": "redrawn",
+   "licence": "LGPL-3.0-only",
+   "copyright": "MyDM contributors",
+   "rules": {
+    "says": "Not read: the site refuses automated reading or didn't answer",
+    "url": "https://www.scribus.net/",
+    "read": "2026-12-26",
+    "unread": true
+   },
+   "sha256": "02214cc7a4bbd7fa34fff300dbd0ed8ddc25fefd144bda941bc4a133a723e481",
+   "winget": [
+    "Scribus.Scribus"
+   ],
+   "apt": [
+    "scribus"
+   ],
+   "dnf": [
+    "scribus"
+   ]
+  },
+  {
+   "key": "gthumb",
+   "name": "gThumb",
+   "file": "gthumb.svg",
+   "kind": "logo",
+   "licence": "GPL-2.0-or-later",
+   "copyright": "gThumb contributors",
+   "source": "https://gitlab.gnome.org/GNOME/gthumb/-/raw/ce5f7de536a7cc77f8a65554370fa51a22257b83/data/icons/org.gnome.gthumb.svg",
+   "rules": {
+    "says": "The rules are for the GNOME logo and names; this isn't one",
+    "url": "https://foundation.gnome.org/trademark-and-logo",
+    "read": "2026-12-26"
+   },
+   "sha256": "c3c482d15e9d5a63bff59178a21144c12efe910f969ea909fe4830a2a50b73c8",
+   "apt": [
+    "gthumb"
+   ],
+   "dnf": [
+    "gthumb"
+   ]
+  },
+  {
+   "key": "marble",
+   "name": "Marble",
+   "original": "marble.png",
+   "file": "marble.webp",
+   "kind": "logo",
+   "licence": "LGPL-2.1-or-later",
+   "copyright": "Marble contributors",
+   "source": "https://invent.kde.org/education/marble/-/raw/dc8a1f49f1c70e4f51b72466ee36cc1f0e004f7a/data/icons/512-apps-marble.png",
+   "rules": {
+    "says": "The rules are for the KDE logo; this isn't it",
+    "url": "https://kde.org/stuff/clipart/",
+    "read": "2026-12-26"
+   },
+   "sha256": "36091aebdd0f65e2a4b0cf825bf4b15eea6975074e3209dbaff2c16094bc4afb",
+   "apt": [
+    "marble"
+   ],
+   "dnf": [
+    "marble"
+   ]
+  },
+  {
+   "key": "gufw",
+   "name": "Gufw",
+   "original": "gufw.svgz",
+   "file": "gufw.webp",
+   "kind": "logo",
+   "licence": "GPL-3.0-or-later",
+   "copyright": "Gufw contributors",
+   "source": "https://raw.githubusercontent.com/costales/gufw/be5dc3f8615cece46857171000e163d917f87e92/data/icons/scalable/apps/gufw.svg",
+   "rules": {
+    "says": "No policy found",
+    "url": "https://gufw.org/",
+    "read": "2026-12-26"
+   },
+   "sha256": "bf5fca9e03a4fc1e7aeb793f7014da9e462cafb985d38c22136a91c64d05c985",
+   "apt": [
+    "gufw"
+   ]
+  },
+  {
+   "key": "hardinfo",
+   "name": "Hardinfo",
+   "file": "hardinfo.svg",
+   "kind": "logo",
+   "licence": "GPL-2.0-or-later",
+   "copyright": "Hardinfo2 contributors",
+   "source": "https://raw.githubusercontent.com/hardinfo2/hardinfo2/0fd2318a72fd1a3e3c394452fb860e2ddbc3f1dd/pixmaps/hardinfo2.svg",
+   "rules": {
+    "says": "No policy found",
+    "url": "https://hardinfo2.org/",
+    "read": "2026-12-26"
+   },
+   "sha256": "603fbee43c1eb4a78e507982556ff9ecc05f296f78fddc11a7f4ff08f8747a8f",
+   "apt": [
+    "hardinfo",
+    "hardinfo2"
+   ],
+   "dnf": [
+    "hardinfo2"
+   ]
+  },
+  {
+   "key": "gnumeric",
+   "name": "Gnumeric",
+   "original": "gnumeric.png",
+   "file": "gnumeric.webp",
+   "kind": "logo",
+   "licence": "GPL-2.0-only OR GPL-3.0-only",
+   "copyright": "Gnumeric contributors",
+   "source": "https://gitlab.gnome.org/GNOME/gnumeric/-/raw/3f91a47be0763bf90cf94fd7c9a89849025622c9/icons/256x256/apps/org.gnumeric.gnumeric.png",
+   "rules": {
+    "says": "No policy found",
+    "url": "http://www.gnumeric.org/",
+    "read": "2026-12-26"
+   },
+   "sha256": "76c0353954acc3f67ec461ce69b26c2faaa1459d36cb4636486f26e30f20ff40",
+   "apt": [
+    "gnumeric"
+   ],
+   "dnf": [
+    "gnumeric"
+   ]
+  },
+  {
+   "key": "digikam",
+   "name": "digiKam",
+   "original": "digikam.png",
+   "file": "digikam.webp",
+   "kind": "logo",
+   "licence": "GPL-2.0-or-later",
+   "copyright": "digiKam contributors",
+   "source": "https://invent.kde.org/graphics/digikam/-/raw/32bca52cc50df41896d0d1fec4faef7ef569d74f/core/data/icons/apps/256-apps-digikam.png",
+   "rules": {
+    "says": "No policy found",
+    "url": "https://www.digikam.org/about/",
+    "read": "2026-12-26"
+   },
+   "sha256": "fa6cd80306843cdcc88efd27f9fc470ebb703dcdaa70d9b66c216eb53c49a489",
+   "winget": [
+    "KDE.digiKam"
+   ],
+   "apt": [
+    "digikam"
+   ],
+   "dnf": [
+    "digikam"
+   ]
+  },
+  {
+   "key": "firefox",
+   "name": "Mozilla Firefox",
+   "original": "firefox.svgz",
+   "file": "firefox.webp",
+   "kind": "logo",
+   "licence": "MPL-2.0",
+   "copyright": "Mozilla",
+   "source": "https://raw.githubusercontent.com/mozilla-firefox/firefox/300cd2a1df86beb0fe2708782c0862fc92b089a3/browser/branding/official/content/about-logo.svg",
+   "rules": {
+    "says": "Mozilla's logos may be used unchanged to refer to its products truthfully.",
+    "url": "https://www.mozilla.org/en-US/foundation/trademarks/policy/",
+    "read": "2026-12-26"
+   },
+   "sha256": "a1a8cbed5064541504d2718d1eb5218897f0d3856e4e275489b96654d6a9e49a",
+   "play": [
+    "org.mozilla.firefox"
+   ]
+  },
+  {
+   "key": "krita",
+   "name": "Krita",
+   "original": "krita.svgz",
+   "file": "krita.webp",
+   "kind": "logo",
+   "licence": "GPL-3.0-or-later",
+   "copyright": "Krita contributors",
+   "source": "https://invent.kde.org/graphics/krita/-/raw/4b8b8f65c3c9583e18dc46022d944e146a1e75b5/krita/pics/branding/default/sc-apps-krita.svgz",
+   "rules": {
+    "says": "No policy found",
+    "url": "https://krita.org/en/about/press/",
+    "read": "2026-12-26"
+   },
+   "sha256": "f7a1367ee6f62bcad51552912e17b0b1f590ee4812a20014206e2424329c3d8a",
+   "winget": [
+    "KDE.Krita"
+   ],
+   "chocolatey": [
+    "krita"
+   ],
+   "apt": [
+    "krita"
+   ],
+   "dnf": [
+    "krita"
+   ]
+  },
+  {
+   "key": "telegram",
+   "name": "Telegram",
+   "file": "telegram.svg",
+   "kind": "logo",
+   "licence": "LicenseRef-Telegram-logos",
+   "copyright": "Telegram",
+   "source": "https://telegram.org/file/464001088/1/bI7AJLo7oX4.287931.zip/374fe3b0a59dc60005",
+   "rules": {
+    "says": "Allowed: Telegram invites everyone to use these logos",
+    "url": "https://telegram.org/tour/screenshots",
+    "read": "2026-12-26"
+   },
+   "sha256": "54842d414c100f0110f90caf09ff58cd0d229629820e4576bd70befca88befd5",
+   "winget": [
+    "Telegram.TelegramDesktop"
+   ],
+   "chocolatey": [
+    "telegram",
+    "telegram.install"
+   ],
+   "play": [
+    "org.telegram.messenger"
+   ]
+  },
+  {
+   "key": "adobe-reader",
+   "name": "Adobe Acrobat Reader",
+   "kind": "generic",
+   "shows": "office",
+   "rules": {
+    "says": "Not read, or no sentence found that allows it (Adobe's page refuses automated reading); treated as not allowed.",
+    "url": "https://www.adobe.com/legal/permissions/trademarks.html",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "com.adobe.reader"
+   ]
+  },
+  {
+   "key": "youtube",
+   "name": "YouTube",
+   "kind": "generic",
+   "shows": "media",
+   "rules": {
+    "says": "Don't imitate Google's logo or visual identity, product icons included.",
+    "url": "https://about.google/brand-resource-center/guidance/",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "com.google.android.youtube"
+   ]
+  },
+  {
+   "key": "google-chrome",
+   "name": "Google Chrome",
+   "kind": "generic",
+   "shows": "internet",
+   "rules": {
+    "says": "Don't imitate Google's logo or visual identity, product icons included.",
+    "url": "https://about.google/brand-resource-center/guidance/",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "com.android.chrome"
+   ]
+  },
+  {
+   "key": "zoom",
+   "name": "Zoom",
+   "kind": "generic",
+   "shows": "communication",
+   "rules": {
+    "says": "Not read, or no sentence found that allows it (Zoom); treated as not allowed.",
+    "url": "https://www.zoom.com/en/trust/trademark/",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "us.zoom.videomeetings"
+   ]
+  },
+  {
+   "key": "microsoft-teams",
+   "name": "Microsoft Teams",
+   "kind": "generic",
+   "shows": "communication",
+   "rules": {
+    "says": "No logo, graphic or image from a Microsoft website may be copied or retransmitted unless Microsoft expressly permits it.",
+    "url": "https://learn.microsoft.com/en-us/legal/termsofuse",
+    "read": "2026-12-26"
+   },
+   "winget": [
+    "Microsoft.Teams",
+    "Microsoft.Teams.Classic"
+   ],
+   "chocolatey": [
+    "microsoft-teams",
+    "microsoft-teams.install"
+   ],
+   "play": [
+    "com.microsoft.teams"
+   ]
+  },
+  {
+   "key": "google-maps",
+   "name": "Google Maps",
+   "kind": "generic",
+   "shows": "maps",
+   "rules": {
+    "says": "Don't imitate Google's logo or visual identity, product icons included.",
+    "url": "https://about.google/brand-resource-center/guidance/",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "com.google.android.apps.maps"
+   ]
+  },
+  {
+   "key": "teamviewer",
+   "name": "TeamViewer",
+   "kind": "generic",
+   "shows": "remote_control",
+   "rules": {
+    "says": "Not read, or no sentence found that allows it (TeamViewer); treated as not allowed.",
+    "url": "https://www.teamviewer.com/en/legal/",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "com.teamviewer.teamviewer.market.mobile"
+   ]
+  },
+  {
+   "key": "gmail",
+   "name": "Gmail",
+   "kind": "generic",
+   "shows": "mail",
+   "rules": {
+    "says": "Don't imitate Google's logo or visual identity, product icons included.",
+    "url": "https://about.google/brand-resource-center/guidance/",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "com.google.android.gm"
+   ]
+  },
+  {
+   "key": "google-search",
+   "name": "Google",
+   "kind": "generic",
+   "shows": "apps",
+   "rules": {
+    "says": "Don't imitate Google's logo or visual identity, product icons included.",
+    "url": "https://about.google/brand-resource-center/guidance/",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "com.google.android.googlequicksearchbox"
+   ]
+  },
+  {
+   "key": "google-photos",
+   "name": "Google Photos",
+   "kind": "generic",
+   "shows": "photo",
+   "rules": {
+    "says": "Don't imitate Google's logo or visual identity, product icons included.",
+    "url": "https://about.google/brand-resource-center/guidance/",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "com.google.android.apps.photos"
+   ]
+  },
+  {
+   "key": "google-meet",
+   "name": "Google Meet",
+   "kind": "generic",
+   "shows": "communication",
+   "rules": {
+    "says": "Don't imitate Google's logo or visual identity, product icons included.",
+    "url": "https://about.google/brand-resource-center/guidance/",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "com.google.android.apps.tachyon"
+   ]
+  },
+  {
+   "key": "whatsapp",
+   "name": "WhatsApp",
+   "kind": "generic",
+   "shows": "communication",
+   "rules": {
+    "says": "Logos only as its guidelines allow or with Meta's permission, never changed.",
+    "url": "https://about.meta.com/brand/resources/",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "com.whatsapp"
+   ]
+  },
+  {
+   "key": "whatsapp-business",
+   "name": "WhatsApp Business",
+   "kind": "generic",
+   "shows": "communication",
+   "rules": {
+    "says": "Logos only as its guidelines allow or with Meta's permission, never changed.",
+    "url": "https://about.meta.com/brand/resources/",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "com.whatsapp.w4b"
+   ]
+  },
+  {
+   "key": "google-tv",
+   "name": "Google TV",
+   "kind": "generic",
+   "shows": "media",
+   "rules": {
+    "says": "Don't imitate Google's logo or visual identity, product icons included.",
+    "url": "https://about.google/brand-resource-center/guidance/",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "com.google.android.videos"
+   ]
+  },
+  {
+   "key": "facebook",
+   "name": "Facebook",
+   "kind": "generic",
+   "shows": "communication",
+   "rules": {
+    "says": "Logos only as its guidelines allow or with Meta's permission, never changed.",
+    "url": "https://about.meta.com/brand/resources/",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "com.facebook.katana"
+   ]
+  },
+  {
+   "key": "google-messages",
+   "name": "Google Messages",
+   "kind": "generic",
+   "shows": "communication",
+   "rules": {
+    "says": "Don't imitate Google's logo or visual identity, product icons included.",
+    "url": "https://about.google/brand-resource-center/guidance/",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "com.google.android.apps.messaging"
+   ]
+  },
+  {
+   "key": "google-calendar",
+   "name": "Google Calendar",
+   "kind": "generic",
+   "shows": "calendar",
+   "rules": {
+    "says": "Don't imitate Google's logo or visual identity, product icons included.",
+    "url": "https://about.google/brand-resource-center/guidance/",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "com.google.android.calendar"
+   ]
+  },
+  {
+   "key": "youtube-music",
+   "name": "YouTube Music",
+   "kind": "generic",
+   "shows": "music",
+   "rules": {
+    "says": "Don't imitate Google's logo or visual identity, product icons included.",
+    "url": "https://about.google/brand-resource-center/guidance/",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "com.google.android.apps.youtube.music"
+   ]
+  },
+  {
+   "key": "google-files",
+   "name": "Files by Google",
+   "kind": "generic",
+   "shows": "files",
+   "rules": {
+    "says": "Don't imitate Google's logo or visual identity, product icons included.",
+    "url": "https://about.google/brand-resource-center/guidance/",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "com.google.android.apps.nbu.files"
+   ]
+  },
+  {
+   "key": "messenger",
+   "name": "Messenger",
+   "kind": "generic",
+   "shows": "communication",
+   "rules": {
+    "says": "Logos only as its guidelines allow or with Meta's permission, never changed.",
+    "url": "https://about.meta.com/brand/resources/",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "com.facebook.orca"
+   ]
+  },
+  {
+   "key": "instagram",
+   "name": "Instagram",
+   "kind": "generic",
+   "shows": "communication",
+   "rules": {
+    "says": "Logos only as its guidelines allow or with Meta's permission, never changed.",
+    "url": "https://about.meta.com/brand/resources/",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "com.instagram.android"
+   ]
+  },
+  {
+   "key": "google-contacts",
+   "name": "Google Contacts",
+   "kind": "generic",
+   "shows": "contacts",
+   "rules": {
+    "says": "Don't imitate Google's logo or visual identity, product icons included.",
+    "url": "https://about.google/brand-resource-center/guidance/",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "com.google.android.contacts"
+   ]
+  },
+  {
+   "key": "onedrive",
+   "name": "Microsoft OneDrive",
+   "kind": "generic",
+   "shows": "cloud_storage",
+   "rules": {
+    "says": "No logo, graphic or image from a Microsoft website may be copied or retransmitted unless Microsoft expressly permits it.",
+    "url": "https://learn.microsoft.com/en-us/legal/termsofuse",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "com.microsoft.skydrive"
+   ]
+  },
+  {
+   "key": "google-phone",
+   "name": "Phone by Google",
+   "kind": "generic",
+   "shows": "phone",
+   "rules": {
+    "says": "Don't imitate Google's logo or visual identity, product icons included.",
+    "url": "https://about.google/brand-resource-center/guidance/",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "com.google.android.dialer"
+   ]
+  },
+  {
+   "key": "tiktok",
+   "name": "TikTok",
+   "kind": "generic",
+   "shows": "media",
+   "rules": {
+    "says": "Its logos and icons need TikTok's prior written permission.",
+    "url": "https://developers.tiktok.com/doc/getting-started-design-guidelines",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "com.zhiliaoapp.musically"
+   ]
+  },
+  {
+   "key": "spotify",
+   "name": "Spotify",
+   "kind": "generic",
+   "shows": "music",
+   "rules": {
+    "says": "Not read, or no sentence found that allows it (Spotify's guidelines cover apps that use its service); treated as not allowed.",
+    "url": "https://developer.spotify.com/documentation/design",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "com.spotify.music"
+   ]
+  },
+  {
+   "key": "snapchat",
+   "name": "Snapchat",
+   "kind": "generic",
+   "shows": "communication",
+   "rules": {
+    "says": "Not read, or no sentence found that allows it (Snap); treated as not allowed.",
+    "url": "https://www.snap.com/brand-guidelines",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "com.snapchat.android"
+   ]
+  },
+  {
+   "key": "google-keep",
+   "name": "Google Keep",
+   "kind": "generic",
+   "shows": "notes",
+   "rules": {
+    "says": "Don't imitate Google's logo or visual identity, product icons included.",
+    "url": "https://about.google/brand-resource-center/guidance/",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "com.google.android.keep"
+   ]
+  },
+  {
+   "key": "samsung-internet",
+   "name": "Samsung Internet",
+   "kind": "generic",
+   "shows": "internet",
+   "rules": {
+    "says": "Not read, or no sentence found that allows it (Samsung); treated as not allowed.",
+    "url": "https://www.samsung.com/",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "com.sec.android.app.sbrowser"
+   ]
+  },
+  {
+   "key": "google-calculator",
+   "name": "Google Calculator",
+   "kind": "generic",
+   "shows": "calculator",
+   "rules": {
+    "says": "Don't imitate Google's logo or visual identity, product icons included.",
+    "url": "https://about.google/brand-resource-center/guidance/",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "com.google.android.calculator"
+   ]
+  },
+  {
+   "key": "citrix-workspace",
+   "name": "Citrix Workspace",
+   "kind": "generic",
+   "shows": "remote_control",
+   "rules": {
+    "says": "Not read, or no sentence found that allows it (Citrix); treated as not allowed.",
+    "url": "https://www.citrix.com/about/legal/brand-guidelines/",
+    "read": "2026-12-26"
+   },
+   "winget": [
+    "Citrix.Workspace"
+   ],
+   "chocolatey": [
+    "citrix-workspace"
+   ],
+   "play": [
+    "com.citrix.Receiver"
+   ]
+  },
+  {
+   "key": "netflix",
+   "name": "Netflix",
+   "kind": "generic",
+   "shows": "media",
+   "rules": {
+    "says": "Not read, or no sentence found that allows it (its brand site is open to partners only); treated as not allowed.",
+    "url": "https://brand.netflix.com/",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "com.netflix.mediaclient"
+   ]
+  },
+  {
+   "key": "google-clock",
+   "name": "Google Clock",
+   "kind": "generic",
+   "shows": "utilities",
+   "rules": {
+    "says": "Don't imitate Google's logo or visual identity, product icons included.",
+    "url": "https://about.google/brand-resource-center/guidance/",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "com.google.android.deskclock"
+   ]
+  },
+  {
+   "key": "greenshot",
+   "name": "Greenshot",
+   "kind": "generic",
+   "shows": "graphics",
+   "rules": {
+    "says": "Its logo may not be used in other products without written permission.",
+    "url": "https://github.com/greenshot/greenshot",
+    "read": "2026-12-26"
+   },
+   "winget": [
+    "Greenshot.Greenshot"
+   ],
+   "chocolatey": [
+    "greenshot"
+   ]
+  },
+  {
+   "key": "link-to-windows",
+   "name": "Link to Windows",
+   "kind": "generic",
+   "shows": "utilities",
+   "rules": {
+    "says": "No logo, graphic or image from a Microsoft website may be copied or retransmitted unless Microsoft expressly permits it.",
+    "url": "https://learn.microsoft.com/en-us/legal/termsofuse",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "com.microsoft.appmanager"
+   ]
+  },
+  {
+   "key": "google-gemini",
+   "name": "Google Gemini",
+   "kind": "generic",
+   "shows": "ai",
+   "rules": {
+    "says": "Don't imitate Google's logo or visual identity, product icons included.",
+    "url": "https://about.google/brand-resource-center/guidance/",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "com.google.android.apps.bard"
+   ]
+  },
+  {
+   "key": "microsoft-word",
+   "name": "Microsoft Word",
+   "kind": "generic",
+   "shows": "office",
+   "rules": {
+    "says": "No logo, graphic or image from a Microsoft website may be copied or retransmitted unless Microsoft expressly permits it.",
+    "url": "https://learn.microsoft.com/en-us/legal/termsofuse",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "com.microsoft.office.word"
+   ]
+  },
+  {
+   "key": "signal",
+   "name": "Signal",
+   "kind": "generic",
+   "shows": "communication",
+   "rules": {
+    "says": "Only the unchanged logo, under strict rules for its size and surroundings; nothing similar to it.",
+    "url": "https://signal.org/brand/",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "org.thoughtcrime.securesms"
+   ]
+  },
+  {
+   "key": "linkedin",
+   "name": "LinkedIn",
+   "kind": "generic",
+   "shows": "communication",
+   "rules": {
+    "says": "Not read, or no sentence found that allows it (LinkedIn); treated as not allowed.",
+    "url": "https://brand.linkedin.com/policies",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "com.linkedin.android"
+   ]
+  },
+  {
+   "key": "autoruns",
+   "name": "Autoruns",
+   "kind": "generic",
+   "shows": "security",
+   "rules": {
+    "says": "No logo, graphic or image from a Microsoft website may be copied or retransmitted unless Microsoft expressly permits it.",
+    "url": "https://learn.microsoft.com/en-us/legal/termsofuse",
+    "read": "2026-12-26"
+   },
+   "winget": [
+    "Microsoft.Sysinternals.Autoruns"
+   ],
+   "chocolatey": [
+    "autoruns"
+   ]
+  },
+  {
+   "key": "microsoft-excel",
+   "name": "Microsoft Excel",
+   "kind": "generic",
+   "shows": "office",
+   "rules": {
+    "says": "No logo, graphic or image from a Microsoft website may be copied or retransmitted unless Microsoft expressly permits it.",
+    "url": "https://learn.microsoft.com/en-us/legal/termsofuse",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "com.microsoft.office.excel"
+   ]
+  },
+  {
+   "key": "google-earth",
+   "name": "Google Earth",
+   "kind": "generic",
+   "shows": "maps",
+   "rules": {
+    "says": "Don't imitate Google's logo or visual identity, product icons included.",
+    "url": "https://about.google/brand-resource-center/guidance/",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "com.google.earth"
+   ]
+  },
+  {
+   "key": "microsoft-powerpoint",
+   "name": "Microsoft PowerPoint",
+   "kind": "generic",
+   "shows": "office",
+   "rules": {
+    "says": "No logo, graphic or image from a Microsoft website may be copied or retransmitted unless Microsoft expressly permits it.",
+    "url": "https://learn.microsoft.com/en-us/legal/termsofuse",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "com.microsoft.office.powerpoint"
+   ]
+  },
+  {
+   "key": "samsung-health",
+   "name": "Samsung Health",
+   "kind": "generic",
+   "shows": "health",
+   "rules": {
+    "says": "Not read, or no sentence found that allows it (Samsung); treated as not allowed.",
+    "url": "https://www.samsung.com/",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "com.sec.android.app.shealth"
+   ]
+  },
+  {
+   "key": "wps-office",
+   "name": "WPS Office",
+   "kind": "generic",
+   "shows": "office",
+   "rules": {
+    "says": "Not read, or no sentence found that allows it (WPS); treated as not allowed.",
+    "url": "https://www.wps.com/",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "cn.wps.moffice_eng"
+   ]
+  },
+  {
+   "key": "google-wallet",
+   "name": "Google Wallet",
+   "kind": "generic",
+   "shows": "payment",
+   "rules": {
+    "says": "Don't imitate Google's logo or visual identity, product icons included.",
+    "url": "https://about.google/brand-resource-center/guidance/",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "com.google.android.apps.walletnfcrel"
+   ]
+  },
+  {
+   "key": "samsung-notes",
+   "name": "Samsung Notes",
+   "kind": "generic",
+   "shows": "notes",
+   "rules": {
+    "says": "Not read, or no sentence found that allows it (Samsung); treated as not allowed.",
+    "url": "https://www.samsung.com/",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "com.samsung.android.app.notes"
+   ]
+  },
+  {
+   "key": "capcut",
+   "name": "CapCut",
+   "kind": "generic",
+   "shows": "media",
+   "rules": {
+    "says": "Not read, or no sentence found that allows it (CapCut); treated as not allowed.",
+    "url": "https://www.capcut.com/",
+    "read": "2026-12-26"
+   },
+   "play": [
+    "com.lemon.lvoverseas"
+   ]
+  }
+ ]
+}

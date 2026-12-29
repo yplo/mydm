@@ -45,7 +45,7 @@ pe_machine() {
   off=$(od -An -tu4 -j60 -N4 "$1" | tr -d ' ')
   od -An -tx1 -j$((off + 4)) -N2 "$1" | awk '{print $2 $1}'
 }
-VERSION=${MDM_AGENT_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' "$SRC/server/Cargo.toml" | head -1)}
+. "$SRC/agent/packaging/version.sh"
 mkdir -p "$OUT"
 case "${VARIANT:-}" in
   "") msi="$OUT/mydm-agent-$VERSION-windows-$ARCH.msi" ;;

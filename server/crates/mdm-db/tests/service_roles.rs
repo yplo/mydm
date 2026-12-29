@@ -82,6 +82,101 @@ async fn row_level_security_binds_the_device_service(pool: PgPool) {
     assert_eq!(names().await, ["ours", "theirs"]);
 }
 
+/// Both services report the certificate they show, each instance with rows of its own; a service
+/// that stopped reporting disappears.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn services_report_their_certificates(pool: PgPool) {
+    use mdm_db::served_certs::{list, report, Fact, Place, DEVICE_API, FROM_CA, MQTT};
+    let (device, broker) = (as_device(&pool), as_broker(&pool));
+    let place = |service, host: &str| Place {
+        service,
+        host: host.into(),
+        address: "0.0.0.0:8443".into(),
+    };
+    let fact = |slot: &str, sha: Option<&str>, error: Option<&str>| Fact {
+        slot: slot.into(),
+        source: FROM_CA,
+        names: vec!["mdm.lan".into()],
+        issuer: None,
+        key_family: None,
+        sha256: sha.map(String::from),
+        valid_from: None,
+        not_after: None,
+        renews_at: None,
+        error: error.map(String::from),
+    };
+    let (a, b) = (place(DEVICE_API, "a"), place(DEVICE_API, "b"));
+    let both = [
+        fact("main", Some("11"), None),
+        fact("rsa", Some("22"), None),
+    ];
+    report(&device, A, &a, &both).await.unwrap();
+    report(&device, A, &b, &[fact("main", Some("33"), None)])
+        .await
+        .unwrap();
+    let waiting = [fact("main", None, Some("no CA"))];
+    report(&broker, A, &place(MQTT, "a"), &waiting)
+        .await
+        .unwrap();
+    let shown = || async {
+        let rows = list(&pool, A).await.unwrap();
+        rows.into_iter()
+            .map(|r| (r.service, r.host, r.sha256.unwrap_or_default()))
+            .collect::<Vec<_>>()
+    };
+    let row = |s: &str, h: &str, c: &str| (s.to_string(), h.to_string(), c.to_string());
+    let (a1, a2) = (row("device_api", "a", "11"), row("device_api", "a", "22"));
+    let (b1, m) = (row("device_api", "b", "33"), row("mqtt", "a", ""));
+    assert_eq!(shown().await, [a1.clone(), a2, b1.clone(), m]);
+
+    // An error keeps its first time and goes away with the next success; the certificate's own
+    // time starts again when it is replaced.
+    report(&broker, A, &place(MQTT, "a"), &waiting)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE served_certs SET error_since = error_since - interval '2 hours',
+                served_since = served_since - interval '2 hours'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    report(&broker, A, &place(MQTT, "a"), &waiting)
+        .await
+        .unwrap();
+    let mqtt = || async { list(&pool, A).await.unwrap().pop().unwrap() };
+    let old = chrono::Utc::now() - chrono::Duration::hours(1);
+    assert!(mqtt().await.error_since.unwrap() < old);
+    report(
+        &broker,
+        A,
+        &place(MQTT, "a"),
+        &[fact("main", Some("44"), None)],
+    )
+    .await
+    .unwrap();
+    let now = mqtt().await;
+    assert_eq!((now.error, now.error_since), (None, None));
+    assert!(now.served_since > old);
+
+    // The RSA chain went, and instance b stopped: hidden at once, deleted by the next report.
+    report(&device, A, &a, &both[..1]).await.unwrap();
+    sqlx::query(
+        "UPDATE served_certs SET reported_at = now() - interval '20 minutes' WHERE host = 'b'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let left = [a1, row("mqtt", "a", "44")];
+    assert_eq!(shown().await, left);
+    report(&device, A, &a, &both[..1]).await.unwrap();
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM served_certs")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, 2);
+}
+
 /// A migration that adds a table has to say whether `mdm-device` uses it.
 #[sqlx::test(migrator = "mdm_db::MIGRATOR")]
 async fn every_table_is_classified_for_the_device_role(pool: PgPool) {

@@ -59,12 +59,15 @@ fn setting_icon(setting_type: &str) -> &'static str {
         | "linux.apk_package"
         | "freebsd.pkg_package"
         | "linux.k3s_app"
+        | "windows.msix_app"
         | "windows.vm_guest_app" => "app",
         "desktop.web_app" | "desktop.device_sso" => "web",
+        "windows.shortcuts" => "bookmark",
         "desktop.app_upgrade"
         | "windows.updates"
         | "windows.update_source"
         | "windows.driver_updates"
+        | "windows.driver_cleanup"
         | "desktop.driver_package"
         | "freebsd.updates"
         | "mdm.install_plan" => "update",
@@ -82,7 +85,7 @@ fn setting_icon(setting_type: &str) -> &'static str {
         | "desktop.ransomware_protection"
         | "windows.security_policy"
         | "mdm.agent_protection" => "shield",
-        "desktop.network" | "mdm.network_recovery" => "network",
+        "desktop.network" | "mdm.network_recovery" | "windows.mapped_drives" => "network",
         "mdm.server_access" | "mdm.content_sources" => "server",
         "desktop.time" | "mdm.signed_time" | "mdm.update_schedule" | "mdm.agent_config" => "clock",
         "desktop.branding" => "picture",
@@ -605,6 +608,7 @@ fn setting_group(setting_type: &str) -> &'static str {
         "windows.updates"
         | "windows.update_source"
         | "windows.driver_updates"
+        | "windows.driver_cleanup"
         | "desktop.driver_package"
         | "freebsd.updates"
         | "mdm.update_schedule"
@@ -623,6 +627,7 @@ fn setting_group(setting_type: &str) -> &'static str {
         | "mdm.offline_codes" => "security",
         "desktop.ca_certificates" | "windows.code_signing_trust" => "certificates",
         "desktop.network"
+        | "windows.mapped_drives"
         | "mdm.network_recovery"
         | "mdm.server_access"
         | "mdm.content_sources"
@@ -725,7 +730,7 @@ fn app_sections(s: &Status, attention: &[&SettingStatus], fine: &[&SettingStatus
             // Its own picture where the store has it, else the one for apps of its kind.
             picture: Some(match l.store_id {
                 Some(id) => id.to_string(),
-                None => format!("kind:{}", store_icons::kind_for_app(l.name, None)),
+                None => format!("kind:{}", store_icons::picture_for_app(l.name, None).id()),
             }),
             label: l.name.to_string(),
             value,

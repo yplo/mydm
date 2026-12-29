@@ -132,6 +132,8 @@ pub struct Lookup {
     pub app_key: Option<String>,
     /// Only this feed (the package browser); `None` = every enabled feed, ranked.
     pub feed_id: Option<Uuid>,
+    /// Not a search: what each version of this tracked app changed (`results.releases`).
+    pub source_id: Option<Uuid>,
     /// Results to skip (paging in the browser).
     pub skip: i32,
     /// Only the feeds whose list the server doesn't hold.
@@ -146,7 +148,7 @@ pub struct Lookup {
     pub finished_at: Option<DateTime<Utc>>,
 }
 
-const LOOKUP_COLS: &str = "id, query, publisher, platform, app_key, feed_id, skip, live_only, status, results, error, requested_by, requested_at, finished_at";
+const LOOKUP_COLS: &str = "id, query, publisher, platform, app_key, feed_id, source_id, skip, live_only, status, results, error, requested_by, requested_at, finished_at";
 
 pub struct NewLookup<'a> {
     pub query: &'a str,
@@ -154,6 +156,7 @@ pub struct NewLookup<'a> {
     pub platform: Option<&'a str>,
     pub app_key: Option<&'a str>,
     pub feed_id: Option<Uuid>,
+    pub source_id: Option<Uuid>,
     pub skip: i32,
     pub live_only: bool,
 }
@@ -176,8 +179,8 @@ pub async fn request_lookup(
         return Ok(None);
     }
     let row: Lookup = sqlx::query_as(&format!(
-        "INSERT INTO feed_lookups (id, tenant_id, query, publisher, platform, app_key, requested_by, feed_id, skip, live_only)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING {LOOKUP_COLS}"
+        "INSERT INTO feed_lookups (id, tenant_id, query, publisher, platform, app_key, requested_by, feed_id, skip, live_only, source_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING {LOOKUP_COLS}"
     ))
     .bind(Uuid::now_v7())
     .bind(tenant_id)
@@ -189,6 +192,7 @@ pub async fn request_lookup(
     .bind(l.feed_id)
     .bind(l.skip)
     .bind(l.live_only)
+    .bind(l.source_id)
     .fetch_one(&mut *conn)
     .await?;
     sqlx::query("SELECT pg_notify('mdm_feed_lookup', $1)")
@@ -196,6 +200,27 @@ pub async fn request_lookup(
         .execute(&mut *conn)
         .await?;
     Ok(Some(row))
+}
+
+/// The newest question about the release notes of a tracked app that waits or was answered since
+/// `since`; answers are kept for a day ([`prune_lookups`]).
+pub async fn release_lookup(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    source_id: Uuid,
+    since: DateTime<Utc>,
+) -> sqlx::Result<Option<Lookup>> {
+    sqlx::query_as(&format!(
+        "SELECT {LOOKUP_COLS} FROM feed_lookups
+          WHERE tenant_id = $1 AND source_id = $2
+            AND (status = 'pending' OR (status = 'done' AND finished_at > $3))
+          ORDER BY requested_at DESC LIMIT 1"
+    ))
+    .bind(tenant_id)
+    .bind(source_id)
+    .bind(since)
+    .fetch_optional(pool)
+    .await
 }
 
 pub async fn lookup(pool: &PgPool, tenant_id: Uuid, id: Uuid) -> sqlx::Result<Option<Lookup>> {

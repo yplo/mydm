@@ -22,6 +22,12 @@ describe("single sign-on form", () => {
     const b = ssoBody({ ...f, graph_tenant_id: " 0000-tid ", maps: [...f.maps, { group: " ", role: "read_only" }] });
     expect(b).toMatchObject({ subject_mode: "entra_oid", roles_claim: "app_roles", graph_tenant_id: "0000-tid", graph_base_url: "https://graph.microsoft.us", role_mappings: [{ group: "IT", role: "admin" }] });
   });
+  it("keeps how MyDM proves itself, the client secret unless saved otherwise", () => {
+    expect(ssoBody(ssoForm(null, "")).client_auth).toBe("client_secret");
+    const p = { issuer: "https://i", client_id: "c", redirect_uri: "https://m/cb", groups_claim: "groups", role_mappings: [] };
+    expect(ssoBody(ssoForm({ ...p, client_auth: "private_key_jwt" }, "")).client_auth).toBe("private_key_jwt");
+    expect(ssoBody(ssoForm(p, "")).client_auth).toBe("client_secret");
+  });
   it("falls back to the defaults for cleared fields", () => {
     const b = ssoBody({ ...ssoForm(null, ""), roles_claim: " ", graph_base_url: "", groups_claim: "" });
     expect(b).toMatchObject({ roles_claim: "roles", graph_base_url: "https://graph.microsoft.com", groups_claim: "groups" });

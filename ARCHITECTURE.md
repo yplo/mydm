@@ -345,14 +345,15 @@ Routes per service and path area. Every route with its methods, handler and perm
 | `mdm-api` | `/api/v1/agent-updates` | 7 | `agent_updates` |
 | `mdm-api` | `/api/v1/api-tokens` | 2 | `tokens` |
 | `mdm-api` | `/api/v1/app-control` | 9 | `app_control` |
+| `mdm-api` | `/api/v1/app-downloads` | 4 | `app_downloads` |
 | `mdm-api` | `/api/v1/app-feeds` | 6 | `app_updates`, `app_discovery`, `feed_order` |
 | `mdm-api` | `/api/v1/app-lists` | 15 | `app_control`, `allowed_files`, `trace_learning` |
-| `mdm-api` | `/api/v1/app-templates` | 3 | `app_templates` |
-| `mdm-api` | `/api/v1/app-updates` | 27 | `app_discovery`, `app_updates`, `app_dependencies`, `app_family` |
+| `mdm-api` | `/api/v1/app-templates` | 6 | `app_templates`, `own_app_templates` |
+| `mdm-api` | `/api/v1/app-updates` | 28 | `app_discovery`, `app_updates`, `app_dependencies`, `app_family` |
 | `mdm-api` | `/api/v1/approval-rules` | 2 | `update_approvals` |
-| `mdm-api` | `/api/v1/apps` | 21 | `apps`, `app_bulk`, `archive_apps`, `play`, `provenance`, `allowed_files`, `app_family`, `app_block`, `app_force`, `app_approve` |
+| `mdm-api` | `/api/v1/apps` | 22 | `apps`, `app_bulk`, `archive_apps`, `play`, `app_outcomes`, `provenance`, `allowed_files`, `app_family`, `app_block`, `app_force`, `app_approve` |
 | `mdm-api` | `/api/v1/audit` | 1 | `tokens` |
-| `mdm-api` | `/api/v1/auth` | 8 | `oidc`, `saml`, `accounts`, `settings` |
+| `mdm-api` | `/api/v1/auth` | 10 | `oidc`, `saml`, `cli_signin`, `accounts`, `settings` |
 | `mdm-api` | `/api/v1/backups` | 2 | `backups` |
 | `mdm-api` | `/api/v1/blocked-addresses` | 2 | `bans` |
 | `mdm-api` | `/api/v1/boot` | 20 | `boot`, `boot_folder`, `boot_import` |
@@ -367,7 +368,8 @@ Routes per service and path area. Every route with its methods, handler and perm
 | `mdm-api` | `/api/v1/dashboard` | 1 | `dashboard` |
 | `mdm-api` | `/api/v1/deployments` | 3 | `deployments` |
 | `mdm-api` | `/api/v1/device-groups` | 9 | `handlers`, `pacing`, `user_sync`, `scripts`, `policy`, `effective`, `compliance_actions`, `app_templates` |
-| `mdm-api` | `/api/v1/devices` | 49 | `handlers`, `end_users`, `password_resets`, `signin_factors`, `user_sync`, `reconnect`, `replace`, `locations`, `server_access`, `ransomware`, `policy`, `effective`, `readiness`, `device_setup`, `helm_apps`, `device_names`, `vault`, `scripts`, `admin_access`, `usb_control`, `app_control`, `provenance`, `compliance_actions`, `boot` |
+| `mdm-api` | `/api/v1/devices` | 51 | `handlers`, `end_users`, `password_resets`, `signin_factors`, `user_sync`, `reconnect`, `erase`, `replace`, `locations`, `server_access`, `ransomware`, `policy`, `effective`, `readiness`, `device_setup`, `driver_cleanup`, `helm_apps`, `device_names`, `vault`, `scripts`, `admin_access`, `usb_control`, `app_control`, `provenance`, `compliance_actions`, `boot` |
+| `mdm-api` | `/api/v1/directory-groups` | 1 | `directory_groups` |
 | `mdm-api` | `/api/v1/drivers` | 12 | `drivers`, `driver_packages` |
 | `mdm-api` | `/api/v1/edges` | 2 | `sites` |
 | `mdm-api` | `/api/v1/end-users` | 11 | `end_users`, `user_groups`, `signin_factors`, `user_sync`, `sso` |
@@ -381,21 +383,23 @@ Routes per service and path area. Every route with its methods, handler and perm
 | `mdm-api` | `/api/v1/ingest` | 2 | `ingest` |
 | `mdm-api` | `/api/v1/installed-apps` | 9 | `apps`, `app_icons`, `app_discovery`, `installed_match`, `app_removal` |
 | `mdm-api` | `/api/v1/inventory` | 1 | `handlers` |
-| `mdm-api` | `/api/v1/key-manifests` | 4 | `policy`, `releases` |
+| `mdm-api` | `/api/v1/key-encryption` | 1 | `kek_rewrap` |
+| `mdm-api` | `/api/v1/key-manifests` | 5 | `policy`, `releases` |
+| `mdm-api` | `/api/v1/key-requests` | 3 | `key_approval` |
 | `mdm-api` | `/api/v1/key-setup` | 1 | `key_setup` |
-| `mdm-api` | `/api/v1/keys` | 4 | `policy` |
+| `mdm-api` | `/api/v1/keys` | 5 | `policy`, `resign` |
 | `mdm-api` | `/api/v1/location-sites` | 2 | `locations` |
 | `mdm-api` | `/api/v1/locations` | 1 | `locations` |
-| `mdm-api` | `/api/v1/me` | 8 | `accounts`, `tokens`, `roles`, `impersonate` |
+| `mdm-api` | `/api/v1/me` | 11 | `accounts`, `tokens`, `roles`, `impersonate`, `cli_signin` |
 | `mdm-api` | `/api/v1/nac` | 2 | `compliance_actions` |
 | `mdm-api` | `/api/v1/naming-rules` | 4 | `naming` |
-| `mdm-api` | `/api/v1/oidc` | 1 | `oidc` |
+| `mdm-api` | `/api/v1/oidc` | 6 | `oidc`, `oidc_client_key` |
 | `mdm-api` | `/api/v1/openapi.json` | 1 | `lib` |
-| `mdm-api` | `/api/v1/os-updates` | 7 | `os_updates`, `os_catalog` |
+| `mdm-api` | `/api/v1/os-updates` | 9 | `os_updates`, `os_catalog`, `os_update_files`, `catalog_policies` |
 | `mdm-api` | `/api/v1/package-jobs` | 3 | `package_jobs` |
 | `mdm-api` | `/api/v1/permissions` | 1 | `roles` |
 | `mdm-api` | `/api/v1/pki` | 8 | `pki` |
-| `mdm-api` | `/api/v1/policies` | 9 | `policy`, `policy_drafts`, `effective`, `stacks` |
+| `mdm-api` | `/api/v1/policies` | 10 | `policy`, `policy_drafts`, `all_groups`, `effective`, `stacks` |
 | `mdm-api` | `/api/v1/policy-stacks` | 1 | `stacks` |
 | `mdm-api` | `/api/v1/policy-templates` | 4 | `policy`, `stacks` |
 | `mdm-api` | `/api/v1/ransomware` | 1 | `ransomware` |
@@ -404,6 +408,7 @@ Routes per service and path area. Every route with its methods, handler and perm
 | `mdm-api` | `/api/v1/removal-requests` | 4 | `removal_requests` |
 | `mdm-api` | `/api/v1/removal-tools` | 2 | `removal_tools` |
 | `mdm-api` | `/api/v1/replacements` | 5 | `replace` |
+| `mdm-api` | `/api/v1/role-requests` | 3 | `role_approval` |
 | `mdm-api` | `/api/v1/roles` | 3 | `roles` |
 | `mdm-api` | `/api/v1/saml` | 8 | `saml` |
 | `mdm-api` | `/api/v1/scripts` | 11 | `scripts` |
@@ -451,6 +456,7 @@ Routes per service and path area. Every route with its methods, handler and perm
 | `mdm-device` | `/device/v1/credentials` | 3 | `vault` |
 | `mdm-device` | `/device/v1/edge-reports` | 1 | `edge` |
 | `mdm-device` | `/device/v1/enroll` | 3 | `lib`, `signin` |
+| `mdm-device` | `/device/v1/erase` | 2 | `erase` |
 | `mdm-device` | `/device/v1/factors` | 4 | `factors` |
 | `mdm-device` | `/device/v1/install-plans` | 1 | `install_plans` |
 | `mdm-device` | `/device/v1/inventory` | 2 | `lib` |
@@ -461,7 +467,7 @@ Routes per service and path area. Every route with its methods, handler and perm
 | `mdm-device` | `/device/v1/offline-secret` | 1 | `sync` |
 | `mdm-device` | `/device/v1/password-resets` | 1 | `password_resets` |
 | `mdm-device` | `/device/v1/ransomware` | 1 | `ransomware` |
-| `mdm-device` | `/device/v1/recover` | 4 | `recover`, `time` |
+| `mdm-device` | `/device/v1/recover` | 6 | `recover`, `erase`, `time` |
 | `mdm-device` | `/device/v1/removal-request` | 1 | `removal` |
 | `mdm-device` | `/device/v1/reports` | 1 | `sync` |
 | `mdm-device` | `/device/v1/script-runs` | 1 | `scripts` |
@@ -715,7 +721,7 @@ Every setting type (one schema in `schema/settings/`), the agent code that appli
 | Setting type | Platforms | Applied by | Server side (`mdm-api`) |
 | --- | --- | --- | --- |
 | `android.app_control@1` | Android | Android `DpcBackend`, `Labels` | `app_control` |
-| `android.applications@1` | Android | Android `DpcBackend`, `InstallSource`, `StoreAppIcons`, `StoreHistory`, `Labels`, `StoreActivity` | `app_arch`, `app_details`, `app_discovery`, `app_force`, `app_removal`, `app_updates`, `store_requests`, `training` |
+| `android.applications@1` | Android | Android `DpcBackend`, `InstallSource`, `StoreHistory`, `Labels`, `StoreActivity` | `app_arch`, `app_details`, `app_discovery`, `app_force`, `app_removal`, `app_updates`, `store_requests`, `training` |
 | `android.branding@1` | Android | Android `DpcBackend`, `Labels` | `policy`, `setup` |
 | `android.ca_certificate@1` | Android | Android `DpcBackend`, `Labels` | `cert_names`, `cert_trust`, `default_policies` |
 | `android.compliance_profile@1` | Android | Android `DpcBackend`, `Labels` | schema validation only |
@@ -735,7 +741,7 @@ Every setting type (one schema in `schema/settings/`), the agent code that appli
 | `android.work_profile@1` | Android | Android `DpcBackend`, `Labels` | schema validation only |
 | `desktop.app_control@1` | Windows, Linux | Rust agent `app_control/mod.rs` (`AppControl`) | `app_control` |
 | `desktop.app_upgrade@1` | Windows, Linux | Rust agent `plugins/applications.rs` (`AppUpgrade`) | `app_arch`, `app_details`, `app_discovery`, `app_removal`, `app_updates`, `store_requests` |
-| `desktop.applications@1` | Windows, Linux | Rust agent `plugins/applications.rs` (`Applications`) | `app_arch`, `app_details`, `app_discovery`, `app_removal`, `app_updates`, `store_requests`, `training` |
+| `desktop.applications@1` | Windows, Linux | Rust agent `plugins/applications.rs` (`Applications`) | `app_arch`, `app_details`, `app_discovery`, `app_removal`, `app_updates`, `apps`, `store_requests`, `training` |
 | `desktop.branding@1` | Windows, Linux | Rust agent `plugins/branding.rs` (`Branding`) | `policy`, `setup` |
 | `desktop.ca_certificates@1` | Windows, Linux, Freebsd | Rust agent `plugins/ca_certificates.rs` (`CaCertificates`) | `cert_names`, `cert_trust`, `default_policies` |
 | `desktop.compliance_profile@1` | Windows, Linux, Freebsd | Rust agent `compliance_profile.rs` (`ComplianceProfile`) | schema validation only |
@@ -751,7 +757,7 @@ Every setting type (one schema in `schema/settings/`), the agent code that appli
 | `desktop.serial_console@1` | Windows, Linux | Rust agent `plugins/serial_console.rs` (`SerialConsolePlugin`) | schema validation only |
 | `desktop.signin_factor@1` | Windows, Linux, Freebsd | Rust agent `plugins/signin_factor.rs` (`SigninFactor`) | schema validation only |
 | `desktop.startup_install@1` | Windows, Linux | Rust agent `store_restart.rs` (`StoreRestartPlugin`) | schema validation only |
-| `desktop.store_app@1` | Windows, Linux | Rust agent `plugins/applications.rs` (`StoreApps`) | `app_arch`, `app_details`, `app_discovery`, `app_removal`, `app_updates`, `store_requests` |
+| `desktop.store_app@1` | Windows, Linux | Rust agent `plugins/applications.rs` (`StoreApps`) | `app_arch`, `app_details`, `app_discovery`, `app_removal`, `app_updates`, `own_app_templates`, `store_requests` |
 | `desktop.temporary_admin@1` | Windows, Linux | Rust agent `admin_access.rs` (`TemporaryAdmin`) | `setup` |
 | `desktop.time@1` | Windows, Linux, Freebsd | Rust agent `plugins/time.rs` (`Time`) | schema validation only |
 | `desktop.usb_control@1` | Windows, Linux | Rust agent `usb_control/mod.rs` (`UsbControl`) | `policy`, `usb_control` |
@@ -799,16 +805,20 @@ Every setting type (one schema in `schema/settings/`), the agent code that appli
 | `windows.archive_app@1` | Windows | Rust agent `plugins/archive_apps.rs` (`ArchiveApps`) | `app_arch`, `app_details`, `app_discovery`, `app_removal`, `app_updates`, `policy`, `store_requests`, `training` |
 | `windows.bitlocker@1` | Windows | Rust agent `bitlocker.rs` (`BitLocker`) | schema validation only |
 | `windows.code_signing_trust@1` | Windows | Rust agent `plugins/ca_certificates.rs` (`CodeSigningTrust`) | `agent_settings`, `codesign` |
+| `windows.driver_cleanup@1` | Windows | Rust agent `driver_store.rs` (`DriverCleanup`) | schema validation only |
 | `windows.driver_updates@1` | Windows | Rust agent `plugins/driver_updates.rs` (`DriverUpdates`) | `drivers` |
 | `windows.group_policy@1` | Windows | Rust agent `plugins/group_policy.rs` (`GroupPolicy`) | schema validation only |
 | `windows.kiosk@1` | Windows | Rust agent `plugins/kiosk.rs` (`WindowsKiosk`) | schema validation only |
+| `windows.mapped_drives@1` | Windows | Rust agent `plugins/mapped_drives.rs` (`MappedDrives`) | schema validation only |
+| `windows.msix_app@1` | Windows | Rust agent `plugins/msix_apps.rs` (`MsixApps`) | `app_arch`, `app_details`, `app_discovery`, `app_removal`, `app_updates`, `apps`, `policy`, `store_requests`, `training` |
 | `windows.pinned_apps@1` | Windows | Rust agent `plugins/pinned_apps.rs` (`PinnedApps`) | schema validation only |
 | `windows.registry@1` | Windows | Rust agent `plugins/registry.rs` (`Registry`) | schema validation only |
 | `windows.remove_apps@1` | Windows | Rust agent `plugins/remove_apps.rs` (`RemoveApps`) | `app_removal`, `removal_tools` |
 | `windows.security_policy@1` | Windows | Rust agent `plugins/security_policy.rs` (`SecurityPolicy`) | schema validation only |
 | `windows.service@1` | Windows | Rust agent `plugins/services.rs` (`Services`) | `policy` |
+| `windows.shortcuts@1` | Windows | Rust agent `plugins/shortcuts.rs` (`Shortcuts`) | schema validation only |
 | `windows.update_source@1` | Windows | Rust agent `plugins/update_source.rs` (`UpdateSource`) | `agent_settings`, `windows_update` |
-| `windows.updates@1` | Windows | Rust agent `plugins/windows_updates.rs` (`WindowsUpdates`) | `updates` |
+| `windows.updates@1` | Windows | Rust agent `plugins/windows_updates.rs` (`WindowsUpdates`) | `catalog_policies`, `updates` |
 | `windows.vm_guest_app@1` | Windows | Rust agent `plugins/applications.rs` (`VmGuestApp`) | `app_arch`, `app_details`, `app_discovery`, `app_removal`, `app_updates`, `store_requests` |
 <!-- plugins:end -->
 

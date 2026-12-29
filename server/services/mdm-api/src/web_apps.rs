@@ -170,7 +170,7 @@ pub async fn get(State(st): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<
     Ok(with_etag(w))
 }
 
-fn if_match(headers: &HeaderMap) -> ApiResult<Option<i64>> {
+pub(crate) fn if_match(headers: &HeaderMap) -> ApiResult<Option<i64>> {
     let Some(v) = headers.get(header::IF_MATCH) else {
         return Ok(None);
     };

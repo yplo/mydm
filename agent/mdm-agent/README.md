@@ -67,6 +67,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `device_sso.rs` | Silent single sign-on, the agent's part (contract §41; docs/design/identity-sso-and-sign-in-security.md, "Silent SSO on managed devices (device-bound)" and "The OS sign-in starts the SSO session"). |
 | `discovery.rs` | The signed discovery document (docs/contracts/v1.md §8; docs/design/versioned-apis-and-backward-compatibility.md "Discovery"). |
 | `disk_encryption.rs` | Disk encryption and pre-boot authentication (docs/contracts/v1.md §22; setting `mdm.disk_encryption@1`, rules in `mdm_core::disk_encryption`). |
+| `driver_store.rs` | Removing driver packages Windows no longer needs (`windows.driver_cleanup@1` and the command `driver_cleanup`; docs/design/driver-cleanup.md, docs/contracts/v1.md §76). |
 | `drivers.rs` | Hardware for driver updates (PLAN.md, "Driver updates from Windows Update"): present Plug and Play devices on Windows with their hardware and compatible IDs and the driver each uses, reported as the inventory section `pnp_devices`. |
 | `drivers_unix.rs` | Hardware for driver updates on Linux and FreeBSD (docs/design/driver-updates-on-every-platform.md): PCI and USB devices with the ID the kernel matches drivers by, the kernel module bound to each, the package that installed that module and … |
 | `ebpf/boot.rs` | Turning BPF LSM on at boot (`desktop.app_control@1` `linux.ebpf_boot`, docs/design/linux-enforcement-with-ebpf.md "Turning BPF LSM on"): `bpf` is added to the kernel's `lsm=` list, keeping every module that runs now in its order, through … |
@@ -74,6 +75,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `ebpf/engine.rs` | Loading the BPF LSM programs with Aya, their self-test, and the maps the agent fills (docs/design/linux-enforcement-with-ebpf.md, "Build spec"). |
 | `ebpf/mod.rs` | eBPF on Linux (docs/design/linux-enforcement-with-ebpf.md, "Build spec"): what the kernel supports (inventory section `kernel_security`), and the BPF LSM programs of `agent/mdm-ebpf`: loaded once, proven to run, then fed by the agent: … |
 | `elevate.rs` | Windows: the program a pending administrator prompt is for, and starting a program elevated as a user without their password (`desktop.temporary_admin@1` `uac_tile`, the Ask IT tile; docs/contracts/v1.md §18, PLAN.md "Temporary admin … |
+| `erase.rs` | Erasing this computer on a signed `wipe` (docs/contracts/v1.md §53, docs/design/erase-windows-and-linux-devices.md). |
 | `fido_hid.rs` | The security keys plugged into this machine, opened as FIDO HID devices (usage page 0xF1D0) for `mdm_core::fido` (contract §35.9): `/dev/hidraw*` on Linux, HID device paths on Windows (the agent runs as SYSTEM, which Windows lets open FIDO … |
 | `fwupd.rs` | Talking to fwupd on Linux (docs/design/linux-firmware-updates-fwupd.md): the inventory section `firmware`, installing one file, fwupd's own sources, and the book of what this agent wrote. |
 | `games.rs` | Inventory section `games` (docs/design/games-inventory.md): what Steam, Epic Games, GOG and the Xbox app have installed. |
@@ -93,13 +95,19 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `net.rs` | HTTPS to the device API (PLAN.md, "Agent core": pinning, mTLS). |
 | `netcheck.rs` | The network troubleshooter on Windows, Linux and FreeBSD (docs/design/network-troubleshooter.md; rules in `mdm_core::netcheck`): diagnostics, and a ladder that relaxes MyDM's own settings one step at a time until MyDM answers. |
 | `network.rs` | Network changes (docs/design/messaging-and-push-mqtt.md, "Retry early"): new Wi-Fi, a cable plugged in, a VPN coming up. |
+| `network_boot.rs` | Starting this computer from the network once, for an approved reinstall (command `network_boot_once`, docs/contracts/v1.md). |
+| `network_boot_tests.rs` | — |
+| `overwrite.rs` | What Windows' own reset leaves behind when a computer is erased (docs/contracts/v1.md §53, docs/design/erase-windows-and-linux-devices.md "What the reset leaves"). |
 | `password_reset.rs` | Remote password reset on Windows and Linux (docs/design/remote-unlock-and-password-reset.md; docs/contracts/v1.md §40). |
 | `pe.rs` | `mdm-agent pe-install`: the Windows half of a network install, run inside Windows PE (PLAN.md, Network boot installs and recovery (PXE): Answer files per OS). |
 | `plugins/admin_templates.rs` | `windows.admin_templates@1`: Administrative Template policies by name (docs/contracts/v1.md §16; PLAN.md, "Windows group policy without a domain"). |
 | `plugins/agent_config.rs` | `mdm.agent_config@1`: the agent's own numbers (poll interval, backoff). |
 | `plugins/applications.rs` | `desktop.applications@1`: install, update or remove one application from a package in the content store (PLAN.md, Plugins: apps; README phase 5 exit test "install a catalog app"). |
+| `plugins/applications/by_hand.rs` | Copies of an app that MyDM didn't install: someone installed them by hand, or something else did. |
 | `plugins/applications/components.rs` | What an app needs, installed before it (`mdm.components` of the app setting types, docs/design/app-dependencies.md): the Visual C++ runtime, .NET and other packages the server put into the app's own signed setting, in the order to install … |
 | `plugins/applications/package_set.rs` | Linux apps that bring what they need (`mdm.package_sets`, docs/design/app-dependencies.md "Linux packages"): the server sends, per distribution release, every package the app may need. |
+| `plugins/applications/registered.rs` | What an EXE installer really wrote under Apps and features, where a feed only knows the package's title and version (docs/design/app-lifecycle-and-internal-app-store.md, "What an installer registers"). |
+| `plugins/applications/registered_tests.rs` | Tests of `registered`: catalog apps whose installer registers another name or version. |
 | `plugins/applications/scope.rs` | Whom a Windows app is installed for: everyone, one person, or only the system account (docs/design/install-scope-mismatch.md, contract §70). |
 | `plugins/archive_apps.rs` | `windows.archive_app@1`: apps that come as a zip file or a single program (docs/design/archive-apps-and-script-packages.md). |
 | `plugins/branding.rs` | `desktop.branding@1`: the organisation's images on Windows and Linux (PLAN.md, "Branding images"): desktop wallpaper, lock screen, a Windows screensaver, a Linux boot splash and the Windows "About" logo and support details. |
@@ -116,7 +124,9 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `plugins/helm_release.rs` | `linux.helm_release@1`: upgrades a Helm app somebody installed on this device's cluster to the approved chart and keeps its settings (docs/design/helm-and-container-updates.md, "Helm apps"). |
 | `plugins/k3s.rs` | `linux.k3s@1` and `linux.k3s_app@1`: a single-node Kubernetes (k3s) on a Linux device and Helm charts on it (docs/design/container-hosts-and-build-runners.md). |
 | `plugins/kiosk.rs` | `windows.kiosk@1` and `linux.kiosk@1` (PLAN.md, "User sign-in on enrolled devices and kiosk hardening": kiosk hardening and templates). |
+| `plugins/mapped_drives.rs` | `windows.mapped_drives@1` (docs/design/windows-group-policy-without-a-domain.md, contract §74). |
 | `plugins/mod.rs` | Setting plugins (PLAN.md, "Everything is a plugin"). |
+| `plugins/msix_apps.rs` | `windows.msix_app@1`: MSIX and APPX packages and bundles, for everyone on the PC (docs/design/msix-apps.md). |
 | `plugins/network.rs` | `desktop.network@1`: Wi-Fi and wired 802.1X networks in the ONC shape (PLAN.md, Plugins: Wi-Fi and wired 802.1X). |
 | `plugins/password.rs` | `desktop.password@1`: local account password and lockout rules. |
 | `plugins/pinned_apps.rs` | `windows.pinned_apps@1`: the apps pinned to the taskbar (policy template "Remove preinstalled apps", so removed apps don't stay pinned there). |
@@ -129,6 +139,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `plugins/serial_console.rs` | `desktop.serial_console@1`: the machine's console on a serial port (docs/contracts/v1.md §49.5, docs/design/virtual-machine-guests.md), so Proxmox VE's `qm terminal` or a console server shows the boot menu, the kernel's messages and a … |
 | `plugins/server_access.rs` | `mdm.server_access@1`: keeping the device able to reach MyDM (docs/design/server-access-policy.md). |
 | `plugins/services.rs` | `windows.service@1`: one Windows service per setting (contract §26.1; PLAN.md, Windows service hardening). |
+| `plugins/shortcuts.rs` | `windows.shortcuts@1` (docs/design/windows-group-policy-without-a-domain.md, contract §74): shortcuts on everyone's desktop and in everyone's Start menu, written by the service into the folders for all users, where only administrators can … |
 | `plugins/signin_factor.rs` | `desktop.signin_factor@1` on Linux and Windows. |
 | `plugins/sysctl.rs` | `linux.sysctl@1`: kernel parameters in `/etc/sysctl.d/90-mydm-<id>.conf`, loaded at once. |
 | `plugins/systemd_units.rs` | `linux.systemd_unit@1`: one systemd unit per setting (contract §52; docs/design/linux-systemd-units.md). |
@@ -139,6 +150,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `plugins/vm_tools.rs` | `linux.vm_guest_tools@1`: the hypervisor's guest tools on a virtual machine (docs/contracts/v1.md §49.3, docs/design/virtual-machine-guests.md). |
 | `plugins/web_apps.rs` | `desktop.web_app@1` (docs/contracts/v1.md §28.4; PLAN.md "Web apps as installable apps"): a web site from the catalogue installed as an app. |
 | `plugins/windows_updates.rs` | `windows.updates@1`: offline update scan against Microsoft's catalog and installs of approved updates **through the Windows Update channel** (PLAN.md, "Windows updates from the WSUS catalog"; README phase 7 spikes "offline scan and … |
+| `pnp_nodes.rs` | Every device Windows knows, connected or not, with the driver packages its record names (docs/design/driver-cleanup.md). |
 | `progress.rs` | How far the agent got with each package it is fetching or installing, by SHA-256 (PLAN.md, "Progress and notifications on devices"). |
 | `protection.rs` | Protecting MyDM's own Windows service (contract §26.2; PLAN.md, Windows service hardening, part B). |
 | `provenance.rs` | Where the apps on this device came from (inventory section `app_provenance`, docs/design/app-provenance-tracing.md). |
@@ -158,7 +170,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `selfremove.rs` | Unenroll with self-uninstall (README phase 5, Remote actions): after the unenroll command has undone every setting, cleared the state and been acknowledged, the agent removes its own package. |
 | `server_trust.rs` | Following the server's root CA when it is replaced (contract §50, docs/design/root-ca-rotation.md): a verified list's roots are trusted at once, beside those held. |
 | `service.rs` | Running as a system service: a systemd unit on Linux, an rc.d script run under daemon(8) on FreeBSD (docs/design/freebsd-agent.md), a Windows service (LocalSystem, automatic start, restarted on failure) on Windows. |
-| `shortcut.rs` | Windows shortcuts (`.lnk`) for web apps (docs/contracts/v1.md §28.4): the Shell's own `IShellLinkW`, with the AppUserModelID set through its property store so the app's window can group under its own taskbar icon. |
+| `shortcut.rs` | Windows shortcuts (`.lnk`) for web apps (docs/contracts/v1.md §28.4) and `windows.shortcuts@1` (§74): the Shell's own `IShellLinkW`, with the AppUserModelID, where there is one, set through its property store so the app's window can group … |
 | `signin.rs` | User sign-in with a MyDM account (PLAN.md, "User sign-in on enrolled devices and kiosk hardening"; `mdm_core::user_signin`). |
 | `signin_broker.rs` | `mydm-agent enroll --signin`: enrollment for the person who signs in through the sign-in broker (contract §34; docs/design/identity-sso-and-sign-in-security.md, "Device enrollment"). |
 | `signin_factors.rs` | Second factors at the OS sign-in, the device's part (contract §35; docs/design/identity-sso-and-sign-in-security.md, "Second factors at the OS sign-in", "Lost factors and recovery"). |
@@ -174,6 +186,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `sync.rs` | One sync round (docs/contracts/v1.md §5–7), the Rust twin of the Android `SyncEngine`: verify every envelope against the trust store, refuse downgrades and replays, keep only policies an accepted group manifest references by hash, merge, … |
 | `sys.rs` | The operating system as plugins see it: files, commands and (on Windows) the registry. |
 | `tray_start.rs` | The tray icon on every device with a desktop (owner, 15 Dec 2026; agent/README.md "Tray icon"). |
+| `tray_watch.rs` | Brings the tray back when it stops (agent/README.md "Tray icon"): every half minute the service looks which signed-in desktops have one, and starts it again as the person, without administrator rights, through [`crate::tray_start`]. |
 | `uninstall_guard.rs` | What the agent checks before it runs a program's own uninstaller as SYSTEM (docs/design/remove-installed-apps.md): only administrators may change the program, its folder, the folders above it and its uninstall entry; then it starts the … |
 | `update.rs` | Signed self-update with rollback (README phase 5; docs/contracts/v1.md §14). |
 | `usb_control/linux.rs` | Linux USB control watcher (contract §59.3): kernel uevents from a netlink socket (no libudev, no udev daemon needed) start a look at the devices present; a look every 30 seconds covers a socket that can't be opened or a missed event. |

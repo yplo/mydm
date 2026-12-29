@@ -21,6 +21,7 @@ use anyhow::{bail, Context, Result};
 use chrono::{DateTime, Utc};
 use mdm_core::envelope::Envelope;
 use mdm_core::release::{self, AgentRelease};
+use mdm_core::updates;
 use mdm_core::Platform;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -71,6 +72,8 @@ pub fn new_version(st: &mut State, version: &str) -> bool {
     st.etag = None;
     st.inventory_at = None;
     st.discovery_at = None;
+    // The older agent stored the key manifest without the roles it didn't know: read it again.
+    st.manifest_again = st.trust.has_unknown_roles();
     crate::compliance_profile::force(&mut st.applied, None);
     true
 }
@@ -219,7 +222,9 @@ pub async fn check(
         // Built into the device image: updated by the image's OTA, never by itself.
         return Ok(None);
     }
-    let resp = client.get("/device/v1/agent-release", None).await?;
+    let resp = client
+        .get("/device/v1/agent-release?publisher=1", None)
+        .await?;
     if resp.status == reqwest::StatusCode::NO_CONTENT
         || resp.status == reqwest::StatusCode::NOT_FOUND
     {
@@ -227,36 +232,31 @@ pub async fn check(
     }
     #[derive(Deserialize)]
     struct Body {
-        envelope: Envelope,
+        #[serde(default)]
+        envelope: Option<Envelope>,
         #[serde(default)]
         envelopes: Vec<Envelope>,
+        #[serde(default)]
+        publisher: Option<updates::PublisherOffer>,
     }
     let b: Body = resp.ok()?.json()?;
-    let candidates = if b.envelopes.is_empty() {
-        vec![b.envelope]
+    let signed = if b.envelopes.is_empty() {
+        b.envelope.into_iter().collect()
     } else {
         b.envelopes
     };
     let (flavour, os) = (flavour(sys), os_identity());
+    let (candidates, refused) =
+        verified(&st.trust, st.tenant_id, &signed, b.publisher.as_ref(), now);
     // Newest first: the first verified release with a package for this flavour and OS.
-    let mut refused = None;
-    let mut chosen = None;
-    let mut mine = None;
-    for env in &candidates {
-        match release::open(&st.trust, env, st.tenant_id, now) {
-            Ok(r) => {
-                if let Some(p) = wanted(&r, &st.update.failed, &flavour, &os) {
-                    chosen = Some((r.clone(), p.clone()));
-                    break;
-                }
-                // The release this agent came from also lists the desktops' own apps.
-                if r.version == AGENT_VERSION {
-                    mine = Some(r);
-                }
-            }
-            Err(e) => refused = Some(e),
-        }
-    }
+    let chosen = candidates
+        .iter()
+        .find_map(|r| wanted(r, &st.update.failed, &flavour, &os).map(|p| (r.clone(), p.clone())));
+    // The release this agent came from also lists the desktops' own apps.
+    let mine = candidates
+        .iter()
+        .find(|r| r.version == AGENT_VERSION)
+        .cloned();
     let Some((r, pkg)) = chosen else {
         if let Some(e) = refused {
             tracing::warn!(error = %e, "an agent release was refused");
@@ -311,7 +311,12 @@ pub async fn check(
         files.push(fetch(client, &d, name, p, &r.version).await?);
     }
     let _ = std::fs::remove_file(d.join("result"));
-    start(sys, state_dir, &files, &pkg.flavour, &r.version)?;
+    // The script closes the trays: they stay closed until it is done.
+    crate::tray_watch::hold(true);
+    if let Err(e) = start(sys, state_dir, &files, &pkg.flavour, &r.version) {
+        crate::tray_watch::hold(false);
+        return Err(e);
+    }
     st.update.pending = Some(Pending {
         from: AGENT_VERSION.into(),
         to: r.version.clone(),
@@ -321,6 +326,39 @@ pub async fn check(
         "updating the agent {AGENT_VERSION} -> {}",
         r.version
     )))
+}
+
+/// Every release of the answer that this device may trust, newest first: those signed with a
+/// release key, and the versions named for it from an index signed by a publisher key of its key
+/// manifest (contract §14.1). Also the last reason one was refused.
+fn verified(
+    trust: &mdm_core::envelope::TrustStore,
+    tenant_id: uuid::Uuid,
+    signed: &[Envelope],
+    publisher: Option<&updates::PublisherOffer>,
+    now: DateTime<Utc>,
+) -> (Vec<AgentRelease>, Option<String>) {
+    let mut refused = None;
+    let mut out = vec![];
+    for env in signed {
+        match release::open(trust, env, tenant_id, now) {
+            Ok(r) => out.push(r),
+            Err(e) => refused = Some(e.to_string()),
+        }
+    }
+    if let Some(p) = publisher {
+        match updates::open_index_trusted(trust, p.index.as_bytes(), &p.signature, now) {
+            Ok((idx, _)) => out.extend(
+                p.versions
+                    .iter()
+                    .filter_map(|v| updates::index_release(&idx, v, tenant_id)),
+            ),
+            Err(e) => refused = Some(e.to_string()),
+        }
+    }
+    // Stable: of one version, the signed release comes first.
+    out.sort_by_key(|r| std::cmp::Reverse(release::parse_version(&r.version)));
+    (out, refused)
 }
 
 /// Download a package of a signed release into `d`, checked against its hash and size there.
@@ -522,7 +560,7 @@ function Log($m) {{ Add-Content -Path (Join-Path $d 'update.log') -Value ("{{0}}
 Copy-Item $exe (Join-Path $d 'rollback-bin.exe') -Force
 $start = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
 Start-Sleep -Seconds 5
-# The tray runs from the install folder in each user session; it comes back at the next sign-in.
+# The tray runs from the install folder in each user session; the new agent starts it again.
 Get-Process mydm-tray, mdm-tray -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 $code = 1618
 for ($i = 0; $i -lt 60 -and $code -eq 1618; $i++) {{
@@ -634,6 +672,77 @@ mod tests {
             max_version: None,
         }];
         assert!(wanted(&r, &[], "deb-x86_64", &os).is_none());
+    }
+
+    /// Only what the key manifest's keys signed, newest first, and only the versions named.
+    #[test]
+    fn publisher_versions_need_the_manifest_key() {
+        use mdm_core::envelope::{b64, KeyManifest, ManifestKey, TrustStore, KEY_MANIFEST_FORMAT};
+        use mdm_core::keys::{KeyRole, KeyStatus};
+        let now = Utc::now();
+        let key = ed25519_dalek::SigningKey::from_bytes(&[5; 32]);
+        let mut trust = TrustStore::new(uuid::Uuid::nil(), vec![]);
+        trust.manifest = Some(KeyManifest {
+            format: KEY_MANIFEST_FORMAT.into(),
+            tenant_id: uuid::Uuid::nil(),
+            version: 1,
+            issued_at: now,
+            trust_roots: vec![],
+            keys: vec![ManifestKey {
+                kid: "publisher-1-x".into(),
+                role: KeyRole::Publisher,
+                alg: "ed25519".into(),
+                public_key: b64(key.verifying_key().as_bytes()),
+                status: KeyStatus::Next,
+                valid_from: now,
+                valid_until: now + chrono::Duration::days(1),
+            }],
+            revoked: vec![],
+            require_algs: vec![],
+        });
+        let pkg = |c: &str| serde_json::json!([{"flavour": "deb-x86_64", "sha256": c.repeat(64), "size": 1, "url": "x"}]);
+        let index = serde_json::json!({
+            "format": "agent_index@1", "serial": 1, "published_at": now,
+            "expires_at": now + chrono::Duration::days(1),
+            "agents": [{"version": "98.0.0", "packages": pkg("a")},
+                       {"version": "99.0.0", "packages": pkg("b")},
+                       {"version": "99.1.0", "packages": pkg("c")}],
+        })
+        .to_string();
+        let offer = |index: String, k: &ed25519_dalek::SigningKey| updates::PublisherOffer {
+            signature: updates::sign_index(index.as_bytes(), "index-1", k),
+            index,
+            versions: vec!["98.0.0".into(), "99.0.0".into(), "97.0.0".into()],
+        };
+        let versions = |o: &updates::PublisherOffer| {
+            let (r, refused) = verified(&trust, uuid::Uuid::nil(), &[], Some(o), now);
+            (
+                r.into_iter().map(|r| r.version).collect::<Vec<_>>(),
+                refused.is_some(),
+            )
+        };
+        let good = offer(index.clone(), &key);
+        assert_eq!(
+            versions(&good),
+            (vec!["99.0.0".to_string(), "98.0.0".into()], false)
+        );
+        let forged = offer(
+            index.clone(),
+            &ed25519_dalek::SigningKey::from_bytes(&[6; 32]),
+        );
+        assert_eq!(versions(&forged), (vec![], true));
+        // One changed package hash under the good signature.
+        let mut changed = good;
+        changed.index = index.replace(&"b".repeat(64), &"d".repeat(64));
+        assert_eq!(versions(&changed), (vec![], true));
+        // An unsigned envelope, as the server keeps them, is never taken.
+        let env: Envelope = serde_json::from_value(serde_json::json!({
+            "format": "unsigned", "type": "agent_release", "kid": "publisher-1-x",
+            "payload": "", "sig": "",
+        }))
+        .unwrap();
+        let (r, refused) = verified(&trust, uuid::Uuid::nil(), &[env], None, now);
+        assert!(r.is_empty() && refused.is_some());
     }
 
     #[test]

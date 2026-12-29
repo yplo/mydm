@@ -52,6 +52,9 @@ Some files in this repository are not MyDM's own work and keep their own licence
 example the Material Symbols icons (android/app/NOTICE-material-symbols.txt, Apache-2.0),
 the kiosk launcher forked from AOSP Launcher3 (android/launcher3/upstream/ and
 android/launcher3-icons/upstream/, Apache-2.0, android/launcher3/NOTICE.txt),
+the logos of other projects in schema/app-logos/ (each with its own licence and source in
+schema/app-logos/THIRD-PARTY.md; the licence texts are in schema/app-logos/licences/; the
+icons MyDM drew after an app's icon are listed there too, and may show their owners' trademarks),
 the empty Start layout from Win11Debloat (agent/mdm-agent/assets/, MIT), the publishers'
 signing keys in schema/feeds/keys/, Microsoft's root certificates in schema/drivers/roots/,
 the Linux Vendor Firmware Service's root certificates in schema/firmware/roots/

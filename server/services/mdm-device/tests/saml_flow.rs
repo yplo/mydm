@@ -6,7 +6,8 @@
 //! XML and from a metadata address, the signed AuthnRequest, the ACS with role mapping, refusals
 //! (tampering, unmapped groups, an answer to another request, a reused login), step-up with
 //! ForceAuthn and AuthnInstant, MyDM's signing key rotation, the metadata refresh with a new
-//! identity provider certificate, the replay cache and RLS on it.
+//! identity provider certificate, the replay cache and RLS on it, and encrypted assertions
+//! (accepted, offered in the metadata, required, and across a key change).
 
 use axum::{
     body::Body,
@@ -17,7 +18,7 @@ use axum::{
 use base64::Engine;
 use http_body_util::BodyExt;
 use mdm_core::DEFAULT_TENANT_ID;
-use mdm_saml::test_idp::{Issue, TestIdp};
+use mdm_saml::test_idp::{Encryption, Issue, TestIdp};
 use serde_json::{json, Value};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use std::io::Read;
@@ -562,4 +563,139 @@ async fn custom_role_mapping(opts: PgPoolOptions, connect: PgConnectOptions) {
     )
     .await;
     assert_eq!(s, StatusCode::CONFLICT, "{v}");
+}
+
+/// Encrypted assertions (design, "Encrypted assertions"): opened with MyDM's key whatever the
+/// setting, its certificate offered only when asked, plain ones refused only when required, and
+/// answers to the old key still open while it is retiring.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn encrypted_assertions(opts: PgPoolOptions, connect: PgConnectOptions) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let idp = TestIdp::new(IDP_ENTITY, IDP_SSO);
+    let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
+    let app = mdm_api::router(
+        mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()]).with_kek(kek),
+    );
+    let configure = |encryption: Option<&str>| {
+        let mut b = json!({"metadata_xml": idp.metadata(), "sp_entity_id": SP, "acs_url": ACS,
+            "role_mappings": [{"group": "mdm-admins", "role": "admin"}]});
+        if let Some(e) = encryption {
+            b["assertion_encryption"] = json!(e);
+        }
+        let app = app.clone();
+        async move {
+            let (s, v, _, _) = call(&app, Method::PUT, "/api/v1/saml", Some(ADMIN), Some(b)).await;
+            (s, v["provider"]["assertion_encryption"].clone())
+        }
+    };
+    let metadata = || async {
+        call(&app, Method::GET, "/api/v1/saml/metadata", None, None)
+            .await
+            .3
+    };
+    let key_step = |path: &'static str| {
+        let app = app.clone();
+        async move {
+            let uri = format!("/api/v1/saml/sp-keys/{path}");
+            let (s, v, _, _) = call(&app, Method::POST, &uri, Some(ADMIN), None).await;
+            assert_eq!(s, StatusCode::OK, "{v}");
+        }
+    };
+
+    assert_eq!(configure(None).await, (StatusCode::OK, json!("accept")));
+    assert_eq!(configure(Some("maybe")).await.0, StatusCode::BAD_REQUEST);
+    let md = metadata().await;
+    assert!(!md.contains("use=\"encryption\""), "{md}");
+    let der = |b64: &str| {
+        base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .unwrap()
+    };
+    let old = der(&sp_certificates(&md)[0]);
+    let sealed_to = |cert: &[u8]| {
+        let e = Encryption::to(cert);
+        move |rid: &str| Issue {
+            encrypt: Some(e),
+            ..issue(rid)
+        }
+    };
+
+    // Opened without any setting, plain ones too.
+    let (s, _, body) = sign_in(&app, &idp, sealed_to(&old)).await;
+    assert_eq!(s, StatusCode::SEE_OTHER, "{body}");
+    assert_eq!(sign_in(&app, &idp, issue).await.0, StatusCode::SEE_OTHER);
+
+    // To somebody else's key: the usual refusal page, and the one audit reason.
+    let (s, _, page) = sign_in(&app, &idp, sealed_to(&idp.cert_der)).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let other = TestIdp::new(IDP_ENTITY, IDP_SSO);
+    let (_, _, unsigned) = sign_in(&app, &other, issue).await;
+    assert_eq!(page, unsigned, "outside, every refusal looks the same");
+    // Encrypting is no proof of origin.
+    let (s, _, _) = sign_in(&app, &idp, |rid| Issue {
+        sign_assertion: false,
+        ..sealed_to(&old)(rid)
+    })
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let reasons: Vec<String> = sqlx::query_scalar(
+        "SELECT detail->>'reason' FROM audit_log WHERE action = 'saml.response_refused' ORDER BY id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        reasons[0],
+        "the encrypted assertion can't be opened with MyDM's keys"
+    );
+
+    // Offered: the active certificate, for encryption too. Left out of a request, it stays.
+    assert_eq!(
+        configure(Some("offer")).await,
+        (StatusCode::OK, json!("offer"))
+    );
+    assert_eq!(configure(None).await.1, "offer");
+    let md = metadata().await;
+    assert_eq!(md.matches("use=\"encryption\"").count(), 1);
+    assert_eq!(der(sp_certificates(&md).last().unwrap()), old);
+    assert_eq!(sign_in(&app, &idp, issue).await.0, StatusCode::SEE_OTHER);
+
+    // Required: a plain answer is refused.
+    assert_eq!(
+        configure(Some("require")).await,
+        (StatusCode::OK, json!("require"))
+    );
+    assert_eq!(sign_in(&app, &idp, issue).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(
+        sign_in(&app, &idp, sealed_to(&old)).await.0,
+        StatusCode::SEE_OTHER
+    );
+
+    // A key change: the metadata offers the new key once it is active, and the old one opens
+    // answers until it is retired.
+    key_step("next").await;
+    let md = metadata().await;
+    assert_eq!(der(sp_certificates(&md).last().unwrap()), old);
+    key_step("saml-sp-2/activate").await;
+    let md = metadata().await;
+    let new = der(sp_certificates(&md).last().unwrap());
+    assert_ne!(new, old);
+    for cert in [&old, &new] {
+        assert_eq!(
+            sign_in(&app, &idp, sealed_to(cert)).await.0,
+            StatusCode::SEE_OTHER
+        );
+    }
+    key_step("saml-sp-1/retire").await;
+    assert_eq!(
+        sign_in(&app, &idp, sealed_to(&old)).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        sign_in(&app, &idp, sealed_to(&new)).await.0,
+        StatusCode::SEE_OTHER
+    );
 }

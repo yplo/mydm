@@ -37,6 +37,7 @@ Linux), hand changes are put back, and enforcement continues offline.
   - [Guest tools on Linux](#guest-tools-on-linux)
   - [Guest tools on Windows](#guest-tools-on-windows)
   - [Serial console](#serial-console)
+- [Network drives and shortcuts](#network-drives-and-shortcuts)
 - [Business hours and update timing](#business-hours-and-update-timing)
   - [Ask before updates and restarts](#ask-before-updates-and-restarts)
 - [Managing](#managing)
@@ -246,6 +247,13 @@ On Windows an agent update closes the tray for a moment, because Windows can't r
 program. The updated agent starts it again for everyone who is signed in, unless **MyDM Tray** is
 switched off under Startup apps. Agents up to 26.12.19 left it closed until the next sign-in.
 
+When Explorer or the Linux panel crashes or restarts, the icon comes back within half a minute. If the
+tray itself stops, the agent starts it again after a minute or two, in that person's session and
+without administrator rights. A tray that keeps stopping is tried five times, with longer waits, and
+then left alone until the next sign-in. It stays closed for someone who chose **Hide until next
+sign-in**, or who switched **MyDM Tray** off under Startup apps (on Linux, in the desktop's autostart
+settings).
+
 Clicking it opens a menu with the status, the last sync, a **Settings** list with each setting's
 state, **Sync now** and **Device status…** (device ID, policy revision, agent version, and the
 details of any setting that needs attention, to read out to the help desk). Users get a
@@ -354,10 +362,10 @@ Each has the store's [**History**](APP-STORE.md#history) page and **Restart now*
 
 ![The History page on GNOME (sample data)](images/linux-gnome-store-history.png)
 
-The wallpaper in the pictures below comes from the demo policy (`desktop.branding@1`), which sets it on
-GNOME, Cinnamon and MATE, and on KDE Plasma at the next sign-in. The Plasma pictures were taken
-before MyDM set its wallpaper. The step-by-step pictures of GNOME and KDE Plasma show the MyDM window
-as a page, as it opens where the desktop's own app isn't installed.
+The green hills in the pictures below are drawn by the console's image
+generator; `desktop.branding@1` sets such a wallpaper on GNOME, Cinnamon and MATE, and on KDE Plasma at
+the next sign-in. These pictures show sample data. The step-by-step pictures of Rocky Linux and Cinnamon
+show the MyDM window as a page, as it opens where the desktop's own app isn't installed.
 
 Ubuntu with GNOME (AppIndicator extension):
 
@@ -374,6 +382,10 @@ KDE Plasma:
 ![The MyDM tray menu on KDE Plasma, with helpdesk details](images/linux-kde-tray-menu.png)
 
 ![The tray menu, Device status and Settings on KDE Plasma, step by step](images/linux-kde-tray.gif)
+
+Xfce:
+
+![The tray menu, Device status and Settings on Xfce, step by step](images/linux-xfce-tray.gif)
 
 Cinnamon:
 
@@ -436,7 +448,7 @@ the store shows.
 
 ![The web store in an Edge app window on Windows 11, with Team Notes installed](images/windows-11-web-store.png)
 
-![The same web store served by the tray on Ubuntu 24.04, with the apps of the demo policies](images/linux-web-store.png)
+![The same web store served by the tray on Ubuntu 24.04, with sample apps](images/linux-web-store.png)
 
 Installing an app on Linux, step by step (Ubuntu GNOME; the icons follow the desktop in use):
 
@@ -446,13 +458,17 @@ On KDE Plasma the install also shows as a job with a progress bar:
 
 ![Open App Store, Install, and the app is installed on KDE Plasma](images/linux-kde-store-install.gif)
 
+On Xfce:
+
+![Open App Store, Install, and the app is installed on Xfce](images/linux-xfce-store-install.gif)
+
 On Cinnamon:
 
 ![Open App Store, Install, and the app is installed on Cinnamon](images/linux-cinnamon-store-install.gif)
 
-Rocky Linux is offered only the .rpm packages (here Firefox, the demo's only one):
+Rocky Linux is offered only packages it can install (.rpm):
 
-![Open App Store, Install, and Firefox is installed on Rocky Linux GNOME](images/linux-rocky-store-install.gif)
+![Open App Store, Install, and the app is installed on Rocky Linux GNOME](images/linux-rocky-store-install.gif)
 
 #### Unapproved apps
 
@@ -973,6 +989,33 @@ Add **Serial console** (`desktop.serial_console@1`) to see the boot menu, the st
 
 Where the system drive is encrypted, the question for its passphrase stays on the screen unless you set **Main console** to the serial port. While BitLocker protects the Windows drive the agent leaves the boot configuration alone, since a change could make BitLocker ask for the recovery key. Physical computers are skipped unless you turn **Virtual machines only** off.
 
+## Network drives and shortcuts
+
+Two settings for Windows replace what a domain's Group Policy Preferences do. Add them to a policy like any other setting.
+
+**Network drives** (`windows.mapped_drives@1`) connects shared folders to drive letters for everyone who signs in:
+
+- For each drive give a letter (D to Z), the address (`\\files.example.com\team`, or a folder below the share) and, if you like, the name Explorer shows. Letters late in the alphabet are least likely to be in use.
+- The MyDM tray connects the drives a few seconds after the person signs in, with the person's own Windows sign-in. MyDM never stores, asks for or sends a password. If the server needs another account, people save it once themselves under **Control Panel → Credential Manager → Windows Credentials**.
+- A letter that a disk or the person's own network drive already uses is left alone; the setting then shows **Pending** and names the letter.
+- A server that doesn't answer is tried again, at least every quarter of an hour. One that refuses the sign-in is tried once an hour at first, then less often, so nobody's account gets locked. The device stays compliant in both cases, and the setting's detail names the letters.
+- **Keep connected** is on by default: a drive somebody disconnects comes back. Off, it is connected once per sign-in.
+- When you remove a drive from the policy it is disconnected as soon as no file on it is open. Windows never remembers the drives, so they are gone at the latest when the person signs out.
+- Programs started as administrator don't see the drives: Windows gives them a sign-in of their own.
+- Windows signs in to the servers you name by itself, so name only servers you trust.
+
+**Shortcuts** (`windows.shortcuts@1`) puts shortcuts on everyone's desktop, in the Start menu, or both:
+
+| **Opens** | What happens |
+| --- | --- |
+| A program, file or folder on the PC, such as `C:\Program Files\App\app.exe` | The shortcut appears once it is there, for example when the app has been installed. A program can get arguments; everyone can read them, so never put a password there |
+| A file or folder on a share, such as `\\files.example.com\team\Handbook.pdf` | Explorer opens it as the person. Give the share's address also when the share has a drive letter |
+| A web address starting with `https://` | The default browser opens it. To give a web site its own window and taskbar icon, use a [web app](WEB-APPS.md) instead |
+
+A shortcut that was changed or deleted is put back. One of the same name that MyDM didn't make is never replaced: the setting then shows **Failed**, and you choose another name. Removing the setting deletes only the shortcuts MyDM made.
+
+Unenrolling a PC removes both. Older agents report the settings as unsupported, which counts as compliant.
+
 ## Business hours and update timing
 
 Add **Update schedule** (`mdm.update_schedule@1`) to a policy to choose when devices may install app, Windows, driver and agent updates and restart ([design](design/business-hours-and-activity-aware-updates.md)):
@@ -1021,6 +1064,8 @@ Add these settings to a policy (Policies page) and assign it to the device's gro
 | `windows.driver_updates@1` | Driver updates approved on the **Driver updates** page, installed from MyDM only where the PC has hardware the driver fits and an older driver (by the drivers' dates, not their version numbers), never over a driver from the maker's own installer ([how it decides](DRIVER-UPDATES.md#which-drivers-get-replaced)); rolled back from the same page. Drivers you **Offer** instead show in the tray's **App store** on those PCs, as an update of the driver in use, and install when the user picks them. Kept by the server in a policy per group (`Drivers: <group>`): you don't add it yourself. Windows Update stops installing drivers on its own | - |
 | `windows.remove_apps@1` | Removes preinstalled or unwanted apps: Store apps for every user and for new users, and desktop programs (OneDrive, Microsoft 365 / Office) through their silent uninstallers; removes them again if they come back | Removed apps are not reinstalled |
 | `windows.pinned_apps@1` | Sets the apps pinned to the taskbar for every user at their next sign-in, so removed apps don't stay pinned (Windows unpins removed apps from Start by itself), and with **Unpin everything from Start** empties Start once for every existing user and for new users, including the LinkedIn, WhatsApp and Get Started placeholders; users can still pin and unpin afterwards | - |
+| `windows.mapped_drives@1` | Shared folders on drive letters for everyone who signs in ([more](#network-drives-and-shortcuts)) | - |
+| `windows.shortcuts@1` | Shortcuts on everyone's desktop and in the Start menu ([more](#network-drives-and-shortcuts)) | - |
 | `windows.registry@1` | Any HKLM value; restored when dropped | - |
 | `mdm.agent_config@1` | How often the agent syncs | Same |
 | `desktop.credential_rotation@1` | Rotating password for the built-in Administrator or a named local admin; can disable the built-in Administrator once the named one works | Same for root or a named sudo account |
@@ -1195,9 +1240,17 @@ installer (Mozilla's Firefox MSI), so their product code never shows up: the age
 the install added under Apps and features ("Mozilla Firefox (x64 en-US)") and finds the app by that name
 from then on. When it can't tell which entry is the app's, it reports that the MSI registered no product,
 doesn't run that package again, and waits for the **Installed name** (`display_name`) in the setting. The agent downloads the package once, checks the hash, keeps a copy so it can reinstall it with the
-server unreachable, and installs it silently. If someone uninstalls it, the next sync puts it back. With
+server unreachable, and installs it silently. For an EXE the agent also compares Apps and features before
+and after the install, and keeps the name and version of the entry the app added: that is what it looks for
+from then on, what counts as the package's version, and what a removal takes. When it can't tell the entry,
+the report names what the installer added, so you can set the **Installed name**; the same installer runs
+again after a day, or at once when you change the setting. If someone uninstalls it, the next sync puts it back. With
 **Uninstall when this setting is removed**, dropping the setting (or unenrolling) removes what the agent
-installed. A .deb or .rpm gets its dependencies from the device's own repositories: the agent
+installed. Finding an app is more generous than removing one: "Mozilla Firefox (en-US)" also finds
+"Mozilla Firefox (x64 en-US)", and "Python 3.14" finds "Python 3.14.11 (64-bit)", but neither is removed
+under the shorter name, since it could be another version or edition. A setting that should remove the app
+then reports "found under a similar name, not removed" with the name Windows shows: set **Installed name**
+to that to remove it. A .deb or .rpm gets its dependencies from the device's own repositories: the agent
 installs a .deb with `apt-get` and an .rpm with `dnf`, `yum` (RHEL and CentOS 7, Amazon Linux 2)
 or `zypper` (openSUSE, SLES), and falls back to `dpkg` or `rpm` only where there is no package
 manager.

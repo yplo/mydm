@@ -19,6 +19,7 @@
 
 mod activity;
 mod factors;
+mod hidden;
 mod icon;
 mod info;
 mod poll;
@@ -32,6 +33,8 @@ mod sync_runner;
 mod classic;
 #[cfg(windows)]
 mod crisp;
+#[cfg(any(windows, test))]
+mod drives;
 #[cfg(windows)]
 mod info_win;
 #[cfg(unix)]

@@ -73,6 +73,8 @@ variables:
   - .gitlab-ci.yml
   - console/**/*
   - schema/**/*
+  # Read by console/src/keyEncryption.test.tsx.
+  - server/crates/mdm-db/src/sealed.rs
 
 # The mdm image: everything deploy/Containerfile copies.
 .changes-image: &changes-image
@@ -141,6 +143,9 @@ rust:
     CARGO_INCREMENTAL: "0"
     CARGO_PROFILE_DEV_DEBUG: line-tables-only
     CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    # A fixed version: with the commit's (ui/assets/version.rs) the cached agent and desktop apps
+    # would be built again for every push.
+    MDM_AGENT_VERSION: "0.1.0"
     # Enough history to find the merge request's base (or the push's previous commit); without
     # it scripts/ci-affected.py checks the whole workspace.
     GIT_DEPTH: "100"
@@ -159,7 +164,10 @@ rust:
     # migrations never race to create it.
     - apt-get update -qq && apt-get install -y -qq --no-install-recommends postgresql-client >/dev/null
     - psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE ROLE mdm_app NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE'
-    - cargo test $PKGS --locked
+    # Two crates at a time: mdm-api alone needs 2.9 GB to compile and its tests another 2.3 GB, and
+    # with four at a time this runner's VM (8 GB) ran out of memory (28 Dec 2026). Only the build is
+    # limited, not the tests. GitHub's runner has more memory and doesn't need this.
+    - cargo test $PKGS --locked -j2
 
 android:
   stage: test
@@ -251,6 +259,8 @@ copyright:
     # FEATURES.md and OPERATING-SYSTEMS.md from docs/os-support.json, checked against the agents.
     - python3 scripts/os-support.py --check
     - python3 scripts/md-toc.py --check
+    # Every kind of key in the code has a row in the rotation drill's table.
+    - python3 scripts/check-key-drill.py
 
 # The agent's BPF LSM programs (agent/mdm-ebpf, nightly Rust and bpf-linker): agent/dist/mdm-ebpf.o,
 # which agent-packages-linux embeds in the x86_64 and aarch64 agents (feature `ebpf`). Without it

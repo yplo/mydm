@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
-// Desktop package import: what the console shows and suggests for an uploaded MSI or EXE.
+// Desktop package import: what the console shows and suggests for an uploaded MSI, EXE or MSIX package.
 import { t } from "./i18n";
 
 export type PkgInfo = {
@@ -14,6 +14,7 @@ export type PkgInfo = {
   architecture?: string;
   install_scope?: "machine" | "user" | "dual";
   installer?: "nsis" | "inno" | "wix-burn";
+  msix?: { kind: "package" | "bundle" | "framework"; package_family_name: string; signer: string; needs: { package_family_name: string; min_version?: string }[] };
 };
 
 export const MSI_SCOPE: Record<string, string> = {

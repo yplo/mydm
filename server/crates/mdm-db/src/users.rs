@@ -82,6 +82,22 @@ pub async fn get(pool: &PgPool, tenant_id: Uuid, id: Uuid) -> sqlx::Result<Optio
     .await
 }
 
+/// The account, locked until the transaction ends.
+pub async fn lock(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    id: Uuid,
+) -> sqlx::Result<Option<User>> {
+    sqlx::query_as(&format!(
+        "SELECT {UCOLS} FROM admin_users
+          WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL FOR UPDATE"
+    ))
+    .bind(tenant_id)
+    .bind(id)
+    .fetch_optional(conn)
+    .await
+}
+
 pub async fn by_username(
     pool: &PgPool,
     tenant_id: Uuid,
@@ -238,6 +254,28 @@ pub async fn other_owners(
     .fetch_all(conn)
     .await?;
     Ok(ids.len())
+}
+
+/// Whether an enabled Owner account can sign in with its password (the emergency account is looked
+/// up by itself). `security_keys`: the console takes them; without that, an account that must use
+/// its key can't get in.
+pub async fn owner_can_sign_in(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    security_keys: bool,
+) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM admin_users u
+          WHERE u.tenant_id = $1 AND u.role = 'owner' AND NOT u.break_glass
+            AND u.disabled_at IS NULL AND u.deleted_at IS NULL
+            AND ($2 OR NOT u.require_phishing_resistant OR NOT EXISTS (
+                SELECT 1 FROM user_factors f
+                 WHERE f.user_id = u.id AND f.kind = 'webauthn' AND f.confirmed)))",
+    )
+    .bind(tenant_id)
+    .bind(security_keys)
+    .fetch_one(pool)
+    .await
 }
 
 /// End every console session of a local account (after a role, scope, password or state change:

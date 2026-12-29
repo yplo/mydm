@@ -12,9 +12,12 @@ test-idp = []
 
 [dependencies]
 thiserror.workspace = true
+aes.workspace = true
+aes-gcm.workspace = true
 quick-xml.workspace = true
 rsa.workspace = true
 p256.workspace = true
+sha1.workspace = true
 sha2.workspace = true
 base64.workspace = true
 flate2.workspace = true

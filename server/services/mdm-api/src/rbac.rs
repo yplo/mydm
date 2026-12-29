@@ -11,8 +11,8 @@
 //! Callers today: the bootstrap admin tokens (role Owner) and API tokens (`mdmapi_…`, stored as a
 //! scheme-prefixed hash, with a role, optional device-group scope, expiry and revocation) and the
 //! sessions of OIDC users and local accounts, all resolved to the same `Principal`. A role is
-//! built-in ([`Role`]) or made by an Owner (`custom:<slug>`, [`CallerRole`], `roles.rs`). Four-eyes
-//! approval of role changes comes later.
+//! built-in ([`Role`]) or made by an Owner (`custom:<slug>`, [`CallerRole`], `roles.rs`). With
+//! the setting `roles.two_admin` a second Owner approves changes of roles (`role_approval.rs`).
 
 use axum::http::Method;
 use serde::Serialize;
@@ -353,6 +353,9 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         | "/api/v1/me/roles"
         | "/api/v1/me/preferences"
         | "/api/v1/me/impersonation" => "session",
+        "/api/v1/me/command-line"
+        | "/api/v1/me/command-line/requests/{code}"
+        | "/api/v1/me/command-line/sessions/{id}" => "session",
         "/api/v1/users/{id}/impersonate" | "/api/v1/impersonation/accounts" => "user.impersonate",
         "/api/v1/sites" | "/api/v1/sites/{id}" | "/api/v1/sites/{id}/edges" => {
             if get {
@@ -428,12 +431,14 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         | "/api/v1/inventory/changes"
         | "/api/v1/devices/{id}/apps"
         | "/api/v1/devices/{id}/app-provenance"
+        | "/api/v1/apps/{id}/outcomes"
         | "/api/v1/apps/{id}/provenance"
         | "/api/v1/apps/{id}/usual-origin"
         | "/api/v1/apps/{id}/files"
         | "/api/v1/devices/{id}/reports"
         | "/api/v1/devices/{id}/effective-policy"
         | "/api/v1/devices/{id}/install-plan"
+        | "/api/v1/devices/{id}/erase"
         | "/api/v1/devices/{id}/helm-apps"
         | "/api/v1/devices/{id}/readiness" => "device.view",
                 "/api/v1/devices/{id}/replace/preview" => "device.view",
@@ -455,6 +460,8 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         | "/api/v1/devices/{id}/ransomware/incidents/{incident_id}/reopen"
         | "/api/v1/devices/{id}/ransomware/actions" => "ransomware.manage",
         "/api/v1/devices/{id}/setup" => "device.setup",
+        // Whoever decides which drivers devices get also decides which go.
+        "/api/v1/devices/{id}/driver-cleanup" => "app.update.approve",
         "/api/v1/devices/{id}/rename" => "device.command",
         // The handlers also check device.command and the caller's group scope.
         "/api/v1/naming-rules" if get => "group.view",
@@ -577,6 +584,14 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         }
         "/api/v1/policies/{id}/versions" | "/api/v1/policies/{id}/draft/publish" => "policy.publish",
         "/api/v1/policies/{id}/setting-history" => "policy.view",
+        // On every device group; the handler refuses callers limited to some groups.
+        "/api/v1/policies/{id}/all-groups" => {
+            if get {
+                "policy.view"
+            } else {
+                "group.assign"
+            }
+        }
         // Stacked policies (docs/design/policy-stacking.md). Refreshing publishes only when asked,
         // and the handler then also checks policy.publish.
         "/api/v1/policies/{id}/dependencies" | "/api/v1/policy-templates/{id}/dependencies" => {
@@ -668,11 +683,17 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
                 "key.manage"
             }
         }
-        "/api/v1/keys/{kid}/activate"
+        "/api/v1/keys/unsigned" => "key.view",
+        // Key operations waiting for a second admin (`key_approval.rs`).
+        "/api/v1/key-requests" => "key.view",
+        "/api/v1/key-requests/{id}/approve"
+        | "/api/v1/key-requests/{id}/deny"
+        | "/api/v1/keys/{kid}/activate"
         | "/api/v1/keys/{kid}/retire"
         | "/api/v1/keys/{kid}/revoke"
         | "/api/v1/key-manifests/trust-roots"
-        | "/api/v1/key-manifests/offline-keys" => "key.manage",
+        | "/api/v1/key-manifests/offline-keys"
+        | "/api/v1/key-manifests/publisher-keys" => "key.manage",
         "/api/v1/agent-releases/signed" => {
             if get {
                 "app.view"
@@ -774,6 +795,8 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         "/api/v1/app-updates/versions" | "/api/v1/app-updates/sources/{id}/dependencies" => {
             "app.view"
         }
+        // A POST, since staging asks the feed; it changes nothing.
+        "/api/v1/app-updates/sources/{id}/releases" => "app.view",
         "/api/v1/app-updates/sources/{id}/dependencies/track" => "app.feed.manage",
         "/api/v1/app-updates/sources/{id}/versions/{version}/scans" => "app.view",
         "/api/v1/store-requests" => "app.view",
@@ -822,12 +845,22 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         | "/api/v1/os-updates/products"
         | "/api/v1/os-updates/{update_id}" => "app.view",
         "/api/v1/os-updates/import" | "/api/v1/os-updates/files" => "app.update.approve",
-        // Its download from Microsoft: anyone who sees updates sees how it goes.
-        "/api/v1/os-updates/catalog-sync" => {
+        // Its download from Microsoft, and that of update files: anyone who sees updates sees how
+        // it goes.
+        "/api/v1/os-updates/catalog-sync" | "/api/v1/os-updates/file-downloads" => {
             if get {
                 "app.view"
             } else {
                 "app.update.approve"
+            }
+        }
+        // Policies on an older catalog; moving them publishes and assigns (the handler also checks
+        // group.assign and the caller's group scope).
+        "/api/v1/os-updates/catalog-policies" => {
+            if get {
+                "policy.view"
+            } else {
+                "policy.publish"
             }
         }
         // Backups: the list like settings; running one is the Owner's (it writes the whole
@@ -913,8 +946,18 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         | "/api/v1/app-updates/follow-approval" => "app.feed.manage",
         // Application templates: reading them is app.view; applying also checks policy.publish
         // and group.assign in the handler, since it publishes and assigns a policy.
-        "/api/v1/app-templates" | "/api/v1/app-templates/{id}" => "app.view",
-        "/api/v1/app-templates/{id}/apply" => "app.feed.manage",
+        // Making, changing and deleting own templates needs what applying one needs first.
+        "/api/v1/app-templates" | "/api/v1/app-templates/{id}" => {
+            if get {
+                "app.view"
+            } else {
+                "app.feed.manage"
+            }
+        }
+        "/api/v1/app-templates/{id}/apply"
+        | "/api/v1/app-templates/draft"
+        | "/api/v1/app-templates/import" => "app.feed.manage",
+        "/api/v1/app-templates/{id}/groups" => "group.view",
         "/api/v1/device-groups/{id}/app-templates" => "group.view",
         "/api/v1/security-tools"
         | "/api/v1/security-tools/devices"
@@ -923,6 +966,12 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         "/api/v1/services" | "/api/v1/services/{name}/devices" => "device.view",
         "/api/v1/service-catalog" => "policy.view",
         "/api/v1/apps/android" | "/api/v1/apps/desktop" | "/api/v1/apps/archive" => "app.upload",
+        // Installers fetched by their address: the same as an upload.
+        "/api/v1/app-downloads" if get => "app.view",
+        "/api/v1/app-downloads"
+        | "/api/v1/app-downloads/{id}/cancel"
+        | "/api/v1/app-downloads/{id}/add" => "app.upload",
+        "/api/v1/app-downloads/{id}" => "app.view",
         // Agent and server updates (PLAN.md, "Agent and server updates from the console").
         "/api/v1/agent-updates" => "app.view",
         "/api/v1/deployments" => "app.view",
@@ -971,9 +1020,16 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         "/api/v1/roles"
         | "/api/v1/roles/{key}"
         | "/api/v1/roles/{key}/history"
-        | "/api/v1/permissions" => "role.manage",
+        | "/api/v1/permissions"
+        | "/api/v1/role-requests"
+        | "/api/v1/role-requests/{id}/approve"
+        | "/api/v1/role-requests/{id}/deny" => "role.manage",
         "/api/v1/audit" => "audit.view",
-        "/api/v1/pki" | "/api/v1/pki/health" | "/api/v1/key-setup" | "/api/v1/code-signing" => "key.view",
+        "/api/v1/pki"
+        | "/api/v1/pki/health"
+        | "/api/v1/key-setup"
+        | "/api/v1/key-encryption"
+        | "/api/v1/code-signing" => "key.view",
         "/api/v1/code-signing/renew" => "key.manage",
         "/api/v1/content/{sha256}/sign" => "app.upload",
         "/api/v1/upgrade" => "setting.view",
@@ -988,7 +1044,12 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
             }
         }
         "/api/v1/upgrade/company-admin/not-now" => "setting.edit",
-        "/api/v1/oidc" => "token.manage",
+        "/api/v1/oidc"
+        | "/api/v1/oidc/client-keys"
+        | "/api/v1/oidc/client-keys/next"
+        | "/api/v1/oidc/client-keys/{kid}/test"
+        | "/api/v1/oidc/client-keys/{kid}/activate"
+        | "/api/v1/oidc/client-keys/{kid}/retire" => "token.manage",
         "/api/v1/saml"
         | "/api/v1/saml/refresh"
         | "/api/v1/saml/sp-keys"
@@ -1031,6 +1092,14 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         }
         "/api/v1/user-groups/{id}/effective-policy" => "group.view",
         "/api/v1/identity-groups" | "/api/v1/end-users/{id}/user-groups" => "user.view",
+        // The daily check of people's groups; turning it on is an Owner's setting.
+        "/api/v1/directory-groups/check" => {
+            if get {
+                "user.view"
+            } else {
+                "user.manage"
+            }
+        }
         "/api/v1/end-users/{id}/password" => {
             if get {
                 "user.view"
@@ -1107,6 +1176,7 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
                 "boot.manage"
             }
         }
+        "/api/v1/devices/{id}/reinstall" if get => "boot.view",
         "/api/v1/boot/managed-admin" => "boot.view",
         "/api/v1/boot/pairings" | "/api/v1/boot/sessions" | "/api/v1/boot/sessions/{id}" => {
             "boot.view"

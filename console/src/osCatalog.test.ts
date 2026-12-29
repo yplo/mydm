@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 import { describe, expect, it } from "vitest";
-import { lastResult, nextRun, runState, scheduleChoices, scheduleValue, type CatalogSync } from "./osCatalog";
+import { lastResult, mayMove, nextRun, policyState, runState, scheduleChoices, scheduleValue, type CatalogSync } from "./osCatalog";
+import type { Me } from "./access";
 
 const idle: CatalogSync = { status: "idle", mode: "automatic", interval_days: 7, waiting_for_windows_device: false, staging_running: true };
 
@@ -30,6 +31,19 @@ describe("Windows update catalog", () => {
     expect(nextRun({ ...idle, waiting_for_windows_device: true }, now)).toContain("Windows device");
     expect(nextRun({ ...idle, next_run: at }, now)).toBe("Within a minute.");
     expect(nextRun({ ...idle, next_run: "2026-12-19T10:00:00Z" }, now)).toBe(new Date("2026-12-19T10:00:00Z").toLocaleString());
+  });
+
+  it("says why a policy still has an older catalog, and who may move it", () => {
+    expect(policyState("ready", false)).toBe("Can be moved now");
+    expect(policyState("ready", true)).toContain("by itself");
+    expect(policyState("draft", false)).toContain("unpublished");
+    // A state of a newer server is shown as it is.
+    expect(policyState("something_new", false)).toBe("something_new");
+    const me = { role: "admin", permissions: ["policy.publish", "group.assign"] } as unknown as Me;
+    expect(mayMove(me)).toBe(true);
+    expect(mayMove({ ...me, permissions: ["policy.publish"] })).toBe(false);
+    expect(mayMove({ ...me, device_groups: ["g"] })).toBe(false);
+    expect(mayMove(null)).toBe(false);
   });
 
   it("offers the interval set on the Settings page beside the usual ones", () => {

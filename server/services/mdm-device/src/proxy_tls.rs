@@ -8,6 +8,8 @@
 //! replaced before they expire or when the server TLS CA or the roots change.
 
 use anyhow::Context;
+use mdm_db::served_certs::{Fact, FROM_CA, REVERSE_PROXY};
+use mdm_http::served;
 use std::path::{Path, PathBuf};
 
 /// A DNS name that is safe as a file name.
@@ -75,12 +77,31 @@ pub async fn refresh(
     Ok(written)
 }
 
+/// What the folder holds now, for certificate health. `error`: why the last check failed.
+pub fn facts(dir: &Path, names: &[String], error: Option<&str>) -> Vec<Fact> {
+    names
+        .iter()
+        .map(|n| {
+            let n = n.to_ascii_lowercase();
+            let path = |end: &str| dir.join(format!("{n}.{end}")).display().to_string();
+            match crate::tls::from_files(&path("crt"), &path("key")) {
+                Ok((chain, _)) => served::issued(&n, &chain, error.map(String::from)),
+                Err(e) => {
+                    let why = error.map_or_else(|| format!("{e:#}"), String::from);
+                    served::missing(&n, FROM_CA, std::slice::from_ref(&n), why)
+                }
+            }
+        })
+        .collect()
+}
+
 /// Keep the proxy's certificates current for as long as the service runs.
 pub fn spawn(st: crate::AppState, dir: PathBuf, names: Vec<String>) {
     let (names, bad): (Vec<_>, Vec<_>) = names.into_iter().partition(|n| valid_name(n));
     if !bad.is_empty() {
         tracing::warn!(names = ?bad, "no proxy certificate for these: not DNS names");
     }
+    let mut reporter = crate::tls::reporter(&st, REVERSE_PROXY, &dir.display().to_string());
     tokio::spawn(async move {
         let mut last = String::new();
         loop {
@@ -100,6 +121,8 @@ pub fn spawn(st: crate::AppState, dir: PathBuf, names: Vec<String>) {
                     }
                 }
             }
+            let error = Some(last.as_str()).filter(|e| !e.is_empty());
+            reporter.report(facts(&dir, &names, error)).await;
             tokio::time::sleep(mdm_http::tls::RECHECK).await;
         }
     });

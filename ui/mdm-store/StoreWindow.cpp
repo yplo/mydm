@@ -1010,7 +1010,19 @@ namespace MyDMStore
     UIElement StoreWindow::CatalogCard(JsonObject const& c)
     {
         Entry e;
-        e.picture = L"kind:apps";
+        // The icon that comes with the list, else the picture for the app's kind (older servers: apps).
+        JsonObject icon = Obj(c, L"icon");
+        std::vector<uint8_t> bytes = icon ? Base64(Str(icon, L"data")) : std::vector<uint8_t>{};
+        std::wstring kind = Str(c, L"icon_kind");
+        if (bytes.empty())
+        {
+            e.picture = L"kind:" + (kind.empty() ? std::wstring(L"apps") : kind);
+        }
+        else
+        {
+            e.picture = L"catalog:" + Str(c, L"feed_id") + L"/" + Str(c, L"package_id");
+            pictures.Put(e.picture, std::move(bytes));
+        }
         e.name = Str(c, L"name");
         std::wstring source = Str(c, L"source");
         e.meta = Join({ Str(c, L"publisher"), Str(c, L"version"),

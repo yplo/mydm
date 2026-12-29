@@ -63,7 +63,7 @@ Ready-made sets of free applications an admin applies to a device group: the app
 }
 ```
 
-- `id` equals the file name. `licensing` is `open_source` (every app has an OSI licence) or `freeware` (free of charge; some apps are not open source, shown by their `licence_kind`).
+- `id` equals the file name and never starts with `own-`: those are the templates admins make ([design](../../docs/design/application-templates-pre-approved-app-bundles.md#build-spec-own-templates)). They have this format too, with a few more values that built-in templates don't use. `licensing` is `open_source` (every app has an OSI licence) or `freeware` (free of charge; some apps are not open source, shown by their `licence_kind`).
 - `homepage` is the app's official page; `homepage_linux` is set when Linux gets a different app (Geany for Notepad++, Meld for WinMerge). Every app has a link.
 - `licence` is an SPDX expression, or `LicenseRef-…` for freeware under the publisher's own terms.
 - `windows.winget` is a winget package ID; `linux.apt` and `linux.dnf` list package names, all of which are installed for the app (`clang`, `lld`, `llvm`). An app may be Windows only or Linux only.
