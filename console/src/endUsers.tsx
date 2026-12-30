@@ -8,7 +8,7 @@ import { SsoSessions } from "./ssoApps";
 import { EndUserSync } from "./userSync";
 import { Ban, CircleCheck, Contact, FileUp, KeyRound, Laptop, Link2, LogIn, RotateCcw, Save, Search, ShieldCheck, Trash2, Unlink, UserPlus, Users as UsersIcon } from "lucide-react";
 import { api, type Device, type EndUser, type Group } from "./api";
-import { getAssertion } from "./webauthn";
+import { Confirm } from "./stepUp";
 import { fail, Msg, useServerPage, useLoad, type Flash } from "./pages";
 import { InnerLink, PlatformIcon, Empty, nice, Note, ObjLink, Section, Status } from "./ui";
 import { GroupLink, groupsPath } from "./deviceLinks";
@@ -16,12 +16,14 @@ import { usersFromCsv, type UserRow } from "./endUsersCsv";
 import { fmtDateTime, t, tn } from "./i18n";
 import { formChanges } from "./changes";
 import { SaveBar } from "./saveBar";
+import { Copyable } from "./copyField";
+import { useKeptFlag, useKeptText } from "./place";
 
 type Go = (route: string) => void;
 
 /** A search string that settles 300 ms after the last keystroke. */
 function useSettled(q: string): string {
-  const [v, setV] = useState("");
+  const [v, setV] = useState(q.trim());
   useEffect(() => {
     const id = setTimeout(() => setV(q.trim()), 300);
     return () => clearTimeout(id);
@@ -83,7 +85,7 @@ function UserFields({ value, onChange }: { value: UserRow; onChange: (v: UserRow
 const EMPTY: UserRow = { username: "" };
 
 export function EndUsers({ go, canImportTokens = false, canManageTokens = false }: { go: Go; canImportTokens?: boolean; canManageTokens?: boolean }) {
-  const [q, setQ] = useState("");
+  const [q, setQ] = useKeptText("deviceUsers");
   const search = useSettled(q);
   const paged = useServerPage<EndUser>(`/end-users${search ? `?q=${encodeURIComponent(search)}` : ""}`, "deviceUsers");
   const { rows, err, reload } = paged;
@@ -156,9 +158,15 @@ export function EndUsers({ go, canImportTokens = false, canManageTokens = false 
                         {userLabel(u)}
                       </ObjLink>
                     </strong>
-                    {u.display_name && <div className="muted small-text mono">{u.username}</div>}
+                    {u.display_name && (
+                      <div className="muted small-text mono">
+                        <Copyable quiet value={u.username} what={t("Username")} />
+                      </div>
+                    )}
                   </td>
-                  <td>{u.email ?? "—"}</td>
+                  <td>
+                    <Copyable quiet value={u.email} what={t("Email")} />
+                  </td>
                   <td>{u.department ?? "—"}</td>
                   {showGroups && (
                     <td>
@@ -275,7 +283,13 @@ export function DeviceOwner({ device, canManage, onSaved }: { device: Device; ca
   };
   return (
     <>
-      {device.primary_user_id ? <InnerLink href={`#/end-user/${device.primary_user_id}`}>{device.primary_user_name}</InnerLink> : <span className="muted">{t("Not assigned")}</span>}{" "}
+      {device.primary_user_id ? (
+        <Copyable value={device.primary_user_name} what={t("User")}>
+          <InnerLink href={`#/end-user/${device.primary_user_id}`}>{device.primary_user_name}</InnerLink>
+        </Copyable>
+      ) : (
+        <span className="muted">{t("Not assigned")}</span>
+      )}{" "}
       {canManage && !pick && (
         <>
           <button className="link" onClick={() => setPick(true)}>
@@ -357,8 +371,19 @@ export function EndUserDetail({ id, go, canManage, canResetFactors = false, canS
       <section className="device-hero">
         <Contact size={34} aria-hidden="true" />
         <div className="device-hero-text">
-          <h1>{userLabel(u)}</h1>
-          <p className="muted">{[u.username, u.email, u.department].filter(Boolean).join(" · ")}</p>
+          <h1>
+            <Copyable value={userLabel(u)} what={t("Name")} />
+          </h1>
+          <p className="muted">
+            <Copyable value={u.username} what={t("Username")} />
+            {u.email && (
+              <>
+                {" · "}
+                <Copyable value={u.email} what={t("Email")} />
+              </>
+            )}
+            {u.department && ` · ${u.department}`}
+          </p>
         </div>
         <div className="device-hero-badges">
           <Status value={u.disabled_at ? "disabled" : "active"} />
@@ -409,12 +434,18 @@ export function EndUserDetail({ id, go, canManage, canResetFactors = false, canS
                   <td>
                     <div className="device-cell">
                       <PlatformIcon platform={d.platform} size={18} />
-                      <InnerLink href={`#/device/${d.id}`}>{d.hostname ?? d.id.slice(0, 8)}</InnerLink>
+                      <Copyable quiet value={d.hostname} what={t("Host name")}>
+                        <InnerLink href={`#/device/${d.id}`}>{d.hostname ?? d.id.slice(0, 8)}</InnerLink>
+                      </Copyable>
                     </div>
                   </td>
                   <td className="mono small-text">
-                    {d.serial ?? "—"}
-                    {d.asset_tag && <div>{d.asset_tag}</div>}
+                    <Copyable quiet value={d.serial} what={t("Serial number")} />
+                    {d.asset_tag && (
+                      <div>
+                        <Copyable quiet value={d.asset_tag} what={t("Asset tag")} />
+                      </div>
+                    )}
                   </td>
                   {groupsPath() && (
                     <td>
@@ -543,7 +574,9 @@ function SigninPassword({ id, canManage }: { id: string; canManage: boolean }) {
       )}
       {shown && (
         <Note tone="info">
-          {t("Give this password to the person now; it isn't shown again:")} <code className="mono">{shown}</code>
+          {t("Give this password to the person now; it isn't shown again:")} <code className="mono">
+            <Copyable value={shown} what={t("Password")} />
+          </code>
         </Note>
       )}
       {canManage && (
@@ -611,71 +644,21 @@ type Factor = FactorsData["factors"][number];
  * is sent with it (e.g. the holder on a device page). */
 function FactorReset({ url, body, factorId, onDone, onCancel }: { url: string; body: Record<string, unknown>; factorId?: string; onDone: (m: Flash) => void; onCancel: () => void }) {
   const [reason, setReason] = useState("");
-  const [kind, setKind] = useState("totp");
-  const [code, setCode] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [ssoOpened, setSsoOpened] = useState(false);
-  const [msg, setMsg] = useState<Flash>(null);
-  const reset = async (second_factor: { kind: string; code: string; challenge?: string }) => {
-    setBusy(true);
-    try {
-      const r = await api.post<{ removed: number; commands: unknown[] }>(url, { ...body, factor_id: factorId, reason, second_factor });
-      onDone(tn(r.commands.length, "Reset. {removed} factor removed; {n} device drops it at its next contact.", "Reset. {removed} factor removed; {n} devices drop it at their next contact.", { removed: r.removed }));
-    } catch (e) {
-      setMsg(fail(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  const withKey = async () => {
-    try {
-      const s = await api.post<{ challenge?: string; webauthn?: unknown; oidc_url?: string }>("/me/step-up");
-      if (s.oidc_url) {
-        window.open(s.oidc_url, "mydm-step-up", "width=520,height=680");
-        setSsoOpened(true);
-        return;
-      }
-      if (!s.challenge || !s.webauthn) {
-        setMsg({ error: t("Your account has no security key; use your authenticator app.") });
-        return;
-      }
-      await reset({ kind: "webauthn", code: await getAssertion(s.webauthn), challenge: s.challenge });
-    } catch (e) {
-      setMsg(fail(e));
-    }
-  };
   return (
-    <form
-      className="note"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void reset({ kind, code });
+    <Confirm
+      danger
+      action={t("Reset")}
+      ready={reason.trim().length >= 3}
+      onCancel={onCancel}
+      onConfirm={async (second_factor) => {
+        const r = await api.post<{ removed: number; commands: unknown[] }>(url, { ...body, factor_id: factorId, reason, second_factor });
+        onDone(tn(r.commands.length, "Reset. {removed} factor removed; {n} device drops it at its next contact.", "Reset. {removed} factor removed; {n} devices drop it at their next contact.", { removed: r.removed }));
       }}
     >
-      <Msg msg={msg} />
       <p>{factorId ? t("Remove this factor. The person can still sign in with their other factors or a recovery code.") : t("Remove every factor and the recovery codes. The person must register a new factor at their next sign-in, within the policy's grace time.")}</p>
-      <p>{t("The reset is audited with your name and the reason. Confirm it is you with your second factor.")}</p>
-      <input placeholder={t("Reason or ticket number")} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} required minLength={3} autoFocus />
-      <select value={kind} onChange={(e) => setKind(e.target.value)}>
-        <option value="totp">{t("authenticator app")}</option>
-        <option value="hotp">{t("hardware token (HOTP)")}</option>
-      </select>
-      <input placeholder={t("6-digit code")} value={code} inputMode="numeric" autoComplete="one-time-code" onChange={(e) => setCode(e.target.value.trim())} maxLength={10} />
-      <button type="submit" className="danger" disabled={busy || reason.trim().length < 3 || code.length < 6}>
-        {t("Reset")}
-      </button>
-      <button type="button" disabled={busy || reason.trim().length < 3} onClick={withKey}>
-        {t("Use security key or single sign-on")}
-      </button>
-      {ssoOpened && (
-        <button type="button" disabled={busy || reason.trim().length < 3} onClick={() => void reset({ kind: "oidc", code: "" })}>
-          {t("I've confirmed it: reset")}
-        </button>
-      )}
-      <button type="button" onClick={onCancel}>
-        {t("Cancel")}
-      </button>
-    </form>
+      <p>{t("The reset is audited with your name and the reason.")}</p>
+      <input aria-label={t("Reason or ticket number")} placeholder={t("Reason or ticket number")} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} required minLength={3} autoFocus />
+    </Confirm>
   );
 }
 
@@ -941,9 +924,9 @@ function tokenState(s: TokenRow["state"]): string {
  * vendor's seed file (checked first, then imported), assign a token to a device user by serial,
  * unassign or retire it. Seeds are never shown; the person confirms the token in the MyDM tray. */
 function HardwareTokens({ canImport, canManage }: { canImport: boolean; canManage: boolean }) {
-  const [q, setQ] = useState("");
+  const [q, setQ] = useKeptText("hardwareTokens");
   const search = useSettled(q);
-  const [retired, setRetired] = useState(false);
+  const [retired, setRetired] = useKeptFlag("hardwareTokens.retired");
   const [d, err, reload] = useLoad<{ items: TokenRow[] }>(`/signin-tokens?retired=${retired}${search ? `&q=${encodeURIComponent(search)}` : ""}`);
   const [msg, setMsg] = useState<Flash>(null);
   const [file, setFile] = useState<{ name: string; data: string } | null>(null);
@@ -1012,7 +995,9 @@ function HardwareTokens({ canImport, canManage }: { canImport: boolean; canManag
           <tbody>
             {d.items.map((tk) => (
               <tr key={tk.id}>
-                <td className="mono">{tk.serial}</td>
+                <td className="mono">
+                  <Copyable quiet="touch" value={tk.serial} what={t("Serial number")} />
+                </td>
                 <td>{tk.kind === "totp" ? t("Time-based (TOTP)") : t("Counter-based (HOTP)")}</td>
                 <td>{tk.model || "—"}</td>
                 <td>

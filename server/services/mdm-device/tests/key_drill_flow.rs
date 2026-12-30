@@ -347,7 +347,7 @@ async fn republish(l: &Lab, p: &mut Policy) {
         &l.admin,
         Method::POST,
         &format!("/api/v1/policies/{}/versions", p.id),
-        Some(json!({"settings": [{"type": "android.screen_lock@1", "value": {"maximumTimeToLock": "60000"}}]})),
+        Some(json!({"settings": [{"type": "android.screen_lock@1", "value": {"maximumTimeToLock": format!("{}", 60_000 + p.version)}}]})),
     )
     .await;
     assert_eq!(s, StatusCode::CREATED, "{v}");
@@ -772,6 +772,27 @@ async fn forged_rows_are_not_signed_again(opts: PgPoolOptions, connect: PgConnec
     for e in r.group_manifests.iter().chain(&r.commands) {
         assert!(a.trust.verify(e, Utc::now()).is_err());
     }
+
+    // The one case where a policy is signed again unchanged: MyDM won't, so somebody who looked
+    // at it does (`mdm-api/src/unpublished.rs`).
+    let uri = format!("/api/v1/policies/{}", p.id);
+    let (_, v) = adm(&l.admin, Method::GET, &format!("{uri}/unpublished"), None).await;
+    assert_eq!(v["reasons"], json!(["signature"]), "{v}");
+    let versions = format!("{uri}/versions");
+    let same = json!({"settings": []});
+    let (s, v) = adm(&l.admin, Method::POST, &versions, Some(same)).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    let again = json!({"settings": [], "sign_again": true});
+    let (s, v) = adm(&l.admin, Method::POST, &versions, Some(again.clone())).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let (s, v) = adm(&l.admin, Method::POST, &versions, Some(again)).await;
+    assert_eq!(s, StatusCode::CONFLICT, "the new one is signed: {v}");
+    let audited: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM audit_log WHERE action = 'policy.signed_again'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(audited, 1);
     audit_chain_holds(&pool).await;
 }
 
@@ -1208,6 +1229,7 @@ async fn code_signing(pool: &PgPool, kek: &Kek) -> bool {
         Some(kek),
         DEFAULT_TENANT_ID,
         mdm_pki::SigningPurpose::CodeSigning,
+        mdm_pki::KeyFamily::Ecdsa,
         "Drill",
         "test",
     )

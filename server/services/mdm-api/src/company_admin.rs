@@ -638,6 +638,7 @@ pub async fn publish(
                     settings,
                     // Warnings are about settings the policy has already, accepted when they were added.
                     confirm_warnings: true,
+                    sign_again: false,
                     stack: None,
                 }
             }

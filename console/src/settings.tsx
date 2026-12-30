@@ -40,6 +40,7 @@ import { Roles } from "./roles";
 import { WithKeyRequests } from "./keyRequests";
 import { KeySetup } from "./keySetup";
 import { CertAuthorities, CertHealth } from "./certAuthorities";
+import { CodeSigningSides } from "./codeSigning";
 import { EnvironmentKeys } from "./environmentKeys";
 import { CompanyAdminReview } from "./companyAdminReview";
 import { FixSections } from "./fixSections";
@@ -52,6 +53,7 @@ import { SaveBar } from "./saveBar";
 import { SyslogPanel } from "./syslogPanel";
 import { isPickSource, KnownPicker } from "./knownPicker";
 import { Picker } from "./picker";
+import { useKept, useKeptText } from "./place";
 
 const noop = () => {};
 
@@ -746,7 +748,7 @@ function LevelTable({ view, drafts, setDrafts, editable }: { view: LevelView; dr
 /** Group overrides for the device-side settings, and the values any one device gets. */
 function DeviceLevels({ stamp, refresh }: { stamp: number; refresh: () => void }) {
   const [groups, setGroups] = useState<{ id: string; name: string }[]>([]);
-  const [gid, setGid] = useState("");
+  const [gid, setGid] = useKept("groupSettings.group", "");
   const [view, setView] = useState<LevelView | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [msg, setMsg] = useState<{ tone: "ok" | "bad"; text: string } | null>(null);
@@ -757,7 +759,7 @@ function DeviceLevels({ stamp, refresh }: { stamp: number; refresh: () => void }
       .get<{ id: string; name: string }[]>("/device-groups")
       .then((g) => {
         setGroups(g);
-        if (!gid && g[0]) setGid(g[0].id);
+        if (g[0] && !g.some((x) => x.id === gid)) setGid(g[0].id);
       })
       .catch(() => setGroups([]));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -889,11 +891,11 @@ function AppFeedsSettings({ go }: { go?: (r: string) => void }) {
   );
 }
 
-export function SettingsPage({ section, fix, go, can = () => true }: { section?: string; /** The upgrade check whose Fix it section the address names. */ fix?: string; go?: (r: string) => void; can?: (perm: string) => boolean } = {}) {
+export function SettingsPage({ section, fix, go, can = () => true, ready = true }: { section?: string; /** The upgrade check whose Fix it section the address names. */ fix?: string; go?: (r: string) => void; can?: (perm: string) => boolean; ready?: boolean } = {}) {
   const [data, setData] = useState<SettingsResponse | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [stamp, setStamp] = useState(0);
-  const [q, setQ] = useState("");
+  const [q, setQ] = useKeptText("tree.settings");
   // What an upgrade left to do: each part shows its own at its top (fixSections.tsx).
   const [checks, setChecks] = useState<UpgradeCheck[] | null>(null);
   const loadChecks = () =>
@@ -914,7 +916,7 @@ export function SettingsPage({ section, fix, go, can = () => true }: { section?:
   }, []);
   // An address may name one part of a section: go to it there. The first part is at the top of the
   // section, so it only needs scrolling back to when the page is further down.
-  const loaded = !!data;
+  const loaded = !!data && ready;
   const tree = visibleTree(data?.categories ?? [], can);
   const node = pickNode(tree, section);
   const part = pickPart(node, section);
@@ -928,7 +930,9 @@ export function SettingsPage({ section, fix, go, can = () => true }: { section?:
   };
   useEffect(showPart, [section, fix, loaded, !!checks]);
   if (err) return <Note tone="bad">{err}</Note>;
-  if (!data) return <p className="muted">{t("Loading…")}</p>;
+  // Until the permissions are here every section looks like one the account may not see, and the first
+  // one would show for a moment after a refresh.
+  if (!data || !ready) return <p className="muted">{t("Loading…")}</p>;
   const titles = Object.fromEntries(data.settings.map((s) => [s.key, s.title]));
   const reload = (r: SettingsResponse) => {
     setData(r);
@@ -1026,6 +1030,17 @@ export function SettingsPage({ section, fix, go, can = () => true }: { section?:
     const card = <CategoryCard key={c.id} cat={c} list={list} reload={reload} refresh={refresh} source={source} />;
     // Panels that belong to a category sit right under its settings.
     switch (c.id) {
+      case "code_signing":
+        return (
+          <>
+            {card}
+            {can("key.view") && (
+              <WithKeyRequests canDecide={can("key.manage")}>
+                <CodeSigningSides canManage={can("key.manage")} />
+              </WithKeyRequests>
+            )}
+          </>
+        );
       case "sizing":
         return (
           <>

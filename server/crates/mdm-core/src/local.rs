@@ -589,12 +589,85 @@ pub struct LocalError {
     pub versions: Vec<u32>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SyncAccepted {
     /// False when a round is already running or one was asked for moments ago.
     pub started: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// The round to follow in `Status::round`: the one that starts, runs, or was asked for moments
+    /// ago (added 29 Dec 2026).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub round: Option<u64>,
+    /// Why none was started (added 29 Dec 2026).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<SyncRefused>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncRefused {
+    /// A round runs already.
+    Running,
+    /// One was asked for moments ago.
+    TooSoon,
+    NotEnrolled,
+    /// The policy lets nobody start one here (`mdm.agent_ui@1` `show_sync_button`).
+    Off,
+    #[serde(other)]
+    Unknown,
+}
+
+/// A sync round, for whoever asked for one.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoundStatus {
+    /// Goes up with each round, also over a restart of the service.
+    pub number: u64,
+    #[serde(default)]
+    pub step: RoundStep,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<DateTime<Utc>>,
+    /// Since when policy and app list are up to date. A round may go on installing for long after.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_at: Option<DateTime<Utc>>,
+    /// How many settings (each app is one) are new, different or gone since the round before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<RoundError>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RoundStep {
+    #[default]
+    Contacting,
+    /// Reading what the organization asks for.
+    Policy,
+    /// Applying it: settings and apps.
+    Apps,
+    Reporting,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RoundError {
+    /// No answer from the server.
+    Unreachable,
+    /// The server serves other devices first (contract §37).
+    Busy,
+    /// The server's certificate isn't accepted.
+    Certificate,
+    /// The device's certificate ran out too long ago.
+    Reenroll,
+    /// The server doesn't know this device any more.
+    Refused,
+    #[serde(other)]
+    Other,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -646,6 +719,9 @@ pub struct StoreApp {
     pub publisher: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// The app's website, an `https://` address (added 30 Dec 2026).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub website: Option<String>,
     /// An icon can be fetched with `store_icon`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub has_icon: bool,
@@ -725,17 +801,39 @@ pub struct InstallProgress {
     /// The package's size, when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub total_bytes: Option<u64>,
+    /// The app being downloaded or installed now, which this one waits for (added 29 Dec 2026).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting_for: Option<String>,
+    /// What else it waits for (added 29 Dec 2026).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits: Option<InstallWait>,
+}
+
+/// Why an install that was asked for doesn't go on, when it isn't another app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InstallWait {
+    /// The MyDM server can't be reached.
+    Network,
+    /// The server sends to other devices first (contract §37).
+    Server,
+    /// The last try came to nothing; the next round tries again.
+    Retry,
+    /// It was asked for while a round ran; the next one, right after it, takes it up.
+    Round,
+    #[serde(other)]
+    Unknown,
 }
 
 impl InstallProgress {
-    /// Percent done (0 to 100) while the size is known, for the progress bar.
+    /// Percent downloaded (0 to 100) while the size is known, for the progress bar. No installer
+    /// says how far it is, so every other step has none.
     pub fn percent(&self) -> Option<u8> {
         match self.phase {
             InstallPhase::Downloading => self
                 .total_bytes
                 .filter(|t| *t > 0)
                 .map(|t| ((self.done_bytes.min(t) * 100) / t) as u8),
-            InstallPhase::Verifying | InstallPhase::Installing => Some(100),
             _ => None,
         }
     }
@@ -744,14 +842,21 @@ impl InstallProgress {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InstallPhase {
-    /// Asked for; waiting for the agent's next round.
+    /// Waiting: `waiting_for` or `waits` says for what. Agents before 29 Dec 2026 send it without
+    /// either, also for a package that is downloaded already.
     #[default]
     Queued,
+    /// Asked for a moment ago; the agent begins (added 29 Dec 2026).
+    Starting,
     Downloading,
     /// Checking the package's SHA-256.
     Verifying,
+    /// Downloaded; its installer hasn't started yet (added 29 Dec 2026).
+    Ready,
     /// The installer is running.
     Installing,
+    /// The installer ended; the agent finishes its round (added 29 Dec 2026).
+    Finishing,
     #[serde(other)]
     Unknown,
 }
@@ -803,6 +908,10 @@ pub struct Status {
     /// A round is running now.
     #[serde(default)]
     pub syncing: bool,
+    /// What the round that runs does now, or how the last one went (added 29 Dec 2026; older
+    /// services only say `syncing`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub round: Option<RoundStatus>,
     #[serde(default)]
     pub compliance: Compliance,
     /// When the settings below were last checked.
@@ -1223,6 +1332,7 @@ pub fn setting_title(setting_type: &str) -> String {
         "desktop.password" => "Password rules",
         "desktop.screen_lock" => "Screen lock",
         "desktop.firewall" => "Firewall",
+        "desktop.port_exceptions" => "Open ports",
         "desktop.ca_certificates" => "Trusted certificates",
         "desktop.network" => "Wi-Fi and network",
         "desktop.time" => "Time and time zone",
@@ -1258,6 +1368,7 @@ pub fn setting_title(setting_type: &str) -> String {
         "linux.k3s" => "Kubernetes (k3s)",
         "linux.k3s_app" => "Apps on Kubernetes",
         "linux.helm_release" => "Helm app updates",
+        "linux.container_update" => "Container image updates",
         "linux.kiosk" => "Kiosk",
         "linux.vm_guest_tools" => "Virtual machine guest tools",
         "windows.archive_app" => "Apps without an installer",
@@ -1268,6 +1379,7 @@ pub fn setting_title(setting_type: &str) -> String {
         "mdm.agent_protection" => "Agent protection",
         "desktop.ransomware_protection" => "Ransomware protection",
         "windows.code_signing_trust" => "Trust in files MyDM signs",
+        "windows.untrusted_certificates" => "Blocked certificate authorities",
         "mdm.agent_storage" => "Agent logs and storage budget",
         "mdm.device_setup" => "Automatic setup of what settings need",
         "mdm.content_sources" => "Content sources (branch edges)",
@@ -1322,8 +1434,21 @@ mod tests {
             phase: InstallPhase::Downloading,
             done_bytes: 45,
             total_bytes: Some(120),
+            ..Default::default()
         };
         assert_eq!(p.percent(), Some(37));
+        // Nothing new for older clients while nothing waits, and no percent for an installer.
+        assert_eq!(
+            serde_json::to_value(&p).unwrap(),
+            serde_json::json!({"phase": "downloading", "done_bytes": 45, "total_bytes": 120})
+        );
+        let p: InstallProgress = serde_json::from_str(
+            r#"{"phase":"ready","done_bytes":120,"total_bytes":120,"waiting_for":"Git","waits":"moon"}"#,
+        )
+        .unwrap();
+        assert_eq!((p.phase, p.percent()), (InstallPhase::Ready, None));
+        assert_eq!(p.waiting_for.as_deref(), Some("Git"));
+        assert_eq!(p.waits, Some(InstallWait::Unknown));
         assert_eq!((r.op, r.id.as_deref()), (Op::InstallApp, Some("7zip")));
         let a: StoreApp = serde_json::from_str(r#"{"id":"a","name":"A","state":"later"}"#).unwrap();
         assert_eq!(a.state, StoreState::Unknown);
@@ -1332,6 +1457,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(s.compliance, Compliance::Unknown);
+        assert_eq!(s.round, None, "an older agent only says `syncing`");
+        let r: RoundStatus =
+            serde_json::from_str(r#"{"number":7,"step":"later","error":"later","new":1}"#).unwrap();
+        assert_eq!(
+            (r.number, r.step, r.error),
+            (7, RoundStep::Unknown, Some(RoundError::Other))
+        );
+        let a: SyncAccepted =
+            serde_json::from_str(r#"{"started":false,"refused":"later"}"#).unwrap();
+        assert_eq!((a.refused, a.round), (Some(SyncRefused::Unknown), None));
         assert!(s.ui.show_sync_button);
         assert!(s.ui.show_app_store);
         assert!(s.apps.is_empty());

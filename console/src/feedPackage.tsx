@@ -7,7 +7,7 @@ import { t } from "./i18n";
 
 interface Identified {
   identifier: string;
-  sources?: { feed_id: string; feed_name: string; package_id: string }[];
+  sources?: { feed_id: string; feed_name: string; package_id: string; portable?: boolean }[];
 }
 
 /** The package and the name of the feed it comes from (none for uploads and Google Play apps; null
@@ -25,6 +25,20 @@ export function packageText(a: Identified): string {
   return feed ? `${pkg} ${feed}` : pkg;
 }
 
+/** Marks a portable version: a zip file or a single program, without an installer. */
+export function PortableTag() {
+  return (
+    <span className="tag" title={t("A portable version: a zip file or a single program, without an installer.")}>
+      {t("Portable")}
+    </span>
+  );
+}
+
+/** Whether a tracked app comes without an installer: its versions do, or its package says so. */
+export function isPortable(a: Identified): boolean {
+  return !!a.sources?.some((s) => s.portable || /.[.-]portable$/i.test(s.package_id));
+}
+
 /** An app's package and feed, e.g. "htop · Debian 12 main"; the full identifier is in the tooltip. */
 export function PackageName({ app }: { app: Identified }) {
   const { pkg, feed } = feedPackage(app);
@@ -32,6 +46,7 @@ export function PackageName({ app }: { app: Identified }) {
     <span title={feed === undefined ? undefined : app.identifier}>
       <span className="mono">{pkg}</span>
       {feed !== undefined && <span className="muted"> · {feed ?? t("feed no longer tracked")}</span>}
+      {isPortable(app) && <PortableTag />}
     </span>
   );
 }

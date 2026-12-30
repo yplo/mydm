@@ -122,6 +122,100 @@ fn listed_files(value: &Value, out: &mut Vec<(String, String)>) {
     }
 }
 
+/// The files to fetch in the order of the round: first what somebody waits for in the store, and
+/// each app's files together, so that one app after the other gets done.
+fn in_order(merged: &MergedPolicy) -> Vec<(String, String)> {
+    let asked = |t: &str, id: &str| {
+        merged.settings.iter().any(|m| {
+            m.setting.setting_type == t
+                && m.setting.id == id
+                && m.setting.value.pointer("/mdm/requested") == Some(&Value::Bool(true))
+        })
+    };
+    let all = wanted_by_setting(merged);
+    let (mut first, rest): (Vec<_>, Vec<_>) =
+        all.into_iter().partition(|(t, id, _, _)| asked(t, id));
+    first.extend(rest);
+    let mut seen = BTreeSet::new();
+    first
+        .into_iter()
+        .map(|(_, _, sha, name)| (sha, name))
+        .filter(|f| seen.insert(f.clone()))
+        .collect()
+}
+
+/// The size the policy gives for a file, wherever it names it.
+fn size_of(v: &Value, sha: &str) -> Option<u64> {
+    match v {
+        Value::Object(o) => o
+            .get("sha256")
+            .and_then(Value::as_str)
+            .filter(|s| s.eq_ignore_ascii_case(sha))
+            .and_then(|_| o.get("size")?.as_u64())
+            .or_else(|| o.values().find_map(|v| size_of(v, sha))),
+        Value::Array(a) => a.iter().find_map(|v| size_of(v, sha)),
+        _ => None,
+    }
+}
+
+/// What the round may download and install, for [`crate::progress`]: apps, runtimes, Windows
+/// updates, and each driver and firmware by itself, as the store lists them.
+pub fn steps(merged: &MergedPolicy) -> Vec<crate::progress::Item> {
+    let mut files: std::collections::BTreeMap<(String, String), Vec<String>> = Default::default();
+    for (t, id, sha, name) in wanted_by_setting(merged) {
+        if !name.ends_with(".icon") {
+            files.entry((t, id)).or_default().push(sha);
+        }
+    }
+    let mut out = vec![];
+    for m in &merged.settings {
+        let (s, v) = (&m.setting, &m.setting.value);
+        let Some(shas) = files.get(&(s.setting_type.clone(), s.id.clone())) else {
+            continue;
+        };
+        let mut item = |key: String, name: &str, shas: Vec<&String>| {
+            out.push(crate::progress::Item {
+                key,
+                name: name.chars().take(100).collect(),
+                files: shas
+                    .into_iter()
+                    .map(|sha| (sha.clone(), size_of(v, sha)))
+                    .collect(),
+            })
+        };
+        let single = match s.type_name() {
+            DRIVERS => Some(("drivers", "update_id", "title", "driver")),
+            mdm_core::fwupd::TYPE_NAME => Some(("firmware", "release_id", "name", "firmware")),
+            _ => None,
+        };
+        if let Some((list, id, name, kind)) = single {
+            for d in v[list].as_array().into_iter().flatten() {
+                let (Some(id), Some(sha)) = (d[id].as_str(), d["sha256"].as_str()) else {
+                    continue;
+                };
+                if let Some(sha) = shas.iter().find(|x| x.eq_ignore_ascii_case(sha)) {
+                    let name = d[name].as_str().unwrap_or(id);
+                    item(format!("{kind}:{id}"), name, vec![sha]);
+                }
+            }
+            continue;
+        }
+        let name = match s.type_name() {
+            "windows.updates" => mdm_core::store::WINDOWS_UPDATES,
+            t if crate::appstore::is_listed(t) || t == mdm_core::runtimes::TYPE_NAME => {
+                v["name"].as_str().unwrap_or(&s.id)
+            }
+            _ => continue,
+        };
+        item(
+            format!("{}#{}", s.type_name(), s.id),
+            name,
+            shas.iter().collect(),
+        );
+    }
+    out
+}
+
 fn wanted(merged: &MergedPolicy) -> BTreeSet<(String, String)> {
     wanted_by_setting(merged)
         .into_iter()
@@ -154,7 +248,9 @@ pub(crate) fn wanted_by_setting(merged: &MergedPolicy) -> Vec<(String, String, S
         let skip = (crate::appstore::is_offer(m.setting.type_name())
             && m.setting.value.pointer("/mdm/requested") != Some(&Value::Bool(true))
             // Waits for a restart: installed right after it, also without the server.
-            && m.setting.value.pointer("/mdm/keep") != Some(&Value::Bool(true)))
+            && m.setting.value.pointer("/mdm/keep") != Some(&Value::Bool(true))
+            // Updates by itself once it is there.
+            && m.setting.value["mdm"][crate::appstore::FETCH] != true)
             // Packages for another processor are never installed here, so never downloaded.
             || !crate::cpu::fits_here(&m.setting.value)
             // Nor are runtimes for another release of the OS (`desktop.runtime@1`).
@@ -165,6 +261,9 @@ pub(crate) fn wanted_by_setting(merged: &MergedPolicy) -> Vec<(String, String, S
             // Charts and Helm only where a cluster is.
             || (m.setting.type_name() == mdm_core::helm_release::TYPE_NAME
                 && !crate::plugins::helm_release::has_cluster())
+            // Container images only where the container runs, for its processor: they are large.
+            || (m.setting.type_name() == mdm_core::container_update::TYPE_NAME
+                && !crate::plugins::container_update::wanted_here(&m.setting.value))
             // Driver packages: only to install, and only where this device has hardware they serve.
             || (m.setting.type_name() == crate::plugins::driver_packages::NAME
                 && !crate::plugins::driver_packages::wanted_here(&m.setting.value));
@@ -353,11 +452,13 @@ pub async fn fetch(client: &Client, state_dir: &Path, merged: &MergedPolicy) -> 
     // Installers the storage job deleted for space while their app was installed are fetched
     // again only once a setting needs them (crate::storage).
     let evicted = crate::storage::evicted(state_dir);
-    for (sha, name) in wanted(merged) {
+    let missing: Vec<_> = in_order(merged)
+        .into_iter()
+        .filter(|(_, name)| !dir(state_dir).join(name).exists() && !evicted.contains(name))
+        .collect();
+    crate::progress::missing(missing.iter().map(|(sha, _)| sha.clone()));
+    for (sha, name) in missing {
         let file = dir(state_dir).join(&name);
-        if file.exists() || evicted.contains(&name) {
-            continue;
-        }
         let mut done = false;
         for e in &edges {
             if bad.contains(e) {
@@ -563,6 +664,9 @@ impl Waits {
     }
 }
 
+/// What such a setting reports; crate::appstore knows the wait by it.
+pub(crate) const ITS_TURN: &str = "waiting for its turn to download";
+
 /// A setting whose package waits for its turn is `pending` and says so, whatever its plugin makes
 /// of the missing file (some report a package that isn't there as failed).
 pub fn say_waiting(
@@ -585,7 +689,7 @@ pub fn say_waiting(
             .is_some_and(|d| d.contains("to download") || d.starts_with("downloading "));
         if held && no_file && matches!(r.state, SettingState::Failed | SettingState::Pending) {
             r.state = SettingState::Pending;
-            r.detail = Some("waiting for its turn to download".into());
+            r.detail = Some(ITS_TURN.into());
         }
     }
 }
@@ -593,13 +697,16 @@ pub fn say_waiting(
 /// Download one blob by SHA-256 into `file` (written to a `.part` file and renamed only when the
 /// hash matches): script bodies (crate::scripts) keep their own folder.
 pub(crate) async fn download(client: &Client, file: &Path, sha: &str) -> Result<()> {
-    fetch_one(client, file, sha, false).await
+    let r = fetch_one(client, file, sha, false).await;
+    crate::progress::clear(sha);
+    r
 }
 
 async fn fetch_one(client: &Client, file: &Path, sha: &str, may_wait: bool) -> Result<()> {
     let r = fetch_body(client, file, sha, may_wait).await;
-    // Done or failed: the installer (or the next round) takes over from here.
-    crate::progress::clear(sha);
+    if r.is_err() {
+        crate::progress::failed(sha);
+    }
     r
 }
 
@@ -639,6 +746,7 @@ async fn fetch_body(client: &Client, file: &Path, sha: &str, may_wait: bool) -> 
         bail!("hash mismatch (got {got}); not kept");
     }
     std::fs::rename(&part, file).context("saving the package")?;
+    crate::progress::set(sha, InstallPhase::Ready, size, Some(size));
     tracing::info!(sha256 = sha, bytes = size, "package downloaded");
     Ok(())
 }

@@ -305,6 +305,16 @@ pub fn package_key(c: &feed_packages::Candidate) -> String {
     .0
 }
 
+/// The group a package belongs to by what its feed says, and whether MyDM knows it by its ID.
+pub(crate) fn group_of(
+    kind: FeedKind,
+    id: &str,
+    name: Option<&str>,
+    publisher: Option<&str>,
+) -> (String, bool) {
+    key_of(Place::of(kind), id, name, publisher)
+}
+
 /// Whether two feeds use the same package IDs.
 pub fn same_place(a: FeedKind, b: FeedKind) -> bool {
     Place::of(a).is_some() && Place::of(a) == Place::of(b)
@@ -734,6 +744,8 @@ pub struct Match {
     /// FreeBSD.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub feed_order: Option<u32>,
+    /// The package says it is a portable version, without an installer.
+    pub portable: bool,
 }
 
 /// Answer of `GET /api/v1/app-updates/matches`.
@@ -858,6 +870,11 @@ pub async fn matches(
         let t = tracked.get(&at);
         packages.push(Match {
             platform: FeedKind::parse(&c.feed_kind).platform().to_string(),
+            portable: crate::portable::is_portable(
+                FeedKind::parse(&c.feed_kind),
+                &c.package_id,
+                c.name.as_deref(),
+            ),
             feed_order: order.get(&c.feed_id).copied(),
             matched: match (first, sure) {
                 (true, _) => "asked",
@@ -886,7 +903,7 @@ pub async fn matches(
             "likely" => 3,
             _ => 4,
         };
-        (sure, m.feed_order)
+        (sure, m.portable, m.feed_order)
     });
     let packages = {
         let mut p = without_variants(packages);
@@ -941,6 +958,7 @@ mod tests {
             source_id: None,
             app_id: None,
             feed_order: None,
+            portable: false,
             blocked: None,
         };
         let left: Vec<String> = without_variants(vec![

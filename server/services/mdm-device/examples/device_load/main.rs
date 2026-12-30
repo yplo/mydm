@@ -397,7 +397,7 @@ async fn steady(ctx: &Arc<Ctx>, a: &Args, devices: Vec<Device>) -> Result<(Vec<D
             let (ctx, rounds) = (ctx.clone(), rounds.clone());
             tokio::spawn(async move {
                 let mut due = start + cycle.mul_f64(i as f64 / count as f64);
-                let mut failures = 0;
+                let mut failures = client::Failures::default();
                 while due < end {
                     tokio::time::sleep_until(due).await;
                     rounds.fetch_add(1, Ordering::Relaxed);
@@ -409,14 +409,14 @@ async fn steady(ctx: &Arc<Ctx>, a: &Args, devices: Vec<Device>) -> Result<(Vec<D
                     due = Instant::now()
                         + match &r.fail {
                             None => {
-                                failures = 0;
+                                failures = client::Failures::default();
                                 let asked = r.next_check_in.unwrap_or(0) as f64 / speed;
                                 cycle.max(Duration::from_secs_f64(asked))
                             }
                             // Real seconds: a crowded server needs them whatever the speed is.
                             Some(f) => {
-                                failures += 1;
-                                Duration::from_secs(client::wait_after(f, failures, units()))
+                                let n = failures.add(f);
+                                Duration::from_secs(client::wait_after(f, n, units()))
                             }
                         };
                 }
@@ -444,7 +444,10 @@ async fn all_at_once(
         .into_iter()
         .map(|mut d| {
             let (ctx, rounds, revisions) = (ctx.clone(), rounds.clone(), revisions.clone());
-            let mut failures = failures;
+            let mut failures = client::Failures {
+                count: failures,
+                busy: false,
+            };
             tokio::spawn(async move {
                 let mut there = None;
                 let mut finished = None;
@@ -463,8 +466,8 @@ async fn all_at_once(
                         // Synced, but not what it should have got: ask again.
                         None => 60,
                         Some(f) => {
-                            failures += 1;
-                            client::wait_after(f, failures, units())
+                            let n = failures.add(f);
+                            client::wait_after(f, n, units())
                         }
                     };
                     let wait = Duration::from_secs(wait);

@@ -213,6 +213,9 @@ pub struct Source {
     pub ignored_dependencies: Vec<String>,
     /// The app that brought this one in as a dependency.
     pub dependency_of: Option<Uuid>,
+    /// The version in use (the newest approved one, else the newest) is a zip file or a single
+    /// program, without an installer.
+    pub portable: bool,
 }
 
 const SRC_SELECT: &str = concat!(
@@ -225,7 +228,11 @@ const SRC_SELECT: &str = concat!(
        AND v.status = 'approved' ORDER BY v.approved_at DESC LIMIT 1) AS approved_version,
     s.scan_mode, s.untracked_at, s.untracked_by, s.track_dependencies, s.ignored_dependencies, s.dependency_of,
     (SELECT COUNT(*) FROM app_upstream_versions v WHERE v.tenant_id = s.tenant_id AND v.source_id = s.id
-       AND v.status IN ('quarantined', 'ready', 'needs_review')) AS pending
+       AND v.status IN ('quarantined', 'ready', 'needs_review')) AS pending,
+    COALESCE((SELECT v.setting ? 'folder' AND v.setting ? 'kind' FROM app_upstream_versions v
+       WHERE v.tenant_id = s.tenant_id AND v.source_id = s.id AND jsonb_typeof(v.setting) = 'object'
+         AND v.status IN ('quarantined', 'ready', 'needs_review', 'approved')
+       ORDER BY v.status = 'approved' DESC, v.approved_at DESC NULLS LAST, v.first_seen_at DESC LIMIT 1), false) AS portable
     FROM app_sources s JOIN app_feeds f ON f.tenant_id = s.tenant_id AND f.id = s.feed_id
     JOIN apps a ON a.tenant_id = s.tenant_id AND a.id = s.app_id"
 );
@@ -417,6 +424,60 @@ pub async fn installer_changed(
         .await?;
     }
     Ok(changed)
+}
+
+/// Before a container image's `prefs.platform` changes (docs/design/helm-and-container-updates.md,
+/// "Containers"): versions still in quarantine or ready lose the archive of the old platform, or
+/// get one for the first time, when staging converts them again. Approved versions keep theirs.
+pub async fn platform_changed(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    id: Uuid,
+    platform: Option<&str>,
+) -> sqlx::Result<bool> {
+    let changed = sqlx::query(
+        "UPDATE app_sources s SET last_poll_at = NULL, next_poll_at = NULL
+           FROM app_feeds f
+          WHERE s.tenant_id = $1 AND s.id = $2 AND f.tenant_id = s.tenant_id AND f.id = s.feed_id
+            AND f.kind = 'oci' AND (s.prefs->>'platform') IS DISTINCT FROM $3",
+    )
+    .bind(tenant_id)
+    .bind(id)
+    .bind(platform)
+    .execute(&mut *conn)
+    .await?
+    .rows_affected()
+        == 1;
+    if changed {
+        sqlx::query(
+            "UPDATE app_upstream_versions
+                SET converted_at = NULL, convert_error = NULL, setting = NULL, sha256 = NULL, size = NULL
+              WHERE tenant_id = $1 AND source_id = $2 AND status IN ('quarantined', 'ready')",
+        )
+        .bind(tenant_id)
+        .bind(id)
+        .execute(conn)
+        .await?;
+    }
+    Ok(changed)
+}
+
+/// Keep a tracked app portable although its package now has an installer as well: stored as the
+/// admin's choice `prefs.installer`, which wins. `false` when a choice was made already.
+pub async fn keep_portable(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    id: Uuid,
+) -> sqlx::Result<bool> {
+    let r = sqlx::query(
+        "UPDATE app_sources SET prefs = prefs || '{\"installer\": \"portable\"}'
+          WHERE tenant_id = $1 AND id = $2 AND NOT prefs ? 'installer'",
+    )
+    .bind(tenant_id)
+    .bind(id)
+    .execute(conn)
+    .await?;
+    Ok(r.rows_affected() == 1)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1337,6 +1398,10 @@ pub struct CatalogFilter {
     pub sort: String,
     pub limit: i64,
     pub offset: i64,
+    /// Only the versions of these tracked apps (for a page of apps, [`catalog_order`]).
+    pub sources: Option<Vec<Uuid>>,
+    /// Leave out what comes from these feeds.
+    pub without_feeds: Vec<Uuid>,
 }
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -1390,6 +1455,64 @@ pub async fn catalog(
            JOIN apps a ON a.tenant_id = s.tenant_id AND a.id = s.app_id
           WHERE s.untracked_at IS NULL AND v.tenant_id = ",
     );
+    push_catalog_filter(&mut qb, tenant_id, f);
+    qb.push(" LIMIT ")
+        .push_bind(f.limit)
+        .push(" OFFSET ")
+        .push_bind(f.offset);
+    let rows = qb.build().fetch_all(pool).await?;
+    let mut total = 0;
+    let mut out = Vec::with_capacity(rows.len());
+    for r in rows {
+        use sqlx::Row;
+        total = r.try_get::<i64, _>("total")?;
+        out.push(CatalogRow::from_row(&r)?);
+    }
+    Ok((out, total))
+}
+
+/// The tracked app and catalog app of every version the filters match, in the list's order: what a
+/// list of apps is paged by.
+pub async fn catalog_order(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    f: &CatalogFilter,
+) -> sqlx::Result<Vec<(Uuid, Uuid)>> {
+    let mut qb = sqlx::QueryBuilder::<sqlx::Postgres>::new(
+        "SELECT v.source_id, s.app_id
+           FROM app_upstream_versions v
+           JOIN app_sources s ON s.tenant_id = v.tenant_id AND s.id = v.source_id
+           JOIN app_feeds f ON f.tenant_id = s.tenant_id AND f.id = s.feed_id
+           JOIN apps a ON a.tenant_id = s.tenant_id AND a.id = s.app_id
+          WHERE s.untracked_at IS NULL AND v.tenant_id = ",
+    );
+    push_catalog_filter(&mut qb, tenant_id, f);
+    qb.build_query_as().fetch_all(pool).await
+}
+
+/// The versions of these tracked apps a device could get: approved ones and ones ready for approval.
+pub async fn deliverable_versions(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    sources: &[Uuid],
+) -> sqlx::Result<Vec<(Uuid, String)>> {
+    sqlx::query_as(
+        "SELECT source_id, version FROM app_upstream_versions
+          WHERE tenant_id = $1 AND source_id = ANY($2) AND status IN ('approved', 'ready')
+            AND setting IS NOT NULL",
+    )
+    .bind(tenant_id)
+    .bind(sources)
+    .fetch_all(pool)
+    .await
+}
+
+/// The conditions and the order of the version list, after `WHERE … v.tenant_id = `.
+fn push_catalog_filter(
+    qb: &mut sqlx::QueryBuilder<sqlx::Postgres>,
+    tenant_id: Uuid,
+    f: &CatalogFilter,
+) {
     qb.push_bind(tenant_id);
     if let Some(st) = &f.statuses {
         qb.push(" AND v.status = ANY(")
@@ -1431,25 +1554,22 @@ pub async fn catalog(
             .push_bind(like)
             .push(")");
     }
+    if !f.without_feeds.is_empty() {
+        qb.push(" AND s.feed_id <> ALL(")
+            .push_bind(f.without_feeds.clone())
+            .push(")");
+    }
+    if let Some(ids) = &f.sources {
+        qb.push(" AND v.source_id = ANY(")
+            .push_bind(ids.clone())
+            .push(")");
+    }
     qb.push(match f.sort.as_str() {
         "name" => " ORDER BY a.name, v.first_seen_at DESC",
         "status" => " ORDER BY v.status, v.first_seen_at DESC",
         "seen" => " ORDER BY v.first_seen_at DESC, a.name",
         _ => " ORDER BY coalesce(v.published_at, v.first_seen_at) DESC, a.name",
     });
-    qb.push(" LIMIT ")
-        .push_bind(f.limit)
-        .push(" OFFSET ")
-        .push_bind(f.offset);
-    let rows = qb.build().fetch_all(pool).await?;
-    let mut total = 0;
-    let mut out = Vec::with_capacity(rows.len());
-    for r in rows {
-        use sqlx::Row;
-        total = r.try_get::<i64, _>("total")?;
-        out.push(CatalogRow::from_row(&r)?);
-    }
-    Ok((out, total))
 }
 
 // ---------- staging's copy of secret settings ----------
@@ -1796,6 +1916,9 @@ pub struct PolicyAdd {
     pub mode: String,
     /// Copies that MyDM didn't install stay as they are.
     pub leave_manual_copies: bool,
+    /// What happens with an older, a newer and an uninstalled copy, as chosen (defaults left out).
+    #[sqlx(json)]
+    pub choices: mdm_core::app_choices::AppChoices,
     pub status: String,
     pub error: Option<String>,
     pub requested_by: String,
@@ -1812,9 +1935,13 @@ pub struct PolicyAdd {
     pub first_seen_at: Option<DateTime<Utc>>,
     #[serde(skip)]
     pub baseline: Option<bool>,
+    /// Why the version can't be fetched, or the feed not be read, at the moment: tried again by
+    /// itself, and nothing goes on until it works.
+    pub problem: Option<String>,
 }
 
 /// Queue (or queue again) an add; a waiting or failed one for the same policy is replaced.
+#[allow(clippy::too_many_arguments)]
 pub async fn queue_policy_add(
     conn: &mut PgConnection,
     tenant_id: Uuid,
@@ -1822,15 +1949,16 @@ pub async fn queue_policy_add(
     policy_id: Uuid,
     mode: &str,
     leave_manual_copies: bool,
+    choices: &mdm_core::app_choices::AppChoices,
     actor: &str,
 ) -> sqlx::Result<()> {
     sqlx::query(
-        "INSERT INTO app_policy_adds (tenant_id, source_id, policy_id, mode, requested_by, leave_manual_copies)
-         VALUES ($1, $2, $3, $4, $5, $6)
+        "INSERT INTO app_policy_adds (tenant_id, source_id, policy_id, mode, requested_by, leave_manual_copies, choices)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
          ON CONFLICT (tenant_id, source_id, policy_id) DO UPDATE
             SET mode = EXCLUDED.mode, status = 'waiting', error = NULL, done_at = NULL,
                 requested_by = EXCLUDED.requested_by, requested_at = now(),
-                leave_manual_copies = EXCLUDED.leave_manual_copies",
+                leave_manual_copies = EXCLUDED.leave_manual_copies, choices = EXCLUDED.choices",
     )
     .bind(tenant_id)
     .bind(source_id)
@@ -1838,6 +1966,7 @@ pub async fn queue_policy_add(
     .bind(mode)
     .bind(actor)
     .bind(leave_manual_copies)
+    .bind(sqlx::types::Json(choices))
     .execute(conn)
     .await?;
     Ok(())
@@ -1851,12 +1980,13 @@ pub async fn policy_adds(
     source: Option<Uuid>,
 ) -> sqlx::Result<Vec<PolicyAdd>> {
     sqlx::query_as(
-        "SELECT a.source_id, a.policy_id, p.name AS policy_name, a.mode, a.leave_manual_copies, a.status,
+        "SELECT a.source_id, a.policy_id, p.name AS policy_name, a.mode, a.leave_manual_copies, a.choices, a.status,
                 a.error, a.requested_by, a.requested_at, v.version, v.status AS version_status, v.ready_at,
-                v.published_at, v.first_seen_at, v.baseline
+                v.published_at, v.first_seen_at, v.baseline, COALESCE(v.convert_error, s.last_error) AS problem
            FROM app_policy_adds a JOIN policies p ON p.tenant_id = a.tenant_id AND p.id = a.policy_id
+           JOIN app_sources s ON s.tenant_id = a.tenant_id AND s.id = a.source_id
            LEFT JOIN LATERAL (
-                SELECT u.version, u.status, u.ready_at, u.published_at, u.first_seen_at, u.baseline
+                SELECT u.version, u.status, u.ready_at, u.published_at, u.first_seen_at, u.baseline, u.convert_error
                   FROM app_upstream_versions u
                  WHERE u.tenant_id = a.tenant_id AND u.source_id = a.source_id
                    AND u.status IN ('quarantined', 'ready', 'needs_review')

@@ -1302,6 +1302,7 @@ public final class DpcBackend implements PolicyBackend {
         try {
             WebAppShortcuts.removeAll(ctx);
             StoreAppIcons.removeAll(ctx);
+            StoreAppDetails.removeAll(ctx);
         } catch (RuntimeException ignored) {
             // best effort: shortcuts of a released device are harmless
         }

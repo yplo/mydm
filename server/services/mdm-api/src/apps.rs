@@ -711,7 +711,11 @@ pub async fn edit_app(
         return Err(ApiError::BadRequest("`name` can't be empty".into()));
     }
     check_len("name", name.as_deref(), 100)?;
-    check_len("description", description.as_deref(), 500)?;
+    check_len(
+        "description",
+        description.as_deref(),
+        mdm_core::store::MAX_DESCRIPTION,
+    )?;
     check_len("category", category.as_deref(), 60)?;
     check_len("publisher", publisher.as_deref(), 100)?;
     if [&name, &description, &category, &publisher]
@@ -1967,6 +1971,7 @@ pub async fn add_waiting(st: &AppState) -> ApiResult<usize> {
             None,
             None,
             w.leave_manual_copies,
+            &w.choices,
             &w.requested_by,
         )
         .await;
@@ -2045,6 +2050,10 @@ pub struct AddToPolicy {
     /// install stay as they are.
     #[serde(default)]
     leave_manual_copies: bool,
+    /// What happens with an older version, a newer version and an uninstalled copy; what is left
+    /// out is the mode's default (docs/design/app-version-choices.md).
+    #[serde(flatten)]
+    choices: mdm_core::app_choices::AppChoices,
 }
 
 /// The setting that puts an uploaded Android app's newest upload, or a Google Play app, into a
@@ -2053,7 +2062,11 @@ pub(crate) async fn uploaded_setting(
     st: &AppState,
     app: &apps::App,
     mode: &str,
+    choices: &mdm_core::app_choices::AppChoices,
 ) -> ApiResult<crate::app_discovery::AppSetting> {
+    choices
+        .check_for(!app.identifier.starts_with(crate::play::PREFIX))
+        .map_err(ApiError::BadRequest)?;
     if app.platform != "android" {
         return Err(ApiError::BadRequest(
             "only uploaded Android apps and apps tracked from a feed can be added this way".into(),
@@ -2064,6 +2077,8 @@ pub(crate) async fn uploaded_setting(
     if let Some(package) = app.identifier.strip_prefix(crate::play::PREFIX) {
         let mut value = crate::play::suggested_setting(app);
         value["installType"] = json!(install_type);
+        crate::app_discovery::only_where_installed(mode, &mut value);
+        choices.put(mode, crate::play::SETTING_TYPE, &mut value);
         return Ok(crate::app_discovery::AppSetting {
             setting: mdm_core::policy::Setting {
                 setting_type: crate::play::SETTING_TYPE.into(),
@@ -2081,7 +2096,9 @@ pub(crate) async fn uploaded_setting(
         .into_iter()
         .next()
         .ok_or_else(|| ApiError::Conflict("the app has no uploaded version".into()))?;
-    let value = application_setting(app, &newest, install_type);
+    let mut value = application_setting(app, &newest, install_type);
+    crate::app_discovery::only_where_installed(mode, &mut value);
+    choices.put(mode, "android.applications@1", &mut value);
     let slug: String = app
         .identifier
         .to_ascii_lowercase()
@@ -2124,7 +2141,12 @@ pub async fn add_to_policy(
         .find(|s| s.app_id == id)
     {
         if b.when_approved && !has_approved(&st, src.id).await? {
-            crate::app_discovery::check_waiting(&src.feed_kind, mode, b.leave_manual_copies)?;
+            crate::app_discovery::check_waiting(
+                &src.feed_kind,
+                mode,
+                b.leave_manual_copies,
+                &b.choices,
+            )?;
             let policy = mdm_db::policies::get(&st.pool, st.tenant_id, b.policy_id)
                 .await?
                 .ok_or(ApiError::NotFound)?;
@@ -2136,12 +2158,13 @@ pub async fn add_to_policy(
                 b.policy_id,
                 mode,
                 b.leave_manual_copies,
+                &b.choices,
                 &actor,
             )
             .await?;
             let out = json!({"policy_id": b.policy_id, "policy_name": policy.name,
                              "mode": mode, "leave_manual_copies": b.leave_manual_copies,
-                             "waiting": true});
+                             "choices": b.choices, "waiting": true});
             audit::append(
                 &mut tx,
                 st.tenant_id,
@@ -2163,12 +2186,13 @@ pub async fn add_to_policy(
             None,
             None,
             b.leave_manual_copies,
+            &b.choices,
             &actor,
         )
         .await?;
         return Ok((StatusCode::CREATED, Json(json!(out))));
     }
-    let new = uploaded_setting(&st, &app, mode).await?;
+    let new = uploaded_setting(&st, &app, mode, &b.choices).await?;
     let mut tx = st.pool.begin().await?;
     mdm_db::policies::get(&st.pool, st.tenant_id, b.policy_id)
         .await?

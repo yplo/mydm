@@ -482,6 +482,43 @@ pub async fn listed(
         .collect())
 }
 
+/// A package of a Windows feed, with what tells whether it is an installer.
+#[derive(Debug, Clone, FromRow, PartialEq)]
+pub struct WindowsPackage {
+    pub feed_id: Uuid,
+    pub feed_name: String,
+    pub feed_kind: String,
+    pub package_id: String,
+    pub name: Option<String>,
+    pub publisher: Option<String>,
+    /// `''` for none.
+    pub category: String,
+    /// Its installers leave a key in Windows' list of installed programs.
+    pub product: bool,
+    /// The publishers they write there.
+    pub makers: Vec<String>,
+}
+
+/// Every package of the enabled Windows feeds' stored lists (some 30,000 with the default feeds).
+pub async fn windows_packages(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Vec<WindowsPackage>> {
+    sqlx::query_as(
+        "SELECT p.feed_id, f.name AS feed_name, f.kind AS feed_kind, p.package_id, p.name, p.publisher,
+                coalesce(p.category, '') AS category, coalesce(i.product, false) AS product,
+                coalesce(i.makers, '{}') AS makers
+           FROM app_feeds f
+           JOIN feed_packages p ON p.tenant_id = f.tenant_id AND p.feed_id = f.id
+           LEFT JOIN (SELECT feed_id, package_id, bool_or(kind = 'product') AS product,
+                             array_agg(value) FILTER (WHERE kind = 'maker') AS makers
+                        FROM feed_package_ids WHERE tenant_id = $1 GROUP BY 1, 2) i
+                  ON i.feed_id = p.feed_id AND i.package_id = p.package_id
+          WHERE f.tenant_id = $1 AND f.enabled AND (f.kind LIKE 'winget%' OR f.kind LIKE 'nuget%')
+          ORDER BY f.name, p.package_id",
+    )
+    .bind(tenant_id)
+    .fetch_all(pool)
+    .await
+}
+
 /// Escape `%`, `_` and `\` for a LIKE pattern.
 pub fn like_escape(s: &str) -> String {
     s.replace('\\', "\\\\")
@@ -550,26 +587,76 @@ pub async fn one(
 /// Packages of one feed (or all) that match `query`: every word in the id, name, keywords or
 /// synopsis, or the whole query as a near miss of the id, name or keywords. Exact and prefix
 /// matches first, then substring, then synopsis-only, then near misses. Returns the total too,
-/// for paging.
+/// for paging, and how many of the packages in `without` match: those are left out.
 ///
 /// The matching runs in `mdm_feed_package_search` (migration `20261225000200_feed_search`): only
 /// there can it use the trigram indexes, since row-level security keeps a request's own query
 /// from them.
+#[allow(clippy::too_many_arguments)]
 pub async fn search(
     pool: &PgPool,
     tenant_id: Uuid,
     feed_id: Option<Uuid>,
     query: &str,
     category: Option<&str>,
+    without: &[Without<'_>],
     skip: i64,
     limit: i64,
-) -> sqlx::Result<(i64, Vec<Package>)> {
+) -> sqlx::Result<(i64, i64, Vec<Package>)> {
     if query.trim().is_empty() {
-        return browse(pool, tenant_id, feed_id, category, skip, limit).await;
+        return browse(pool, tenant_id, feed_id, category, without, skip, limit).await;
     }
     let one = feed_id.map(|f| [f]);
     let feeds = one.as_ref().map(|f| f.as_slice());
-    search_feeds(pool, tenant_id, feeds, query, category, skip, limit).await
+    if without.is_empty() {
+        let (total, rows) =
+            search_feeds(pool, tenant_id, feeds, query, category, skip, limit).await?;
+        return Ok((total, 0, rows));
+    }
+    let (words, q) = terms(query);
+    let page = |skip: i64, limit: i64| {
+        // The packages left out come after all others: a page with only such rows still tells how
+        // many there are.
+        sqlx::query_as::<_, (Uuid, String, bool, i64, i64)>(
+            "WITH m AS (
+                SELECT h.feed_id, h.package_id, h.n, w.f IS NOT NULL AS hide
+                  FROM mdm_feed_package_search($1, $2, $3, $4, $5, true, 0, NULL)
+                       WITH ORDINALITY h(feed_id, package_id, place, similarity, total, n)
+                  LEFT JOIN UNNEST($6::uuid[], $7::text[]) w(f, id)
+                         ON w.f = h.feed_id AND w.id = h.package_id)
+             SELECT feed_id, package_id, hide, count(*) FILTER (WHERE NOT hide) OVER (),
+                    count(*) FILTER (WHERE hide) OVER ()
+               FROM m ORDER BY hide, n OFFSET $8 LIMIT $9",
+        )
+        .bind(tenant_id)
+        .bind(feeds)
+        .bind(category)
+        .bind(&words)
+        .bind(&q)
+        .bind(without.iter().map(|w| w.feed_id).collect::<Vec<_>>())
+        .bind(without.iter().map(|w| w.package_id).collect::<Vec<_>>())
+        .bind(skip)
+        .bind(limit)
+        .fetch_all(pool)
+    };
+    let mut hits = page(skip, limit).await?;
+    let counts = match hits.first() {
+        Some(h) => (h.3, h.4),
+        None if skip > 0 => page(0, 1).await?.first().map_or((0, 0), |h| (h.3, h.4)),
+        None => (0, 0),
+    };
+    hits.retain(|h| !h.2);
+    let keys: Vec<(Uuid, String)> = hits.into_iter().map(|h| (h.0, h.1)).collect();
+    Ok((counts.0, counts.1, in_order(pool, tenant_id, &keys).await?))
+}
+
+/// A package to leave out of a list.
+#[derive(Debug, Clone, Copy)]
+pub struct Without<'a> {
+    pub feed_id: Uuid,
+    /// As the feed writes it.
+    pub package_id: &'a str,
+    pub category: &'a str,
 }
 
 /// [`search`] in some feeds' lists at once (`None` = every feed), for a query that has words.
@@ -604,21 +691,29 @@ pub async fn search_feeds(
         None if skip > 0 => page(0, 1).await?.first().map_or(0, |h| h.total),
         None => 0,
     };
-    let rows = sqlx::query_as(&format!(
+    let keys: Vec<(Uuid, String)> = hits
+        .into_iter()
+        .map(|h| (h.feed_id, h.package_id))
+        .collect();
+    Ok((total, in_order(pool, tenant_id, &keys).await?))
+}
+
+/// These packages (feed, id as the feed writes it), in this order.
+async fn in_order(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    keys: &[(Uuid, String)],
+) -> sqlx::Result<Vec<Package>> {
+    sqlx::query_as(&format!(
         "SELECT {PACKAGE_COLS} FROM UNNEST($2::uuid[], $3::text[]) WITH ORDINALITY k(f, id, n)
            JOIN feed_packages p ON p.tenant_id = $1 AND p.feed_id = k.f AND p.package_id = k.id
           ORDER BY k.n"
     ))
     .bind(tenant_id)
-    .bind(hits.iter().map(|h| h.feed_id).collect::<Vec<_>>())
-    .bind(
-        hits.iter()
-            .map(|h| h.package_id.clone())
-            .collect::<Vec<_>>(),
-    )
+    .bind(keys.iter().map(|k| k.0).collect::<Vec<_>>())
+    .bind(keys.iter().map(|k| k.1.as_str()).collect::<Vec<_>>())
     .fetch_all(pool)
-    .await?;
-    Ok((total, rows))
+    .await
 }
 
 const PACKAGE_COLS: &str = "p.feed_id, p.package_id, p.version, p.publisher, p.description, p.section, p.homepage, p.name, p.keywords, p.category";
@@ -652,9 +747,10 @@ async fn browse(
     tenant_id: Uuid,
     feed_id: Option<Uuid>,
     category: Option<&str>,
+    without: &[Without<'_>],
     skip: i64,
     limit: i64,
-) -> sqlx::Result<(i64, Vec<Package>)> {
+) -> sqlx::Result<(i64, i64, Vec<Package>)> {
     // Written out only when it is asked for, so that every plan can use its index. `''` finds the
     // packages without a category: `fill_categories` leaves none with NULL.
     let of_category = match category {
@@ -664,6 +760,8 @@ async fn browse(
     let sql = format!(
         "SELECT {PACKAGE_COLS} FROM feed_packages p
           WHERE p.tenant_id = $1 AND ($2::uuid IS NULL OR p.feed_id = $2) AND {of_category}
+            AND NOT EXISTS (SELECT 1 FROM UNNEST($6::uuid[], $7::text[]) w(f, id)
+                             WHERE w.f = p.feed_id AND w.id = p.package_id)
           ORDER BY length(p.package_id), lower(p.package_id)
           OFFSET $4 LIMIT $5"
     );
@@ -673,14 +771,21 @@ async fn browse(
         .bind(category)
         .bind(skip)
         .bind(limit)
+        .bind(without.iter().map(|w| w.feed_id).collect::<Vec<_>>())
+        .bind(without.iter().map(|w| w.package_id).collect::<Vec<_>>())
         .fetch_all(pool);
     let (rows, counts) = tokio::try_join!(rows, categories(pool, tenant_id, feed_id))?;
-    let total = counts
+    let total: i64 = counts
         .iter()
         .filter(|(c, _)| category.is_none_or(|want| want == c))
         .map(|(_, n)| n)
         .sum();
-    Ok((total, rows))
+    let hidden = without
+        .iter()
+        .filter(|w| feed_id.is_none_or(|f| f == w.feed_id))
+        .filter(|w| category.is_none_or(|want| want == w.category))
+        .count() as i64;
+    Ok(((total - hidden).max(0), hidden, rows))
 }
 
 /// One name suggestion for the allow-list box.

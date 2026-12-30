@@ -14,6 +14,7 @@
 <header class="top">
   <div class="brand"><span class="logo" aria-hidden="true"></span><h1 data-t="App Store">App Store</h1></div>
   <input id="search" type="search" autocomplete="off" spellcheck="false" data-ph="Search apps" aria-label="Search apps">
+  <span id="said" class="said" role="status"></span>
   <button id="refresh" class="ghost" data-t="Refresh">Refresh</button>
 </header>
 <div class="body">
@@ -45,6 +46,22 @@
     </footer>
   </main>
 </div>
+<dialog id="details" aria-labelledby="details-name">
+  <div class="head">
+    <div id="details-icon"></div>
+    <div class="info">
+      <h2 id="details-name"></h2>
+      <p id="details-meta" class="meta"></p>
+      <div id="details-standing" aria-live="polite"></div>
+    </div>
+  </div>
+  <p id="details-text" class="text"></p>
+  <dl id="details-facts"></dl>
+  <div class="actions">
+    <button id="details-close" class="ghost" data-t="Close">Close</button>
+    <span id="details-act"></span>
+  </div>
+</dialog>
 <dialog id="ask">
   <form method="dialog">
     <h2 id="ask-title"></h2>

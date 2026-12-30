@@ -35,6 +35,25 @@ impl KeyFile {
         serde_json::json!({"kid": self.kid, "algorithm": self.alg, "public_key": self.public_key})
     }
 
+    /// Checks that the key ID and public key are the ones of the seed; returns the key's role.
+    pub(crate) fn check(&self) -> Result<KeyRole> {
+        let mut parts = self.kid.split('-');
+        let role = match parts.next() {
+            Some("trust_root") => KeyRole::TrustRoot,
+            Some("release") => KeyRole::Release,
+            _ => bail!("{} is neither a trust root nor a release key", self.kid),
+        };
+        let version = parts
+            .next()
+            .and_then(|v| v.parse().ok())
+            .with_context(|| format!("no version in the key ID {}", self.kid))?;
+        let made = from_seed(role, version, &self.alg, &self.seed()?)?;
+        if made.kid != self.kid || made.public_key != self.public_key {
+            bail!("key file {} is inconsistent", self.kid);
+        }
+        Ok(role)
+    }
+
     fn seed(&self) -> Result<[u8; 32]> {
         crate::unb64(&self.seed)
             .and_then(|b| b.try_into().ok())

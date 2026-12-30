@@ -67,6 +67,7 @@ What MyDM does today: everything below is built and on `main`. What is planned, 
   - [Driver updates](#driver-updates)
   - [Business hours and update timing](#business-hours-and-update-timing)
   - [Ask before updates and restarts](#ask-before-updates-and-restarts)
+  - [Apps in a policy](#apps-in-a-policy)
   - [Restarts for App Store installs](#restarts-for-app-store-installs)
   - [Roaming, metered networks and pauses](#roaming-metered-networks-and-pauses)
   - [Nightly cleanup](#nightly-cleanup)
@@ -86,6 +87,7 @@ What MyDM does today: everything below is built and on `main`. What is planned, 
   - [Temporary admin rights](#temporary-admin-rights)
   - [App allow and block lists](#app-allow-and-block-lists)
   - [USB device control](#usb-device-control)
+  - [Listening ports](#listening-ports)
   - [Ransomware protection](#ransomware-protection)
   - [Windows service hardening](#windows-service-hardening)
   - [Access control and sign-in](#access-control-and-sign-in)
@@ -758,7 +760,7 @@ Helm apps someone installed by hand are found too, on any Kubernetes whose contr
 | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
 | ✓ | ✓ | ✓ | ✓ | ◐ | — | — | — | — |
 
-**Guide:** [Container hosts and GitLab runners](docs/CONTAINER-HOSTS.md) · **Setting types:** `linux.k3s@1`, `linux.k3s_app@1`, `linux.helm_release@1`, `desktop.runtime@1`
+**Guide:** [Container hosts and GitLab runners](docs/CONTAINER-HOSTS.md) · **Setting types:** `linux.k3s@1`, `linux.k3s_app@1`, `linux.helm_release@1`, `linux.container_update@1`, `desktop.runtime@1`
 <!-- os:container-hosts-and-gitlab-runners:end -->
 
 ### Package browser
@@ -853,6 +855,18 @@ The device asks before an update closes an app somebody may be using, and before
 ![Ask before updates and restarts](docs/images/android-install-prompt-notification.png)
 <!-- os:ask-before-updates-and-restarts:end -->
 
+### Apps in a policy
+
+One list shows a policy's apps and settings, with what is live, changed, new or removed in the next version. For each app, or several at once, four questions decide what devices do: when the app is missing, when an older version is there, when a newer one is there, and when someone uninstalls it. The questions are the same on every platform, and a limit of one platform is said beside the choice. Going back to an older version deletes the app's data on Android, so it needs a confirmation. A policy with nothing changed can't be signed as a new version. Design: [docs/design/app-version-choices.md](docs/design/app-version-choices.md); contract §81. Guide: [What happens with an app on devices](docs/WEB-ADMIN.md#what-happens-with-an-app-on-devices)
+
+<!-- os:apps-in-a-policy:begin -->
+| Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
+| :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| ✓ | ✓ | ✓ | ✓ | ✓ | — | ◐ | — | ◐ |
+
+**Guide:** [The web admin console](docs/WEB-ADMIN.md) · **Setting types:** `desktop.applications@1`, `desktop.app_upgrade@1`, `desktop.store_app@1`, `android.applications@1`
+<!-- os:apps-in-a-policy:end -->
+
 ### Restarts for App Store installs
 
 An app from the App Store whose installer needs a restart waits for it and goes on after it. A setting makes the computer restart by itself after a warning, again while the system still asks for it (at most three more times), and on Windows, from Windows 7 on, finish before the sign-in, behind a full-screen view with a progress bar for the app and one for all apps. The same setting can sync at every start and install missing required apps and Windows updates before anyone signs in; a start with nothing to install isn't held up. The view always ends by itself. Design: [docs/design/restarts-for-app-store-installs.md](docs/design/restarts-for-app-store-installs.md); contract §71.
@@ -919,14 +933,14 @@ Built-in X.509 CA: device certificates from device-made CSRs, mutual TLS, CRLs a
 
 ### Code signing
 
-Unsigned Windows EXE and MSI packages uploaded to the console are signed with Authenticode by a code-signing certificate under the MyDM root, and time-stamped by the server's own time-stamping authority, so it works offline; a public time-stamping service can be used instead. Windows devices trust the MyDM publisher through their managed settings. Already-signed files are left alone. Guide: [Code signing](docs/WEB-ADMIN.md#code-signing).
+Unsigned Windows EXE and MSI packages uploaded to the console are signed with Authenticode by a code-signing certificate under the MyDM root, and time-stamped by the server's own time-stamping authority, so it works offline; a public time-stamping service can be used instead. Windows devices trust the MyDM publisher through their managed settings. Already-signed files are left alone. MyDM can sign with RSA 4096 and with ECDSA, each under its own root, and if one of the two is ever broken, sign the files again with the other and stop trusting the broken one on Windows devices. A certificate authority whose key leaked can be revoked and blocked: Windows devices then refuse what it signed. Guides: [Code signing](docs/WEB-ADMIN.md#code-signing), [Blocking a revoked CA](docs/WEB-ADMIN.md#blocking-a-revoked-ca).
 
 <!-- os:code-signing:begin -->
 | Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
 | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
 | ✓ | ✓ | — | — | — | — | — | — | — |
 
-**Guide:** [The web admin console](docs/WEB-ADMIN.md) · **Setting types:** `windows.code_signing_trust@1`
+**Guide:** [The web admin console](docs/WEB-ADMIN.md) · **Setting types:** `windows.code_signing_trust@1`, `windows.untrusted_certificates@1`
 <!-- os:code-signing:end -->
 
 ### Wrong device clocks
@@ -1072,6 +1086,20 @@ Records the USB devices plugged into Windows and Linux PCs and blocks them by ki
 
 **Guide:** [USB device control on Windows and Linux](docs/USB-CONTROL.md) · **Setting types:** `desktop.usb_control@1`
 <!-- os:usb-device-control:end -->
+
+### Listening ports
+
+Shows which programs on Windows and Linux devices wait for connections from other machines, and marks ports that are new. Devices first train: they record which ports are used, by which program and from which networks, and close nothing. MyDM then proposes exceptions, and an admin turns closing on for one device group at a time. From then on a device turns away every incoming connection without an exception, while outgoing connections, and so the one to MyDM, stay as they are. Opening the ports again takes one click. Guide: [Listening ports](docs/LISTENING-PORTS.md).
+
+<!-- os:listening-ports:begin -->
+| Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
+| :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| ✓ | — | ✓ | ✓ | ✓ | ◐ | ◐ | — | — |
+
+**Guide:** [Listening ports on Windows and Linux](docs/LISTENING-PORTS.md) · **Setting types:** `desktop.port_exceptions@1`
+
+![Listening ports](docs/images/console-ports.png)
+<!-- os:listening-ports:end -->
 
 ### Ransomware protection
 
@@ -1281,7 +1309,7 @@ Runs on the server: works the same for devices of every operating system.
 
 ### System status page
 
-While the server starts or a service is down, the console port shows a status page with each service's progress instead of an error.
+While the server starts or a service is down, the console port shows a status page with each service's progress instead of an error. A server that is only slow isn't reported as down: the console shows that it is loading, waits, and keeps what you typed.
 
 <!-- os:system-status-page:begin -->
 Runs on the server: works the same for devices of every operating system.

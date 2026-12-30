@@ -5,7 +5,7 @@
 // pairing code (docs/design/waiting-devices-and-pairing-codes.md). The code is in the answer that
 // makes it and nowhere else, so it is shown until the person leaves the page or chooses Done.
 import { useState } from "react";
-import { Copy, Hourglass, KeyRound, Plus, Trash2 } from "lucide-react";
+import { Hourglass, KeyRound, Plus, Trash2 } from "lucide-react";
 import { api, type EndUser, type Group } from "./api";
 import { useLoad } from "./pages";
 import { UserPicker, userLabel } from "./endUsers";
@@ -14,6 +14,8 @@ import { unsignedState, type OneLinerCommands, type WindowsAgent } from "./oneLi
 import { UnsignedAgentNote } from "./unsignedAgent";
 import { Empty, nice, Note, ObjLink, PlatformIcon, platformLabel, QrCode, Section, Status } from "./ui";
 import { fmtDateTime, t } from "./i18n";
+import { CopyButton } from "./copy";
+import { Copyable } from "./copyField";
 
 export interface WaitingDevice {
   id: string;
@@ -297,7 +299,9 @@ function Code({ made, onDone }: { made: WithCode; onDone: () => void }) {
   const stops = w.platform === "windows" && unsignedState(made.windows_agent) === "refused";
   return (
     <Section title={t("Pairing code for {name}", { name: w.name })} icon={KeyRound}>
-      <p className="pairing-code">{made.code}</p>
+      <p className="pairing-code">
+        <Copyable value={made.code} what={t("Code")} />
+      </p>
       <Note>
         {t("Shown only now, for one device, until {when}. Type it wherever the MyDM agent asks for an enrollment token, or enroll as below: the code is already in it.", {
           when: w.code_expires_at ? fmtDateTime(w.code_expires_at) : "—",
@@ -310,10 +314,7 @@ function Code({ made, onDone }: { made: WithCode; onDone: () => void }) {
           <div key={r.key} className="oneliner">
             <div className="oneliner-head">
               <h3>{r.title}</h3>
-              <button onClick={() => navigator.clipboard.writeText(r.command)}>
-                <Copy aria-hidden="true" />
-                {t("Copy")}
-              </button>
+              <CopyButton text={r.command} />
             </div>
             <pre className="secret">{r.command}</pre>
           </div>

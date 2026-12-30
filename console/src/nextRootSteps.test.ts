@@ -5,7 +5,7 @@
 // going on after an interruption.
 import { describe, expect, it } from "vitest";
 import type { Ca, PkiOverview } from "./certAuthorities";
-import { type Api, type Ceremony, type Kit, type KeySetupState, kitFileName, kitFits, type RootCaFile, sameKeys } from "./keySetupSteps";
+import { type Api, type Ceremony, type Kit, type KeySetupState, kitFileName, kitFits, kitOrigin, type RootCaFile, sameKeys } from "./keySetupSteps";
 import { followable, makeNextRoot, registerRoot, rootInKit, signWaiting, unregistered, waiting } from "./nextRootSteps";
 
 const A = "aa".repeat(32);
@@ -46,6 +46,15 @@ function recorder() {
   };
   return { api, sent };
 }
+
+describe("a kit of another server", () => {
+  it("says which server it was made for", () => {
+    expect(kitOrigin(kit)).toEqual({ name: "Example Co", date: "2026" });
+    expect(kitOrigin({ ...kit, server: { organization: "Lab Org", console_url: "http://localhost:1" } }).name).toBe("Lab Org (http://localhost:1)");
+    expect(kitOrigin({ ...kit, server: { console_url: "https://a.example" } }).name).toBe("https://a.example");
+    expect(kitOrigin({ ...kit, server: {} }).name).toBe("");
+  });
+});
 
 describe("the next root in the browser", () => {
   it("makes the root after the one in use and sends only certificates", async () => {

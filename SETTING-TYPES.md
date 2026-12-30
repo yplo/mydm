@@ -45,10 +45,12 @@ Every setting a policy can carry, and where the agents carry it out. Taken from 
 | `android.user_sync@1` settings sync, end-to-end encrypted | — | — | — | — | — | — | — | — | ✓ | Same vault as the desktop setting; Android carries the providers it can reach (tokens and bookmarks in the agent's own store) |
 | `desktop.usb_control@1` USB device control | ✓ | ◐ | ✓ | ✓ | ✓ | ✓ | ✓ | — | — | Records and blocks USB devices by class, model or serial. Windows: device installation restrictions (Windows 7 to Windows 10 1909 without layered allow and block rules or serials); Linux: the kernel's USB authorization and a udev rule for read-only storage. Android uses `android.usb@1` |
 | **Network** |  |  |  |  |  |  |  |  |  |  |
+| `desktop.port_exceptions@1` Incoming port exceptions | ✓ | — | ✓ | ✓ | ✓ | ◐ | ◐ | — | — | Opens ports on devices whose ports are closed (**Settings → Listening ports**). Windows: the Windows firewall; Linux: nftables, without which ports are listed but not closed. OpenRC services have no name in the list |
 | `desktop.firewall@1` firewall | ✓ | — | ✓ | ✓ | ✓ | ✓ | ◐ | — | — | Windows Defender Firewall; Linux: an nftables table per setting (needs `nft`) |
 | `windows.mapped_drives@1` network drives | ✓ | ✓ | — | — | — | — | — | — | — | Connected by the MyDM tray in each person's session with their own sign-in; built 27 Dec 2026, not lab-run yet |
 | `desktop.ca_certificates@1` trusted CA certificates | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ◐ | ✓ | — | Linux: `update-ca-certificates` or `update-ca-trust`; FreeBSD: `certctl rehash`; Android: tick it, and the server makes `android.ca_certificate@1` settings |
 | `windows.code_signing_trust@1` code-signing trust | ✓ | ✓ | — | — | — | — | — | — | — | Sent by the server in each group's managed settings: MyDM root, CAs and code-signing certificates into the Root, CA and TrustedPublisher stores (`certutil`) |
+| `windows.untrusted_certificates@1` blocked certificate authorities | ✓ | ✓ | — | — | — | — | — | — | — | Sent by the server in each group's managed settings: revoked CAs of MyDM into the Untrusted Certificates store (`certutil`) |
 | `desktop.network@1` Wi-Fi and wired 802.1X | ◐ | ◐ | ◐ | ◐ | ◐ | ◐ | ◐ | — | — | Windows: open, WPA2 and WPA3 personal Wi-Fi only; enterprise Wi-Fi and wired 802.1X `unsupported`. Linux: needs NetworkManager (Ubuntu Server doesn't have it) |
 | `android.wifi@1` Wi-Fi network | — | — | — | — | — | — | — | — | ✓ | Open, WPA2, WPA3 and enterprise (802.1X) networks; WEP `unsupported`. With a certificate (EAP-TLS) the server needs a network CA. On personal phones only where the setting allows it |
 | `android.time@1` time and time zone | — | — | — | — | — | — | — | — | ✓ | Automatic time needs Android 11, a time zone Android 9; not on personal phones |
@@ -85,6 +87,7 @@ Every setting a policy can carry, and where the agents carry it out. Taken from 
 | `linux.k3s@1` Kubernetes (k3s), one node | — | — | ✓ | ✓ | ◐ | — | — | — | — | Needs systemd, on x64 or arm64; RHEL family with SELinux enforcing: the package `k3s-selinux` first. Not tried on SUSE. Windows: Rancher Desktop through the template, not this setting |
 | `linux.k3s_app@1` Helm charts on k3s | — | — | ✓ | ✓ | ◐ | — | — | — | — | Also on a k3s installed without MyDM |
 | `linux.helm_release@1` Helm app updates | — | — | ✓ | ✓ | ◐ | — | — | — | — | Any cluster whose control plane is the device. Needs systemd. Not tried on SUSE |
+| `linux.container_update@1` Container image updates | — | — | ✓ | ✓ | ◐ | — | — | — | — | Docker, and Podman as root. Containers of Compose, of systemd units and plain ones. Not tried on SUSE |
 | `linux.apk_package@1` Alpine package | — | — | — | — | — | ✓ | — | — | — | `apk add` of a package from an Alpine feed, with the packages it needs |
 | `desktop.app_control@1` allow and block lists | ✓ | — | ✓ | ✓ | ◐ | ◐ | ◐ | — | — | Windows: App Control for Business (several policies need 10 1903), or AppLocker (Enterprise, Education, Server and every Windows 11 edition). Linux: fanotify everywhere; package pins only with apt or dnf |
 | `windows.remove_apps@1` remove apps | ✓ | — | — | — | — | — | — | — | — | Store apps and desktop programs |

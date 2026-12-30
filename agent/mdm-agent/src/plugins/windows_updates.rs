@@ -451,6 +451,9 @@ impl Plugin for WindowsUpdates {
         }
         // The App Store says that they are being installed.
         let _installing = crate::store_updates::installing(install.keys());
+        if !install.is_empty() {
+            crate::progress::started();
+        }
         let script = format!(
             "$env:MDM_CATALOG = '{}'\n$env:MDM_INSTALL = '{}'\n{SCAN_INSTALL}",
             path.replace('\'', "''"),

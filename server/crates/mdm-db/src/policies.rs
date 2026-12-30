@@ -79,13 +79,17 @@ pub async fn list(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Vec<Policy>> {
     .await
 }
 
-pub async fn get(pool: &PgPool, tenant_id: Uuid, id: Uuid) -> sqlx::Result<Option<Policy>> {
+pub async fn get(
+    ex: impl sqlx::PgExecutor<'_>,
+    tenant_id: Uuid,
+    id: Uuid,
+) -> sqlx::Result<Option<Policy>> {
     sqlx::query_as(&format!(
         "SELECT {POLICY_COLS} FROM policies p WHERE p.tenant_id = $1 AND p.id = $2"
     ))
     .bind(tenant_id)
     .bind(id)
-    .fetch_optional(pool)
+    .fetch_optional(ex)
     .await
 }
 

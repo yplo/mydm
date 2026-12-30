@@ -35,7 +35,7 @@ use sha2::Digest;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -534,6 +534,7 @@ fn watch(rt: Arc<Runtime>, stop: Arc<AtomicBool>) {
     let mut known: HashSet<sysinfo::Pid> = HashSet::new();
     let mut first = true;
     let mut cache: HashMap<(String, u64, SystemTime), ProgramIdentity> = HashMap::new();
+    let mut trust = TRUST_CHANGES.load(Ordering::SeqCst);
     let mut last_flush = Instant::now();
     let mut last_events = Utc::now();
     while !stop.load(Ordering::SeqCst) {
@@ -553,6 +554,12 @@ fn watch(rt: Arc<Runtime>, stop: Arc<AtomicBool>) {
             }
         }
         known.retain(|p| alive.contains(p));
+        // Another set of trusted roots: what was known about signatures may be wrong now.
+        let changes = TRUST_CHANGES.load(Ordering::SeqCst);
+        if changes != trust {
+            trust = changes;
+            cache.clear();
+        }
         // Identify files not seen before (one PowerShell call per tick for all of them).
         let mut unknown: Vec<String> = vec![];
         for (_, exe, _) in &new {
@@ -990,6 +997,9 @@ pub struct Plan {
     /// Programs that installs of allowed catalog apps wrote outside those folders, by
     /// Authenticode hash (crate::install_trace).
     pub allow_hashes: Vec<super::applocker::Hashed>,
+    /// Which root and blocked certificates Windows had: the rules of a file whose signature it no
+    /// longer accepts name the file's hash, so another set of roots needs another policy.
+    pub trust: String,
 }
 
 impl Plan {
@@ -1193,13 +1203,71 @@ fn know_updaters(cfg: &Config) {
     }
 }
 
+/// The certificates that decide which signatures Windows accepts, as one hash.
+fn trust_marker() -> String {
+    let root = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE);
+    let mut h = sha2::Sha256::new();
+    for store in ["ROOT", "Disallowed"] {
+        h.update(store);
+        for base in [
+            r"SOFTWARE\Microsoft\SystemCertificates",
+            r"SOFTWARE\Policies\Microsoft\SystemCertificates",
+        ] {
+            if let Ok(k) = root.open_subkey(format!(r"{base}\{store}\Certificates")) {
+                let mut names: Vec<String> = k.enum_keys().flatten().collect();
+                names.sort();
+                names.iter().for_each(|n| h.update(n));
+            }
+        }
+    }
+    hex::encode(h.finalize())
+}
+
+/// Counts the times Windows' trusted roots changed: the process watch then identifies programs
+/// again, since a signature accepted before may be refused now (docs/design/rsa-code-signing.md).
+static TRUST_CHANGES: AtomicU64 = AtomicU64::new(0);
+static TRUST: Mutex<Option<String>> = Mutex::new(None);
+
+/// Looks again at the signatures of the programs seen when the trusted roots changed.
+fn recheck_signatures() -> String {
+    let now = trust_marker();
+    let mut held = TRUST.lock().unwrap_or_else(|e| e.into_inner());
+    let changed = held.as_ref().is_some_and(|b| *b != now);
+    if changed {
+        TRUST_CHANGES.fetch_add(1, Ordering::SeqCst);
+        let paths: Vec<String> = SEEN
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .keys()
+            .cloned()
+            .collect();
+        let own = std::env::current_exe()
+            .ok()
+            .and_then(|e| e.parent().map(Path::to_path_buf));
+        for info in ps_infos(&paths) {
+            let id = identity_from(&info, sha256_file(Path::new(&info.path)), own.as_deref());
+            SEEN.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(info.path.clone(), id);
+        }
+        tracing::info!(
+            programs = paths.len(),
+            "trusted roots changed: signatures checked again"
+        );
+    }
+    *held = Some(now.clone());
+    now
+}
+
 fn plan_policy(_rt: &Runtime, cfg: &Config) -> Plan {
+    let trust = recheck_signatures();
     know_updaters(cfg);
     let seen = SEEN.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let own = std::env::current_exe()
         .ok()
         .and_then(|e| e.parent().map(|d| d.to_string_lossy().to_string()));
     let mut p = plan_from(cfg, &seen, own);
+    p.trust = trust;
     let found: Vec<&str> = p
         .product_files
         .iter()
@@ -1220,7 +1288,8 @@ fn plan_policy(_rt: &Runtime, cfg: &Config) -> Plan {
     p
 }
 
-/// Step 1: the template plus rules for this PC's files (lists read from files, so the script works
+/// Step 1: the template plus rules for this PC's files; a file with a signature Windows refuses gets
+/// a rule for its hash, never for its signer (lists read from files, so the script works
 /// in Constrained Language Mode). `MYDM_WORK` names the folder.
 pub fn policy_rules_script(plan: &Plan) -> String {
     let template = if plan.allow_list {
@@ -1234,13 +1303,14 @@ $work = $env:MYDM_WORK
 $xml = Join-Path $work 'mydm-app-control.xml'
 Copy-Item (Join-Path $env:windir 'schemas\CodeIntegrity\ExamplePolicies\{template}') $xml -Force
 function lines($n) {{ $f = Join-Path $work $n; if (Test-Path -LiteralPath $f) {{ Get-Content -LiteralPath $f | Where-Object {{ $_ }} }} }}
+function refused($f) {{ "$((Get-AuthenticodeSignature -LiteralPath $f).Status)" -notin 'Valid', 'NotSigned' }}
 $rules = @()
-foreach ($f in (lines 'allow-files.txt')) {{ if (Test-Path -LiteralPath $f) {{ $rules += New-CIPolicyRule -DriverFilePath $f -Level FilePublisher -Fallback Hash }} }}
-foreach ($f in (lines 'allow-products.txt')) {{ if (Test-Path -LiteralPath $f) {{ $rules += New-CIPolicyRule -DriverFilePath $f -Level FilePublisher -SpecificFileNameLevel ProductName -Fallback Hash }} }}
-foreach ($f in (lines 'allow-publishers.txt')) {{ if (Test-Path -LiteralPath $f) {{ $rules += New-CIPolicyRule -DriverFilePath $f -Level Publisher -Fallback Hash }} }}
+foreach ($f in (lines 'allow-files.txt')) {{ if (Test-Path -LiteralPath $f) {{ if (refused $f) {{ $rules += New-CIPolicyRule -DriverFilePath $f -Level Hash }} else {{ $rules += New-CIPolicyRule -DriverFilePath $f -Level FilePublisher -Fallback Hash }} }} }}
+foreach ($f in (lines 'allow-products.txt')) {{ if (Test-Path -LiteralPath $f) {{ if (refused $f) {{ $rules += New-CIPolicyRule -DriverFilePath $f -Level Hash }} else {{ $rules += New-CIPolicyRule -DriverFilePath $f -Level FilePublisher -SpecificFileNameLevel ProductName -Fallback Hash }} }} }}
+foreach ($f in (lines 'allow-publishers.txt')) {{ if (Test-Path -LiteralPath $f) {{ if (refused $f) {{ $rules += New-CIPolicyRule -DriverFilePath $f -Level Hash }} else {{ $rules += New-CIPolicyRule -DriverFilePath $f -Level Publisher -Fallback Hash }} }} }}
 foreach ($p in (lines 'allow-paths.txt')) {{ $rules += New-CIPolicyRule -FilePathRule $p }}
 foreach ($fam in (lines 'allow-families.txt')) {{ $pkg = Get-AppxPackage -AllUsers | Where-Object PackageFamilyName -eq $fam | Select-Object -First 1; if ($pkg) {{ $rules += New-CIPolicyRule -Package $pkg }} }}
-foreach ($f in (lines 'deny-files.txt')) {{ if (Test-Path -LiteralPath $f) {{ $rules += New-CIPolicyRule -DriverFilePath $f -Level FilePublisher -Fallback Hash -Deny }} }}
+foreach ($f in (lines 'deny-files.txt')) {{ if (Test-Path -LiteralPath $f) {{ if (refused $f) {{ $rules += New-CIPolicyRule -DriverFilePath $f -Level Hash -Deny }} else {{ $rules += New-CIPolicyRule -DriverFilePath $f -Level FilePublisher -Fallback Hash -Deny }} }} }}
 foreach ($p in (lines 'deny-paths.txt')) {{ $rules += New-CIPolicyRule -FilePathRule $p -Deny }}
 foreach ($fam in (lines 'deny-families.txt')) {{ $pkg = Get-AppxPackage -AllUsers | Where-Object PackageFamilyName -eq $fam | Select-Object -First 1; if ($pkg) {{ $rules += New-CIPolicyRule -Package $pkg -Deny }} }}
 if ($rules.Count -gt 0) {{ Merge-CIPolicy -PolicyPaths $xml -OutputFilePath $xml -Rules $rules | Out-Null }}
@@ -1463,18 +1533,23 @@ fn deploy(sys: &dyn Sys, plan: &Plan) -> Result<(), String> {
 // =============================================================================================
 
 /// Step 1 of an AppLocker deploy: Windows' own rules for this PC's files (publisher, else
-/// Authenticode hash), one XML per group, and the packaged apps of listed families. Lists come
+/// Authenticode hash; the hash alone for a signature Windows refuses, in `<group>-hash.xml`), one
+/// XML per group, and the packaged apps of listed families. Lists come
 /// in files and only cmdlets are used, so it runs in Constrained Language Mode.
 pub const AL_RULES_SCRIPT: &str = r#"$ErrorActionPreference = 'Stop'
 $work = $env:MYDM_WORK
 function lines($n) { $f = Join-Path $work $n; if (Test-Path -LiteralPath $f) { @(Get-Content -LiteralPath $f | Where-Object { $_ } | ForEach-Object { "$_" }) } else { @() } }
 foreach ($n in 'al-allow', 'al-allow-wide', 'al-deny', 'al-deny-wide') {
-  $out = Join-Path $work "$n.xml"
-  if (Test-Path -LiteralPath $out) { Remove-Item -LiteralPath $out -Force }
-  $files = @(lines "$n.txt" | Where-Object { Test-Path -LiteralPath $_ })
-  if ($files.Count -gt 0) {
-    $x = Get-AppLockerFileInformation -Path $files | New-AppLockerPolicy -RuleType Publisher, Hash -User Everyone -IgnoreMissingFileInformation -Xml
-    Set-Content -LiteralPath $out -Value "$x" -Encoding UTF8
+  $all = @(lines "$n.txt" | Where-Object { Test-Path -LiteralPath $_ })
+  $refused = @($all | Where-Object { "$((Get-AuthenticodeSignature -LiteralPath $_).Status)" -notin 'Valid', 'NotSigned' })
+  foreach ($kind in '', '-hash') {
+    $out = Join-Path $work "$n$kind.xml"
+    if (Test-Path -LiteralPath $out) { Remove-Item -LiteralPath $out -Force }
+    if ($kind) { $files = $refused; $types = @('Hash') } else { $files = @($all | Where-Object { $refused -notcontains $_ }); $types = @('Publisher', 'Hash') }
+    if ($files.Count -gt 0) {
+      $x = Get-AppLockerFileInformation -Path $files | New-AppLockerPolicy -RuleType $types -User Everyone -IgnoreMissingFileInformation -Xml
+      Set-Content -LiteralPath $out -Value "$x" -Encoding UTF8
+    }
   }
 }
 $fams = foreach ($l in (lines 'al-families.txt')) {
@@ -1594,9 +1669,13 @@ fn deploy_applocker(sys: &dyn Sys, plan: &Plan) -> Result<(), String> {
     let mut generated = vec![];
     for (name, allow, any_product) in [
         ("al-allow.xml", true, false),
+        ("al-allow-hash.xml", true, false),
         ("al-allow-wide.xml", true, true),
+        ("al-allow-wide-hash.xml", true, false),
         ("al-deny.xml", false, false),
+        ("al-deny-hash.xml", false, false),
         ("al-deny-wide.xml", false, true),
+        ("al-deny-wide-hash.xml", false, false),
     ] {
         if let Ok(raw) = std::fs::read(work.join(name)) {
             generated.push(Generated {
@@ -1868,10 +1947,34 @@ mod tests {
             !script.contains("[Convert]") && !script.contains("[xml]"),
             "no type literals (Constrained Language Mode)"
         );
+        // A signature Windows refuses never makes a rule for its signer.
+        for line in script.lines().filter(|l| l.contains("-DriverFilePath $f")) {
+            assert!(line.contains("if (refused $f)") && line.contains("-Level Hash"));
+        }
+        // Other roots, another policy: some signatures may have become worthless.
+        let other = Plan {
+            trust: "x".into(),
+            ..p.clone()
+        };
+        assert_ne!(other.key(), p.key());
         assert!(policy_activate_script(&p, "10.0.1.0").contains("-Option 3 -Delete"));
         let audit = Plan { audit: true, ..p };
         assert!(policy_activate_script(&audit, "10.0.1.0")
             .contains("Set-RuleOption -FilePath $xml -Option 3\n"));
+    }
+
+    /// The scripts as the agent runs them, for lab-win-codesign-sides-test.py (MDM_SCRIPTS_OUT).
+    #[test]
+    #[ignore = "writes files for the lab"]
+    fn print_rule_scripts() {
+        let out = std::path::PathBuf::from(std::env::var_os("MDM_SCRIPTS_OUT").unwrap());
+        let plan = Plan {
+            allow_list: true,
+            audit: true,
+            ..Default::default()
+        };
+        std::fs::write(out.join("wdac.ps1"), policy_rules_script(&plan)).unwrap();
+        std::fs::write(out.join("applocker.ps1"), AL_RULES_SCRIPT).unwrap();
     }
 
     #[test]

@@ -86,7 +86,7 @@ Asked for by the owner, 20 Dec 2026: the Helm chart, the container and the ordin
 | Helm chart | `https://charts.gitlab.io` | `gitlab-runner` |
 | Container image | Docker Hub or GitLab's registry | `gitlab/gitlab-runner` |
 
-- **On the app's page:** every form with its versions, and the devices that have it, as a package, a Helm app or a container. A filter **Form** (package, Helm, container) sits beside the platform filter.
+- **On the app's page:** every form with its versions, and the devices that have it, as a package, a Helm app or a container. A filter **Form** (package, Helm, container) sits beside the platform filter (built: the catalog list, `console/src/apps.tsx` `formOf`, 29 Dec 2026).
 - **Each form keeps its own** versions, quarantine, approval, rollout and blocks, as groups work today. A chart has a version of its own (chart 0.95.2 holds GitLab Runner 19.6.2), so the page shows both, and approving the package never approves the chart or the image. An approval dialog may offer the other forms, ticked by the admin.
 - **Only the publisher's own copy groups by itself** (owner, 20 Dec 2026). `schema/app-families/known.json` gets the keys `helm` and `oci`, each naming the exact repository address and chart, or registry and image, that the app's publisher documents. An app may have several: GitLab Runner is `docker.io/gitlab/gitlab-runner` and `registry.gitlab.com/gitlab-org/gitlab-runner`. The address is compared in full, after writing out Docker's short forms (`nginx` is `docker.io/library/nginx`).
 - **Every other copy stays an entry of its own**, with its full address and the mark **Not the official copy**: repackaged images and charts (other people's, Bitnami's), forks, and mirrors in your own registry. Matching by plain name, which groups packages today, is never used for charts and images, not even as a suggestion. An admin can still group one by hand (`apps.family`), and it keeps its mark.
@@ -174,7 +174,9 @@ Each is its own branch, useful alone.
 2. **Helm apps**: `linux.helm_release@1`. Lab: k3s with the GitLab Runner chart one version behind, upgraded with its values kept; a broken chart rolled back; a release of k3s' own controller refused; a job running meanwhile.
 3. **Containers**: `linux.container_update@1`. Lab: Docker, Compose, Podman with Quadlet; an unhealthy image rolled back; power cut during the replacement; no secret in any output or state file; and all of it with the internet cut off.
 
-To find out in step 3: an image loaded from an archive doesn't keep its registry digest on every engine, so the agent may have to compare the image ID instead.
+**Built for step 3 (29 Dec 2026, branch `feature/container-update`, contract §80):** staging downloads one platform of an approved version as a `docker save` archive (`mdm_feeds::oci_archive`; the tracked image's `prefs.platform`, set by **Manage**), and the agent (`plugins/container_update.rs`) loads it and replaces the container as above. An image loaded from an archive has no registry digest, so the agent and the device page compare the image ID (the configuration's digest), which staging records with the version. The health wait runs inside the round (at most 300 seconds). Podman's API socket is started for the round when it isn't running.
+
+**Built for step 1 (28 Dec 2026, contract §61.4):** agents report each image's registry digests (`containers.images[].digests`), and the device page's **Containers** section and `GET /api/v1/devices/{id}/container-images` show for each container outside Kubernetes whether a tracked image names something newer, with **Track** for one that isn't tracked (it follows `Follow::suggest` of the container's tag). An image without digests is "not reported", never "up to date".
 
 ## Decided with the approval
 

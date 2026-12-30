@@ -9,7 +9,8 @@ import { t } from "./i18n";
 // same-origin BroadcastChannel before it shows the sign-in page (shareSession). The token never goes
 // to localStorage or a cookie: closing the last console tab still signs the browser out.
 
-import { isServerDown, notifyServerDown } from "./systemStatus";
+import { requestStarts, serverBack, watchState } from "./serverWatch";
+import { isServerDown } from "./systemStatus";
 
 const TOKEN_KEY = "mydm.token";
 /** The person's own session while they are signed in as another account. */
@@ -129,7 +130,7 @@ export function noteActivity(at = Date.now(), share = true) {
   }
   if (Date.now() - lastPing >= PING_MS) {
     lastPing = Date.now();
-    void request("GET", "/me").catch(() => undefined);
+    void send("GET", "/me").catch(() => undefined);
   }
 }
 
@@ -209,7 +210,33 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(method: string, path: string, body?: unknown, raw?: Blob, headers: Record<string, string> = {}, signal?: AbortSignal): Promise<T> {
+/** How often a read is asked again after the supervisor said the API is busy, and after no usable answer
+ * at all (the connection broke, a proxy gave up) although the server runs. Waiting for a server that is
+ * down doesn't count: the read goes on once it is back. */
+const BUSY_TRIES = 20;
+const LOST_TRIES = 3;
+
+const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** Reads under way, by session and path: while the server is in trouble, a page that asks again every
+ * few seconds joins the read that already waits instead of adding one each time. */
+const reads = new Map<string, Promise<unknown>>();
+
+function request<T>(method: string, path: string, body?: unknown, raw?: Blob, headers: Record<string, string> = {}, signal?: AbortSignal): Promise<T> {
+  const key = method === "GET" && !signal ? `${getToken() ?? ""} ${path}` : null;
+  const same = key !== null && watchState().phase !== "ok" ? reads.get(key) : undefined;
+  if (same) return same as Promise<T>;
+  // An upload takes as long as it takes, and shows its own progress.
+  const ended = raw ? () => undefined : requestStarts(method === "GET");
+  const answer = send<T>(method, path, body, raw, headers, signal).finally(() => {
+    ended();
+    if (key !== null && reads.get(key) === answer) reads.delete(key);
+  });
+  if (key !== null) reads.set(key, answer);
+  return answer;
+}
+
+async function send<T>(method: string, path: string, body?: unknown, raw?: Blob, headers: Record<string, string> = {}, signal?: AbortSignal): Promise<T> {
   const h: Record<string, string> = { Accept: "application/json", ...authHeaders(), ...headers };
   const token = getToken();
   let payload: BodyInit | undefined;
@@ -219,29 +246,44 @@ async function request<T>(method: string, path: string, body?: unknown, raw?: Bl
     h["Content-Type"] = "application/json"; // i18n-ignore
     payload = JSON.stringify(body);
   }
-  let resp: Response;
-  try {
-    resp = await fetch(`/api/v1${path}`, { method, headers: h, body: payload, signal });
-  } catch (e) {
-    // Dropped by the page itself: nothing is wrong with the server.
-    if (signal?.aborted) throw e;
-    // The server or the network is gone: show the status overlay, then fail this call as usual.
-    notifyServerDown();
-    throw new ApiError(0, "unreachable", t("Can't reach the server."));
+  let busy = 0;
+  let lost = 0;
+  for (;;) {
+    let resp: Response | null = null;
+    let text = "";
+    try {
+      resp = await fetch(`/api/v1${path}`, { method, headers: h, body: payload, signal });
+      text = await resp.text();
+    } catch (e) {
+      // Dropped by the page itself: nothing is wrong with the server.
+      if (signal?.aborted) throw e;
+      resp = null;
+    }
+    let data = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = null;
+    }
+    if (resp?.ok) return data as T;
+    const refusedBusy = resp?.status === 503 && isServerDown(resp.status, data?.error?.code ?? "", resp.headers.has("Retry-After"));
+    // A proxy in front of MyDM that got no answer in time says so with a page of its own.
+    const noAnswer = !resp || ([502, 504].includes(resp.status) && !data?.error);
+    if (!refusedBusy && !noAnswer) {
+      const r = resp as Response;
+      if (r.status === 401) refused(token);
+      throw new ApiError(r.status, data?.error?.code ?? "error", data?.error?.message ?? r.statusText);
+    }
+    const back = serverBack();
+    // Only reads are asked again by themselves: a change may have been made although no answer came.
+    if (method !== "GET") throw new ApiError(resp?.status ?? 0, "unreachable", t("The server didn't answer in time, so this may not have gone through. Check before you try again."));
+    if (refusedBusy ? ++busy >= BUSY_TRIES : ++lost >= LOST_TRIES) throw new ApiError(resp?.status ?? 0, "unreachable", t("The server took too long to answer. Try again in a moment."));
+    await back;
+    // Spread out, so that a page's many reads don't all return at the same moment.
+    await pause(Math.min(4000, 100 * 2 ** (busy + lost)) * (0.5 + Math.random() / 2));
+    signal?.throwIfAborted();
+    if (token) h["X-MyDM-Idle"] = String(idleSeconds()); // i18n-ignore
   }
-  const text = await resp.text();
-  let data = null;
-  try {
-    data = text ? JSON.parse(text) : null;
-  } catch {
-    data = null;
-  }
-  if (!resp.ok) {
-    if (isServerDown(resp.status, data?.error?.code ?? "")) notifyServerDown();
-    if (resp.status === 401) refused(token);
-    throw new ApiError(resp.status, data?.error?.code ?? "error", data?.error?.message ?? resp.statusText);
-  }
-  return data as T;
 }
 
 export const api = {
@@ -466,6 +508,8 @@ export interface JsonSchema {
   description?: string;
   /** Console annotations (AGENTS.md: setting schemas). */
   "x-category"?: string;
+  /** `false`: about the device itself, so user groups can't carry it (server: `user_groups.rs`). */
+  "x-user-groups"?: boolean;
   "x-platforms"?: string[];
   /** Platforms a setting can also reach, but only when ticked: the server makes that platform's own
    * settings from it at publish. */

@@ -115,6 +115,21 @@ dialog::backdrop { background: rgba(0, 0, 0, .35); }
 dialog h2 { margin: 0 0 12px; font-size: 17px; }
 dialog textarea { width: 100%; font: inherit; margin-top: 6px; padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
 dialog .actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
+#details { width: min(640px, 92vw); max-height: 86vh; overflow-y: auto; }
+#details .head { display: flex; gap: 18px; align-items: flex-start; }
+#details .icon { width: 96px; height: 96px; border-radius: 16px; font-size: 40px; }
+#details h2 { margin: 0; font-size: 20px; overflow-wrap: anywhere; }
+#details .text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 16px 0; }
+#details dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 18px; margin: 16px 0 0; }
+#details dt { color: var(--muted); }
+#details dd { margin: 0; overflow-wrap: anywhere; }
+#details a { color: var(--accent); }
+.app { cursor: pointer; }
+.app:hover { border-color: var(--accent); }
+.open {
+  font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; text-align: left; cursor: pointer;
+  overflow-wrap: anywhere;
+}
 .error { color: var(--bad); }
 .about {
   display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 32px; padding-top: 14px;
@@ -126,3 +141,11 @@ dialog .actions { display: flex; justify-content: flex-end; gap: 10px; margin-to
   .brand { min-width: 0; }
   .when { flex: 0 1 auto; max-width: 45%; }
 }
+
+/* A check for changes: a ring on its button while it runs, and how it stands beside it. */
+.said { color: var(--muted); font-size: 13px; max-width: 26em; }
+.said.bad { color: var(--bad); }
+.spins::before { content: ""; display: inline-block; width: .8em; height: .8em; margin-inline-end: .5em; vertical-align: -.05em;
+  border: 2px solid currentColor; border-inline-end-color: transparent; border-radius: 50%; animation: turn 1s linear infinite; }
+@keyframes turn { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .spins::before { animation: none; } }

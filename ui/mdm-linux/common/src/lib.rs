@@ -19,6 +19,8 @@ use std::process::{Command, Stdio};
 #[cfg(feature = "gtk")]
 pub mod gtk4;
 
+pub use mdm_ui_core::store::{categories, category_gone};
+
 /// The window a program was started for.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Open {
@@ -296,7 +298,10 @@ pub fn state_line(a: &StoreApp) -> (String, Tone) {
             ),
             Tone::Attention,
         ),
-        StoreState::Installing => (tr("Installing…"), Tone::Plain),
+        StoreState::Installing => (
+            mdm_ui_core::step::of(a, &text::format_size).full(),
+            Tone::Plain,
+        ),
         StoreState::Failed => (text::store_failed(a), Tone::Bad),
         StoreState::Available if a.required => (tr("Waiting to be installed"), Tone::Plain),
         _ => (
@@ -334,6 +339,64 @@ pub fn meta_line(a: &StoreApp) -> String {
         text::update_kind(a.kind.as_deref()),
         a.category.clone(),
     ])
+}
+
+/// What an app's details show beside its state: everything known about it, uncut.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct About {
+    /// The app's id in its list ([`catalog_key`] for an unapproved one).
+    pub id: String,
+    pub name: String,
+    pub line: String,
+    /// Plain text.
+    pub description: String,
+    /// What each fact is, and the fact.
+    pub facts: Vec<(String, String)>,
+    /// An `https://` address.
+    pub website: Option<String>,
+}
+
+fn facts<const N: usize>(all: [(&str, Option<String>); N]) -> Vec<(String, String)> {
+    all.into_iter()
+        .filter_map(|(k, v)| Some((tr(k), v.filter(|v| !v.is_empty())?)))
+        .collect()
+}
+
+pub fn about(a: &StoreApp) -> About {
+    About {
+        id: a.id.clone(),
+        name: a.name.clone(),
+        line: meta_line(a),
+        description: a.description.clone().unwrap_or_default(),
+        facts: facts([
+            ("Publisher", a.publisher.clone()),
+            ("Category", a.category.as_deref().map(text::category)),
+            (
+                "Version",
+                a.version.clone().or_else(|| a.installed_version.clone()),
+            ),
+        ]),
+        website: a.website.clone().filter(|w| w.starts_with("https://")),
+    }
+}
+
+pub fn catalog_about(c: &CatalogApp) -> About {
+    About {
+        id: catalog_key(c),
+        name: c.name.clone(),
+        line: catalog_line(c),
+        description: c.description.clone().unwrap_or_default(),
+        facts: facts([
+            ("Publisher", c.publisher.clone()),
+            ("Version", c.version.clone()),
+            ("Source", c.source.clone()),
+        ]),
+        website: None,
+    }
+}
+
+pub fn catalog_key(c: &CatalogApp) -> String {
+    format!("{}/{}", c.feed_id, c.package_id)
 }
 
 /// What happened to an app, with its versions.
@@ -443,7 +506,7 @@ pub fn info() -> Option<Info> {
     serde_json::from_slice(&out.stdout).ok()
 }
 
-/// A button (`sync_now`) or switch (`choose:…`) of the MyDM window.
+/// A switch (`choose:…`) of the MyDM window.
 pub fn info_action(action: &str) -> bool {
     tray()
         .args(["--info-action", action])
@@ -497,6 +560,29 @@ mod tests {
     }
 
     #[test]
+    fn details() {
+        mdm_ui_core::i18n::set_language("en");
+        let a = StoreApp {
+            name: "htop".into(),
+            publisher: Some("Hisham".into()),
+            installed_version: Some("3.3.0".into()),
+            description: Some("<b>One</b>\nTwo".into()),
+            website: Some("http://htop.dev".into()),
+            ..Default::default()
+        };
+        let d = about(&a);
+        assert_eq!(d.description, "<b>One</b>\nTwo");
+        assert_eq!(
+            d.facts,
+            [
+                ("Publisher".to_string(), "Hisham".to_string()),
+                ("Version".into(), "3.3.0".into())
+            ]
+        );
+        assert_eq!(d.website, None);
+    }
+
+    #[test]
     fn states_in_words() {
         mdm_ui_core::i18n::set_language("en");
         let mut a = StoreApp {
@@ -518,6 +604,14 @@ mod tests {
         a.installed_version = Some("3.2.0".into());
         assert_eq!(state_line(&a).0, "Installed 3.2.0, offered 3.3.0");
         a.state = StoreState::Installing;
+        assert_eq!(state_line(&a).0, "Getting ready");
+        a.progress = Some(mdm_core::local::InstallProgress {
+            phase: mdm_core::local::InstallPhase::Downloading,
+            done_bytes: 1,
+            total_bytes: Some(4),
+            ..Default::default()
+        });
+        assert_eq!(state_line(&a).0, "Downloading: 1 byte of 4 bytes (25 %)");
         assert_eq!(action(&a), None);
         assert!(installing(&a));
         a.restart = Some(mdm_core::local::StoreRestart::Finish);

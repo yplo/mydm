@@ -78,7 +78,10 @@ pub async fn stack_of(
 }
 
 /// The bases of each live policy's latest version: what every stacked policy is built from now.
-pub async fn current_bases(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Vec<Base>> {
+pub async fn current_bases(
+    ex: impl sqlx::PgExecutor<'_>,
+    tenant_id: Uuid,
+) -> sqlx::Result<Vec<Base>> {
     sqlx::query_as(
         "SELECT b.policy_id, b.version, b.layer, b.kind, b.base_policy_id, b.base_version, b.follow_latest,
                 b.template_id, b.template_sha256
@@ -90,7 +93,7 @@ pub async fn current_bases(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Vec<B
           ORDER BY b.policy_id, b.layer",
     )
     .bind(tenant_id)
-    .fetch_all(pool)
+    .fetch_all(ex)
     .await
 }
 
@@ -110,5 +113,25 @@ pub async fn groups_of(
     .bind(tenant_id)
     .bind(policy_id)
     .fetch_all(pool)
+    .await
+}
+
+/// What one version was built on, lowest layer first.
+pub async fn bases_of(
+    ex: impl sqlx::PgExecutor<'_>,
+    tenant_id: Uuid,
+    policy_id: Uuid,
+    version: i64,
+) -> sqlx::Result<Vec<Base>> {
+    sqlx::query_as(
+        "SELECT policy_id, version, layer, kind, base_policy_id, base_version, follow_latest,
+                template_id, template_sha256
+           FROM policy_stack_bases
+          WHERE tenant_id = $1 AND policy_id = $2 AND version = $3 ORDER BY layer",
+    )
+    .bind(tenant_id)
+    .bind(policy_id)
+    .bind(version)
+    .fetch_all(ex)
     .await
 }

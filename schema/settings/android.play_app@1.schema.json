@@ -73,6 +73,19 @@
       "title": "Catalog details",
       "description": "MDM-only: how the app shows on the device and in the catalog.",
       "properties": {
+        "when_missing": {
+          "type": "string",
+          "enum": [
+            "offer",
+            "nothing"
+          ],
+          "title": "When a device doesn't have the app",
+          "description": "For an app offered in the app store. Offer: everyone can choose it. Nothing: only devices that have the app already are looked after, and the store doesn't show it on the others. Agents older than this setting ignore it and offer the app.",
+          "x-enum-descriptions": {
+            "offer": "Offer it in the app store",
+            "nothing": "Do nothing"
+          }
+        },
         "name": {
           "type": "string",
           "maxLength": 200,

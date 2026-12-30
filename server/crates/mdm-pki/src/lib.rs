@@ -14,9 +14,10 @@
 //! P-256 ECDSA throughout (supported by Android Keystore, TPM 2.0 and rustls). This is an interim
 //! in-process library until the `mdm-pki` service owns the CA keys behind its own socket.
 
+pub use rcgen::KeyPair;
 use rcgen::{
     BasicConstraints, CertificateParams, CertificateSigningRequestParams, CrlDistributionPoint,
-    CustomExtension, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair,
+    CustomExtension, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer,
     KeyUsagePurpose, SanType, SerialNumber, PKCS_ECDSA_P256_SHA256,
 };
 use sha2::{Digest, Sha256};
@@ -938,13 +939,23 @@ impl SigningPurpose {
     }
 }
 
-/// Issue a code-signing or time-stamping certificate from the code-signing CA, with a new key
-/// made here (the server keeps it, wrapped under the KEK). The subject is `name` with the CA's
+/// A new key for a signing certificate of `family`. An RSA one takes seconds to make.
+pub fn new_signing_key(family: KeyFamily) -> Result<KeyPair, PkiError> {
+    match family {
+        KeyFamily::Ecdsa => KeyType::EcdsaP256,
+        KeyFamily::Rsa => KeyType::Rsa4096,
+    }
+    .generate()
+}
+
+/// Issue a code-signing or time-stamping certificate from the code-signing CA for `key`
+/// ([`new_signing_key`], of the CA's family; the server keeps it, wrapped under the KEK). The subject is `name` with the CA's
 /// organization and country, so Windows shows the organization as the publisher. Returns the
 /// certificate and the key (PKCS#8 DER).
 pub fn issue_signing_cert(
     ca_cert_der: &[u8],
     ca_key_der: &[u8],
+    key: &KeyPair,
     purpose: SigningPurpose,
     name: &str,
     days: i64,
@@ -955,9 +966,14 @@ pub fn issue_signing_cert(
             "a signing certificate's name must be 1 to 64 characters".into(),
         ));
     }
+    // A signature is only as strong as the weakest key it rests on.
+    if (key.algorithm() == &rcgen::PKCS_RSA_SHA256) != (family_of(ca_cert_der)? == KeyFamily::Rsa) {
+        return Err(PkiError::Rule(
+            "a signing certificate has the same kind of key as its CA".into(),
+        ));
+    }
     let ca_key = KeyPair::try_from(ca_key_der)?;
     let issuer = Issuer::from_ca_cert_der(&ca_cert_der.into(), ca_key)?;
-    let key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)?;
     let mut p = CertificateParams::default();
     let (org, country) = subject_org(ca_cert_der)?;
     let mut dn = DistinguishedName::new();
@@ -1003,7 +1019,7 @@ pub fn issue_signing_cert(
     p.serial_number = Some(serial.clone());
     p.use_authority_key_identifier_extension = true;
     links.apply(&mut p);
-    let cert = p.signed_by(&key, &issuer)?;
+    let cert = p.signed_by(key, &issuer)?;
     let der = cert.der().to_vec();
     Ok((
         Issued {
@@ -1291,6 +1307,7 @@ mod tests {
         use x509_parser::extensions::ParsedExtension;
         let (root, root_key) = new_root("Test Root", 15).unwrap();
         let (ca_key, csr) = new_intermediate_csr(CaRole::CodeSigning, "t1").unwrap();
+        let leaf_key = new_signing_key(KeyFamily::Ecdsa).unwrap();
         let ca = sign_intermediate(&root, &root_key, &csr, 5).unwrap();
         assert!(inspect(&ca)
             .unwrap()
@@ -1302,6 +1319,7 @@ mod tests {
             let (issued, key) = issue_signing_cert(
                 &ca,
                 &ca_key,
+                &leaf_key,
                 purpose,
                 "Example Ltd code signing",
                 9999,
@@ -1333,9 +1351,21 @@ mod tests {
                 }
             }
         }
-        assert!(
-            issue_signing_cert(&ca, &ca_key, SigningPurpose::CodeSigning, " ", 30, &links).is_err()
-        );
+        let issue = |key: &KeyPair, name: &str| {
+            issue_signing_cert(
+                &ca,
+                &ca_key,
+                key,
+                SigningPurpose::CodeSigning,
+                name,
+                30,
+                &links,
+            )
+        };
+        assert!(issue(&leaf_key, " ").is_err());
+        // Never an RSA key below the ECDSA chain.
+        let rsa = new_signing_key(KeyFamily::Rsa).unwrap();
+        assert!(issue(&rsa, "Example Ltd").is_err());
     }
 
     fn server_chain(root: &[u8], key: &[u8]) -> Vec<u8> {

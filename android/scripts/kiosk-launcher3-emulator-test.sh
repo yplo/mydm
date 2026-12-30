@@ -11,10 +11,13 @@
 #   - seven taps on the title bar open the unlock screen; pause_kiosk leaves the kiosk and brings it back;
 #   - three crashes of the home screen fall back to the basic grid, which a new policy version ends;
 #   - android.kiosk_home@1 gives it a picture, a grid and larger icons, and dropping it takes them away;
+#   - with TESTAPPS (testapp-1.apk and testapp-2.apk, built as android/scripts/business-hours-emulator-test.sh
+#     says; a path like E:/dir, which curl for Windows reads): the bar at the bottom shows an install and an
+#     update of a kiosk app, and the app keeps its place;
 #   - dropping the kiosk leaves the system launcher home and the fork switched off.
 #
 #   LAB=.lab-kiosk3 API=http://127.0.0.1:20240 DEVICE_URL=https://10.0.2.2:20243 \
-#     [APK=<offline debug APK>] [SHOTS=<dir>] [LOGCAT=<file>] sh android/scripts/kiosk-launcher3-emulator-test.sh
+#     [APK=<offline debug APK>] [TESTAPPS=<dir>] [SHOTS=<dir>] [LOGCAT=<file>] sh android/scripts/kiosk-launcher3-emulator-test.sh
 #   (the server: sh server/deploy/lab.sh build|up kiosk3)
 #
 # The crash check needs a debug APK (lab/KioskCrashReceiver). Always targets $SERIAL: a real phone
@@ -55,9 +58,12 @@ sync_now() { adb_ shell am broadcast -n "$PKG/.sync.SyncNowReceiver" >/dev/null 
 shot() { [ -z "$SHOTS" ] || adb_ exec-out screencap -p > "$SHOTS/$1.png"; }
 # Wait (up to $1 tries of 2 s) for a shell condition, starting a sync round each time.
 until_() { n=$1; shift; for _ in $(seq 1 "$n"); do eval "$*" && return 0; sync_now; sleep 2; done; return 1; }
-publish() { # version, settings JSON
-  api -d "{\"settings\":$2}" "$API/api/v1/policies/$pid/versions" >/dev/null &&
-  api -X PUT -d "{\"assignments\":[{\"policy_id\":\"$pid\",\"version\":$1,\"priority\":10}]}" "$API/api/v1/device-groups/$gid/policies" >/dev/null
+publish() { # the version this should be, settings JSON; assigns the version the server made, so
+  # one that failed doesn't take every later step with it
+  v=$(api -d "{\"settings\":$2}" "$API/api/v1/policies/$pid/versions" | tr -d '\n' | sed -n 's/.*"version": *\([0-9]*\).*/\1/p')
+  [ -n "$v" ] || return 1
+  [ "$v" = "$1" ] || echo "(policy version $v, not $1)"
+  api -X PUT -d "{\"assignments\":[{\"policy_id\":\"$pid\",\"version\":$v,\"priority\":10}]}" "$API/api/v1/device-groups/$gid/policies" >/dev/null
 }
 kiosk() { # title, apps JSON
   printf '[{"type":"android.kiosk@1","value":{"mode":"multi_app","apps":%s,"mdm":{"title":"%s"}}}]' "$2" "$1"
@@ -182,7 +188,7 @@ publish 3 "$(kiosk "Reception desk" '["com.android.settings","com.android.chrome
 until_ 45 'resumed | grep -q "$FORK" && [ -n "$(box "Reception desk" "$(ui)")" ]' && ok "a new policy version tries the fork again" || bad "fork not back: $(resumed)"
 
 echo "== the home screen's options (android.kiosk_home@1)"
-T=${TMPDIR:-/tmp}/mdm-kiosk-home
+T=$LAB/mdm-kiosk-home  # a path curl for Windows reads too (MSYS_NO_PATHCONV is set)
 # A plain orange picture; and the colour of one dot of the screen, as "r g b".
 python -c "import sys,zlib,struct
 c=lambda t,d: struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d))
@@ -213,11 +219,51 @@ sleep 4
 adb_ shell settings put system user_rotation 0
 sleep 3
 until_ 30 'api "$API/api/v1/devices/$dev/reports" | tr -d " \n" | grep -q "android.kiosk_home"' && ok "the setting is reported" || bad "no report of android.kiosk_home"
-publish 5 "$(kiosk "Reception desk" "$two")" && ok "kiosk policy v5 without the look published" || bad "publish v5"
+if [ -n "${TESTAPPS:-}" ]; then
+  echo "== the install bar: an install and an update of a kiosk app"
+  TA=net.yplo.mydm.testapp TL="MyDM test app"
+  three='["com.android.settings","com.android.chrome","net.yplo.mydm.testapp"]'
+  lookv='{"columns":3,"rows":4,"icon_size":"large","show_installs":true}'
+  vc() { adb_ shell dumpsys package "$TA" 2>/dev/null | tr -d '\r' | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -1; }
+  app() { # versionCode: the test app's android.applications@1 setting, as the server makes it on upload
+    curl -fsS -H "$H" -H "Content-Type: application/vnd.android.package-archive" --data-binary "@$TESTAPPS/testapp-$1.apk" "$API/api/v1/apps/android" |
+      tr -d '\n' | sed -n 's/.*"setting":\({.*}\)}$/\1/p'
+  }
+  # The bar says "Installing <name>" (or "<name> is installed" for its last 10 seconds); the app's own
+  # icon is the label alone.
+  bar() { printf '%s' "$1" | grep -q -E "text=\"(Installing $TL|$TL is installed)\""; }
+  a1=$(app 1)
+  [ -n "$a1" ] && ok "test app 1 uploaded" || bad "upload of testapp-1.apk"
+  publish 5 "$(look "$three" "$lookv" | sed 's/]$//'),{\"type\":\"android.applications@1\",\"id\":\"$TA\",\"value\":$a1}]" \
+    && ok "kiosk policy v5 with the test app published" || bad "publish v5"
+  seen=""
+  for _ in $(seq 1 60); do d=$(ui); bar "$d" && { seen=1; break; }; sync_now; sleep 1; done
+  [ -n "$seen" ] && ok "the bar shows the install: $(printf '%s' "$d" | grep -o -E "text=\"[^\"]*$TL[^\"]*\"" | sort -u | tr '\n' ' ')" || bad "no install bar seen (vc=$(vc))"
+  shot android-kiosk-install-bar
+  until_ 30 '[ "$(vc)" = 1 ]' && ok "test app 1 installed" || bad "test app not installed: vc=$(vc)"
+  until_ 15 '! bar "$(ui)"' && ok "the bar goes away after the install" || bad "the bar is still shown"
+  until_ 15 '[ -n "$(box "$TL" "$(ui)")" ]' && ok "the new app is on the home screen" || bad "no test app icon"
+  set -- $(box "$TL" "$(ui)"); place="$*"
+  a2=$(app 2)
+  publish 6 "$(look "$three" "$lookv" | sed 's/]$//'),{\"type\":\"android.applications@1\",\"id\":\"$TA\",\"value\":$a2}]" \
+    && ok "kiosk policy v6 with the update published" || bad "publish v6"
+  seen="" kept=1
+  for _ in $(seq 1 60); do
+    d=$(ui)
+    if bar "$d"; then seen=1; [ "$(box "$TL" "$d")" = "$place" ] || kept=""; break; fi
+    sync_now; sleep 1
+  done
+  [ -n "$seen" ] && ok "the bar shows the update" || bad "no bar for the update (vc=$(vc))"
+  [ -n "$seen" ] && [ -n "$kept" ] && ok "the app stays in its place while it updates ($place)" || bad "app moved or gone during the update: $(box "$TL" "$d") (before $place)"
+  until_ 30 '[ "$(vc)" = 2 ]' && ok "test app 2 installed" || bad "update not installed: vc=$(vc)"
+  until_ 15 '! bar "$(ui)"' && ok "the bar goes away after the update" || bad "the bar is still shown after the update"
+  resumed | grep -q "$FORK" && locked && ok "still the fork, locked, after the update" || bad "after the update: $(resumed)"
+fi
+publish 7 "$(kiosk "Reception desk" "$two")" && ok "kiosk policy v7 without the look published" || bad "publish v7"
 until_ 45 '[ "$(dot 540 1500)" != "230 120 20" ]' && ok "the phone's own wallpaper is back" || bad "still the kiosk's picture"
 
 echo "== the kiosk dropped"
-publish 6 '[]' && ok "policy without the kiosk published" || bad "publish v6"
+publish 8 '[]' && ok "policy without the kiosk published" || bad "publish v8"
 until_ 45 '! locked && ! homes | grep -q "$PKG/"' && ok "out of lock task, all the agent's home apps switched off" || bad "still in the kiosk"
 adb_ shell input keyevent KEYCODE_HOME
 sleep 3

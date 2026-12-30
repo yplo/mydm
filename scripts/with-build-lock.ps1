@@ -32,6 +32,16 @@
 # hours and held the queue), and gives the whole step 25 seconds: then it ends the wsl.exe it
 # started, only that one, and the job goes on without the room.
 # MDM_BUILD_WSL names another WSL distribution; `none` turns it off.
+#
+# Development builds share compiled crates through sccache (28 Dec 2026), so a new branch folder
+# doesn't compile everything again. It works where sccache.exe is in E:\BuildCache\sccache
+# (MDM_BUILD_CACHE_DIR names another folder), which also holds the cache, at most 20 GB.
+# Our own crates are compiled incrementally as before and not cached, so a small rebuild stays fast;
+# with CARGO_INCREMENTAL=0, best for one full run in a new folder, they come from the cache too.
+# MDM_BUILD_CACHE=off turns it off. It is also off for a command with --release or -r, with
+# MDM_AGENT_VERSION set, with a RUSTC_WRAPPER or CARGO_INCREMENTAL=1 of the caller's own, and behind
+# another lock file; the scripts that make packages turn it off themselves. Containers never see it.
+# The job goes on without the cache when its server doesn't start, and when the server dies on the way.
 $lock = $env:MDM_BUILD_LOCK
 if (-not $lock) {
     $git = git -C $PSScriptRoot rev-parse --path-format=absolute --git-common-dir
@@ -68,6 +78,24 @@ $handle = $null
 $said = -1
 try {
     while (-not $handle) {
+        $older = @(Get-ChildItem -LiteralPath $queue -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -lt $name })
+        # A ticket nobody holds open belongs to no waiter. Delete-on-close can miss: on 28 Dec 2026 the
+        # USB disk the lock was on dropped out and came back while a waiter held its ticket; Windows
+        # couldn't delete the file through the old handle, and every later waiter stood behind it. A
+        # live waiter holds its ticket open sharing only Delete, so an open that shares nothing fails
+        # for it and succeeds only for a dead ticket; the open deletes that ticket as it closes. A
+        # ticket is opened in the same call that creates it, so a new one is never taken for dead,
+        # and tickets younger than a minute are left alone all the same.
+        foreach ($t in $older) {
+            if (([DateTime]::UtcNow - $t.CreationTimeUtc).TotalSeconds -lt 60) { continue }
+            try {
+                $dead = [IO.FileStream]::new($t.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read,
+                    [IO.FileShare]::None, 1, [IO.FileOptions]::DeleteOnClose)
+                $dead.Dispose()
+                Write-Step "cleared the ticket $($t.Name) that no waiter held"
+            } catch { }
+        }
         $ahead = @(Get-ChildItem -LiteralPath $queue -File -ErrorAction SilentlyContinue |
             Where-Object { $_.Name -lt $name }).Count
         if ($ahead -ne $said) {
@@ -84,6 +112,8 @@ try {
 } finally {
     # Leaving the queue as soon as the lock is ours lets the next waiter start trying.
     $ticket.Dispose()
+    # If the disk came back under the open handle, closing it deletes nothing: remove our own ticket.
+    Remove-Item -LiteralPath (Join-Path $queue $name) -Force -ErrorAction SilentlyContinue
 }
 
 # Runs a shell script in the Podman machine and returns what it prints; nothing when the machine
@@ -131,6 +161,46 @@ if ($made.Count -eq 3) {
     }
 }
 
+# Runs sccache with a time limit; true when it ended well. Only the process started here is ended.
+function Invoke-Sccache([string]$arguments, [int]$seconds) {
+    try {
+        $start = [Diagnostics.ProcessStartInfo]::new($sccache, $arguments)
+        $start.UseShellExecute = $false
+        $start.CreateNoWindow = $true
+        $start.RedirectStandardOutput = $true
+        $start.RedirectStandardError = $true
+        $p = [Diagnostics.Process]::Start($start)
+        if (-not $p.WaitForExit($seconds * 1000)) { $p.Kill(); return $false }
+        return $p.ExitCode -eq 0
+    } catch { return $false }
+}
+
+$cacheDir = if ($env:MDM_BUILD_CACHE_DIR) { $env:MDM_BUILD_CACHE_DIR } else { 'E:\BuildCache\sccache' }
+$sccache = Join-Path $cacheDir 'sccache.exe'
+$cached = $false
+if ($env:MDM_BUILD_CACHE -ne 'off' -and (Split-Path $lock -Leaf) -eq '.mydm-build.lock' -and
+    -not $env:RUSTC_WRAPPER -and $env:CARGO_INCREMENTAL -ne '1' -and -not $env:MDM_AGENT_VERSION -and
+    -not ($args | Where-Object { "$_" -match '(^|\s)(--release|-r)(\s|$)' }) -and (Test-Path -LiteralPath $sccache)) {
+    $env:SCCACHE_DIR = Join-Path $cacheDir 'cache'
+    $env:SCCACHE_CACHE_SIZE = '20G'
+    $env:SCCACHE_SERVER_PORT = '4327'
+    $env:SCCACHE_IDLE_TIMEOUT = '1800'
+    # Without this a build stops when the server goes away; with it the crate is compiled directly.
+    $env:SCCACHE_IGNORE_SERVER_IO_ERROR = '1'
+    # The same crate in another worktree counts as the same, except where it builds its own folder's
+    # path in: a test must never read another worktree's files.
+    $env:SCCACHE_BASEDIRS_GIT_ROOT = 'true'
+    $env:SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS = 'CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH'
+    # One left by a job that was ended would hold that job's settings.
+    $null = Invoke-Sccache '--stop-server' 10
+    $cached = Invoke-Sccache '--start-server' 20
+    if ($cached) {
+        $env:RUSTC_WRAPPER = $sccache
+    } else {
+        Write-Output 'build cache: sccache did not start, building without it'
+    }
+}
+
 $code = 1
 Write-Step 'locked'
 try {
@@ -150,6 +220,7 @@ try {
         }
     }
 } finally {
+    if ($cached) { $null = Invoke-Sccache '--stop-server' 10 }
     $handle.Dispose()
     Write-Step 'released'
 }

@@ -335,13 +335,15 @@ async fn record_exit(states: &States, status: &Status, idx: usize, why: String) 
         .await;
 }
 
-/// Watch the admin API once a second and move the system state along.
+/// Watch the admin API once a second and move the system state along. A late answer alone changes
+/// nothing (`front::Watch`): only a process that has gone or a long silence does.
 async fn watch_api(front: front::Front) {
+    let mut watch = front::Watch::default();
     let mut was_running = false;
     let mut last_ready = false;
     loop {
-        let ready =
-            front::api_ready(&front.client, &front.api, front.internal_key.as_deref()).await;
+        let answer = front::ask_api(&front.client, &front.api, front.internal_key.as_deref()).await;
+        let ready = watch.ready(answer, std::time::Instant::now());
         front.ready.store(ready, Ordering::Relaxed);
         if ready != last_ready {
             front

@@ -111,12 +111,18 @@ export interface PackageMatch {
   blocked?: string | null;
   /** The feed's place in the order of feeds of its platform, from 1; none for Linux and FreeBSD. */
   feed_order?: number | null;
+  /** The package says it is a portable version, without an installer. */
+  portable?: boolean;
 }
 
 /** Can still be tracked. */
 export function open(m: PackageMatch): boolean {
   return !m.source_id && !m.blocked;
 }
+
+/** Whether a package may be offered instead of the one asked about: a portable version never takes
+ * the place of an installer. */
+const fits = (m: PackageMatch, asked: PackageMatch) => !m.portable || !!asked.portable;
 
 /**
  * The package to track instead of the one asked about: surely the same app, not tracked yet, from a
@@ -128,7 +134,7 @@ export function instead(list: PackageMatch[]): PackageMatch | undefined {
   if (!asked?.feed_order || !open(asked)) return undefined;
   const sure = list.filter((m) => m.platform === asked.platform && (m.match === "known" || m.match === "maker"));
   if (sure.some((m) => m.source_id)) return undefined;
-  return first(sure.filter((m) => open(m) && (m.feed_order ?? Infinity) < asked.feed_order!));
+  return first(sure.filter((m) => open(m) && fits(m, asked) && (m.feed_order ?? Infinity) < asked.feed_order!));
 }
 
 /**
@@ -139,14 +145,14 @@ export function instead(list: PackageMatch[]): PackageMatch | undefined {
 export function insteadInPolicy(list: PackageMatch[]): PackageMatch | undefined {
   const asked = list.find((m) => m.match === "asked");
   if (!asked?.feed_order || !open(asked)) return undefined;
-  const before = list.filter((m) => m.platform === asked.platform && (m.match === "known" || m.match === "maker") && !m.blocked && (m.feed_order ?? Infinity) < asked.feed_order!);
+  const before = list.filter((m) => m.platform === asked.platform && (m.match === "known" || m.match === "maker") && !m.blocked && fits(m, asked) && (m.feed_order ?? Infinity) < asked.feed_order!);
   const tracked = before.filter((m) => m.app_id);
   return first(tracked.length ? tracked : before);
 }
 
-/** The one whose feed goes first; the server's own order among equals. */
+/** An installer before a portable version, then the one whose feed goes first; the server's own order among equals. */
 function first(list: PackageMatch[]): PackageMatch | undefined {
-  return [...list].sort((a, b) => (a.feed_order ?? 0) - (b.feed_order ?? 0))[0];
+  return [...list].sort((a, b) => Number(!!a.portable) - Number(!!b.portable) || (a.feed_order ?? 0) - (b.feed_order ?? 0))[0];
 }
 
 /**

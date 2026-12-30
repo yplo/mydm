@@ -225,22 +225,29 @@ fn numbered(name: &str, n: u32) -> String {
 
 /// Setting id of the desktop trust store entry with MyDM's roots, and prefix of the Android ones.
 pub const ROOTS_ID: &str = "default-mydm-roots";
+/// Id of the entry for Linux and FreeBSD while Windows gets fewer roots.
+pub const UNIX_ROOTS_ID: &str = "default-mydm-roots-unix";
 const ANDROID_ROOT_PREFIX: &str = "default-mydm-root-";
 
 fn is_root_setting(id: &str) -> bool {
-    id == ROOTS_ID || id.starts_with(ANDROID_ROOT_PREFIX)
+    id == ROOTS_ID || id == UNIX_ROOTS_ID || id.starts_with(ANDROID_ROOT_PREFIX)
 }
 
 /// A root for the trust stores: a name and the certificate.
 pub struct TrustRoot {
     pub name: String,
     pub der: Vec<u8>,
+    /// Not while the code signatures of its key family are no longer trusted
+    /// (docs/design/rsa-code-signing.md): Windows would accept them through this root.
+    pub on_windows: bool,
 }
 
 /// MyDM's roots devices should trust: of both key families, those in use, next or retiring.
 pub async fn trust_roots(st: &AppState) -> anyhow::Result<Vec<TrustRoot>> {
     let mut out = vec![];
+    let stopped = mdm_db::codesign::stopped(&st.pool, st.tenant_id).await?;
     for family in ["ecdsa", "rsa"] {
+        let on_windows = stopped.as_ref().is_none_or(|s| s.key_family != family);
         for r in mdm_db::pki::all_roots_in(&st.pool, st.tenant_id, family).await? {
             if !matches!(r.status.as_str(), "active" | "next" | "retiring") {
                 continue;
@@ -255,6 +262,7 @@ pub async fn trust_roots(st: &AppState) -> anyhow::Result<Vec<TrustRoot>> {
                     &sha[..sha.len().min(12)]
                 ),
                 der: mdm_pki::pem_to_der(pem)?,
+                on_windows,
             });
         }
     }
@@ -276,21 +284,40 @@ const ROOT_DESCRIPTION: &str = "Built-in: MyDM's root certificates for the trust
 
 /// The trust store settings for MyDM's roots: one `desktop.ca_certificates@1` for Windows, Linux
 /// and FreeBSD (`/usr/local/share/certs` and `certctl rehash`), one `android.ca_certificate@1` per
-/// root for Android; none without roots.
+/// root for Android; none without roots. While Windows gets fewer roots, Linux and FreeBSD have an
+/// entry of their own.
 pub fn root_settings(roots: &[TrustRoot]) -> Vec<Value> {
     if roots.is_empty() {
         return vec![];
     }
-    let mut out = vec![json!({
-        "type": "desktop.ca_certificates@1",
-        "id": ROOTS_ID,
-        "platforms": ["windows", "linux", "freebsd"],
-        "value": {"certificates": roots.iter().map(|r| json!({
-            "name": r.name,
-            "x509": b64(&r.der),
-            "store": "root",
-        })).collect::<Vec<_>>()}
-    })];
+    let desktop = |id: &str, platforms: &[&str], windows_only: bool| {
+        let certs: Vec<Value> = roots
+            .iter()
+            .filter(|r| r.on_windows || !windows_only)
+            .map(|r| json!({"name": r.name, "x509": b64(&r.der), "store": "root"}))
+            .collect();
+        (!certs.is_empty()).then(|| {
+            json!({
+                "type": "desktop.ca_certificates@1",
+                "id": id,
+                "platforms": platforms,
+                "value": {"certificates": certs}
+            })
+        })
+    };
+    let mut out: Vec<Value> = if roots.iter().all(|r| r.on_windows) {
+        desktop(ROOTS_ID, &["windows", "linux", "freebsd"], false)
+            .into_iter()
+            .collect()
+    } else {
+        [
+            desktop(ROOTS_ID, &["windows"], true),
+            desktop(UNIX_ROOTS_ID, &["linux", "freebsd"], false),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    };
     out.extend(roots.iter().map(|r| {
         let sha = mdm_pki::sha256_hex(&r.der);
         json!({
@@ -566,7 +593,7 @@ fn root_certs(settings: &[Setting]) -> std::collections::BTreeSet<String> {
         if let Some(c) = x.value["certificates"].as_array() {
             out.extend(
                 c.iter()
-                    .filter_map(|c| c["x509"].as_str().map(str::to_string)),
+                    .filter_map(|c| c["x509"].as_str().map(|c| format!("{}:{c}", x.id))),
             );
         }
         if let Some(c) = x.value["X509"].as_str() {

@@ -10,6 +10,7 @@
 
 use crate::AppState;
 use mdm_core::policy::Setting;
+use mdm_core::store::shorten;
 use mdm_http::ApiResult;
 use serde_json::{Map, Value};
 use uuid::Uuid;
@@ -49,7 +50,11 @@ pub fn apply(setting_type: &str, value: &mut Value, d: &Details) {
             put(o, "name", &cut(d.name.as_deref(), 100));
             put(o, "category", &cut(d.category.as_deref(), 60));
             put(o, "publisher", &cut(d.publisher.as_deref(), 100));
-            put(o, "description", &cut(d.description.as_deref(), 500));
+            put(
+                o,
+                "description",
+                &shorten(d.description.as_deref().unwrap_or_default(), 500),
+            );
         }
         "desktop.applications@1"
         | "desktop.app_upgrade@1"

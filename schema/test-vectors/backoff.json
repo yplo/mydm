@@ -213,21 +213,21 @@
     },
     {
       "cap": 3600,
-      "delay": 3240,
+      "delay": 3060,
       "failures": 7,
       "start": 60,
       "unit": 0.25
     },
     {
       "cap": 3600,
-      "delay": 3600,
+      "delay": 3240,
       "failures": 7,
       "start": 60,
       "unit": 0.5
     },
     {
       "cap": 3600,
-      "delay": 3600,
+      "delay": 3599,
       "failures": 7,
       "start": 60,
       "unit": 0.999
@@ -241,21 +241,21 @@
     },
     {
       "cap": 3600,
-      "delay": 3240,
+      "delay": 3060,
       "failures": 12,
       "start": 60,
       "unit": 0.25
     },
     {
       "cap": 3600,
-      "delay": 3600,
+      "delay": 3240,
       "failures": 12,
       "start": 60,
       "unit": 0.5
     },
     {
       "cap": 3600,
-      "delay": 3600,
+      "delay": 3599,
       "failures": 12,
       "start": 60,
       "unit": 0.999
@@ -269,21 +269,21 @@
     },
     {
       "cap": 3600,
-      "delay": 3240,
+      "delay": 3060,
       "failures": 50,
       "start": 60,
       "unit": 0.25
     },
     {
       "cap": 3600,
-      "delay": 3600,
+      "delay": 3240,
       "failures": 50,
       "start": 60,
       "unit": 0.5
     },
     {
       "cap": 3600,
-      "delay": 3600,
+      "delay": 3599,
       "failures": 50,
       "start": 60,
       "unit": 0.999
@@ -465,21 +465,21 @@
     },
     {
       "cap": 259200,
-      "delay": 233280,
+      "delay": 220320,
       "failures": 50,
       "start": 60,
       "unit": 0.25
     },
     {
       "cap": 259200,
-      "delay": 259200,
+      "delay": 233280,
       "failures": 50,
       "start": 60,
       "unit": 0.5
     },
     {
       "cap": 259200,
-      "delay": 259200,
+      "delay": 259148,
       "failures": 50,
       "start": 60,
       "unit": 0.999
@@ -605,14 +605,14 @@
     },
     {
       "cap": 900,
-      "delay": 810,
+      "delay": 765,
       "failures": 7,
       "start": 15,
       "unit": 0.25
     },
     {
       "cap": 900,
-      "delay": 900,
+      "delay": 810,
       "failures": 7,
       "start": 15,
       "unit": 0.5
@@ -633,14 +633,14 @@
     },
     {
       "cap": 900,
-      "delay": 810,
+      "delay": 765,
       "failures": 12,
       "start": 15,
       "unit": 0.25
     },
     {
       "cap": 900,
-      "delay": 900,
+      "delay": 810,
       "failures": 12,
       "start": 15,
       "unit": 0.5
@@ -661,16 +661,16 @@
     },
     {
       "cap": 900,
+      "delay": 765,
+      "failures": 50,
+      "start": 15,
+      "unit": 0.25
+    },
+    {
+      "cap": 900,
       "delay": 810,
       "failures": 50,
       "start": 15,
-      "unit": 0.25
-    },
-    {
-      "cap": 900,
-      "delay": 900,
-      "failures": 50,
-      "start": 15,
       "unit": 0.5
     },
     {
@@ -689,14 +689,14 @@
     },
     {
       "cap": 100,
-      "delay": 90,
+      "delay": 85,
       "failures": 0,
       "start": 100,
       "unit": 0.25
     },
     {
       "cap": 100,
-      "delay": 100,
+      "delay": 90,
       "failures": 0,
       "start": 100,
       "unit": 0.5
@@ -717,14 +717,14 @@
     },
     {
       "cap": 100,
-      "delay": 90,
+      "delay": 85,
       "failures": 1,
       "start": 100,
       "unit": 0.25
     },
     {
       "cap": 100,
-      "delay": 100,
+      "delay": 90,
       "failures": 1,
       "start": 100,
       "unit": 0.5
@@ -745,14 +745,14 @@
     },
     {
       "cap": 100,
-      "delay": 90,
+      "delay": 85,
       "failures": 2,
       "start": 100,
       "unit": 0.25
     },
     {
       "cap": 100,
-      "delay": 100,
+      "delay": 90,
       "failures": 2,
       "start": 100,
       "unit": 0.5
@@ -773,14 +773,14 @@
     },
     {
       "cap": 100,
-      "delay": 90,
+      "delay": 85,
       "failures": 3,
       "start": 100,
       "unit": 0.25
     },
     {
       "cap": 100,
-      "delay": 100,
+      "delay": 90,
       "failures": 3,
       "start": 100,
       "unit": 0.5
@@ -801,14 +801,14 @@
     },
     {
       "cap": 100,
-      "delay": 90,
+      "delay": 85,
       "failures": 7,
       "start": 100,
       "unit": 0.25
     },
     {
       "cap": 100,
-      "delay": 100,
+      "delay": 90,
       "failures": 7,
       "start": 100,
       "unit": 0.5
@@ -829,14 +829,14 @@
     },
     {
       "cap": 100,
-      "delay": 90,
+      "delay": 85,
       "failures": 12,
       "start": 100,
       "unit": 0.25
     },
     {
       "cap": 100,
-      "delay": 100,
+      "delay": 90,
       "failures": 12,
       "start": 100,
       "unit": 0.5
@@ -857,14 +857,14 @@
     },
     {
       "cap": 100,
-      "delay": 90,
+      "delay": 85,
       "failures": 50,
       "start": 100,
       "unit": 0.25
     },
     {
       "cap": 100,
-      "delay": 100,
+      "delay": 90,
       "failures": 50,
       "start": 100,
       "unit": 0.5

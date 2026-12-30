@@ -10,6 +10,7 @@ import { CredentialRequestsPage } from "./credentialRequests";
 import { UpgradeBanner } from "./upgradeWizard";
 import { CertHealthBanner } from "./certAuthorities";
 import { RansomwarePage, RansomwareWarning } from "./ransomware";
+import { PortsPage } from "./ports";
 import { UsbPage } from "./usbDevices";
 import { ImpersonationBanner } from "./impersonate";
 import { SessionTimeout } from "./sessionTimeout";
@@ -50,11 +51,12 @@ import { PolicyCompare } from "./policyCompare";
 import { DeviceDetail, Devices, Enrollment, Groups, Policies, PolicyEditor } from "./pages";
 import { ProcessButton } from "./processView";
 import { applySavedTheme, LanguageSwitch, Note, PageHeader, ThemeSwitch } from "./ui";
-import { ServerStatusOverlay } from "./systemStatus";
+import { LoadingIndicator, ServerStatusOverlay } from "./systemStatus";
 import { useNarrowLayout } from "./narrow";
 import "./style.css";
 
 import { applyAccountChoice, setServerDefault, t } from "./i18n";
+import { routeOf } from "./place";
 applySavedTheme();
 // Branding for the header and sign-in page, and the server-wide default language (setting
 // locale.default, public through /auth/branding): used when the browser's language isn't one the
@@ -86,7 +88,7 @@ function scriptPerms(me: Me | null): ScriptPerms {
 }
 
 function useRoute(): [string, (r: string) => void] {
-  const read = () => window.location.hash.replace(/^#\/?/, "") || "dashboard";
+  const read = () => routeOf(window.location.hash) || "dashboard";
   const [route, setRoute] = useState(read);
   useEffect(() => {
     const on = () => setRoute(read());
@@ -276,6 +278,9 @@ function App() {
     case "usb":
       body = <UsbPage canManage={can(me, "usb.manage")} />;
       break;
+    case "ports":
+      body = <PortsPage perms={{ review: can(me, "policy.edit"), publish: can(me, "policy.edit") && can(me, "policy.publish"), assign: can(me, "group.assign") && can(me, "group.view"), close: can(me, "setting.edit") }} />;
+      break;
     case "ransomware":
       body = <RansomwarePage canManage={can(me, "ransomware.manage")} />;
       break;
@@ -301,7 +306,7 @@ function App() {
       body = <CredentialRequestsPage />;
       break;
     case "settings":
-      body = <SettingsPage section={arg} fix={route.split("?")[0].split("/")[2]} go={go} can={(p) => can(me, p)} />;
+      body = <SettingsPage section={arg} fix={route.split("?")[0].split("/")[2]} go={go} can={(p) => can(me, p)} ready={!!me} />;
       break;
     default:
       body = <Devices go={go} route={route} />;
@@ -392,6 +397,7 @@ void shareSession().then(() =>
   createRoot(document.getElementById("root")!).render(
     <StrictMode>
       <App />
+      <LoadingIndicator />
       <ServerStatusOverlay />
     </StrictMode>,
   ),

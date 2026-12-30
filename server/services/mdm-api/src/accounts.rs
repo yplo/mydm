@@ -760,8 +760,13 @@ pub(crate) async fn do_import(
 
 #[derive(Deserialize)]
 pub struct Login {
+    /// May be left out with `emergency`.
+    #[serde(default)]
     username: String,
     password: String,
+    /// Sign in with the emergency account's password alone, whatever the account is called.
+    #[serde(default)]
+    emergency: bool,
 }
 
 pub async fn login(
@@ -776,7 +781,13 @@ pub async fn login(
     if b.username.len() > 64 || b.password.len() > 256 {
         return Err(BAD);
     }
-    let Some(u) = users::by_username(&st.pool, st.tenant_id, b.username.trim()).await? else {
+    // Without an emergency account the answer is the one for a wrong password.
+    let found = if b.emergency {
+        mdm_db::break_glass::account(&st.pool, st.tenant_id).await?
+    } else {
+        users::by_username(&st.pool, st.tenant_id, b.username.trim()).await?
+    };
+    let Some(u) = found else {
         dummy_verify(&b.password);
         return Err(BAD);
     };

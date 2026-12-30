@@ -124,8 +124,9 @@ The device appears in **Devices** with its group, mode and compliance:
 On the phone, the **MyDM** app shows at a glance whether the device meets your policy (a green
 shield; amber with "N settings need attention" when something failed, blue while it syncs), when it
 last synced, each setting your policy applies with its state, and the device's details (device ID,
-policy revision, agent version) to read out to the help desk. **Sync now** shows progress until the
-round finishes; **App store** and **Sync now** can be hidden with `mdm.agent_ui@1`, which can also
+policy revision, agent version) to read out to the help desk. **Sync now**, and **Refresh** in the
+App Store, look for changes and say how it ended: "Checked just now. Nothing new", the number of
+changes, or why it failed; **App store** and **Sync now** can be hidden with `mdm.agent_ui@1`, which can also
 add your help desk's contact. **Admin unlock…** opens the offline unlock screen. The app follows the
 phone's light or dark theme (Material Design 3, with the wallpaper's colours on Android 12 and
 later) and adapts to the screen: one column on a phone, two panes in landscape and on tablets.

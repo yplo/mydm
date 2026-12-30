@@ -101,6 +101,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `pki.rs` | Certificate authorities and issued certificates (PLAN.md, "Built-in certificate authority"). |
 | `policies.rs` | Policies, immutable signed versions, group assignments and group manifests (PLAN.md, "Policy model"; docs/contracts/v1.md §5). |
 | `policy_stacks.rs` | Stacked policies (docs/design/policy-stacking.md): the stack a version was resolved from and the bases it used, for "Used by", the Dependencies tab and refreshing dependents. |
+| `ports.rs` | Listening ports across the fleet (docs/design/listening-ports.md): `device_ports` follows the inventory section `listening_ports`, `port_observations` holds the incoming connections devices counted. |
 | `preferences.rs` | Per-admin console preferences (PLAN.md, "Languages and translations"): today only the console language. |
 | `ransomware.rs` | Ransomware incidents (docs/contracts/v1.md §47): stored once per device and ID, then `open` until an admin resolves them ([`resolve`]) and again after [`reopen`]. |
 | `reconnect.rs` | Devices waiting to be let back into their record after their certificate ended longer ago than the recovery path renews by itself (docs/design/expired-certificates-and-reconnecting.md "Build spec: letting a device back into its record"). |

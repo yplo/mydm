@@ -13,7 +13,7 @@
 
 use crate::sys::Sys;
 use chrono::{DateTime, Utc};
-use mdm_core::local::{StoreApp, StoreState};
+use mdm_core::local::{InstallPhase, InstallProgress, StoreApp, StoreState};
 use mdm_core::policy::MergedPolicy;
 use mdm_core::store_icons;
 use mdm_core::Platform;
@@ -357,7 +357,13 @@ fn listed(
                 continue;
             }
             let mut app = entry(id, name_of(title, kb.as_deref()), kb, state);
-            app.progress = progress;
+            app.progress = match state {
+                StoreState::Installing if busy.contains(&update) => Some(InstallProgress {
+                    phase: InstallPhase::Installing,
+                    ..Default::default()
+                }),
+                _ => progress,
+            };
             app.detail = tried
                 .filter(|_| state == StoreState::Failed)
                 .map(|t| error(t["hresult"].as_i64().unwrap_or_default()));

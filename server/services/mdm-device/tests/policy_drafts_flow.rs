@@ -308,6 +308,112 @@ async fn drafts_are_saved_by_authors_and_published_by_admins(
     );
 }
 
+/// A version that says the same as the one before isn't signed (owner, 29 Dec 2026).
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn nothing_changed_is_not_signed(opts: PgPoolOptions, connect: PgConnectOptions) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let l = setup(&pool).await;
+    let new = Some(json!({"name": "Baseline"}));
+    let (_, p) = admin(&l, Method::POST, "/api/v1/policies", new).await;
+    let policy = format!("/api/v1/policies/{}", p["id"].as_str().unwrap());
+    let (versions, draft) = (format!("{policy}/versions"), format!("{policy}/draft"));
+    let lock =
+        json!({"type": "desktop.screen_lock@1", "id": "a", "value": {"idle_lock_secs": 600}});
+    let one = json!({"settings": [password(14), lock]});
+    let (s, v) = admin(&l, Method::POST, &versions, Some(one.clone())).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+
+    // The same again, in another order, as MyDM stored it, and for the sake of signing.
+    let stored = admin(&l, Method::GET, &format!("{versions}/1"), None)
+        .await
+        .1;
+    for same in [
+        one.clone(),
+        json!({"settings": [lock, password(14)]}),
+        json!({"settings": stored["policy"]["settings"]}),
+        json!({"settings": one["settings"], "sign_again": true}),
+    ] {
+        let (s, v) = admin(&l, Method::POST, &versions, Some(same)).await;
+        assert_eq!(s, StatusCode::CONFLICT, "{v}");
+        let why = v["error"]["message"].as_str().unwrap();
+        assert!(why.contains("no changes since version 1"), "{why}");
+    }
+    let (s, v) = admin(&l, Method::PUT, &draft, Some(one.clone())).await;
+    assert_eq!(s, StatusCode::CONFLICT, "nothing to save: {v}");
+    let unpublished = format!("{policy}/unpublished");
+    let (_, v) = admin(&l, Method::GET, &unpublished, None).await;
+    assert_eq!(v, json!({"version": 1, "reasons": []}));
+
+    // Changed in a draft and changed back: saved, not signed.
+    let two = json!({"settings": [password(16), lock]});
+    let (s, _) = admin(&l, Method::PUT, &draft, Some(two)).await;
+    assert_eq!(s, StatusCode::CREATED);
+    let (_, v) = admin(&l, Method::GET, &unpublished, None).await;
+    assert_eq!(v["draft"], true, "{v}");
+    let (s, _) = admin(&l, Method::PUT, &draft, Some(one.clone())).await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, v) = admin(&l, Method::GET, &unpublished, None).await;
+    assert_eq!(v["draft"], false, "{v}");
+    let (s, v) = admin(&l, Method::POST, &format!("{draft}/publish"), None).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+
+    // Devices get the policy's name, so a new name is a change.
+    let (s, v) = admin(&l, Method::PATCH, &policy, Some(json!({"name": "Laptops"}))).await;
+    assert!(s.is_success(), "{v}");
+    let (_, v) = admin(&l, Method::GET, &unpublished, None).await;
+    assert_eq!(v["reasons"], json!(["name"]), "{v}");
+    let (s, v) = admin(&l, Method::POST, &versions, Some(one)).await;
+    assert_eq!((s, &v["version"]), (StatusCode::CREATED, &json!(2)), "{v}");
+}
+
+/// Going back to an older version deletes an Android app's data (contract §81): signed only with
+/// an admin's confirmation, which the audit log names.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn android_goes_back_only_with_a_confirmation(
+    opts: PgPoolOptions,
+    connect: PgConnectOptions,
+) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect.clone())
+        .await
+        .unwrap();
+    let l = setup(&pool).await;
+    let new = Some(json!({"name": "Phones"}));
+    let (_, p) = admin(&l, Method::POST, "/api/v1/policies", new).await;
+    let versions = format!("/api/v1/policies/{}/versions", p["id"].as_str().unwrap());
+    let app = |mdm: Value| {
+        json!({"settings": [{"type": "android.applications@1", "id": "notes", "value": {
+            "packageName": "org.example.notes", "installType": "AVAILABLE", "mdm": mdm}}]})
+    };
+    let (s, v) = admin(
+        &l,
+        Method::POST,
+        &versions,
+        Some(app(json!({"when_newer": "restore"}))),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert!(v.to_string().contains("data"), "{v}");
+    let confirmed = app(json!({"when_newer": "restore", "downgrade_deletes_data": true}));
+    let (s, v) = admin(&l, Method::POST, &versions, Some(confirmed)).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let owner = sqlx::PgPool::connect_with(connect).await.unwrap();
+    let detail: Value = sqlx::query_scalar(
+        "SELECT detail FROM audit_log WHERE action = 'policy.publish' ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(&owner)
+    .await
+    .unwrap();
+    assert_eq!(
+        detail["android_data_loss_confirmed"],
+        json!(["org.example.notes"]),
+        "{detail}"
+    );
+}
+
 /// CA certificates go by their common name (`mdm-api/src/cert_names.rs`): the editor sends none,
 /// the signed version has it, and a certificate that can't be read is a problem of the draft.
 #[sqlx::test(migrator = "mdm_db::MIGRATOR")]

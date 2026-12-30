@@ -52,8 +52,8 @@ Agents no longer trust single hard-coded signing keys. They trust one **tenant t
 | Item | Rotation | Notes |
 | --- | --- | --- |
 | Key-encryption key for secrets at rest (escrowed keys, offline secrets, Wi-Fi passwords, IdP and webhook secrets) | Yearly; envelope encryption with versioned data keys, re-wrapped in the background (built without the data keys: [A new KEK](#a-new-kek)) | Unlocked at start-up by TPM-sealed key or operator passphrase; old versions kept until every item is re-wrapped |
-| Code-signing certificate for uploads (P-256, `signing_certs` purpose `code_signing`; [Code signing](code-signing.md)) | Every 2 years, by the server itself 30 days before the end, when the code-signing CA is replaced or the publisher name changes; on demand with `POST /api/v1/code-signing/renew` | Time-stamped signatures stay valid after it ends, so nothing is signed again. Devices get the new certificate in Trusted Publishers in the Settings policy; the old one stays there until it ends. A leaked key: renew with `revoke`, it goes on the CA's CRL, and the files it signed must be signed again |
-| Local time-stamping certificate (P-256, purpose `timestamping`, critical EKU timeStamping) | Every 5 years, by the server itself as above | Time stamps made with the old one stay valid; Windows checks them against the root |
+| Code-signing certificates for uploads (P-256, and RSA 4096 under an RSA code-signing CA ([RSA code signing](rsa-code-signing.md)), `signing_certs` purpose `code_signing`; [Code signing](code-signing.md)) | Every 2 years, by the server itself 30 days before the end, when the code-signing CA is replaced or the publisher name changes; on demand with `POST /api/v1/code-signing/renew` | Time-stamped signatures stay valid after it ends, so nothing is signed again. Devices get the new certificate in Trusted Publishers in the Settings policy; the old one stays there until it ends. A leaked key: renew with `revoke`, it goes on the CA's CRL, and the files it signed must be signed again |
+| Local time-stamping certificates (one per code-signing CA: P-256 and RSA 4096, purpose `timestamping`, critical EKU timeStamping) | Every 5 years, by the server itself as above | Time stamps made with the old one stay valid; Windows checks them against the root |
 | WSUS publishing certificate | Every 2 years, from the code-signing CA | New certificate pushed to Trusted Publishers on every device first; then WSUS switches and published items are re-signed; old one removed after the overlap |
 | Mirror repo key (apt/dnf) | Every 2 years | New key published in a signed policy and installed on devices before the mirror switches; both keys trusted during overlap |
 | Per-device offline secret | Every 12 months and after every use of an offline code, sent over mTLS | Device keeps the previous secret for 7 days in case the console used it |
@@ -419,14 +419,14 @@ Every key class of the inventory with the automated test that rotates it while d
 | `secret_keys:sso_oidc` | SSO token signing keys | Next key published but not usable early, emergency replacement; the routine switch after 7 days: no test yet | `server/services/mdm-device/tests/sso_flow.rs::sso_provider` |
 | `secret_keys:oidc_client` | Client key at the OpenID Connect provider | Next, activate, retire | `server/services/mdm-device/tests/oidc_flow.rs::client_certificate_sign_in` |
 | `signing_certs:code_signing` | Code-signing certificate for uploads | Renewed, the old one revoked | `server/services/mdm-device/tests/codesign_flow.rs::unsigned_uploads_are_signed_and_time_stamped` |
-| `signing_certs:timestamping` | Time-stamping certificate | Issued and used, not renewed | No test yet |
+| `signing_certs:timestamping` | Time-stamping certificate | Replaced by hand, then with its CA | `server/services/mdm-device/tests/ca_rotation_flow.rs::the_code_signing_ca_is_replaced` |
 | `ca:root` | Root CA | Two rotations with an agent that was offline, one after a leak | `agent/mdm-agent/tests/root_rotation.rs::a_root_is_replaced_without_losing_a_device`, `server/services/mdm-device/tests/pki_flow.rs::a_second_admin_switches_the_root` |
 | `ca:device_identity` | Device identity CA | Replaced, then the old one revoked | `server/services/mdm-device/tests/pki_flow.rs::withdrawing_a_ca` |
 | `ca:server_tls` | Server TLS CA | Replaced and revoked; agents refuse the leaked one | `agent/mdm-agent/tests/root_rotation.rs::a_leaked_server_intermediate_is_refused` |
 | `ca:network` | Network (802.1X) CA | | No test yet |
-| `ca:edge` | Edge CA | | No test yet |
-| `ca:staging` | Staging CA | | No test yet |
-| `ca:code_signing` | Code-signing CA | | No test yet |
+| `ca:edge` | Edge CA | Replaced, then the old one revoked as leaked, with an edge that hadn't renewed | `server/services/mdm-device/tests/ca_rotation_flow.rs::the_edge_ca_is_replaced` |
+| `ca:staging` | Staging CA | The same for staging machines | `server/services/mdm-device/tests/ca_rotation_flow.rs::the_staging_ca_is_replaced` |
+| `ca:code_signing` | Code-signing CA | Replaced, then the old one revoked as leaked | `server/services/mdm-device/tests/ca_rotation_flow.rs::the_code_signing_ca_is_replaced`, `server/services/mdm-device/tests/ca_rotation_flow.rs::a_revoked_code_signing_ca_leaves_the_devices` |
 | `other:device_certificate` | Device identity key and certificate | Renewed with a new key; recovery after it expired | `server/services/mdm-device/tests/pki_flow.rs::device_certificates_and_mtls`, `agent/mdm-agent/tests/e2e.rs::https_enrollment_is_pinned_and_logs_in_with_a_certificate` |
 | `other:device_credential` | Interim device credential | Old one valid until the new one is used | `server/services/mdm-device/tests/flow.rs::device_credential_rotates_with_grace` |
 | `other:network_certificate` | Network client certificate | A new one takes over, the old one works 7 more days | `server/services/mdm-device/tests/network_cert_flow.rs::phones_get_and_lose_network_certificates` |

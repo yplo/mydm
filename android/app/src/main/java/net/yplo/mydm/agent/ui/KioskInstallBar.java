@@ -130,6 +130,7 @@ public final class KioskInstallBar {
             case WAITING: title = R.string.kiosk_install_waiting; break;
             case DONE: title = R.string.install_done; break;
             case FAILED: title = R.string.install_failed; break;
+            case DOWNLOADING: title = R.string.install_downloading_title; break;
             default: title = R.string.install_title;
         }
         Context l = Lang.wrap(box.getContext());

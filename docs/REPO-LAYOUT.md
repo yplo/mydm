@@ -312,6 +312,10 @@ mydm/
                                Linux: LUKS2 unlocks reported; tests/disk_encryption.rs);
                                content.rs: package cache for settings that reference content by SHA-256;
                                removal.rs: removal requests and the notice before an approved unenroll (contract §51);
+                               ports/: listening ports (contract §79): linux.rs (nftables table inet mydm_ports), windows.rs
+                               (local group policy firewall store, the firewall's log); plugins/port_exceptions.rs;
+                               tests/ports_netns.rs runs the rules in a network namespace, in a VM
+                               server/deploy/lab-win-ports-test.py (rules) and lab-win-ports-agent-test.py (agent), lab-linux-ports-agent-test.py;
                                erase.rs: erasing the computer (contract §53: its own checks, Windows' Reset this PC,
                                a one-time GRUB entry into the boot profile's installer on Linux); overwrite.rs: the
                                second pass that overwrites what Windows' reset left (free space, file slack)

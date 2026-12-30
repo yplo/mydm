@@ -218,6 +218,7 @@ mod tests {
         let (leaf, _) = mdm_pki::issue_signing_cert(
             &ca,
             &key,
+            &mdm_pki::new_signing_key(mdm_pki::KeyFamily::Ecdsa).unwrap(),
             mdm_pki::SigningPurpose::CodeSigning,
             "Corp",
             30,

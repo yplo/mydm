@@ -303,7 +303,7 @@ fn apps(book: &mut Book, round: &Round, gave_up: &dyn Fn(&str) -> bool, now: Dat
             .iter()
             .find(|r| r.id == s.id && r.setting_type == s.setting_type);
         let store = crate::appstore::is_offer(s.type_name());
-        let asked = store && round.marked.contains(&s.id);
+        let asked = round.marked.contains(&s.id);
         let entry = |action, version, from_version, detail| HistoryEntry {
             at: now,
             action,

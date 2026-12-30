@@ -599,6 +599,22 @@
       "group": "Network",
       "types": [
         {
+          "type": "desktop.port_exceptions@1",
+          "title": "Incoming port exceptions",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "—",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "◐",
+            "yocto": "◐",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Opens ports on devices whose ports are closed (**Settings → Listening ports**). Windows: the Windows firewall; Linux: nftables, without which ports are listed but not closed. OpenRC services have no name in the list"
+        },
+        {
           "type": "desktop.firewall@1",
           "title": "firewall",
           "support": {
@@ -661,6 +677,22 @@
             "android": "—"
           },
           "notes": "Sent by the server in each group's managed settings: MyDM root, CAs and code-signing certificates into the Root, CA and TrustedPublisher stores (`certutil`)"
+        },
+        {
+          "type": "windows.untrusted_certificates@1",
+          "title": "blocked certificate authorities",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "✓",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Sent by the server in each group's managed settings: revoked CAs of MyDM into the Untrusted Certificates store (`certutil`)"
         },
         {
           "type": "desktop.network@1",
@@ -1215,6 +1247,22 @@
             "android": "—"
           },
           "notes": "Any cluster whose control plane is the device. Needs systemd. Not tried on SUSE"
+        },
+        {
+          "type": "linux.container_update@1",
+          "title": "Container image updates",
+          "support": {
+            "windows": "—",
+            "windows_legacy": "—",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "◐",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Docker, and Podman as root. Containers of Compose, of systemd units and plain ones. Not tried on SUSE"
         },
         {
           "type": "linux.apk_package@1",
@@ -2394,6 +2442,7 @@
         "linux.k3s@1",
         "linux.k3s_app@1",
         "linux.helm_release@1",
+        "linux.container_update@1",
         "desktop.runtime@1"
       ],
       "guides": [
@@ -2469,6 +2518,18 @@
       ]
     },
     {
+      "section": "Apps in a policy",
+      "types": [
+        "desktop.applications@1",
+        "desktop.app_upgrade@1",
+        "desktop.store_app@1",
+        "android.applications@1"
+      ],
+      "guides": [
+        "docs/WEB-ADMIN.md"
+      ]
+    },
+    {
       "section": "Restarts for App Store installs",
       "types": [
         "desktop.startup_install@1"
@@ -2506,7 +2567,8 @@
     {
       "section": "Code signing",
       "types": [
-        "windows.code_signing_trust@1"
+        "windows.code_signing_trust@1",
+        "windows.untrusted_certificates@1"
       ],
       "guides": [
         "docs/WEB-ADMIN.md"
@@ -2628,6 +2690,18 @@
         "docs/USB-CONTROL.md"
       ],
       "images": []
+    },
+    {
+      "section": "Listening ports",
+      "types": [
+        "desktop.port_exceptions@1"
+      ],
+      "guides": [
+        "docs/LISTENING-PORTS.md"
+      ],
+      "images": [
+        "docs/images/console-ports.png"
+      ]
     },
     {
       "section": "Ransomware protection",

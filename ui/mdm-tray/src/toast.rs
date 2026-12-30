@@ -102,6 +102,7 @@ fn esc(s: &str) -> String {
 fn data(s: &Shown, seq: u32) -> windows::core::Result<NotificationData> {
     let d = NotificationData::new()?;
     let v = d.Values()?;
+    v.Insert(&h("title"), &h(&s.title))?;
     v.Insert(&h("status"), &h(&s.line))?;
     match s.percent {
         Some(p) => {
@@ -154,9 +155,12 @@ fn try_update(id: &str, shown: Option<&Shown>, seq: u32) -> windows::core::Resul
             }
         }
     }
+    // Somebody waits for a check they started: its bar stays for as long as Windows lets it (25 s
+    // instead of 5).
+    let stay = if id == CHECK { "long" } else { "short" };
+    // The title is data too: "Downloading Git" has to go once Git waits or is being installed.
     let xml = format!(
-        r#"<toast scenario="default"><visual><binding template="ToastGeneric"><text>{}</text><progress value="{{value}}" valueStringOverride="{{percent}}" status="{{status}}"/></binding></visual><audio silent="true"/></toast>"#,
-        esc(&s.title)
+        r#"<toast scenario="default" duration="{stay}"><visual><binding template="ToastGeneric"><text>{{title}}</text><progress value="{{value}}" valueStringOverride="{{percent}}" status="{{status}}"/></binding></visual><audio silent="true"/></toast>"#
     );
     let doc = XmlDocument::new()?;
     doc.LoadXml(&h(&xml))?;
@@ -166,6 +170,68 @@ fn try_update(id: &str, shown: Option<&Shown>, seq: u32) -> windows::core::Resul
     t.SetData(&data(s, seq)?)?;
     t.SetExpiresOnReboot(true)?;
     notifier.Show(&t)
+}
+
+/// Tag of the check the person started from the menu.
+#[cfg(not(target_vendor = "win7"))]
+const CHECK: &str = "mydm-check";
+/// Tag of its result.
+#[cfg(not(target_vendor = "win7"))]
+const CHECKED: &str = "mydm-checked";
+
+/// Windows 7 to 8.1 build: no toasts; the caller shows a balloon, which replaces the one before.
+#[cfg(target_vendor = "win7")]
+pub fn check(_l: &mdm_ui_core::refresh::Look, _seq: u32) -> bool {
+    false
+}
+
+#[cfg(not(target_vendor = "win7"))]
+/// How the check goes that the person started from the menu: a moving bar while it runs, whose text
+/// changes in place, then the result in a toast of its own. `seq` counts from 1 with each check. False
+/// when no toast could be shown.
+pub fn check(l: &mdm_ui_core::refresh::Look, seq: u32) -> bool {
+    if !ready() {
+        return false;
+    }
+    if l.busy() {
+        if seq == 1 {
+            // The result of the check before.
+            let _ = try_update(CHECKED, None, 0);
+        }
+        let s = Shown {
+            title: l.title.clone(),
+            line: l.body().to_string(),
+            percent: None,
+        };
+        return match try_update(CHECK, Some(&s), seq) {
+            Ok(()) => true,
+            Err(e) => {
+                eprintln!("toast: {e}");
+                false
+            }
+        };
+    }
+    let xml = format!(
+        r#"<toast><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text></binding></visual><audio silent="true"/></toast>"#,
+        esc(&l.title),
+        esc(l.body())
+    );
+    // Windows now and then shows nothing at all when a toast takes the place of one that is on the
+    // screen. So the bar goes first, and the result comes once it has slid away.
+    let _ = try_update(CHECK, None, 0);
+    std::thread::sleep(std::time::Duration::from_millis(700));
+    let shown = (|| -> windows::core::Result<()> {
+        let doc = XmlDocument::new()?;
+        doc.LoadXml(&h(&xml))?;
+        let t = ToastNotification::CreateToastNotification(&doc)?;
+        t.SetTag(&h(CHECKED))?;
+        t.SetGroup(&h(GROUP))?;
+        ToastNotificationManager::CreateToastNotifierWithId(&h(APP_ID))?.Show(&t)
+    })();
+    if let Err(e) = &shown {
+        eprintln!("toast: {e}");
+    }
+    shown.is_ok()
 }
 
 /// Group of the messages from IT (contract §60).

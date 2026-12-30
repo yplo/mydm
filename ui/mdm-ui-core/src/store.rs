@@ -8,6 +8,7 @@
 //! catalogs. The store fills `{placeholders}` itself.
 
 use crate::i18n::tr;
+use mdm_core::store::{StorePage, NO_CATEGORY};
 use serde_json::{Map, Value};
 
 /// Every word the store shows: English → the current language.
@@ -42,7 +43,6 @@ pub fn strings() -> Map<String, Value> {
         ("Install", tr("Install")),
         ("Update", tr("Update")),
         ("Open", tr("Open")),
-        ("Installing…", tr("Installing…")),
         ("Try again", tr("Try again")),
         ("Restart to finish", tr("Restart to finish")),
         ("Restart to continue", tr("Restart to continue")),
@@ -124,6 +124,14 @@ pub fn strings() -> Map<String, Value> {
         ("Tiles", tr("Tiles")),
         ("List", tr("List")),
         ("Details", tr("Details")),
+        ("No category", tr("No category")),
+        ("Description", tr("Description")),
+        ("Publisher", tr("Publisher")),
+        ("Category", tr("Category")),
+        ("Version", tr("Version")),
+        ("Source", tr("Source")),
+        ("Website", tr("Website")),
+        ("Back", tr("Back")),
         ("About MyDM", tr("About MyDM")),
         (
             "Source code and license on GitHub",
@@ -149,6 +157,10 @@ pub fn strings() -> Map<String, Value> {
     ] {
         m.insert(k.into(), Value::String(v.into()));
     }
+    // What an install does now (`crate::step`), by kind.
+    for (k, v) in crate::step::strings() {
+        m.insert(k, Value::String(v));
+    }
     // The language the words are in, for the dates of the history.
     m.insert("about.lang".into(), Value::String(crate::i18n::language()));
     // The person's View choice, when they made one (`crate::view`).
@@ -158,8 +170,56 @@ pub fn strings() -> Map<String, Value> {
     m
 }
 
+/// The categories of a page to choose from: what `store_list` `category` takes, the name to show,
+/// and how many apps. The apps without one come last.
+pub fn categories(p: &StorePage) -> Vec<(String, String, u32)> {
+    let none = p
+        .uncategorized
+        .map(|n| (NO_CATEGORY.to_string(), tr("No category"), n));
+    p.categories
+        .iter()
+        .map(|c| (c.name.clone(), crate::text::category(&c.name), c.count))
+        .chain(none)
+        .collect()
+}
+
+/// The chosen category went with its last app: the store shows all apps then.
+pub fn category_gone(p: &StorePage, category: Option<&str>) -> bool {
+    category.is_some_and(|c| {
+        !categories(p)
+            .iter()
+            .any(|(k, ..)| k.to_lowercase() == c.to_lowercase())
+    })
+}
+
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn apps_without_a_category_come_last() {
+        let _g = crate::text::tests::LANG_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::i18n::set_language("en");
+        let mut p = StorePage {
+            categories: vec![mdm_core::store::CategoryCount {
+                name: "Tools".into(),
+                count: 2,
+            }],
+            ..Default::default()
+        };
+        assert_eq!(categories(&p).len(), 1);
+        assert!(category_gone(&p, Some(NO_CATEGORY)));
+        p.uncategorized = Some(3);
+        let none = (NO_CATEGORY.to_string(), "No category".to_string(), 3);
+        assert_eq!(categories(&p)[1], none);
+        assert!(!category_gone(&p, Some(NO_CATEGORY)));
+        assert!(!category_gone(&p, Some("tools")));
+        assert!(category_gone(&p, Some("Games")));
+        assert!(!category_gone(&p, None));
+    }
+
     #[test]
     fn every_key_is_its_english_text() {
         let _g = crate::text::tests::LANG_LOCK
@@ -167,7 +227,10 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner());
         crate::i18n::set_language("en");
         for (k, v) in super::strings() {
-            if k.starts_with("about.") || k.starts_with("view.") {
+            if ["about.", "view.", "step."]
+                .iter()
+                .any(|p| k.starts_with(p))
+            {
                 continue;
             }
             assert_eq!(v.as_str(), Some(k.as_str()));

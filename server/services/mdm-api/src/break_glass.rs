@@ -3,8 +3,8 @@
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! The emergency ("break-glass") Owner account (docs/design/role-based-access-control-for-admins.md,
 //! "Build spec: break-glass owner account"; security path): the way into the console when the
-//! identity provider is down or every Owner lost their second factor. The server makes its password
-//! and shows it once; only the Argon2id hash is stored. Signing in needs no second step and is never
+//! identity provider is down or every Owner lost their second factor. An Owner chooses its password
+//! ([`check_chosen`]) or the server makes one and shows it once; only the Argon2id hash is stored. Signing in needs no second step and is never
 //! locked, lasts an hour, and every Owner sees it until one with a normal account confirms it. What
 //! asks for a fresh second factor or a second admin refuses it ([`refuse_as_second_admin`]).
 
@@ -31,6 +31,11 @@ use uuid::Uuid;
 /// How long a session of the emergency account lasts, whatever `auth.session_hours` says.
 const SESSION_MINUTES: i64 = 60;
 const DISPLAY: &str = "Emergency account";
+/// The account's name unless the Owner gives another.
+const USERNAME: &str = "emergency";
+/// Fewest characters of a chosen password, counted as [`typed`] keeps them: nothing else than the
+/// password protects this account, which has no second step and never locks.
+const MIN_CHOSEN: usize = 16;
 
 /// A new password as it is printed: 160 random bits, 32 letters and digits in groups of four.
 fn new_password() -> String {
@@ -49,6 +54,77 @@ fn typed(pw: &str) -> String {
         .filter(|c| !c.is_whitespace() && *c != '-')
         .collect::<String>()
         .to_ascii_uppercase()
+}
+
+/// Refuse a chosen password that is easy to guess or that can't be typed on every keyboard. Judged on
+/// what is hashed ([`typed`]), so case, spaces and dashes add nothing.
+fn check_chosen(pw: &str, username: &str) -> Result<(), String> {
+    const ROWS: [&str; 5] = [
+        "0123456789",
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+        "QWERTYUIOP",
+        "ASDFGHJKL",
+        "ZXCVBNM",
+    ];
+    if pw.len() > 128 {
+        return Err("the emergency password can have at most 128 characters".into());
+    }
+    if !pw.chars().all(|c| c.is_ascii_graphic() || c == ' ') {
+        return Err(
+            "use only letters, digits and signs that every keyboard has (no accents or emoji) in \
+             the emergency password"
+                .into(),
+        );
+    }
+    let all = typed(pw);
+    let mut counted = all.clone();
+    for word in [&typed(username), "EMERGENCY", "PASSWORD", "MYDM"] {
+        if !word.is_empty() {
+            counted = counted.replace(word, "");
+        }
+    }
+    if counted.len() < MIN_CHOSEN {
+        return Err(format!(
+            "the emergency password needs at least {MIN_CHOSEN} characters; spaces, dashes, the \
+             username and the words emergency, password and MyDM don't count"
+        ));
+    }
+    let b = counted.as_bytes();
+    let mut different = b.to_vec();
+    different.sort_unstable();
+    different.dedup();
+    let next_to = |x: u8, y: u8| {
+        x == y
+            || ROWS.iter().any(|row| {
+                row.as_bytes()
+                    .windows(2)
+                    .any(|w| (w[0], w[1]) == (x, y) || (w[1], w[0]) == (x, y))
+            })
+    };
+    let in_a_row = b.windows(2).filter(|w| next_to(w[0], w[1])).count();
+    let repeats = (1..=b.len() / 2).any(|n| b.iter().zip(&b[n..]).all(|(x, y)| x == y));
+    if different.len() < 8 || in_a_row * 2 > b.len() || repeats {
+        return Err(
+            "that emergency password is too easy to guess: use several unrelated words, or let \
+             MyDM make one"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+/// The password to store: the chosen one, once it passed, or a new one, which the answer shows.
+fn chosen_or_new(chosen: Option<&str>, username: &str) -> ApiResult<(String, Option<String>)> {
+    match chosen {
+        Some(pw) => {
+            check_chosen(pw, username).map_err(ApiError::BadRequest)?;
+            Ok((typed(pw), None))
+        }
+        None => {
+            let pw = new_password();
+            Ok((typed(&pw), Some(pw)))
+        }
+    }
 }
 
 /// Whether the current caller is signed in with the emergency account.
@@ -165,32 +241,40 @@ pub async fn get(State(st): State<AppState>) -> ApiResult<Json<Overview>> {
 
 #[derive(Deserialize)]
 pub struct CreateBreakGlass {
-    username: String,
+    /// Default `emergency`.
+    #[serde(default)]
+    username: Option<String>,
+    /// The password the Owner chose; without it the server makes one.
+    #[serde(default)]
+    password: Option<String>,
     second_factor: SecondFactor,
 }
 
-/// The account's name and its new password, shown in this answer only.
+/// The account's name and, when the server made it, its new password, shown in this answer only.
 #[derive(Serialize)]
 pub struct Sheet {
     username: String,
-    password: String,
+    /// `null` when the Owner chose the password.
+    password: Option<String>,
 }
 
-/// Make the emergency account; the answer holds its password, once.
+/// Make the emergency account; the answer holds the password if the server made it, once.
 pub async fn create(
     State(st): State<AppState>,
     Json(b): Json<CreateBreakGlass>,
 ) -> ApiResult<(StatusCode, Json<Sheet>)> {
     normal_account(&st).await?;
     crate::role_approval::refuse_emergency_password(&st).await?;
-    let username = parse_username(&b.username).map_err(ApiError::BadRequest)?;
+    let username =
+        parse_username(b.username.as_deref().unwrap_or(USERNAME)).map_err(ApiError::BadRequest)?;
+    // Before the second factor, so a refused password doesn't use up the code.
+    let (secret, password) = chosen_or_new(b.password.as_deref(), &username)?;
     let exists = || ApiError::Conflict("there is an emergency account already".into());
     if db::account(&st.pool, st.tenant_id).await?.is_some() {
         return Err(exists());
     }
     let method = check_step_up(&st, &b.second_factor, "break_glass.create").await?;
-    let password = new_password();
-    let hash = hash_password(&typed(&password));
+    let hash = hash_password(&secret);
     let mut tx = st.pool.begin().await?;
     let u = db::create(&mut tx, st.tenant_id, &username, DISPLAY, &hash, &actor())
         .await
@@ -209,11 +293,28 @@ pub async fn create(
         &actor(),
         "break_glass.create",
         &format!("user:{}", u.id),
-        json!({"username": username, "step_up": method}),
+        json!({"username": username, "step_up": method, "password": made_by(&password)}),
     )
     .await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(Sheet { username, password })))
+}
+
+/// For the audit log: who made the password, never the password.
+fn made_by(shown: &Option<String>) -> &'static str {
+    if shown.is_some() {
+        "generated"
+    } else {
+        "chosen"
+    }
+}
+
+#[derive(Deserialize)]
+pub struct ReplacePassword {
+    /// The password the Owner chose; without it the server makes one.
+    #[serde(default)]
+    password: Option<String>,
+    second_factor: SecondFactor,
 }
 
 #[derive(Deserialize)]
@@ -221,20 +322,27 @@ pub struct StepUpBody {
     second_factor: SecondFactor,
 }
 
-/// Replace the emergency account's password: the old one and its sessions end at once, the new one
-/// is in this answer only.
+/// Replace the emergency account's password: the old one and its sessions end at once, a new
+/// one that the server made is in this answer only.
 pub async fn replace_password(
     State(st): State<AppState>,
-    Json(b): Json<StepUpBody>,
+    Json(b): Json<ReplacePassword>,
 ) -> ApiResult<Json<Sheet>> {
     normal_account(&st).await?;
     crate::role_approval::refuse_emergency_password(&st).await?;
-    db::account(&st.pool, st.tenant_id)
+    let now = db::account(&st.pool, st.tenant_id)
         .await?
         .ok_or(ApiError::NotFound)?;
+    let (secret, password) = chosen_or_new(b.password.as_deref(), &now.username)?;
     let method = check_step_up(&st, &b.second_factor, "break_glass.replace_password").await?;
-    let password = new_password();
-    let hash = hash_password(&typed(&password));
+    // Whoever knows the old password must not get in again with it. Checked after the second factor,
+    // or an open session could try passwords here.
+    if verify_password(&secret, &now.password_hash) {
+        return Err(ApiError::BadRequest(
+            "that is the emergency account's password already: choose another".into(),
+        ));
+    }
+    let hash = hash_password(&secret);
     let mut tx = st.pool.begin().await?;
     let u = db::lock(&mut tx, st.tenant_id)
         .await?
@@ -248,7 +356,8 @@ pub async fn replace_password(
         &actor(),
         "break_glass.replace_password",
         &format!("user:{}", u.id),
-        json!({"username": u.username, "step_up": method, "sessions_ended": ended}),
+        json!({"username": u.username, "step_up": method, "sessions_ended": ended,
+            "password": made_by(&password)}),
     )
     .await?;
     tx.commit().await?;
@@ -443,5 +552,26 @@ mod tests {
         assert_ne!(p, new_password());
         let sloppy = format!(" {} ", p.to_lowercase().replace('-', " "));
         assert_eq!(typed(&sloppy), typed(&p));
+    }
+
+    #[test]
+    fn chosen_passwords_must_be_hard_to_guess() {
+        let ok = |p: &str| check_chosen(p, "emergency").is_ok();
+        assert!(ok("correct horse battery staple"));
+        assert!(ok("Lantern-Otter-47-Velvet!"));
+        assert!(ok(&new_password()));
+        // Counted without spaces, dashes and the words everybody would try.
+        assert!(!ok("lantern otter 4"));
+        assert!(!ok("a-b-c-d-e-f-g-h-k-m"));
+        assert!(!ok("Emergency password 2026"));
+        assert!(check_chosen("rescue-lantern-otter", "rescue").is_err());
+        // Long, but guessable: repeated, few different characters, rows of the keyboard.
+        assert!(!ok("lantern7lantern7lantern7"));
+        assert!(!ok("aaaaaaaabbbbbbbbcccc"));
+        assert!(!ok("1234567890123456"));
+        assert!(!ok("qwertyuiopasdfghjkl"));
+        // Can't be typed everywhere, or too long to sign in with.
+        assert!(!ok("Laterne Otter Größe Samt 47"));
+        assert!(!ok(&"correct horse battery staple ".repeat(5)));
     }
 }

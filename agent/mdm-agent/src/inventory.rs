@@ -226,6 +226,7 @@ pub const NEWER_SECTIONS: &[&str] = &[
     mdm_core::inventory::KERNEL_SECURITY_SECTION,
     mdm_core::games::SECTION,
     mdm_core::fwupd::SECTION,
+    mdm_core::ports::SECTION,
     mdm_core::driver_store::SECTION,
     mdm_core::network_boot::SECTION,
 ];
@@ -926,6 +927,7 @@ pub const CAPABILITIES: &[&str] = &[
     mdm_core::ransomware::CAPABILITY,
     mdm_core::usb_control::CAP_USB_CONTROL,
     mdm_core::device_name::CAPABILITY,
+    mdm_core::ports::CAPABILITY,
     mdm_core::network_boot::CAPABILITY,
 ];
 /// BitLocker key protector types (Get-BitLockerVolume) in the words of

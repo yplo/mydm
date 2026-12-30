@@ -9,12 +9,13 @@ import { Braces, Download, Search } from "lucide-react";
 import { areas, curl, fields, jsonSchema, searchAreas, typeName, values, type ApiDoc, type Call, type Field, type Schema } from "./apiDocs";
 import { t, tn } from "./i18n";
 import { useLoad } from "./pages";
-import { CopyButton } from "./readable";
+import { CopyButton } from "./copy";
 import { Empty, Note, Section } from "./ui";
+import { useKeptText } from "./place";
 
 export function ApiDocsPage({ operation }: { operation?: string }) {
   const [doc, err] = useLoad<ApiDoc>("/openapi.json");
-  const [q, setQ] = useState("");
+  const [q, setQ] = useKeptText("apiDocs");
   const all = useMemo(() => (doc ? areas(doc) : []), [doc]);
   const shown = useMemo(() => {
     if (!operation) return searchAreas(all, q);
@@ -136,7 +137,7 @@ function CallBody({ doc, call: c }: { doc: ApiDoc; call: Call }) {
         ))}
       <h4>{t("Example")}</h4>
       <pre>{command}</pre>
-      <CopyButton text={command} label={t("Copy")} />
+      <CopyButton text={command} />
     </div>
   );
 }

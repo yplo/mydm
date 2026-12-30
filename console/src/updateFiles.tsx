@@ -15,6 +15,7 @@ import { bytesLabel } from "./appUpdates";
 import { Pager } from "./pager";
 import { fmtDateTime, t, tn } from "./i18n";
 import { Note } from "./ui";
+import { useKeptOffset, useLastPage } from "./place";
 
 export interface UpdateFile {
   digest: string;
@@ -61,7 +62,7 @@ export function fileState(f: UpdateFile, d: Pick<FileDownloads, "enabled" | "ful
 const PAGE = 25;
 
 export function UpdateFiles({ me, inSettings }: { me: Me | null; inSettings: boolean }) {
-  const [offset, setOffset] = useState(0);
+  const [offset, setOffset] = useKeptOffset("updateFiles", PAGE);
   const [d, error, reload] = useLoad<FileDownloads>(`/os-updates/file-downloads?limit=${PAGE}&offset=${offset}`, [offset]);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<Flash>(null);
@@ -72,9 +73,7 @@ export function UpdateFiles({ me, inSettings }: { me: Me | null; inSettings: boo
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [running, offset]);
   // The page is gone once its files are there.
-  useEffect(() => {
-    if (d && offset > 0 && offset >= d.total) setOffset(0);
-  }, [d, offset]);
+  useLastPage(d?.total, offset, PAGE, setOffset);
 
   const act = async (f: () => Promise<unknown>) => {
     setMsg(null);

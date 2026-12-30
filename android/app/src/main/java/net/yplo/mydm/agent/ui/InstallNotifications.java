@@ -14,6 +14,10 @@ import android.text.format.Formatter;
 import net.yplo.mydm.agent.R;
 import net.yplo.mydm.core.KioskInstalls;
 
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
 /**
  * App installs as a notification with a progress bar (PLAN.md, "Progress and notifications on
  * devices"): downloading with sizes from Android's own {@link Formatter}, then checking and
@@ -25,7 +29,48 @@ public final class InstallNotifications {
     public static final String CHANNEL = "downloads";
     private static final String GROUP = "net.yplo.mydm.installs";
 
+    /** What an install does now, with the word for the app's button in the store. */
+    public enum Step {
+        DOWNLOADING(R.string.store_downloading), CHECKING(R.string.store_downloading), INSTALLING(R.string.store_installing);
+
+        public final int button;
+
+        Step(int button) {
+            this.button = button;
+        }
+    }
+
+    private static final Map<String, Step> STEPS = new ConcurrentHashMap<>();
+    private static volatile Runnable changed;
+
     private InstallNotifications() {}
+
+    /** The step of this package's install, null when none runs. */
+    public static Step step(String pkg) {
+        return STEPS.get(pkg);
+    }
+
+    /** The packages being installed. */
+    public static Set<String> running() {
+        return Set.copyOf(STEPS.keySet());
+    }
+
+    /** Called, on any thread, when an install reaches another step or ends. Null: nobody looks. */
+    public static void watch(Runnable r) {
+        changed = r;
+    }
+
+    private static void at(String pkg, Step s) {
+        Step before = s == null ? STEPS.remove(pkg) : STEPS.put(pkg, s);
+        Runnable r = changed;
+        if (before != s && r != null) r.run();
+    }
+
+    /** The install didn't start after all. */
+    public static void drop(String pkg) {
+        KioskInstallBar.drop(pkg);
+        at(pkg, null);
+    }
 
     public static void createChannel(Context ctx) {
         NotificationChannel c = new NotificationChannel(CHANNEL, ctx.getString(R.string.channel_downloads), NotificationManager.IMPORTANCE_LOW);
@@ -37,13 +82,13 @@ public final class InstallNotifications {
         return ("install:" + pkg).hashCode();
     }
 
-    private static Notification.Builder base(Context ctx, String title) {
+    private static Notification.Builder base(Context ctx, int says, String title) {
         Context l = Lang.wrap(ctx);
         Intent open = new Intent(ctx, StoreActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         PendingIntent pi = PendingIntent.getActivity(ctx, 0, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         return new Notification.Builder(ctx, CHANNEL)
                 .setSmallIcon(android.R.drawable.stat_sys_download)
-                .setContentTitle(l.getString(R.string.install_title, title))
+                .setContentTitle(l.getString(says, title))
                 .setContentIntent(pi)
                 .setGroup(GROUP)
                 .setOnlyAlertOnce(true)
@@ -58,7 +103,8 @@ public final class InstallNotifications {
                 : l.getString(R.string.install_downloading, Formatter.formatShortFileSize(l, done));
         int pct = total > 0 ? (int) Math.min(100, done * 100 / total) : 0;
         KioskInstallBar.report(ctx, pkg, title, KioskInstalls.Phase.DOWNLOADING, total > 0 ? pct : -1);
-        Notification.Builder b = base(ctx, title)
+        at(pkg, Step.DOWNLOADING);
+        Notification.Builder b = base(ctx, R.string.install_downloading_title, title)
                 .setContentText(sizes)
                 .setOngoing(true)
                 .setProgress(100, pct, total <= 0);
@@ -70,9 +116,10 @@ public final class InstallNotifications {
     public static void working(Context ctx, String pkg, String title, boolean installing) {
         Context l = Lang.wrap(ctx);
         KioskInstallBar.report(ctx, pkg, title, installing ? KioskInstalls.Phase.INSTALLING : KioskInstalls.Phase.DOWNLOADING, -1);
-        show(ctx, pkg, base(ctx, title)
+        at(pkg, installing ? Step.INSTALLING : Step.CHECKING);
+        show(ctx, pkg, base(ctx, installing ? R.string.install_title : R.string.install_downloading_title, title)
                 .setSmallIcon(android.R.drawable.stat_sys_download_done)
-                .setContentText(l.getString(installing ? R.string.install_running : R.string.install_checking))
+                .setContentText(l.getString(installing ? R.string.store_installing : R.string.install_checking))
                 .setOngoing(true)
                 .setProgress(0, 0, true)
                 .build());
@@ -83,11 +130,11 @@ public final class InstallNotifications {
         NotificationManager nm = ctx.getSystemService(NotificationManager.class);
         nm.cancel(id(pkg));
         KioskInstallBar.report(ctx, pkg, title, ok ? KioskInstalls.Phase.DONE : KioskInstalls.Phase.FAILED, -1);
+        at(pkg, null);
         if (!tell) return;
         Context l = Lang.wrap(ctx);
-        Notification.Builder b = base(ctx, title)
+        Notification.Builder b = base(ctx, ok ? R.string.install_done : R.string.install_failed, title)
                 .setSmallIcon(ok ? android.R.drawable.stat_sys_download_done : android.R.drawable.stat_notify_error)
-                .setContentTitle(l.getString(ok ? R.string.install_done : R.string.install_failed, title))
                 .setAutoCancel(true)
                 .setCategory(ok ? Notification.CATEGORY_STATUS : Notification.CATEGORY_ERROR);
         String reason = ok ? null : InstallFailures.text(l, why);
@@ -102,9 +149,9 @@ public final class InstallNotifications {
     public static void needsConfirmation(Context ctx, String pkg, String title, Intent confirm) {
         Context l = Lang.wrap(ctx);
         PendingIntent pi = PendingIntent.getActivity(ctx, id(pkg), InstallConfirmActivity.intent(ctx, confirm), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        show(ctx, pkg, base(ctx, title)
+        at(pkg, null);
+        show(ctx, pkg, base(ctx, R.string.install_confirm_title, title)
                 .setSmallIcon(android.R.drawable.stat_sys_download_done)
-                .setContentTitle(l.getString(R.string.install_confirm_title, title))
                 .setContentText(l.getString(R.string.install_confirm_text))
                 .setContentIntent(pi)
                 .setAutoCancel(true)

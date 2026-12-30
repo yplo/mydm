@@ -100,6 +100,18 @@
       "default": false,
       "title": "Report installed games",
       "description": "List the games that Steam, Epic Games, GOG, the Xbox app and Android have installed in the inventory, and tell the device's people so. Personal phones never report them. Agents that don't know this field report none."
+    },
+    "port_hardening": {
+      "type": "string",
+      "enum": ["off", "train", "enforce"],
+      "default": "train",
+      "title": "Incoming ports",
+      "x-enum-descriptions": {
+        "off": "Only list the ports",
+        "train": "Train: record use, close nothing",
+        "enforce": "Closed, except where a policy makes an exception"
+      },
+      "description": "Windows and Linux: what the device does about incoming connections. Agents that don't know this field close nothing."
     }
   }
 }

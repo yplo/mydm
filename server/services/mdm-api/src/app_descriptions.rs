@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use uuid::Uuid;
 
 /// As much as the store shows and an admin may write.
-const MOST: usize = 500;
+const MOST: usize = mdm_core::store::MAX_DESCRIPTION;
 
 #[derive(Debug, Clone, PartialEq)]
 struct Found {
@@ -30,8 +30,7 @@ fn names_count(kind: FeedKind) -> bool {
 }
 
 fn text_of(d: &str) -> Option<String> {
-    let t: String = d.trim().chars().take(MOST).collect();
-    (!t.is_empty()).then_some(t)
+    mdm_core::store::shorten(d, MOST)
 }
 
 fn platform_name(p: &str) -> &str {
@@ -355,13 +354,13 @@ mod tests {
 
     #[test]
     fn long_and_empty_ones() {
-        let long = "x".repeat(900);
+        let long = "x".repeat(MOST + 9);
         let apps = [
             app(1, "windows", "A", None),
             app(2, "windows", "A", Some(&long)),
         ];
         let keys = [("name:a", false), ("name:a", false)];
-        assert_eq!(first(&apps, &keys, &[]).unwrap().0.len(), MOST);
+        assert_eq!(first(&apps, &keys, &[]).unwrap().0.chars().count(), MOST);
         assert_eq!(text_of("  \n "), None);
     }
 }

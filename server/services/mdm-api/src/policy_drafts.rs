@@ -76,6 +76,9 @@ pub struct PublishDraft {
     /// As in `POST …/versions`: the admin accepts the service warnings.
     #[serde(default)]
     confirm_warnings: bool,
+    /// As in `POST …/versions`: sign the same content again.
+    #[serde(default)]
+    sign_again: bool,
 }
 
 async fn live_policy(st: &AppState, id: Uuid) -> ApiResult<policies::Policy> {
@@ -197,6 +200,10 @@ pub async fn save(
             "a draft is at most {} MiB",
             MAX_DRAFT_BYTES >> 20
         )));
+    }
+    // Nothing to keep, unless an earlier draft is changed back.
+    if policies::draft(&st.pool, st.tenant_id, id).await?.is_none() {
+        crate::unpublished::refuse_same_draft(&st, &p, &body.settings, body.stack.as_ref()).await?;
     }
     let actor = crate::rbac::actor();
     let mut tx = st.pool.begin().await?;
@@ -379,8 +386,18 @@ pub async fn publish(
     Path(id): Path<Uuid>,
     body: Option<Json<PublishDraft>>,
 ) -> ApiResult<(StatusCode, Json<PublishedVersion>)> {
-    let confirm = body.map(|b| b.0).unwrap_or_default().confirm_warnings;
+    let asked = body.map(|b| b.0).unwrap_or_default();
     let p = live_policy(&st, id).await?;
+    let mut again = false;
+    if let Some(d) = policies::draft(&st.pool, st.tenant_id, id)
+        .await?
+        .filter(|d| p.latest_version.unwrap_or(0) <= d.base_version.unwrap_or(0))
+    {
+        let mut body: PublishVersion =
+            serde_json::from_value(d.body.0).map_err(|e| ApiError::Internal(e.into()))?;
+        body.sign_again = asked.sign_again;
+        again = crate::unpublished::refuse_unchanged(&st, id, &body).await?;
+    }
     let actor = crate::rbac::actor();
     let mut tx = st.pool.begin().await?;
     let d = policies::draft_for_update(&mut tx, st.tenant_id, id)
@@ -395,8 +412,11 @@ pub async fn publish(
     }
     let mut body: PublishVersion =
         serde_json::from_value(d.body.0.clone()).map_err(|e| ApiError::Internal(e.into()))?;
-    body.confirm_warnings = confirm;
+    body.confirm_warnings = asked.confirm_warnings;
     let published = publish_in(&st, &mut tx, id, body, &actor).await?;
+    if again {
+        crate::unpublished::note_signed_again(&st, &mut tx, id, published.version, &actor).await?;
+    }
     policies::delete_draft(&mut tx, st.tenant_id, id).await?;
     audit::append(
         &mut tx,

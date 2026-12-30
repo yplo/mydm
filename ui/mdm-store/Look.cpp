@@ -281,6 +281,133 @@ namespace MyDMStore
         }
     }
 
+    Controls::Button Checker::Button(std::wstring const& of, bool accent)
+    {
+        label = of;
+        button = Controls::Button();
+        if (accent)
+            button.Style(Look(L"AccentButtonStyle"));
+        icon = Icon(L"refresh");
+        ring = ProgressRing();
+        ring.Width(16);
+        ring.Height(16);
+        ring.MinWidth(16);
+        ring.MinHeight(16);
+        // On an accent button its own colour can't be seen.
+        if (accent)
+            ring.Foreground(button.Foreground());
+        words = TextBlock();
+        StackPanel all;
+        all.Orientation(Orientation::Horizontal);
+        all.Spacing(8);
+        all.Children().Append(icon);
+        all.Children().Append(ring);
+        all.Children().Append(words);
+        button.Content(all);
+        button.VerticalAlignment(VerticalAlignment::Center);
+        button.Click([this](auto&&, auto&&) { Start(); });
+        Show();
+        return button;
+    }
+
+    TextBlock Checker::Line()
+    {
+        line = Words(L"", L"MyBodyDim");
+        line.TextWrapping(TextWrapping::Wrap);
+        line.VerticalAlignment(VerticalAlignment::Center);
+        Automation::AutomationProperties::SetLiveSetting(line, Automation::Peers::AutomationLiveSetting::Polite);
+        Show();
+        return line;
+    }
+
+    void Checker::Show()
+    {
+        if (button)
+        {
+            // With animations turned off in Windows the button's word and the line say it alone.
+            bool turns = running && Windows::UI::ViewManagement::UISettings().AnimationsEnabled();
+            ring.IsActive(turns);
+            ring.Visibility(turns ? Visibility::Visible : Visibility::Collapsed);
+            icon.Visibility(turns ? Visibility::Collapsed : Visibility::Visible);
+            auto const& w = running && !word.empty() ? word : label;
+            words.Text(w);
+            Automation::AutomationProperties::SetName(button, w);
+            button.IsEnabled(!running);
+        }
+        if (line)
+        {
+            if (std::wstring_view(line.Text()) != text)
+            {
+                line.Text(text);
+                if (auto peer = Automation::Peers::FrameworkElementAutomationPeer::CreatePeerForElement(line); peer && !text.empty())
+                    peer.RaiseAutomationEvent(Automation::Peers::AutomationEvents::LiveRegionChanged);
+            }
+            line.Style(Look(bad ? L"MyBody" : L"MyBodyDim"));
+            line.Visibility(text.empty() ? Visibility::Collapsed : Visibility::Visible);
+        }
+    }
+
+    void Checker::Take(std::string const& json)
+    {
+        JsonObject o{ nullptr };
+        if (!JsonObject::TryParse(FromUtf8(json), o))
+            return;
+        auto state = Str(o, L"state");
+        if (state.empty())
+            return;
+        text = Str(o, L"text");
+        word = Str(o, L"button");
+        bad = state == L"failed" || state == L"refused";
+        Show();
+    }
+
+    fire_and_forget Checker::Start()
+    {
+        if (running)
+            co_return;
+        running = true;
+        bad = false;
+        text.clear();
+        focused = button && button.FocusState() != FocusState::Unfocused;
+        if (hide)
+            hide.Stop();
+        Show();
+        apartment_context ui;
+        auto queue = Dispatching::DispatcherQueue::GetForCurrentThread();
+        co_await resume_background();
+        std::string last;
+        FollowTray(L"--check", [&](std::string const& l) {
+            last = l;
+            // One that comes after the end would bring the busy text back.
+            queue.TryEnqueue([this, l] {
+                if (running)
+                    Take(l);
+            });
+        });
+        co_await ui;
+        running = false;
+        Take(last);
+        Show();
+        // Off, the button lost the keyboard to its neighbour.
+        if (focused && button)
+            button.Focus(FocusState::Programmatic);
+        if (!hide)
+        {
+            hide = DispatcherTimer();
+            hide.Interval(std::chrono::seconds(10));
+            hide.Tick([this](auto&&, auto&&) {
+                hide.Stop();
+                text.clear();
+                Show();
+            });
+        }
+        // Why it failed stays until the next try.
+        if (!bad)
+            hide.Start();
+        if (over)
+            over(text, bad);
+    }
+
     AppView ViewOf(std::wstring const& id, AppView otherwise)
     {
         for (auto const& k : Views)

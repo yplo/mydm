@@ -461,6 +461,12 @@ async fn pages_answer_with_one_connection(opts: PgPoolOptions, connect: PgConnec
     let list = json!({"name": "Allowed", "platform": "windows", "kind": "allow"});
     let list = make(&l, "app-lists", list).await;
     uris.push(format!("app-lists/{list}"));
+    let policy = make(&l, "policies", json!({"name": "Office"})).await;
+    let body = json!({"settings": [{"type": "desktop.password@1", "value": {"min_length": 12}}]});
+    let uri = format!("/api/v1/policies/{policy}/versions");
+    let (s, v) = call(&l.admin, Method::POST, &uri, Some(ADMIN), Some(body)).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    uris.push(format!("policies/{policy}/unpublished"));
     for u in ["roles", "roles/admin", "apps"] {
         uris.push(u.into());
     }

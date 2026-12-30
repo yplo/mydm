@@ -68,6 +68,9 @@ pub const ROLLOUT_TYPES: &[&str] = &[
     "windows.archive_app@1",
     // MSIX packages (docs/design/msix-apps.md).
     "windows.msix_app@1",
+    // Containers somebody made with Docker or Podman (docs/design/helm-and-container-updates.md,
+    // "Containers"): only the image moves, nothing else of the container is in the setting.
+    "linux.container_update@1",
 ];
 
 /// Length check with a minimum (trimmed text must not be empty when `min` is 1).
@@ -574,8 +577,10 @@ pub(crate) fn check_prefs(p: &Value) -> ApiResult<()> {
         }
     }
     if let Some(v) = p.get("installer") {
-        if !matches!(v.as_str(), Some("msi" | "exe")) {
-            return Err(ApiError::BadRequest("prefs.installer is msi or exe".into()));
+        if !matches!(v.as_str(), Some("msi" | "exe" | "portable")) {
+            return Err(ApiError::BadRequest(
+                "prefs.installer is msi, exe or portable".into(),
+            ));
         }
     }
     if p.get("abis").is_some() {
@@ -1282,9 +1287,11 @@ pub(crate) async fn approve_in(
     let v = db::upstream(&mut *tx, st.tenant_id, id, ver)
         .await?
         .ok_or(ApiError::NotFound)?;
-    if FeedKind::parse(&src.feed_kind).tracks_only() {
+    // An image is approved once staging downloaded it for the containers MyDM updates
+    // (docs/design/helm-and-container-updates.md, "Containers").
+    if FeedKind::parse(&src.feed_kind).tracks_only() && v.setting.is_none() {
         return Err(ApiError::Conflict(
-            "MyDM only watches container images for new versions: there is nothing to approve yet"
+            "MyDM only watches this image for new versions: choose Manage on a device's container first, then staging downloads the image so it can be approved"
                 .into(),
         ));
     }
@@ -1563,6 +1570,12 @@ pub struct CatalogQuery {
     q: Option<String>,
     #[serde(default)]
     sort: Option<String>,
+    /// `app`: page by app instead of by version.
+    #[serde(default)]
+    by: Option<String>,
+    /// `true` leaves out packages for a distribution release no device reports.
+    #[serde(default)]
+    release_in_use: Option<bool>,
     #[serde(default)]
     limit: Option<i64>,
     #[serde(default)]
@@ -1576,18 +1589,30 @@ pub struct VersionRow {
     /// The newest result of each malware scanner; absent when the version wasn't scanned.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     scans: Vec<mdm_db::scans::Scan>,
+    /// With `by=app`: the app the version belongs to, across feeds and platforms.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    group: Option<crate::version_groups::Of>,
 }
 
 #[derive(Serialize)]
 pub struct VersionPage {
     items: Vec<VersionRow>,
+    /// Versions that match, on every page.
     total: i64,
+    /// With `by=app`: apps that match, on every page; `limit` and `offset` count these.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    apps: Option<i64>,
+    /// With `release_in_use=true`: versions that match but are for a release no device reports.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    left_out: Option<i64>,
     limit: i64,
     offset: i64,
 }
 
 /// `GET /api/v1/app-updates/versions`: every version of every tracked app, filtered and paged
-/// for the console list (PLAN.md, "App and update management in the console").
+/// for the console list (PLAN.md, "App and update management in the console"). `by=app` pages by app:
+/// a page holds every matching version of its apps, together, and each says which app it is of
+/// (`group`, the catalog's own grouping).
 pub async fn list_versions(
     State(st): State<AppState>,
     axum::extract::Query(q): axum::extract::Query<CatalogQuery>,
@@ -1623,7 +1648,14 @@ pub async fn list_versions(
             ))
         }
     };
-    let f = db::CatalogFilter {
+    let by_app = match q.by.as_deref() {
+        None | Some("") => false,
+        Some("app") => true,
+        _ => return Err(ApiError::BadRequest("by: app".into())),
+    };
+    let mut f = db::CatalogFilter {
+        sources: None,
+        without_feeds: vec![],
         statuses,
         arch: q.arch.clone(),
         pinned: q.pinned,
@@ -1634,7 +1666,20 @@ pub async fn list_versions(
         limit: q.limit.unwrap_or(25).clamp(1, 1000),
         offset: q.offset.unwrap_or(0).clamp(0, 1_000_000),
     };
-    let (items, total) = db::catalog(&st.pool, st.tenant_id, &f).await?;
+    let mut left_out = None;
+    if q.release_in_use == Some(true) {
+        let every = db::catalog_order(&st.pool, st.tenant_id, &f).await?.len();
+        f.without_feeds = crate::version_groups::unused_feeds(&st).await?;
+        let kept = db::catalog_order(&st.pool, st.tenant_id, &f).await?.len();
+        left_out = Some(every.saturating_sub(kept) as i64);
+    }
+    let (items, mut groups, apps, total) = if by_app {
+        let p = crate::version_groups::page(&st, &f).await?;
+        (p.rows, p.of, Some(p.apps), p.total)
+    } else {
+        let (items, total) = db::catalog(&st.pool, st.tenant_id, &f).await?;
+        (items, Default::default(), None, total)
+    };
     // The newest malware scan result per scanner of each version on the page.
     let keys: Vec<(Uuid, String)> = items
         .iter()
@@ -1649,12 +1694,15 @@ pub async fn list_versions(
                 .filter(|x| x.source_id == i.source_id && x.version == i.version)
                 .cloned()
                 .collect(),
+            group: groups.remove(&(i.source_id, i.version.clone())),
             row: i,
         })
         .collect();
     Ok(Json(VersionPage {
         items,
         total,
+        apps,
+        left_out,
         limit: f.limit,
         offset: f.offset,
     }))
@@ -2137,7 +2185,8 @@ pub async fn run_engine(st: &AppState, now: DateTime<Utc>) -> ApiResult<EngineSu
                     continue;
                 }
             }
-            if tracks_only {
+            // Watched only: nothing was downloaded, so nothing to approve.
+            if tracks_only && v.setting.is_none() {
                 continue;
             }
             // A chart renames and drops values with a new major version, so the first version of
@@ -2307,6 +2356,9 @@ pub fn merge_value(current: &Value, new: &Value, prev: Option<&Value>) -> Value 
     if let Some(chart) = new.get("chart") {
         return merge_chart(current, new, chart);
     }
+    if new["mdm"].get("image_id").is_some() {
+        return merge_image(current, new);
+    }
     let mut out = current.clone();
     for k in ["format", "version", "product_code", "package_name"] {
         match new.get(k) {
@@ -2415,6 +2467,53 @@ fn merge_chart(current: &Value, new: &Value, chart: &Value) -> Value {
         out["mdm"][k] = new["mdm"][k].clone();
     }
     out
+}
+
+/// A container's setting with another version of its image (`linux.container_update@1`): only
+/// the image fields under `mdm` move. The tag goes into them, never into `image`, which stays
+/// what the container was made with, so the agent can find the container.
+fn merge_image(current: &Value, new: &Value) -> Value {
+    let mut out = current.clone();
+    let text = |v: &Value| v["mdm"]["version"].as_str().unwrap_or_default().to_string();
+    let back = !text(current).is_empty()
+        && version::compare(&text(new), &text(current)) == std::cmp::Ordering::Less;
+    if let Some(o) = out.as_object_mut() {
+        if back {
+            o.insert("allow_downgrade".into(), json!(true));
+        } else if new["mdm"]["version"] != current["mdm"]["version"] {
+            o.remove("allow_downgrade");
+        }
+    }
+    if !out["mdm"].is_object() {
+        out["mdm"] = json!({});
+    }
+    for k in [
+        "sha256", "size", "app_id", "image_id", "tag", "platform", "digest", "version",
+    ] {
+        match new["mdm"].get(k) {
+            Some(v) => out["mdm"][k] = v.clone(),
+            None => {
+                if let Some(o) = out["mdm"].as_object_mut() {
+                    o.remove(k);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Whether version `t` of a tracked image is newer than what a container runs that MyDM never
+/// updated: the tag it was made with, where tags are versions. A followed tag's versions are
+/// dates of digests, which say nothing about the container's own, so they count as newer and the
+/// agent compares image IDs.
+fn image_newer(t: &str, image: &str) -> bool {
+    if mdm_feeds::oci::version_digest(t).is_some() {
+        return true;
+    }
+    match mdm_core::image_ref::ImageRef::parse(image).and_then(|i| i.tag) {
+        Some(tag) => version::compare(t, &tag).is_gt(),
+        None => true,
+    }
 }
 
 async fn plan_rollout(
@@ -2551,6 +2650,9 @@ async fn plan_rollout(
                                 t,
                                 s.value["version"].as_str().unwrap_or_default(),
                             ) == Some(std::cmp::Ordering::Greater)
+                        }
+                        None if s.setting_type == "linux.container_update@1" => {
+                            image_newer(t, s.value["image"].as_str().unwrap_or_default())
                         }
                         None => true,
                     }

@@ -8,6 +8,7 @@ is in [`docs/UPGRADING.md`](docs/UPGRADING.md); the full list of features is in
 <!-- toc:begin -->
 **Contents**
 
+- [26.12.31](#261231)
 - [26.12.29](#261229)
 - [26.12.28](#261228)
 - [26.12.27](#261227)
@@ -20,6 +21,130 @@ is in [`docs/UPGRADING.md`](docs/UPGRADING.md); the full list of features is in
 - [26.12.16](#261216)
 - [26.12.15](#261215)
 <!-- toc:end -->
+
+## 26.12.31
+
+Every app in a policy now answers four questions: what happens on a device without it, with an older or
+a newer version, and when someone removes it. Windows refuses what a revoked certificate authority
+signed, and MyDM can sign programs with RSA as well as ECDSA. MyDM lists the ports on which Windows and
+Linux computers wait for other machines and can close those nobody uses, and approved container images
+replace the running containers. Large fleets come back sooner after a server outage, a slow server no
+longer looks like one that is down, and the download service needs far less memory.
+
+Upgrading from 26.12.29 runs by itself, with 6 database migrations. Make new install commands under
+**Enrollment**: commands copied before stop working once the server offers the new agent packages, as after
+every agent update. The details are in
+[`docs/UPGRADING.md`](https://github.com/yplo/mydm/blob/main/docs/UPGRADING.md#261231).
+
+**Decide this before the agents update:** they begin to record which of a computer's ports other machines
+use, from which networks and by which program. Nothing is closed. If you don't want that, set **Settings →
+Listening ports → Incoming ports** to **Off** first.
+
+**If you ever revoked a code-signing CA as compromised:** the certificates it had issued stayed trusted
+until now. The upgrade ends that, and Windows devices now block that CA once no policy uses a file it
+signed. The upgrade check names such a CA: sign its files again under **Settings → Certificate
+authorities → Blocking**, and put the new copies in their policies.
+
+**Your policies keep doing what they do now:** the four questions for apps start with the answers that
+match each app's earlier choice, and nothing is signed again.
+
+**Large fleets come back after an outage** (fix of a known problem of 26.12.29): in a test with 20,000
+simulated devices on a server with 2 processors, all were back after about 15 minutes. Devices need the
+new agent for this.
+
+**Apps**
+
+- **Four questions for every app in a policy:** when a device doesn't have the app (do nothing, install it
+  automatically, offer it in the app store), with an older version, with a newer version, and when
+  someone uninstalls it. They are the same for Windows, Linux, FreeBSD and Android, and can be answered for
+  several apps at once.
+  ([guide](https://github.com/yplo/mydm/blob/main/docs/WEB-ADMIN.md#what-happens-with-an-app-on-devices))
+- **Versions waiting for approval are listed by app:** an app from several feeds is one row, and
+  **Approve** takes only what is ready unless you also tick versions in quarantine or review.
+  ([guide](https://github.com/yplo/mydm/blob/main/docs/WEB-ADMIN.md#app-updates))
+- **Portable versions are hidden** where the app has an installer, until you tick **Show portable
+  versions**. Apps you track as portable stay as they are.
+  ([guide](https://github.com/yplo/mydm/blob/main/docs/APP-STORE.md#portable-versions))
+- **One entry for many devices**: **From policy to program** on an app's page shows devices that got the
+  app the same way as one entry with their number, and says in what the others differ, such as another
+  policy version or a program with another hash. Each entry's devices are in a list with a search.
+- **The catalog filters by form:** packages, Helm charts or container images.
+
+**Devices**
+
+- **Listening ports on Windows and Linux:** a new page under **Security** lists them and marks new ones.
+  Devices record for about two weeks which are used, MyDM proposes exceptions, and you close the rest for
+  one device group at a time. Connections a computer makes itself are never touched, and opening the ports
+  again takes one click. ([guide](https://github.com/yplo/mydm/blob/main/docs/LISTENING-PORTS.md))
+- **Containers updated to approved images**: on a device's **Containers**, **Manage…** puts a Docker or
+  Podman container into a policy. Approved versions of its tracked image then replace it with its
+  name, volumes, networks, ports and environment kept, and the old container comes back when the new
+  one doesn't stay healthy. Works for Compose, systemd units and plain containers, also offline: the
+  device gets the image from MyDM. Needs this release's agent.
+  ([guide](https://github.com/yplo/mydm/blob/main/docs/CONTAINER-HOSTS.md#updating-containers))
+- **Newer container images:** a device's page shows which containers of Docker, Podman and other engines
+  have a newer image, and **Track** follows an image from there.
+  ([guide](https://github.com/yplo/mydm/blob/main/docs/CONTAINER-HOSTS.md#which-containers-have-a-newer-image))
+- **Enrolling a computer again keeps track of what MyDM put on it** (fix). After `mydm-agent enroll
+  --reenroll`, certificates, blocks and apps from the earlier enrollment are taken out again when a policy
+  no longer wants them, and when the computer leaves MyDM. Before, they stayed for good.
+
+**App Store and the MyDM window on devices**
+
+- **Whole descriptions.** Click an app to see its details: the whole description, publisher, category,
+  version and website. Apps your organization installs by itself now have them too. This needs the new
+  agent, but no new version of your policies.
+  ([guide](https://github.com/yplo/mydm/blob/main/docs/APP-STORE.md#what-users-see))
+- **Installs say what they do.** The App Store and the notification now say whether an app is being
+  downloaded or installed, and what it waits for ("Downloaded. Waiting for Git to finish"). An open App
+  Store also notices by itself, within seconds, when an app is installed that was asked for elsewhere or
+  that your organization requires.
+- **Refresh and Sync show what they do.** Refresh in the App Store asks MyDM to look for changes instead
+  of only drawing the list again. The button is busy while it runs, and a line says how it ended:
+  "Checked just now. Nothing new", the number of changes, or why it failed. The tray shows the same in
+  one notification.
+- **"No category"** lists the apps without a category, so the numbers add up.
+- **Required apps show their own icons** in the MyDM window's settings, and Android's App Store no longer
+  shows package names under the apps (fixes).
+
+**Security and sign-in**
+
+- **Windows refuses what a revoked certificate authority signed:** a CA revoked as compromised is put in
+  Windows' untrusted certificates on every device, once no policy uses a file it signed.
+  ([guide](https://github.com/yplo/mydm/blob/main/docs/WEB-ADMIN.md#blocking-a-revoked-ca))
+- **RSA 4096 code signing beside ECDSA:** with an RSA code-signing CA, uploaded programs get RSA
+  signatures, and Windows devices can stop trusting either kind.
+  ([guide](https://github.com/yplo/mydm/blob/main/docs/WEB-ADMIN.md#rsa-and-ecdsa-signatures))
+- **Revoking a code-signing CA as compromised** also takes away the trust in the certificates it issued
+  (fix).
+- **Sign in the browser with keys made on the command line:** `mydmctl keytool kit-make` makes a
+  recovery kit from key files, so the console can sign new certificate authorities on such servers
+  too. A kit that doesn't fit now says which server it was made for.
+  ([guide](https://github.com/yplo/mydm/blob/main/docs/WEB-ADMIN.md#certificate-authorities))
+- **The emergency account is just a password:** choose it yourself or let the console make one, save it as a
+  file, and sign in with **Use the emergency password**, without a username.
+  ([guide](https://github.com/yplo/mydm/blob/main/docs/WEB-ADMIN.md#the-emergency-account-owner))
+- **Confirming that it's you** shows only the ways your account has, and sets up an authenticator app there if
+  it has none.
+
+**Server**
+
+- **A slow server isn't reported as down** (fix): the console shows that it is loading, waits, and keeps what
+  you typed. Requests wait for a busy server instead of being refused.
+- **The download service needs less memory** (fix): it kept the package lists of all feeds, about 1.2 GB with
+  the default ones. Now it keeps only those of feeds with a tracked app.
+- **The console's port and the plain download port** can stay on the server itself, for servers behind a
+  reverse proxy.
+  ([guide](https://github.com/yplo/mydm/blob/main/docs/PORTS.md#keep-the-plain-http-ports-to-the-server-itself))
+
+**Console and command line**
+
+- **The console stays where you were when you refresh:** the page of a list, the tab, filters, searches
+  and the part of a policy. ([guide](https://github.com/yplo/mydm/blob/main/docs/WEB-ADMIN.md#pages))
+- **One card for a policy's device groups:** "Every device group" is a choice in its list, with version,
+  priority and exceptions in the same card; the user groups card says why a policy can't go to them.
+- **Copy buttons** beside names, serial numbers, addresses, IDs and passwords that are shown.
+- **`mydmctl devices container-images`** lists a device's containers and their updates.
 
 ## 26.12.29
 

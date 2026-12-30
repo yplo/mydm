@@ -205,6 +205,7 @@ pub const CATEGORIES: &[Category] = &[
     Category { id: "network", title: "Internet access", description: "Outbound proxy for the parts of the server that may reach the internet (staging feeds, optional AMAPI). Devices never use it.", icon: "globe" },
     Category { id: "server_access", title: "Devices: reaching MyDM", description: "The built-in policy MyDM connection on every device group keeps the agent able to reach MyDM through any firewall other policies set: outbound only, only to MyDM's own addresses. Here you choose where those addresses come from, and add hosts entries or routes where the network needs them.", icon: "shield" },
     Category { id: "agent_timing", title: "Devices: agent timing", description: "How often agents check in, retry and put changed settings back, and the offline unlock limits. Set here for every device; a device group can have its own values below. Delivered to devices in a signed policy (Settings: <group>).", icon: "timer" },
+    Category { id: "ports", title: "Devices: incoming ports", description: "Devices list the ports they listen on. They train first: they record which ports are used and close nothing. Then you close ports per device group, and policies with port exceptions open the ones you need.", icon: "shield" },
     Category { id: "approvals", title: "Changes and approvals", description: "How changes to these settings are made.", icon: "shield-check" },
     Category { id: "updates", title: "App updates", description: "Rules for apps tracked from feeds. The approval rule reaches every app that follows it; the other values are given to apps when they are added.", icon: "refresh-cw" },
     Category { id: "windows_update", title: "Windows Update server", description: "Where Windows PCs get Windows updates: MyDM's built-in WSUS function, your own WSUS server, or as each PC is set up. The choice reaches every device group in its Settings policy; a policy with its own Windows Update from the MDM setting wins for its groups.", icon: "server" },
@@ -228,6 +229,14 @@ pub const CATEGORIES: &[Category] = &[
     Category { id: "sizing", title: "Server sizing", description: "What this server has to work with. The sizing panel below compares it with the memory, disk and network each feature needs and recommends which to turn on or off. Leave a speed at 0 to use what the server measures.", icon: "gauge" },
 ];
 
+const PORT_MODES: &[(&str, &str)] = &[
+    ("off", "Only list ports"),
+    ("train", "Train: record use, close nothing"),
+    (
+        "enforce",
+        "Closed, except where a policy makes an exception",
+    ),
+];
 const SSO_MODES: &[(&str, &str)] = &[
     ("off", "Off"),
     ("upstream", "From your identity provider"),
@@ -274,6 +283,10 @@ pub const REGIONS: &[(&str, &str)] = &[
     ("US", "United States"),
 ];
 
+const CODESIGN_KEY_FAMILY: &[(&str, &str)] = &[
+    ("auto", "RSA once its CA is in use, else ECDSA"),
+    ("ecdsa", "ECDSA"),
+];
 const CODESIGN_TIMESTAMP: &[(&str, &str)] = &[
     ("local", "MyDM's own time-stamping authority"),
     (
@@ -485,6 +498,8 @@ pub const REGISTRY: &[Def] = &[
     device(def("agent.safe_apply_minutes", "agent_timing", "Undo service changes after losing contact for", "If a Windows or Linux device can't reach the server for this long after a service setting changed it, the agent puts the service back (contract §26, §52). 0 turns this off.", int(0, 1440, "minutes"), Default::Int(30), Edit::Admin), "safe_apply_minutes"),
     device(def("agent.dns_memory_minutes", "agent_timing", "Remember a device address without a DNS record for", "When the device address (mydm-device.<console name>) has no DNS record, agents connect to the console's name instead and remember the missing record this long, so they skip that lookup. 0 looks it up for every connection. A record added later is used once this time has passed.", int(0, 1440, "minutes"), Default::Int(60), Edit::Admin), "dns_memory_minutes"),
     device(def("inventory.games", "agent_timing", "Report installed games", "Windows, Linux and Android devices list the games that Steam, Epic Games, GOG, the Xbox app and Android have installed (Apps, Games). The device shows its people that games are reported. Personal phones never report them.", Kind::Boolean, Default::Bool(false), Edit::Admin), "report_games"),
+    device(def("ports.hardening", "ports", "Incoming ports", "What Windows and Linux devices do about incoming connections. Train: nothing is closed, and devices record which ports are used, by which program and from which networks. Closed: every incoming connection is dropped unless a policy with port exceptions allows it. Devices always reach MyDM, because outgoing connections aren't touched. Turn closing on per device group, after checking the proposed exceptions under Security, Listening ports.", Kind::Choice(PORT_MODES), Default::Str("train"), Edit::Admin), "port_hardening"),
+    def("ports.training_days", "ports", "Train for", "How long a device group should train before you close its ports. MyDM shows when a group is ready; it never closes ports by itself.", int(1, 90, "days"), Default::Int(14), Edit::Admin),
     // Changes and approvals
     def("admin_access.two_admin", "admin_access", "Two-admin approval of admin rights", "A request for temporary admin rights, and an admin's own grant from the console, needs the approval of two different admins before the device is told. The first approval keeps the request waiting.", Kind::Boolean, Default::Bool(false), Edit::Owner),
     def("admin_access.max_open_per_device", "admin_access", "Waiting requests per device", "More requests from one device while this many still wait are refused at once (the user is told).", int(1, 50, "requests"), Default::Int(5), Edit::Admin),
@@ -524,6 +539,7 @@ pub const REGISTRY: &[Def] = &[
     def("pki.admin_token_max_age_days", "signing", "Replace admin tokens of the environment after", "The same reminder for each token in MDM_ADMIN_TOKENS. It is better to take the token out once there is an Owner account or an emergency account. 0 turns the reminder off.", int(0, 3650, "days"), Default::Int(365), Edit::Admin),
     def("codesign.sign_unsigned", "code_signing", "Sign unsigned uploads", "An uploaded EXE or MSI without an Authenticode signature is signed, and the catalog uses the signed copy. The upload as it came is kept beside it. Off: uploads are used as they are.", Kind::Boolean, Default::Bool(true), Edit::Admin),
     def("codesign.publisher", "code_signing", "Publisher name", "The name Windows shows as the verified publisher of files MyDM signs. Empty: the organization name under Branding, else MyDM. A change issues a new certificate at the next signature; files signed before keep their name.", Kind::Text { max: 48 }, Default::Str(""), Edit::Admin),
+    def("codesign.key_family", "code_signing", "Kind of signature", "Which code-signing CA signs uploads and makes time stamps. RSA is what older Windows versions and App Control's publisher rules handle best. Signatures of a kind you stopped trusting are never made, whatever is chosen here.", Kind::Choice(CODESIGN_KEY_FAMILY), Default::Str("auto"), Edit::Owner),
     def("codesign.timestamp", "code_signing", "Time stamps", "A time stamp keeps a signature valid after the signing certificate ends. MyDM: the server's own time-stamping authority (works offline; devices trust it through the MyDM root). Server below: a public time-stamping server, with MyDM's own as the fallback when it can't be reached. Off: signatures end with the certificate (two years).", Kind::Choice(CODESIGN_TIMESTAMP), Default::Str("local"), Edit::Admin),
     def("codesign.timestamp_url", "code_signing", "Time-stamping server", "RFC 3161 address used when Time stamps is set to a server, for example http://timestamp.digicert.com or http://timestamp.sectigo.com. The request goes through the outbound proxy under Internet access, if one is set.", Kind::Url, Default::Str(""), Edit::Admin),
     def("codesign.tsa_public", "code_signing", "Time stamps for other tools", "Answer RFC 3161 time-stamp requests at /pki/tsa on the device address, so your own build tools can time-stamp with MyDM (signtool sign /tr <address>/pki/tsa /td sha256, osslsigncode -ts). Anyone who reaches that address can get time stamps.", Kind::Boolean, Default::Bool(false), Edit::Admin),
@@ -716,6 +732,7 @@ pub const REGISTRY: &[Def] = &[
     def("history.script_run_days", "cleanup", "Keep script run records for", "Finished script runs older than this are deleted with any output left. 0 keeps them all.", int(0, 3650, "days"), Default::Int(365), Edit::Admin),
     def("history.wsus_event_days", "cleanup", "Keep Windows Update events for", "Events from Windows Update clients older than this are deleted. 0 keeps them all.", int(0, 3650, "days"), Default::Int(180), Edit::Admin),
     def("history.usb_event_days", "cleanup", "Keep USB events for", "USB devices plugged in, blocked or allowed by an exception, as devices reported them, are deleted after this. 0 keeps them all.", int(0, 3650, "days"), Default::Int(180), Edit::Admin),
+    def("history.port_use_days", "cleanup", "Keep use of incoming ports for", "Incoming connections per port and day, as devices counted them while training or closing ports, are deleted after this. 0 keeps them all.", int(0, 3650, "days"), Default::Int(90), Edit::Admin),
     def("history.signin_event_days", "cleanup", "Keep device sign-in events for", "MyDM sign-ins at devices older than this are deleted. 0 keeps them all.", int(0, 3650, "days"), Default::Int(365), Edit::Admin),
     def("history.request_days", "cleanup", "Keep closed requests for", "Admin rights, app control, USB, App Store, password view and sign-in requests and network boot sessions that were decided, ended or expired longer ago than this are deleted; open ones stay. 0 keeps them all.", int(0, 3650, "days"), Default::Int(365), Edit::Admin),
     def("history.compliance_trend_days", "cleanup", "Keep the compliance trend for", "The daily compliance summary behind Compliance → Over time older than this is deleted. It is small (a row per group, platform and profile a day). 0 keeps it all.", int(0, 3650, "days"), Default::Int(730), Edit::Admin),

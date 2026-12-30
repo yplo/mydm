@@ -16,11 +16,13 @@ import { Pager } from "./pager";
 import { JsonToggle, usePageSize } from "./readable";
 import { categoryLabel } from "./packageCategories";
 import { pickKey, togglePick, type Pick } from "./packagePicks";
+import { PortableTag } from "./feedPackage";
 import { insteadInPolicy, open, type PackageMatch } from "./appFamilies";
 import { PolicyFeedDialog, TrackDialog } from "./trackedApps";
 import { AddToPolicyDialog, type CatalogApp } from "./apps";
 import { WindowsCatalog } from "./osCatalog";
 import { SearchProgress, typingPause, useSearch, useStored, type SearchFor } from "./feedSearch";
+import { useKept, useKeptFlag, useKeptText, useLastPage } from "./place";
 
 /** How many packages can be tracked in one go. */
 const MAX_PICKS = 200;
@@ -40,6 +42,10 @@ interface Pkg {
   /** The catalog app, when tracked. */
   app_id?: string;
   blocked?: string;
+  /** The package says it is a portable version, without an installer. */
+  portable?: boolean;
+  /** The installer version of the same app, which goes before this portable one. */
+  installer?: { feed_id: string; feed_name: string; package_id: string; name: string };
 }
 
 interface IndexState {
@@ -61,7 +67,11 @@ interface Suggestion {
   version?: string | null;
   publisher?: string | null;
   blocked?: string;
+  portable?: boolean;
 }
+
+/** Whether a search asks for portable versions by name: they are shown then, as the server does. */
+const asksPortable = (q: string) => /portable/i.test(q);
 
 // Staging answers feed searches 40 at a time (the most the Chocolatey community feed gives).
 const PAGE = 40;
@@ -88,6 +98,7 @@ function SuggestBox({
   onSearch,
   onSubmit,
   feedId,
+  portable,
   value,
   setValue,
   label,
@@ -100,6 +111,8 @@ function SuggestBox({
   onSearch: (q: string) => void;
   onSubmit?: (q: string) => void;
   feedId?: string;
+  /** Suggest portable versions of apps with an installer version too. */
+  portable: boolean;
   value: string;
   setValue: (v: string) => void;
   label: string;
@@ -119,7 +132,7 @@ function SuggestBox({
     const drop = new AbortController();
     const timer = setTimeout(() => {
       api
-        .get<Suggestion[]>(`/app-updates/suggest?q=${encodeURIComponent(q)}${feedId ? `&feed_id=${feedId}` : ""}`, drop.signal)
+        .get<Suggestion[]>(`/app-updates/suggest?q=${encodeURIComponent(q)}${feedId ? `&feed_id=${feedId}` : ""}${portable ? "" : "&hide_portable=true"}`, drop.signal)
         .then((s) => (setList(s), setActive(-1)))
         .catch(() => !drop.signal.aborted && setList([]));
     }, typingPause(q, 200));
@@ -127,7 +140,7 @@ function SuggestBox({
       drop.abort();
       clearTimeout(timer);
     };
-  }, [value, feedId]);
+  }, [value, feedId, portable]);
   const isPicked = (s: Suggestion) => !!s.feed_id && !!s.package_id && picks.some((p) => pickKey(p) === pickKey({ feed_id: s.feed_id!, package_id: s.package_id! }));
   // Nothing typed: the current picks (of this feed, in a filter), to untick.
   const rows: Suggestion[] =
@@ -225,6 +238,7 @@ function SuggestBox({
                   <strong>{s.name}</strong>
                   {s.package_id && s.package_id !== s.name && <span className="mono small-text"> {s.package_id}</span>}
                   {s.version && <span className="muted small-text"> {s.version}</span>}
+                  {s.portable && <PortableTag />}
                   <div className="muted small-text">
                     {value.trim().length < 2 ? t("Picked") : (SUGGEST_KIND[s.kind] ?? s.kind)}
                     {s.feed_name ? ` · ${s.feed_name}` : ""}
@@ -242,11 +256,12 @@ function SuggestBox({
 }
 
 /** The allow-list box: type a name, tick packages in the popup (several at once). */
-function AllowListBox({ picks, setPicks, onSearch }: { picks: Pick[]; setPicks: (p: Pick[]) => void; onSearch: (q: string) => void }) {
+function AllowListBox({ portable, picks, setPicks, onSearch }: { portable: boolean; picks: Pick[]; setPicks: (p: Pick[]) => void; onSearch: (q: string) => void }) {
   const [text, setText] = useState("");
   return (
     <SuggestBox
       id="allow-list-suggestions"
+      portable={portable}
       picks={picks}
       setPicks={setPicks}
       onSearch={onSearch}
@@ -260,7 +275,7 @@ function AllowListBox({ picks, setPicks, onSearch }: { picks: Pick[]; setPicks: 
 
 /** One feed's packages: an index or catalog staging copied (apt, F-Droid, Chocolatey, winget
  * community), listed and searched on the server; other feeds searched by staging. */
-function FeedPackages({ feed, direct, picks, setPicks, query, onAdd, onAddToPolicy, adding, onTrackPicks }: { feed: Feed; direct: boolean; picks: Pick[]; setPicks: (p: Pick[]) => void; query: string; onAdd: (p: Pick) => void; onAddToPolicy: (p: Pick, appId?: string) => void; adding: string | null; onTrackPicks: () => void; go?: (r: string) => void }) {
+function FeedPackages({ feed, direct, portable, setPortable, picks, setPicks, query, onAdd, onAddToPolicy, adding, onTrackPicks }: { feed: Feed; direct: boolean; portable: boolean; setPortable: (on: boolean) => void; picks: Pick[]; setPicks: (p: Pick[]) => void; query: string; onAdd: (p: Pick) => void; onAddToPolicy: (p: Pick, appId?: string) => void; adding: string | null; onTrackPicks: () => void; go?: (r: string) => void }) {
   // `all`: the packages of every feed's stored list at once; `direct`: some feeds have none and
   // are asked beside them.
   const all = feed.id === ALL;
@@ -269,13 +284,19 @@ function FeedPackages({ feed, direct, picks, setPicks, query, onAdd, onAddToPoli
   // Feeds whose catalog staging copies for offline search (Chocolatey, winget community): listed
   // from the server once copied, searched live until then.
   const hasCatalog = feed.kind === "nuget_v2" || feed.kind === "winget_github";
-  const [skip, setSkip] = useState(0);
   // Rows per page of the stored lists (search-only feeds page as staging's lookups do).
   const [size, setSize] = usePageSize("feedPackages", 50);
-  const [category, setCategory] = useState("");
-  const [input, setInput] = useState(query);
-  const [submitted, setSubmitted] = useState(query);
+  // Kept per feed: another feed starts at its first page. Stored lists and lookups differ in page size.
+  const place = `feed-${feed.id.slice(0, 8)}`;
+  const [skipKept, setSkipKept] = useKept(`${place}.skip`, "0");
+  const skip = /^\d{1,7}$/.test(skipKept) ? Number(skipKept) : 0;
+  const setSkip = (n: number) => setSkipKept(String(n));
+  const [category, setCategory] = useKept(`${place}.category`, "");
+  const [submitted, setSubmitted] = useKeptText(place);
+  const [input, setInput] = useState(submitted || query);
   const [msg, setMsg] = useState<Flash>(null);
+  // Every package of this search, without the page.
+  const listUrl = `${all ? "/feed-packages" : `/app-feeds/${feed.id}/packages`}?q=${encodeURIComponent(submitted)}${category ? `&category=${category}` : ""}${portable ? "" : "&hide_portable=true"}`;
   const {
     data: aptPage,
     err: aptErr,
@@ -283,12 +304,13 @@ function FeedPackages({ feed, direct, picks, setPicks, query, onAdd, onAddToPoli
     reload: reloadApt,
   } = useStored<{
     total: number;
+    hidden_portable?: number;
     packages: Pkg[];
     index?: IndexState | null;
     categories?: { category: string; count: number }[];
   }>(
     hasIndex || hasCatalog
-      ? `${all ? "/feed-packages" : `/app-feeds/${feed.id}/packages`}?q=${encodeURIComponent(submitted)}${category ? `&category=${category}` : ""}&skip=${skip}&limit=${size}`
+      ? `${listUrl}&skip=${skip}&limit=${size}`
       : null,
   );
   const catalogReady = hasCatalog && (aptPage?.index?.packages ?? 0) > 0;
@@ -298,7 +320,10 @@ function FeedPackages({ feed, direct, picks, setPicks, query, onAdd, onAddToPoli
   const [sources] = useLoad<{ id: string; feed_id: string; package_id: string; app_id: string }[]>("/app-updates/sources", [adding]);
   const [blocks] = useLoad<{ pattern: string; feed_id?: string | null }[]>("/app-updates/blocklist");
   // A search asked for from outside (an installed app picked in the allow-list box).
+  const asked = useRef("");
   useEffect(() => {
+    if (asked.current === query) return;
+    asked.current = query;
     setInput(query);
     setSubmitted(query);
     setSkip(0);
@@ -333,14 +358,17 @@ function FeedPackages({ feed, direct, picks, setPicks, query, onAdd, onAddToPoli
     const re = (pat: string) => new RegExp("^" + pat.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$", "i");
     return blocks?.find((b) => (!b.feed_id || b.feed_id === fid(p)) && re(b.pattern).test(p.id))?.pattern;
   };
-  const found = lookup?.results?.packages ?? [];
+  const answers = lookup?.results?.packages ?? [];
+  const found = portable || asksPortable(submitted) ? answers : answers.filter((p) => !p.installer || tracked(p));
   // Beside the lists: after the first page's rows, so nothing moves under the pointer.
   const pkgs: Pkg[] = isApt ? [...(aptPage?.packages ?? []), ...(skip === 0 ? found : [])] : found;
   const total = isApt ? aptPage?.total : undefined;
+  const hidden = (isApt ? (aptPage?.hidden_portable ?? 0) : 0) + (!isApt || skip === 0 ? answers.length - found.length : 0);
+  useLastPage(total, skip, size, setSkip);
   const pending = isApt ? reading : searching;
   const canPage = isApt || feed.kind.startsWith("nuget");
   const step = isApt ? size : PAGE;
-  const more = isApt ? (total ?? 0) > skip + step : pkgs.length >= step;
+  const more = isApt ? (total ?? 0) > skip + step : answers.length >= step;
   const selectable = pkgs.filter((p) => !tracked(p) && !blockedBy(p));
   const allPicked = selectable.length > 0 && selectable.every((p) => picks.some((x) => pickKey(x) === pickKey(pick(p))));
   const pickAll = () => {
@@ -349,7 +377,6 @@ function FeedPackages({ feed, direct, picks, setPicks, query, onAdd, onAddToPoli
     setPicks(next);
   };
   // Every package of this search at once, as many as can be tracked in one go.
-  const listUrl = `${all ? "/feed-packages" : `/app-feeds/${feed.id}/packages`}?q=${encodeURIComponent(submitted)}${category ? `&category=${category}` : ""}`;
   const [allOf, setAllOf] = useState("");
   const shownUrl = useRef(listUrl);
   shownUrl.current = listUrl;
@@ -378,6 +405,7 @@ function FeedPackages({ feed, direct, picks, setPicks, query, onAdd, onAddToPoli
         <SuggestBox
           id={`feed-filter-${feed.id}`}
           feedId={feed.id}
+          portable={portable}
           picks={picks}
           setPicks={setPicks}
           onSearch={(q) => {
@@ -418,6 +446,22 @@ function FeedPackages({ feed, direct, picks, setPicks, query, onAdd, onAddToPoli
           </button>
         )}
       </form>
+      {(all || feed.kind.startsWith("nuget") || feed.kind.startsWith("winget")) && (
+        <div className="row">
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={portable}
+              onChange={(e) => {
+                setPortable(e.target.checked);
+                setSkip(0);
+              }}
+            />{" "}
+            {t("Show portable versions")}
+          </label>
+          {hidden > 0 && <span className="muted small-text">{tn(hidden, "{n} portable version is hidden, because the app has an installer version.", "{n} portable versions are hidden, because the apps have an installer version.")}</span>}
+        </div>
+      )}
       {all && aptPage && (
         <p className="muted small-text">
           {t("Every feed's package list at once. Feeds that can only be searched (NuGet v3, winget REST) are asked when you search; lists are refreshed under Settings, App feeds.")}
@@ -507,8 +551,9 @@ function FeedPackages({ feed, direct, picks, setPicks, query, onAdd, onAddToPoli
                       <input type="checkbox" aria-label={t("Select {name}", { name: p.name })} checked={on} disabled={!!tr || !!bl} onChange={() => setPicks(togglePick(picks, pk, !on))} />
                     </td>
                     <td>
-                      <strong>{p.name}</strong>
+                      <strong>{p.name}</strong> {p.portable && <PortableTag />}
                       {p.name !== p.id && <div className="mono small-text">{p.id}</div>}
+                      {p.installer && <div className="muted small-text">{t("Installer version: {package} ({feed})", { package: p.installer.package_id, feed: p.installer.feed_name })}</div>}
                       {p.description && <div className="muted small-text clamp-2">{p.description}</div>}
                     </td>
                     <td className="mono small-text">{p.latest_version ?? "—"}</td>
@@ -553,7 +598,7 @@ function FeedPackages({ feed, direct, picks, setPicks, query, onAdd, onAddToPoli
           <Pager offset={skip} limit={size} total={total ?? 0} onOffset={setSkip} onLimit={setSize} />
         ) : (
           // Staging asks the feed for one page at a time and the feed doesn't say how many there are.
-          <Pager offset={skip} limit={step} shown={pkgs.length} hasNext={more} onOffset={setSkip} />
+          <Pager offset={skip} limit={step} shown={answers.length} hasNext={more} onOffset={setSkip} />
         ))}
       <Msg msg={msg} />
     </>
@@ -580,8 +625,10 @@ const kbLabel = (kb?: string | null) => (kb ? `KB${kb}` : "—"); // i18n-ignore
 
 /** Windows Update products, from the imported update catalog (wsusscn2.cab). */
 function WsusProducts({ products }: { products: Product[] }) {
-  const [filter, setFilter] = useState("");
-  const [chosen, setChosen] = useState<string[]>([]);
+  const [filter, setFilter] = useKeptText("wsusProducts");
+  const [chosenKept, setChosenKept] = useKept("wsusProducts.chosen", "");
+  const chosen = chosenKept.split(",").filter((c) => products.some((p) => p.product === c));
+  const setChosen = (list: string[]) => setChosenKept(list.join(","));
   const shown = products.filter((p) => !filter.trim() || p.name.toLowerCase().includes(filter.trim().toLowerCase()));
   const qs = `products=${encodeURIComponent(chosen.join(","))}`;
   const updates = useServerPage<OsUpdate>(chosen.length ? `/os-updates?${qs}` : null, "osUpdates");
@@ -691,7 +738,7 @@ function PlayApps() {
   const [text, setText] = useState("");
   const [results, setResults] = useState<PlayResult[] | null>(null);
   const [msg, setMsg] = useState<Flash>(null);
-  const [filter, setFilter] = useState("");
+  const [filter, setFilter] = useKeptText("playApps");
   const add = async () => {
     try {
       const r = await api.post<{ added: number; results: PlayResult[] }>("/apps/play", { text });
@@ -804,8 +851,10 @@ const ALL = "all";
  * tick several and add them together from the bar above the list. */
 export function PackageBrowser({ go }: { go: (r: string) => void }) {
   const [feeds, ferr, reloadFeeds] = useLoad<Feed[]>("/app-feeds");
-  const [tab, setTab] = useState("");
+  const [tab, setTab] = useKept("addApps.feed", "");
   const [query, setQuery] = useState("");
+  // Portable versions of apps that have an installer version are left out until asked for.
+  const [portable, setPortable] = useKeptFlag("addApps.portable");
   const [picks, setPicks] = useState<Pick[]>([]);
   const [approval, setApproval] = useState("");
   const [results, setResults] = useState<ImportResult[] | null>(null);
@@ -825,7 +874,9 @@ export function PackageBrowser({ go }: { go: (r: string) => void }) {
   }, []);
   const enabled = feeds?.filter((f) => f.enabled) ?? [];
   const listed = enabled.some((f) => f.refreshable);
-  const current = tab || (listed ? ALL : enabled[0]?.id) || (products && products !== "none" ? "wsus" : "");
+  // A feed that was removed or turned off since: the first one again.
+  const there = !feeds || tab === "play" || (tab === "wsus" && products !== "none") || (tab === ALL && listed) || enabled.some((f) => f.id === tab);
+  const current = (there && tab) || (listed ? ALL : enabled[0]?.id) || (products && products !== "none" ? "wsus" : "");
   const allFeed: Feed = { id: ALL, name: t("All feeds"), kind: "all", url: "", has_credential: false, poll_minutes: 0, trust_dates: true, enabled: true };
   const feed = current === ALL ? allFeed : enabled.find((f) => f.id === current);
   const importPicks = async (list: Pick[]) => {
@@ -941,7 +992,7 @@ export function PackageBrowser({ go }: { go: (r: string) => void }) {
             </optgroup>
           </select>
         </label>
-        {feed && <FeedPackages key={feed.id} feed={feed} direct={enabled.some((f) => !f.index?.packages)} picks={picks} setPicks={setPicks} query={query} onAdd={addOne} onAddToPolicy={addToPolicy} adding={adding} onTrackPicks={() => void track()} go={go} />}
+        {feed && <FeedPackages key={feed.id} feed={feed} direct={enabled.some((f) => !f.index?.packages)} portable={portable} setPortable={setPortable} picks={picks} setPicks={setPicks} query={query} onAdd={addOne} onAddToPolicy={addToPolicy} adding={adding} onTrackPicks={() => void track()} go={go} />}
         <Msg msg={msg} />
         {current === "play" && <PlayApps />}
         {current === "wsus" &&
@@ -966,6 +1017,7 @@ export function PackageBrowser({ go }: { go: (r: string) => void }) {
           )}
         </p>
         <AllowListBox
+          portable={portable}
           picks={picks}
           setPicks={setPicks}
           onSearch={(q) => {

@@ -70,8 +70,13 @@ jobs:
       # migrations never race to create it.
       - if: steps.affected.outputs.pkgs != ''
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE ROLE mdm_app NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE'
+      # This database is thrown away after the job, so it needn't survive a crash: without waiting for
+      # the disk the tests that make databases take a third less time.
       - if: steps.affected.outputs.pkgs != ''
-        run: cargo test ${{ steps.affected.outputs.pkgs }} --locked
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'ALTER SYSTEM SET fsync = off' -c 'ALTER SYSTEM SET synchronous_commit = off' -c 'ALTER SYSTEM SET full_page_writes = off' -c 'SELECT pg_reload_conf()'
+      - if: steps.affected.outputs.pkgs != ''
+        # What cargo test runs, three test programs at a time.
+        run: python3 ../scripts/run-tests.py ${{ steps.affected.outputs.pkgs }} --locked
         working-directory: server
 
   agent-windows:

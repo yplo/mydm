@@ -9,6 +9,7 @@ import { FileWarning, RefreshCw, Unplug } from "lucide-react";
 import { api } from "./api";
 import { fmtDateTime, t, tn } from "./i18n";
 import { InnerLink, Empty, Note, Section, Status } from "./ui";
+import { useKept } from "./place";
 
 export interface Incident {
   verdict: string;
@@ -230,7 +231,9 @@ function One({ row, showDevice, canManage, done }: { row: IncidentRow; showDevic
 export function RansomwareIncidents({ deviceId, canManage }: { deviceId?: string; canManage: boolean }) {
   const [rows, setRows] = useState<IncidentRow[] | null>(null);
   const [more, setMore] = useState(false);
-  const [status, setStatus] = useState(deviceId ? "" : "open");
+  const [shown, setShown] = useKept("incidents.status", deviceId ? "all" : "open", ["open", "resolved", "all"]);
+  const status = shown === "all" ? "" : shown;
+  const setStatus = (v: string) => setShown((v || "all") as typeof shown);
   const [msg, setMsg] = useState<string | null>(null);
   const load = (before?: string) => {
     const q = new URLSearchParams({ limit: String(PAGE) });

@@ -14,6 +14,7 @@ import { Err, fail, GroupAssignments, Msg, useLoad, type Flash } from "./pages";
 import { filterGroups, TreeLayout } from "./sideTree";
 import { Empty, InnerLink, Section } from "./ui";
 import { fmtDateTime, t, tn } from "./i18n";
+import { useKeptFlag, useKeptText } from "./place";
 
 interface UserGroup {
   id: string;
@@ -76,7 +77,7 @@ export function handPicked(members: Member[], change: { add?: string; remove?: s
 export function UserGroups({ id, go, canManage, canSeePolicies }: { id?: string; go: (route: string) => void; canManage: boolean; canSeePolicies: boolean }) {
   const [list, err, reload] = useLoad<{ items: UserGroup[] }>("/user-groups");
   const [name, setName] = useState("");
-  const [q, setQ] = useState("");
+  const [q, setQ] = useKeptText("tree.userGroups");
   const [msg, setMsg] = useState<Flash>(null);
   const create = async () => {
     try {
@@ -137,7 +138,7 @@ export function UserGroups({ id, go, canManage, canSeePolicies }: { id?: string;
 function GroupPage({ id, canManage, canSeePolicies, onRenamed, onDeleted }: { id: string; canManage: boolean; canSeePolicies: boolean; onRenamed: () => void; onDeleted: () => void }) {
   const [g, err, reload] = useLoad<Detail>(`/user-groups/${id}`);
   const [msg, setMsg] = useState<Flash>(null);
-  const [effective, setEffective] = useState(false);
+  const [effective, setEffective] = useKeptFlag("userGroup.effective");
   if (!g) return <Err msg={err} />;
   /** Ask what would change, confirm, save. */
   const change = async (part: "members" | "mappings", body: object) => {

@@ -9,13 +9,14 @@
 //! `app.view`; device counts follow the caller's device-group scope.
 
 use crate::app_arch::ANDROID_TYPE;
-use crate::AppState;
+use crate::{portable, AppState};
 use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
     Json,
 };
 use chrono::{DateTime, Utc};
+use mdm_core::app_choices::AppChoices;
 use mdm_db::{app_discovery as db, app_updates, audit};
 use mdm_http::{check_len, ApiError, ApiResult};
 use serde::{Deserialize, Serialize};
@@ -154,6 +155,7 @@ pub async fn get_lookup(
         .await?
         .ok_or(ApiError::NotFound)?;
     let blocks = db::blocklist(&st.pool, st.tenant_id).await?;
+    mark_portable(&st, &mut l, &blocks).await?;
     if let Some(pkgs) = l
         .results
         .as_mut()
@@ -169,6 +171,66 @@ pub async fn get_lookup(
         }
     }
     Ok(Json(l))
+}
+
+/// Say of each Windows package a search found whether it is a portable version, and which installer
+/// version of the app there is, as the stored lists do ([`PackageView`]).
+async fn mark_portable(st: &AppState, l: &mut db::Lookup, blocks: &[db::Block]) -> ApiResult<()> {
+    let Some(pkgs) = l
+        .results
+        .as_mut()
+        .and_then(|r| r.get_mut("packages"))
+        .and_then(Value::as_array_mut)
+    else {
+        return Ok(());
+    };
+    let feeds = app_updates::feeds(&st.pool, st.tenant_id).await?;
+    let text = |v: &Value| v.as_str().map(str::to_string);
+    let found: Vec<Option<mdm_db::feed_packages::WindowsPackage>> = pkgs
+        .iter()
+        .map(|p| {
+            let id: Uuid = p["feed_id"].as_str()?.parse().ok()?;
+            let f = feeds.iter().find(|f| f.id == id)?;
+            Some(mdm_db::feed_packages::WindowsPackage {
+                feed_id: id,
+                feed_name: f.name.clone(),
+                feed_kind: f.kind.clone(),
+                package_id: text(&p["id"])?,
+                name: text(&p["name"]),
+                publisher: text(&p["publisher"]),
+                category: String::new(),
+                product: false,
+                makers: vec![],
+            })
+        })
+        .collect();
+    let is_portable = |p: &mdm_db::feed_packages::WindowsPackage| {
+        portable::is_portable(
+            mdm_feeds::FeedKind::parse(&p.feed_kind),
+            &p.package_id,
+            p.name.as_deref(),
+        )
+    };
+    if !found.iter().flatten().any(is_portable) {
+        return Ok(());
+    }
+    let sources = app_updates::all_sources(&st.pool, st.tenant_id).await?;
+    let stored = portable::Hidden::load(st, &sources, blocks).await?;
+    let all: Vec<_> = found.iter().flatten().cloned().collect();
+    let here = portable::Hidden::among(&all, &sources, blocks);
+    for (p, w) in pkgs.iter_mut().zip(&found) {
+        let Some(w) = w.as_ref().filter(|w| is_portable(w)) else {
+            continue;
+        };
+        p["portable"] = json!(true);
+        let installer = stored
+            .installer(w.feed_id, &w.package_id)
+            .or_else(|| here.installer(w.feed_id, &w.package_id));
+        if let Some(i) = installer {
+            p["installer"] = json!(i);
+        }
+    }
+    Ok(())
 }
 
 /// `DELETE /api/v1/installed-apps/lookups/{id}`: stop a search the caller asked for and doesn't
@@ -259,6 +321,10 @@ pub struct PackageQuery {
     /// Only packages of this category (`mdm_core::store_icons::KINDS`; `none` = uncategorised).
     #[serde(default)]
     category: Option<String>,
+    /// Leave out portable versions of apps that have an installer version; a search with the word
+    /// "portable" still shows them.
+    #[serde(default)]
+    hide_portable: bool,
     #[serde(default)]
     skip: Option<i64>,
     #[serde(default)]
@@ -294,12 +360,20 @@ pub struct PackageView {
     /// The block pattern that matches it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blocked: Option<String>,
+    /// The package says it is a portable version, without an installer.
+    pub portable: bool,
+    /// The installer version of the same app; only for a portable package that isn't used, which
+    /// `hide_portable` leaves out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub installer: Option<portable::Installer>,
 }
 
 /// One page of stored feed packages.
 #[derive(Serialize)]
 pub struct PackagePage {
     pub total: i64,
+    /// Portable versions `hide_portable` left out of these results.
+    pub hidden_portable: i64,
     pub skip: i64,
     pub packages: Vec<PackageView>,
     /// The feed's index state (one feed only).
@@ -322,6 +396,8 @@ pub struct SuggestionView {
     pub feed_kind: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blocked: Option<String>,
+    /// The package says it is a portable version, without an installer.
+    pub portable: bool,
 }
 
 /// An installed app linked to a tracked app.
@@ -413,7 +489,7 @@ pub struct AppAdded {
     pub missing_dependencies: Vec<String>,
 }
 
-/// `GET /api/v1/app-feeds/{id}/packages?q=&category=&skip=&limit=`: the package list staging read
+/// `GET /api/v1/app-feeds/{id}/packages?q=&category=&hide_portable=&skip=&limit=`: the package list staging read
 /// from a feed that publishes a full index (apt), with the index's state and how many packages
 /// fall in each category (for the category filter; `none` = uncategorised). Nothing here reaches the
 /// feed. Each package says whether it is tracked already and whether the blocklist covers it.
@@ -428,7 +504,7 @@ pub async fn feed_packages(
     package_page(&st, Some(feed), q).await.map(Json)
 }
 
-/// `GET /api/v1/feed-packages?q=&category=&skip=&limit=`: the packages of every feed's stored
+/// `GET /api/v1/feed-packages?q=&category=&hide_portable=&skip=&limit=`: the packages of every feed's stored
 /// list at once (indexes and catalogs), for the console's **Add app** and the Apps page's package
 /// list; each says its feed and whether it is tracked or blocked. Nothing here reaches a feed.
 pub async fn all_feed_packages(
@@ -501,12 +577,42 @@ async fn package_page(
                 .ok_or_else(|| ApiError::BadRequest(format!("unknown category `{c}`")))?,
         ),
     };
-    let ((total, rows), counts) = tokio::try_join!(
-        mdm_db::feed_packages::search(&st.pool, st.tenant_id, id, &query, category, skip, limit),
+    let sources = app_updates::all_sources(&st.pool, st.tenant_id).await?;
+    let blocks = db::blocklist(&st.pool, st.tenant_id).await?;
+    let hidden = portable::Hidden::load(st, &sources, &blocks).await?;
+    let without: Vec<mdm_db::feed_packages::Without> =
+        if q.hide_portable && !portable::asked_for(&query) {
+            hidden
+                .packages(id)
+                .into_iter()
+                .map(|p| mdm_db::feed_packages::Without {
+                    feed_id: p.feed_id,
+                    package_id: &p.package_id,
+                    category: &p.category,
+                })
+                .collect()
+        } else {
+            vec![]
+        };
+    let ((total, hidden_portable, rows), mut counts) = tokio::try_join!(
+        mdm_db::feed_packages::search(
+            &st.pool,
+            st.tenant_id,
+            id,
+            &query,
+            category,
+            &without,
+            skip,
+            limit
+        ),
         category_counts(st, id)
     )?;
+    for (c, n) in &mut counts {
+        *n -= without.iter().filter(|w| w.category == *c).count() as i64;
+    }
     let categories: Vec<CategoryCount> = counts
         .into_iter()
+        .filter(|(_, n)| *n > 0)
         .map(|(c, count)| CategoryCount {
             category: if c.is_empty() { "none".into() } else { c },
             count,
@@ -524,18 +630,16 @@ async fn package_page(
             .map(|f| (f.id, f))
             .collect(),
     };
-    let blocks = db::blocklist(&st.pool, st.tenant_id).await?;
-    let tracked: std::collections::HashMap<(Uuid, String), (Uuid, Uuid)> =
-        app_updates::sources(&st.pool, st.tenant_id)
-            .await?
-            .into_iter()
-            .map(|s| {
-                (
-                    (s.feed_id, s.package_id.to_ascii_lowercase()),
-                    (s.id, s.app_id),
-                )
-            })
-            .collect();
+    let tracked: std::collections::HashMap<(Uuid, String), (Uuid, Uuid)> = sources
+        .iter()
+        .filter(|s| s.untracked_at.is_none())
+        .map(|s| {
+            (
+                (s.feed_id, s.package_id.to_ascii_lowercase()),
+                (s.id, s.app_id),
+            )
+        })
+        .collect();
     let packages: Vec<PackageView> = rows
         .into_iter()
         .filter_map(|p| {
@@ -543,6 +647,12 @@ async fn package_page(
             let tracked = tracked.get(&(f.id, p.package_id.to_ascii_lowercase()));
             let blocked = db::blocked_by(&blocks, f.id, &p.package_id).map(|b| b.pattern.clone());
             Some(PackageView {
+                portable: portable::is_portable(
+                    mdm_feeds::FeedKind::parse(&f.kind),
+                    &p.package_id,
+                    p.name.as_deref(),
+                ),
+                installer: hidden.installer(f.id, &p.package_id).cloned(),
                 feed_id: f.id,
                 feed_name: f.name.clone(),
                 feed_kind: f.kind.clone(),
@@ -562,6 +672,7 @@ async fn package_page(
         .collect();
     Ok(PackagePage {
         total,
+        hidden_portable,
         skip,
         packages,
         index: state,
@@ -638,9 +749,12 @@ pub struct SuggestQuery {
     /// Only this feed's packages (the browser's filter box).
     #[serde(default)]
     feed_id: Option<Uuid>,
+    /// As in `GET /feed-packages`.
+    #[serde(default)]
+    hide_portable: bool,
 }
 
-/// `GET /api/v1/app-updates/suggest?q=&feed_id=`: names for the allow-list box and a feed's
+/// `GET /api/v1/app-updates/suggest?q=&feed_id=&hide_portable=`: names for the allow-list box and a feed's
 /// filter box, as the admin types:
 /// tracked apps, apt index entries, packages recent searches found, and names devices report.
 /// Each says whether the blocklist covers it. Nothing here reaches a feed.
@@ -669,8 +783,22 @@ pub async fn suggest(
             .into_iter()
             .map(|f| (f.id, f))
             .collect();
+    let hidden = if q.hide_portable && !portable::asked_for(text) {
+        let sources = app_updates::all_sources(&st.pool, st.tenant_id).await?;
+        Some(portable::Hidden::load(&st, &sources, &blocks).await?)
+    } else {
+        None
+    };
+    let left_out = |r: &mdm_db::feed_packages::Suggestion| match (&hidden, r.feed_id) {
+        (Some(h), Some(f)) => {
+            let id = r.package_id.as_deref();
+            id.is_some_and(|id| h.installer(f, id).is_some())
+        }
+        _ => false,
+    };
     Ok(Json(
         rows.into_iter()
+            .filter(|r| !left_out(r))
             .map(|r| {
                 let feed = r.feed_id.and_then(|f| feeds.get(&f));
                 let blocked = match (r.feed_id, r.package_id.as_deref()) {
@@ -678,6 +806,13 @@ pub async fn suggest(
                     _ => None,
                 };
                 SuggestionView {
+                    portable: feed.zip(r.package_id.as_deref()).is_some_and(|(f, id)| {
+                        portable::is_portable(
+                            mdm_feeds::FeedKind::parse(&f.kind),
+                            id,
+                            Some(&r.name),
+                        )
+                    }),
                     feed_name: feed.map(|f| f.name.clone()),
                     feed_kind: feed.map(|f| f.kind.clone()),
                     suggestion: r,
@@ -1219,6 +1354,10 @@ pub struct AddToPolicy {
     /// install stay as they are.
     #[serde(default)]
     leave_manual_copies: bool,
+    /// What happens with an older version, a newer version and an uninstalled copy; what is left
+    /// out is the mode's default (docs/design/app-version-choices.md).
+    #[serde(flatten)]
+    choices: AppChoices,
 }
 
 /// What `mode` may be, for an answer.
@@ -1288,19 +1427,41 @@ pub(crate) fn own_setting_type(feed_kind: &str) -> Option<&'static str> {
 pub(crate) fn android_install_type(mode: &str) -> ApiResult<&'static str> {
     match mode {
         "install" => Ok("FORCE_INSTALLED"),
-        "store" => Ok("AVAILABLE"),
+        // `upgrade`: shown only where the app is installed ([`only_where_installed`]).
+        "store" | "upgrade" => Ok("AVAILABLE"),
         _ => Err(ApiError::BadRequest(
-            "an Android app goes into a policy to be installed or offered in the App Store \
-             (mode install or store)"
+            "an Android app goes into a policy to be installed, offered in the App Store or \
+             looked after where it is installed (mode install, store or upgrade)"
                 .into(),
         )),
     }
 }
 
+/// Mode `upgrade` of an Android app: devices that don't have it aren't offered it.
+pub(crate) fn only_where_installed(mode: &str, value: &mut Value) {
+    if mode != "upgrade" {
+        return;
+    }
+    if let Some(o) = value.as_object_mut() {
+        let mdm = o.entry("mdm").or_insert_with(|| json!({}));
+        if let Some(m) = mdm.as_object_mut() {
+            m.insert(mdm_core::app_choices::WHEN_MISSING.into(), json!("nothing"));
+        }
+    }
+}
+
 /// Refuse what no version of a feed's apps can take, before an app waits for its first one: it would
 /// wait for good.
-pub(crate) fn check_waiting(feed_kind: &str, mode: &str, leave: bool) -> ApiResult<()> {
+pub(crate) fn check_waiting(
+    feed_kind: &str,
+    mode: &str,
+    leave: bool,
+    choices: &AppChoices,
+) -> ApiResult<()> {
     check_mode(feed_kind, mode)?;
+    choices
+        .check_for(own_setting_type(feed_kind) == Some(ANDROID_TYPE))
+        .map_err(ApiError::BadRequest)?;
     check_leave(mode, leave)?;
     if leave && own_setting_type(feed_kind).is_some() {
         return Err(ApiError::BadRequest(NO_LEAVE.into()));
@@ -1376,6 +1537,7 @@ pub async fn add_to_policy(
         None,
         None,
         b.leave_manual_copies,
+        &b.choices,
         &crate::rbac::actor(),
     )
     .await?;
@@ -1478,6 +1640,7 @@ pub(crate) async fn app_setting(
     category: Option<&str>,
     runtime: Option<&mdm_core::runtimes::Runtime>,
     leave_manual_copies: bool,
+    choices: &AppChoices,
 ) -> ApiResult<AppSetting> {
     check_leave(mode, leave_manual_copies)?;
     if matches!(
@@ -1503,6 +1666,7 @@ pub(crate) async fn app_setting(
     mdm_core::msi::for_all_users(&mut value);
     let own = version_setting_type(&src.feed_kind, &value);
     let android = own == Some(ANDROID_TYPE);
+    choices.check_for(android).map_err(ApiError::BadRequest)?;
     let install_type = android.then(|| android_install_type(mode)).transpose()?;
     let setting_type = match mode {
         _ if android => ANDROID_TYPE,
@@ -1591,6 +1755,10 @@ pub(crate) async fn app_setting(
             o.insert("detect".into(), detect);
         }
     }
+    if android {
+        only_where_installed(mode, &mut value);
+    }
+    choices.put(mode, setting_type, &mut value);
     let setting_id = setting_id.unwrap_or_else(|| {
         let slug: String = src
             .package_id
@@ -1635,6 +1803,7 @@ pub(crate) async fn add_app_setting(
     category: Option<&str>,
     runtime: Option<&mdm_core::runtimes::Runtime>,
     leave_manual_copies: bool,
+    choices: &AppChoices,
     actor: &str,
 ) -> ApiResult<AppAdded> {
     let src = app_updates::source(&st.pool, st.tenant_id, id)
@@ -1655,6 +1824,7 @@ pub(crate) async fn add_app_setting(
         category,
         runtime,
         leave_manual_copies,
+        choices,
     )
     .await?;
     let mut tx = st.pool.begin().await?;
@@ -1708,7 +1878,7 @@ mod tests {
         for (feed, mode, ok) in [
             ("fdroid", "install", true),
             ("fdroid", "store", true),
-            ("fdroid", "upgrade", false),
+            ("fdroid", "upgrade", true),
             ("fdroid", "vm", false),
             ("alpine", "install", true),
             ("alpine", "store", false),
@@ -1725,7 +1895,7 @@ mod tests {
             ("alpine", "install", false),
         ] {
             assert_eq!(
-                super::check_waiting(feed, mode, true).is_ok(),
+                super::check_waiting(feed, mode, true, &Default::default()).is_ok(),
                 ok,
                 "{feed} {mode}"
             );

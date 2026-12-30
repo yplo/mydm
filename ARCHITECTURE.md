@@ -351,7 +351,7 @@ Routes per service and path area. Every route with its methods, handler and perm
 | `mdm-api` | `/api/v1/app-templates` | 6 | `app_templates`, `own_app_templates` |
 | `mdm-api` | `/api/v1/app-updates` | 28 | `app_discovery`, `app_updates`, `app_dependencies`, `app_family` |
 | `mdm-api` | `/api/v1/approval-rules` | 2 | `update_approvals` |
-| `mdm-api` | `/api/v1/apps` | 22 | `apps`, `app_bulk`, `archive_apps`, `play`, `app_outcomes`, `provenance`, `allowed_files`, `app_family`, `app_block`, `app_force`, `app_approve` |
+| `mdm-api` | `/api/v1/apps` | 24 | `apps`, `app_bulk`, `archive_apps`, `play`, `app_outcomes`, `provenance`, `app_paths`, `allowed_files`, `app_family`, `app_block`, `app_force`, `app_approve` |
 | `mdm-api` | `/api/v1/audit` | 1 | `tokens` |
 | `mdm-api` | `/api/v1/auth` | 10 | `oidc`, `saml`, `cli_signin`, `accounts`, `settings` |
 | `mdm-api` | `/api/v1/backups` | 2 | `backups` |
@@ -360,7 +360,7 @@ Routes per service and path area. Every route with its methods, handler and perm
 | `mdm-api` | `/api/v1/break-glass` | 3 | `break_glass` |
 | `mdm-api` | `/api/v1/certificates` | 1 | `cert_names` |
 | `mdm-api` | `/api/v1/cleanup` | 3 | `cleanup` |
-| `mdm-api` | `/api/v1/code-signing` | 2 | `codesign` |
+| `mdm-api` | `/api/v1/code-signing` | 6 | `codesign`, `codesign_sides` |
 | `mdm-api` | `/api/v1/commands` | 1 | `dashboard` |
 | `mdm-api` | `/api/v1/compliance` | 12 | `compliance`, `compliance_trend`, `baselines`, `evidence`, `compliance_actions` |
 | `mdm-api` | `/api/v1/content` | 6 | `apps`, `branding`, `pass_through`, `codesign` |
@@ -368,7 +368,7 @@ Routes per service and path area. Every route with its methods, handler and perm
 | `mdm-api` | `/api/v1/dashboard` | 1 | `dashboard` |
 | `mdm-api` | `/api/v1/deployments` | 3 | `deployments` |
 | `mdm-api` | `/api/v1/device-groups` | 9 | `handlers`, `pacing`, `user_sync`, `scripts`, `policy`, `effective`, `compliance_actions`, `app_templates` |
-| `mdm-api` | `/api/v1/devices` | 51 | `handlers`, `end_users`, `password_resets`, `signin_factors`, `user_sync`, `reconnect`, `erase`, `replace`, `locations`, `server_access`, `ransomware`, `policy`, `effective`, `readiness`, `device_setup`, `driver_cleanup`, `helm_apps`, `device_names`, `vault`, `scripts`, `admin_access`, `usb_control`, `app_control`, `provenance`, `compliance_actions`, `boot` |
+| `mdm-api` | `/api/v1/devices` | 54 | `handlers`, `end_users`, `password_resets`, `signin_factors`, `user_sync`, `reconnect`, `erase`, `replace`, `locations`, `server_access`, `ransomware`, `policy`, `effective`, `readiness`, `device_setup`, `driver_cleanup`, `helm_apps`, `container_images`, `device_names`, `vault`, `scripts`, `admin_access`, `ports`, `usb_control`, `app_control`, `provenance`, `compliance_actions`, `boot` |
 | `mdm-api` | `/api/v1/directory-groups` | 1 | `directory_groups` |
 | `mdm-api` | `/api/v1/drivers` | 12 | `drivers`, `driver_packages` |
 | `mdm-api` | `/api/v1/edges` | 2 | `sites` |
@@ -398,10 +398,11 @@ Routes per service and path area. Every route with its methods, handler and perm
 | `mdm-api` | `/api/v1/os-updates` | 9 | `os_updates`, `os_catalog`, `os_update_files`, `catalog_policies` |
 | `mdm-api` | `/api/v1/package-jobs` | 3 | `package_jobs` |
 | `mdm-api` | `/api/v1/permissions` | 1 | `roles` |
-| `mdm-api` | `/api/v1/pki` | 8 | `pki` |
-| `mdm-api` | `/api/v1/policies` | 10 | `policy`, `policy_drafts`, `all_groups`, `effective`, `stacks` |
+| `mdm-api` | `/api/v1/pki` | 10 | `pki`, `codesign_block` |
+| `mdm-api` | `/api/v1/policies` | 11 | `policy`, `unpublished`, `policy_drafts`, `all_groups`, `effective`, `stacks` |
 | `mdm-api` | `/api/v1/policy-stacks` | 1 | `stacks` |
 | `mdm-api` | `/api/v1/policy-templates` | 4 | `policy`, `stacks` |
+| `mdm-api` | `/api/v1/ports` | 5 | `ports` |
 | `mdm-api` | `/api/v1/ransomware` | 1 | `ransomware` |
 | `mdm-api` | `/api/v1/readiness` | 1 | `readiness` |
 | `mdm-api` | `/api/v1/recovery-keys` | 1 | `vault` |
@@ -466,6 +467,7 @@ Routes per service and path area. Every route with its methods, handler and perm
 | `mdm-device` | `/device/v1/network-reports` | 1 | `network_reports` |
 | `mdm-device` | `/device/v1/offline-secret` | 1 | `sync` |
 | `mdm-device` | `/device/v1/password-resets` | 1 | `password_resets` |
+| `mdm-device` | `/device/v1/ports` | 1 | `ports` |
 | `mdm-device` | `/device/v1/ransomware` | 1 | `ransomware` |
 | `mdm-device` | `/device/v1/recover` | 6 | `recover`, `erase`, `time` |
 | `mdm-device` | `/device/v1/removal-request` | 1 | `removal` |
@@ -474,7 +476,7 @@ Routes per service and path area. Every route with its methods, handler and perm
 | `mdm-device` | `/device/v1/signin-requests` | 2 | `signin` |
 | `mdm-device` | `/device/v1/signin-tickets` | 1 | `signin` |
 | `mdm-device` | `/device/v1/sso` | 5 | `sso` |
-| `mdm-device` | `/device/v1/store` | 2 | `store` |
+| `mdm-device` | `/device/v1/store` | 3 | `store` |
 | `mdm-device` | `/device/v1/sync` | 1 | `sync` |
 | `mdm-device` | `/device/v1/time` | 1 | `time` |
 | `mdm-device` | `/device/v1/usb` | 1 | `usb_control` |
@@ -751,6 +753,7 @@ Every setting type (one schema in `schema/settings/`), the agent code that appli
 | `desktop.firewall@1` | Windows, Linux | Rust agent `plugins/firewall.rs` (`Firewall`) | `setup` |
 | `desktop.network@1` | Windows, Linux | Rust agent `plugins/network.rs` (`Network`) | schema validation only |
 | `desktop.password@1` | Windows, Linux, Freebsd | Rust agent `plugins/password.rs` (`Password`) | `setup` |
+| `desktop.port_exceptions@1` | Windows, Linux | Rust agent `plugins/port_exceptions.rs` (`PortExceptions`) | `policy`, `ports` |
 | `desktop.ransomware_protection@1` | Windows, Linux | Rust agent `ransomware/mod.rs` (`RansomwareProtection`) | schema validation only |
 | `desktop.runtime@1` | Windows, Linux | Rust agent `plugins/runtimes.rs` (`Runtimes`) | `app_arch`, `app_details`, `app_discovery`, `app_removal`, `app_updates`, `training` |
 | `desktop.screen_lock@1` | Windows, Linux | Rust agent `plugins/screen_lock.rs` (`ScreenLock`) | `setup` |
@@ -770,6 +773,7 @@ Every setting type (one schema in `schema/settings/`), the agent code that appli
 | `freebsd.sysctl@1` | Freebsd | Rust agent `plugins/freebsd.rs` (`Sysctl`) | schema validation only |
 | `freebsd.updates@1` | Freebsd | Rust agent `plugins/freebsd.rs` (`Updates`) | schema validation only |
 | `linux.apk_package@1` | Linux | Rust agent `plugins/applications.rs` (`ApkPackages`) | `app_arch`, `app_details`, `app_discovery`, `app_removal`, `app_updates`, `store_requests`, `training` |
+| `linux.container_update@1` | Linux | Rust agent `plugins/container_update.rs` (`ContainerUpdate`) | `app_updates`, `container_images` |
 | `linux.directory_signin@1` | Linux | Rust agent `plugins/directory_signin.rs` (`DirectorySignin`) | schema validation only |
 | `linux.firmware_updates@1` | Linux | Rust agent `plugins/firmware_updates.rs` (`FirmwareUpdates`) | `drivers` |
 | `linux.helm_release@1` | Linux | Rust agent `plugins/helm_release.rs` (`HelmRelease`) | `app_updates`, `helm_apps` |
@@ -817,6 +821,7 @@ Every setting type (one schema in `schema/settings/`), the agent code that appli
 | `windows.security_policy@1` | Windows | Rust agent `plugins/security_policy.rs` (`SecurityPolicy`) | schema validation only |
 | `windows.service@1` | Windows | Rust agent `plugins/services.rs` (`Services`) | `policy` |
 | `windows.shortcuts@1` | Windows | Rust agent `plugins/shortcuts.rs` (`Shortcuts`) | schema validation only |
+| `windows.untrusted_certificates@1` | Windows | Rust agent `plugins/ca_certificates.rs` (`UntrustedCertificates`) | `agent_settings`, `codesign_block` |
 | `windows.update_source@1` | Windows | Rust agent `plugins/update_source.rs` (`UpdateSource`) | `agent_settings`, `windows_update` |
 | `windows.updates@1` | Windows | Rust agent `plugins/windows_updates.rs` (`WindowsUpdates`) | `catalog_policies`, `updates` |
 | `windows.vm_guest_app@1` | Windows | Rust agent `plugins/applications.rs` (`VmGuestApp`) | `app_arch`, `app_details`, `app_discovery`, `app_removal`, `app_updates`, `store_requests` |

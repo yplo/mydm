@@ -244,8 +244,21 @@ pub(crate) async fn publish_changed(
     actor: &str,
     change: impl Fn(&mut [Setting]) -> bool,
 ) -> ApiResult<usize> {
+    let latest = db::assigned_latest(tx, st.tenant_id).await?;
+    publish_changed_among(st, tx, actor, latest, change).await
+}
+
+/// [`publish_changed`] over the given latest versions (policy, version, envelope), assigned to a
+/// group or not: a group on one of them moves to the new version.
+pub(crate) async fn publish_changed_among(
+    st: &AppState,
+    tx: &mut sqlx::PgConnection,
+    actor: &str,
+    latest: Vec<(Uuid, i64, Value)>,
+    change: impl Fn(&mut [Setting]) -> bool,
+) -> ApiResult<usize> {
     let mut moved: BTreeMap<Uuid, (i64, i64)> = BTreeMap::new();
-    for (policy_id, version, envelope) in db::assigned_latest(tx, st.tenant_id).await? {
+    for (policy_id, version, envelope) in latest {
         let mut settings = crate::app_updates::payload_of(&envelope)?.settings;
         if !change(&mut settings) {
             continue;

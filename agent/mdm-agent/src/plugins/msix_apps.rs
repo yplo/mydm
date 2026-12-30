@@ -48,6 +48,27 @@ try {
   'done|'
 } catch { 'error|' + ('{0:X8}' -f $_.Exception.HResult) + '|' + $_.Exception.Message }";
 
+/// Windows' own list of apps nobody can uninstall (since Windows 10 1809). Updates still go in.
+const BLOCK: &str = r"$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+try {
+  if (Get-NonRemovableAppsPolicy -Online | Where-Object { $_.PackageFamilyName -eq '__FAMILY__' }) { 'was|' } else {
+    Set-NonRemovableAppsPolicy -Online -PackageFamilyName '__FAMILY__' -NonRemovable 1 | Out-Null
+    'set|'
+  }
+  'done|'
+} catch { 'error|' + ('{0:X8}' -f $_.Exception.HResult) + '|' + $_.Exception.Message }";
+
+const UNBLOCK: &str = r"$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+try {
+  Set-NonRemovableAppsPolicy -Online -PackageFamilyName '__FAMILY__' -NonRemovable 0 | Out-Null
+  'done|'
+} catch { 'error|' + ('{0:X8}' -f $_.Exception.HResult) + '|' + $_.Exception.Message }";
+
+/// In a setting's record: MyDM blocked uninstalling. Somebody else's block is never lifted.
+const BLOCKED: &str = "uninstall_blocked";
+
 pub struct MsixApps;
 
 /// `Name_1.2.3.4_x64__id`, or `Name_1.2.3.4_neutral_~_id` of a bundle.
@@ -361,6 +382,9 @@ fn install(
         return Ok(r);
     }
     if let Some(from) = have.filter(|h| *h < want).map(text) {
+        if let Some(why) = applications::choice::stays(value, &from, &s.version) {
+            return Ok(applications::choice::left(why, rec.clone()));
+        }
         if let Some(r) = applications::held_app(id, value, &from, Some(&s.version), rec.clone()) {
             return Ok(r);
         }
@@ -431,6 +455,48 @@ fn install(
     Ok(r)
 }
 
+/// Block uninstalling where the policy says so and the app is there, else lift our block
+/// (docs/design/app-version-choices.md).
+fn settle_block(sys: &dyn Sys, value: &Value, family: &str, mut r: Applied) -> Applied {
+    let Some(rec) = r.record.as_mut() else {
+        return r;
+    };
+    let ours = rec[BLOCKED] == true;
+    let wanted = value[mdm_core::app_choices::WHEN_UNINSTALLED] == "block"
+        && rec["installed_version"].is_string();
+    let said = match (wanted, ours) {
+        (true, _) => match run(sys, &about(BLOCK, family)) {
+            Ok(lines) => {
+                rec[BLOCKED] = json!(ours || lines.iter().any(|l| l == "set|"));
+                return r;
+            }
+            Err(e) => format!("uninstalling isn't blocked: {e}"),
+        },
+        (false, true) => match lift_block(sys, rec, family) {
+            Ok(()) => {
+                rec[BLOCKED] = json!(false);
+                return r;
+            }
+            Err(e) => e,
+        },
+        (false, false) => return r,
+    };
+    r.detail = Some(match r.detail.take() {
+        Some(d) => format!("{d}; {said}"),
+        None => said,
+    });
+    r
+}
+
+fn lift_block(sys: &dyn Sys, rec: &Value, family: &str) -> Result<(), String> {
+    if rec[BLOCKED] != true {
+        return Ok(());
+    }
+    run(sys, &about(UNBLOCK, family))
+        .map(|_| ())
+        .map_err(|e| format!("uninstalling is still blocked: {e}"))
+}
+
 /// Take away an app MyDM installed: `Ok(false)` when it wasn't there.
 fn uninstall(sys: &dyn Sys, family: &str) -> Result<bool, String> {
     let found = find(sys, family)?;
@@ -479,6 +545,9 @@ impl Plugin for MsixApps {
             }
         }
         if s.removes() {
+            if let Err(e) = lift_block(sys, prev.unwrap_or(&Value::Null), family) {
+                return Applied::failed(e, prev.cloned());
+            }
             let gone = if marked(sys, family) {
                 uninstall(sys, family)
             } else {
@@ -519,17 +588,19 @@ impl Plugin for MsixApps {
         let mut rec = prev.cloned().unwrap_or_else(|| json!({}));
         rec["package_family_name"] = json!(family);
         rec["uninstall_on_removal"] = json!(s.uninstall_on_removal);
-        match install(sys, id, value, &s, prev, &mut rec) {
+        let r = match install(sys, id, value, &s, prev, &mut rec) {
             Ok(a) => a,
             Err(e) => Applied::failed(e, Some(rec)),
-        }
+        };
+        settle_block(sys, value, family, r)
     }
     fn remove(&self, sys: &dyn Sys, record: &Value) -> Result<(), String> {
         let family = record["package_family_name"].as_str().unwrap_or_default();
-        if record["uninstall_on_removal"] != true
-            || !msix_app::valid_family(family)
-            || !marked(sys, family)
-        {
+        if !msix_app::valid_family(family) {
+            return Ok(());
+        }
+        lift_block(sys, record, family)?;
+        if record["uninstall_on_removal"] != true || !marked(sys, family) {
             return Ok(());
         }
         uninstall(sys, family).map(|_| ())
@@ -628,6 +699,42 @@ mod tests {
         MsixApps.remove(&sys, &a.record.unwrap()).unwrap();
         assert!(sys.ran().contains(&gone));
         assert!(!marked(&sys, FAMILY));
+    }
+
+    #[test]
+    fn uninstalling_is_blocked_until_the_setting_says_otherwise() {
+        let sys = pc(&[]);
+        installs(&sys, "1.0.0.0", &[]);
+        let (block, unblock) = (line(&about(BLOCK, FAMILY)), line(&about(UNBLOCK, FAMILY)));
+        sys.answer(&block, 0, "set|\r\ndone|\r\n");
+        sys.answer(&unblock, 0, "done|\r\n");
+        let mut v = value("1.0.0.0");
+        v["when_uninstalled"] = json!("block");
+        let a = apply(&sys, &v, None);
+        assert_eq!(a.state, SettingState::Applied, "{:?}", a.detail);
+        let rec = a.record.unwrap();
+        assert_eq!(rec[BLOCKED], true);
+        // Found again in the next round: still ours.
+        sys.answer(&block, 0, "was|\r\ndone|\r\n");
+        let rec = apply(&sys, &v, Some(&rec)).record.unwrap();
+        assert_eq!(rec[BLOCKED], true);
+        assert!(!sys.ran().contains(&unblock));
+        let free = apply(&sys, &value("1.0.0.0"), Some(&rec)).record.unwrap();
+        assert_eq!(free[BLOCKED], false);
+        assert!(sys.ran().contains(&unblock));
+
+        // The setting goes, the app stays: the block goes all the same.
+        let sys = pc(&[format!("prov|{}", full("1.0.0.0"))]);
+        sys.answer(&unblock, 0, "done|\r\n");
+        let mut kept = rec.clone();
+        kept["uninstall_on_removal"] = json!(false);
+        MsixApps.remove(&sys, &kept).unwrap();
+        assert!(sys.ran().contains(&unblock));
+        // Somebody else's block stays.
+        let sys = pc(&[format!("prov|{}", full("1.0.0.0"))]);
+        sys.answer(&block, 0, "was|\r\ndone|\r\n");
+        let theirs = apply(&sys, &v, None).record.unwrap();
+        assert_eq!(theirs[BLOCKED], false);
     }
 
     #[test]

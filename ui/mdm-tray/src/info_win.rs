@@ -35,6 +35,8 @@ const ID_HEAD: i32 = 202;
 const ID_LIST: i32 = 203;
 const ID_CLOSE: i32 = 204;
 const ID_HERE: i32 = 205;
+/// How the check for changes stands, beside the buttons.
+const ID_SAID: i32 = 206;
 /// Buttons of the current tab: `ID_BUTTON + i`.
 const ID_BUTTON: i32 = 210;
 const MAX_BUTTONS: usize = 3;
@@ -572,7 +574,40 @@ unsafe fn fill(h: HWND) {
         }
     }
     InvalidateRect(item(h, ID_HEAD), std::ptr::null(), 1);
+    checked(h, false);
+}
+
+/// How the check for changes stands: on the button **Sync now** and beside the buttons. Drawn
+/// again with the tab, read out only when it changed (`news`).
+unsafe fn checked(h: HWND, news: bool) {
+    let l = CHECK.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let buttons = current().map(|t| t.buttons).unwrap_or_default();
+    let at = buttons.iter().position(|b| b.action == "sync_now");
+    for (i, b) in buttons.iter().enumerate().take(MAX_BUTTONS) {
+        let l = l.as_ref().filter(|_| Some(i) == at);
+        crate::check_win::button(item(h, ID_BUTTON + i as i32), &b.label, l);
+    }
+    let text = l.filter(|_| at.is_some()).map_or(String::new(), |l| l.text);
+    let said = item(h, ID_SAID);
+    SetWindowTextW(said, wide(&text).as_ptr());
+    ShowWindow(said, if text.is_empty() { SW_HIDE } else { SW_SHOW });
     layout(h);
+    if news && !text.is_empty() {
+        crate::check_win::announce(said);
+    }
+}
+
+/// What the window says about the check now.
+static CHECK: Mutex<Option<mdm_ui_core::refresh::Look>> = Mutex::new(None);
+
+unsafe fn set_check(h: HWND, l: Option<mdm_ui_core::refresh::Look>) {
+    let old = std::mem::replace(
+        &mut *CHECK.lock().unwrap_or_else(|e| e.into_inner()),
+        l.clone(),
+    );
+    if old != l {
+        checked(h, true);
+    }
 }
 
 unsafe fn add(
@@ -675,8 +710,19 @@ unsafe fn layout(h: HWND) {
     }
     if current().is_some_and(|t| t.choice_scope.is_some()) {
         let c = item(h, ID_HERE);
-        MoveWindow(c, x, bottom, text_width(c), btn_h, 1);
+        let w = text_width(c);
+        MoveWindow(c, x, bottom, w, btn_h, 1);
+        x += w + pad;
     }
+    // Up to two lines, between the buttons and Close.
+    MoveWindow(
+        item(h, ID_SAID),
+        x,
+        bottom,
+        (rc.right - pad - btn_w - pad - x).max(0),
+        btn_h,
+        1,
+    );
     MoveWindow(
         item(h, ID_CLOSE),
         rc.right - pad - btn_w,
@@ -768,8 +814,8 @@ unsafe fn button(h: HWND, i: usize) {
     };
     match b.action.as_str() {
         "sync_now" => {
-            std::thread::spawn(info::sync_now);
-            SetTimer(h, TIMER_SOON, 3_000, None);
+            let l = crate::check_win::start(h);
+            set_check(h, Some(l));
         }
         // As the tray menu's entry: the WinUI 3 store where it runs, else the native window.
         "open_store" => {
@@ -903,6 +949,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 ID_HERE,
                 font,
             );
+            control(h, "STATIC", "", 0, 0, ID_SAID, font);
             control(
                 h,
                 "BUTTON",
@@ -1048,6 +1095,21 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             0
         }
         WM_TIMER => {
+            if wp == crate::check_win::TIMER {
+                if let Some(l) = crate::check_win::tick(h) {
+                    let over = !l.busy();
+                    set_check(h, Some(l));
+                    if over {
+                        refresh(h);
+                    }
+                }
+                return 0;
+            }
+            if wp == crate::check_win::TIMER_HIDE {
+                KillTimer(h, crate::check_win::TIMER_HIDE);
+                set_check(h, None);
+                return 0;
+            }
             if wp == TIMER_SOON {
                 KillTimer(h, TIMER_SOON);
             }
@@ -1101,6 +1163,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_DESTROY => {
             KillTimer(h, TIMER_REFRESH);
+            *CHECK.lock().unwrap_or_else(|e| e.into_inner()) = None;
             PostQuitMessage(0);
             0
         }

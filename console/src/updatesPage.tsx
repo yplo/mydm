@@ -15,6 +15,7 @@ import { fmtDate, fmtDateTime, t, tn } from "./i18n";
 import { AgentVersion } from "./onDevices";
 import { Picker } from "./picker";
 import { once } from "./knownPicker";
+import { useKeptFlag } from "./place";
 
 interface Release {
   version: string;
@@ -654,7 +655,7 @@ function GroupsSection({ ov, groups, busy, run }: { ov: Overview; groups: Group[
 function PackagesSection({ ov, busy, run }: { ov: Overview; busy: boolean; run: Run }) {
   const src = ov.source;
   const configured = !!ov.settings.source_url || src?.url === "bundle";
-  const [showReplaced, setShowReplaced] = useState(false);
+  const [showReplaced, setShowReplaced] = useKeptFlag("publisherPackages.replaced");
   const packages = showReplaced ? ov.packages : ov.packages.filter((p) => !isReplaced(p));
   return (
     <Section

@@ -686,7 +686,7 @@ pub fn resolve(
         version: version.to_string(),
         name: app.name.clone(),
         publisher: app.author.clone(),
-        description: app.summary.clone(),
+        description: crate::about::text(app.summary.as_deref(), app.description.as_deref()),
         installer,
         review,
         script: None,

@@ -48,8 +48,11 @@ public final class Backoff {
         cap = Math.max(cap, start);
         int shift = Math.min(Math.max(failures, 1) - 1, 40);
         double base = Math.min((double) cap, start * Math.pow(2, shift));
-        double jitter = 0.8 + 0.4 * clamp(unit);
-        return Math.max(1, Math.min(cap, Math.round(base * jitter)));
+        // Evenly between 0.8 and 1.2 times, cut at the cap before the choice: cutting the result
+        // would bring half of a fleet at its cap back in the same second.
+        double low = base * 0.8;
+        double high = Math.min(base * 1.2, (double) cap);
+        return Math.max(1, Math.min(cap, Math.round(low + (high - low) * clamp(unit))));
     }
 
     /**

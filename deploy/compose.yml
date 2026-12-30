@@ -100,8 +100,11 @@ services:
       MDM_BACKUP_DIR: ${MDM_BACKUP_DIR:-/backups}
       MDM_BACKUP_WAL_DIR: /var/lib/mdm-wal
     ports:
-      - "8080:8080"
-      - "8081:8081"
+      # Plain HTTP, open to every address of this host unless you say otherwise. With a reverse proxy
+      # on this host, MDM_PUBLISH_CONSOLE=127.0.0.1:8080 in mdm.env keeps the console internal, and
+      # without network boot MDM_PUBLISH_HTTP=127.0.0.1:8081 does the same for 8081 (docs/PORTS.md).
+      - "${MDM_PUBLISH_CONSOLE:-8080}:8080"
+      - "${MDM_PUBLISH_HTTP:-8081}:8081"
       - "8883:8883"
       - "8443:8443"
       # - "8444:8444" # MDM_SSO_DEVICE_LISTEN

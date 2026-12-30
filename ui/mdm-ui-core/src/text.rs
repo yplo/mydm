@@ -9,8 +9,8 @@ use chrono::{DateTime, Utc};
 use mdm_core::admin_access::{GrantState, RemovedReason};
 use mdm_core::app_control::{BlockedItem, BlockedList, RequestState, RequestStatus};
 use mdm_core::local::{
-    setting_title, AdminAccess, Compliance, InstallPhase, SettingStatus, Status, StoreApp,
-    StoreRestart, StoreState,
+    setting_title, AdminAccess, Compliance, SettingStatus, Status, StoreApp, StoreRestart,
+    StoreState,
 };
 use mdm_core::policy::SettingState;
 
@@ -23,6 +23,12 @@ pub enum Tone {
     Off,
 }
 
+/// A round runs and hasn't read policy and app list yet. After that it may install for minutes,
+/// which the apps say themselves. An older agent only says that a round runs.
+pub fn checking(s: &Status) -> bool {
+    s.syncing && s.round.as_ref().is_none_or(|r| r.checked_at.is_none())
+}
+
 /// One-line summary for the tooltip and the top of the menu.
 pub fn headline(s: Option<&Status>) -> (String, Tone) {
     let Some(s) = s else {
@@ -31,8 +37,8 @@ pub fn headline(s: Option<&Status>) -> (String, Tone) {
     if !s.enrolled {
         return (tr("This device isn't enrolled"), Tone::Off);
     }
-    if s.syncing {
-        return (tr("Syncing with your organization…"), Tone::Busy);
+    if checking(s) {
+        return (tr("Checking for changes…"), Tone::Busy);
     }
     if s.reenrollment_needed.is_some() {
         return (tr("Re-enrollment needed"), Tone::Attention);
@@ -603,10 +609,7 @@ pub fn store_line(a: &StoreApp) -> String {
         StoreState::Available => tr("Install"),
         StoreState::Installed => tr("Installed"),
         StoreState::UpdateAvailable => tr("Update"),
-        StoreState::Installing => match a.progress.as_ref().and_then(|p| p.percent()) {
-            Some(p) if p < 100 => trf("Installing… {percent} %", &[("percent", &p)]),
-            _ => tr("Installing…"),
-        },
+        StoreState::Installing => crate::step::of(a, &format_size).full(),
         StoreState::Failed => tr("Didn't install, try again"),
         StoreState::Unknown => tr("Not available"),
     };
@@ -725,7 +728,7 @@ pub fn restart_notice(a: &StoreApp) -> (String, String) {
 }
 
 /// A size the way GLib's `g_format_size` writes it (decimal units, one decimal place): "45.2 MB".
-/// Windows passes its own formatter (`StrFormatByteSizeEx`) to [`install_progress`] instead.
+/// Windows passes its own formatter (`StrFormatByteSizeEx`) to [`crate::step::of`] instead.
 pub fn format_size(bytes: u64) -> String {
     if bytes < 1000 {
         return trn(bytes as i64, "{n} byte", "{n} bytes", &[]);
@@ -738,42 +741,6 @@ pub fn format_size(bytes: u64) -> String {
         i += 1;
     }
     format!("{v:.1} {}", units[i])
-}
-
-/// A store install as a progress notification (PLAN.md, "Progress and notifications on devices"):
-/// title, what is happening now ("Downloading: 45.2 MB of 120.0 MB"), and the percent for the bar
-/// (`None` = indeterminate: waiting, or the size isn't known, or an older agent that sends no
-/// progress).
-pub fn install_progress(
-    a: &StoreApp,
-    size: &dyn Fn(u64) -> String,
-) -> (String, String, Option<u8>) {
-    let name = match &a.version {
-        Some(v) => format!("{} {v}", a.name),
-        None => a.name.clone(),
-    };
-    let title = trf("Installing {name}", &[("name", &name)]);
-    let Some(p) = a.progress.as_ref() else {
-        return (title, tr("Getting ready"), None);
-    };
-    let line = match p.phase {
-        InstallPhase::Queued => tr("Waiting to start"),
-        InstallPhase::Downloading => match p.total_bytes {
-            Some(t) => trf(
-                "Downloading: {done} of {total}",
-                &[("done", &size(p.done_bytes)), ("total", &size(t))],
-            ),
-            None => trf("Downloading: {done}", &[("done", &size(p.done_bytes))]),
-        },
-        InstallPhase::Verifying => tr("Checking the download"),
-        InstallPhase::Installing => tr("Running the installer"),
-        InstallPhase::Unknown => tr("Getting ready"),
-    };
-    let pct = match p.phase {
-        InstallPhase::Downloading => p.percent(),
-        _ => None,
-    };
-    (title, line, pct)
 }
 
 /// Whether choosing the entry asks for an install.
@@ -1022,38 +989,21 @@ pub(crate) mod tests {
         assert_eq!(store_line(&a), "7-Zip 24.08: Install");
         assert!(store_can_install(&a));
         a.state = StoreState::Installing;
-        assert_eq!(store_line(&a), "7-Zip 24.08: Installing…");
+        assert_eq!(store_line(&a), "7-Zip 24.08: Getting ready");
         a.restart = Some(StoreRestart::Finish);
         assert_eq!(store_line(&a), "7-Zip 24.08: Restart to finish");
         assert!(!store_can_install(&a));
         a.restart = None;
         assert!(!store_can_install(&a));
-        assert_eq!(
-            install_progress(&a, &format_size),
-            (
-                "Installing 7-Zip 24.08".into(),
-                "Getting ready".into(),
-                None
-            )
-        );
         a.progress = Some(mdm_core::local::InstallProgress {
-            phase: InstallPhase::Downloading,
+            phase: mdm_core::local::InstallPhase::Downloading,
             done_bytes: 45_200_000,
             total_bytes: Some(120_000_000),
+            ..Default::default()
         });
-        assert_eq!(store_line(&a), "7-Zip 24.08: Installing… 37 %");
         assert_eq!(
-            install_progress(&a, &format_size),
-            (
-                "Installing 7-Zip 24.08".into(),
-                "Downloading: 45.2 MB of 120.0 MB".into(),
-                Some(37)
-            )
-        );
-        a.progress.as_mut().unwrap().phase = InstallPhase::Installing;
-        assert_eq!(
-            install_progress(&a, &format_size).1,
-            "Running the installer"
+            store_line(&a),
+            "7-Zip 24.08: Downloading: 45.2 MB of 120.0 MB (37 %)"
         );
         assert_eq!(format_size(999), "999 bytes");
         assert_eq!(format_size(1_500), "1.5 kB");

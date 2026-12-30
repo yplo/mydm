@@ -4,12 +4,13 @@
 //! A signer: its certificate, the chain sent with it, and its private key (ECDSA P-256 or RSA).
 
 use crate::{der, Error};
-use sha2::{Digest, Sha256};
 
 /// Private key of a code-signing or time-stamping certificate.
 pub enum SignKey {
     P256(p256::ecdsa::SigningKey),
-    Rsa(Box<rsa::RsaPrivateKey>),
+    /// `ring`, not the `rsa` crate: its signing time doesn't depend on the key
+    /// (RUSTSEC-2023-0071), and the time-stamping address answers strangers.
+    Rsa(Box<ring::rsa::KeyPair>),
 }
 
 impl SignKey {
@@ -19,7 +20,7 @@ impl SignKey {
         if let Ok(k) = p256::ecdsa::SigningKey::from_pkcs8_der(der) {
             return Ok(SignKey::P256(k));
         }
-        if let Ok(k) = <rsa::RsaPrivateKey as rsa::pkcs8::DecodePrivateKey>::from_pkcs8_der(der) {
+        if let Ok(k) = ring::rsa::KeyPair::from_pkcs8(der) {
             return Ok(SignKey::Rsa(Box::new(k)));
         }
         Err(Error::Key(
@@ -36,9 +37,11 @@ impl SignKey {
                 Ok(sig.as_bytes().to_vec())
             }
             SignKey::Rsa(k) => {
-                let digest = Sha256::digest(msg);
-                k.sign(rsa::Pkcs1v15Sign::new::<Sha256>(), &digest)
-                    .map_err(|e| Error::Key(e.to_string()))
+                let mut sig = vec![0; k.public().modulus_len()];
+                let rng = ring::rand::SystemRandom::new();
+                k.sign(&ring::signature::RSA_PKCS1_SHA256, &rng, msg, &mut sig)
+                    .map_err(|_| Error::Key("signing with the RSA key failed".into()))?;
+                Ok(sig)
             }
         }
     }

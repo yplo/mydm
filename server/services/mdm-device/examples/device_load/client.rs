@@ -423,6 +423,22 @@ impl Conn {
     }
 }
 
+/// Failed rounds in a row as the agent counts them: how many, and whether the last was a busy answer.
+#[derive(Clone, Copy, Default)]
+pub struct Failures {
+    pub count: u32,
+    pub busy: bool,
+}
+
+impl Failures {
+    pub fn add(&mut self, fail: &Fail) -> u32 {
+        let busy = matches!(fail, Fail::Busy(_));
+        self.count = backoff::count(self.count, self.busy, busy);
+        self.busy = busy;
+        self.count
+    }
+}
+
 /// Seconds until the next try after `failures` failed rounds in a row, as the agent counts them
 /// (`mdm_core::backoff`): its own backoff, or what a busy server names if that is longer. `units`
 /// are random numbers in `[0, 1)`.
@@ -937,11 +953,11 @@ mod tests {
         let lost = Fail::Lost("x".into());
         assert_eq!(wait_after(&lost, 1, (0.5, 0.0)), 60);
         assert_eq!(wait_after(&lost, 3, (0.5, 0.0)), 240);
-        assert_eq!(wait_after(&lost, 20, (0.9, 0.0)), 900);
+        assert_eq!(wait_after(&lost, 20, (0.5, 0.0)), 810);
         // A busy server's number wins over a shorter backoff, spread by up to 20 %.
         assert_eq!(wait_after(&Fail::Busy(120), 1, (0.5, 0.0)), 120);
         assert_eq!(wait_after(&Fail::Busy(120), 1, (0.5, 0.5)), 132);
-        assert_eq!(wait_after(&Fail::Busy(120), 5, (0.5, 0.0)), 900);
+        assert_eq!(wait_after(&Fail::Busy(120), 5, (0.5, 0.0)), 810);
     }
 
     #[test]

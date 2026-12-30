@@ -95,6 +95,7 @@ namespace MyDMStore
         nav.Content(scroll);
         scroll.Content(Words(L"…", L"MyBodyDim"));
 
+        checker.over = [this](std::wstring const&, bool) { Load(); };
         refresh.Interval(std::chrono::seconds(10));
         refresh.Tick([this](auto&&, auto&&) { Load(); });
         refresh.Start();
@@ -296,11 +297,18 @@ namespace MyDMStore
         bar.Orientation(Orientation::Horizontal);
         bar.Spacing(8);
         bar.VerticalAlignment(VerticalAlignment::Center);
+        bool checks = false;
         for (auto const& bv : Arr(tab, L"buttons"))
         {
             if (bv.ValueType() != JsonValueType::Object)
                 continue;
             auto b = bv.GetObject();
+            if (Str(b, L"action") == L"sync_now")
+            {
+                bar.Children().Append(checker.Button(Str(b, L"label"), bar.Children().Size() == 0));
+                checks = true;
+                continue;
+            }
             Button btn;
             btn.Content(box_value(Str(b, L"label")));
             if (bar.Children().Size() == 0)
@@ -332,7 +340,7 @@ namespace MyDMStore
         if (bar.Children().Size() > 0)
         {
             // Under the headline: German and Malay buttons don't fit beside a long one.
-            for (int i = 0; i < 2; i++)
+            for (int i = 0; i < 3; i++)
             {
                 RowDefinition r;
                 r.Height(GridLengthHelper::Auto());
@@ -341,6 +349,14 @@ namespace MyDMStore
             Grid::SetRow(bar, 1);
             Grid::SetColumn(bar, 1);
             g.Children().Append(bar);
+        }
+        // How the check goes, below its button.
+        if (checks)
+        {
+            auto line = checker.Line();
+            Grid::SetRow(line, 2);
+            Grid::SetColumn(line, 1);
+            g.Children().Append(line);
         }
         return Card(g, 20);
     }
@@ -498,7 +514,7 @@ namespace MyDMStore
             co_return;
         }
         bool choose = action.rfind(L"choose:", 0) == 0 && SafePart(action);
-        if (action != L"sync_now" && action != L"apply_now" && !choose)
+        if (action != L"apply_now" && !choose)
             co_return;
         apartment_context ui;
         co_await resume_background();

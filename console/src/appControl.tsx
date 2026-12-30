@@ -18,6 +18,7 @@ import { ApprovedFiles } from "./allowedFiles";
 import { pickRows, SelectionBar, type Picked } from "./selection";
 import { batches } from "./versionDecision";
 import { LearntVersions, TraceRuleFields, type TraceRule } from "./traceLearning";
+import { useKept, useKeptFlag, useKeptNumber } from "./place";
 
 // ---------------------------------------------------------------------------------------------
 // Types (as /api/v1 sends them)
@@ -443,7 +444,7 @@ function ListEditor({ id, go }: { id: string; go: (r: string) => void }) {
 
 function Entries({ list, entries, onChange }: { list: AppList; entries: EntryRow[]; onChange: (m: Flash) => void }) {
   // Category: the catalog category of the tracked app an entry came from; others count as Other.
-  const [category, setCategory] = useState("");
+  const [category, setCategory] = useKept("appListEntries.category", "");
   const categoryOf = (e: EntryRow) => appCategoryKey(e.category);
   const categories = entries.some((e) => categoryOf(e)) ? categoryCounts(entries, categoryOf, appCategoryLabel(entries, (e) => e.category)) : [];
   const shown = ofCategory(entries, categories.length > 0 ? category : "", categoryOf);
@@ -546,8 +547,8 @@ function Entries({ list, entries, onChange }: { list: AppList; entries: EntryRow
 }
 
 function Suggestions({ list, onChange }: { list: AppList; onChange: (m: Flash) => void }) {
-  const [days, setDays] = useState(14);
-  const [hideDecided, setHideDecided] = useState(true);
+  const [days, setDays] = useKeptNumber("appSuggestions.days", 14, [1, 7, 14, 30, 90]);
+  const [hideDecided, setHideDecided] = useKeptFlag("appSuggestions.undecided", true);
   const [data, err, reload] = useLoad<{ training_devices: number; suggestions: Suggestion[] }>(`/app-control/suggest?list_id=${list.id}&days=${days}`, [days]);
   const [picked, setPicked] = useState<Picked<Suggestion>>(new Map());
   const rows = (data?.suggestions ?? []).filter((s) => !hideDecided || (s.state === "pending" && !s.on_list));
@@ -967,7 +968,7 @@ function quietWhy(why: string): string {
 }
 
 function QuietReporting({ go }: { go: (r: string) => void }) {
-  const [days, setDays] = useState(30);
+  const [days, setDays] = useKeptNumber("quietReporting.days", 30, [7, 30, 90]);
   const [data, err] = useLoad<{ rules: QuietRule[]; groups: QuietGroup[] }>(`/app-control/quiet?days=${days}`, [days]);
   return (
     <Section
@@ -1134,7 +1135,7 @@ function EventTable({ rows, go, showDevice }: { rows: EventRow[]; go?: (r: strin
 }
 
 function Events({ go }: { go: (r: string) => void }) {
-  const [kind, setKind] = useState("");
+  const [kind, setKind] = useKept("appEvents.kind", "", ["", ...Object.keys(KINDS)]);
   const [rows, err] = useLoad<EventRow[]>(`/app-control/events?limit=200${kind ? `&kind=${kind}` : ""}`, [kind]);
   return (
     <Section

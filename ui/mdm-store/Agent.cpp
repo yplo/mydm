@@ -117,7 +117,10 @@ namespace MyDMStore
         return r;
     }
 
-    std::string RunTray(std::wstring const& args)
+    namespace
+    {
+    // Runs the tray; `more` gets what it prints, as it comes.
+    void ReadTray(std::wstring const& args, std::function<void(char const*, size_t)> const& more)
     {
         wchar_t exe[MAX_PATH];
         DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
@@ -127,11 +130,11 @@ namespace MyDMStore
             dir = dir.substr(0, dir.find_last_of(L'\\'));
         std::wstring tray = dir + L"\\mydm-tray.exe";
         if (GetFileAttributesW(tray.c_str()) == INVALID_FILE_ATTRIBUTES)
-            return {};
+            return;
         SECURITY_ATTRIBUTES sa{ sizeof(sa), nullptr, TRUE };
         HANDLE rd = nullptr, wr = nullptr;
         if (!CreatePipe(&rd, &wr, &sa, 0))
-            return {};
+            return;
         SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
         STARTUPINFOW si{ sizeof(si) };
         si.dwFlags = STARTF_USESTDHANDLES;
@@ -145,18 +148,34 @@ namespace MyDMStore
         if (!started)
         {
             CloseHandle(rd);
-            return {};
+            return;
         }
-        std::string out;
         char buf[8192];
         DWORD got = 0;
         while (ReadFile(rd, buf, sizeof(buf), &got, nullptr) && got > 0)
-            out.append(buf, got);
+            more(buf, got);
         WaitForSingleObject(pi.hProcess, 5000);
         CloseHandle(pi.hProcess);
         CloseHandle(pi.hThread);
         CloseHandle(rd);
+    }
+    }
+
+    std::string RunTray(std::wstring const& args)
+    {
+        std::string out;
+        ReadTray(args, [&](char const* data, size_t n) { out.append(data, n); });
         return out;
+    }
+
+    void FollowTray(std::wstring const& args, std::function<void(std::string const&)> const& line)
+    {
+        std::string rest;
+        ReadTray(args, [&](char const* data, size_t n) {
+            rest.append(data, n);
+            for (size_t at; (at = rest.find('\n')) != std::string::npos; rest.erase(0, at + 1))
+                line(rest.substr(0, at));
+        });
     }
 
     std::wstring FromUtf8(std::string const& s)

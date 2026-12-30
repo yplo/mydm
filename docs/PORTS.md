@@ -9,6 +9,7 @@ Which ports MyDM uses, how to open only the PXE, HTTPS and MQTT ports, how to mo
 - [Only PXE, HTTPS and MQTT](#only-pxe-https-and-mqtt)
   - [What works](#what-works)
   - [Setting it up](#setting-it-up)
+  - [Keep the plain HTTP ports to the server itself](#keep-the-plain-http-ports-to-the-server-itself)
   - [First run and web admin over HTTPS](#first-run-and-web-admin-over-https)
 - [Custom ports](#custom-ports)
 - [When a port is closed](#when-a-port-is-closed)
@@ -127,6 +128,17 @@ These steps use Nginx Proxy Manager and `deploy/compose.yml`.
 6. Open `https://mdm.example.org` and go through the [first run](FIRST-RUN.md#the-first-run-wizard). The devices' address starts to work once [Key setup](FIRST-RUN.md#key-setup) has made the certificates.
 
 **A way in when the proxy is down:** add `"127.0.0.1:8080:8080"` to the ports. Only the server itself can then open `http://localhost:8080`, for example through an SSH tunnel.
+
+### Keep the plain HTTP ports to the server itself
+
+`deploy/compose.yml` publishes 8080 and 8081 on every address of the host, because an installation without a proxy needs that. When the proxy runs on the same host and connects to `127.0.0.1`, add these lines to `deploy/mdm.env` and run `docker compose up -d` again:
+
+```sh
+MDM_PUBLISH_CONSOLE=127.0.0.1:8080
+MDM_PUBLISH_HTTP=127.0.0.1:8081   # leave this one out if machines boot from the network
+```
+
+Check first that nothing uses the old addresses: devices enrolled with `http://<host>:8081` as the bootstrap address still download from there. A proxy that runs in a container can't reach the host's `127.0.0.1`: use the shared network above instead. MyDM's agent opens no port that other machines can reach. To see and close the ports of your devices, read [Listening ports](LISTENING-PORTS.md).
 
 ### First run and web admin over HTTPS
 

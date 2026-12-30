@@ -1080,6 +1080,7 @@ fn split_args(
             | Format::Alpine
             | Format::Freebsd
             | Format::Chart
+            | Format::Image
             | Format::Unknown => args.push(w),
         }
     }
@@ -1113,7 +1114,7 @@ pub fn convert<R>(pkg: &Package<R>, arch64: bool) -> Resolved {
         version: n.version.clone(),
         name: n.title.clone().or_else(|| Some(n.id.clone())),
         publisher: n.authors.clone(),
-        description: n.summary.clone().or_else(|| n.description.clone()),
+        description: crate::about::text(n.summary.as_deref(), n.description.as_deref()),
         installer: None,
         review: vec![],
         script: pkg.script.clone(),

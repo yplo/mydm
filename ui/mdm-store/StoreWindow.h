@@ -3,7 +3,7 @@
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // The store window: search, state filters with counts, categories, one page of apps at a time,
 // what was installed, updated and removed in the last year, and, where the admin allows it,
-// unapproved apps to request. Mirrors the web store
+// unapproved apps to request. An app opens its details with the whole description. Mirrors the web store
 // (ui/mdm-tray/src/store/store.js) so both look and behave the same.
 #pragma once
 #include "pch.h"
@@ -28,13 +28,18 @@ namespace MyDMStore
         winrt::Microsoft::UI::Xaml::UIElement About();
         void Banner(std::wstring const& text, bool bad);
         void HideBanner();
+        void LookAgain(bool soon);
         void DrawSide(JsonObject const* store);
         void Pager(int64_t total);
-        winrt::fire_and_forget Load();
+        winrt::fire_and_forget Load(bool quiet = false);
         // What a card says, whichever view draws it.
         struct Entry
         {
             std::wstring picture, name, meta, about;
+            // The app itself, its publisher, category, version, home page and source, for its details.
+            JsonObject app{ nullptr };
+            bool unapproved = false;
+            std::wstring publisher, category, version, website, source;
             // How the app stands, with what follows from it (progress, a note), and in one line.
             winrt::Microsoft::UI::Xaml::Controls::StackPanel state;
             std::wstring line;
@@ -44,8 +49,16 @@ namespace MyDMStore
         UIElement IconCard(Entry const& e);
         UIElement TileCard(Entry const& e);
         UIElement RowCard(Entry const& e, bool details);
-        UIElement AppCard(JsonObject const& app);
-        UIElement CatalogCard(JsonObject const& item);
+        Entry AppEntry(JsonObject const& app);
+        Entry CatalogEntry(JsonObject const& item);
+        // Clicking a card, and its name with the keyboard, open the app's details.
+        winrt::Microsoft::UI::Xaml::Controls::Button Name(Entry const& e, std::wstring const& style, int lines, bool centred);
+        void Opens(winrt::Microsoft::UI::Xaml::Controls::Border const& card, Entry const& e);
+        void Open(JsonObject const& app, bool unapproved);
+        void Close();
+        void ShowDetails(bool on);
+        void DrawDetails(Entry const& e);
+        winrt::fire_and_forget LoadDetails(int id, bool quiet);
         winrt::fire_and_forget LoadHistory(int id);
         std::wstring UpdateKind(std::wstring const& kind);
         UIElement HistoryRow(JsonObject const& entry, std::wstring const& time);
@@ -70,7 +83,20 @@ namespace MyDMStore
         winrt::Microsoft::UI::Xaml::Controls::DropDownButton viewButton{ nullptr };
         winrt::Microsoft::UI::Xaml::DispatcherTimer poll;
         winrt::Microsoft::UI::Xaml::DispatcherTimer typing;
+        // What the list was drawn from: a look by itself draws again only when it changed.
+        std::wstring seen;
         Pictures pictures;
+        Checker checker;
+        winrt::Microsoft::UI::Xaml::Controls::TitleBar bar{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::Grid head;
+        winrt::Microsoft::UI::Xaml::Controls::StackPanel page, details;
+        // The app whose details are open, by its key, and what is drawn of it.
+        std::wstring opened, drawn;
+        JsonObject openedApp{ nullptr };
+        bool openedUnapproved = false;
+        winrt::Microsoft::UI::Xaml::Controls::Grid standing{ nullptr };
+        // The card that gets the keyboard back, and the app the command line asks to open.
+        std::wstring returnTo, openFirst;
         // The navigation as last drawn, and whether it is being drawn (its selection is ours then).
         std::wstring side;
         bool drawing = false;

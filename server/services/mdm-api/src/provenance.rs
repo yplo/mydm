@@ -89,14 +89,14 @@ pub struct Chains {
 
 /// One installed app: the device, and the device's trace or what its app list says.
 #[derive(FromRow)]
-struct Row {
-    device_id: Uuid,
-    hostname: Option<String>,
-    trace: Option<Value>,
-    app_key: Option<String>,
-    name: Option<String>,
-    version: Option<String>,
-    catalog_app_id: Option<Uuid>,
+pub(crate) struct Row {
+    pub device_id: Uuid,
+    pub hostname: Option<String>,
+    pub trace: Option<Value>,
+    pub app_key: Option<String>,
+    pub name: Option<String>,
+    pub version: Option<String>,
+    pub catalog_app_id: Option<Uuid>,
 }
 
 /// The package MyDM installed; after another program updated the app, the one before that.
@@ -116,7 +116,8 @@ fn policy(t: &Trace) -> Option<&PolicySource> {
     }
 }
 
-async fn build(st: &AppState, rows: Vec<Row>) -> ApiResult<Vec<Chain>> {
+/// Adds what the server knows to each row, in the order given.
+pub(crate) async fn build(st: &AppState, rows: Vec<Row>) -> ApiResult<Vec<Chain>> {
     let mut items: Vec<Chain> = rows
         .into_iter()
         .map(|r| {
@@ -231,6 +232,20 @@ async fn build(st: &AppState, rows: Vec<Row>) -> ApiResult<Vec<Chain>> {
     Ok(items)
 }
 
+/// `404` for an app the catalog doesn't have.
+pub(crate) async fn app_known(st: &AppState, id: Uuid) -> ApiResult<()> {
+    let known: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM apps WHERE tenant_id = $1 AND id = $2)")
+            .bind(st.tenant_id)
+            .bind(id)
+            .fetch_one(&st.pool)
+            .await?;
+    if !known {
+        return Err(ApiError::NotFound);
+    }
+    Ok(())
+}
+
 /// `GET /api/v1/devices/{id}/app-provenance`: how each app got onto the device, the apps MyDM
 /// installed first.
 pub async fn device(State(st): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Json<Chains>> {
@@ -283,22 +298,14 @@ pub struct AppQuery {
 }
 
 /// `GET /api/v1/apps/{id}/provenance`: how a catalog app got onto the devices MyDM installed it on
-/// (those the caller may see), also where the app was updated by something else since; the newest
+/// (those the caller may see), one entry per device; `/provenance/paths` has one per way. Also where the app was updated by something else since; the newest
 /// reports first.
 pub async fn app(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
     Query(q): Query<AppQuery>,
 ) -> ApiResult<Json<Chains>> {
-    let known: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM apps WHERE tenant_id = $1 AND id = $2)")
-            .bind(st.tenant_id)
-            .bind(id)
-            .fetch_one(&st.pool)
-            .await?;
-    if !known {
-        return Err(ApiError::NotFound);
-    }
+    app_known(&st, id).await?;
     let limit = page_limit(q.limit);
     let mut rows: Vec<Row> = sqlx::query_as(&format!(
         "SELECT device_id, hostname, trace, app_key, name, version, catalog_app_id FROM (
@@ -443,15 +450,7 @@ pub async fn usual_origin(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> ApiResult<Json<UsualOrigin>> {
-    let known: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM apps WHERE tenant_id = $1 AND id = $2)")
-            .bind(st.tenant_id)
-            .bind(id)
-            .fetch_one(&st.pool)
-            .await?;
-    if !known {
-        return Err(ApiError::NotFound);
-    }
+    app_known(&st, id).await?;
     let percent = st
         .settings
         .get(&st.pool, st.tenant_id)

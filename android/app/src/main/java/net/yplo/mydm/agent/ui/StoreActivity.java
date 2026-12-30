@@ -27,6 +27,8 @@ import android.widget.TextView;
 import com.github.openjson.JSONArray;
 import com.github.openjson.JSONObject;
 import com.google.android.material.appbar.MaterialToolbar;
+import com.google.android.material.bottomsheet.BottomSheetBehavior;
+import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.chip.Chip;
@@ -41,9 +43,11 @@ import net.yplo.mydm.agent.AdminReceiver;
 import net.yplo.mydm.agent.AgentStore;
 import net.yplo.mydm.agent.R;
 import net.yplo.mydm.agent.backend.AppInstaller;
+import net.yplo.mydm.agent.backend.StoreAppDetails;
 import net.yplo.mydm.agent.backend.StoreHistory;
 import net.yplo.mydm.agent.backend.WebAppShortcuts;
 import net.yplo.mydm.agent.net.HttpClient;
+import net.yplo.mydm.core.AppDetails;
 import net.yplo.mydm.core.InstallHistory;
 import net.yplo.mydm.core.PolicyMerge;
 import net.yplo.mydm.core.StoreIcons;
@@ -58,6 +62,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 
 /**
  * The app store (PLAN.md, "App lifecycle and internal app store": full-screen store): every app the
@@ -72,7 +77,8 @@ import java.util.Set;
  * at a time; they can only be requested ({@code POST /device/v1/store/requests}).
  *
  * <p>Material 3: search field, filter chips, a category chip and one card per app in a grid whose
- * column count follows the window size ({@code @integer/store_columns}).
+ * column count follows the window size ({@code @integer/store_columns}). A card shows two lines of the
+ * app's description; tapping it opens the whole text in a sheet, with the same button.
  */
 public final class StoreActivity extends AgentActivity {
     /** Extra: the web app to ask the launcher for as soon as the screen is in front. */
@@ -91,11 +97,16 @@ public final class StoreActivity extends AgentActivity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final List<Object> rows = new ArrayList<>();
     private final Set<String> installing = new HashSet<>();
+    /** The buttons that say what an install does now, by package. */
+    private final Map<MaterialButton, String> steps = new WeakHashMap<>();
     private TextInputEditText search;
     private ChipGroup filters;
     private Chip categories;
     private MaterialSwitch unapproved;
     private TextView note;
+    /** How Refresh goes, and its entry in the top bar. */
+    private CheckLine check;
+    private android.view.MenuItem refreshItem;
     private TextView empty;
     private MaterialButton more;
     private GridView grid;
@@ -107,6 +118,11 @@ public final class StoreActivity extends AgentActivity {
     private boolean showHistory;
     private int catalogTotal;
     private int catalogGen;
+    /** The descriptions the phone holds ({@link AppDetails}). */
+    private JSONObject described = new JSONObject();
+    /** The open details of an app, and how to draw them again. */
+    private BottomSheetDialog sheet;
+    private Runnable drawSheet;
     /** The kept icon of each app the history may tell of: package to SHA-256. */
     private java.util.Map<String, String> historyIcons = java.util.Collections.emptyMap();
     /** Decoded icons of offered apps by SHA-256: rows are made again on every scroll. */
@@ -139,6 +155,8 @@ public final class StoreActivity extends AgentActivity {
             refresh();
         });
         note = findViewById(R.id.note);
+        check = new CheckLine(this, this::checked);
+        ((LinearLayout) note.getParent()).addView(check, ((LinearLayout) note.getParent()).indexOfChild(note));
         empty = findViewById(R.id.empty);
         more = findViewById(R.id.more);
         more.setOnClickListener(v -> loadCatalog(false));
@@ -172,6 +190,12 @@ public final class StoreActivity extends AgentActivity {
     private void drawPause() {
         MaterialToolbar bar = findViewById(R.id.toolbar);
         bar.getMenu().clear();
+        refreshItem = bar.getMenu().add(R.string.store_refresh).setIcon(R.drawable.ic_refresh).setEnabled(!check.busy());
+        refreshItem.setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_ALWAYS);
+        refreshItem.setOnMenuItemClickListener(i -> {
+            check.press();
+            return true;
+        });
         boolean kiosk = net.yplo.mydm.agent.backend.DownloadGate.inKiosk(this);
         String c = net.yplo.mydm.agent.backend.DownloadGate.pauseControl(this, kiosk);
         if (net.yplo.mydm.core.DownloadRules.CONTROL_RESUME.equals(c)) {
@@ -187,6 +211,16 @@ public final class StoreActivity extends AgentActivity {
         }
     }
 
+    /** The check for changes began or ended: once the policy is read, the list comes again. */
+    private void checked() {
+        if (refreshItem != null) refreshItem.setEnabled(!check.busy());
+        if (check.busy()) return;
+        all = available();
+        fetchIcons();
+        fetchDetails();
+        refresh();
+    }
+
     /** The person paused or resumed: redraw, and time the redraw at the new pause's end. */
     private void pauseChanged() {
         drawPause();
@@ -196,8 +230,10 @@ public final class StoreActivity extends AgentActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        InstallNotifications.watch(() -> runOnUiThread(this::stepsChanged));
         all = available();
         fetchIcons();
+        fetchDetails();
         drawPause();
         pauseWatch.start();
         JSONObject agentUi = StatusActivity.agentUi(AgentStore.get(this));
@@ -206,6 +242,7 @@ public final class StoreActivity extends AgentActivity {
         if (!allowed) showUnapproved = false;
         unapproved.setChecked(showUnapproved);
         refresh();
+        check.resume();
         String add = getIntent().getStringExtra(ADD_WEB_APP);
         if (add != null) {
             getIntent().removeExtra(ADD_WEB_APP);
@@ -224,7 +261,9 @@ public final class StoreActivity extends AgentActivity {
     @Override
     protected void onPause() {
         super.onPause();
+        InstallNotifications.watch(null);
         unregisterReceiver(packages);
+        check.pause();
         pauseWatch.stop();
     }
 
@@ -247,6 +286,7 @@ public final class StoreActivity extends AgentActivity {
      */
     private List<StoreList.Item> available() {
         List<StoreList.Item> out = new ArrayList<>();
+        described = StoreAppDetails.held(this);
         AgentStore store = AgentStore.get(this);
         PolicyMerge.Result m = StatusActivity.held(store);
         if (m == null) return out;
@@ -287,10 +327,44 @@ public final class StoreActivity extends AgentActivity {
             long offered = mdm == null ? -1 : mdm.optLong("versionCode", -1);
             boolean installed = have >= 0;
             boolean update = installed && !fromPlay && offered > have;
+            // "Do nothing" where the app isn't there (contract §81).
+            if (!installed && net.yplo.mydm.core.AppChoices.hiddenWhenMissing(v)) continue;
+            // An update people start themselves gets its button, also for an app the organization installs.
+            boolean managed = required(v) && !(update && net.yplo.mydm.core.AppChoices.step(v, have) == net.yplo.mydm.core.AppChoices.Step.PEOPLE_UPDATE);
             String category = mdm == null ? null : mdm.optString("category", null);
-            out.add(new StoreList.Item(pkg, AppInstaller.displayName(this, v).toString(), category, installed, update, d, pkg).required(required(v)));
+            AppDetails about = about(v);
+            if (category == null || category.trim().isEmpty()) category = about.category;
+            out.add(new StoreList.Item(pkg, AppInstaller.displayName(this, v).toString(), category, installed, update, d,
+                    pkg, about.publisher, about.description).required(managed));
         }
         return out;
+    }
+
+    private AppDetails about(JSONObject setting) {
+        JSONObject mdm = setting.optJSONObject("mdm");
+        return AppDetails.of(described, mdm == null ? null : mdm.optString("app_id", null));
+    }
+
+    /** Asks for the descriptions of the listed apps when it is time, and draws them once they are here. */
+    private void fetchDetails() {
+        Set<String> wanted = new java.util.TreeSet<>();
+        for (StoreList.Item it : all) {
+            JSONObject mdm = it.data instanceof JSONObject ? ((JSONObject) it.data).optJSONObject("mdm") : null;
+            String id = mdm == null ? "" : mdm.optString("app_id");
+            if (!id.isEmpty()) wanted.add(id);
+        }
+        android.content.Context app = getApplicationContext();
+        new Thread(() -> {
+            try {
+                if (!StoreAppDetails.refresh(app, http(), wanted)) return;
+                ui.post(() -> {
+                    all = available();
+                    if (!showUnapproved && !showHistory) refresh();
+                });
+            } catch (Exception e) {
+                // Not enrolled any more: the store shows what the policy says.
+            }
+        }).start();
     }
 
     private static boolean contains(JSONArray a, String s) {
@@ -301,6 +375,10 @@ public final class StoreActivity extends AgentActivity {
     private void refresh() {
         String q = search.getText().toString();
         StoreList.Page p = StoreList.page(all, q, category, filter, 0, Integer.MAX_VALUE);
+        if (StoreList.gone(p, category)) {
+            category = null;
+            p = StoreList.page(all, q, null, filter, 0, Integer.MAX_VALUE);
+        }
         drawFilters(p);
         drawCategories(p);
         if (showHistory) {
@@ -320,6 +398,7 @@ public final class StoreActivity extends AgentActivity {
         adapter.notifyDataSetChanged();
         empty.setVisibility(rows.isEmpty() ? View.VISIBLE : View.GONE);
         empty.setText(all.isEmpty() ? R.string.store_none : R.string.store_no_match);
+        if (sheet != null && drawSheet != null) drawSheet.run();
     }
 
     /** What was installed, updated and removed in the last year (contract §72), newest first. */
@@ -388,7 +467,8 @@ public final class StoreActivity extends AgentActivity {
             return;
         }
         categories.setVisibility(View.VISIBLE);
-        categories.setText(category == null ? getString(R.string.store_all_categories) : category);
+        categories.setText(category == null ? getString(R.string.store_all_categories)
+                : StoreList.NO_CATEGORY.equals(category) ? getString(R.string.store_no_category) : category);
         categories.setOnClickListener(v -> {
             PopupMenu menu = new PopupMenu(this, categories);
             List<String> keys = new ArrayList<>();
@@ -397,6 +477,11 @@ public final class StoreActivity extends AgentActivity {
             for (Map.Entry<String, Integer> e : p.categories.entrySet()) {
                 menu.getMenu().add(0, keys.size(), keys.size(), e.getKey() + " (" + e.getValue() + ")");
                 keys.add(e.getKey());
+            }
+            // Last: the apps without a category, so that the numbers add up.
+            if (p.uncategorized >= 0) {
+                menu.getMenu().add(0, keys.size(), keys.size(), getString(R.string.store_no_category) + " (" + p.uncategorized + ")");
+                keys.add(StoreList.NO_CATEGORY);
             }
             menu.setOnMenuItemClickListener(item -> {
                 String want = keys.get(item.getItemId());
@@ -601,27 +686,50 @@ public final class StoreActivity extends AgentActivity {
         }).start();
     }
 
+    /** The first two lines of a description, as one run of text. */
+    private void addAbout(LinearLayout words, String description) {
+        if (description == null || description.isEmpty()) return;
+        TextView d = Ui.text(this, description.replaceAll("\\s+", " "), false);
+        d.setMaxLines(2);
+        d.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        words.addView(d);
+    }
+
+    private ImageView appIcon(StoreList.Item it) {
+        ImageView icon = new ImageView(this);
+        try {
+            icon.setImageDrawable(getPackageManager().getApplicationIcon(it.id));
+        } catch (PackageManager.NameNotFoundException e) {
+            // Not installed: the icon its policy names, else its category's.
+            setServerIcon(icon, net.yplo.mydm.core.AppIcons.ofApp((JSONObject) it.data), it.name, it.category);
+        }
+        return icon;
+    }
+
     private View appRow(StoreList.Item it) {
         if (it.data instanceof WebApps.App) return webAppRow(it);
         JSONObject v = (JSONObject) it.data;
         String pkg = it.id;
-        PackageManager pm = getPackageManager();
-        ImageView icon = new ImageView(this);
-        try {
-            icon.setImageDrawable(pm.getApplicationIcon(pkg));
-        } catch (PackageManager.NameNotFoundException e) {
-            // Not installed: the icon its policy names, else its category's.
-            setServerIcon(icon, net.yplo.mydm.core.AppIcons.ofApp(v), it.name, it.category);
-        }
-        boolean fromPlay = v.optBoolean(FROM_PLAY, false);
         LinearLayout words = Ui.column(this);
         TextView title = Ui.title(this, it.name);
         // A package name (app not installed yet) has no spaces to wrap at: keep it on one line.
         title.setMaxLines(pkg.contentEquals(it.name) ? 1 : 2);
         title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         words.addView(title);
-        String sub = it.category != null ? pkg + " · " + it.category : pkg;
-        if (!pkg.contentEquals(it.name) || it.category != null) words.addView(oneLine(Ui.text(this, sub, false)));
+        // The package name stays out of the list (owner, 30 Dec 2026): the details page has it.
+        if (it.category != null) words.addView(oneLine(Ui.text(this, it.category, false)));
+        addAbout(words, about(v).description);
+        addStanding(words, it);
+        View card = rowShell(words, appIcon(it), appAction(it));
+        card.setOnClickListener(x -> openApp(pkg));
+        return card;
+    }
+
+    /** Where an app comes from and how it stands. */
+    private void addStanding(LinearLayout words, StoreList.Item it) {
+        JSONObject v = (JSONObject) it.data;
+        String pkg = it.id;
+        boolean fromPlay = v.optBoolean(FROM_PLAY, false);
         if (fromPlay) words.addView(Ui.text(this, getString(R.string.store_from_play), false));
         if (it.update) words.addView(chip(Ui.stateChip(this, getString(R.string.store_update_available), Ui.Tone.ATTENTION)));
         boolean required = required(v);
@@ -636,11 +744,41 @@ public final class StoreActivity extends AgentActivity {
                 words.addView(Ui.text(this, notInstalled(failed.detail) + " · " + getString(R.string.store_retry_waiting), true));
             }
         }
-        Intent launch = pm.getLaunchIntentForPackage(pkg);
+    }
+
+    private static int stepWord(String pkg) {
+        InstallNotifications.Step s = InstallNotifications.step(pkg);
+        return s == null ? R.string.store_starting : s.button;
+    }
+
+    /** An install went on: say so on its buttons, and draw the list again when one began or ended. */
+    private void stepsChanged() {
+        boolean ended = false;
+        Set<String> said = new HashSet<>();
+        for (Map.Entry<MaterialButton, String> e : steps.entrySet()) {
+            String pkg = e.getValue();
+            if (InstallNotifications.step(pkg) == null) ended |= !installing.contains(pkg);
+            else e.getKey().setText(stepWord(pkg));
+            said.add(pkg);
+        }
+        if (!ended && said.containsAll(InstallNotifications.running())) return;
+        steps.clear();
+        all = available();
+        refresh();
+    }
+
+    /** The button of an app, or null when there is nothing to press. */
+    private MaterialButton appAction(StoreList.Item it) {
+        JSONObject v = (JSONObject) it.data;
+        String pkg = it.id;
+        boolean fromPlay = v.optBoolean(FROM_PLAY, false);
+        boolean required = required(v);
+        Intent launch = getPackageManager().getLaunchIntentForPackage(pkg);
         MaterialButton act = null;
-        if (installing.contains(pkg)) {
-            act = Ui.button(this, getString(R.string.store_installing), Ui.ButtonStyle.FILLED, 0);
+        if (installing.contains(pkg) || InstallNotifications.step(pkg) != null) {
+            act = Ui.button(this, getString(stepWord(pkg)), Ui.ButtonStyle.FILLED, 0);
             act.setEnabled(false);
+            steps.put(act, pkg);
         } else if (required ? it.installed : it.installed && !it.update) {
             act = Ui.button(this, getString(R.string.store_open), Ui.ButtonStyle.OUTLINED, 0);
             act.setEnabled(launch != null);
@@ -655,9 +793,117 @@ public final class StoreActivity extends AgentActivity {
         } else {
             act = Ui.button(this, getString(it.update ? R.string.store_update : R.string.store_install), Ui.ButtonStyle.FILLED, R.drawable.ic_download);
             MaterialButton b = act;
-            act.setOnClickListener(x -> install(v, pkg, b, words));
+            act.setOnClickListener(x -> install(v, pkg, b));
         }
-        return rowShell(words, icon, act);
+        return act;
+    }
+
+    private void openApp(String pkg) {
+        openSheet(() -> {
+            for (StoreList.Item it : all) {
+                if (!it.id.equals(pkg) || !(it.data instanceof JSONObject)) continue;
+                JSONObject v = (JSONObject) it.data;
+                AppDetails a = about(v);
+                LinearLayout words = Ui.column(this);
+                words.addView(Ui.headline(this, it.name));
+                if (a.publisher != null) words.addView(Ui.text(this, a.publisher, false));
+                addStanding(words, it);
+                return details(appIcon(it), words, appAction(it), a.description, new String[][] {
+                    {getString(R.string.store_category), it.category},
+                    {getString(R.string.store_version), version(v, pkg)},
+                    {getString(R.string.store_package), pkg},
+                    {getString(R.string.key_helpdesk_website), a.website},
+                });
+            }
+            return null;
+        });
+    }
+
+    /** The version the policy offers, else the installed one. */
+    private String version(JSONObject v, String pkg) {
+        JSONObject mdm = v.optJSONObject("mdm");
+        String offered = mdm == null ? "" : mdm.optString("version", mdm.optString("versionName"));
+        if (!offered.isEmpty()) return offered;
+        try {
+            return getPackageManager().getPackageInfo(pkg, 0).versionName;
+        } catch (PackageManager.NameNotFoundException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Details of an app in a sheet over the list. {@code draw} gives what is in it and is asked again
+     * when the list changes, so the state and the button stay right; null: the app is gone.
+     */
+    private void openSheet(java.util.function.Supplier<View> draw) {
+        if (sheet != null) sheet.dismiss();
+        BottomSheetDialog d = new BottomSheetDialog(this);
+        androidx.core.widget.NestedScrollView scroll = new androidx.core.widget.NestedScrollView(this);
+        drawSheet = () -> {
+            View v = draw.get();
+            if (v == null) {
+                d.dismiss();
+                return;
+            }
+            int at = scroll.getScrollY();
+            scroll.removeAllViews();
+            scroll.addView(v);
+            scroll.post(() -> scroll.scrollTo(0, at));
+        };
+        d.setContentView(scroll);
+        // The whole height at once: half a sheet would show half a description.
+        d.getBehavior().setSkipCollapsed(true);
+        d.getBehavior().setState(BottomSheetBehavior.STATE_EXPANDED);
+        d.setOnDismissListener(x -> {
+            if (sheet != d) return;
+            sheet = null;
+            drawSheet = null;
+        });
+        sheet = d;
+        drawSheet.run();
+        if (sheet == d) d.show();
+    }
+
+    private View details(ImageView icon, LinearLayout words, MaterialButton act, String description, String[][] facts) {
+        LinearLayout box = Ui.column(this);
+        int pad = Ui.dp(this, 24);
+        box.setPadding(pad, pad, pad, pad);
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        int size = Ui.dp(this, 72);
+        LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(size, size);
+        ip.rightMargin = Ui.dp(this, 16);
+        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        top.addView(icon, ip);
+        top.addView(words, Ui.weight(1));
+        box.addView(top);
+        if (act != null) {
+            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            bp.topMargin = Ui.dp(this, 16);
+            box.addView(act, bp);
+        }
+        if (description != null && !description.isEmpty()) {
+            // Plain text: nothing in it is a link or a style.
+            TextView t = Ui.text(this, description, true);
+            t.setTextIsSelectable(true);
+            t.setPadding(0, Ui.dp(this, 16), 0, Ui.dp(this, 8));
+            box.addView(t);
+        }
+        for (String[] f : facts) {
+            if (f[1] == null || f[1].isEmpty()) continue;
+            box.addView(Ui.keyValue(this, 0, f[0], f[1]));
+            if (!f[1].startsWith("https://")) continue;
+            MaterialButton open = Ui.button(this, getString(R.string.store_open_website), Ui.ButtonStyle.OUTLINED, R.drawable.ic_open_in_new);
+            open.setOnClickListener(x -> {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(f[1])));
+                } catch (android.content.ActivityNotFoundException e) {
+                    android.widget.Toast.makeText(this, R.string.web_app_no_browser, android.widget.Toast.LENGTH_LONG).show();
+                }
+            });
+            box.addView(open);
+        }
+        return box;
     }
 
     /** One change: the app, what happened to it with the versions, when, and why it is there. */
@@ -689,11 +935,12 @@ public final class StoreActivity extends AgentActivity {
         return rowShell(words, icon, null);
     }
 
-    private void install(JSONObject v, String pkg, MaterialButton act, LinearLayout words) {
+    private void install(JSONObject v, String pkg, MaterialButton act) {
         AgentStore store = AgentStore.get(this);
         installing.add(pkg);
         act.setEnabled(false);
-        act.setText(R.string.store_installing);
+        act.setText(stepWord(pkg));
+        steps.put(act, pkg);
         new Thread(() -> {
             String err = null;
             try {
@@ -707,6 +954,7 @@ public final class StoreActivity extends AgentActivity {
             runOnUiThread(() -> {
                 installing.remove(pkg);
                 if (e2 != null) {
+                    steps.remove(act);
                     act.setText(R.string.store_try_again);
                     act.setEnabled(true);
                     Snackbar.make(grid, notInstalled(e2), Snackbar.LENGTH_LONG).show();
@@ -718,39 +966,62 @@ public final class StoreActivity extends AgentActivity {
         }).start();
     }
 
-    private View catalogRow(JSONObject c) {
-        String name = c.optString("name", c.optString("package_id"));
-        LinearLayout words = Ui.column(this);
-        words.addView(oneLine(Ui.title(this, name)));
-        List<String> meta = new ArrayList<>();
-        for (String k : new String[] {"publisher", "version"}) if (!c.optString(k).isEmpty()) meta.add(c.optString(k));
-        if (!c.optString("source").isEmpty()) meta.add(getString(R.string.store_from_source, c.optString("source")));
-        if (!meta.isEmpty()) words.addView(oneLine(Ui.text(this, android.text.TextUtils.join(" · ", meta), false)));
-        String desc = c.optString("description");
-        if (!desc.isEmpty()) {
-            TextView d = Ui.text(this, desc, false);
-            d.setMaxLines(2);
-            d.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            words.addView(d);
-        }
+    private static String catalogName(JSONObject c) {
+        return c.optString("name", c.optString("package_id"));
+    }
+
+    /** Where this phone's request for an unapproved app stands, and IT's answer. */
+    private void addRequest(LinearLayout words, JSONObject c) {
         JSONObject r = c.optJSONObject("request");
-        String state = r == null ? null : r.optString("state");
-        if (state != null) {
-            int label = "approved".equals(state) ? R.string.store_approved : "denied".equals(state) ? R.string.store_denied : R.string.store_requested;
-            Ui.Tone tone = "approved".equals(state) ? Ui.Tone.GOOD : "denied".equals(state) ? Ui.Tone.OFF : Ui.Tone.ATTENTION;
-            words.addView(chip(Ui.stateChip(this, getString(label), tone)));
-            if (!r.optString("note").isEmpty()) words.addView(Ui.text(this, getString(R.string.store_note_from_it, r.optString("note")), false));
-        }
-        MaterialButton act = null;
-        if (state == null || "denied".equals(state)) {
-            act = Ui.button(this, getString(R.string.store_request), Ui.ButtonStyle.TONAL, 0);
-            act.setOnClickListener(x -> ask(c, name));
-        }
+        if (r == null) return;
+        String state = r.optString("state");
+        int label = "approved".equals(state) ? R.string.store_approved : "denied".equals(state) ? R.string.store_denied : R.string.store_requested;
+        Ui.Tone tone = "approved".equals(state) ? Ui.Tone.GOOD : "denied".equals(state) ? Ui.Tone.OFF : Ui.Tone.ATTENTION;
+        words.addView(chip(Ui.stateChip(this, getString(label), tone)));
+        if (!r.optString("note").isEmpty()) words.addView(Ui.text(this, getString(R.string.store_note_from_it, r.optString("note")), false));
+    }
+
+    private MaterialButton requestAction(JSONObject c) {
+        JSONObject r = c.optJSONObject("request");
+        if (r != null && !"denied".equals(r.optString("state"))) return null;
+        MaterialButton act = Ui.button(this, getString(R.string.store_request), Ui.ButtonStyle.TONAL, 0);
+        act.setOnClickListener(x -> {
+            if (sheet != null) sheet.dismiss();
+            ask(c, catalogName(c));
+        });
+        return act;
+    }
+
+    private ImageView catalogIcon(JSONObject c) {
         ImageView icon = new ImageView(this);
         android.graphics.Bitmap own = sentIcon(c.optJSONObject("icon"));
         if (own != null) icon.setImageBitmap(own);
         else setKindIcon(icon, c.optString("name", null), null, c.optString("icon_kind", null));
-        return rowShell(words, icon, act);
+        return icon;
+    }
+
+    private View catalogRow(JSONObject c) {
+        LinearLayout words = Ui.column(this);
+        words.addView(oneLine(Ui.title(this, catalogName(c))));
+        List<String> meta = new ArrayList<>();
+        for (String k : new String[] {"publisher", "version"}) if (!c.optString(k).isEmpty()) meta.add(c.optString(k));
+        if (!c.optString("source").isEmpty()) meta.add(getString(R.string.store_from_source, c.optString("source")));
+        if (!meta.isEmpty()) words.addView(oneLine(Ui.text(this, android.text.TextUtils.join(" · ", meta), false)));
+        addAbout(words, c.optString("description"));
+        addRequest(words, c);
+        View card = rowShell(words, catalogIcon(c), requestAction(c));
+        card.setOnClickListener(x -> openSheet(() -> {
+            LinearLayout w = Ui.column(this);
+            w.addView(Ui.headline(this, catalogName(c)));
+            if (!c.optString("publisher").isEmpty()) w.addView(Ui.text(this, c.optString("publisher"), false));
+            addRequest(w, c);
+            return details(catalogIcon(c), w, requestAction(c), c.optString("description"), new String[][] {
+                {getString(R.string.store_version), c.optString("version")},
+                {getString(R.string.store_source), c.optString("source")},
+                {getString(R.string.store_package), c.optString("package_id")},
+            });
+        }));
+        return card;
     }
 
     /** The small PNG a catalogue item carries (contract §25), or null. */

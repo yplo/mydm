@@ -658,6 +658,8 @@ enum DevicesCmd {
     },
     /// Helm apps on the device's Kubernetes cluster and their updates.
     HelmApps { id: String },
+    /// Containers on the device outside Kubernetes and whether their image has an update.
+    ContainerImages { id: String },
     /// Put a Helm app into a policy on the chart version it runs: approved versions then update it
     /// and keep its settings.
     ManageHelmApp {
@@ -683,6 +685,31 @@ enum DevicesCmd {
         /// Use the Helm the device has (3.14 or newer) instead of waiting for MyDM's.
         #[arg(long)]
         use_device_helm: bool,
+    },
+    /// Put a container into a policy: approved versions of its tracked image then replace it with
+    /// its settings kept, and the old one comes back when the new one fails.
+    ManageContainer {
+        id: String,
+        /// The container's name.
+        name: String,
+        /// `docker` or `podman`.
+        #[arg(long, default_value = "docker")]
+        engine: String,
+        /// Policy (name or ID); its next version is published.
+        #[arg(long)]
+        policy: String,
+        /// The tracked image its updates come from (ID, see `container-images -o json`).
+        #[arg(long)]
+        source: String,
+        /// Seconds the new container must stay up and healthy.
+        #[arg(long)]
+        health_seconds: Option<u32>,
+        /// Change the tag in the `image:` line of its Compose file when a version needs another.
+        #[arg(long)]
+        edit_compose: bool,
+        /// Remove the old image once the new container proved itself.
+        #[arg(long)]
+        remove_old_image: bool,
     },
     /// A device whose certificate ended too long ago asks to come back: show it, let it in once
     /// within 7 days, or take that back.
@@ -1012,10 +1039,21 @@ enum PoliciesCmd {
     },
     /// Publish a new signed version from a JSON file: `{"settings":[…]}` or a bare array
     /// (`-` reads stdin). Get a starting point with `mydmctl policies version <p> -o json`.
+    /// Without a change since the latest version there is nothing to sign, and it is refused
+    /// (`mydmctl policies unpublished <p>` says what a new version would change).
     Publish {
         policy: String,
         #[arg(long, short = 'f')]
         file: PathBuf,
+        /// Sign the same content as a new version: only where the latest one lacks a signature of
+        /// the current key and MyDM can't sign it again by itself (`unpublished` says
+        /// `signature`). Look at the version first.
+        #[arg(long)]
+        sign_again: bool,
+    },
+    /// Whether publishing would change anything, and why.
+    Unpublished {
+        policy: String,
     },
     /// Show the policy's unpublished draft with what stops it being published, or with `-f`
     /// save a JSON file (as for `publish`) as the draft. Devices get nothing until it is
@@ -1206,6 +1244,47 @@ enum GamesCmd {
     },
 }
 
+/// What a policy does with other versions of an app and with one somebody uninstalled. Left out:
+/// the mode's default.
+#[derive(clap::Args, Debug)]
+struct ChoiceArgs {
+    /// An older version on a device: update it by itself, or offer it for people to update
+    /// (default update; store: offer).
+    #[arg(long, value_parser = ["update", "offer"])]
+    when_older: Option<String>,
+    /// A newer version on a device: restore the approved one, or keep the newer one (default
+    /// install: restore; other modes and Android: keep). On Android going back deletes the app's
+    /// data on the device.
+    #[arg(long, value_parser = ["restore", "keep"])]
+    when_newer: Option<String>,
+    /// With `--when-newer restore` for Android apps: I understand that going back deletes the
+    /// app's data on Android devices. Refused without it.
+    #[arg(long)]
+    accept_android_data_loss: bool,
+    /// install: when somebody uninstalls the app, reinstall it (default) or block uninstalling.
+    #[arg(long, value_parser = ["reinstall", "block"])]
+    when_uninstalled: Option<String>,
+}
+
+impl ChoiceArgs {
+    /// The request body with the choices made.
+    fn with(&self, mut body: Value) -> Value {
+        for (k, v) in [
+            ("when_older", &self.when_older),
+            ("when_newer", &self.when_newer),
+            ("when_uninstalled", &self.when_uninstalled),
+        ] {
+            if let Some(v) = v {
+                body[k] = json!(v);
+            }
+        }
+        if self.accept_android_data_loss {
+            body["android_data_loss"] = json!(true);
+        }
+        body
+    }
+}
+
 #[derive(Subcommand)]
 enum AppsCmd {
     /// The app catalog.
@@ -1219,6 +1298,21 @@ enum AppsCmd {
         id: String,
         #[arg(long)]
         limit: Option<u32>,
+    },
+    /// The different ways the app got onto devices, one row for all devices with the same way, and
+    /// with `--path` the devices of one.
+    Paths {
+        id: String,
+        /// A way's key: list its devices.
+        #[arg(long)]
+        path: Option<String>,
+        /// With `--path`: part of a device's name, serial number or asset tag.
+        #[arg(short, long, requires = "path")]
+        q: Option<String>,
+        #[arg(long)]
+        limit: Option<u32>,
+        #[arg(long)]
+        offset: Option<u32>,
     },
     /// Where the app usually comes from, and the installs that differ (`-o json` also has the usual values).
     UsualOrigin { id: String },
@@ -1387,6 +1481,9 @@ enum AppsCmd {
         /// Only this feed (name or ID).
         #[arg(long)]
         feed: Option<String>,
+        /// Leave out portable versions of apps that have an installer version.
+        #[arg(long)]
+        hide_portable: bool,
         #[arg(long)]
         limit: Option<u32>,
     },
@@ -1405,6 +1502,8 @@ enum AppsCmd {
         /// install and upgrade: leave copies on devices alone that MyDM didn't install.
         #[arg(long)]
         leave_manual_copies: bool,
+        #[command(flatten)]
+        choices: ChoiceArgs,
     },
     /// Add several catalog apps to a policy with one new version of it. Apps that can't go in are
     /// listed with the reason; the others go in all the same.
@@ -1426,6 +1525,8 @@ enum AppsCmd {
         /// install and upgrade: leave copies on devices alone that MyDM didn't install.
         #[arg(long)]
         leave_manual_copies: bool,
+        #[command(flatten)]
+        choices: ChoiceArgs,
     },
     /// Take catalog apps out of the policies that have them, one new version for each policy.
     /// Copies on devices stay unless the app's setting says to uninstall them.
@@ -2732,14 +2833,75 @@ enum PkiCmd {
     /// Create an intermediate and write its certificate request, to be signed offline
     /// (`keytool ca-sign-intermediate`).
     NewIntermediate {
-        /// device_identity, server_tls, edge, staging or network.
+        /// device_identity, server_tls, edge, staging, network or code_signing.
         role: String,
+        /// ecdsa-p384, or rsa-4096 (server_tls and code_signing only; signed by the RSA root).
+        #[arg(long)]
+        key_type: Option<String>,
         /// File for the certificate request (default: standard output).
         #[arg(long)]
         out: Option<std::path::PathBuf>,
     },
+    /// Revoke an intermediate whose key leaked: every certificate it issued is refused.
+    RevokeIntermediate {
+        id: String,
+        /// Also block it on Windows devices, so Windows refuses what it signed or issued.
+        #[arg(long)]
+        block: bool,
+        /// With --block: go ahead although this many files policies use carry its signature.
+        #[arg(long, requires = "block")]
+        confirm_files: Option<i64>,
+        /// Go ahead although this many devices hold its certificate and must be enrolled again.
+        #[arg(long)]
+        confirm_devices: Option<i64>,
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Block a revoked intermediate on Windows devices: Windows refuses what it signed or issued.
+    BlockIntermediate {
+        id: String,
+        /// Go ahead although this many files policies use carry its signature.
+        #[arg(long)]
+        confirm_files: Option<i64>,
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Take a blocked intermediate off Windows' Untrusted Certificates. It stays revoked.
+    UnblockIntermediate {
+        id: String,
+        #[arg(long)]
+        yes: bool,
+    },
     /// Upload an intermediate's certificate signed offline; it is in use from then on.
     UploadIntermediate { id: String, file: String },
+    /// Code signing: which kind of signature is used, and both kinds with their CA.
+    CodeSigning,
+    /// Files with an ecdsa or rsa signature of MyDM's that policies still use.
+    SignedFiles {
+        /// ecdsa or rsa, or the ID of a code-signing CA.
+        kind: String,
+    },
+    /// Sign the files with an ecdsa or rsa signature again with the other kind, and point the
+    /// policies at the new copies.
+    SignAgain {
+        /// ecdsa or rsa: the signature to replace. Or the ID of a revoked code-signing CA.
+        kind: String,
+    },
+    /// Windows devices stop trusting ecdsa or rsa signatures and that root CA. Refused while
+    /// policies use files signed that way, unless you confirm how many.
+    StopTrusting {
+        /// ecdsa or rsa.
+        kind: String,
+        #[arg(long)]
+        confirm_files: Option<i64>,
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Undo stop-trusting.
+    TrustAgain {
+        /// ecdsa or rsa.
+        kind: String,
+    },
 }
 
 /// A text file, or standard input for `-`.
@@ -4538,10 +4700,79 @@ pub async fn run(cli: Cli) -> Result<()> {
                     }
                     ctx.out.object(&v);
                 }
-                PkiCmd::NewIntermediate { role, out } => {
+                PkiCmd::CodeSigning => {
+                    let v = c.get("code-signing", &[]).await?;
+                    ctx.out.list(
+                        &v,
+                        Some("sides"),
+                        &["key_family", "ca_id", "stopped_at", "stopped_by"],
+                    );
+                    eprintln!("signs with {}", v["signs_with"].as_str().unwrap_or("?"));
+                }
+                PkiCmd::SignedFiles { kind } => {
                     let v = c
-                        .post("pki/intermediates", &json!({ "role": role }))
+                        .get(
+                            "code-signing/files",
+                            &params(&[(signature_field(&kind), Some(kind))]),
+                        )
                         .await?;
+                    ctx.out
+                        .list(&v, Some("items"), &["filename", "sha256", "policies"]);
+                }
+                PkiCmd::SignAgain { kind } => loop {
+                    let v = c
+                        .post(
+                            "code-signing/sign-again",
+                            &json!({ signature_field(&kind): kind }),
+                        )
+                        .await?;
+                    if v["more"] == true {
+                        eprintln!("{} files signed again, more to go", v["signed"]);
+                        continue;
+                    }
+                    ctx.out.object(&v);
+                    break;
+                },
+                PkiCmd::StopTrusting {
+                    kind,
+                    confirm_files,
+                    yes,
+                } => {
+                    confirm(
+                        yes,
+                        &format!("Windows devices stop trusting {kind} code signatures"),
+                        "stop",
+                    )?;
+                    let v = c
+                        .post(
+                            "code-signing/stop-trusting",
+                            &json!({ "key_family": kind, "confirm_files": confirm_files }),
+                        )
+                        .await?;
+                    if waits_for_second_admin(&v) {
+                        return Ok(());
+                    }
+                    ctx.out.object(&v);
+                }
+                PkiCmd::TrustAgain { kind } => {
+                    let v = c
+                        .post("code-signing/trust-again", &json!({ "key_family": kind }))
+                        .await?;
+                    if waits_for_second_admin(&v) {
+                        return Ok(());
+                    }
+                    ctx.out.object(&v);
+                }
+                PkiCmd::NewIntermediate {
+                    role,
+                    key_type,
+                    out,
+                } => {
+                    let mut body = json!({ "role": role });
+                    if let Some(k) = key_type {
+                        body["key_type"] = json!(k);
+                    }
+                    let v = c.post("pki/intermediates", &body).await?;
                     if waits_for_second_admin(&v) {
                         return Ok(());
                     }
@@ -4552,6 +4783,68 @@ pub async fn run(cli: Cli) -> Result<()> {
                         None => print!("{csr}"),
                     }
                     eprintln!("intermediate {}", v["id"].as_str().unwrap_or("?"));
+                }
+                PkiCmd::RevokeIntermediate {
+                    id,
+                    block,
+                    confirm_files,
+                    confirm_devices,
+                    yes,
+                } => {
+                    confirm(
+                        yes,
+                        &format!("revoke intermediate {id}, whose key leaked"),
+                        "revoke",
+                    )?;
+                    let v = c
+                        .post(
+                            &format!("pki/intermediates/{}/withdraw", seg(&id)),
+                            &json!({"compromised": true, "block": block,
+                                "confirm_files": confirm_files, "confirm_devices": confirm_devices}),
+                        )
+                        .await?;
+                    if waits_for_second_admin(&v) {
+                        return Ok(());
+                    }
+                    ctx.out.object(&v);
+                }
+                PkiCmd::BlockIntermediate {
+                    id,
+                    confirm_files,
+                    yes,
+                } => {
+                    confirm(
+                        yes,
+                        &format!("Windows devices refuse everything signed or issued by {id}"),
+                        "block",
+                    )?;
+                    let v = c
+                        .post(
+                            &format!("pki/intermediates/{}/block", seg(&id)),
+                            &json!({ "confirm_files": confirm_files }),
+                        )
+                        .await?;
+                    if waits_for_second_admin(&v) {
+                        return Ok(());
+                    }
+                    ctx.out.object(&v);
+                }
+                PkiCmd::UnblockIntermediate { id, yes } => {
+                    confirm(
+                        yes,
+                        &format!("Windows devices accept what {id} signed or issued again"),
+                        "allow",
+                    )?;
+                    let v = c
+                        .post(
+                            &format!("pki/intermediates/{}/unblock", seg(&id)),
+                            &json!({}),
+                        )
+                        .await?;
+                    if waits_for_second_admin(&v) {
+                        return Ok(());
+                    }
+                    ctx.out.object(&v);
                 }
                 PkiCmd::UploadIntermediate { id, file } => {
                     let pem = read_text(&file)?;
@@ -4885,6 +5178,16 @@ fn prompt_secret(label: &str) -> Result<String> {
 }
 
 /// Destructive actions need `--yes`, or typing the word at a terminal.
+/// Whether a signature is named by its kind (ecdsa, rsa) or by the CA that made it.
+fn signature_field(kind: &str) -> &'static str {
+    // Kinds are short words, IDs are UUIDs.
+    if kind.len() == 36 {
+        "ca_id"
+    } else {
+        "key_family"
+    }
+}
+
 fn confirm(yes: bool, what: &str, word: &str) -> Result<()> {
     if yes {
         return Ok(());
@@ -5696,6 +5999,16 @@ async fn devices(ctx: &Ctx, cmd: DevicesCmd) -> Result<()> {
                 ],
             );
         }
+        DevicesCmd::ContainerImages { id } => {
+            let v = c
+                .get(&format!("devices/{}/container-images", seg(&id)), &[])
+                .await?;
+            ctx.out.list(
+                &v,
+                Some("items"),
+                &["engine", "name", "image", "status", "sources.0.feed_name"],
+            );
+        }
         DevicesCmd::ManageHelmApp {
             id,
             name,
@@ -5715,6 +6028,27 @@ async fn devices(ctx: &Ctx, cmd: DevicesCmd) -> Result<()> {
                             "policy_id": policy, "source_id": source,
                             "wait_for_pods": wait_for_pods, "timeout_minutes": timeout_minutes,
                             "use_device_helm": use_device_helm}),
+                )
+                .await?;
+            ctx.out.object(&v);
+        }
+        DevicesCmd::ManageContainer {
+            id,
+            name,
+            engine,
+            policy,
+            source,
+            health_seconds,
+            edit_compose,
+            remove_old_image,
+        } => {
+            let policy = policy_id(&c, &policy).await?;
+            let v = c
+                .post(
+                    &format!("devices/{}/container-images/manage", seg(&id)),
+                    &json!({"engine": engine, "name": name, "policy_id": policy,
+                            "source_id": source, "health_seconds": health_seconds,
+                            "edit_compose": edit_compose, "remove_old_image": remove_old_image}),
                 )
                 .await?;
             ctx.out.object(&v);
@@ -6389,7 +6723,18 @@ async fn policies(ctx: &Ctx, cmd: PoliciesCmd) -> Result<()> {
                 .await?;
             ctx.out.object(&v);
         }
-        PoliciesCmd::Publish { policy, file } => {
+        PoliciesCmd::Unpublished { policy } => {
+            let id = policy_id(&c, &policy).await?;
+            let v = c
+                .get(&format!("policies/{}/unpublished", seg(&id)), &[])
+                .await?;
+            ctx.out.object(&v);
+        }
+        PoliciesCmd::Publish {
+            policy,
+            file,
+            sign_again,
+        } => {
             let id = policy_id(&c, &policy).await?;
             let doc = json_file(&file)?;
             let settings = match &doc {
@@ -6404,6 +6749,9 @@ async fn policies(ctx: &Ctx, cmd: PoliciesCmd) -> Result<()> {
             let mut body = json!({ "settings": settings });
             if let Some(stack) = doc.get("stack") {
                 body["stack"] = stack.clone();
+            }
+            if sign_again {
+                body["sign_again"] = json!(true);
             }
             let v = c
                 .post(&format!("policies/{}/versions", seg(&id)), &body)
@@ -7106,6 +7454,42 @@ async fn apps(ctx: &Ctx, cmd: AppsCmd) -> Result<()> {
                 ],
             );
         }
+        AppsCmd::Paths {
+            id,
+            path,
+            q,
+            limit,
+            offset,
+        } => {
+            let query = params(&[
+                ("q", q),
+                ("limit", limit.map(|l| l.to_string())),
+                ("offset", offset.map(|o| o.to_string())),
+            ]);
+            let base = format!("apps/{}/provenance/paths", seg(&id));
+            if let Some(key) = path {
+                let v = c
+                    .get(&format!("{base}/{}/devices", seg(&key)), &query)
+                    .await?;
+                ctx.out
+                    .list(&v, None, &["device_id", "hostname", "installed_at"]);
+            } else {
+                let v = c.get(&base, &query).await?;
+                ctx.out.list(
+                    &v,
+                    None,
+                    &[
+                        "key",
+                        "devices",
+                        "trace.version",
+                        "feed.feed_name",
+                        "policy.name",
+                        "policy.version",
+                        "most_common",
+                    ],
+                );
+            }
+        }
         AppsCmd::UsualOrigin { id } => {
             let v = c
                 .get(&format!("apps/{}/usual-origin", seg(&id)), &[])
@@ -7467,9 +7851,14 @@ async fn apps(ctx: &Ctx, cmd: AppsCmd) -> Result<()> {
         AppsCmd::Packages {
             search,
             feed,
+            hide_portable,
             limit,
         } => {
-            let q = params(&[("q", search), ("limit", limit.map(|l| l.to_string()))]);
+            let q = params(&[
+                ("q", search),
+                ("hide_portable", flag(hide_portable)),
+                ("limit", limit.map(|l| l.to_string())),
+            ]);
             let v = match feed {
                 Some(f) => {
                     let id = resolve(&c, &f, "app-feeds", "name", "feed").await?;
@@ -7490,13 +7879,16 @@ async fn apps(ctx: &Ctx, cmd: AppsCmd) -> Result<()> {
             mode,
             when_approved,
             leave_manual_copies,
+            choices,
         } => {
             let pid = policy_id(&c, &policy).await?;
             let v = c
                 .post(
                     &format!("apps/{}/add-to-policy", seg(&app)),
-                    &json!({ "policy_id": pid, "mode": mode, "when_approved": when_approved,
-                             "leave_manual_copies": leave_manual_copies }),
+                    &choices.with(
+                        json!({ "policy_id": pid, "mode": mode, "when_approved": when_approved,
+                                "leave_manual_copies": leave_manual_copies }),
+                    ),
                 )
                 .await?;
             ctx.out.object(&v);
@@ -7508,15 +7900,16 @@ async fn apps(ctx: &Ctx, cmd: AppsCmd) -> Result<()> {
             when_approved,
             move_groups,
             leave_manual_copies,
+            choices,
         } => {
             let pid = policy_id(&c, &policy).await?;
             let items: Vec<Value> = apps.iter().map(|a| json!({ "app_id": a })).collect();
             let v = c
                 .post(
                     "apps/add-to-policy",
-                    &json!({ "policy_id": pid, "apps": items, "mode": mode,
-                             "when_approved": when_approved, "move_groups": move_groups,
-                             "leave_manual_copies": leave_manual_copies }),
+                    &choices.with(json!({ "policy_id": pid, "apps": items, "mode": mode,
+                                "when_approved": when_approved, "move_groups": move_groups,
+                                "leave_manual_copies": leave_manual_copies })),
                 )
                 .await?;
             ctx.out.object(&v);
@@ -10830,8 +11223,19 @@ mod tests {
         assert_eq!(seg("a b/c"), "a%20b%2Fc");
     }
 
+    /// On a thread with the stack `main` gives the command tree: the 2 MB of a test thread is
+    /// too little for an unoptimised build on Windows (stack overflow, 29 Dec 2026).
     #[test]
     fn command_line_parses() {
+        std::thread::Builder::new()
+            .stack_size(8 * 1024 * 1024)
+            .spawn(command_line_parses_here)
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    fn command_line_parses_here() {
         use clap::CommandFactory;
         Cli::command().debug_assert();
         let c = Cli::try_parse_from([

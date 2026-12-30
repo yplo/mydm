@@ -146,6 +146,12 @@ export function makeKeys(c: Ceremony, ch: Choices, madeAt: string, server: Kit["
   return JSON.parse(c.makeKit(madeAt, JSON.stringify(server), JSON.stringify(roots), JSON.stringify(ca), JSON.stringify(release), JSON.stringify(rsa)));
 }
 
+/** Which server a kit says it was made for: the organization and address, as far as it names them. */
+export function kitOrigin(k: Kit): { name: string; date: string } {
+  const { organization, console_url } = k.server ?? {};
+  return { name: organization && console_url ? `${organization} (${console_url})` : organization || console_url || "", date: k.made_at };
+}
+
 /** Every root CA in a kit, the first ones first. */
 export function rootsIn(k: Kit): RootCaFile[] {
   return [k.root_ca, k.root_ca_rsa, ...(k.next_root_cas ?? [])].filter((r): r is RootCaFile => !!r);

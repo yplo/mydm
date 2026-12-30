@@ -30,6 +30,8 @@ mod store_native;
 mod sync_runner;
 
 #[cfg(windows)]
+mod check_win;
+#[cfg(windows)]
 mod classic;
 #[cfg(windows)]
 mod crisp;
@@ -79,7 +81,7 @@ fn main() -> std::process::ExitCode {
         return startup_view::run();
     }
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("mydm-tray [--print] [--info-json] [--info <tab>] [--info-action sync_now|apply_now|choose:<part>:on|off[:here]] [--show-menu] [--details]\nMyDM status in the notification area / system tray.");
+        println!("mydm-tray [--print] [--info-json] [--info <tab>] [--check] [--info-action apply_now|choose:<part>:on|off[:here]] [--show-menu] [--details]\nMyDM status in the notification area / system tray.");
         return std::process::ExitCode::SUCCESS;
     }
     if args.iter().any(|a| a == "--version") {
@@ -146,15 +148,20 @@ fn main() -> std::process::ExitCode {
             _ => std::process::ExitCode::FAILURE,
         };
     }
-    // A button or switch of the WinUI 3 MyDM window: `sync_now`, `apply_now` or
+    // **Refresh** and **Sync now** of the WinUI 3 windows: ask for a check and say how it goes,
+    // one JSON object a line (`mdm_ui_core::refresh::Look`), until it is over.
+    if args.iter().any(|a| a == "--check") {
+        mdm_ui_core::i18n::set_language(&mdm_ui_core::i18n::resolve());
+        return if mdm_ui_core::refresh::print() {
+            std::process::ExitCode::SUCCESS
+        } else {
+            std::process::ExitCode::FAILURE
+        };
+    }
+    // A button or switch of the WinUI 3 MyDM window: `apply_now` or
     // `choose:<part>:on|off[:here]`, then exit.
     if let Some(i) = args.iter().position(|a| a == "--info-action") {
         match args.get(i + 1).map(String::as_str) {
-            Some("sync_now") => {
-                if let Ok(mut c) = mdm_ui_core::Client::connect() {
-                    let _ = c.sync_now();
-                }
-            }
             #[cfg(windows)]
             Some("apply_now") => {
                 if let Err(e) = mdm_user_sync::providers::shell_layout::apply_now() {

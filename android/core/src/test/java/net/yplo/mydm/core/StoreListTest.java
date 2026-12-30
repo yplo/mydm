@@ -39,6 +39,33 @@ public class StoreListTest {
     }
 
     @Test
+    public void appsWithoutACategoryHaveAnEntryOfTheirOwn() {
+        List<StoreList.Item> apps = new ArrayList<>();
+        apps.add(app("VLC", "Media", true, false));
+        apps.add(app("Notes", "No category", false, false));
+        apps.add(app("Firefox", null, false, false));
+        apps.add(app("7-Zip", " ", false, false));
+        StoreList.Page p = StoreList.page(apps, "", null, StoreList.Filter.ALL, 0, 50);
+        assertEquals(2, p.uncategorized);
+        assertEquals(p.all, p.uncategorized + p.categories.size());
+        p = StoreList.page(apps, "", StoreList.NO_CATEGORY, StoreList.Filter.ALL, 0, 50);
+        assertEquals(2, p.total);
+        assertEquals("7-Zip", p.items.get(0).name);
+        p = StoreList.page(apps, "vlc", StoreList.NO_CATEGORY, StoreList.Filter.ALL, 0, 50);
+        assertEquals(0, p.total);
+        assertEquals(0, p.uncategorized);
+        assertEquals(false, StoreList.gone(p, StoreList.NO_CATEGORY));
+        p = StoreList.page(apps, "zip", "media", StoreList.Filter.ALL, 0, 50);
+        assertEquals(false, StoreList.gone(p, "media"));
+        assertEquals(true, StoreList.gone(p, "Games"));
+        // Nothing to tell apart: every app has a category, or none has.
+        p = StoreList.page(apps.subList(0, 2), "", null, StoreList.Filter.ALL, 0, 50);
+        assertEquals(-1, p.uncategorized);
+        p = StoreList.page(apps.subList(2, 4), "", StoreList.NO_CATEGORY, StoreList.Filter.ALL, 0, 50);
+        assertEquals(true, StoreList.gone(p, StoreList.NO_CATEGORY));
+    }
+
+    @Test
     public void pagesFiltersAndCategories() {
         List<StoreList.Item> apps = new ArrayList<>();
         apps.add(app("VLC", "Media", true, false));

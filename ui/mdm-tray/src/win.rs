@@ -147,6 +147,8 @@ pub fn run(opts: Options) -> Result<()> {
             crate::progress::Tracker::default(),
             std::collections::BTreeMap::<String, u32>::new(),
         ));
+        // How often the notification of the check that runs was updated.
+        let checks = std::sync::atomic::AtomicU32::new(0);
         poll::run(rx, move |e| match e {
             Event::Status(s) => {
                 {
@@ -181,6 +183,26 @@ pub fn run(opts: Options) -> Result<()> {
             } => {
                 app().balloons.lock().unwrap().push((title, body, warning));
                 unsafe { PostMessageW(h as HWND, WM_BALLOON, 0, 0) };
+            }
+            Event::Check(l) => {
+                let seq = checks.fetch_add(1, Ordering::SeqCst) + 1;
+                if !l.busy() {
+                    checks.store(0, Ordering::SeqCst);
+                }
+                // A balloon for the start and one for the result: each replaces the one before.
+                if !crate::toast::check(&l, seq) && (seq == 1 || !l.busy()) {
+                    let body = if l.body().is_empty() {
+                        &l.title
+                    } else {
+                        &l.line
+                    };
+                    app()
+                        .balloons
+                        .lock()
+                        .unwrap()
+                        .push((l.title.clone(), body.clone(), l.bad()));
+                    unsafe { PostMessageW(h as HWND, WM_BALLOON, 0, 0) };
+                }
             }
             Event::Message { id, title, body } => {
                 // A toast that stays until read; the Windows 7 to 8.1 build, or a Windows that

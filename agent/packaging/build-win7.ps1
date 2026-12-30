@@ -22,6 +22,8 @@ param(
     [switch]$Debug
 )
 $ErrorActionPreference = 'Stop'
+# Packages never come from the shared build cache (AGENTS.md "Build limits").
+$env:RUSTC_WRAPPER = $null
 $root = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 $targetDir = if ($env:MDM_WIN7_TARGET_DIR) { $env:MDM_WIN7_TARGET_DIR } else { 'E:\BuildCache\mydm-win7-target' }
 $toolchain = if ($env:MDM_WIN7_TOOLCHAIN) { $env:MDM_WIN7_TOOLCHAIN } else { 'nightly' }

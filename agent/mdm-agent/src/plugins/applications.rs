@@ -18,8 +18,10 @@
 //! agent installed it, so `uninstall_on_removal` only ever removes what the agent put there.
 
 mod by_hand;
+pub(crate) mod choice;
 pub(crate) mod components;
 pub(crate) mod package_set;
+mod protect;
 mod registered;
 pub(crate) mod scope;
 
@@ -92,6 +94,8 @@ pub(super) struct App {
     pub(super) sha256: Option<String>,
     /// Linux: packages installed in the same transaction ([`package_set`]).
     with: Vec<package_set::With>,
+    /// The package is older than the version that is there: package managers want to be told.
+    back: bool,
 }
 
 /// What [`detect`] needs to find an installed app, for records of earlier rounds.
@@ -122,6 +126,7 @@ pub(super) fn probe(
         local_path: None,
         sha256: None,
         with: vec![],
+        back: false,
     }
 }
 
@@ -227,6 +232,7 @@ pub(super) fn parse(v: &Value) -> Result<App, String> {
             .filter(|_| with.is_some()),
         sha256: v.pointer("/mdm/sha256").and_then(opt),
         with: with.unwrap_or_default(),
+        back: false,
     };
     // The schema checks these; checked again because they reach command lines.
     let guid = |c: &str| {
@@ -696,6 +702,9 @@ pub(super) fn held_app(
     to: Option<&str>,
     rec: Value,
 ) -> Option<Applied> {
+    if choice::asked(value) {
+        return None;
+    }
     let item = format!("{id}:{}", to.unwrap_or(from));
     let why = crate::install_prompts::held_app(&item, &shown_name(value, id), critical(value))?;
     Some(waits(from, to, why, rec))
@@ -826,17 +835,18 @@ fn run_alone(sys: &dyn Sys, a: &App, file: &str) -> Result<Option<String>, Strin
         }
         "deb" => {
             if has(sys, "apt-get") {
-                out_text(sys.run(
-                    "env",
-                    &[
-                        "DEBIAN_FRONTEND=noninteractive",
-                        "apt-get",
-                        "install",
-                        "-y",
-                        "-q",
-                        file,
-                    ],
-                ))
+                let mut args = vec![
+                    "DEBIAN_FRONTEND=noninteractive",
+                    "apt-get",
+                    "install",
+                    "-y",
+                    "-q",
+                ];
+                if a.back {
+                    args.push("--allow-downgrades");
+                }
+                args.push(file);
+                out_text(sys.run("env", &args))
             } else {
                 out_text(sys.run("dpkg", &["-i", file]))
             }
@@ -848,23 +858,31 @@ fn run_alone(sys: &dyn Sys, a: &App, file: &str) -> Result<Option<String>, Strin
                 out_text(sys.run("dnf", &["install", "-y", "-q", file]))
             } else if has(sys, "yum") {
                 // RHEL/CentOS 7, Amazon Linux 2.
-                out_text(sys.run("yum", &["install", "-y", "-q", file]))
+                // `yum install` leaves a newer version and says that all is well.
+                let verb = if a.back { "downgrade" } else { "install" };
+                out_text(sys.run("yum", &[verb, "-y", "-q", file]))
             } else if has(sys, "zypper") {
                 // openSUSE, SLES. Package signatures stay checked: a package signed by a key
                 // the system doesn't know is refused, an unsigned one (internal builds) is
                 // allowed, since its SHA-256 came in the signed policy.
-                out_text(sys.run(
-                    "zypper",
-                    &[
-                        "--non-interactive",
-                        "--quiet",
-                        "install",
-                        "--allow-unsigned-rpm",
-                        file,
-                    ],
-                ))
+                let mut args = vec![
+                    "--non-interactive",
+                    "--quiet",
+                    "install",
+                    "--allow-unsigned-rpm",
+                ];
+                if a.back {
+                    args.push("--oldpackage");
+                }
+                args.push(file);
+                out_text(sys.run("zypper", &args))
             } else {
-                out_text(sys.run("rpm", &["-U", "--replacepkgs", file]))
+                let mut args = vec!["-U", "--replacepkgs"];
+                if a.back {
+                    args.push("--oldpackage");
+                }
+                args.push(file);
+                out_text(sys.run("rpm", &args))
             }
         }
         "apk" => {
@@ -983,6 +1001,7 @@ pub(super) fn due(sys: &dyn Sys, value: &Value, prev: Option<&Value>) -> Option<
     match (&found, &a.version) {
         (Some(_), None) => return None,
         (Some(v), Some(w)) if same_version(v, w) => return None,
+        (Some(v), Some(w)) if choice::stays(value, v, w).is_some() => return None,
         // It updated itself: its older version isn't put back.
         (Some(v), Some(w)) if version_older(w, v) => {
             let own = prev.is_some_and(|p| !p["origin"].is_null());
@@ -1024,6 +1043,7 @@ fn retry_after_restart(sys: &dyn Sys, a: &App, mut r: Applied) -> Applied {
 }
 
 fn uninstall(sys: &dyn Sys, a: &App) -> Result<(), String> {
+    protect::open(sys, a);
     let (ok, code, text) =
         match a.format.as_str() {
             "msi" => {
@@ -1110,9 +1130,11 @@ impl Plugin for Applications {
         &[Platform::Windows, Platform::Linux]
     }
     fn apply(&self, sys: &dyn Sys, id: &str, value: &Value, prev: Option<&Value>) -> Applied {
-        with_user_copies(sys, id, value, prev, self.apply_app(sys, id, value, prev))
+        let r = with_user_copies(sys, id, value, prev, self.apply_app(sys, id, value, prev));
+        protect::settle(sys, value, parse(value).ok().as_ref(), prev, r)
     }
     fn remove(&self, sys: &dyn Sys, record: &Value) -> Result<(), String> {
+        protect::lift_record(sys, record)?;
         self.remove_app(sys, record)
     }
 }
@@ -1291,8 +1313,26 @@ impl Applications {
                 return r;
             }
         }
+        // What the policy does with another version that is there.
+        let there = choice::there(sys, &a, value, prev, found.as_deref());
+        let mut by_itself = false;
+        if let (Some(v), Some(w)) = (&there, &a.version) {
+            if let Some(why) = choice::stays(value, v, w) {
+                rec["installed_version"] = json!(v);
+                return choice::left(why, rec);
+            }
+            a.back = version_older(w, v);
+            by_itself = if a.back {
+                choice::goes_back(value)
+            } else {
+                choice::updates_itself(value)
+            };
+        }
+        if a.offer && by_itself && a.local_path.is_none() {
+            rec["installed_version"] = json!(there);
+        }
         // App store: nothing happens until someone on the device asks for it (crate::appstore).
-        if a.offer && !a.requested {
+        if a.offer && !a.requested && !by_itself {
             let mut r = Applied::ok(false, Some(rec));
             r.detail = Some(match found {
                 Some(_) => "another version is offered in the app store".into(),
@@ -1751,7 +1791,7 @@ impl AppUpgrade {
                 }
             }
         }
-        let a = match parse(&v) {
+        let mut a = match parse(&v) {
             Ok(a) => a,
             Err(e) => return Applied::failed(e, prev.cloned()),
         };
@@ -1779,10 +1819,11 @@ impl AppUpgrade {
         let mut rec = json!({"format": a.format, "target": target});
         let listed_as = find_existing(sys, &a, detect);
         let windows_names = strings(&detect["display_names"]);
+        let name = a.name.clone();
         let title = registered::Title {
             names: &windows_names,
             prefix: detect["match"].as_str() != Some("exact"),
-            app: &a.name,
+            app: &name,
         };
         let exe = a.format == "exe" && sys.platform() == Platform::Windows;
         let known = registered::known(prev, &title).filter(|_| exe);
@@ -1814,8 +1855,12 @@ impl AppUpgrade {
         let unusable = !installed.is_empty()
             && !version_older(&target, &installed)
             && scope::misses_everyone(sys, &a);
-        if !unusable && (installed.is_empty() || !version_older(&installed, &target)) {
+        a.back = choice::goes_back(value) && version_older(&target, &installed);
+        if !unusable && !a.back && (installed.is_empty() || !version_older(&installed, &target)) {
             return Applied::ok(false, Some(rec));
+        }
+        if let Some(why) = choice::stays(value, &installed, &target).filter(|_| !unusable) {
+            return choice::left(why, rec);
         }
         // The copy nobody can open is always MyDM's own (scope).
         if by_hand::stays(value) && !by_hand::ours(value, prev) && !scope::only_for_system(sys, &a)
@@ -1871,7 +1916,12 @@ impl AppUpgrade {
                 } else {
                     json!(after)
                 };
-                let right = |v: &str| packages || !v.is_empty() && !version_older(v, &target);
+                let right = |v: &str| {
+                    packages
+                        || !v.is_empty()
+                            && !version_older(v, &target)
+                            && (!a.back || same_version(v, &target))
+                };
                 rec["origin"] = match &after {
                     Some(v) if right(v) => origin_now(
                         origin(value, &a).map(|o| Installed {
@@ -1887,8 +1937,10 @@ impl AppUpgrade {
                     Some(v) if right(&v) => {
                         rec["installed_by_agent"] = json!(true);
                         let mut r = Applied::ok(true, Some(rec));
-                        r.detail =
-                            Some(note.unwrap_or_else(|| format!("upgraded from {installed}")));
+                        r.detail = Some(note.unwrap_or_else(|| match a.back {
+                            true => format!("went back from {installed}"),
+                            false => format!("upgraded from {installed}"),
+                        }));
                         r
                     }
                     Some(v) => {

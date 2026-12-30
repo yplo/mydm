@@ -29,6 +29,7 @@ import {
 import { Paged } from "./readable";
 import { Note } from "./ui";
 import { t, tn } from "./i18n";
+import { useKeptFilters } from "./place";
 
 type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
 
@@ -126,7 +127,7 @@ function RuleRow({ p, r, onChange }: { p: Profile; r: Rule; onChange: (p: Profil
 export function ComplianceProfileEditor({ value, onChange }: { value: Json | undefined; onChange: (v: Json | undefined) => void }) {
   const p = asProfile(value);
   const [json, setJson] = useState(!p);
-  const [filter, setFilter] = useState<RuleFilter>({ q: "", severity: "", framework: "", state: "" });
+  const [filter, setFilter] = useKeptFilters<RuleFilter & Record<string, string>>("profileRules", { q: "", severity: "", framework: "", state: "" });
   const set = (np: Profile) => onChange(np as unknown as Json);
   const load = async (f?: File) => {
     if (!f) return;

@@ -11,6 +11,7 @@ cfb.workspace = true
 chrono.workspace = true
 p256.workspace = true
 rand.workspace = true
+ring.workspace = true
 rsa.workspace = true
 serde.workspace = true
 sha1.workspace = true

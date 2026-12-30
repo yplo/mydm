@@ -9,7 +9,6 @@
     <string name="status_not_managed">Dieses Gerät wird nicht verwaltet</string>
     <string name="status_enroll_waiting">Die Registrierung wartet auf eine Netzwerkverbindung.</string>
     <string name="status_ask_it">Bitten Sie Ihre IT-Abteilung, es einzurichten.</string>
-    <string name="status_syncing">Synchronisierung mit Ihrer Organisation…</string>
     <string name="status_checking">Einstellungen dieses Geräts werden geprüft</string>
     <plurals name="status_attention">
         <item quantity="one">%d Einstellung braucht Aufmerksamkeit</item>
@@ -20,7 +19,6 @@
     <string name="status_offline">Der Server ist gerade nicht erreichbar (letzte Synchronisierung %s). Ihre Einstellungen bleiben in Kraft.</string>
     <string name="status_last_sync">Letzte Synchronisierung %s</string>
     <string name="sync_now">Jetzt synchronisieren</string>
-    <string name="syncing">Wird synchronisiert…</string>
     <string name="app_store">App-Store</string>
     <string name="kiosk_device_settings">Geräteeinstellungen</string>
     <string name="section_settings">Einstellungen Ihrer Organisation</string>
@@ -123,16 +121,18 @@
     <string name="store_none">Für dieses Gerät werden gerade keine Apps angeboten.</string>
     <string name="store_open">Öffnen</string>
     <string name="store_install">Installieren</string>
+    <string name="store_starting">Startet…</string>
+    <string name="store_downloading">Wird heruntergeladen…</string>
     <string name="store_installing">Wird installiert…</string>
     <string name="store_try_again">Erneut versuchen</string>
     <string name="store_not_installed">Nicht installiert: %s</string>
     <string name="channel_downloads">Downloads</string>
+    <string name="install_downloading_title">%1$s wird heruntergeladen</string>
     <string name="install_title">%1$s wird installiert</string>
     <string name="install_downloading_of">Download: %1$s von %2$s</string>
     <string name="install_downloading">Download: %1$s</string>
     <string name="install_percent">%1$d %%</string>
     <string name="install_checking">Download wird geprüft</string>
-    <string name="install_running">Installationsprogramm läuft</string>
     <string name="install_done">%1$s ist installiert</string>
     <string name="install_failed">%1$s wurde nicht installiert</string>
     <string name="install_why_space">nicht genug freier Speicherplatz</string>
@@ -190,6 +190,12 @@
     <string name="store_filter_available">Verfügbar (%1$d)</string>
     <string name="store_filter_updates">Updates (%1$d)</string>
     <string name="store_all_categories">Alle Kategorien</string>
+    <string name="store_no_category">Keine Kategorie</string>
+    <string name="store_category">Kategorie</string>
+    <string name="store_version">Version</string>
+    <string name="store_source">Quelle</string>
+    <string name="store_package">Paket</string>
+    <string name="store_open_website">Website öffnen</string>
     <string name="store_show_unapproved">Nicht freigegebene Apps zeigen</string>
     <string name="store_unapproved_note">Diese Apps sind für dieses Gerät nicht freigegeben. Sie können die IT um eine bitten.</string>
     <string name="store_request">Anfragen</string>
@@ -394,4 +400,22 @@
     <string name="contact_lock_body">Gesperrt, weil dieses Telefon Ihre Organisation seit %1$s nicht erreicht hat. Verbinden Sie es mit einem bekannten WLAN oder bitten Sie die IT um einen Entsperrcode.</string>
     <string name="contact_lock_retry">Erneut versuchen</string>
     <string name="setting_mdm_contact_loss">Lange Zeit ohne Verbindung</string>
+    <!-- A check for changes somebody asked for (ui/CheckLine) -->
+    <string name="check_title">Es wird nach Änderungen gesucht…</string>
+    <string name="check_busy">Wird geprüft…</string>
+    <string name="check_contacting">Verbindung mit dem Server…</string>
+    <string name="check_nothing">Geprüft: %s. Nichts Neues.</string>
+    <plurals name="check_changes">
+        <item quantity="one">Geprüft: %2$s. %1$d Änderung.</item>
+        <item quantity="other">Geprüft: %2$s. %1$d Änderungen.</item>
+    </plurals>
+    <string name="check_again">MyDM sieht erneut nach, sobald die Installation fertig ist.</string>
+    <string name="check_off">Ihre Organisation hat das hier ausgeschaltet. MyDM sucht von selbst nach Änderungen.</string>
+    <string name="check_unreachable">Der Server ist gerade nicht erreichbar. Ihre Einstellungen bleiben in Kraft und der Agent versucht es weiter.</string>
+    <string name="check_server_busy">Der Server ist ausgelastet. MyDM versucht es in Kürze erneut.</string>
+    <string name="check_certificate">Das Zertifikat des Servers wird nicht akzeptiert. Prüfen Sie Datum und Uhrzeit dieses Geräts oder wenden Sie sich an Ihren IT-Support.</string>
+    <string name="check_refused">Der Server akzeptiert dieses Gerät nicht mehr. Wenden Sie sich an Ihren IT-Support.</string>
+    <string name="check_waiting">MyDM ist noch mit etwas anderem beschäftigt. Versuchen Sie es später erneut.</string>
+    <string name="check_failed">Etwas ist schiefgelaufen. Der Agent versucht es von selbst erneut.</string>
+    <string name="store_refresh">Aktualisieren</string>
 </resources>

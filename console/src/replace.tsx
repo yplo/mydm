@@ -6,11 +6,12 @@
 import { oneLinerRows, type OneLinerCommands, type WindowsAgent } from "./oneLiners";
 import { UnsignedAgentNote } from "./unsignedAgent";
 import { useEffect, useState } from "react";
-import { ArrowLeftRight, Copy, Eye, EyeOff } from "lucide-react";
+import { ArrowLeftRight, Eye, EyeOff } from "lucide-react";
 import { api } from "./api";
 import { EraseConfirm, eraseProblem, eraseWords } from "./erase";
 import { nice, Note, QrCode, Section } from "./ui";
 import { t } from "./i18n";
+import { CopyButton } from "./copy";
 
 export type RetireOld = "wipe_now" | "wipe_on_contact" | "retire" | "overlap";
 
@@ -261,10 +262,7 @@ export function ReplacePanel({ deviceId, name, platform, onDone, onCancel }: { d
             <div key={r.key} className="oneliner">
               <div className="oneliner-head">
                 <h3>{r.title}</h3>
-                <button onClick={() => navigator.clipboard.writeText(r.command)}>
-                  <Copy aria-hidden="true" />
-                  {t("Copy")}
-                </button>
+                <CopyButton text={r.command} />
               </div>
               <pre className="secret">{mask(r.command)}</pre>
             </div>

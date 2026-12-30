@@ -150,8 +150,40 @@ pub struct Image {
     pub size_bytes: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created: Option<String>,
+    /// What registry tags named when the image was pulled: `repository@sha256:…` as the engine
+    /// keeps it (`nginx@sha256:…` on Docker, in full on Podman and CRI), at most
+    /// [`MAX_DIGESTS`]. What the server compares with a tracked image's versions
+    /// (docs/design/helm-and-container-updates.md, "Finding updates"). Empty: not reported (an
+    /// older agent) or none (built or loaded on the device), which the console never takes for
+    /// "up to date".
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub digests: Vec<String>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
+}
+
+/// Registry digests kept per image: one per registry an image was pulled from is plenty.
+pub const MAX_DIGESTS: usize = 16;
+
+/// The registry digests of an engine's list (`RepoDigests`, `repoDigests`): only
+/// `name@sha256:<64 hex>` entries, sorted, at most [`MAX_DIGESTS`].
+pub fn repo_digests(v: &Value) -> Vec<String> {
+    let mut out: Vec<String> = v
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|d| {
+            d.len() <= 256
+                && d.split_once('@').is_some_and(|(name, digest)| {
+                    !name.is_empty() && crate::image_ref::is_digest(digest)
+                })
+        })
+        .map(str::to_string)
+        .collect();
+    tidy(&mut out);
+    out.truncate(MAX_DIGESTS);
+    out
 }
 
 /// A Kubernetes cluster this device is a node of, or that runs in containers or a virtual machine
@@ -432,6 +464,8 @@ fn normalise(mut c: Containers) -> Result<Containers, String> {
         check_key("image", &i.engine)?;
         check_key("image", &i.id)?;
         tidy(&mut i.tags);
+        tidy(&mut i.digests);
+        i.digests.truncate(MAX_DIGESTS);
         Ok((i.engine.clone(), i.id.clone()))
     })?;
     c.clusters = by_key(c.clusters, |k| {
@@ -765,5 +799,37 @@ mod tests {
         );
         assert_eq!(port_string(None, None, 53, "udp"), "53/udp");
         assert_eq!(short_id("sha256:0123456789abcdef"), "0123456789ab");
+    }
+
+    #[test]
+    fn repo_digests_take_only_names_with_a_sha256_digest() {
+        let d = format!("sha256:{}", "a".repeat(64));
+        let v = serde_json::json!([
+            format!("nginx@{d}"),
+            format!("docker.io/library/nginx@{d}"),
+            format!("nginx@{d}"),
+            "nginx:latest",
+            format!("@{d}"),
+            "nginx@sha256:short",
+            format!("nginx@sha512:{}", "a".repeat(128)),
+            7
+        ]);
+        assert_eq!(
+            repo_digests(&v),
+            vec![format!("docker.io/library/nginx@{d}"), format!("nginx@{d}")]
+        );
+        assert!(repo_digests(&serde_json::json!(null)).is_empty());
+        let many: Vec<String> = (0..40).map(|n| format!("r{n:02}@{d}")).collect();
+        assert_eq!(repo_digests(&serde_json::json!(many)).len(), MAX_DIGESTS);
+    }
+
+    #[test]
+    fn an_image_without_digests_reads_as_before() {
+        // An older agent's image, and one a newer agent sends to an older reader.
+        let old: Image =
+            serde_json::from_value(serde_json::json!({"engine": "docker", "id": "0123456789ab"}))
+                .unwrap();
+        assert!(old.digests.is_empty());
+        assert!(!serde_json::to_string(&old).unwrap().contains("digests"));
     }
 }

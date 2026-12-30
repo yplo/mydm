@@ -4,12 +4,12 @@
 // Failed commands (#/failed-commands): the commands devices in the caller's groups ran or refused
 // within `devices.failed_commands_days` that failed, newest first, from
 // GET /api/v1/commands/failed: the same items the home page counts under "Needs attention".
-import { useState } from "react";
 import { CircleCheck, SquareTerminal } from "lucide-react";
 import { useLoad } from "./pages";
 import { InnerLink, PlatformIcon, platformLabel, Empty, Note, Section, Status } from "./ui";
 import { fmtDateTime, t, tn } from "./i18n";
 import { Pager } from "./pager";
+import { useKeptOffset, useLastPage } from "./place";
 
 export interface FailedCommand {
   id: string;
@@ -33,8 +33,9 @@ interface Answer {
 const PAGE = 50;
 
 export function FailedCommandsPage() {
-  const [offset, setOffset] = useState(0);
+  const [offset, setOffset] = useKeptOffset("failedCommands", PAGE);
   const [d, err] = useLoad<Answer>(`/commands/failed?limit=${PAGE}&offset=${offset}`, [offset]);
+  useLastPage(d?.total, offset, PAGE, setOffset);
   if (err) return <Note tone="bad">{err}</Note>;
   if (!d) return <p className="muted">{t("Loading…")}</p>;
   return (

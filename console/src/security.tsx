@@ -14,6 +14,7 @@ import { Empty, InnerLink, LinkStat, nice, Note, PlatformIcon, Platforms, platfo
 
 import { fmtDate, fmtNumber, t, tj, tn } from "./i18n";
 import { DevicesLink } from "./onDevices";
+import { useKept, useKeptNumber } from "./place";
 type Go = (route: string) => void;
 
 export interface SecurityTool {
@@ -204,10 +205,12 @@ function Gaps({ go, category }: { go: Go; category: string }) {
 
 /** Fleet page: coverage per platform, every product found, devices without a category. */
 export function SecurityToolsPage({ go }: { go: Go }) {
-  const [staleDays, setStaleDays] = useState(7);
-  const [platform, setPlatform] = useState("");
+  const [staleDays, setStaleDays] = useKeptNumber("securityTools.days", 7, [1, 3, 7, 14, 30]);
+  const [platform, setPlatform] = useKept("securityTools.platform", "", ["", "windows", "linux", "android"]);
   const [open, setOpen] = useState<string | null>(null);
-  const [gap, setGap] = useState<string | null>(null);
+  const [gapKept, setGapKept] = useKept("securityTools.without", "", ["", ...CATEGORIES.map(([k]) => k as string)]);
+  const gap = gapKept || null;
+  const setGap = (k: string | null) => setGapKept(k ?? "");
   const params = new URLSearchParams({ stale_days: String(staleDays) });
   if (platform) params.set("platform", platform);
   const [o, err] = useLoad<Overview>(`/security-tools?${params}`);

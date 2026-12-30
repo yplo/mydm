@@ -18,6 +18,7 @@
 //! - [`helm`]: chart repositories, for `linux.helm_release@1`.
 //! - [`oci`]: container registries, tracked but not installed.
 
+pub mod about;
 pub mod adb;
 pub mod alpine;
 pub mod apt;
@@ -43,6 +44,7 @@ pub mod net;
 pub mod nuget_v2;
 pub mod nuget_v3;
 pub mod oci;
+pub mod oci_archive;
 pub mod presets;
 pub mod progress;
 pub mod releases;
@@ -285,6 +287,8 @@ pub enum Format {
     /// An MSIX or APPX package or bundle, for `windows.msix_app@1`. The plan's `product_code` is
     /// its package family name, its `display_name` who signed it, once the file was read.
     Msix,
+    /// A container image as one archive ([`oci_archive`]), for `linux.container_update@1`.
+    Image,
     /// A format a newer staging wrote that this one doesn't know (must-ignore): never installed,
     /// always reviewed.
     #[serde(other)]

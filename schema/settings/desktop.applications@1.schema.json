@@ -154,6 +154,48 @@
       "title": "Uninstall when this setting is removed",
       "description": "Off: dropping the setting from the policy leaves the application installed. On: the agent uninstalls what it installed."
     },
+    "when_older": {
+      "type": "string",
+      "enum": [
+        "update",
+        "offer"
+      ],
+      "default": "update",
+      "title": "When a device has an older version",
+      "description": "Update automatically: the agent installs the approved version by itself, within the update times. People update it: nothing changes by itself; the approved version is shown as an update in the app store on the device, and until the person installs it the older version stays and counts as meeting the policy. Agents older than this setting ignore it and update by themselves.",
+      "x-enum-descriptions": {
+        "update": "Update automatically",
+        "offer": "People update it"
+      }
+    },
+    "when_newer": {
+      "type": "string",
+      "enum": [
+        "restore",
+        "keep"
+      ],
+      "default": "restore",
+      "title": "When a device has a newer version",
+      "description": "Go back: the agent installs the approved version in place of the newer one; some Windows installers refuse that, and the device then reports the app as failed. Keep: the newer version stays and counts as meeting the policy. Agents older than this setting ignore it and go back.",
+      "x-enum-descriptions": {
+        "restore": "Go back to the approved version",
+        "keep": "Keep the newer version"
+      }
+    },
+    "when_uninstalled": {
+      "type": "string",
+      "enum": [
+        "reinstall",
+        "block"
+      ],
+      "default": "reinstall",
+      "title": "When someone uninstalls it",
+      "description": "Install it again: people can uninstall the app and the agent installs it again at the next check-in. Block: the usual ways to uninstall it are closed (Windows: no Uninstall button; apt, dnf, yum and pkg refuse to remove the package). Alpine and SUSE have no such block. Someone with administrator rights can get round it, and the agent then installs the app again. The agent still updates the app, and removes the block when the app leaves the policy or the device leaves MyDM. Agents older than this setting ignore it and install the app again.",
+      "x-enum-descriptions": {
+        "reinstall": "Install it again",
+        "block": "Block uninstalling"
+      }
+    },
     "mdm": {
       "type": "object",
       "title": "Package",

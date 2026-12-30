@@ -3,6 +3,7 @@
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // The certificate authorities page's decisions (docs/design/root-ca-rotation.md).
 import { describe, expect, it } from "vitest";
+import { blockState } from "./blockedCas";
 import { type Ca, cachedFor, devicesInRefusal, HEALTH_REFRESH_MS, healthDue, healthWarnings, missingForCompromised, missingForSwitch, parseRoot, phase, type PkiOverview, rsaRootWithdrawable, signedBy, signInCertWarning, type ServerCert, serverCertWarnings, withdrawals } from "./certAuthorities";
 
 const ca = (id: string, role: string, status: string, cross?: string): Ca => ({ id, role, status, created_at: "", cross_cert_pem: cross });
@@ -120,5 +121,20 @@ describe("certificate health cache", () => {
     expect(cachedFor(cache, "mdmses_b")).toBeNull();
     expect(cachedFor(cache, null)).toBeNull();
     expect(cachedFor(null, "mdmses_a")).toBeNull();
+  });
+});
+
+describe("blocking a revoked CA", () => {
+  const c = (over: Partial<Ca>): Ca => ({ ...ca("i", "code_signing", "revoked"), cert_pem: "PEM", ...over });
+  it("is offered for a revoked intermediate only", () => {
+    expect(blockState(c({ status: "active" }))).toBe("none");
+    expect(blockState(c({ status: "retired" }))).toBe("none");
+    expect(blockState(c({ role: "root" }))).toBe("none");
+    expect(blockState(c({ cert_pem: null }))).toBe("none");
+  });
+  it("knows what was chosen, and what nobody chose yet", () => {
+    expect(blockState(c({ blocked_at: "2026-12-29T00:00:00Z", block_decided_at: "2026-12-29T00:00:00Z" }))).toBe("blocked");
+    expect(blockState(c({ block_decided_at: "2026-12-29T00:00:00Z" }))).toBe("allowed");
+    expect(blockState(c({}))).toBe("undecided");
   });
 });

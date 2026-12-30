@@ -239,7 +239,8 @@ export function download(name: string, data: BlobPart, type: string) {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  // Safari on a phone asks first and reads the address only after the answer.
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 /** Saves sheets as an .xlsx workbook, or the first sheet as CSV. */

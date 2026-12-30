@@ -19,6 +19,8 @@ Kirigami.ApplicationWindow {
     property bool here: false
     readonly property var tab: tabs.find(t => t.id === current) ?? tabs[0] ?? null
 
+    readonly property Check check: Check { onOver: root.load(true) }
+
     title: "MyDM"
     width: Kirigami.Units.gridUnit * 46
     height: Kirigami.Units.gridUnit * 38
@@ -47,7 +49,7 @@ Kirigami.ApplicationWindow {
 
     function press(button) {
         if (button.action === "sync_now")
-            act({ op: "act", action: "sync_now" }, 3000)
+            check.start()
         else if (button.action === "open_store")
             agent.ask({ op: "store" }, null)
         else if (button.action === "open" && agent.now({ op: "link", url: button.link }).ok)
@@ -239,6 +241,12 @@ Kirigami.ApplicationWindow {
                         checked: root.here
                         onToggled: root.here = checked
                     }
+                    CheckLine {
+                        check: root.check
+                        // Beside its button, which only one tab has.
+                        visible: root.check.text !== "" && (root.tab?.buttons ?? []).some(b => b.action === "sync_now")
+                        Layout.fillWidth: true
+                    }
                     Flow {
                         spacing: Kirigami.Units.largeSpacing
                         Layout.fillWidth: true
@@ -247,7 +255,9 @@ Kirigami.ApplicationWindow {
                             model: (root.tab?.buttons ?? []).filter(b => ["sync_now", "open_store", "open"].includes(b.action))
                             QQC2.Button {
                                 required property var modelData
-                                text: modelData.label
+                                readonly property bool syncs: modelData.action === "sync_now"
+                                text: (syncs && root.check.word) || modelData.label
+                                enabled: !syncs || !root.check.busy
                                 icon.name: ({ sync_now: "view-refresh", open_store: "mydm" })[modelData.action] ?? "internet-services"
                                 onClicked: root.press(modelData)
                             }

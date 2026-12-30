@@ -34,6 +34,7 @@ variables:
 # members), the setting schemas and templates (embedded by mdm-api) and the test vectors.
 .changes-rust: &changes-rust
   - .gitlab-ci.yml
+  - scripts/run-tests.py
   - server/**/*
   - agent/mdm-agent/**/*
   - agent/pam-mydm/**/*
@@ -158,16 +159,20 @@ rust:
     - cd server
     - cargo fmt --all -- --check
     - if [ -z "$PKGS" ]; then echo "no Rust package changed"; exit 0; fi
-    - cargo clippy $PKGS --all-targets --locked -- -D warnings
+    # Two crates at a time here and for the tests: mdm-api alone needs 2.9 GB to compile and its tests
+    # another 2.3 GB, and with four at a time this runner's VM (8 GB) ran out of memory (28 Dec 2026).
+    # Only the build is limited, not the tests. GitHub's runner has more memory and doesn't need this.
+    - cargo clippy $PKGS --all-targets --locked -j2 -- -D warnings
     # The tests migrate many databases at once and the row-level security migration creates the
     # cluster-wide role mdm_app; made here first (each job has a new database server) so parallel
     # migrations never race to create it.
     - apt-get update -qq && apt-get install -y -qq --no-install-recommends postgresql-client >/dev/null
     - psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE ROLE mdm_app NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE'
-    # Two crates at a time: mdm-api alone needs 2.9 GB to compile and its tests another 2.3 GB, and
-    # with four at a time this runner's VM (8 GB) ran out of memory (28 Dec 2026). Only the build is
-    # limited, not the tests. GitHub's runner has more memory and doesn't need this.
-    - cargo test $PKGS --locked -j2
+    # This database is thrown away after the job, so it needn't survive a crash: without waiting for
+    # the disk the tests that make databases take a third less time.
+    - psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'ALTER SYSTEM SET fsync = off' -c 'ALTER SYSTEM SET synchronous_commit = off' -c 'ALTER SYSTEM SET full_page_writes = off' -c 'SELECT pg_reload_conf()'
+    # What cargo test runs, three test programs at a time.
+    - python3 ../scripts/run-tests.py $PKGS --locked -j2
 
 android:
   stage: test

@@ -26,7 +26,7 @@ const TOURS = {
     { wait: 1500, caption: "The app's page: versions, approval and rollout per group", click: "Add to policy" },
     { wait: 1000, caption: "Pick the policy and how the app reaches devices" },
     { go: "policies", caption: "The policy lists its apps", click: "Apps: Audio and video (open source) (Windows devices)" },
-    { wait: 1500, scroll: "Apps in this policy", caption: "Apps in this policy, and the device groups that get them at their next sync" },
+    { wait: 1500, scroll: "Apps and settings", caption: "The policy's apps and settings, and the device groups that get them at their next sync" },
   ],
   settings: [
     { go: "settings", caption: "Settings: a tree of every section", click: "Find a setting" },

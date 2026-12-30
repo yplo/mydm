@@ -79,6 +79,7 @@ pub mod passwords;
 pub mod pki;
 pub mod policies;
 pub mod policy_stacks;
+pub mod ports;
 pub mod preferences;
 pub mod ransomware;
 pub mod reconnect;

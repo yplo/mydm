@@ -7,8 +7,9 @@
 // sizes, dates and yes/no values are formatted, and every view can switch to the raw JSON.
 
 import { useEffect, useState, type ReactNode } from "react";
-import { Braces, Check, Copy, Cpu, Table2 } from "lucide-react";
+import { Braces, Cpu, Table2 } from "lucide-react";
 import { InstalledIcon, keyPlatform } from "./appIcon";
+import { CopyButton } from "./copy";
 import { fmtDateTime, fmtNumber, locale, t, tn } from "./i18n";
 import { PAGE_SIZES, Pager } from "./pager";
 import { Empty, Status, nice } from "./ui";
@@ -16,6 +17,8 @@ import { RemoveAppButton } from "./removeApp";
 import { LinkDialog, TrackedAs, useAppLinks, useTracking } from "./trackedAs";
 import { Msg } from "./pages";
 import { machineLabel } from "./virtualMachines";
+import { Copyable } from "./copyField";
+import { useKeptOffset, useKeptText } from "./place";
 
 type Obj = Record<string, unknown>;
 
@@ -130,6 +133,8 @@ function originCell(v: unknown): ReactNode {
 /** Wire values shown as words ("file_based" -> "File based") for these fields. */
 const ENUM_KEYS = new Set(["management_mode", "encryption", "selinux", "source", "backend", "agent", "agent_flavor", "method", "platform", "state", "status", "result", "kind"]);
 const MONO_KEYS = /(^|_)(id|ids|key|kid|mac|serial|sha256|hash|fingerprint|build_id|app_key|product_code|package|path|addresses|imeis)$/;
+/** Fields people need elsewhere, which get a copy button: the identifiers above, names of people and machines. */
+const COPY_KEYS = /(^|_)(hostname|username|user_name|email|upn|domain|gateway|dns)$/;
 const DATE_KEYS = /(_at|_time|_date|^at|^date|^since|^until|^expires)$/;
 
 /** Where a serial number comes from when the firmware has no system serial number; "" otherwise. */
@@ -193,18 +198,22 @@ export function scalarText(key: string, v: unknown): string {
   return JSON.stringify(v);
 }
 
-function Scalar({ k, v }: { k: string; v: unknown }) {
+function Scalar({ k, v, quiet }: { k: string; v: unknown; quiet?: boolean | "touch" }) {
   const mono = MONO_KEYS.test(k) && typeof v !== "boolean";
+  const copy = mono || COPY_KEYS.test(k);
+  const text = (x: string) => (copy ? <Copyable value={x} what={labelFor(k)} quiet={quiet} /> : x);
   if (Array.isArray(v) && v.length > 1 && v.every((x) => typeof x === "string")) {
     return (
       <span className={mono ? "mono" : ""}>
         {v.map((x, i) => (
-          <div key={i}>{x as string}</div>
+          <div key={i}>{text(x as string)}</div>
         ))}
       </span>
     );
   }
-  return <span className={mono ? "mono" : ""}>{scalarText(k, v)}</span>;
+  // Numbers that stand for something (an ID) are shown as they are; lists of one like their only value.
+  const only = Array.isArray(v) && v.length === 1 ? v[0] : v;
+  return <span className={mono ? "mono" : ""}>{typeof only === "string" && only ? text(scalarText(k, only)) : scalarText(k, v)}</span>;
 }
 
 /** One value of any shape, readable. */
@@ -273,7 +282,7 @@ export function usePageSize(list: string, fallback = 25): [number, (n: number) =
  */
 export function usePaged<T>(rows: readonly T[] | null | undefined, list: string): { page: T[]; pager: ReactNode } {
   const [limit, setLimit] = usePageSize(list);
-  const [offset, setOffset] = useState(0);
+  const [offset, setOffset] = useKeptOffset(list, limit);
   const all = rows ?? [];
   // A shorter list (after a search or a delete) starts again on a page that exists.
   const start = offset < all.length ? offset : Math.max(0, Math.floor((all.length - 1) / limit) * limit);
@@ -302,12 +311,14 @@ export interface Column {
 
 /** A list of objects as a table, with a search box and pages once it is long. */
 export function DataTable({ rows, columns, pageKey = "table", searchable, onPage }: { rows: Obj[]; columns?: Column[]; pageKey?: string; searchable?: boolean; onPage?: (rows: Obj[]) => void }) {
-  const [q, setQ] = useState("");
-  const [offset, setOffset] = useState(0);
+  const [q, setQ] = useKeptText(pageKey);
   const [limit, setLimit] = usePageSize(pageKey);
+  const [wanted, setOffset] = useKeptOffset(pageKey, limit);
   const cols: Column[] = columns ?? columnsOf(rows).map((key) => ({ key }));
   const shown = filterRows(rows, q);
   const search = searchable ?? rows.length > PAGE_SIZES[0];
+  // A page the list no longer has: its last one.
+  const offset = wanted < shown.length ? wanted : Math.max(0, Math.floor((shown.length - 1) / limit) * limit);
   const page = shown.slice(offset, offset + limit);
   // The rows on screen, for columns that ask the server about them.
   useEffect(() => {
@@ -369,26 +380,7 @@ function Cell({ k, v }: { k: string; v: unknown }) {
       </details>
     );
   }
-  return <Scalar k={k} v={v} />;
-}
-
-/** Copy text to the clipboard, with a short "Copied" confirmation. */
-export function CopyButton({ text, label = t("Copy JSON") }: { text: string; label?: string }) {
-  const [done, setDone] = useState(false);
-  return (
-    <button
-      type="button"
-      className="small"
-      onClick={() => {
-        void navigator.clipboard?.writeText(text);
-        setDone(true);
-        setTimeout(() => setDone(false), 1500);
-      }}
-    >
-      {done ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
-      {done ? t("Copied") : label}
-    </button>
-  );
+  return <Scalar k={k} v={v} quiet="touch" />;
 }
 
 /** The switch between the readable view and the raw JSON. */
@@ -409,7 +401,7 @@ export function JsonToggle({ value, children, name, pageKey }: { value: unknown;
     <div className="json-toggle">
       <div className="row json-toggle-bar">
         <JsonSwitch json={json} onChange={setJson} />
-        {json && <CopyButton text={text} />}
+        {json && <CopyButton text={text} label={t("Copy JSON")} />}
       </div>
       {json ? <pre>{text}</pre> : (children ?? <Readable value={value} name={name} pageKey={pageKey} />)}
     </div>
@@ -1169,7 +1161,7 @@ export function Inventory({ sections, json, skip = [] }: { sections: Record<stri
     return (
       <>
         <div className="row json-toggle-bar">
-          <CopyButton text={text} />
+          <CopyButton text={text} label={t("Copy JSON")} />
         </div>
         <pre>{text}</pre>
       </>

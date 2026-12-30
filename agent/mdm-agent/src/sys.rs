@@ -435,6 +435,19 @@ pub trait Sys: Send + Sync {
     fn local_get(&self, _endpoint: &str, _path: &str) -> io::Result<Option<String>> {
         Ok(None)
     }
+    /// A request that changes something through a local HTTP API (a container engine's), with a
+    /// JSON body: the status and the body whatever the status, `Ok(None)` when nothing listens.
+    /// Only for an action a signed setting asks for.
+    fn local_request(
+        &self,
+        _endpoint: &str,
+        _method: &'static str,
+        _path: &str,
+        _body: Option<&[u8]>,
+        _timeout: std::time::Duration,
+    ) -> io::Result<Option<(u16, String)>> {
+        Ok(None)
+    }
     /// Windows: the program a pending administrator prompt is for (its `consent.exe` is process
     /// `consent_pid`), read from Windows: program path, then arguments
     /// ([`crate::elevate::prompt_program`]).
@@ -1032,6 +1045,28 @@ impl Sys for OsSys {
             self.at(Path::new(endpoint))
         };
         local_http::get(endpoint, path.to_string())
+    }
+    fn local_request(
+        &self,
+        endpoint: &str,
+        method: &'static str,
+        path: &str,
+        body: Option<&[u8]>,
+        timeout: std::time::Duration,
+    ) -> io::Result<Option<(u16, String)>> {
+        let endpoint = if cfg!(windows) {
+            PathBuf::from(endpoint)
+        } else {
+            self.at(Path::new(endpoint))
+        };
+        Ok(local_http::request(
+            endpoint,
+            method,
+            path.to_string(),
+            body.map(<[u8]>::to_vec),
+            timeout,
+        )?
+        .map(|(s, b)| (s, String::from_utf8_lossy(&b).into_owned())))
     }
     #[cfg(windows)]
     fn reg_get(&self, key: &str, name: &str) -> io::Result<Option<RegValue>> {
@@ -1693,6 +1728,42 @@ impl Sys for FakeSys {
             .get(&(endpoint.to_string(), path.to_string()))
             .cloned())
     }
+    /// Recorded in `commands` as `<METHOD> <endpoint><path>` and answered from `answers` by that
+    /// prefix, its code taken as the status (nothing found: `204`); a `GET` the `apis` hold
+    /// answers `200` with that body. A body goes into `inputs`.
+    fn local_request(
+        &self,
+        endpoint: &str,
+        method: &'static str,
+        path: &str,
+        body: Option<&[u8]>,
+        _timeout: std::time::Duration,
+    ) -> io::Result<Option<(u16, String)>> {
+        let line = format!("{method} {endpoint}{path}");
+        self.commands.lock().unwrap().push(line.clone());
+        if let Some(b) = body {
+            self.inputs.lock().unwrap().push((line.clone(), b.to_vec()));
+        }
+        for (prefix, change) in self.hooks.lock().unwrap().iter() {
+            if line.starts_with(prefix.as_str()) {
+                change(self);
+            }
+        }
+        if method == "GET" {
+            if let Some(b) = self.local_get(endpoint, path)? {
+                return Ok(Some((200, b)));
+            }
+        }
+        let answers = self.answers.lock().unwrap();
+        let hit = answers
+            .iter()
+            .rev()
+            .find(|(p, _, _)| line.starts_with(p.as_str()));
+        Ok(Some(match hit {
+            Some((_, code, out)) => (*code as u16, out.clone()),
+            None => (204, String::new()),
+        }))
+    }
     fn prompt_program(&self, consent_pid: u32) -> io::Result<Vec<String>> {
         self.prompts
             .lock()
@@ -1869,13 +1940,31 @@ mod local_http {
     const TIMEOUT: Duration = Duration::from_secs(10);
 
     pub fn get(endpoint: PathBuf, path: String) -> io::Result<Option<String>> {
+        match request(endpoint, "GET", path, None, TIMEOUT)? {
+            None => Ok(None),
+            Some((200, body)) => Ok(Some(String::from_utf8_lossy(&body).into_owned())),
+            Some((status, _)) => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("HTTP status {status}"),
+            )),
+        }
+    }
+
+    /// Any request with an optional JSON body: the status and the body, whatever the status.
+    pub fn request(
+        endpoint: PathBuf,
+        method: &'static str,
+        path: String,
+        body: Option<Vec<u8>>,
+        timeout: Duration,
+    ) -> io::Result<Option<(u16, Vec<u8>)>> {
         // A named pipe read can't time out on its own: talk on a thread and give up on it after
         // the timeout (the thread ends when the engine closes the pipe).
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let _ = tx.send(exchange(&endpoint, &path));
+            let _ = tx.send(exchange(&endpoint, method, &path, body.as_deref(), timeout));
         });
-        match rx.recv_timeout(TIMEOUT + Duration::from_secs(1)) {
+        match rx.recv_timeout(timeout + Duration::from_secs(1)) {
             Ok(r) => r,
             Err(_) => Err(io::Error::new(
                 io::ErrorKind::TimedOut,
@@ -1891,19 +1980,33 @@ mod local_http {
         )
     }
 
+    type Answer = io::Result<Option<(u16, Vec<u8>)>>;
+
     #[cfg(unix)]
-    fn exchange(endpoint: &std::path::Path, path: &str) -> io::Result<Option<String>> {
+    fn exchange(
+        endpoint: &std::path::Path,
+        method: &str,
+        path: &str,
+        body: Option<&[u8]>,
+        timeout: Duration,
+    ) -> Answer {
         let mut s = match std::os::unix::net::UnixStream::connect(endpoint) {
             Err(e) if not_listening(&e) => return Ok(None),
             r => r?,
         };
-        s.set_read_timeout(Some(TIMEOUT))?;
-        s.set_write_timeout(Some(TIMEOUT))?;
-        talk(&mut s, path)
+        s.set_read_timeout(Some(timeout))?;
+        s.set_write_timeout(Some(timeout))?;
+        talk(&mut s, method, path, body)
     }
 
     #[cfg(windows)]
-    fn exchange(endpoint: &std::path::Path, path: &str) -> io::Result<Option<String>> {
+    fn exchange(
+        endpoint: &std::path::Path,
+        method: &str,
+        path: &str,
+        body: Option<&[u8]>,
+        _timeout: Duration,
+    ) -> Answer {
         let mut tries = 0;
         let mut f = loop {
             match std::fs::OpenOptions::new()
@@ -1921,14 +2024,25 @@ mod local_http {
                 Err(e) => return Err(e),
             }
         };
-        talk(&mut f, path)
+        talk(&mut f, method, path, body)
     }
 
-    fn talk<S: Read + Write>(s: &mut S, path: &str) -> io::Result<Option<String>> {
+    fn talk<S: Read + Write>(s: &mut S, method: &str, path: &str, body: Option<&[u8]>) -> Answer {
         write!(
             s,
-            "GET {path} HTTP/1.0\r\nHost: localhost\r\nUser-Agent: mydm-agent\r\nConnection: close\r\n\r\n"
+            "{method} {path} HTTP/1.0\r\nHost: localhost\r\nUser-Agent: mydm-agent\r\nConnection: close\r\n"
         )?;
+        match body {
+            Some(b) => {
+                write!(
+                    s,
+                    "Content-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+                    b.len()
+                )?;
+                s.write_all(b)?;
+            }
+            None => write!(s, "\r\n")?,
+        }
         s.flush()?;
         let mut raw = Vec::new();
         match s.take(MAX).read_to_end(&mut raw) {
@@ -1937,11 +2051,23 @@ mod local_http {
             Err(e) if e.kind() == io::ErrorKind::BrokenPipe && !raw.is_empty() => {}
             Err(e) => return Err(e),
         }
-        parse(&raw).map(Some)
+        answer(&raw).map(Some)
     }
 
     /// Status 200: the body (chunked encoding undone); anything else is an error.
+    #[cfg(test)]
     pub(super) fn parse(raw: &[u8]) -> io::Result<String> {
+        match answer(raw)? {
+            (200, body) => Ok(String::from_utf8_lossy(&body).into_owned()),
+            (status, _) => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("HTTP status {status}"),
+            )),
+        }
+    }
+
+    /// The status and the body (chunked encoding undone).
+    fn answer(raw: &[u8]) -> io::Result<(u16, Vec<u8>)> {
         let bad = |m: &str| io::Error::new(io::ErrorKind::InvalidData, m.to_string());
         let split = raw
             .windows(4)
@@ -1949,14 +2075,12 @@ mod local_http {
             .ok_or_else(|| bad("no HTTP header"))?;
         let head = String::from_utf8_lossy(&raw[..split]).to_ascii_lowercase();
         let body = &raw[split + 4..];
-        let status = head
+        let status: u16 = head
             .lines()
             .next()
             .and_then(|l| l.split_whitespace().nth(1))
-            .unwrap_or("");
-        if status != "200" {
-            return Err(bad(&format!("HTTP status {status}")));
-        }
+            .and_then(|s| s.parse().ok())
+            .ok_or_else(|| bad("no HTTP status"))?;
         let body = if head
             .lines()
             .any(|l| l.starts_with("transfer-encoding:") && l.contains("chunked"))
@@ -1965,7 +2089,7 @@ mod local_http {
         } else {
             body.to_vec()
         };
-        Ok(String::from_utf8_lossy(&body).into_owned())
+        Ok((status, body))
     }
 
     fn dechunk(mut b: &[u8]) -> Option<Vec<u8>> {

@@ -66,10 +66,27 @@ Navigation shows only what the signed-in role may use (`GET /api/v1/me`); the se
   `MultiPicker` (`src/picker.tsx`) with your own choices. In a generated form, put `x-pick` on the schema's
   property. They keep a saved value that is gone from the list and say so, and fall back to a text box when the
   role can't read the list.
+- **Values people need elsewhere** (names, serial numbers, addresses, IDs, fingerprints, passwords and keys shown
+  once) go in a `Copyable` (`src/copyField.tsx`): `value` is the whole value even when a short form is shown, `what`
+  names it. In lists use `quiet`, so the button shows only under the mouse or the keyboard's focus, or
+  `quiet="touch"` when the row's item has no page of its own. Commands and other blocks of text take a
+  `CopyButton` (`src/copy.tsx`). Never call `navigator.clipboard` directly (a test finds it): it is missing without
+  HTTPS and says nothing when it fails.
 - **Paged lists** all use the one `Pager` (`src/pager.tsx`: Previous, Next, page numbers, rows per page; never
   build another). `usePaged(rows, list)` (`src/readable.tsx`) pages rows the page already holds;
   `useServerPage(path, list)` (`src/pages.tsx`) reads one page at a time from an endpoint that takes `limit`
   and `offset` and answers `{items, total}`. Use one of them on every list that can grow.
+- **A page stays where the person was** after a refresh, Back or a copied link (`src/place.ts`). Page numbers, tabs,
+  filters and sorting are kept in the address with `useKept`, `useKeptNumber`, `useKeptFlag` or `useKeptFilters`, never
+  in a plain `useState`. A name has a dot and is used once (`games.page`): the router leaves such names out, so
+  changing one never opens the page again or loses an edit. **What a person types goes in `useKeptText`**, which keeps
+  it in the tab's history and out of the address, because it may be a name or a serial number. A value that no longer
+  exists falls back to the default (pass the allowed ones), a page past the end to the last one. On a long page whose
+  menu scrolls to its parts, give each part an `id` and the class `anchor` and call `useKeptPart` once (the policy
+  page does). Pickers, dialogs and text that isn't saved yet are not kept. After `npm run build`,
+  `node scripts/keep-place-test.mjs` tries it in a real browser with made-up answers (`BROWSER`; `WIDTH=390` for a phone).
+- **A list with one entry per device grows with the fleet:** group devices that are alike on the server and page the
+  devices of a group (`src/appProvenance.tsx`; `node scripts/app-paths-test.mjs` tries it like the script above).
 - **Rows with several actions** show the main one as a button and the rest in a `RowMenu` (`src/rowMenu.tsx`),
   so that a row keeps one line of buttons.
 - **Ticked rows** of a paged list are kept with `pickRows` and shown in the `SelectionBar` (`src/selection.tsx`):

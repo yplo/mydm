@@ -31,6 +31,52 @@ Every agent shows what it is doing through the operating system's own notificati
 - Background security updates show only a small summary unless they need a restart.
 - Text follows the device's language and number format, and screen readers get the percent and item name.
 
+**The step of an install** (owner, 29 Dec 2026: the store said "Installing" during a download, and the notification "Waiting to start" after it; contract §19 `progress`):
+
+- **The agent keeps one step per app** from the request until its installation ended (`agent/mdm-agent/src/progress.rs`). A round first downloads everything, apps a person asked for first, then installs one after another. The round notes what it has to do at its start and drops the notes when it ends, however it ends, so nothing stays behind after an error. The files an app needs count into its download.
+- **All windows use the same words** (`ui/mdm-ui-core/src/step.rs`): the stores, the tray's notification and the start-up view. The WinUI store gets the sentences from the tray and picks one by phase and reason (`StepKind` in `ui/mdm-store/StoreWindow.cpp`).
+- **"Waiting" always says for what.** Where the agent doesn't say, which is so for older ones, it is "Getting ready".
+- **The bar** has a percent only while an app downloads. On Android the notification's title and the store's button follow the step too (`ui/InstallNotifications.java`).
+- **An open store looks again by itself**: every second while something installs, else every 5 seconds, because an install can also start elsewhere (a required app, the tray).
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> starting: asked for in the store
+  [*] --> queued: the policy brings it
+  starting --> downloading
+  starting --> queued: something is in the way
+  queued --> downloading: its turn
+  downloading --> verifying: all bytes are here
+  verifying --> ready: hash is right
+  ready --> installing: its turn
+  installing --> finishing
+  finishing --> [*]: installed or failed
+  downloading --> queued: failed, tried again later
+```
+
+**A check somebody asked for** (owner, 29 Dec 2026: Refresh in the App Store and Sync now in the tray must show what they do; contract §19 `round` and `sync_now`):
+
+- **Refresh and Sync now do the same**: they ask the agent for a round. If one runs already it is followed, and pressing again starts nothing new. The agent keeps its limits (one every 10 seconds, none where the policy hides the button) and says which one applied.
+- **The check is done once the policy is read and saved** (`checked_at`), not when the round ends: installs may take minutes and show on the apps themselves. The store loads its list again at that moment.
+- **One set of words** (`ui/mdm-ui-core/src/refresh.rs`): every window, the tray and `mydm-tray --check`, which the WinUI windows run and read line by line, so the rules aren't written a second time in C++. Android mirrors them.
+- **In a window** the button is off and turns while the round really runs, never for a fixed time, and a line beside it names the step. A good result stays for 10 seconds, a failure until the next try. Screen readers read the line out. With animations off nothing turns; the button's word and the line say it.
+- **In the tray** one notification says "Checking for changes…" and turns into the result. The menu entry is off meanwhile. A check started in a window shows no notification, and rounds the agent starts by itself stay silent.
+- **Older agents** only say that a round runs: the button is busy without a step, and the result comes from the last sync and the last error.
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> busy: Refresh or Sync now
+  [*] --> refused: turned off, not enrolled
+  busy --> busy: contacting, reading the policy
+  busy --> done: policy read and saved
+  busy --> failed: the round ended before that
+  done --> [*]: after 10 seconds
+  failed --> busy: next try
+  refused --> busy: next try
+```
+
 **Configurable** (`agent_ui.notifications`, per group): full, important only (restarts, failures, actions needed) or silent (for servers and shared screens). Completed-item notices can be turned off separately.
 
 **Install prompts: install now, restart or shut down**

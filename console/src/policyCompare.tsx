@@ -18,6 +18,7 @@ import { choiceLabel, diffSheet, fieldSchema, settingsSheet, statusLabel } from 
 import { editable, platformsOf } from "./settingPlatforms";
 import { saveSheets } from "./sheet";
 import { Empty, Note, Platforms, Section, Stat } from "./ui";
+import { useKeptFlag } from "./place";
 
 type Go = (route: string) => void;
 type PolicyDetail = Policy & { versions: { version: number; published_at: string }[] };
@@ -323,7 +324,7 @@ export function PolicyCompare({ args, go }: { args: string[]; go: Go }) {
     [l, r, isStrict, types],
   );
   const checks = useMemo(() => checksOf(l?.settings ?? [], r?.settings ?? []), [l, r]);
-  const [showSame, setShowSame] = useState(false);
+  const [showSame, setShowSame] = useKeptFlag("compare.same");
   useEffect(() => {
     setChoices(defaultChoices(rows, preset));
     setPicks({});

@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/desktop.port_exceptions@1",
+  "title": "Incoming port exceptions (Windows, Linux)",
+  "description": "Opens incoming ports on devices whose ports are closed. Where closing ports is turned on for a device group, every incoming connection is dropped unless an exception covers it. The exceptions of all policies on a device add up. Security → Listening ports proposes them from what devices recorded while training.",
+  "x-category": "Network",
+  "x-platforms": ["windows", "linux"],
+  "x-impact": "An exception opens a way into the device. Limit it to a program and to networks where you can. While a device only trains, exceptions change nothing on it. Dropping the setting closes the ports again.",
+  "x-amapi": { "field": null, "amapi_mode": "not for Android" },
+  "type": "object",
+  "required": ["rules"],
+  "properties": {
+    "rules": {
+      "type": "array",
+      "maxItems": 200,
+      "title": "Exceptions",
+      "x-key": ["name"],
+      "items": {
+        "type": "object",
+        "required": ["name", "protocol"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9 ._()/-]+$",
+            "title": "Name",
+            "description": "What it is for, for example SSH from the admin network."
+          },
+          "protocol": {
+            "type": "string",
+            "enum": ["tcp", "udp", "ping"],
+            "title": "Protocol",
+            "x-enum-descriptions": { "tcp": "TCP", "udp": "UDP", "ping": "Ping (answer echo requests)" }
+          },
+          "ports": {
+            "type": "array",
+            "maxItems": 50,
+            "title": "Ports",
+            "description": "A port or a range, for example 22 or 8000-8100. Empty: every port of the program or service.",
+            "items": { "type": "string", "pattern": "^[0-9]{1,5}(-[0-9]{1,5})?$" }
+          },
+          "program": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Program",
+            "description": "Only while this program listens there: its file name or full path, for example sshd or C:\\Program Files\\App\\app.exe."
+          },
+          "service": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Service",
+            "description": "Only for this Windows service or systemd unit, for example TermService or ssh.service."
+          },
+          "remote": {
+            "type": "array",
+            "maxItems": 100,
+            "title": "Only from",
+            "description": "Networks or addresses that may connect, for example 192.0.2.0/24. Empty: from everywhere.",
+            "items": { "type": "string", "maxLength": 50 }
+          },
+          "until": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Ends at",
+            "description": "The exception ends by itself at this time, also while the device is offline."
+          }
+        }
+      }
+    }
+  }
+}

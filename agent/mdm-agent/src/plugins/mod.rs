@@ -20,6 +20,7 @@ pub mod archive_apps;
 pub mod branding;
 pub mod ca_certificates;
 pub mod conf;
+pub mod container_update;
 pub mod device_sso;
 pub mod directory_signin;
 pub mod driver_packages;
@@ -36,6 +37,7 @@ pub mod msix_apps;
 pub mod network;
 pub mod password;
 pub mod pinned_apps;
+pub mod port_exceptions;
 pub mod registry;
 pub mod regpol;
 pub mod remove_apps;
@@ -139,8 +141,10 @@ pub fn all() -> Vec<Box<dyn Plugin>> {
         Box::new(freebsd::Updates),
         Box::new(registry::Registry),
         Box::new(firewall::Firewall),
+        Box::new(port_exceptions::PortExceptions),
         Box::new(ca_certificates::CaCertificates),
         Box::new(ca_certificates::CodeSigningTrust),
+        Box::new(ca_certificates::UntrustedCertificates),
         Box::new(applications::Applications),
         Box::new(applications::ApkPackages),
         Box::new(applications::PkgPackages),
@@ -150,6 +154,7 @@ pub fn all() -> Vec<Box<dyn Plugin>> {
         Box::new(k3s::K3s),
         Box::new(k3s::K3sApp),
         Box::new(helm_release::HelmRelease),
+        Box::new(container_update::ContainerUpdate),
         Box::new(applications::VmGuestApp),
         Box::new(archive_apps::ArchiveApps),
         Box::new(msix_apps::MsixApps),
@@ -293,6 +298,7 @@ pub fn apply_all(
             continue;
         }
         crate::store_restart::starts(&key);
+        let _turn = crate::progress::turn(&key);
         let a = p.apply(sys, &s.id, &s.value, applied.get(&key));
         crate::store_restart::ended(&key, a.state, a.detail.as_deref());
         match a.record {

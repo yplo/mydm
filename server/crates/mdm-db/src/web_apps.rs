@@ -459,19 +459,31 @@ pub async fn assigned_latest(
     conn: &mut PgConnection,
     tenant_id: Uuid,
 ) -> sqlx::Result<Vec<(Uuid, i64, serde_json::Value)>> {
+    latest_without_draft(conn, tenant_id, true).await
+}
+
+/// Policies that nobody has a draft of, at their latest version: (policy, version, envelope).
+/// With `assigned_only`, only those whose latest version a group is assigned.
+pub async fn latest_without_draft(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    assigned_only: bool,
+) -> sqlx::Result<Vec<(Uuid, i64, serde_json::Value)>> {
     sqlx::query_as(
         "SELECT v.policy_id, v.version, v.envelope FROM policy_versions v
            JOIN policies p ON p.tenant_id = v.tenant_id AND p.id = v.policy_id
           WHERE v.tenant_id = $1 AND p.deleted_at IS NULL
             AND v.version = (SELECT max(version) FROM policy_versions w
                               WHERE w.tenant_id = v.tenant_id AND w.policy_id = v.policy_id)
-            AND EXISTS (SELECT 1 FROM group_policy_assignments a WHERE a.tenant_id = v.tenant_id
-                         AND a.policy_id = v.policy_id AND a.version = v.version)
+            AND (NOT $2 OR EXISTS (SELECT 1 FROM group_policy_assignments a
+                                    WHERE a.tenant_id = v.tenant_id
+                                      AND a.policy_id = v.policy_id AND a.version = v.version))
             AND NOT EXISTS (SELECT 1 FROM policy_drafts d WHERE d.tenant_id = v.tenant_id
                              AND d.policy_id = v.policy_id)
           ORDER BY v.policy_id",
     )
     .bind(tenant_id)
+    .bind(assigned_only)
     .fetch_all(conn)
     .await
 }

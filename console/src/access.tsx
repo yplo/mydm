@@ -4,25 +4,28 @@
 import { Fragment, useEffect, useState } from "react";
 import { CHANGED as EMERGENCY_CHANGED } from "./breakGlass";
 import { api } from "./api";
+import { CopyButton } from "./copy";
 import { createCredential } from "./webauthn";
 import { useLoad, useServerPage, fail, Msg, type Flash } from "./pages";
-import { ChevronDown, ChevronRight, CircleCheck, FileUp, Fingerprint, KeyRound, LogIn, Pencil, Plus, RotateCcw, Ban, Save, ScrollText, ShieldCheck, Smartphone, Trash2, UserCheck, UserCog, UserPlus, Users as UsersIcon } from "lucide-react";
+import { ChevronDown, ChevronRight, CircleCheck, FileUp, Fingerprint, KeyRound, LogIn, Pencil, Plus, RotateCcw, Ban, Save, ScrollText, ShieldCheck, Trash2, UserCheck, UserCog, UserPlus, Users as UsersIcon } from "lucide-react";
 import { SignInAs, type Impersonating } from "./impersonate";
 import type { SessionTimes } from "./sessionTimeout";
 import { accountsFromCsv, type AccountRow } from "./adminUsersCsv";
-import { Empty, InnerLink, NewPasswordFields, Note, passwordProblem, QrCode, Section, Status, nice } from "./ui";
+import { Empty, InnerLink, NewPasswordFields, Note, passwordProblem, Section, Status, nice } from "./ui";
 import { mayOpen, objectHref } from "./navTree";
 import { fmtDate, fmtDateTime, t, tn } from "./i18n";
 import { formChanges } from "./changes";
 import { SaveBar } from "./saveBar";
 import { isObj, JsonToggle, usePaged } from "./readable";
 import { DurationInput } from "./duration";
+import { AddAuthenticator } from "./stepUp";
 import { heldOrFail, roleApi, RoleHeldError } from "./roleRequests";
 import { roleName, RoleSelect, useRoles, type Role } from "./roles";
 import { SamlSso } from "./samlSso";
 import { OidcClientKeys } from "./oidcClientKeys";
 import { isEntraIssuer, ssoBody, ssoForm, type Mapping, type Provider, type SsoForm } from "./ssoForm";
 import { MultiPicker } from "./picker";
+import { Copyable } from "./copyField";
 
 export interface Me {
   actor: string;
@@ -146,7 +149,9 @@ export function Access() {
       </button>
       {secret && (
         <Note tone="ok">
-          {t("Copy it now; it is not shown again:")} <span className="mono">{secret}</span>
+          {t("Copy it now; it is not shown again:")} <span className="mono">
+            <Copyable value={secret} what={t("Access token")} />
+          </span>
         </Note>
       )}
       <Msg msg={msg} />
@@ -291,7 +296,9 @@ export function Users() {
           {pagedUsers.page.map(({ user: u, factors }) => (
             <Fragment key={u.id}>
             <tr>
-              <td className="mono">{u.username}</td>
+              <td className="mono">
+                <Copyable quiet="touch" value={u.username} what={t("Username")} />
+              </td>
               <td>{u.display}</td>
               <td>{roleName(u.role, roles)}</td>
               <td>{u.break_glass ? t("none (emergency account)") : factors.length ? factors.join(", ") : t("not set up yet")}</td>
@@ -555,8 +562,12 @@ export function Users() {
                 .filter((r) => r.password)
                 .map((r) => (
                   <tr key={r.row}>
-                    <td className="mono">{r.username}</td>
-                    <td className="mono">{r.password}</td>
+                    <td className="mono">
+                      <Copyable value={r.username} what={t("Username")} />
+                    </td>
+                    <td className="mono">
+                      <Copyable value={r.password} what={t("First password")} />
+                    </td>
                   </tr>
                 ))}
             </tbody>
@@ -605,7 +616,7 @@ interface Factor {
 /** The signed-in local account's own second steps. Hidden for token and single sign-on callers. */
 export function MyFactors() {
   const [factors, err, reload] = useLoad<Factor[]>("/me/factors");
-  const [pending, setPending] = useState<{ id: string; secret?: string; qr?: string; codes?: string[] } | null>(null);
+  const [pending, setPending] = useState<{ id: string; codes?: string[] } | null>(null);
   const [code, setCode] = useState("");
   const [msg, setMsg] = useState<Flash>(null);
   if (err && err.includes("local accounts")) return null;
@@ -628,15 +639,12 @@ export function MyFactors() {
           ))}
         </tbody>
       </table>
-      <button
-        onClick={async () => {
-          const r = await api.post<{ factor: Factor; secret: string; otpauth_qr_svg?: string | null }>("/me/factors", { kind: "totp" });
-          setPending({ id: r.factor.id, secret: r.secret, qr: r.otpauth_qr_svg ?? undefined });
+      <AddAuthenticator
+        onAdded={() => {
+          setMsg(t("Added."));
+          reload();
         }}
-      >
-        <Smartphone aria-hidden="true" />
-        {t("Add authenticator app")}
-      </button>{" "}
+      />{" "}
       <button
         onClick={async () => {
           try {
@@ -679,16 +687,14 @@ export function MyFactors() {
         <ShieldCheck aria-hidden="true" />
         {t("New recovery codes")}
       </button>
-      {pending?.codes && <pre className="mono">{pending.codes.join("\n")}</pre>}
+      {pending?.codes && (
+        <>
+          <pre className="mono">{pending.codes.join("\n")}</pre>
+          <CopyButton text={pending.codes.join("\n")} label={t("Copy the codes")} />
+        </>
+      )}
       {pending && !pending.codes && (
         <p>
-          {pending.secret && (
-            <>
-              {pending.qr && <QrCode svg={pending.qr} caption={t("Scan with your authenticator app")} />}
-              {t("Or type this key into the app:")} <span className="mono">{pending.secret}</span>
-              <br />
-            </>
-          )}
           <input placeholder={t("Code it shows now")} value={code} onChange={(e) => setCode(e.target.value)} />{" "}
           <button
             className="primary"

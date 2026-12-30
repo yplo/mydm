@@ -11,7 +11,7 @@ import { caFileName, CERT_FILES, PASSWORD_NEEDED, pemToDer } from "./caFiles";
 import { t } from "./i18n";
 import { ceremony, download } from "./ceremonyModule";
 import { type Ceremony, type Kit, type RootCaFile, rootsIn } from "./keySetupSteps";
-import { CopyButton } from "./readable";
+import { CopyButton } from "./copy";
 import { Note } from "./ui";
 
 const bytes = (text: string) => new TextEncoder().encode(text);

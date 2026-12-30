@@ -225,6 +225,18 @@ async fn stacks_resolve_relax_and_follow_their_bases(
     )
     .await;
     assert_eq!(s, StatusCode::CREATED, "{v}");
+    // The same stack again changes nothing, until its base has a new version (below).
+    let (s, v) = admin(
+        &l,
+        Method::POST,
+        &format!("/api/v1/policies/{stacked}/versions"),
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    let unpublished = format!("/api/v1/policies/{stacked}/unpublished");
+    let (_, v) = admin(&l, Method::GET, &unpublished, None).await;
+    assert_eq!(v["reasons"], json!([]), "{v}");
     let settings = version_settings(&l, &stacked, 1).await;
     assert!(find(&settings, "windows.service@1", "spooler").is_none());
     assert!(
@@ -291,6 +303,9 @@ async fn stacks_resolve_relax_and_follow_their_bases(
     let (s, v) = admin(&l, Method::POST, &format!("/api/v1/policies/{base}/versions"),
         Some(json!({"settings": [{"type": "desktop.screen_lock@1", "id": "company", "platforms": ["linux"], "value": {"idle_lock_secs": 300}}]}))).await;
     assert_eq!(s, StatusCode::CREATED, "{v}");
+    let (_, v) = admin(&l, Method::GET, &unpublished, None).await;
+    assert_eq!(v["reasons"], json!(["base", "filled_in"]), "{v}");
+    assert_eq!(v["draft"], true, "{v}");
     let (s, draft) = admin(
         &l,
         Method::GET,

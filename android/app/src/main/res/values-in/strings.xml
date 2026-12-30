@@ -7,7 +7,6 @@
     <string name="status_not_managed">Perangkat ini tidak dikelola</string>
     <string name="status_enroll_waiting">Pendaftaran menunggu koneksi jaringan.</string>
     <string name="status_ask_it">Minta departemen TI Anda untuk menyiapkannya.</string>
-    <string name="status_syncing">Menyinkronkan dengan organisasi Anda…</string>
     <string name="status_checking">Memeriksa pengaturan perangkat ini</string>
     <plurals name="status_attention">
         <item quantity="other">%d pengaturan perlu perhatian</item>
@@ -17,7 +16,6 @@
     <string name="status_offline">Saat ini server tidak dapat dijangkau (sinkronisasi terakhir %s). Pengaturan Anda tetap berlaku.</string>
     <string name="status_last_sync">Sinkronisasi terakhir %s</string>
     <string name="sync_now">Sinkronkan sekarang</string>
-    <string name="syncing">Menyinkronkan…</string>
     <string name="app_store">Toko aplikasi</string>
     <string name="kiosk_device_settings">Pengaturan perangkat</string>
     <string name="section_settings">Pengaturan dari organisasi Anda</string>
@@ -110,16 +108,18 @@
     <string name="store_none">Saat ini tidak ada aplikasi yang ditawarkan untuk perangkat ini.</string>
     <string name="store_open">Buka</string>
     <string name="store_install">Pasang</string>
+    <string name="store_starting">Memulai…</string>
+    <string name="store_downloading">Mengunduh…</string>
     <string name="store_installing">Memasang…</string>
     <string name="store_try_again">Coba lagi</string>
     <string name="store_not_installed">Tidak terpasang: %s</string>
     <string name="channel_downloads">Unduhan</string>
+    <string name="install_downloading_title">Mengunduh %1$s</string>
     <string name="install_title">Memasang %1$s</string>
     <string name="install_downloading_of">Mengunduh: %1$s dari %2$s</string>
     <string name="install_downloading">Mengunduh: %1$s</string>
     <string name="install_percent">%1$d%%</string>
     <string name="install_checking">Memeriksa unduhan</string>
-    <string name="install_running">Menjalankan penginstal</string>
     <string name="install_done">%1$s sudah terpasang</string>
     <string name="install_failed">%1$s tidak terpasang</string>
     <string name="install_why_space">ruang kosong tidak cukup</string>
@@ -176,6 +176,12 @@
     <string name="store_filter_available">Tersedia (%1$d)</string>
     <string name="store_filter_updates">Pembaruan (%1$d)</string>
     <string name="store_all_categories">Semua kategori</string>
+    <string name="store_no_category">Tanpa kategori</string>
+    <string name="store_category">Kategori</string>
+    <string name="store_version">Versi</string>
+    <string name="store_source">Sumber</string>
+    <string name="store_package">Paket</string>
+    <string name="store_open_website">Buka situs web</string>
     <string name="store_show_unapproved">Tampilkan aplikasi yang belum disetujui</string>
     <string name="store_unapproved_note">Aplikasi ini belum disetujui untuk perangkat ini. Anda dapat memintanya kepada TI.</string>
     <string name="store_request">Minta</string>
@@ -378,4 +384,21 @@
     <string name="contact_lock_body">Ponsel ini dikunci karena tidak terhubung dengan organisasi Anda sejak %1$s. Hubungkan ke Wi-Fi yang dikenal, atau minta kode pembuka dari departemen TI.</string>
     <string name="contact_lock_retry">Coba lagi</string>
     <string name="setting_mdm_contact_loss">Lama tanpa kontak</string>
+    <!-- A check for changes somebody asked for (ui/CheckLine) -->
+    <string name="check_title">Memeriksa perubahan…</string>
+    <string name="check_busy">Memeriksa…</string>
+    <string name="check_contacting">Menghubungi server…</string>
+    <string name="check_nothing">Diperiksa %s. Tidak ada yang baru.</string>
+    <plurals name="check_changes">
+        <item quantity="other">Diperiksa %2$s. %1$d perubahan.</item>
+    </plurals>
+    <string name="check_again">MyDM akan memeriksa lagi setelah selesai menginstal.</string>
+    <string name="check_off">Organisasi Anda menonaktifkan ini di sini. MyDM memeriksa perubahan dengan sendirinya.</string>
+    <string name="check_unreachable">Saat ini server tidak dapat dijangkau. Pengaturan Anda tetap berlaku dan agen terus mencoba.</string>
+    <string name="check_server_busy">Server sedang sibuk. MyDM akan segera mencoba lagi.</string>
+    <string name="check_certificate">Sertifikat server tidak diterima. Periksa tanggal dan waktu perangkat ini, atau hubungi dukungan TI Anda.</string>
+    <string name="check_refused">Server tidak lagi menerima perangkat ini. Hubungi dukungan TI Anda.</string>
+    <string name="check_waiting">MyDM masih sibuk dengan hal lain. Coba lagi nanti.</string>
+    <string name="check_failed">Terjadi kesalahan. Agen akan mencoba lagi dengan sendirinya.</string>
+    <string name="store_refresh">Muat ulang</string>
 </resources>

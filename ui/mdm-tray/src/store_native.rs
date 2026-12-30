@@ -34,10 +34,7 @@ pub fn app_status(a: &StoreApp) -> String {
         StoreState::Available if a.required => tr("Waiting to be installed"),
         StoreState::Installed => tr("Installed"),
         StoreState::UpdateAvailable => tr("Update available"),
-        StoreState::Installing => match a.progress.as_ref().and_then(|p| p.percent()) {
-            Some(p) => format!("{} {p} %", tr("Installing…")),
-            None => tr("Installing…"),
-        },
+        StoreState::Installing => mdm_ui_core::step::of(a, &crate::progress::size).full(),
         StoreState::Failed => mdm_ui_core::text::store_failed(a),
         _ => tr("Not installed"),
     }
@@ -233,12 +230,14 @@ mod ui {
         page: Option<StorePage>,
         catalog: Option<CatalogPage>,
         message: String,
+        /// The check for changes the person asked for, while there is something to say about it.
+        check: Option<mdm_ui_core::refresh::Look>,
         /// App id -> index in the image list (0 = the MyDM icon).
         icons: HashMap<String, i32>,
         /// Decoded icons waiting to be added to the image list (window thread only).
         pending: Vec<(String, Picture)>,
         /// The categories offered in the combo box, in order.
-        categories: Vec<String>,
+        categories: Vec<(String, String, u32)>,
         loading: bool,
     }
 
@@ -278,6 +277,11 @@ mod ui {
 
     /// Load the current page on a worker thread; the window repaints on `WM_LOADED`.
     fn load() {
+        load_page(false);
+    }
+
+    /// `quiet`: a look by itself, which draws the list again only when something changed.
+    fn load_page(quiet: bool) {
         let (query, filter, category, unapproved, history, offset) = {
             let mut m = model();
             m.loading = true;
@@ -312,6 +316,7 @@ mod ui {
             {
                 let mut m = model();
                 m.loading = false;
+                let old = quiet.then(|| (m.message.clone(), serde_json::to_string(&m.page).ok()));
                 match answer {
                     Ok(a) => {
                         if let Some(e) = a.error {
@@ -363,6 +368,11 @@ mod ui {
                         }
                     }
                     Err(_) => m.message = tr("The store can't reach the MyDM agent."),
+                }
+                if old
+                    .is_some_and(|o| o == (m.message.clone(), serde_json::to_string(&m.page).ok()))
+                {
+                    return;
                 }
             }
             post(WM_LOADED);
@@ -548,7 +558,7 @@ mod ui {
                 let mut req = request(Op::InstallApp);
                 req.id = Some(app.id.clone());
                 match call(req) {
-                    Ok(a) if a.error.is_none() => tr("Installing…"),
+                    Ok(a) if a.error.is_none() => tr("Starting…"),
                     Ok(a) => tr("Failed: {reason}")
                         .replace("{reason}", &a.error.map(|e| e.message).unwrap_or_default()),
                     Err(_) => tr("The store can't reach the MyDM agent."),
@@ -905,10 +915,10 @@ mod ui {
         set_text(item(h, ID_PAGE), &page_text(offset, shown, total));
         EnableWindow(item(h, ID_PREV), (offset > 0) as i32);
         EnableWindow(item(h, ID_NEXT), (offset + (shown as u32) < total) as i32);
-        let status = if m.message.is_empty() {
-            empty
-        } else {
-            m.message.clone()
+        let status = match &m.check {
+            _ if !m.message.is_empty() => m.message.clone(),
+            Some(l) => l.text.clone(),
+            None => empty,
         };
         set_text(item(h, ID_STATUS), &status);
         // Filter tab counts and categories.
@@ -938,32 +948,37 @@ mod ui {
             );
         }
         drop(m);
-        let names: Vec<String> = model()
-            .page
-            .as_ref()
-            .map(|p| p.categories.iter().map(|c| c.name.clone()).collect())
-            .unwrap_or_default();
-        let changed = {
+        let offered = model().page.as_ref().map(mdm_ui_core::store::categories);
+        if let Some(offered) = offered {
             let mut m = model();
-            let changed = names != m.categories && !names.is_empty();
+            let gone = m
+                .page
+                .as_ref()
+                .is_some_and(|p| mdm_ui_core::store::category_gone(p, m.category.as_deref()));
+            if gone {
+                m.category = None;
+                m.offset = 0;
+            }
+            let changed = gone || m.categories != offered;
+            let at = m
+                .category
+                .as_ref()
+                .and_then(|x| offered.iter().position(|(key, ..)| key == x))
+                .map_or(0, |i| i + 1);
+            m.categories = offered.clone();
+            drop(m);
             if changed {
-                m.categories = names.clone();
+                let c = item(h, ID_CATEGORY);
+                SendMessageW(c, CB_RESETCONTENT, 0, 0);
+                combo_add(c, &tr("All categories"));
+                for (_, name, n) in &offered {
+                    combo_add(c, &format!("{name} ({n})"));
+                }
+                SendMessageW(c, CB_SETCURSEL, at, 0);
             }
-            changed
-        };
-        if changed {
-            let c = item(h, ID_CATEGORY);
-            let cur = model().category.clone();
-            SendMessageW(c, CB_RESETCONTENT, 0, 0);
-            combo_add(c, &tr("All categories"));
-            for n in &names {
-                combo_add(c, &text::category(n));
+            if gone {
+                load();
             }
-            let at = cur
-                .and_then(|x| names.iter().position(|n| *n == x))
-                .map(|i| i + 1)
-                .unwrap_or(0);
-            SendMessageW(c, CB_SETCURSEL, at, 0);
         }
         // That row, or the first, is selected, so its details show.
         let keep = prev.filter(|i| *i < shown).unwrap_or(0) as WPARAM;
@@ -974,16 +989,42 @@ mod ui {
             SendMessageW(u.list, LVM_SETITEMSTATE, keep, &it as *const _ as LPARAM);
         }
         show_detail(h);
-        // Keep refreshing while something installs.
-        let installing = {
+        // Look again by itself: shortly while something installs, else now and then, because an
+        // install can also start elsewhere (a required app, the tray).
+        let (plain, installing) = {
             let m = model();
             let apps = m.page.as_ref().filter(|_| !m.history);
-            apps.is_some_and(|p| p.apps.iter().any(|a| a.state == StoreState::Installing))
+            (
+                !m.history && !m.unapproved,
+                apps.is_some_and(|p| p.apps.iter().any(|a| a.state == StoreState::Installing)),
+            )
         };
-        if installing {
-            SetTimer(h, TIMER_POLL, 2000, None);
+        if plain || installing {
+            SetTimer(h, TIMER_POLL, if installing { 1000 } else { 5000 }, None);
         } else {
             KillTimer(h, TIMER_POLL);
+        }
+    }
+
+    /// How the check for changes stands: on its button and in the line below the list.
+    unsafe fn checked(h: HWND, l: Option<mdm_ui_core::refresh::Look>) {
+        if model().check == l {
+            return;
+        }
+        crate::check_win::button(item(h, ID_REFRESH), &tr("Refresh"), l.as_ref());
+        let text = {
+            let mut m = model();
+            m.check = l;
+            m.message.clear();
+            m.check.as_ref().map(|l| l.text.clone())
+        };
+        match text {
+            Some(t) => {
+                set_text(item(h, ID_STATUS), &t);
+                crate::check_win::announce(item(h, ID_STATUS));
+            }
+            // What the line said before.
+            None => refresh(h),
         }
     }
 
@@ -1017,6 +1058,7 @@ mod ui {
                         Some(a.name.clone()),
                         a.publisher.clone(),
                         text::update_kind(a.kind.as_deref()),
+                        a.category.as_deref().map(text::category),
                         a.version
                             .as_ref()
                             .map(|v| tr("Version {version}").replace("{version}", v)),
@@ -1062,7 +1104,13 @@ mod ui {
         };
         let unapproved = m.unapproved;
         drop(m);
-        set_text(item(h, ID_DETAIL), &text);
+        // The whole description, one line break as Windows writes it.
+        let text = text.replace("\r\n", "\n").replace('\n', "\r\n");
+        // Unchanged text keeps its place and what is marked in it.
+        let d = item(h, ID_DETAIL);
+        if get_text(d) != text {
+            set_text(d, &text);
+        }
         let b = item(h, ID_ACTION);
         set_text(b, action.as_deref().unwrap_or(""));
         if let Some(label) = action.as_deref() {
@@ -1296,7 +1344,17 @@ mod ui {
                     Some((lv as isize, u.large as isize, u.small as isize));
                 // The tray may open the store again: a new window starts from the beginning.
                 *model() = Model::default();
-                control(h, "STATIC", "", 0, 0, ID_DETAIL, font);
+                // Read only: long descriptions scroll, and text can be marked and copied.
+                let d = control(
+                    h,
+                    "EDIT",
+                    "",
+                    WS_TABSTOP | WS_VSCROLL | (ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY) as u32,
+                    0,
+                    ID_DETAIL,
+                    font,
+                );
+                SendMessageW(d, EM_SETLIMITTEXT, 0, 0);
                 control(
                     h,
                     "STATIC",
@@ -1443,7 +1501,7 @@ mod ui {
                         {
                             let mut m = model();
                             m.category = if i > 0 {
-                                m.categories.get(i as usize - 1).cloned()
+                                m.categories.get(i as usize - 1).map(|c| c.0.clone())
                             } else {
                                 None
                             };
@@ -1472,7 +1530,11 @@ mod ui {
                             refresh(h);
                         }
                     }
-                    (ID_REFRESH, BN_CLICKED) => load(),
+                    // The list comes again once the agent has read the policy.
+                    (ID_REFRESH, BN_CLICKED) => {
+                        let l = crate::check_win::start(h);
+                        checked(h, Some(l));
+                    }
                     (ID_PREV, BN_CLICKED) => {
                         {
                             let mut m = model();
@@ -1555,7 +1617,18 @@ mod ui {
                     }
                     load();
                 } else if wp == TIMER_POLL {
-                    load();
+                    load_page(true);
+                } else if wp == crate::check_win::TIMER {
+                    if let Some(l) = crate::check_win::tick(h) {
+                        let over = !l.busy();
+                        checked(h, Some(l));
+                        if over {
+                            load();
+                        }
+                    }
+                } else if wp == crate::check_win::TIMER_HIDE {
+                    KillTimer(h, crate::check_win::TIMER_HIDE);
+                    checked(h, None);
                 }
                 0
             }

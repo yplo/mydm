@@ -15,6 +15,7 @@ import { AppWindow, ChevronDown, ChevronRight, CircleSlash, CloudDownload, Exter
 import { api } from "./api";
 import { AppIcon } from "./appIcon";
 import { AppFromAddress } from "./appFromAddress";
+import { unconfirmed, type AppChoices } from "./appChoices";
 import { canLeave, ModeChoice } from "./policyAppRow";
 import { AgentPackagesPage } from "./agentPackages";
 import { ApkUpload, DesktopPackages, fail, Msg, useLoad, type Flash } from "./pages";
@@ -49,6 +50,8 @@ import { OtherPlatforms, PackageChoiceDialog, UntrackDialog } from "./trackedApp
 import { isGuestTools } from "./virtualMachines";
 import { InstalledApps } from "./installedApps";
 import { WaitingPackages } from "./packageJobs";
+import { Copyable } from "./copyField";
+import { useKept, useKeptText } from "./place";
 
 type Go = (r: string) => void;
 
@@ -86,6 +89,11 @@ export interface CatalogApp {
     policy_id: string;
     policy_name: string;
     mode?: string;
+    leave_manual_copies?: boolean;
+    /** What was chosen for older, newer and uninstalled copies. */
+    choices?: Partial<AppChoices>;
+    /** Why the feed or the version can't be read at the moment. */
+    problem?: string | null;
     /** `waiting`, or `failed` with the reason in `error`. */
     status: string;
     error?: string | null;
@@ -236,12 +244,26 @@ export function blockResult(name: string, list: string, published: boolean, move
   return blocked ? t("{name} blocked through {list}; updated {policies}.", { name, list, policies }) : t("{name} unblocked; updated {policies}.", { name, list, policies });
 }
 
+/** The form a package of an app comes in (docs/design/helm-and-container-updates.md, "One app,
+ * every form"): a Helm chart, a container image, or an ordinary package. */
+export type AppForm = "package" | "helm" | "container";
+export function formOf(a: CatalogApp): AppForm {
+  const kinds = (a.sources ?? []).map((s) => s.feed_kind);
+  if (kinds.includes("helm")) return "helm";
+  if (kinds.includes("oci")) return "container";
+  return "package";
+}
+export function formLabel(f: AppForm): string {
+  return f === "helm" ? t("Helm charts") : f === "container" ? t("Container images") : t("Packages");
+}
+
 /** The catalog's filters over its entries. An entry stays whole when one of its packages matches the
- * text, the category or Blocked; the platform takes its other packages out; "Not in a policy" means none of them is. */
-export function filterEntries(entries: Entry<CatalogApp>[], f: { q: string; platform: string; show: string; category: string; policy?: string }): Entry<CatalogApp>[] {
+ * text, the category or Blocked; the platform and the form take its other packages out; "Not in a policy" means none of them is. */
+export function filterEntries(entries: Entry<CatalogApp>[], f: { q: string; platform: string; show: string; category: string; policy?: string; form?: string }): Entry<CatalogApp>[] {
   const q = f.q.trim().toLowerCase();
   return entries
     .map((e) => (f.platform ? { ...e, members: e.members.filter((a) => a.platform === f.platform) } : e))
+    .map((e) => (f.form ? { ...e, members: e.members.filter((a) => formOf(a) === f.form) } : e))
     .filter(
       (e) =>
         e.members.length > 0 &&
@@ -322,23 +344,24 @@ function Catalog({ go, can, view, part }: { go: Go; can: (perm: string) => boole
     if (apps) reload();
     if (requests) reloadRequests();
   }, [view]);
-  const [policy, setPolicy] = useState("");
+  const [policy, setPolicy] = useKept("catalogApps.policy", "");
   const [picked, setPicked] = useKeptPicks<CatalogApp>("catalog");
   const [bulk, setBulk] = useState<"add" | "remove" | "rule" | "urgent" | null>(null);
   const mayPublish = can("policy.publish");
   const mayRule = can("app.feed.manage");
   const mayUrgent = mayPublish && can("app.update.approve") && can("group.assign");
   const mayPick = mayPublish || mayRule;
-  const [q, setQ] = useState("");
-  const [platform, setPlatform] = useState("");
-  const [show, setShow] = useState("");
-  const [category, setCategory] = useState("");
+  const [q, setQ] = useKeptText("catalogApps");
+  const [platform, setPlatform] = useKept("catalogApps.platform", "");
+  const [show, setShow] = useKept("catalogApps.show", "");
+  const [form, setForm] = useKept("catalogApps.form", "");
+  const [category, setCategory] = useKept("catalogApps.category", "");
   const [adding, setAdding] = useState<CatalogApp | null>(null);
   const [msg, setMsg] = useState<Flash>(null);
   const [busy, setBusy] = useState<string[]>([]);
   const [choosing, setChoosing] = useState<{ name: string; apps: CatalogApp[] } | null>(null);
   const entries = catalogEntries(apps ?? []);
-  const groups = filterEntries(entries, { q, platform, show, category, policy });
+  const groups = filterEntries(entries, { q, platform, show, category, policy, form });
   const paged = usePaged(groups, "catalogApps");
   const ticked = tickedEntries(entries, picked);
   const pick = (list: CatalogApp[], on: boolean) => setPicked(pickRows(picked, list, (a) => a.id, on));
@@ -386,6 +409,7 @@ function Catalog({ go, can, view, part }: { go: Go; can: (perm: string) => boole
   const toggle = (k: string) => setOpened(opened.includes(k) ? opened.filter((x) => x !== k) : [...opened, k]);
   const [untrack, setUntrack] = useState<{ name: string; apps: CatalogApp[] } | null>(null);
   const platforms = [...new Set((apps ?? []).map((a) => a.platform))];
+  const forms = (["package", "helm", "container"] as AppForm[]).filter((f) => (apps ?? []).some((a) => formOf(a) === f));
   const isBlocked = (a: CatalogApp) => (a.blocked?.length ?? 0) > 0;
   /** Block (`on`) or unblock an app: every package of it given, after one question. */
   const block = async (name: string, list: CatalogApp[], on: boolean) => {
@@ -667,6 +691,16 @@ function Catalog({ go, can, view, part }: { go: Go; can: (perm: string) => boole
                 ))}
               </select>
             )}
+            {forms.length > 1 && (
+              <select aria-label={t("Form")} value={form} onChange={(e) => setForm(e.target.value)}>
+                <option value="">{t("All forms")}</option>
+                {forms.map((f) => (
+                  <option key={f} value={f}>
+                    {formLabel(f)}
+                  </option>
+                ))}
+              </select>
+            )}
             {(apps ?? []).some((a) => appCategoryKey(a.category)) && (
               <select aria-label={t("Category")} value={category} onChange={(e) => setCategory(e.target.value)}>
                 <option value="">{t("All categories")}</option>
@@ -835,6 +869,7 @@ export function AddToPolicyDialog({ app, go, onClose, onDone }: { app: CatalogAp
   const guest = !installOnly && !android && isGuestTools(app.name, src?.package_id);
   const [mode, setMode] = useState(installOnly || android ? "install" : guest ? "vm" : "upgrade");
   const [leave, setLeave] = useState(false);
+  const [version, setVersion] = useState<Partial<AppChoices>>({});
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<Flash>(null);
   const [added, setAdded] = useState<{ id: string; name: string } | null>(null);
@@ -848,7 +883,7 @@ export function AddToPolicyDialog({ app, go, onClose, onDone }: { app: CatalogAp
   const add = async () => {
     setBusy(true);
     try {
-      const r = await api.post<{ version?: number; package_version?: string; waiting?: boolean }>(`/apps/${app.id}/add-to-policy`, { policy_id: policy, mode, when_approved: waits, leave_manual_copies: !installOnly && leave && canLeave(mode) });
+      const r = await api.post<{ version?: number; package_version?: string; waiting?: boolean }>(`/apps/${app.id}/add-to-policy`, { policy_id: policy, mode, when_approved: waits, leave_manual_copies: !installOnly && leave && canLeave(mode), ...version });
       const p = policies?.find((x) => x.id === policy)?.name ?? policy;
       setAdded({ id: policy, name: p });
       setMsg(
@@ -889,11 +924,19 @@ export function AddToPolicyDialog({ app, go, onClose, onDone }: { app: CatalogAp
             ))}
           </select>
         </label>
-        {!installOnly && (
-          <ModeChoice modes={android ? ["install", "store"] : guest ? ["upgrade", "install", "store", "vm"] : ["upgrade", "install", "store"]} value={mode} onChange={setMode} leave={leave} onLeave={android ? undefined : setLeave} />
-        )}
+        <ModeChoice
+          modes={installOnly ? ["install"] : android ? ["upgrade", "install", "store"] : guest ? ["upgrade", "install", "store", "vm"] : ["upgrade", "install", "store"]}
+          value={mode}
+          onChange={setMode}
+          platforms={[app.platform]}
+          types={app.identifier.startsWith("play:") ? ["android.play_app@1"] : undefined}
+          choices={version}
+          onChoices={setVersion}
+          leave={leave}
+          onLeave={installOnly || android ? undefined : setLeave}
+        />
         <div className="row">
-          <button className="primary" disabled={!policy || busy} onClick={add}>
+          <button className="primary" disabled={!policy || busy || unconfirmed(version, [app.platform])} onClick={add}>
             <Plus size={16} aria-hidden="true" /> {t("Add to policy")}
           </button>
           {added && (
@@ -934,7 +977,7 @@ export function AppPage({ id, go, can }: { id: string; go: Go; can: (perm: strin
           <p>
             <PlatformIcon platform={a.platform} size={14} /> {platformLabel(a.platform)} · <PackageName app={a} />
             {" · "}
-            {tj("App ID for policies: {app}", { app: <span className="mono">{a.id}</span> })}
+            {tj("App ID for policies: {app}", { app: <span className="mono"><Copyable value={a.id} what={t("ID")} /></span> })}
           </p>
         </div>
       </header>
@@ -974,7 +1017,11 @@ export function AppPage({ id, go, can }: { id: string; go: Go; can: (perm: strin
                 <tr key={v.version_code}>
                   <td>{v.version_name ?? "—"}</td>
                   <td>{v.version_code}</td>
-                  <td className="mono small-text">{v.sha256.slice(0, 16)}</td>
+                  <td className="mono small-text">
+                    <Copyable quiet="touch" value={v.sha256} what="SHA-256">{/* i18n-ignore */}
+                      {v.sha256.slice(0, 16)}
+                    </Copyable>
+                  </td>
                   <td>{fmtDateTime(v.created_at)}</td>
                 </tr>
               ))}
@@ -1035,7 +1082,7 @@ function AppDetails({ app, onSaved }: { app: CatalogApp; onSaved: () => void }) 
     <label className="field">
       <span className="label">{label}</span>
       {key === "description" ? (
-        <textarea rows={3} maxLength={max} placeholder={app.borrowed_description ?? undefined} value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} />
+        <textarea rows={5} maxLength={max} placeholder={app.borrowed_description ?? undefined} value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} />
       ) : (
         <input maxLength={max} value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} />
       )}
@@ -1066,7 +1113,7 @@ function AppDetails({ app, onSaved }: { app: CatalogApp; onSaved: () => void }) 
           {field("name", t("Name"), 100)}
           {field("category", t("Category"), 60)}
           {field("publisher", t("Publisher"), 100)}
-          {field("description", t("Description"), 500)}
+          {field("description", t("Description"), 4000)}
           <Err msg={err} />
         </>
       ) : (

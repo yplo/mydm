@@ -14,6 +14,7 @@ import { api, ApiError, type PolicyDraft, type Report, type Setting } from "./ap
 import { Empty, InnerLink, LinkStat, nice, Note, ObjLink, platformLabel, Platforms, Section, Status } from "./ui";
 import { devicesHref, servicesLabel } from "./deviceFilters";
 import { t, tn } from "./i18n";
+import { useKept, useKeptText } from "./place";
 
 /** One entry of `GET /api/v1/service-catalog`. */
 export interface CatalogEntry {
@@ -322,10 +323,10 @@ function managedState(os: ServiceOs, report: Report | undefined, name: string) {
  * manages each and its state; filters by start type, state, managed or not, and findings.
  */
 export function DeviceServices({ os, section, report }: { os: ServiceOs; section: unknown; report?: Report }) {
-  const [q, setQ] = useState("");
-  const [startup, setStartup] = useState("");
-  const [state, setState] = useState("");
-  const [only, setOnly] = useState("");
+  const [q, setQ] = useKeptText("deviceServices");
+  const [startup, setStartup] = useKept("deviceServices.start", "");
+  const [state, setState] = useKept("deviceServices.state", "");
+  const [only, setOnly] = useKept("deviceServices.show", "", ["", "managed", "findings"]);
   if (section === undefined) return null;
   const listed = (section as { items?: (ServiceItem & UnitItem)[] } | null)?.items ?? [];
   const items: ServiceItem[] = os === "linux" ? listed.map((u) => ({ ...u, display_name: u.description || u.name, account: u.user })) : listed;
@@ -733,9 +734,9 @@ function ServiceDevices({ os, name }: { os: ServiceOs; name: string }) {
  * waiting service settings and with privilege-escalation findings) and the fleet's services.
  */
 export function ServicesFleet({ go, canEdit }: { go: (route: string) => void; canEdit: boolean }) {
-  const [os, setOs] = useState<ServiceOs>("windows");
-  const [q, setQ] = useState("");
-  const [finding, setFinding] = useState("");
+  const [os, setOs] = useKept<ServiceOs>("fleetServices.os", "windows", ["windows", "linux"]);
+  const [q, setQ] = useKeptText("fleetServices");
+  const [finding, setFinding] = useKept("fleetServices.finding", "");
   const [open, setOpen] = useState<string | null>(null);
   const [adding, setAdding] = useState<FleetItem | null>(null);
   const linux = os === "linux";

@@ -14,6 +14,7 @@ import { formatBytes } from "./readable";
 import { InnerLink, LinkStat, Empty, Note, ObjLink, Section, Stat, Status } from "./ui";
 import { fmtDateTime, t, tn } from "./i18n";
 import { DeviceAccountPicker } from "./knownPicker";
+import { Copyable } from "./copyField";
 
 export type SyncSummary = {
   end_user_id: string;
@@ -385,7 +386,9 @@ export function EndUserSync({ id, canManage }: { id: string; canManage: boolean 
       )}
       {code && (
         <Note tone="ok">
-          {t("Link code (shown once, works once until {when}):", { when: fmtDateTime(code.expires_at) })} <strong className="mono">{code.code}</strong>
+          {t("Link code (shown once, works once until {when}):", { when: fmtDateTime(code.expires_at) })} <strong className="mono">
+            <Copyable value={code.code} what={t("Code")} />
+          </strong>
           <div className="small-text">{t("The person types it in the MyDM window's Settings sync tab, or runs mydm-sync link, on the device whose account to link.")}</div>
         </Note>
       )}

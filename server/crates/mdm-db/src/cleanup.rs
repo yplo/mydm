@@ -584,6 +584,15 @@ pub const HISTORY: &[HistoryRule] = &[
         split: None,
     },
     HistoryRule {
+        table: "port_observations",
+        setting: "history.port_use_days",
+        cond: "t.day < $2::timestamptz::date",
+        child: None,
+        // Its primary key has no single column; nothing points at its rows.
+        key: "port_key",
+        split: None,
+    },
+    HistoryRule {
         table: "usb_requests",
         setting: "history.request_days",
         // An approved request allows its device until `until`: it stays until then.

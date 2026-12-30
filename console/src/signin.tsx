@@ -3,6 +3,8 @@
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 import { useEffect, useState } from "react";
 import { api, setToken, takeSignOutReason } from "./api";
+import { CopyButton } from "./copy";
+import { EmergencyFileButton, type EmergencyFile } from "./emergencyFile";
 import { signOutReasonText } from "./sessionTimeout";
 import { getAssertion } from "./webauthn";
 import { MonitorSmartphone } from "lucide-react";
@@ -119,6 +121,9 @@ export function SignIn({ onDone, username = "" }: { onDone: () => void; /** Fill
   const [dontAsk, setDontAsk] = useState(false);
   const [recovery, setRecovery] = useState<string[] | null>(null);
   const [useToken, setUseToken] = useState(false);
+  const [emergency, setEmergency] = useState(false);
+  const [emergencyPassword, setEmergencyPassword] = useState("");
+  const [emergencyFile, setEmergencyFile] = useState<EmergencyFile | null>(null);
   const [tokenText, setT] = useState("");
   const branding = useBranding();
   useEffect(() => {
@@ -139,6 +144,12 @@ export function SignIn({ onDone, username = "" }: { onDone: () => void; /** Fill
     }
   };
 
+  // The emergency account has no second step.
+  const openEmergency = async (c: Challenge) => {
+    const v = await post<{ token: string }>("/auth/login/verify", { challenge: c.challenge, kind: "break_glass", code: "" });
+    await finish(v.token);
+  };
+
   if (recovery) {
     return (
       <div className="signin">
@@ -147,6 +158,9 @@ export function SignIn({ onDone, username = "" }: { onDone: () => void; /** Fill
           {t("Each code signs you in once if you lose your authenticator. They are shown only now: print them or keep them in a safe place.")}
         </p>
         <pre className="mono">{recovery.join("\n")}</pre>
+        <p>
+          <CopyButton text={recovery.join("\n")} label={t("Copy the codes")} />
+        </p>
         <button className="primary" onClick={() => onDone()}>
           {t("I saved them, continue")}
         </button>
@@ -287,18 +301,49 @@ export function SignIn({ onDone, username = "" }: { onDone: () => void; /** Fill
           <p className="muted">{t("or with your MyDM account:")}</p>
         </>
       )}
-      {!useToken ? (
+      {emergency ? (
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setErr(null);
+            try {
+              await openEmergency(await post<Challenge>("/auth/login", { emergency: true, password: emergencyPassword }));
+            } catch (x) {
+              // The server speaks of a username, which nobody typed here.
+              if ((x as Error).message !== "wrong username or password") setErr((x as Error).message);
+              else if (emergencyFile?.address && emergencyFile.address !== window.location.origin) setErr(t("Wrong emergency password. The file was made for {address}.", { address: emergencyFile.address }));
+              else setErr(t("Wrong emergency password."));
+            }
+          }}
+        >
+          <p className="muted">{t("Only for when nobody can sign in with their own account. The session ends after one hour, and every Owner sees that it was used.")}</p>
+          <input type="password" autoFocus autoComplete="off" placeholder={t("Emergency password")} aria-label={t("Emergency password")} value={emergencyPassword} onChange={(e) => (setEmergencyPassword(e.target.value), setEmergencyFile(null))} />
+          {emergencyFile && <p role="status">{t("The password was read from the file. Press \"Sign in\".")}</p>}
+          <button className="primary" disabled={!emergencyPassword}>
+            {t("Sign in")}
+          </button>
+          <EmergencyFileButton
+            onProblem={setErr}
+            onRead={(f) => {
+              setErr(null);
+              setEmergencyPassword(f.password);
+              setEmergencyFile(f);
+            }}
+          />
+          <p className="muted">
+            <a href="#" onClick={(e) => (e.preventDefault(), setErr(null), setEmergencyFile(null), setEmergencyPassword(""), setEmergency(false))}>
+              {t("Sign in with username and password")}
+            </a>
+          </p>
+        </form>
+      ) : !useToken ? (
         <form
           onSubmit={async (e) => {
             e.preventDefault();
             try {
               const c = await post<Challenge>("/auth/login", user);
               setErr(null);
-              if (c.break_glass) {
-                const v = await post<{ token: string }>("/auth/login/verify", { challenge: c.challenge, kind: "break_glass", code: "" });
-                await finish(v.token);
-                return;
-              }
+              if (c.break_glass) return await openEmergency(c);
               if (c.enroll && c.skip_allowed && c.skip_remembered) {
                 const v = await post<{ token: string }>("/auth/login/verify", { challenge: c.challenge, kind: "skip", code: "" });
                 await finish(v.token);
@@ -343,6 +388,10 @@ export function SignIn({ onDone, username = "" }: { onDone: () => void; /** Fill
               onClick={(e) => (e.preventDefault(), setUseToken(true))}
             >
               {t("Use an admin or API token instead")}
+            </a>
+            <br />
+            <a href="#" onClick={(e) => (e.preventDefault(), setErr(null), setEmergency(true))}>
+              {t("Use the emergency password")}
             </a>
           </p>
         </form>

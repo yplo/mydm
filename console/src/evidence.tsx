@@ -14,6 +14,7 @@ import { Note, Section } from "./ui";
 import { t } from "./i18n";
 import { frameworkLabel, type FrameworkSummary } from "./frameworks";
 import { KnownPicker } from "./knownPicker";
+import { CopyButton } from "./copy";
 
 interface Key extends SigningKey {
   public_key?: string;
@@ -100,6 +101,7 @@ export function Evidence() {
       <Note>
         {t("Auditors check a report with the MyDM command line, offline:")}
         <pre className="mono">{verifyCommand(keyList)}</pre>
+        <CopyButton text={verifyCommand(keyList)} />
         {t("Hand over the trust root public key through a channel you trust, not with the report.")}
       </Note>
     </Section>

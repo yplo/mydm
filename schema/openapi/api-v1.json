@@ -2330,6 +2330,15 @@
       }
      },
      {
+      "name": "hide_portable",
+      "in": "query",
+      "required": false,
+      "description": "Leave out portable versions of apps that have an installer version; a search with the word \"portable\" still shows them.",
+      "schema": {
+       "type": "boolean"
+      }
+     },
+     {
       "name": "skip",
       "in": "query",
       "required": false,
@@ -5119,6 +5128,15 @@
        "type": "string",
        "format": "uuid"
       }
+     },
+     {
+      "name": "hide_portable",
+      "in": "query",
+      "required": false,
+      "description": "As in `GET /feed-packages`.",
+      "schema": {
+       "type": "boolean"
+      }
      }
     ],
     "responses": {
@@ -5255,6 +5273,24 @@
       "required": false,
       "schema": {
        "type": "string"
+      }
+     },
+     {
+      "name": "by",
+      "in": "query",
+      "required": false,
+      "description": "`app`: page by app instead of by version.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "release_in_use",
+      "in": "query",
+      "required": false,
+      "description": "`true` leaves out packages for a distribution release no device reports.",
+      "schema": {
+       "type": "boolean"
       }
      },
      {
@@ -6659,7 +6695,7 @@
   "/api/v1/apps/{id}/provenance": {
    "get": {
     "operationId": "provenance.app",
-    "summary": "How a catalog app got onto the devices MyDM installed it on (those the caller may see), also where the app was updated by something else since; the newest reports first.",
+    "summary": "How a catalog app got onto the devices MyDM installed it on (those the caller may see), one entry per device; `/provenance/paths` has one per way.",
     "tags": [
      "/api/v1/apps"
     ],
@@ -6689,6 +6725,141 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/api.provenance.Chains"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.view"
+   }
+  },
+  "/api/v1/apps/{id}/provenance/paths": {
+   "get": {
+    "operationId": "app_paths.list",
+    "summary": "The ways a catalog app got onto the devices MyDM installed it on (those the caller may see), one entry for all devices with the same way, the one with the most devices first.",
+    "tags": [
+     "/api/v1/apps"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.app_paths.AppPaths"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.view"
+   }
+  },
+  "/api/v1/apps/{id}/provenance/paths/{key}/devices": {
+   "get": {
+    "operationId": "app_paths.devices",
+    "summary": "The devices an app got onto in one way, by name.",
+    "tags": [
+     "/api/v1/apps"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "key",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "q",
+      "in": "query",
+      "required": false,
+      "description": "Part of a device's name, serial number or asset tag.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.app_paths.PathDevices"
         }
        }
       }
@@ -8575,7 +8746,7 @@
    },
    "post": {
     "operationId": "break_glass.create",
-    "summary": "Make the emergency account; the answer holds its password, once.",
+    "summary": "Make the emergency account; the answer holds the password if the server made it, once.",
     "tags": [
      "/api/v1/break-glass"
     ],
@@ -8650,7 +8821,7 @@
   "/api/v1/break-glass/password": {
    "post": {
     "operationId": "break_glass.replace_password",
-    "summary": "Replace the emergency account's password: the old one and its sessions end at once, the new one is in this answer only.",
+    "summary": "Replace the emergency account's password: the old one and its sessions end at once, a new one that the server made is in this answer only.",
     "tags": [
      "/api/v1/break-glass"
     ],
@@ -8659,7 +8830,7 @@
      "content": {
       "application/json": {
        "schema": {
-        "$ref": "#/components/schemas/api.break_glass.StepUpBody"
+        "$ref": "#/components/schemas/api.break_glass.ReplacePassword"
        }
       }
      }
@@ -8886,7 +9057,7 @@
   "/api/v1/code-signing": {
    "get": {
     "operationId": "codesign.status",
-    "summary": "The code-signing CA and the certificates it issued.",
+    "summary": "The code-signing CAs and the certificates it issued.",
     "tags": [
      "/api/v1/code-signing"
     ],
@@ -8897,6 +9068,71 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/api.codesign.Status"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "key.view"
+   }
+  },
+  "/api/v1/code-signing/files": {
+   "get": {
+    "operationId": "codesign_sides.files",
+    "summary": "Files with a signature of one side, or of one code-signing CA, that policies still use.",
+    "tags": [
+     "/api/v1/code-signing"
+    ],
+    "parameters": [
+     {
+      "name": "key_family",
+      "in": "query",
+      "required": false,
+      "description": "`ecdsa` or `rsa`; or `ca_id`.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "ca_id",
+      "in": "query",
+      "required": false,
+      "description": "Only signatures made below this code-signing CA.",
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "description": "A whole list, without paging.",
+         "type": "object",
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/api.codesign_sides.SignedFile"
+           }
+          }
+         },
+         "required": [
+          "items"
+         ]
         }
        }
       }
@@ -8939,6 +9175,152 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/api.codesign.CertView"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "key.manage"
+   }
+  },
+  "/api/v1/code-signing/sign-again": {
+   "post": {
+    "operationId": "codesign_sides.sign_again",
+    "summary": "Sign files that carry a signature of one side again with the other, or those of one revoked code-signing CA with the one in use, a few at a time, and point the policies that name them at the new …",
+    "tags": [
+     "/api/v1/code-signing"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.codesign_sides.SignAgainIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.codesign_sides.SignedAgain"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "key.manage"
+   }
+  },
+  "/api/v1/code-signing/stop-trusting": {
+   "post": {
+    "operationId": "codesign_sides.stop_trusting",
+    "summary": "Windows devices stop trusting one side's signatures and its root, and MyDM never signs with it.",
+    "tags": [
+     "/api/v1/code-signing"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.codesign_sides.StopIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.codesign_sides.Trusted"
+        }
+       }
+      }
+     },
+     "202": {
+      "description": "Waits for a second admin.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.key_approval.WaitingAnswer"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "key.manage"
+   }
+  },
+  "/api/v1/code-signing/trust-again": {
+   "post": {
+    "operationId": "codesign_sides.trust_again",
+    "summary": "Undo `stop-trusting`.",
+    "tags": [
+     "/api/v1/code-signing"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.codesign_sides.TrustIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.codesign_sides.Trusted"
+        }
+       }
+      }
+     },
+     "202": {
+      "description": "Waits for a second admin.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.key_approval.WaitingAnswer"
         }
        }
       }
@@ -11748,6 +12130,102 @@
     "x-mydm-permission": "device.view (GET), device.command (others)"
    }
   },
+  "/api/v1/devices/{id}/container-images": {
+   "get": {
+    "operationId": "container_images.list",
+    "summary": "The device's containers outside Kubernetes, with the tracked images they can be updated from.",
+    "tags": [
+     "/api/v1/devices"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.container_images.DeviceContainerImages"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.view"
+   }
+  },
+  "/api/v1/devices/{id}/container-images/manage": {
+   "post": {
+    "operationId": "container_images.manage",
+    "summary": "Publish the policy's next version with the container in it, and have staging download the tracked image for the device's processor.",
+    "tags": [
+     "/api/v1/devices"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.container_images.Manage"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.container_images.Managed"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "policy.publish"
+   }
+  },
   "/api/v1/devices/{id}/credentials": {
    "get": {
     "operationId": "vault.list",
@@ -12966,6 +13444,61 @@
      }
     },
     "x-mydm-permission": "device.password_reset"
+   }
+  },
+  "/api/v1/devices/{id}/ports": {
+   "get": {
+    "operationId": "ports.device",
+    "summary": "What one device listens on, with its use in 30 days.",
+    "tags": [
+     "/api/v1/devices"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "description": "A whole list, without paging.",
+         "type": "object",
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/db.ports.DevicePort"
+           }
+          }
+         },
+         "required": [
+          "items"
+         ]
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.view"
    }
   },
   "/api/v1/devices/{id}/quarantine": {
@@ -16175,6 +16708,15 @@
       "description": "Only packages of this category (`mdm_core::store_icons::KINDS`; `none` = uncategorised).",
       "schema": {
        "type": "string"
+      }
+     },
+     {
+      "name": "hide_portable",
+      "in": "query",
+      "required": false,
+      "description": "Leave out portable versions of apps that have an installer version; a search with the word \"portable\" still shows them.",
+      "schema": {
+       "type": "boolean"
       }
      },
      {
@@ -20342,6 +20884,69 @@
     "x-mydm-permission": "key.manage"
    }
   },
+  "/api/v1/pki/intermediates/{id}/block": {
+   "post": {
+    "operationId": "codesign_block.block",
+    "summary": "Windows devices refuse everything this revoked CA signed or issued.",
+    "tags": [
+     "/api/v1/pki"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.codesign_block.BlockIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/db.pki.Ca"
+        }
+       }
+      }
+     },
+     "202": {
+      "description": "Waits for a second admin.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.key_approval.WaitingAnswer"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "key.manage"
+   }
+  },
   "/api/v1/pki/intermediates/{id}/certificate": {
    "post": {
     "operationId": "pki.upload_intermediate",
@@ -20370,6 +20975,59 @@
       }
      }
     },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/db.pki.Ca"
+        }
+       }
+      }
+     },
+     "202": {
+      "description": "Waits for a second admin.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.key_approval.WaitingAnswer"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "key.manage"
+   }
+  },
+  "/api/v1/pki/intermediates/{id}/unblock": {
+   "post": {
+    "operationId": "codesign_block.unblock",
+    "summary": "Undo `block`.",
+    "tags": [
+     "/api/v1/pki"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
     "responses": {
      "200": {
       "description": "Success.",
@@ -21341,6 +21999,49 @@
     "x-mydm-permission": "policy.view"
    }
   },
+  "/api/v1/policies/{id}/unpublished": {
+   "get": {
+    "operationId": "unpublished.get",
+    "summary": "Whether a new version would say anything new.",
+    "tags": [
+     "/api/v1/policies"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.unpublished.Unpublished"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "policy.view"
+   }
+  },
   "/api/v1/policies/{id}/versions": {
    "post": {
     "operationId": "policy.publish_version",
@@ -21645,6 +22346,317 @@
      }
     },
     "x-mydm-permission": "policy.edit"
+   }
+  },
+  "/api/v1/ports": {
+   "get": {
+    "operationId": "ports.list",
+    "summary": "Ports devices listen on for other machines, new ones first.",
+    "tags": [
+     "/api/v1/ports"
+    ],
+    "parameters": [
+     {
+      "name": "platform",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "$ref": "#/components/schemas/core.platform.Platform-Input"
+      }
+     },
+     {
+      "name": "device_group_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "state",
+      "in": "query",
+      "required": false,
+      "description": "`new`, `open`, `closed` or `exception`.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "q",
+      "in": "query",
+      "required": false,
+      "description": "Part of a program, service or path, or a port number.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.ports.PortsAnswer"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.view"
+   }
+  },
+  "/api/v1/ports/devices": {
+   "get": {
+    "operationId": "ports.holders",
+    "summary": "The devices that listen on one port, with its use in 30 days.",
+    "tags": [
+     "/api/v1/ports"
+    ],
+    "parameters": [
+     {
+      "name": "platform",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "$ref": "#/components/schemas/core.platform.Platform-Input"
+      }
+     },
+     {
+      "name": "protocol",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "port",
+      "in": "query",
+      "required": true,
+      "description": "0: ports the system hands out anew.",
+      "schema": {
+       "type": "integer",
+       "minimum": 0
+      }
+     },
+     {
+      "name": "program",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "service",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "description": "A whole list, without paging.",
+         "type": "object",
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/db.ports.DevicePort"
+           }
+          }
+         },
+         "required": [
+          "items"
+         ]
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.view"
+   }
+  },
+  "/api/v1/ports/groups": {
+   "get": {
+    "operationId": "ports.groups",
+    "summary": "Per device group, how many devices train or close ports.",
+    "tags": [
+     "/api/v1/ports"
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.ports.GroupsAnswer"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.view"
+   }
+  },
+  "/api/v1/ports/review": {
+   "post": {
+    "operationId": "ports.review",
+    "summary": "A new port is known now.",
+    "tags": [
+     "/api/v1/ports"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.ports.PortKey"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.ports.Reviewed"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "policy.edit"
+   }
+  },
+  "/api/v1/ports/suggestions": {
+   "get": {
+    "operationId": "ports.suggestions",
+    "summary": "Exceptions proposed from the incoming connections recorded.",
+    "tags": [
+     "/api/v1/ports"
+    ],
+    "parameters": [
+     {
+      "name": "device_group_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "days",
+      "in": "query",
+      "required": false,
+      "description": "Days back (default 30, at most 90).",
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "description": "A whole list, without paging.",
+         "type": "object",
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/api.ports.Suggestion"
+           }
+          }
+         },
+         "required": [
+          "items"
+         ]
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.view"
    }
   },
   "/api/v1/ransomware/incidents": {
@@ -30019,14 +31031,18 @@
     "type": "object",
     "properties": {
      "username": {
-      "type": "string"
+      "type": "string",
+      "description": "May be left out with `emergency`."
      },
      "password": {
       "type": "string"
+     },
+     "emergency": {
+      "type": "boolean",
+      "description": "Sign in with the emergency account's password alone, whatever the account is called."
      }
     },
     "required": [
-     "username",
      "password"
     ]
    },
@@ -31896,65 +32912,79 @@
    },
    "api.app_bulk.AddApps": {
     "description": "Body of `POST /api/v1/apps/add-to-policy`.",
-    "type": "object",
-    "properties": {
-     "policy_id": {
-      "type": "string",
-      "format": "uuid"
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/core.app_choices.AppChoices-Input"
      },
-     "apps": {
-      "type": "array",
-      "items": {
-       "$ref": "#/components/schemas/api.app_bulk.AddItem"
-      }
-     },
-     "mode": {
-      "type": "string",
-      "description": "`install`, `upgrade`, `store` or `vm` as for one app."
-     },
-     "when_approved": {
-      "type": "boolean",
-      "description": "Apps without an approved version wait and go in once one is approved, instead of failing."
-     },
-     "move_groups": {
-      "type": "boolean",
-      "description": "Also give the new version to the groups that have the policy's newest version now (`group.assign`)."
-     },
-     "leave_manual_copies": {
-      "type": "boolean",
-      "description": "Apps tracked from a feed, `install` and `upgrade`: copies on devices that MyDM didn't install stay as they are."
+     {
+      "type": "object",
+      "properties": {
+       "policy_id": {
+        "type": "string",
+        "format": "uuid"
+       },
+       "apps": {
+        "type": "array",
+        "items": {
+         "$ref": "#/components/schemas/api.app_bulk.AddItem"
+        }
+       },
+       "mode": {
+        "type": "string",
+        "description": "`install`, `upgrade`, `store` or `vm` as for one app."
+       },
+       "when_approved": {
+        "type": "boolean",
+        "description": "Apps without an approved version wait and go in once one is approved, instead of failing."
+       },
+       "move_groups": {
+        "type": "boolean",
+        "description": "Also give the new version to the groups that have the policy's newest version now (`group.assign`)."
+       },
+       "leave_manual_copies": {
+        "type": "boolean",
+        "description": "Apps tracked from a feed, `install` and `upgrade`: copies on devices that MyDM didn't install stay as they are."
+       }
+      },
+      "required": [
+       "policy_id",
+       "apps",
+       "mode"
+      ]
      }
-    },
-    "required": [
-     "policy_id",
-     "apps",
-     "mode"
     ]
    },
    "api.app_bulk.AddItem": {
-    "type": "object",
-    "properties": {
-     "app_id": {
-      "type": "string",
-      "format": "uuid"
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/core.app_choices.AppChoices-Input"
      },
-     "mode": {
-      "type": [
-       "string",
-       "null"
-      ],
-      "description": "How this app lands on devices; default the request's `mode`."
-     },
-     "leave_manual_copies": {
-      "type": [
-       "boolean",
-       "null"
-      ],
-      "description": "As the request's `leave_manual_copies`, for this app; default the request's."
+     {
+      "type": "object",
+      "properties": {
+       "app_id": {
+        "type": "string",
+        "format": "uuid"
+       },
+       "mode": {
+        "type": [
+         "string",
+         "null"
+        ],
+        "description": "How this app lands on devices; default the request's `mode`."
+       },
+       "leave_manual_copies": {
+        "type": [
+         "boolean",
+         "null"
+        ],
+        "description": "As the request's `leave_manual_copies`, for this app; default the request's."
+       }
+      },
+      "required": [
+       "app_id"
+      ]
      }
-    },
-    "required": [
-     "app_id"
     ]
    },
    "api.app_bulk.AddResult": {
@@ -33765,30 +34795,37 @@
     ]
    },
    "api.app_discovery.AddToPolicy": {
-    "type": "object",
-    "properties": {
-     "policy_id": {
-      "type": "string",
-      "format": "uuid"
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/core.app_choices.AppChoices-Input"
      },
-     "mode": {
-      "type": "string",
-      "description": "`install` (`desktop.applications@1`, every device), `upgrade` (`desktop.app_upgrade@1`, only where an older version is installed), `store` (`desktop.store_app@1`) or `vm` (`windows.vm_guest_app@1`, only on virtual machines of the app's…"
-     },
-     "setting_id": {
-      "type": [
-       "string",
-       "null"
+     {
+      "type": "object",
+      "properties": {
+       "policy_id": {
+        "type": "string",
+        "format": "uuid"
+       },
+       "mode": {
+        "type": "string",
+        "description": "`install` (`desktop.applications@1`, every device), `upgrade` (`desktop.app_upgrade@1`, only where an older version is installed), `store` (`desktop.store_app@1`) or `vm` (`windows.vm_guest_app@1`, only on virtual machines of the app's…"
+       },
+       "setting_id": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "leave_manual_copies": {
+        "type": "boolean",
+        "description": "`install` and `upgrade` of a Windows or Linux package: copies on devices that MyDM didn't install stay as they are."
+       }
+      },
+      "required": [
+       "policy_id",
+       "mode"
       ]
-     },
-     "leave_manual_copies": {
-      "type": "boolean",
-      "description": "`install` and `upgrade` of a Windows or Linux package: copies on devices that MyDM didn't install stay as they are."
      }
-    },
-    "required": [
-     "policy_id",
-     "mode"
     ]
    },
    "api.app_discovery.AppAdded": {
@@ -34199,6 +35236,10 @@
      "total": {
       "type": "integer"
      },
+     "hidden_portable": {
+      "type": "integer",
+      "description": "Portable versions `hide_portable` left out of these results."
+     },
      "skip": {
       "type": "integer"
      },
@@ -34228,6 +35269,7 @@
     },
     "required": [
      "total",
+     "hidden_portable",
      "skip",
      "packages",
      "index",
@@ -34308,6 +35350,21 @@
        "null"
       ],
       "description": "The block pattern that matches it."
+     },
+     "portable": {
+      "type": "boolean",
+      "description": "The package says it is a portable version, without an installer."
+     },
+     "installer": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/api.portable.Installer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The installer version of the same app; only for a portable package that isn't used, which `hide_portable` leaves out."
      }
     },
     "required": [
@@ -34321,7 +35378,8 @@
      "description",
      "section",
      "homepage",
-     "category"
+     "category",
+     "portable"
     ]
    },
    "api.app_discovery.Requested": {
@@ -34362,11 +35420,16 @@
          "string",
          "null"
         ]
+       },
+       "portable": {
+        "type": "boolean",
+        "description": "The package says it is a portable version, without an installer."
        }
       },
       "required": [
        "feed_name",
-       "feed_kind"
+       "feed_kind",
+       "portable"
       ]
      }
     ]
@@ -34677,6 +35740,10 @@
       ],
       "minimum": 0,
       "description": "The feed's place in the order of feeds of this platform, from 1; left out for Linux and FreeBSD."
+     },
+     "portable": {
+      "type": "boolean",
+      "description": "The package says it is a portable version, without an installer."
      }
     },
     "required": [
@@ -34691,7 +35758,8 @@
      "match",
      "source_id",
      "app_id",
-     "blocked"
+     "blocked",
+     "portable"
     ]
    },
    "api.app_family.Matches": {
@@ -34947,6 +36015,275 @@
     "required": [
      "device_id",
      "hostname"
+    ]
+   },
+   "api.app_paths.AppPath": {
+    "description": "One way of the app onto devices, and how many came that way.",
+    "type": "object",
+    "properties": {
+     "key": {
+      "type": "string",
+      "description": "Names the entry in `GET /api/v1/apps/{id}/provenance/paths/{key}/devices`."
+     },
+     "devices": {
+      "type": "integer"
+     },
+     "only_device": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/api.app_paths.OnlyDevice"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The device, where it is the only one."
+     },
+     "first_installed_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "description": "The first and the last of its installs, where devices report when."
+     },
+     "last_installed_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "most_common": {
+      "type": "boolean",
+      "description": "The largest entry with every step; the others are compared with it."
+     },
+     "missing": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Steps that aren't known: `feed`, `policy`, `installer`, `programs`."
+     },
+     "differs": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.app_paths.PathDifference"
+      },
+      "description": "How it isn't like the most common path."
+     },
+     "traced": {
+      "type": "boolean",
+      "description": "False: the devices' agents report no trace, so only the app list is known."
+     },
+     "feed": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/api.provenance.FeedStep"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "app": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/api.provenance.AppStep"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "policy": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/api.provenance.PolicyStep"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "package": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/api.provenance.PackageStep"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "trace": {
+      "$ref": "#/components/schemas/core.provenance.Trace",
+      "description": "What the devices share, without accounts and times."
+     }
+    },
+    "required": [
+     "key",
+     "devices",
+     "only_device",
+     "first_installed_at",
+     "last_installed_at",
+     "most_common",
+     "missing",
+     "differs",
+     "traced",
+     "feed",
+     "app",
+     "policy",
+     "package",
+     "trace"
+    ]
+   },
+   "api.app_paths.AppPaths": {
+    "description": "Answer of `GET /api/v1/apps/{id}/provenance/paths`.",
+    "type": "object",
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.app_paths.AppPath"
+      }
+     },
+     "total": {
+      "type": "integer",
+      "description": "Every path."
+     },
+     "devices": {
+      "type": "integer",
+      "description": "Every device; one with the app installed twice can be in two paths and counts once."
+     }
+    },
+    "required": [
+     "items",
+     "total",
+     "devices"
+    ]
+   },
+   "api.app_paths.OnlyDevice": {
+    "description": "The device of a path only one device has.",
+    "type": "object",
+    "properties": {
+     "device_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "hostname": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "device_id",
+     "hostname"
+    ]
+   },
+   "api.app_paths.PathDevice": {
+    "description": "A device of one path.",
+    "type": "object",
+    "properties": {
+     "device_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "hostname": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "installed_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "description": "When MyDM installed the app, where the device reports it."
+     },
+     "updated_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "description": "When something else last updated it."
+     }
+    },
+    "required": [
+     "device_id",
+     "hostname",
+     "installed_at",
+     "updated_at"
+    ]
+   },
+   "api.app_paths.PathDevices": {
+    "description": "Answer of `GET /api/v1/apps/{id}/provenance/paths/{key}/devices`.",
+    "type": "object",
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.app_paths.PathDevice"
+      }
+     },
+     "total": {
+      "type": "integer",
+      "description": "Every device of the path that matches the search."
+     }
+    },
+    "required": [
+     "items",
+     "total"
+    ]
+   },
+   "api.app_paths.PathDifference": {
+    "description": "One thing in which a path isn't like the most common one.",
+    "type": "object",
+    "properties": {
+     "kind": {
+      "type": "string",
+      "description": "`feed`, `policy`, `policy_version`, `installer`, `version`, `updated` or `programs`."
+     },
+     "programs": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.app_paths.ProgramDifference"
+      },
+      "description": "For `programs`: the first of them."
+     },
+     "programs_total": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 0,
+      "description": "For `programs`: how many there are."
+     }
+    },
+    "required": [
+     "kind"
+    ]
+   },
+   "api.app_paths.ProgramDifference": {
+    "description": "A program that isn't like in the most common path.",
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string"
+     },
+     "change": {
+      "type": "string",
+      "description": "`changed` (another hash), `added` or `missing`."
+     }
+    },
+    "required": [
+     "path",
+     "change"
     ]
    },
    "api.app_removal.Conflict": {
@@ -37099,7 +38436,22 @@
       }
      },
      "total": {
-      "type": "integer"
+      "type": "integer",
+      "description": "Versions that match, on every page."
+     },
+     "apps": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "With `by=app`: apps that match, on every page; `limit` and `offset` count these."
+     },
+     "left_out": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "With `release_in_use=true`: versions that match but are for a release no device reports."
      },
      "limit": {
       "type": "integer"
@@ -37161,36 +38513,54 @@
          "$ref": "#/components/schemas/db.scans.Scan"
         },
         "description": "The newest result of each malware scanner; absent when the version wasn't scanned."
+       },
+       "group": {
+        "anyOf": [
+         {
+          "$ref": "#/components/schemas/api.version_groups.Of"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "description": "With `by=app`: the app the version belongs to, across feeds and platforms."
        }
       }
      }
     ]
    },
    "api.apps.AddToPolicy": {
-    "type": "object",
-    "properties": {
-     "policy_id": {
-      "type": "string",
-      "format": "uuid"
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/core.app_choices.AppChoices-Input"
      },
-     "mode": {
-      "type": [
-       "string",
-       "null"
-      ],
-      "description": "Apps tracked from a feed: `install`, `upgrade` or `store` as `/app-updates/sources/{id}/add-to-policy` takes them."
-     },
-     "when_approved": {
-      "type": "boolean",
-      "description": "An app tracked from a feed with no approved version yet: wait and add it when its first version is approved (`202`), instead of refusing (`409`)."
-     },
-     "leave_manual_copies": {
-      "type": "boolean",
-      "description": "Apps tracked from a feed, `install` and `upgrade`: copies on devices that MyDM didn't install stay as they are."
+     {
+      "type": "object",
+      "properties": {
+       "policy_id": {
+        "type": "string",
+        "format": "uuid"
+       },
+       "mode": {
+        "type": [
+         "string",
+         "null"
+        ],
+        "description": "Apps tracked from a feed: `install`, `upgrade` or `store` as `/app-updates/sources/{id}/add-to-policy` takes them."
+       },
+       "when_approved": {
+        "type": "boolean",
+        "description": "An app tracked from a feed with no approved version yet: wait and add it when its first version is approved (`202`), instead of refusing (`409`)."
+       },
+       "leave_manual_copies": {
+        "type": "boolean",
+        "description": "Apps tracked from a feed, `install` and `upgrade`: copies on devices that MyDM didn't install stay as they are."
+       }
+      },
+      "required": [
+       "policy_id"
+      ]
      }
-    },
-    "required": [
-     "policy_id"
     ]
    },
    "api.apps.AndroidByod": {
@@ -38770,14 +40140,24 @@
     "type": "object",
     "properties": {
      "username": {
-      "type": "string"
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Default `emergency`."
+     },
+     "password": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The password the Owner chose; without it the server makes one."
      },
      "second_factor": {
       "$ref": "#/components/schemas/api.accounts.SecondFactor"
      }
     },
     "required": [
-     "username",
      "second_factor"
     ]
    },
@@ -38822,15 +40202,37 @@
      "bootstrap_token"
     ]
    },
+   "api.break_glass.ReplacePassword": {
+    "type": "object",
+    "properties": {
+     "password": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The password the Owner chose; without it the server makes one."
+     },
+     "second_factor": {
+      "$ref": "#/components/schemas/api.accounts.SecondFactor"
+     }
+    },
+    "required": [
+     "second_factor"
+    ]
+   },
    "api.break_glass.Sheet": {
-    "description": "The account's name and its new password, shown in this answer only.",
+    "description": "The account's name and, when the server made it, its new password, shown in this answer only.",
     "type": "object",
     "properties": {
      "username": {
       "type": "string"
      },
      "password": {
-      "type": "string"
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "`null` when the Owner chose the password."
      }
     },
     "required": [
@@ -39347,6 +40749,10 @@
      "purpose": {
       "type": "string"
      },
+     "key_family": {
+      "type": "string",
+      "description": "`ecdsa` or `rsa`."
+     },
      "subject": {
       "type": "string"
      },
@@ -39371,6 +40777,7 @@
     "required": [
      "id",
      "purpose",
+     "key_family",
      "subject",
      "sha256",
      "not_before",
@@ -39385,6 +40792,13 @@
      "purpose": {
       "type": "string",
       "description": "`code_signing` or `timestamping`."
+     },
+     "key_family": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "`ecdsa` or `rsa`; left out: the one new signatures come from."
      },
      "revoke": {
       "type": "boolean",
@@ -39416,6 +40830,13 @@
        "null"
       ],
       "description": "The upload as it came, when a signed copy is used instead."
+     },
+     "key_family": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "`ecdsa` or `rsa`, the kind of signature, when signed here."
      },
      "signer": {
       "type": [
@@ -39449,7 +40870,7 @@
     "properties": {
      "ca_ready": {
       "type": "boolean",
-      "description": "Whether the code-signing CA is active (Certificate authorities, role `code_signing`)."
+      "description": "Whether the code-signing CA new signatures come from is active (Certificate authorities, role `code_signing`)."
      },
      "ca_id": {
       "type": [
@@ -39457,6 +40878,17 @@
        "null"
       ],
       "format": "uuid"
+     },
+     "signs_with": {
+      "type": "string",
+      "description": "The key family new signatures come from: `ecdsa` or `rsa`."
+     },
+     "sides": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.codesign_sides.Side"
+      },
+      "description": "Both key families: their CA and whether Windows devices are to trust their signatures."
      },
      "certificates": {
       "type": "array",
@@ -39473,8 +40905,280 @@
     "required": [
      "ca_ready",
      "ca_id",
+     "signs_with",
+     "sides",
      "certificates",
      "signed_uploads"
+    ]
+   },
+   "api.codesign_block.BlockIn": {
+    "type": "object",
+    "properties": {
+     "confirm_files": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "Go ahead although this many files policies use still carry a signature of this CA."
+     }
+    }
+   },
+   "api.codesign_block.BlockState": {
+    "description": "What the console shows beside the CAs.",
+    "type": "object",
+    "properties": {
+     "devices": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/db.pki.BlockReach"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "How far the newest change has come; `null` with nothing blocked."
+     },
+     "can_sign": {
+      "type": "boolean",
+      "description": "Whether MyDM has a code-signing CA in use whose signatures devices still trust."
+     }
+    },
+    "required": [
+     "devices",
+     "can_sign"
+    ]
+   },
+   "api.codesign_sides.NotSigned": {
+    "description": "A file that could not be signed again.",
+    "type": "object",
+    "properties": {
+     "sha256": {
+      "type": "string"
+     },
+     "filename": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "reason": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "sha256",
+     "filename",
+     "reason"
+    ]
+   },
+   "api.codesign_sides.Side": {
+    "description": "One side of code signing.",
+    "type": "object",
+    "properties": {
+     "key_family": {
+      "type": "string",
+      "description": "`ecdsa` or `rsa`."
+     },
+     "ca_id": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "uuid",
+      "description": "Its code-signing CA in use, if it has one."
+     },
+     "stopped_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "description": "Since when Windows devices no longer trust its signatures."
+     },
+     "stopped_by": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "key_family",
+     "ca_id",
+     "stopped_at",
+     "stopped_by"
+    ]
+   },
+   "api.codesign_sides.SignAgainIn": {
+    "type": "object",
+    "properties": {
+     "key_family": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The side whose signatures are replaced: `ecdsa` or `rsa`; or `ca_id`."
+     },
+     "ca_id": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "uuid",
+      "description": "Replace the signatures of this revoked code-signing CA, also by a newer CA of the same side."
+     }
+    }
+   },
+   "api.codesign_sides.SignedAgain": {
+    "type": "object",
+    "properties": {
+     "signed": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Files signed again by this call."
+     },
+     "failed": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.codesign_sides.NotSigned"
+      }
+     },
+     "policies": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Policies that got a new version."
+     },
+     "left": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.codesign_sides.SignedFile"
+      },
+      "description": "Files with the old signature that policies still use."
+     },
+     "more": {
+      "type": "boolean",
+      "description": "Another call would go on."
+     }
+    },
+    "required": [
+     "signed",
+     "failed",
+     "policies",
+     "left",
+     "more"
+    ]
+   },
+   "api.codesign_sides.SignedFile": {
+    "description": "A file whose signature is of the side asked for and that policies still use.",
+    "type": "object",
+    "properties": {
+     "sha256": {
+      "type": "string"
+     },
+     "source_sha256": {
+      "type": "string",
+      "description": "The upload as it came."
+     },
+     "filename": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "key_family": {
+      "type": "string"
+     },
+     "policies": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.codesign_sides.UsedBy"
+      }
+     }
+    },
+    "required": [
+     "sha256",
+     "source_sha256",
+     "filename",
+     "key_family",
+     "policies"
+    ]
+   },
+   "api.codesign_sides.StopIn": {
+    "type": "object",
+    "properties": {
+     "key_family": {
+      "type": "string",
+      "description": "The side Windows devices stop trusting: `ecdsa` or `rsa`."
+     },
+     "confirm_files": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "Go ahead although this many files policies use still carry its signature."
+     }
+    },
+    "required": [
+     "key_family"
+    ]
+   },
+   "api.codesign_sides.TrustIn": {
+    "type": "object",
+    "properties": {
+     "key_family": {
+      "type": "string",
+      "description": "`ecdsa` or `rsa`."
+     }
+    },
+    "required": [
+     "key_family"
+    ]
+   },
+   "api.codesign_sides.Trusted": {
+    "description": "Whether Windows devices are to trust a side's signatures.",
+    "type": "object",
+    "properties": {
+     "key_family": {
+      "type": "string"
+     },
+     "trusted": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "key_family",
+     "trusted"
+    ]
+   },
+   "api.codesign_sides.UsedBy": {
+    "description": "A policy that names a signed copy.",
+    "type": "object",
+    "properties": {
+     "policy_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "name": {
+      "type": "string"
+     },
+     "version": {
+      "type": "integer"
+     },
+     "older": {
+      "type": "boolean",
+      "description": "It is not the policy's newest version: a group is kept on it."
+     },
+     "draft": {
+      "type": "boolean",
+      "description": "Somebody has an unpublished draft of the policy, so signing again leaves it alone."
+     }
+    },
+    "required": [
+     "policy_id",
+     "name",
+     "version",
+     "older",
+     "draft"
     ]
    },
    "api.company_admin.DeviceName": {
@@ -40287,6 +41991,325 @@
      "last_recorded_at",
      "keep_days",
      "points"
+    ]
+   },
+   "api.container_images.DeviceContainerImage": {
+    "type": "object",
+    "properties": {
+     "engine": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "image": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The image as the container names it."
+     },
+     "address": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Its registry and repository in full (`docker.io/library/nginx`)."
+     },
+     "tag": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "track": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/api.container_images.TrackHint"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "For **Track**: the registry's host and the repository, and what to follow for this tag (`Follow::suggest`)."
+     },
+     "state": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "digests": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "The registry digests the device holds for the image (`sha256:…`)."
+     },
+     "status": {
+      "$ref": "#/components/schemas/api.container_images.ImageStatus"
+     },
+     "sources": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.container_images.ImageSource"
+      },
+      "description": "Tracked images of this address, the publisher's own first."
+     },
+     "project": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The Compose project the container belongs to, as the device reports it."
+     },
+     "managed_by": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The setting of the device's policies that updates this container."
+     },
+     "manageable": {
+      "type": "boolean",
+      "description": "Whether **Manage** can take it: Docker or rootful Podman, a registry image, no Kubernetes."
+     }
+    },
+    "required": [
+     "engine",
+     "name",
+     "image",
+     "address",
+     "tag",
+     "track",
+     "state",
+     "digests",
+     "status",
+     "sources",
+     "project",
+     "managed_by",
+     "manageable"
+    ]
+   },
+   "api.container_images.DeviceContainerImages": {
+    "type": "object",
+    "properties": {
+     "can_manage": {
+      "type": "boolean",
+      "description": "Whether the device's agent updates containers (it lists `linux.container_update@1`)."
+     },
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.container_images.DeviceContainerImage"
+      }
+     }
+    },
+    "required": [
+     "can_manage",
+     "items"
+    ]
+   },
+   "api.container_images.ImageSource": {
+    "description": "A tracked image that may be where a container's image comes from.",
+    "type": "object",
+    "properties": {
+     "source_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "app_id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "The app in the catalog."
+     },
+     "feed_name": {
+      "type": "string"
+     },
+     "address": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The registry and repository in full."
+     },
+     "copy": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/api.app_family.WhoseCopy"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "follows": {
+      "type": "string",
+      "description": "The tag or pattern it follows (`latest`, `17.x`)."
+     },
+     "applies": {
+      "type": "boolean",
+      "description": "Whether it follows the container's tag: only then it says anything about the container."
+     },
+     "newest_version": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The newest listed version: a tag for a pattern, `<time>+<digest>` for one tag."
+     },
+     "newest_digest": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "What that version's tag names."
+     },
+     "newest_label": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The app's version as the image labels it (`org.opencontainers.image.version`)."
+     },
+     "approved_version": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "update_available": {
+      "type": [
+       "boolean",
+       "null"
+      ],
+      "description": "`None`: it doesn't apply, or the device's digest isn't reported."
+     }
+    },
+    "required": [
+     "source_id",
+     "app_id",
+     "feed_name",
+     "address",
+     "copy",
+     "follows",
+     "applies",
+     "newest_version",
+     "newest_digest",
+     "newest_label",
+     "approved_version",
+     "update_available"
+    ]
+   },
+   "api.container_images.ImageStatus": {
+    "description": "What is known about a container's image.",
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "update_available",
+       "up_to_date",
+       "not_reported",
+       "waiting",
+       "other_tag",
+       "not_tracked",
+       "local"
+      ]
+     },
+     {
+      "type": "string"
+     }
+    ]
+   },
+   "api.container_images.Manage": {
+    "type": "object",
+    "properties": {
+     "engine": {
+      "type": "string",
+      "description": "`docker` or `podman`, as the device's Containers section names the engine."
+     },
+     "name": {
+      "type": "string",
+      "description": "The container's name."
+     },
+     "source_id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "The tracked image its updates come from."
+     },
+     "policy_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "health_seconds": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 0
+     },
+     "edit_compose": {
+      "type": "boolean"
+     },
+     "remove_old_image": {
+      "type": "boolean",
+      "description": "Off: the old image goes once the new container proved itself."
+     }
+    },
+    "required": [
+     "engine",
+     "name",
+     "source_id",
+     "policy_id"
+    ]
+   },
+   "api.container_images.Managed": {
+    "description": "A container put into a policy, published as `version`.",
+    "type": "object",
+    "properties": {
+     "policy_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "version": {
+      "type": "integer"
+     },
+     "setting_id": {
+      "type": "string"
+     },
+     "platform": {
+      "type": "string",
+      "description": "The platform staging downloads the tracked image for."
+     }
+    },
+    "required": [
+     "policy_id",
+     "version",
+     "setting_id",
+     "platform"
+    ]
+   },
+   "api.container_images.TrackHint": {
+    "description": "How to track a container's image.",
+    "type": "object",
+    "properties": {
+     "registry": {
+      "type": "string",
+      "description": "`docker.io`, `ghcr.io`."
+     },
+     "repository": {
+      "type": "string",
+      "description": "`library/nginx`."
+     },
+     "follow": {
+      "type": "string",
+      "description": "`latest`, `17.x-alpine`."
+     }
+    },
+    "required": [
+     "registry",
+     "repository",
+     "follow"
     ]
    },
    "api.dashboard.Compliance": {
@@ -45367,12 +47390,16 @@
      },
      "rotation": {
       "$ref": "#/components/schemas/api.pki.Rotation"
+     },
+     "blocks": {
+      "$ref": "#/components/schemas/api.codesign_block.BlockState"
      }
     },
     "required": [
      "authorities",
      "live_issued_certificates",
-     "rotation"
+     "rotation",
+     "blocks"
     ]
    },
    "api.pki.RootIn": {
@@ -45594,6 +47621,17 @@
        "null"
       ],
       "description": "How many devices would have to be enrolled again, as the refusal counted them."
+     },
+     "block": {
+      "type": "boolean",
+      "description": "With `compromised`: Windows devices also refuse everything this CA signed or issued (docs/design/untrusted-certificates.md)."
+     },
+     "confirm_files": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "With `block`: go ahead although this many files policies use still carry its signature."
      }
     }
    },
@@ -45934,6 +47972,10 @@
       "type": "boolean",
       "description": "The admin saw and accepts the warnings of settings that turn off a service the system or MyDM relies on (`windows.service@1`, `linux.systemd_unit@1`; contract §26.4, §52.1)."
      },
+     "sign_again": {
+      "type": "boolean",
+      "description": "Sign the latest version's content as a new version although nothing changed: only taken where that version lacks a signature of the active key and MyDM can't add it by itself (`crate::unpublished`)."
+     },
      "stack": {
       "anyOf": [
        {
@@ -46149,6 +48191,10 @@
      "confirm_warnings": {
       "type": "boolean",
       "description": "As in `POST …/versions`: the admin accepts the service warnings."
+     },
+     "sign_again": {
+      "type": "boolean",
+      "description": "As in `POST …/versions`: sign the same content again."
      }
     }
    },
@@ -46182,6 +48228,211 @@
     },
     "required": [
      "settings"
+    ]
+   },
+   "api.portable.Installer": {
+    "description": "The installer version of an app, to take instead of a portable one.",
+    "type": "object",
+    "properties": {
+     "feed_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "feed_name": {
+      "type": "string"
+     },
+     "package_id": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "feed_id",
+     "feed_name",
+     "package_id",
+     "name"
+    ]
+   },
+   "api.ports.GroupsAnswer": {
+    "type": "object",
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/db.ports.GroupRow"
+      }
+     },
+     "training_days": {
+      "type": "integer",
+      "description": "Days a group should train before its ports are closed (`ports.training_days`)."
+     }
+    },
+    "required": [
+     "items",
+     "training_days"
+    ]
+   },
+   "api.ports.PortItem": {
+    "description": "A port with what an admin should know about it.",
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/db.ports.PortRow"
+     },
+     {
+      "type": "object",
+      "properties": {
+       "flags": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        },
+        "description": "`remote_access`, `sensitive`, `user_folder`."
+       }
+      },
+      "required": [
+       "flags"
+      ]
+     }
+    ]
+   },
+   "api.ports.PortKey": {
+    "type": "object",
+    "properties": {
+     "platform": {
+      "$ref": "#/components/schemas/core.platform.Platform-Input"
+     },
+     "protocol": {
+      "type": "string"
+     },
+     "port": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "0: ports the system hands out anew."
+     },
+     "program": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "service": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "platform",
+     "protocol",
+     "port"
+    ]
+   },
+   "api.ports.PortsAnswer": {
+    "type": "object",
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.ports.PortItem"
+      }
+     },
+     "total": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "items",
+     "total"
+    ]
+   },
+   "api.ports.Reviewed": {
+    "type": "object",
+    "properties": {
+     "devices": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "devices"
+    ]
+   },
+   "api.ports.Suggestion": {
+    "description": "An exception training proposes, with what it is based on.",
+    "type": "object",
+    "properties": {
+     "platform": {
+      "type": "string"
+     },
+     "rule": {
+      "$ref": "#/components/schemas/core.ports.Rule"
+     },
+     "networks": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "The networks connections came from, to limit the exception to."
+     },
+     "devices": {
+      "type": "integer"
+     },
+     "excepted": {
+      "type": "integer",
+      "description": "Devices where an exception covers it already."
+     },
+     "connections": {
+      "type": "integer"
+     },
+     "blocked": {
+      "type": "integer",
+      "description": "Connections hardening dropped."
+     },
+     "program": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The program seen there, also when the rule names its service instead."
+     },
+     "path": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "first_day": {
+      "type": "string",
+      "format": "date"
+     },
+     "last_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "flags": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "`remote_access`, `sensitive`, `user_folder`, `from_internet`, `one_device`."
+     }
+    },
+    "required": [
+     "platform",
+     "rule",
+     "networks",
+     "devices",
+     "excepted",
+     "connections",
+     "blocked",
+     "program",
+     "path",
+     "first_day",
+     "last_at",
+     "flags"
     ]
    },
    "api.provenance.AppStep": {
@@ -50926,6 +53177,53 @@
      "update_policies"
     ]
    },
+   "api.unpublished.Reason": {
+    "description": "Why the latest version would be signed differently now, though nobody edited its settings.",
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "name",
+       "filled_in",
+       "base",
+       "signature"
+      ]
+     },
+     {
+      "type": "string"
+     }
+    ]
+   },
+   "api.unpublished.Unpublished": {
+    "type": "object",
+    "properties": {
+     "version": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "The latest published version; absent before the first."
+     },
+     "reasons": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.unpublished.Reason"
+      },
+      "description": "Why publishing the latest version's own settings again would change something."
+     },
+     "draft": {
+      "type": [
+       "boolean",
+       "null"
+      ],
+      "description": "Whether the saved draft says something else than the latest version; absent without a draft."
+     }
+    },
+    "required": [
+     "version",
+     "reasons"
+    ]
+   },
    "api.update_approvals.NewApproval": {
     "type": "object",
     "properties": {
@@ -51879,6 +54177,65 @@
      "checked_out_until"
     ]
    },
+   "api.version_groups.Newer": {
+    "type": "object",
+    "properties": {
+     "source_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "feed_name": {
+      "type": "string"
+     },
+     "version": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "source_id",
+     "feed_name",
+     "version"
+    ]
+   },
+   "api.version_groups.Of": {
+    "description": "The app a version belongs to, and how it stands among that app's packages.",
+    "type": "object",
+    "properties": {
+     "key": {
+      "type": "string",
+      "description": "Same key = same app."
+     },
+     "name": {
+      "type": "string"
+     },
+     "platform": {
+      "type": "string"
+     },
+     "newer": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/api.version_groups.Newer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "A newer version of the same package for the same devices, approved or ready for approval: from the same feed, or from another repository of the same distribution release."
+     },
+     "release_in_use": {
+      "type": [
+       "boolean",
+       "null"
+      ],
+      "description": "Whether a device reports the distribution release the feed is for; absent where the feed isn't for one release."
+     }
+    },
+    "required": [
+     "key",
+     "name",
+     "platform"
+    ]
+   },
    "api.waiting_devices.NewWaiting": {
     "type": "object",
     "properties": {
@@ -52320,6 +54677,68 @@
      "output_tail",
      "detail"
     ]
+   },
+   "core.app_choices.AppChoices": {
+    "description": "The choices as an admin sends them; what is left out is the mode's default.",
+    "type": "object",
+    "properties": {
+     "when_older": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "An older version is there: `update` (by itself) or `offer` (people update it)."
+     },
+     "when_newer": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "A newer version is there: `restore` (back to the approved one) or `keep`."
+     },
+     "when_uninstalled": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Someone uninstalls the app: `reinstall` or `block` (uninstalling is blocked)."
+     },
+     "android_data_loss": {
+      "type": "boolean",
+      "description": "Going back to the approved version on Android deletes the app's data on the device: `true` confirms that."
+     }
+    }
+   },
+   "core.app_choices.AppChoices-Input": {
+    "description": "The choices as an admin sends them; what is left out is the mode's default.",
+    "type": "object",
+    "properties": {
+     "when_older": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "An older version is there: `update` (by itself) or `offer` (people update it)."
+     },
+     "when_newer": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "A newer version is there: `restore` (back to the approved one) or `keep`."
+     },
+     "when_uninstalled": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Someone uninstalls the app: `reinstall` or `block` (uninstalling is blocked)."
+     },
+     "android_data_loss": {
+      "type": "boolean",
+      "description": "Going back to the approved version on Android deletes the app's data on the device: `true` confirms that."
+     }
+    }
    },
    "core.app_control.Action": {
     "anyOf": [
@@ -55804,6 +58223,59 @@
      "exceptions"
     ]
    },
+   "core.ports.Rule": {
+    "description": "One way in: `desktop.port_exceptions@1` `rules[]`.",
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "protocol": {
+      "type": "string",
+      "description": "`tcp`, `udp` or `ping`."
+     },
+     "ports": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "`\"22\"` or `\"8000-8100\"`; empty = every port of `program` or `service` (Windows), refused at publish without one of them."
+     },
+     "program": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Only while this program listens there: a file name, or a full path."
+     },
+     "service": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Only for this Windows service or systemd unit."
+     },
+     "remote": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Networks that may connect; empty = every address."
+     },
+     "until": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "description": "The exception ends by itself, also on a device that is offline."
+     }
+    },
+    "required": [
+     "name",
+     "protocol"
+    ]
+   },
    "core.provenance.Channel": {
     "anyOf": [
      {
@@ -59216,6 +61688,10 @@
       "type": "boolean",
       "description": "Copies that MyDM didn't install stay as they are."
      },
+     "choices": {
+      "$ref": "#/components/schemas/core.app_choices.AppChoices",
+      "description": "What happens with an older, a newer and an uninstalled copy, as chosen (defaults left out)."
+     },
      "status": {
       "type": "string"
      },
@@ -59252,6 +61728,13 @@
       ],
       "format": "date-time",
       "description": "Stored once the quarantine is over; while it lasts, mdm-api works it out from the three fields below and the app's own quarantine."
+     },
+     "problem": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Why the version can't be fetched, or the feed not be read, at the moment: tried again by itself, and nothing goes on until it works."
      }
     },
     "required": [
@@ -59260,13 +61743,15 @@
      "policy_name",
      "mode",
      "leave_manual_copies",
+     "choices",
      "status",
      "error",
      "requested_by",
      "requested_at",
      "version",
      "version_status",
-     "ready_at"
+     "ready_at",
+     "problem"
     ]
    },
    "db.app_updates.Rollout": {
@@ -59536,6 +62021,10 @@
       ],
       "format": "uuid",
       "description": "The app that brought this one in as a dependency."
+     },
+     "portable": {
+      "type": "boolean",
+      "description": "The version in use (the newest approved one, else the newest) is a zip file or a single program, without an installer."
      }
     },
     "required": [
@@ -59577,7 +62066,8 @@
      "untracked_by",
      "track_dependencies",
      "ignored_dependencies",
-     "dependency_of"
+     "dependency_of",
+     "portable"
     ]
    },
    "db.app_updates.Untracked": {
@@ -65167,6 +67657,34 @@
      "detail"
     ]
    },
+   "db.pki.BlockReach": {
+    "description": "Where a block stands on the active Windows devices, from the newest report of each.",
+    "type": "object",
+    "properties": {
+     "blocked": {
+      "type": "integer",
+      "description": "They reported the setting as applied since the block last changed."
+     },
+     "failed": {
+      "type": "integer",
+      "description": "They reported since then that it failed."
+     },
+     "unsupported": {
+      "type": "integer",
+      "description": "Their agent is too old for it."
+     },
+     "not_reported": {
+      "type": "integer",
+      "description": "No report with it since then."
+     }
+    },
+    "required": [
+     "blocked",
+     "failed",
+     "unsupported",
+     "not_reported"
+    ]
+   },
    "db.pki.Ca": {
     "type": "object",
     "properties": {
@@ -65226,6 +67744,28 @@
      "key_family": {
       "type": "string",
       "description": "`ecdsa` or `rsa`: the chain this CA belongs to (`mdm_pki::KeyFamily`)."
+     },
+     "blocked_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "description": "Since when Windows devices refuse everything below this revoked CA (docs/design/untrusted-certificates.md)."
+     },
+     "blocked_by": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "block_decided_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "description": "When it was chosen to block it or not; without it on a revoked CA nobody has chosen yet."
      }
     },
     "required": [
@@ -65404,6 +67944,239 @@
      "latest_version",
      "managed_group_id",
      "deleted_at"
+    ]
+   },
+   "db.ports.DevicePort": {
+    "description": "One port on one device.",
+    "type": "object",
+    "properties": {
+     "device_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "hostname": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "protocol": {
+      "type": "string"
+     },
+     "port": {
+      "type": "integer"
+     },
+     "dynamic": {
+      "type": "boolean"
+     },
+     "addresses": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "program": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "path": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "service": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "state": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "exception": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "first_seen": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "is_new": {
+      "type": "boolean"
+     },
+     "connections": {
+      "type": "integer"
+     },
+     "blocked": {
+      "type": "integer"
+     },
+     "networks": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "last_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     }
+    },
+    "required": [
+     "device_id",
+     "hostname",
+     "protocol",
+     "port",
+     "dynamic",
+     "addresses",
+     "program",
+     "path",
+     "service",
+     "state",
+     "exception",
+     "first_seen",
+     "is_new",
+     "connections",
+     "blocked",
+     "networks",
+     "last_at"
+    ]
+   },
+   "db.ports.GroupRow": {
+    "description": "Devices per group: how many report ports, and what they do about them.",
+    "type": "object",
+    "properties": {
+     "device_group_id": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "uuid",
+      "description": "`None`: devices in no group."
+     },
+     "name": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "devices": {
+      "type": "integer",
+      "description": "Windows, Linux and FreeBSD devices; phones can't report ports."
+     },
+     "reporting": {
+      "type": "integer"
+     },
+     "training": {
+      "type": "integer"
+     },
+     "enforcing": {
+      "type": "integer"
+     },
+     "problems": {
+      "type": "integer",
+      "description": "Devices that can't record or close ports as told."
+     },
+     "new_ports": {
+      "type": "integer"
+     },
+     "training_since": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "description": "The device that began training last, so a group is done when this one is."
+     }
+    },
+    "required": [
+     "device_group_id",
+     "name",
+     "devices",
+     "reporting",
+     "training",
+     "enforcing",
+     "problems",
+     "new_ports",
+     "training_since"
+    ]
+   },
+   "db.ports.PortRow": {
+    "description": "One port and program with how many devices listen there.",
+    "type": "object",
+    "properties": {
+     "platform": {
+      "type": "string"
+     },
+     "protocol": {
+      "type": "string"
+     },
+     "port": {
+      "type": "integer"
+     },
+     "dynamic": {
+      "type": "boolean"
+     },
+     "program": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "service": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "path": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "devices": {
+      "type": "integer"
+     },
+     "new_devices": {
+      "type": "integer",
+      "description": "Devices where it appeared after the first report and nobody has looked at it yet."
+     },
+     "closed": {
+      "type": "integer"
+     },
+     "excepted": {
+      "type": "integer",
+      "description": "Devices where an exception covers it."
+     },
+     "first_seen": {
+      "type": "string",
+      "format": "date-time"
+     }
+    },
+    "required": [
+     "platform",
+     "protocol",
+     "port",
+     "dynamic",
+     "program",
+     "service",
+     "path",
+     "devices",
+     "new_devices",
+     "closed",
+     "excepted",
+     "first_seen"
     ]
    },
    "db.preferences.Preferences": {

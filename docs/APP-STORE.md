@@ -14,6 +14,7 @@ and what users see on each platform while an app installs.
   - [Order of feeds](#order-of-feeds)
 - [Finding apps](#finding-apps)
   - [Progress of a search](#progress-of-a-search)
+  - [Portable versions](#portable-versions)
   - [Type ahead in the allow list](#type-ahead-in-the-allow-list)
   - [Filtering by category](#filtering-by-category)
   - [Searching a Chocolatey or NuGet feed](#searching-a-chocolatey-or-nuget-feed)
@@ -65,7 +66,7 @@ and what users see on each platform while an app installs.
    per app.
 5. **Offer it in the app store** with **Add to policy** (on the catalog row or the app's page),
    and assign the policy to a group from the policy's **Device groups** section. Only devices in
-   that group see the app. The policy's **Apps in this policy** section pauses, resumes or urgently
+   that group see the app. The policy's **Apps and settings** section pauses, resumes or urgently
    pushes an app's rollout and removes it again.
 
 ```mermaid
@@ -179,6 +180,24 @@ still typing.
 
 A feed has 20 seconds to answer. Change it on the Settings page with **Wait for a feed's search at most**
 (`updates.search_timeout_secs`, 5 to 120 seconds).
+
+### Portable versions
+
+A portable version is a zip file or a single program, without an installer. When an app has an installer
+version as well, the list and the suggestions leave the portable one out and say how many are hidden. Tick
+**Show portable versions** to see them; each then names the installer version it stands beside.
+
+![The package list without portable versions, and how many are hidden](images/console-package-browser-portable.png)
+
+- An app that only comes as portable stays in the list, with the label **Portable**.
+- A search with the word "portable", such as `7zip.portable`, always finds it.
+- An app you already track as portable stays as it is and keeps getting updates. MyDM never switches it to
+  the installer by itself, also when its winget package gets one later. To switch, choose **MSI** or **EXE**
+  under **Rules** on the app's page ([MSI or EXE](#msi-or-exe)).
+- Feeds don't say which packages are portable, so MyDM goes by the package's ID and name. Some portable
+  packages, such as `jqlang.jq` on winget, say so in neither; they get the label once they are tracked.
+- Where MyDM isn't sure that two packages are the same app, or that the other one is an installer, both stay
+  in the list. An installer version on the blocklist hides nothing.
 
 ### Type ahead in the allow list
 
@@ -380,6 +399,9 @@ devices already have: Notepad++, for example, has both, and its MSI doesn't repl
 installed, so Windows then lists the app twice. A change fetches the versions that aren't approved
 yet again, and they can't be approved until staging has done so. Approved versions keep the file they
 were approved with.
+
+A package that also has a portable version gets the installer, unless only the portable one is for the
+processor (64-bit by default). **Portable (no installer)** in the same list takes the portable one.
 
 ## Tracking, approving and offering
 
@@ -715,11 +737,12 @@ the agent downloads it from the MDM, checks its SHA-256 and installs it silently
 how far it got with a progress bar in the system's own notifications: a progress toast on Windows,
 the job view on KDE Plasma, and a notification updated in place on GNOME, Xfce and Android.
 
-Apps the policy installs by itself (**Install everywhere**) are in the store too, marked **Installed by your
+Apps the policy installs by itself (**Install it automatically**) are in the store too, marked **Installed by your
 organization**, so people find every app they get from you in one place. They have no button: nobody
-has to ask for them, and nobody can remove them there. Until such an app is on the device it says **Waiting
+has to ask for them, and nobody can remove them there. The exception is an app whose updates you leave to people
+([**People update it**](WEB-ADMIN.md#what-happens-with-an-app-on-devices)): while an update waits it has an **Update** button. Until such an app is on the device it says **Waiting
 to be installed**. If the last try failed, it says so with the reason, also while the next try waits (for
-your approval, the allowed hours or a download): then **Waiting to try again** stands behind the reason. Apps set to **Upgrade where installed** are listed on devices that have them. An app
+your approval, the allowed hours or a download): then **Waiting to try again** stands behind the reason. Apps set to **Do nothing** where they are missing are listed on devices that have them. An app
 whose new version still waits in quarantine or for approval stays listed with the version the policy
 has. Each shows its own icon from the start, also while it waits or when the install failed; one that has
 none in the catalog shows the icon for its kind. What the store says about an app the policy
@@ -738,6 +761,13 @@ stateDiagram-v2
   installed --> [*]: app leaves the policy
   note right of available: shown as Waiting to be installed
 ```
+
+Click or tap an app, or press Enter on its name, to see its details: the whole description, who makes it, its
+category, version and website, with the same button as in the list. **Esc** (on Android, Back) goes back. MyDM fills in the publisher,
+category and description from the app's page in the catalog, else from the same app in another feed, for apps you
+offer and for those a policy installs. Change them on the app's page (a description may have 4,000 characters); devices
+show the change the next time the store is opened, a few hours later at most. You needn't publish the policy again. Apps without a
+category are under **No category**, the last entry of the categories.
 
 Apps built for another processor are not shown. Each app in a policy carries the processor
 architectures its package is built for, which the MDM reads from the package when the policy is

@@ -357,6 +357,7 @@ fn cri(sys: &dyn Sys, crictl: &Tool, key: &str, out: &mut Containers) -> Option<
             size_bytes: i["size"]
                 .as_u64()
                 .or_else(|| i["size"].as_str()?.parse().ok()),
+            digests: mdm_core::containers::repo_digests(&i["repoDigests"]),
             ..Default::default()
         });
     }
@@ -842,7 +843,7 @@ mod tests {
     const CRI_PS: &str = r#"{"containers":[{"id":"aaaaaaaaaaaaaaaa","podSandboxId":"p","metadata":{"name":"runner","attempt":0},
         "image":{"image":"sha256:bbbbbbbbbbbbbbbb","userSpecifiedImage":""},"imageRef":"sha256:bbbbbbbbbbbbbbbb","state":"CONTAINER_RUNNING","createdAt":"1764500000000000000",
         "labels":{"io.kubernetes.container.name":"runner","io.kubernetes.pod.name":"runner-1","io.kubernetes.pod.namespace":"ci"}}]}"#;
-    const CRI_IMAGES: &str = r#"{"images":[{"id":"sha256:bbbbbbbbbbbbbbbb","repoTags":["docker.io/library/runner:19"],"size":"1234"}]}"#;
+    const CRI_IMAGES: &str = r#"{"images":[{"id":"sha256:bbbbbbbbbbbbbbbb","repoTags":["docker.io/library/runner:19"],"repoDigests":["docker.io/library/runner@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"],"size":"1234"}]}"#;
 
     #[test]
     fn k3s_containerd_through_crictl() {
@@ -875,6 +876,7 @@ mod tests {
         assert_eq!(k.image.as_deref(), Some("docker.io/library/runner:19"));
         assert_eq!(k.created.as_deref(), Some("2025-11-30T10:53:20Z"));
         assert_eq!(c.images[0].size_bytes, Some(1234));
+        assert_eq!(c.images[0].digests, vec!["docker.io/library/runner@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"]);
 
         sys.answer(&format!("{k3s} crictl ps"), 1, "");
         assert_eq!(collect(&sys).engines[0].answered, Some(false));

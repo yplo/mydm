@@ -22,6 +22,9 @@ timestamping". Built on branch `feature/codesign` (on top of `feature/ca-cert-ex
 
 ## How it works
 
+Since 29 Dec 2026 everything below exists once per key family: ECDSA, and RSA 4096 when an RSA
+code-signing CA is in use ([RSA code signing](rsa-code-signing.md)).
+
 1. **The code-signing CA** is a new intermediate role, `code_signing` ("MyDM Code Signing CA"),
    made like the others: the server makes its key (wrapped under the KEK), the offline root signs
    its request (`mydmctl keytool ca-sign-intermediate`), the signed certificate is uploaded
@@ -69,6 +72,10 @@ timestamping". Built on branch `feature/codesign` (on top of `feature/ca-cert-ex
    certificate for a purpose now; with `revoke` the old one is `revoked` and goes on the
    code-signing CA's CRL (`/pki/crl/<ca id>`), and devices stop getting it as a trusted publisher.
    `GET /api/v1/code-signing` (`key.view`) lists the CA and the certificates.
+8. **A code-signing CA revoked as compromised** (`POST /api/v1/pki/intermediates/{id}/withdraw`)
+   takes every certificate it issued with it, also earlier ones: they go on its CRL, the groups'
+   Settings policies stop carrying the CA and its publishers, and a file it signed is signed again
+   when it is uploaded again. Migration `20270103000100` does the same for CAs revoked earlier.
 
 ## Authenticode in Rust (`mdm-codesign`)
 
@@ -116,8 +123,18 @@ wasn't installed). `mdm-device/tests/codesign_flow.rs` runs the server flow end 
   also for TLS. The root is offline and signs only intermediates; still, turn
   `codesign.trust_on_devices` off where that is not wanted (signed files then show an unknown
   publisher, and allow lists that require signed software don't take them).
+- Whoever holds a leaked code-signing CA key can still make a signature that chains to the MyDM
+  root: a signed file brings its own intermediate, and the offline root publishes no list that
+  names a revoked intermediate. Windows then no longer sees a *trusted publisher*, but does see a
+  valid signature. Only a new root ends that (`docs/design/root-ca-rotation.md`), or putting the
+  CA in Windows' Untrusted Certificates, which MyDM does with **Block on Windows devices**
+  ([Untrusted certificates](untrusted-certificates.md)).
 - Only unsigned files are signed: a vendor's signature is never replaced, so MyDM can't be made
   to claim another publisher's software.
+- SmartScreen still warns about a signed file that came from the internet ("Windows protected your
+  PC", unrecognised app): the signature gives it a publisher's name there, not a reputation. Seen on
+  the Windows 11 lab VM on 29 Dec 2026 with a file marked as downloaded. Files the agent installs
+  carry no such mark.
 
 ## Not yet
 

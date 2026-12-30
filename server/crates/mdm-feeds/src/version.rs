@@ -9,7 +9,8 @@
 //! (numbers numerically, otherwise text case-insensitively, a number before text); missing
 //! segments count as 0 (`1.2` == `1.2.0`); a version with a pre-release tag sorts before the
 //! same release without one, and tags compare like SemVer identifiers. A FreeBSD port epoch
-//! (`,1` at the end) counts before everything else.
+//! (`,1` at the end) counts before everything else. A version that is a date (`2026-12-15`, as
+//! Sysinternals has in winget) is a release: its hyphens start no pre-release tag.
 
 use std::cmp::Ordering;
 
@@ -20,10 +21,24 @@ fn split(v: &str) -> (&str, Option<&str>) {
         .filter(|r| r.starts_with(|c: char| c.is_ascii_digit()))
         .unwrap_or(v);
     let v = v.split('+').next().unwrap_or(v);
+    if is_date(v) {
+        return (v, None);
+    }
     match v.split_once('-') {
         Some((r, p)) => (r, Some(p)),
         None => (v, None),
     }
+}
+
+/// Year, month and day with hyphens between them, and nothing else.
+fn is_date(v: &str) -> bool {
+    let parts: Vec<&str> = v.split('-').collect();
+    let number = |i: usize, digits: std::ops::RangeInclusive<usize>, max: u32| {
+        digits.contains(&parts[i].len())
+            && parts[i].bytes().all(|b| b.is_ascii_digit())
+            && parts[i].parse().is_ok_and(|n: u32| (1..=max).contains(&n))
+    };
+    parts.len() == 3 && number(0, 4..=4, 9999) && number(1, 1..=2, 12) && number(2, 1..=2, 31)
 }
 
 fn seg_cmp(a: &str, b: &str) -> Ordering {
@@ -36,7 +51,7 @@ fn seg_cmp(a: &str, b: &str) -> Ordering {
 }
 
 fn segments(s: &str) -> Vec<&str> {
-    s.split(['.', '_']).filter(|x| !x.is_empty()).collect()
+    s.split(['.', '_', '-']).filter(|x| !x.is_empty()).collect()
 }
 
 fn release_cmp(a: &str, b: &str) -> Ordering {
@@ -124,6 +139,8 @@ mod tests {
             ("2024.11.29", "2024.2.1", Greater),
             ("8.6.9", "8.6.10", Less),
             ("1.10a", "1.10", Greater),
+            ("2026-12-15", "2026-7-1", Greater),
+            ("2026-12-15", "2026.12.15", Equal),
             // FreeBSD ports: revision and epoch.
             ("3.4.1_1", "3.4.1", Greater),
             ("1.0,1", "2.5_3", Greater),
@@ -134,5 +151,9 @@ mod tests {
         }
         assert!(is_prerelease("1.0-rc1"));
         assert!(!is_prerelease("1.0"));
+        // A date isn't a pre-release: the app would wait for its first version for ever.
+        assert!(!is_prerelease("2026-12-15"));
+        assert!(is_prerelease("2026-13-15"));
+        assert!(is_prerelease("2026-12-15-beta"));
     }
 }

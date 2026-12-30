@@ -16,7 +16,6 @@ import {
 import {
   Ban,
   Check,
-  Copy,
   Cpu,
   Disc3,
   HardDrive,
@@ -50,6 +49,9 @@ import {
   type ReinstallView,
   type StartChoice,
 } from "./networkStart";
+import { CopyButton } from "./copy";
+import { Copyable } from "./copyField";
+import { useKeptText } from "./place";
 
 interface Image {
   id: string;
@@ -438,7 +440,7 @@ export function NetworkLines({ n, mac }: { n?: Network; mac?: string }) {
         {v4 ? (
           <>
             <span className="mono">
-              {v4.address}
+              <Copyable quiet="touch" value={v4.address} what="IPv4" />{/* i18n-ignore */}
               {v4.netmask ? ` / ${v4.netmask}` : ""}
             </span>{" "}
             <span className="nb-chip">
@@ -463,7 +465,7 @@ export function NetworkLines({ n, mac }: { n?: Network; mac?: string }) {
         {v6 ? (
           <>
             <span className="mono">
-              {v6.address}
+              <Copyable quiet="touch" value={v6.address} what="IPv6" />{/* i18n-ignore */}
               {v6.prefix !== undefined ? `/${v6.prefix}` : ""}
             </span>{" "}
             {v6.source && (
@@ -486,13 +488,17 @@ export function NetworkLines({ n, mac }: { n?: Network; mac?: string }) {
       {n.domain && (
         <>
           <dt>{t("Domain")}</dt>
-          <dd className="mono">{n.domain}</dd>
+          <dd className="mono">
+            <Copyable quiet="touch" value={n.domain} what={t("Domain")} />
+          </dd>
         </>
       )}
       {mac && (
         <>
           <dt>MAC</dt> {/* i18n-ignore */}
-          <dd className="mono">{mac}</dd>
+          <dd className="mono">
+            <Copyable quiet="touch" value={mac} what={t("MAC address")} />
+          </dd>
         </>
       )}
     </dl>
@@ -1868,7 +1874,7 @@ interface Folder {
 /** ISOs the server's admin mounted (MDM_BOOT_IMAGE_DIR): added without uploading them. */
 function ImageFolder({ onAdded }: { onAdded: () => void }) {
   const [folder, , reload] = useLoad<Folder>("/boot/folder");
-  const [filter, setFilter] = useState("");
+  const [filter, setFilter] = useKeptText("bootFolder");
   const [families, setFamilies] = useState<Record<string, string>>({});
   const [msg, setMsg] = useState<Flash>(null);
   const copying = (folder?.files ?? []).filter(
@@ -2416,7 +2422,6 @@ function Codes({ l }: { l: Lookup }) {
     expires_at: string;
     max_uses: number;
   } | null>(null);
-  const [copied, setCopied] = useState(false);
   const [msg, setMsg] = useState<Flash>(null);
   const create = async () => {
     try {
@@ -2430,7 +2435,6 @@ function Codes({ l }: { l: Lookup }) {
         expires_at: r.expires_at,
         max_uses: f.max_uses,
       });
-      setCopied(false);
       setMsg(null);
       setF({ ...f, description: "" });
       reload();
@@ -2478,17 +2482,7 @@ function Codes({ l }: { l: Lookup }) {
               </div>
             </div>
             <div className="row">
-              <button
-                onClick={async () => {
-                  await navigator.clipboard
-                    ?.writeText(shown.code)
-                    .catch(() => undefined);
-                  setCopied(true);
-                }}
-              >
-                <Copy aria-hidden="true" />
-                {copied ? t("Copied") : t("Copy")}
-              </button>
+              <CopyButton key={shown.code} text={shown.code} />
               <button
                 onClick={() =>
                   printCard(

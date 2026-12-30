@@ -136,7 +136,8 @@ pub const USAGE: &str = "usage: mydmctl keytool root-new --version N [--alg ed25
        mydmctl keytool index-verify --in agent-index.json --index-keys KID:PUB [--index-pq-keys KID:PUB]
        mydmctl keytool backup-key-new --kid backup-1 --out FILE
        mydmctl keytool ca-root-new --out ROOT-CA.json [--name NAME] [--organization ORG] [--country CC] [--key-type ecdsa-p384|rsa-4096] [--years 15] | ca-root-next --key OLD-ROOT-CA.json --out NEW-ROOT-CA.json [--years 15] | ca-sign-intermediate --key ROOT-CA.json --csr CSR.pem --out CERT.pem [--years 5]
-       mydmctl keytool kit-open --in RECOVERY-KIT.age --out DIR   (passphrase on standard input, or MYDMCTL_KIT_PASSPHRASE)";
+       mydmctl keytool kit-open --in RECOVERY-KIT.age --out DIR   (passphrase on standard input, or MYDMCTL_KIT_PASSPHRASE)
+       mydmctl keytool kit-make --key ROOT-CA.json [--key ROOT.json] [--key RELEASE.json]... [--organization ORG] [--console-url URL] [--server-root SHA256|CERTIFICATE-FILE] --out RECOVERY-KIT.age   (passphrase the same way)";
 
 /// Wrong usage: the command line was not understood (`mydmctl keytool` and `mdm-keytool` exit 2).
 #[derive(Debug)]
@@ -176,6 +177,7 @@ pub fn run(args: &[String]) -> Result<()> {
         Some("ca-root-next") => ca_root_next(&args),
         Some("ca-sign-intermediate") => ca_sign_intermediate(&args),
         Some("kit-open") => kit_open(&args),
+        Some("kit-make") => kit_make(&args),
         _ => Err(Usage.into()),
     }
 }
@@ -189,7 +191,7 @@ fn root_new(args: &[String]) -> Result<()> {
         bail!("{} exists; refusing to overwrite a root key", out.display());
     }
     let file = new_key_file(args, KeyRole::TrustRoot, version)?;
-    std::fs::write(&out, serde_json::to_vec_pretty(&file)?)?;
+    write_private(&out, &serde_json::to_vec_pretty(&file)?)?;
     // Print only the public half; register it with POST /api/v1/key-manifests/trust-roots.
     println!(
         "{}",
@@ -213,7 +215,7 @@ fn release_key_new(args: &[String]) -> Result<()> {
         );
     }
     let file = new_key_file(args, KeyRole::Release, version)?;
-    std::fs::write(&out, serde_json::to_vec_pretty(&file)?)?;
+    write_private(&out, &serde_json::to_vec_pretty(&file)?)?;
     println!(
         "{}",
         serde_json::json!({"kid": file.kid, "role": "release", "algorithm": file.alg, "public_key": file.public_key})
@@ -369,7 +371,7 @@ fn index_key_new(args: &[String]) -> Result<()> {
         );
     }
     let file = generate_key(args, |_| kid.clone())?;
-    std::fs::write(&out, serde_json::to_vec_pretty(&file)?)?;
+    write_private(&out, &serde_json::to_vec_pretty(&file)?)?;
     println!("{setting} = {kid}:{}", file.public_key);
     eprintln!(
         "CI secret {secret} = the whole file {} (keep it out of the repository)",
@@ -399,6 +401,109 @@ fn backup_key_new(args: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// A kit's passphrase, never from the command line (process lists): `MYDMCTL_KIT_PASSPHRASE`, else
+/// typed without echo (`new`: twice, since a typing mistake would lock the kit for good), else the
+/// first line of standard input.
+fn kit_passphrase(new: bool) -> Result<String> {
+    use std::io::IsTerminal;
+    if let Ok(p) = std::env::var("MYDMCTL_KIT_PASSPHRASE") {
+        return Ok(p);
+    }
+    if !std::io::stdin().is_terminal() {
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line)?;
+        return Ok(line.trim_end_matches(['\r', '\n']).to_string());
+    }
+    let pass = rpassword::prompt_password("recovery kit passphrase: ")?;
+    if new {
+        if !mdm_ceremony::kit::passphrase_ok(&pass) {
+            bail!(
+                "the passphrase needs at least {} characters",
+                mdm_ceremony::kit::MIN_PASSPHRASE
+            );
+        }
+        if rpassword::prompt_password("passphrase again: ")? != pass {
+            bail!("the passphrases don't match");
+        }
+    }
+    Ok(pass)
+}
+
+/// Makes a recovery kit from the files `root-new`, `ca-root-new`, `ca-root-next` and
+/// `release-key-new` wrote, so a server whose offline keys were made on the command line can sign
+/// in the browser like one set up there. The key files stay as they are. `--server-root` (the
+/// server's root CA certificate or its SHA-256, once per root in use) refuses to write a kit that
+/// can't sign for that server.
+fn kit_make(args: &[String]) -> Result<()> {
+    let out = PathBuf::from(need(args, "--out")?);
+    if out.exists() {
+        bail!("{} exists; refusing to overwrite a kit", out.display());
+    }
+    let mut files = vec![];
+    for (i, a) in args.iter().enumerate() {
+        if a == "--key" {
+            let path = args.get(i + 1).context("--key FILE")?;
+            files.push(std::fs::read_to_string(path).with_context(|| format!("reading {path}"))?);
+        }
+    }
+    let server = mdm_ceremony::kit::Server {
+        console_url: arg(args, "--console-url"),
+        organization: arg(args, "--organization"),
+        ..Default::default()
+    };
+    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let kit = mdm_ceremony::kit::Kit::from_key_files(&now, server, &files)?;
+    let roots = server_roots(args)?;
+    for r in &roots {
+        kit.check_signs(r)?;
+    }
+    let pass = kit_passphrase(true)?;
+    let sealed = mdm_ceremony::kit::seal(&kit, &pass)?;
+    // Opened again before it is written: a kit that doesn't open is worse than none.
+    if mdm_ceremony::kit::open(&sealed, &pass)? != kit {
+        bail!("the new kit doesn't open to the same keys");
+    }
+    write_private(&out, &sealed)?;
+    eprintln!("wrote {}", out.display());
+    if kit.trust_roots.is_empty() {
+        eprintln!("no trust root in it: it can sign certificate authorities, not key manifests");
+    }
+    for r in kit.root_cas() {
+        eprintln!("root CA {}", r.sha256);
+    }
+    if roots.is_empty() {
+        eprintln!("not compared with a server: --server-root does that");
+    } else {
+        eprintln!("it can sign for the server with this root CA");
+    }
+    Ok(())
+}
+
+/// The SHA-256 of every `--server-root`: given as such, or of the root in a certificate file.
+fn server_roots(args: &[String]) -> Result<Vec<String>> {
+    let mut out = vec![];
+    for (i, a) in args.iter().enumerate() {
+        if a != "--server-root" {
+            continue;
+        }
+        let v = args
+            .get(i + 1)
+            .context("--server-root SHA256|CERTIFICATE-FILE")?;
+        let hex = v.trim().replace(':', "");
+        if hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            out.push(hex);
+            continue;
+        }
+        let file = std::fs::read(v).with_context(|| format!("reading {v}"))?;
+        let root = mdm_ceremony::formats::certificates(&file, None)?
+            .into_iter()
+            .find(|c| c.is_root)
+            .with_context(|| format!("no root CA certificate in {v}"))?;
+        out.push(root.sha256);
+    }
+    Ok(out)
+}
+
 /// Turns a recovery kit from the console's key setup (`recovery_kit@1`, an age file) back into the
 /// files the other commands use: `root-<version>.json` per trust root (`root-pq-<version>.json`
 /// for ML-DSA), `root-ca.json`, `root-ca-rsa.json`, `root-ca-2.json` and so on for roots made later
@@ -407,16 +512,7 @@ fn backup_key_new(args: &[String]) -> Result<()> {
 fn kit_open(args: &[String]) -> Result<()> {
     let file = std::fs::read(need(args, "--in")?)?;
     let dir = PathBuf::from(need(args, "--out")?);
-    let pass = match std::env::var("MYDMCTL_KIT_PASSPHRASE") {
-        Ok(p) => p,
-        Err(_) => {
-            eprint!("recovery kit passphrase: ");
-            let mut line = String::new();
-            std::io::stdin().read_line(&mut line)?;
-            line.trim_end_matches(['\r', '\n']).to_string()
-        }
-    };
-    let kit = mdm_ceremony::kit::open(&file, &pass)?;
+    let kit = mdm_ceremony::kit::open(&file, &kit_passphrase(false)?)?;
     std::fs::create_dir_all(&dir)?;
     let written = kit_files(&kit)?;
     for (name, _) in &written {
@@ -483,8 +579,11 @@ fn kit_files(kit: &mdm_ceremony::kit::Kit) -> Result<Vec<(String, Vec<u8>)>> {
     Ok(written)
 }
 
-/// Write a private key file readable only by its owner (where the OS has modes).
+/// Write a new private file (a key, a kit) that only its owner can read. The rights are set while the
+/// file is still empty. A drive without file rights, such as most USB sticks, gets the file with a
+/// warning: whoever holds the stick can read it either way.
 fn write_private(path: &std::path::Path, data: &[u8]) -> Result<()> {
+    use std::io::Write;
     let mut o = std::fs::OpenOptions::new();
     o.write(true).create_new(true);
     #[cfg(unix)]
@@ -492,9 +591,39 @@ fn write_private(path: &std::path::Path, data: &[u8]) -> Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         o.mode(0o600);
     }
-    use std::io::Write;
-    o.open(path)?.write_all(data)?;
+    let mut file = o
+        .open(path)
+        .with_context(|| format!("creating {}", path.display()))?;
+    #[cfg(windows)]
+    if !owner_only(path) {
+        eprintln!(
+            "other accounts may be able to read {}: Windows couldn't restrict it",
+            path.display()
+        );
+    }
+    file.write_all(data)?;
     Ok(())
+}
+
+/// Takes the folder's inherited rights off a file and gives it to the person running this alone.
+#[cfg(windows)]
+fn owner_only(path: &std::path::Path) -> bool {
+    let var = |n: &str| std::env::var(n).unwrap_or_default();
+    let user = var("USERNAME");
+    if user.is_empty() {
+        return false;
+    }
+    let who = match var("USERDOMAIN") {
+        d if d.is_empty() => user,
+        d => format!("{d}\\{user}"),
+    };
+    std::process::Command::new(format!("{}\\System32\\icacls.exe", var("SystemRoot")))
+        .arg(path)
+        .args(["/inheritance:r", "/grant:r", &format!("{who}:F")])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
 }
 
 /// The package kind and architecture of a release file. The names the build writes are in
@@ -967,7 +1096,7 @@ fn ca_root_new(args: &[String]) -> Result<()> {
         sha256: mdm_pki::sha256_hex(&cert),
         key: b64(&key),
     };
-    std::fs::write(&out, serde_json::to_vec_pretty(&f)?)?;
+    write_private(&out, &serde_json::to_vec_pretty(&f)?)?;
     // Public half: register with POST /api/v1/pki/roots; the sha256 is the devices' pin.
     println!(
         "{}",
@@ -996,7 +1125,7 @@ fn ca_root_next(args: &[String]) -> Result<()> {
         sha256: mdm_pki::sha256_hex(&next.cert),
         key: b64(&next.key),
     };
-    std::fs::write(&out, serde_json::to_vec_pretty(&f)?)?;
+    write_private(&out, &serde_json::to_vec_pretty(&f)?)?;
     // Public halves only: the body of POST /api/v1/pki/roots.
     println!(
         "{}",
@@ -1039,6 +1168,69 @@ fn std_b64(s: &str) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    fn only_owner_reads(f: &str) -> bool {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(f).unwrap().permissions().mode() & 0o077 == 0
+    }
+
+    /// One entry, and none inherited from the folder.
+    #[cfg(windows)]
+    fn only_owner_reads(f: &str) -> bool {
+        let out = std::process::Command::new("icacls").arg(f).output();
+        let text = String::from_utf8_lossy(&out.unwrap().stdout).into_owned();
+        text.matches(":(").count() == 1 && text.contains(":(F)") && !text.contains("(I)")
+    }
+
+    /// `kit-make` turns the files the other commands write into a kit, and `kit-open` turns it back.
+    #[test]
+    fn kit_make_and_open_again() {
+        let dir = std::env::temp_dir().join(format!("mdm-kit-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = |n: &str| dir.join(n).to_string_lossy().to_string();
+        let run = |v: &[&str]| super::run(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        run(&["root-new", "--version", "1", "--out", &p("root-1.json")]).unwrap();
+        run(&[
+            "ca-root-new",
+            "--key-type",
+            "ecdsa-p256",
+            "--out",
+            &p("root-ca.json"),
+        ])
+        .unwrap();
+        std::env::set_var("MYDMCTL_KIT_PASSPHRASE", "correct horse battery staple");
+        let (ca, root, kit) = (p("root-ca.json"), p("root-1.json"), p("kit.age"));
+        let keys = ["kit-make", "--key", &ca, "--key", &root, "--out", &kit];
+        let sha = |f: &str| -> String {
+            let r: super::RootCaFile = serde_json::from_slice(&std::fs::read(f).unwrap()).unwrap();
+            std::fs::write(p("server.pem"), &r.certificate_pem).unwrap();
+            r.sha256
+        };
+        run(&["ca-root-new", "--out", &p("other.json")]).unwrap();
+        let foreign = sha(&p("other.json"));
+        let with = |root: &str| run(&[&keys[..], &["--server-root", root]].concat());
+        assert!(with(&foreign).is_err());
+        assert!(with(&p("server.pem")).is_err());
+        assert!(!dir.join("kit.age").exists(), "no kit that can't sign");
+        let own = sha(&ca);
+        let pem = p("server.pem");
+        let make = [&keys[..], &["--server-root", &own, "--server-root", &pem]].concat();
+        run(&make).unwrap();
+        assert!(run(&make).is_err(), "never over an existing kit");
+        for f in [&kit, &ca, &root] {
+            assert!(only_owner_reads(f), "{f} is readable by others");
+        }
+        run(&["kit-open", "--in", &kit, "--out", &p("again")]).unwrap();
+        std::env::remove_var("MYDMCTL_KIT_PASSPHRASE");
+        for n in ["root-1.json", "root-ca.json"] {
+            let read = |f: std::path::PathBuf| -> serde_json::Value {
+                serde_json::from_slice(&std::fs::read(f).unwrap()).unwrap()
+            };
+            assert_eq!(read(dir.join(n)), read(dir.join("again").join(n)), "{n}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// `kit-open` writes every key of a kit: the RSA root and roots made later too.
     #[test]
     fn kit_open_writes_every_root() {

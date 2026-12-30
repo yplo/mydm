@@ -11,6 +11,7 @@ import { fail, Msg, useLoad, useServerPage, type Flash } from "./pages";
 import { Empty, Note, Section, Status } from "./ui";
 import { fmtDateTime, t } from "./i18n";
 import { unenrollParams, type SettingsChoice } from "./unenroll";
+import { useKeptFlag } from "./place";
 
 export type RemovalRequest = {
   id: string;
@@ -151,7 +152,7 @@ function What({ r }: { r: RemovalRequest }) {
 
 /** Devices > Removal requests. */
 export function RemovalRequestsPage({ go, canDecide }: { go: (r: string) => void; canDecide: boolean }) {
-  const [finished, setFinished] = useState(false);
+  const [finished, setFinished] = useKeptFlag("removalRequests.finished");
   const { rows, err, reload, pager } = useServerPage<RemovalRequest>(`/removal-requests${finished ? "" : "?state=pending"}`, "removalRequests");
   const [msg, setMsg] = useState<Flash>(null);
   return (

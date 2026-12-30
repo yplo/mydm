@@ -7,7 +7,6 @@
     <string name="status_not_managed">Peranti ini tidak diurus</string>
     <string name="status_enroll_waiting">Pendaftaran sedang menunggu sambungan rangkaian.</string>
     <string name="status_ask_it">Minta jabatan IT anda untuk menyediakannya.</string>
-    <string name="status_syncing">Menyegerakkan dengan organisasi anda…</string>
     <string name="status_checking">Menyemak tetapan peranti ini</string>
     <plurals name="status_attention">
         <item quantity="other">%d tetapan perlu perhatian</item>
@@ -17,7 +16,6 @@
     <string name="status_offline">Tidak dapat mencapai pelayan sekarang (penyegerakan terakhir %s). Tetapan anda kekal berkuat kuasa.</string>
     <string name="status_last_sync">Penyegerakan terakhir %s</string>
     <string name="sync_now">Segerakkan sekarang</string>
-    <string name="syncing">Menyegerakkan…</string>
     <string name="app_store">Gedung aplikasi</string>
     <string name="kiosk_device_settings">Tetapan peranti</string>
     <string name="section_settings">Tetapan daripada organisasi anda</string>
@@ -110,16 +108,18 @@
     <string name="store_none">Tiada aplikasi ditawarkan untuk peranti ini sekarang.</string>
     <string name="store_open">Buka</string>
     <string name="store_install">Pasang</string>
+    <string name="store_starting">Bermula…</string>
+    <string name="store_downloading">Memuat turun…</string>
     <string name="store_installing">Memasang…</string>
     <string name="store_try_again">Cuba lagi</string>
     <string name="store_not_installed">Tidak dipasang: %s</string>
     <string name="channel_downloads">Muat turun</string>
+    <string name="install_downloading_title">Memuat turun %1$s</string>
     <string name="install_title">Memasang %1$s</string>
     <string name="install_downloading_of">Memuat turun: %1$s daripada %2$s</string>
     <string name="install_downloading">Memuat turun: %1$s</string>
     <string name="install_percent">%1$d%%</string>
     <string name="install_checking">Menyemak muat turun</string>
-    <string name="install_running">Menjalankan pemasang</string>
     <string name="install_done">%1$s telah dipasang</string>
     <string name="install_failed">%1$s tidak dapat dipasang</string>
     <string name="install_why_space">ruang kosong tidak mencukupi</string>
@@ -176,6 +176,12 @@
     <string name="store_filter_available">Tersedia (%1$d)</string>
     <string name="store_filter_updates">Kemas kini (%1$d)</string>
     <string name="store_all_categories">Semua kategori</string>
+    <string name="store_no_category">Tiada kategori</string>
+    <string name="store_category">Kategori</string>
+    <string name="store_version">Versi</string>
+    <string name="store_source">Sumber</string>
+    <string name="store_package">Pakej</string>
+    <string name="store_open_website">Buka laman web</string>
     <string name="store_show_unapproved">Tunjukkan aplikasi yang belum diluluskan</string>
     <string name="store_unapproved_note">Aplikasi ini belum diluluskan untuk peranti ini. Anda boleh memintanya daripada IT.</string>
     <string name="store_request">Minta</string>
@@ -378,4 +384,21 @@
     <string name="contact_lock_body">Telefon ini dikunci kerana tidak menghubungi organisasi anda sejak %1$s. Sambungkan ke Wi-Fi yang dikenali, atau minta kod buka kunci daripada jabatan IT.</string>
     <string name="contact_lock_retry">Cuba lagi</string>
     <string name="setting_mdm_contact_loss">Lama tanpa hubungan</string>
+    <!-- A check for changes somebody asked for (ui/CheckLine) -->
+    <string name="check_title">Menyemak perubahan…</string>
+    <string name="check_busy">Menyemak…</string>
+    <string name="check_contacting">Menghubungi pelayan…</string>
+    <string name="check_nothing">Disemak %s. Tiada yang baharu.</string>
+    <plurals name="check_changes">
+        <item quantity="other">Disemak %2$s. %1$d perubahan.</item>
+    </plurals>
+    <string name="check_again">MyDM akan menyemak lagi sebaik sahaja selesai memasang.</string>
+    <string name="check_off">Organisasi anda telah mematikan ini di sini. MyDM menyemak perubahan dengan sendirinya.</string>
+    <string name="check_unreachable">Tidak dapat mencapai pelayan sekarang. Tetapan anda kekal berkuat kuasa dan ejen terus mencuba.</string>
+    <string name="check_server_busy">Pelayan sedang sibuk. MyDM akan mencuba lagi sebentar lagi.</string>
+    <string name="check_certificate">Sijil pelayan tidak diterima. Semak tarikh dan masa peranti ini, atau hubungi sokongan IT anda.</string>
+    <string name="check_refused">Pelayan tidak lagi menerima peranti ini. Hubungi sokongan IT anda.</string>
+    <string name="check_waiting">MyDM masih sibuk dengan perkara lain. Cuba lagi kemudian.</string>
+    <string name="check_failed">Sesuatu tidak kena. Ejen akan mencuba lagi dengan sendirinya.</string>
+    <string name="store_refresh">Muat semula</string>
 </resources>

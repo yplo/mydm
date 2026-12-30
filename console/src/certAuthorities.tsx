@@ -16,9 +16,11 @@ import { fmtDate, fmtDateTime, t, tj, tn } from "./i18n";
 import { Err, fail, Msg, useLoad, type Flash } from "./pages";
 import { intermediateOf, readCertificates, rootOf as rootInFile } from "./caFiles";
 import { CaFilePicker, CertView } from "./caFormats";
+import { type BlockReach, BlockNotes, blockState, LeakForm, RevokedCa } from "./blockedCas";
 import { NextRoot } from "./nextRoot";
 import { HeldError, keyApi } from "./keyRequests";
 import { nice, Note, Section, Status } from "./ui";
+import { Copyable } from "./copyField";
 
 export interface Ca {
   id: string;
@@ -30,8 +32,12 @@ export interface Ca {
   not_after?: string | null;
   created_at: string;
   cross_cert_pem?: string | null;
-  /** `ecdsa` (what agents use) or `rsa` (the server TLS chain for clients that take only RSA). */
+  /** `ecdsa` (what agents use) or `rsa` (server TLS for clients that take only RSA, and code signing). */
   key_family?: string;
+  /** Blocked on Windows devices since; `block_decided_at` is empty where nobody chose yet. */
+  blocked_at?: string | null;
+  blocked_by?: string | null;
+  block_decided_at?: string | null;
 }
 
 export interface Rotation {
@@ -43,6 +49,7 @@ export interface Rotation {
 export interface PkiOverview {
   authorities: Ca[];
   rotation: Rotation;
+  blocks?: { devices: BlockReach | null; can_sign: boolean };
 }
 
 /** Devices that switching to this root would leave without knowing it (mdm-api `activate_root`). */
@@ -69,10 +76,12 @@ export function phase(o: PkiOverview): "none" | "announced" | "switched" {
   return roots.some((r) => r.status === "retiring") ? "switched" : "none";
 }
 
+/** Roles that can have an RSA CA beside the ECDSA one. */
+const RSA_ROLES = ["server_tls", "code_signing"];
 const ROLES = ["device_identity", "server_tls", "edge", "staging", "network", "code_signing"];
 
 /** What withdrawing an intermediate does (mdm-api `withdraw_intermediate`): `cancel` a pending
- * request, `withdraw` the RSA server CA in use, `revoke` a replaced one whose key leaked. An
+ * request, `withdraw` an RSA CA in use, `revoke` a replaced one whose key leaked. An
  * ECDSA intermediate in use is replaced with New intermediate instead, so nothing is left without
  * an issuer. */
 export function withdrawals(c: Ca): ("cancel" | "withdraw" | "revoke")[] {
@@ -130,6 +139,8 @@ export function CertAuthorities({ canManage }: { canManage: boolean }) {
   const [rsa, setRsa] = useState(false);
   /** The CA whose certificate is shown under its row. */
   const [shown, setShown] = useState<string | null>(null);
+  /** The CA whose leak form, or whose blocking, is open under its row. */
+  const [open, setOpen] = useState<string | null>(null);
   const act = async (fn: () => Promise<unknown>, ok: string) => {
     try {
       await fn();
@@ -168,8 +179,8 @@ export function CertAuthorities({ canManage }: { canManage: boolean }) {
     );
   const now = phase(o);
   const d = o.rotation.devices;
-  const withdraw = async (c: Ca, compromised: boolean, ok: string) => {
-    const post = (n?: number) => keyApi.post(`/pki/intermediates/${c.id}/withdraw`, n === undefined ? { compromised } : { compromised, confirm_devices: n });
+  const withdraw = async (c: Ca, body: { compromised: boolean; block?: boolean; confirm_files?: number }, ok: string) => {
+    const post = (n?: number) => keyApi.post(`/pki/intermediates/${c.id}/withdraw`, n === undefined ? body : { ...body, confirm_devices: n });
     try {
       await post();
     } catch (e) {
@@ -213,7 +224,9 @@ export function CertAuthorities({ canManage }: { canManage: boolean }) {
           {roots.map((r, i) => (
             <Fragment key={r.id}>
             <tr>
-              <td className="mono" style={{ overflowWrap: "anywhere" }}>{r.cert_sha256}</td>
+              <td className="mono" style={{ overflowWrap: "anywhere" }}>
+                <Copyable quiet="touch" value={r.cert_sha256} what="SHA-256" />
+              </td>
               <td>{family(r)}</td>
               <td>
                 <Status value={r.status} />
@@ -289,6 +302,7 @@ export function CertAuthorities({ canManage }: { canManage: boolean }) {
         </details>
       )}
       <h3>{t("Intermediates")}</h3>
+      <BlockNotes o={o} />
       <table>
         <thead>
           <tr>
@@ -308,6 +322,11 @@ export function CertAuthorities({ canManage }: { canManage: boolean }) {
               <td>{family(c)}</td>
               <td>
                 <Status value={c.status} />
+                {c.blocked_at && (
+                  <div className="muted small-text" title={c.blocked_by ?? undefined}>
+                    {t("Blocked on Windows since {when}", { when: fmtDate(c.blocked_at) })}
+                  </div>
+                )}
               </td>
               <td>{fmtDate(c.not_after)}</td>
               <td className="mono">{short(rootOf(c))}</td>
@@ -332,22 +351,47 @@ export function CertAuthorities({ canManage }: { canManage: boolean }) {
                 {canManage &&
                   withdrawals(c).map((w) =>
                     w === "cancel" ? (
-                      <button key={w} onClick={() => confirm(t("Cancel this request? Its key is discarded.")) && void withdraw(c, false, t("Request cancelled"))}>
+                      <button key={w} onClick={() => confirm(t("Cancel this request? Its key is discarded.")) && void withdraw(c, { compromised: false }, t("Request cancelled"))}>
                         {t("Cancel")}
                       </button>
                     ) : w === "withdraw" ? (
-                      <button key={w} onClick={() => confirm(t("Withdraw the RSA server CA? Clients that take only RSA can no longer reach the server; everything else uses the ECDSA chain.")) && void withdraw(c, false, t("Intermediate withdrawn"))}>
+                      <button key={w} onClick={() => confirm(c.role === "code_signing" ? t("Withdraw the RSA code-signing CA? New files are signed with ECDSA; files signed before stay as they are.") : t("Withdraw the RSA server CA? Clients that take only RSA can no longer reach the server; everything else uses the ECDSA chain.")) && void withdraw(c, { compromised: false }, t("Intermediate withdrawn"))}>
                         {t("Withdraw")}
                       </button>
                     ) : (
-                      <button key={w} className="danger" onClick={() => confirm(t("Revoke this intermediate because its key leaked? Every certificate it issued is revoked.") + (c.role === "server_tls" ? `\n\n${t("Updated agents refuse it from their next sync. Older agents, and clients that don't check revocation lists, don't: until every device runs an updated agent, replace the root as well.")}` : "")) && void withdraw(c, true, t("Intermediate revoked"))}>
+                      <button key={w} className="danger" aria-expanded={open === c.id} onClick={() => setOpen(open === c.id ? null : c.id)}>
                         {t("Its key leaked")}
                       </button>
                     ),
                   )}
+                {canManage && blockState(c) !== "none" && (
+                  <button aria-expanded={open === c.id} onClick={() => setOpen(open === c.id ? null : c.id)}>
+                    {t("Blocking")}
+                  </button>
+                )}
               </td>
             </tr>
             {certRow(c)}
+            {open === c.id && canManage && (
+              <tr>
+                <td colSpan={6}>
+                  {blockState(c) !== "none" ? (
+                    <RevokedCa ca={c} canSign={o.blocks?.can_sign ?? false} changed={reload} />
+                  ) : (
+                    withdrawals(c).includes("revoke") && (
+                      <LeakForm
+                        ca={c}
+                        close={() => setOpen(null)}
+                        revoke={(block, files) => {
+                          setOpen(null);
+                          void withdraw(c, block ? { compromised: true, block, confirm_files: files } : { compromised: true }, block ? t("Intermediate revoked and blocked") : t("Intermediate revoked"));
+                        }}
+                      />
+                    )
+                  )}
+                </td>
+              </tr>
+            )}
             </Fragment>
           ))}
         </tbody>
@@ -363,13 +407,13 @@ export function CertAuthorities({ canManage }: { canManage: boolean }) {
                 </option>
               ))}
             </select>
-            {role === "server_tls" && (
+            {RSA_ROLES.includes(role) && (
               <select aria-label={t("Key")} value={rsa ? "rsa-4096" : "ecdsa-p384"} onChange={(e) => setRsa(e.target.value === "rsa-4096")}>
                 <option value="ecdsa-p384">ECDSA P-384</option> {/* i18n-ignore */}
                 <option value="rsa-4096">{t("RSA 4096 (sign with the RSA root)")}</option>
               </select>
             )}
-            <button onClick={() => act(() => keyApi.post("/pki/intermediates", { role, key_type: role === "server_tls" && rsa ? "rsa-4096" : "ecdsa-p384" }), t("Intermediate created: sign its request with your recovery kit, or download it and sign it offline."))}>
+            <button onClick={() => act(() => keyApi.post("/pki/intermediates", { role, key_type: RSA_ROLES.includes(role) && rsa ? "rsa-4096" : "ecdsa-p384" }), t("Intermediate created: sign its request with your recovery kit, or download it and sign it offline."))}>
               <Plus aria-hidden="true" />
               {t("New intermediate")}
             </button>

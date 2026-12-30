@@ -5,7 +5,7 @@
 // publisher's index lists and nobody has downloaded yet; Update agents, which sends a signed release to a
 // group or to every group; and uploads of packages and of releases signed offline.
 import { useEffect, useState } from "react";
-import { Copy, Download, PackageCheck, RefreshCw, Rocket, Upload } from "lucide-react";
+import { Download, PackageCheck, RefreshCw, Rocket, Upload } from "lucide-react";
 import { api } from "./api";
 import { AgentUploads, Err, fail, Msg, useLoad, type Flash } from "./pages";
 import { usePaged } from "./readable";
@@ -13,6 +13,9 @@ import { Empty, Note, Platforms, Section, Status } from "./ui";
 import type { Group, Overview, SourcePackage, SupportedOs } from "./updatesPage";
 import { t, tn } from "./i18n";
 import { AgentVersion } from "./onDevices";
+import { CopyButton } from "./copy";
+import { Copyable } from "./copyField";
+import { useKeptFlag } from "./place";
 
 export interface StoredRelease {
   platform: string;
@@ -257,10 +260,7 @@ function SignRelease({ version, canKeys, pqKey }: { version: string; canKeys: bo
         <li>
           {t("Sign the version on the offline machine. The publisher keys are under Settings, Agent packages.")}
           <pre className="mono">{command}</pre>
-          <button type="button" className="small" onClick={() => void navigator.clipboard?.writeText(command)}>
-            <Copy aria-hidden="true" />
-            {t("Copy")}
-          </button>
+          <CopyButton text={command} />
         </li>
         <li>{t("Add release.json here. The server checks it and downloads the packages it names.")}</li>
       </ol>
@@ -269,7 +269,7 @@ function SignRelease({ version, canKeys, pqKey }: { version: string; canKeys: bo
 }
 
 function Packages({ ov, stored, busy, run, canManage }: { ov: Overview; stored: StoredRelease[]; busy: boolean; run: Run; canManage: boolean }) {
-  const [showReplaced, setShowReplaced] = useState(false);
+  const [showReplaced, setShowReplaced] = useKeptFlag("agentReleases.replaced");
   const all = packageRows(stored, ov.packages);
   const rows = showReplaced ? all : all.filter((r) => !isReplaced(r));
   const { page, pager } = usePaged(rows, "agentReleases");
@@ -317,7 +317,11 @@ function Packages({ ov, stored, busy, run, canManage }: { ov: Overview; stored: 
                   {!!r.supports?.length && <div className="muted small-text">{r.supports.map(systemText).join(", ")}</div>}
                 </td>
                 <td>{r.version}</td>
-                <td className="mono small-text">{r.sha256.slice(0, 16)}</td>
+                <td className="mono small-text">
+                  <Copyable quiet="touch" value={r.sha256} what="SHA-256">{/* i18n-ignore */}
+                    {r.sha256.slice(0, 16)}
+                  </Copyable>
+                </td>
                 <td>
                   {r.current ? (
                     <Status value="current" label={r.platform === "android" ? t("Current (used by QR codes)") : t("Current (in the install scripts)")} />

@@ -351,14 +351,22 @@ pub fn running(now: DateTime<Utc>) -> Option<StartupInstall> {
     } else {
         (r.done.len() as u32).min(v.names.len() as u32)
     };
-    let progress = |i: &Item| i.sha256.as_deref().and_then(crate::progress::get);
-    if let Some((item, since)) = r
+    // Its download or its installer; what is between them is said by the list of names.
+    let progress = |k: &str, i: &Item| {
+        crate::progress::of(k)
+            .or_else(|| i.sha256.as_deref().and_then(crate::progress::get))
+            .filter(|p| {
+                use mdm_core::local::InstallPhase::*;
+                matches!(p.phase, Downloading | Verifying | Installing)
+            })
+    };
+    if let Some((k, item, since)) = r
         .current
         .as_ref()
-        .and_then(|(k, since)| Some((r.items.get(k)?, since)))
+        .and_then(|(k, since)| Some((k, r.items.get(k)?, since)))
     {
         v.current = Some(item.name.clone());
-        v.progress = progress(item);
+        v.progress = progress(k, item);
         v.seconds = since.elapsed().as_secs();
     } else if !v.checking && v.restarting.is_none() {
         // All packages are downloaded before the first installation.
@@ -366,7 +374,7 @@ pub fn running(now: DateTime<Utc>) -> Option<StartupInstall> {
             .items
             .iter()
             .filter(|(k, _)| !r.done.contains(*k))
-            .find_map(|(_, i)| Some((i, progress(i)?)));
+            .find_map(|(k, i)| Some((i, progress(k, i)?)));
         if let Some((item, p)) = loading {
             v.current = Some(item.name.clone());
             v.progress = Some(p);
@@ -472,17 +480,17 @@ pub fn ended(key: &str, state: SettingState, detail: Option<&str>) {
 
 /// The offers among `apps`, by the key of their setting.
 fn items(merged: &MergedPolicy, apps: &[String]) -> Vec<(String, Item)> {
-    appstore::offered(merged)
+    appstore::askable(merged)
         .into_iter()
-        .filter(|(id, _)| apps.iter().any(|a| a == id))
-        .map(|(id, v)| {
+        .filter(|(_, id, _)| apps.iter().any(|a| a == id))
+        .map(|(t, id, v)| {
             let sha = v.pointer("/mdm/sha256").and_then(Value::as_str);
             let item = Item {
                 name: v["name"].as_str().unwrap_or(id).chars().take(100).collect(),
                 sha256: sha.map(String::from),
                 tag: String::new(),
             };
-            (format!("{}#{id}", appstore::TYPE), item)
+            (format!("{t}#{id}"), item)
         })
         .collect()
 }

@@ -14,6 +14,7 @@ import { Empty, Note, Section } from "./ui";
 import { t } from "./i18n";
 import { formChanges } from "./changes";
 import { SaveBar } from "./saveBar";
+import { Copyable } from "./copyField";
 
 export interface IconRef {
   sha256: string;
@@ -322,7 +323,10 @@ function Editor({ w, onDone, onIcon }: { w: WebApp; onDone: (msg: Flash) => void
       <p className="hint wrap-anywhere" role="status">
         {iconState(cur)}
       </p>
-      <p className="mono small-text">{t("Web app ID: {id}", { id: cur.id })} · v{cur.version}</p>
+      <p className="mono small-text"><Copyable value={cur.id} what={t("ID")}>
+          {t("Web app ID: {id}", { id: cur.id })}
+        </Copyable>{" "}
+        · v{cur.version}</p>
       <Fields d={d} set={setD} />
       <SaveBar title={cur.name} open={changes.length > 0} changes={changes} onDiscard={() => setD(draftOf(cur))} msg={msg} onCloseMsg={() => setMsg(null)}>
         <button className="primary" disabled={!draftValid(d)} onClick={save}>

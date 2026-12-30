@@ -19,6 +19,8 @@ import { RemoveAppDialog, removable } from "./removeApp";
 import { RowMenu, type MenuItem } from "./rowMenu";
 import { appRef, linkable, TrackedAs, useAppLinks, useTracking, type InstalledMatch } from "./trackedAs";
 import { Empty, InnerLink, platformLabel, Platforms, Section } from "./ui";
+import { Copyable } from "./copyField";
+import { useKept, useKeptFlag, useKeptText } from "./place";
 
 type Go = (r: string) => void;
 
@@ -46,17 +48,19 @@ export function installedActions(
 /** Every app installed across the fleet, by platform (from device inventory), with the tracked app or
  * feed package each one is, so it can be tracked from here. */
 export function InstalledApps({ go, can, start, onAdded }: { go: Go; can: (perm: string) => boolean; start?: string; onAdded: () => void }) {
-  const [platform, setPlatform] = useState("");
-  const [q, setQ] = useState("");
-  const [search, setSearch] = useState("");
-  const [os, setOs] = useState(false);
+  const [platform, setPlatform] = useKept("installedApps.platform", "");
+  const [q, setQ] = useKeptText("installedApps");
+  const [search, setSearch] = useState(q.trim());
+  const [os, setOs] = useKeptFlag("installedApps.system");
   const [open, setOpen] = useState<string | null>(null);
   useEffect(() => {
     const t = setTimeout(() => setSearch(q.trim()), typingPause(q, 300));
     return () => clearTimeout(t);
   }, [q]);
   // Which of them: all, those the catalog doesn't hold (`#/apps/installed/new`), or those not tracked yet.
-  const [show, setShow] = useState(start === "new" ? "new" : "");
+  const [showKept, setShowKept] = useKept("installedApps.show", start === "new" ? "new" : "all", ["all", "new", "untracked"]);
+  const show = showKept === "all" ? "" : showKept;
+  const setShow = (v: string) => setShowKept((v || "all") as typeof showKept);
   const params = new URLSearchParams();
   if (show === "new") params.set("not_in_catalog", "true");
   if (platform) params.set("platform", platform);
@@ -66,7 +70,7 @@ export function InstalledApps({ go, can, start, onAdded }: { go: Go; can: (perm:
   // Links to tracked apps (PLAN.md, "Installed apps linked to feed packages"); not shown to
   // callers without app.view.
   const [links, reloadLinks] = useAppLinks();
-  const [category, setCategory] = useState("");
+  const [category, setCategory] = useKept("installedApps.category", "");
   const [linking, setLinking] = useState<InstalledApp | null>(null);
   const linkOf = (a: InstalledApp) => links?.find((l) => appRef(l) === appRef(a));
   // Category: the linked catalog app's (installed apps carry none of their own); unlinked = Other.
@@ -183,7 +187,9 @@ export function InstalledApps({ go, can, start, onAdded }: { go: Go; can: (perm:
                     {a.app_key.toLowerCase() !== `win:${a.name.toLowerCase()}` && (
                       <>
                         {a.publisher && " · "}
-                        <span className="mono">{a.app_key}</span>
+                        <span className="mono">
+                          <Copyable quiet="touch" value={a.app_key} what={t("Identifier")} />
+                        </span>
                       </>
                     )}
                   </div>

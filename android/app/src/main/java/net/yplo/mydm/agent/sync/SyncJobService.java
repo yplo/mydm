@@ -24,6 +24,7 @@ import net.yplo.mydm.agent.net.HttpClient;
 import net.yplo.mydm.core.LostMode;
 import net.yplo.mydm.core.PolicyMerge;
 import net.yplo.mydm.core.SyncEngine;
+import net.yplo.mydm.core.SyncRound;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -82,8 +83,14 @@ public final class SyncJobService extends JobService {
         ContactLossJob.schedule(ctx);
     }
 
-    /** A round is running (the status screen shows it). */
-    public static volatile boolean running;
+    /** What the round does now, and the check a person asked for (the status screen, the store). */
+    public static final SyncRound ROUNDS = new SyncRound();
+
+    /** A round for somebody who waits for it: now, also while a failed one waits for its next try. */
+    public static void askedFor(Context ctx) {
+        ctx.getSystemService(JobScheduler.class).cancel(NOW_ID);
+        syncNow(ctx);
+    }
 
     public static void syncNow(Context ctx) {
         JobScheduler js = ctx.getSystemService(JobScheduler.class);
@@ -125,7 +132,6 @@ public final class SyncJobService extends JobService {
         }
         new Thread(() -> {
             boolean retry = false;
-            running = true;
             try {
                 runOnce(getApplicationContext());
             } catch (Exception e) {
@@ -147,7 +153,6 @@ public final class SyncJobService extends JobService {
                     retry = params.getJobId() == NOW_ID;
                 }
             }
-            running = false;
             jobFinished(params, retry);
         }, "mdm-sync").start();
         return true;
@@ -186,6 +191,18 @@ public final class SyncJobService extends JobService {
 
     /** One full round. Synchronized: the periodic and immediate jobs never overlap. */
     public static synchronized void runOnce(Context ctx) throws Exception {
+        ROUNDS.begin();
+        try {
+            round(ctx);
+        } catch (Exception e) {
+            ROUNDS.failed(SyncRound.kind(e));
+            throw e;
+        } finally {
+            ROUNDS.end();
+        }
+    }
+
+    private static void round(Context ctx) throws Exception {
         AgentStore store = AgentStore.get(ctx);
         if (!store.isEnrolled()) {
             net.yplo.mydm.agent.provisioning.Enrollment.runPending(ctx); // throws → job retried with backoff
@@ -216,6 +233,7 @@ public final class SyncJobService extends JobService {
         SyncEngine engine = new SyncEngine(http, "android");
         SyncEngine.State st = store.loadState();
         st.runBy(net.yplo.mydm.agent.BuildConfig.VERSION_NAME); // saved only with the answer it asks for
+        PolicyMerge.Result before = PolicyMerge.merge(refs(st), new ArrayList<>(st.policies.values()), "android");
         SyncEngine.Outcome o;
         try {
             o = engine.sync(st, now);
@@ -223,12 +241,15 @@ public final class SyncJobService extends JobService {
             if (!DeviceIdentity.hasCertificate()) throw u;
             // Most likely the certificate expired while the device was away: the recovery path.
             String refused = renewCertificate(http, "/device/v1/recover/renew");
+            if (refused != null) {
+                ROUNDS.failed(refused.contains("\"reenrollment_needed\"") ? SyncRound.Error.REENROLL : SyncRound.Error.REFUSED);
+            }
             if (refused == null) {
                 Log.i(TAG, "expired device certificate replaced through the recovery path");
                 if (!recovered) {
                     recovered = true;
                     try {
-                        runOnce(ctx);
+                        round(ctx);
                     } finally {
                         recovered = false;
                     }
@@ -247,6 +268,8 @@ public final class SyncJobService extends JobService {
         DpcBackend backend = new DpcBackend(ctx, http);
         // Drift loop: the backend re-checks everything each run, even when nothing new arrived.
         PolicyMerge.Result merged = o.merged != null ? o.merged : PolicyMerge.merge(refs(st), new ArrayList<>(st.policies.values()), "android");
+        // What somebody asked for is done; the installs of this round show on the apps themselves.
+        ROUNDS.checked(SyncRound.changes(before, merged), System.currentTimeMillis());
         backend.plan = new net.yplo.mydm.agent.backend.PlanGate(merged.settings, http, st.trust, st.deviceId, merged.sha256());
         for (JSONObject c : o.commands) if ("compliance_check".equals(c.optString("type"))) ComplianceManager.force(store, c);
         // The store's history: what people or Google Play changed since, then what this round changes.

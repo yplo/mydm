@@ -72,7 +72,7 @@ One file, encrypted with **age** to the passphrase (scrypt, work factor 2^18, ab
 }
 ```
 
-The key objects are byte-for-byte what `mydmctl keytool` writes today, so `mydmctl keytool kit-open --in kit.age --out folder/` (new, small) gives back `root-1.json` and `root-ca.json` for every later ceremony done by hand, and the later browser ceremonies (rotation, new intermediate, release signing; not in this spec) open the same kit. `format` is versioned like every interface: readers ignore unknown fields. The backup key of the full design is left out until backups get their console page; adding it is an additive field.
+The key objects are byte-for-byte what `mydmctl keytool` writes today, so `mydmctl keytool kit-open --in kit.age --out folder/` (new, small) gives back `root-1.json` and `root-ca.json` for every later ceremony done by hand, and the later browser ceremonies (rotation, new intermediate, release signing; not in this spec) open the same kit. `format` is versioned like every interface: readers ignore unknown fields. The reverse, `mydmctl keytool kit-make --key <file>… --out kit.age` (27 Dec 2026), makes a kit from the files `keytool` wrote, for servers whose offline keys were made on the command line: it checks that each private half belongs to its public one, puts the first root CA of each key family in `root_ca` or `root_ca_rsa` and later ones in `next_root_cas`, and opens the sealed kit once before writing it. `--server-root` compares it with the root CA the server uses and refuses to write a kit that can't sign there. Lab: `console/scripts/kit-make-test.mjs`. The backup key of the full design is left out until backups get their console page; adding it is an additive field.
 
 ### The code in the browser
 

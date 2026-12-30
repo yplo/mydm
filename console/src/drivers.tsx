@@ -17,6 +17,7 @@ import { Empty, InnerLink, Note, ObjLink, Section, Stat, Status } from "./ui";
 import { useLoad } from "./pages";
 import { can, type Me } from "./access";
 import { t, tn } from "./i18n";
+import { useKeptFlag, useKeptText } from "./place";
 
 interface Driver {
   update_id: string;
@@ -141,8 +142,8 @@ function state(r: Row): { value: string; label: string } {
 export function DriverUpdates() {
   const [data, setData] = useState<List | null>(null);
   const [groups, setGroups] = useState<Group[]>([]);
-  const [needed, setNeeded] = useState(true);
-  const [q, setQ] = useState("");
+  const [needed, setNeeded] = useKeptFlag("drivers.needed", true);
+  const [q, setQ] = useKeptText("drivers");
   const [target, setTarget] = useState("");
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);

@@ -238,6 +238,22 @@ pub async fn download_to(
     }
 }
 
+/// A file already written (an archive staging put together) with its hashes. Blocking.
+pub fn hash_file(path: std::path::PathBuf) -> Result<Spooled> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(&path)?;
+    let mut h = Hashes::default();
+    let mut buf = vec![0u8; 256 * 1024];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Ok(h.finish(path))
+}
+
 /// Copy a reader (an entry inside a package) into the file `path`, at most `max` bytes, hashing
 /// as it goes. Blocking: run it on a blocking thread.
 pub fn spool_reader(

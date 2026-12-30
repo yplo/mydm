@@ -7,7 +7,7 @@
 use adw::prelude::*;
 use gtk::{gio, glib};
 use mdm_linux_common as common;
-use mdm_linux_common::gtk4::{draw_icon, off, open_link, tone, wrapped};
+use mdm_linux_common::gtk4::{check_button, check_line, draw_icon, off, open_link, tone, wrapped};
 use mdm_ui_core::info::{choose_action, Info, Row, Tab};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -142,6 +142,7 @@ impl Window {
                 .spacing(12)
                 .halign(gtk::Align::Center)
                 .build();
+            let said = check_line();
             for b in &t.buttons {
                 let x = gtk::Button::builder()
                     .label(&b.label)
@@ -151,10 +152,9 @@ impl Window {
                     ("sync_now", _) => {
                         x.add_css_class("suggested-action");
                         let weak = Rc::downgrade(self);
-                        x.connect_clicked(move |x| {
-                            x.set_sensitive(false);
+                        check_button(&x, &said, move || {
                             if let Some(w) = weak.upgrade() {
-                                w.act("sync_now".into(), 3, x.clone().upcast());
+                                w.load();
                             }
                         });
                     }
@@ -177,6 +177,7 @@ impl Window {
                 }
                 bar.append(&x);
             }
+            last.add(&said);
             last.add(&bar);
         }
         page.add(&last);

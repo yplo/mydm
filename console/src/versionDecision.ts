@@ -6,15 +6,34 @@
 /** Versions still waiting for a decision. */
 const OPEN = ["quarantined", "ready", "needs_review"];
 
+/** Ticked versions by what a decision does with them. */
+export interface Covered<T> {
+  /** The decision covers these. */
+  go: T[];
+  /** In quarantine or in need of review: an approval covers them only when asked to, with a reason. */
+  early: T[];
+  /** Staging hasn't converted them yet, so there is no package to approve. */
+  unconverted: T[];
+  /** Approved, rejected (also by the malware scan) or withdrawn already. */
+  decided: T[];
+}
+
 /**
- * Split ticked versions into those `decision` covers and those it leaves out, for a selection that
- * reaches beyond the page on screen: nobody looked at each row, so it never brings back a version
- * that was rejected (also by the malware scan) or withdrawn, and one that staging hasn't converted
- * yet doesn't hold up the others.
+ * Split ticked versions into those `decision` covers and those it leaves out. Ticking an app ticks all
+ * its packages and a selection can reach beyond the page, so nobody looked at each version: an approval
+ * covers what is ready, and never brings back a version that was rejected or withdrawn.
  */
-export function coveredBy<T extends { status: string; format?: string }>(decision: "approve" | "reject", rows: readonly T[]): { go: T[]; left: T[] } {
-  const go = rows.filter((r) => OPEN.includes(r.status) && (decision === "reject" || !!r.format));
-  return { go, left: rows.filter((r) => !go.includes(r)) };
+export function coveredBy<T extends { status: string; format?: string }>(decision: "approve" | "reject", rows: readonly T[]): Covered<T> {
+  const open = rows.filter((r) => OPEN.includes(r.status));
+  const decided = rows.filter((r) => !OPEN.includes(r.status));
+  if (decision === "reject") return { go: open, early: [], unconverted: [], decided };
+  const converted = open.filter((r) => !!r.format);
+  return {
+    go: converted.filter((r) => r.status === "ready"),
+    early: converted.filter((r) => r.status !== "ready"),
+    unconverted: open.filter((r) => !r.format),
+    decided,
+  };
 }
 
 /** `items` in batches of at most `n`, as the server takes them. */

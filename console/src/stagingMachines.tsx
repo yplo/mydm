@@ -8,12 +8,13 @@
 // log of exchanged bundles. API: /api/v1/staging-machines (mdm-api/src/staging_machines.rs).
 
 import { useEffect, useRef, useState } from "react";
-import { Copy, Download, FileUp, KeyRound, Plus, RefreshCw, ServerCog, Trash2, X } from "lucide-react";
+import { Download, FileUp, KeyRound, Plus, RefreshCw, ServerCog, Trash2, X } from "lucide-react";
 import { api, postBlob } from "./api";
 import { useLoad } from "./pages";
 import { formatBytes } from "./readable";
 import { Empty, Note, Section, Status } from "./ui";
 import { fmtDateTime, t } from "./i18n";
+import { CopyButton } from "./copy";
 
 interface BundleKey {
   kid: string;
@@ -66,9 +67,7 @@ function SetupNote({ added }: { added: Added }) {
         <button className="primary" onClick={() => saveSetup(added)}>
           <Download size={14} /> {t("Download setup file")}
         </button>
-        <button className="secondary" onClick={() => void navigator.clipboard?.writeText(added.join_token)}>
-          <Copy size={14} /> {t("Copy join token")}
-        </button>
+        <CopyButton text={added.join_token} label={t("Copy join token")} />
       </div>
       <span className="muted">
         {t("On the staging machine run mdm-staging setup with this file. Connected over HTTPS it pairs by itself; air-gapped it writes a join request file: bring that back and import it on this machine's card.")}

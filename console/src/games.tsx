@@ -12,6 +12,7 @@ import { Pager } from "./pager";
 import { fail, Msg, useLoad, type Flash } from "./pages";
 import { LAUNCHER_IDS, launcherLabel, usePageSize } from "./readable";
 import { Empty, Note, Platforms, platformLabel, Section } from "./ui";
+import { useKept, useKeptOffset, useKeptText, useLastPage } from "./place";
 
 export interface GameRow {
   platform: string;
@@ -153,15 +154,16 @@ function Holders({ game }: { game: GameRow }) {
 /** Apps, Games. */
 export function GamesPage({ can }: { can: (perm: string) => boolean }) {
   const [groups] = useLoad<{ id: string; name: string }[]>("/device-groups");
-  const [group, setGroup] = useState("");
-  const [launcher, setLauncher] = useState("");
-  const [q, setQ] = useState("");
-  const [search, setSearch] = useState("");
-  const [offset, setOffset] = useState(0);
+  const [group, setGroup] = useKept("games.group", "", groups && ["", ...groups.map((g) => g.id)]);
+  const [launcher, setLauncher] = useKept("games.launcher", "");
+  const [q, setQ] = useKeptText("games");
+  const [search, setSearch] = useState(q.trim());
   const [limit, setLimit] = usePageSize("games");
+  const [offset, setOffset] = useKeptOffset("games", limit);
   const [open, setOpen] = useState("");
   const [blocking, setBlocking] = useState<GameRow | null>(null);
   useEffect(() => {
+    if (q.trim() === search) return;
     const timer = setTimeout(() => {
       setSearch(q.trim());
       setOffset(0);
@@ -173,6 +175,7 @@ export function GamesPage({ can }: { can: (perm: string) => boolean }) {
   if (launcher) p.set("launcher", launcher);
   if (search) p.set("q", search);
   const [data, err] = useLoad<Answer>(`/games?${p}`);
+  useLastPage(data?.total, offset, limit, setOffset);
   const unreadable = (data?.launchers ?? []).filter((l) => l.unreadable > 0);
   const known = [...new Set([...LAUNCHER_IDS, ...(data?.launchers ?? []).map((l) => l.id)])];
   const silent = data ? data.devices - data.reporting : 0;

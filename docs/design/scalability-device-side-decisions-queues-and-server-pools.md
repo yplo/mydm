@@ -462,8 +462,33 @@ signature. So one small node carries the everyday load of 50,000 devices, but no
 at once within two intervals. In both all-at-once phases about half of the `sync` requests were answered
 busy, and some connections got no answer within 15 seconds (1,816 of 51,155 and 4,576 of 47,207). Each
 such failure sends the device into its own backoff of up to 15 minutes, which is why devices come back in
-waves with idle minutes between them. Whether the server or this PC, which also ran the simulated
-devices, left the connections waiting isn't known yet.
+waves with idle minutes between them.
+
+**Why the reconnect was slow.** Two rules of the agents' own backoff, not the server's speed. The policy
+phase was the same rush with heavier answers and ended after 612 s; the only difference was the four
+failed rounds the devices had behind them in the reconnect.
+
+- A device that was turned away waited the longer of the server's `Retry-After` (2 minutes) and its own
+  backoff, which after the outage was 12 to 15 minutes. So nearly everybody missed the first quarter
+  hour. Now only busy answers in a row lengthen the wait, and the first one starts the count again.
+- At its cap the wait was cut to exactly 15 minutes for half of the devices, so 10,000 came back in the
+  same second. Now the wait is spread over 12 to 15 minutes.
+
+A model of the queue with the measured rates gives half after 895 s, 95 % after 1,832 s and 489 missing
+for the old rules (measured: 905 s, 1,822 s and 430), and all back after about 915 s with both changes.
+
+**Repeated on 29 Dec 2026 with the new waits**, same setup: every limit met.
+
+| Phase | Before | With the new waits |
+| --- | --- | --- |
+| Policy for all 20 groups at once | 95 % after 336 s, all after 612 s | 95 % after 329 s, all after 354 s |
+| Reconnect, all at the same moment | half after 905 s, 95 % after 1,822 s, 430 missing after 2,700 s | half after 170 s, 95 % after 843 s, all after 916 s |
+
+Only new agents follow the new rules ([contract §37](../contracts/v1.md#37-back-pressure-shared-backoff-and-signed-discovery-additive-in-v1-6-dec-2026-phase-1-device-api-security-review-approved-by-the-owner-6-dec-2026)).
+
+The long answers have another cause: `device_gate` looks the device up in the database before it checks
+for a free slot, so in a rush thousands of requests wait for the pool's 20 connections (80,816 warnings
+in the log, up to 28 s). That doesn't decide when the fleet is back, and is an item in `TODO.md`.
 
 **Not covered:** real networks, several nodes, content downloads, signed time, install plans, compliance
 results, the MQTT connections, and an outage of the server itself (it isn't stopped; the devices come

@@ -1566,3 +1566,183 @@ async fn apps_without_a_description_take_one_from_elsewhere(
     assert_eq!(a["borrowed_description"], Value::Null);
     assert_eq!(app(phone).await["description"], "Draw anywhere");
 }
+
+/// `POST /device/v1/store/details`: how the apps of the device's own policies are described.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn details_are_given_for_the_devices_own_apps_only(
+    opts: PgPoolOptions,
+    connect: PgConnectOptions,
+) {
+    // Without row-level security, to write another tenant's app.
+    let raw = PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(connect.clone())
+        .await
+        .unwrap();
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let dir = std::env::temp_dir().join(format!("mdm-details-test-{}", Uuid::new_v4()));
+    let store = mdm_content::ContentStore::new(&dir);
+    let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
+    let admin = mdm_api::router(
+        mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+            .with_kek(kek.clone())
+            .with_content(store.clone()),
+    );
+    let device = mdm_device::router(
+        mdm_device::AppState::new(mdm_db::roles::as_device(&pool))
+            .with_kek(kek)
+            .with_content(store),
+    );
+    signing(&admin).await;
+    let other = Uuid::new_v4();
+    sqlx::query("INSERT INTO tenants (id, name) VALUES ($1, 'Other')")
+        .bind(other)
+        .execute(&raw)
+        .await
+        .unwrap();
+    let add = |tenant: Uuid,
+               name: &'static str,
+               own: Option<&'static str>,
+               lent: Option<&'static str>| {
+        let raw = raw.clone();
+        async move {
+            let id = Uuid::now_v7();
+            sqlx::query(
+                "INSERT INTO apps (id, tenant_id, platform, identifier, name, description,
+                                   borrowed_description, publisher, category, created_by)
+                 VALUES ($1, $2, 'linux', $3, $4, $5, $6, 'Maker', 'Tools', 't')",
+            )
+            .bind(id)
+            .bind(tenant)
+            .bind(format!("t:{name}"))
+            .bind(name)
+            .bind(own)
+            .bind(lent)
+            .execute(&raw)
+            .await
+            .unwrap();
+            id
+        }
+    };
+    let long: &'static str = "word ".repeat(1000).leak();
+    let required = add(
+        DEFAULT_TENANT_ID,
+        "Required",
+        Some("Its own text"),
+        Some("Lent"),
+    )
+    .await;
+    let offered = add(DEFAULT_TENANT_ID, "Offered", None, Some(long)).await;
+    let elsewhere = add(
+        DEFAULT_TENANT_ID,
+        "Elsewhere",
+        Some("Not in the policy"),
+        None,
+    )
+    .await;
+    let foreign = add(other, "Foreign", Some("Another customer's"), None).await;
+    let f = feed(&pool, "apt", "Debian", &[("required", "Required", "x")]).await;
+    sqlx::query("UPDATE feed_packages SET homepage = 'https://required.example/'")
+        .execute(&raw)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO app_sources (id, tenant_id, feed_id, package_id, app_id, created_by)
+         VALUES ($1, $2, $3, 'required', $4, 't')",
+    )
+    .bind(Uuid::new_v4())
+    .bind(DEFAULT_TENANT_ID)
+    .bind(f)
+    .bind(required)
+    .execute(&raw)
+    .await
+    .unwrap();
+
+    let post = |uri: &str, body: Value| {
+        let (admin, uri) = (admin.clone(), uri.to_string());
+        async move {
+            let (s, v) = call(&admin, Method::POST, &uri, Some(ADMIN), Some(body)).await;
+            assert!(s.is_success(), "{uri}: {v}");
+            v
+        }
+    };
+    let gid = post("/api/v1/device-groups", json!({"name": "Office"})).await["id"].clone();
+    let t = post(
+        "/api/v1/enrollment-tokens",
+        json!({"platform": "linux", "device_group_id": gid}),
+    )
+    .await;
+    let e = json!({"token": t["token"], "platform": "linux", "serial": "S1", "hostname": "pc-1"});
+    let (s, e) = call(&device, Method::POST, "/device/v1/enroll", None, Some(e)).await;
+    assert_eq!(s, StatusCode::CREATED, "{e}");
+    let cred = e["device_credential"].as_str().unwrap().to_string();
+    let ask = |body: Value| {
+        let (device, cred) = (device.clone(), cred.clone());
+        async move {
+            let uri = "/device/v1/store/details";
+            call(&device, Method::POST, uri, Some(&cred), Some(body)).await
+        }
+    };
+    let all = json!({"apps": [{"app_id": required}, {"app_id": offered}, {"app_id": elsewhere}, {"app_id": foreign}]});
+    let (s, v) = ask(all.clone()).await;
+    assert_eq!((s, &v["apps"]), (StatusCode::OK, &json!([])));
+
+    let pkg = upload(&admin, b"a deb".to_vec(), "a.deb").await;
+    let pid = post("/api/v1/policies", json!({"name": "Apps"})).await["id"].clone();
+    let pid = pid.as_str().unwrap();
+    let app = |t: &str, id: Uuid| {
+        let mut v = json!({"name": "x", "format": "deb", "package_name": "x", "mdm": {"sha256": pkg, "app_id": id}});
+        if t == "desktop.applications@1" {
+            v["action"] = json!("install");
+        }
+        json!({"type": t, "id": id, "value": v})
+    };
+    post(
+        &format!("/api/v1/policies/{pid}/versions"),
+        json!({"settings": [
+            app("desktop.applications@1", required),
+            app("desktop.store_app@1", offered),
+            app("desktop.store_app@1", foreign),
+        ]}),
+    )
+    .await;
+    let uri = format!("/api/v1/device-groups/{}/policies", gid.as_str().unwrap());
+    let assign = json!({"assignments": [{"policy_id": pid, "version": 1, "priority": 10}]});
+    let (s, v) = call(&admin, Method::PUT, &uri, Some(ADMIN), Some(assign)).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+
+    let (s, v) = ask(all).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let apps = v["apps"].as_array().unwrap();
+    // Nothing about an app of no policy of this device, nor about another tenant's.
+    assert_eq!(apps.len(), 2, "{v}");
+    let of = |id: Uuid| apps.iter().find(|a| a["app_id"] == json!(id)).unwrap();
+    let r = of(required);
+    assert_eq!(r["description"], "Its own text");
+    assert_eq!(r["website"], "https://required.example/");
+    assert_eq!(
+        (&r["publisher"], &r["category"]),
+        (&json!("Maker"), &json!("Tools"))
+    );
+    let text = of(offered)["description"].as_str().unwrap();
+    assert!(text.starts_with("word word") && text.chars().count() <= 4000);
+
+    // What the device holds isn't sent again.
+    let known = json!({"apps": [{"app_id": required, "hash": r["hash"]}, {"app_id": offered, "hash": "old"}]});
+    let (_, v) = ask(known).await;
+    assert_eq!(v["unchanged"], json!([required]));
+    assert_eq!(v["apps"].as_array().unwrap().len(), 1);
+
+    let many: Vec<Value> = (0..201)
+        .map(|_| json!({"app_id": Uuid::new_v4()}))
+        .collect();
+    let (s, _) = ask(json!({"apps": many})).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let uri = "/device/v1/store/details";
+    let (s, _) = call(&device, Method::POST, uri, None, Some(json!({"apps": []}))).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let _ = std::fs::remove_dir_all(&dir);
+}

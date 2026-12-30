@@ -12,6 +12,7 @@ import { fmtDateTime, t } from "./i18n";
 import { Pager } from "./pager";
 import { fail, Msg, useLoad, type Flash } from "./pages";
 import { Empty, InnerLink, Note, Section, Status } from "./ui";
+import { useKept, useKeptNumber, useKeptOffset, useLastPage } from "./place";
 
 export interface UsbDevice {
   vendor_id: string;
@@ -90,12 +91,13 @@ function DeviceLink({ id, name }: { id: string; name?: string | null }) {
 }
 
 function Events({ deviceId }: { deviceId?: string }) {
-  const [kind, setKind] = useState("");
-  const [offset, setOffset] = useState(0);
+  const [kind, setKind] = useKept("usbEvents.kind", "");
+  const [offset, setOffset] = useKeptOffset("usbEvents", PAGE);
   const q = new URLSearchParams({ limit: String(PAGE), offset: String(offset) });
   if (kind) q.set("kind", kind);
   if (deviceId) q.set("device_id", deviceId);
   const [page, err] = useLoad<{ items: EventRow[]; total: number }>(`/usb/events?${q}`, [kind, offset, deviceId]);
+  useLastPage(page?.total, offset, PAGE, setOffset);
   return (
     <>
       <div className="buttons">
@@ -257,7 +259,7 @@ function Decide({ r, act }: { r: RequestRow; act: (r: RequestRow, what: "approve
 }
 
 function Models() {
-  const [days, setDays] = useState(30);
+  const [days, setDays] = useKeptNumber("usbModels.days", 30, [7, 30, 90, 365]);
   const [rows, err] = useLoad<{ items: ModelRow[] }>(`/usb/models?days=${days}&limit=500`, [days]);
   return (
     <>

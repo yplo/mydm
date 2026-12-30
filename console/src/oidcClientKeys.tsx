@@ -11,6 +11,7 @@ import { api } from "./api";
 import { Err, fail, Msg, useLoad, type Flash } from "./pages";
 import { Status } from "./ui";
 import { fmtDateTime, t } from "./i18n";
+import { Copyable } from "./copyField";
 
 export interface ClientKey {
   kid: string;
@@ -97,7 +98,7 @@ export function OidcClientKeys({ inUse }: { inUse: boolean }) {
             {keys.map((k) => (
               <tr key={k.kid}>
                 <td className="mono small-text" title={k.certificate_sha256 ?? ""}>
-                  {k.kid}
+                  <Copyable quiet="touch" value={k.kid} what={t("Key ID")} />
                 </td>
                 <td>
                   <Status value={k.status === "active" ? "applied" : "pending"} label={statusLabel(k.status)} />

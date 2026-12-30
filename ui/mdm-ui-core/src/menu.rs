@@ -353,12 +353,12 @@ pub fn build_with(
         }
         if s.ui.show_sync_button {
             m.push(Entry::Item {
-                label: if s.syncing {
-                    tr("Syncing…")
+                label: if text::checking(s) {
+                    tr("Checking…")
                 } else {
                     tr("Sync now")
                 },
-                enabled: !s.syncing,
+                enabled: !text::checking(s),
                 icon: "view-refresh",
                 action: Action::SyncNow,
                 default: false,

@@ -486,6 +486,48 @@ async fn authorities_emergencies_and_changes_in_between(
     // The next manifest revokes nothing new: it waits again.
     let m = off.manifest(&app).await;
     held(post(&app, "/key-manifests", &ana, m).await);
+
+    // A leaked CA is revoked and blocked on Windows devices by one Owner at once; allowing it
+    // again takes two (docs/design/untrusted-certificates.md).
+    let old = pending["id"].as_str().unwrap();
+    let role = json!({"role": "network"});
+    let q = held(post(&app, "/pki/intermediates", &ana, role).await);
+    assert_eq!(approve(&app, &ben, &q).await.0, StatusCode::OK);
+    let pki = get(&app, "/pki").await;
+    let new = pki["authorities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["role"] == "network" && c["status"] == "pending")
+        .unwrap();
+    let cert = json!({"certificate_pem": off.sign(new["csr_pem"].as_str().unwrap())});
+    let path = format!(
+        "/pki/intermediates/{}/certificate",
+        new["id"].as_str().unwrap()
+    );
+    let q = held(post(&app, &path, &ana, cert).await);
+    assert_eq!(approve(&app, &ben, &q).await.0, StatusCode::OK);
+    let path = format!("/pki/intermediates/{old}/withdraw");
+    let leaked = json!({"compromised": true, "block": true});
+    let (s, v) = post(&app, &path, &ana, leaked).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!(v["blocked_at"].is_string(), "{v}");
+    let path = format!("/pki/intermediates/{old}/unblock");
+    let q = held(post(&app, &path, &ana, json!({})).await);
+    assert_eq!(q["operation"], "unblock_intermediate", "{q}");
+    assert_eq!(approve(&app, &ben, &q).await.0, StatusCode::OK);
+    let path = format!("/pki/intermediates/{old}/block");
+    let (s, v) = post(&app, &path, &ben, json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let log = audit(&app).await;
+    assert_eq!(
+        entry(&log, "pki.ca.block")["detail"]["without_second_admin"],
+        true
+    );
+    assert_eq!(
+        entry(&log, "pki.ca.unblock")["detail"]["requested_by"],
+        "user:ana"
+    );
 }
 
 #[sqlx::test(migrator = "mdm_db::MIGRATOR")]

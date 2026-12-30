@@ -6,18 +6,26 @@
 //! desktop only shows, updates and removes its own kind of progress notification.
 
 use mdm_core::local::{Status, StoreState};
-use mdm_ui_core::text;
+use mdm_ui_core::step;
 use std::collections::BTreeMap;
 
 /// What one progress notification shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shown {
-    /// "Installing 7-Zip 24.08"
+    /// "Downloading 7-Zip 24.08"
     pub title: String,
     /// "Downloading: 45.2 MB of 120.0 MB"
     pub line: String,
     /// The bar; `None` = indeterminate.
     pub percent: Option<u8>,
+}
+
+/// A size as every window of this app writes it.
+pub fn size(bytes: u64) -> String {
+    #[cfg(windows)]
+    return crate::toast::size(bytes);
+    #[cfg(not(windows))]
+    mdm_ui_core::text::format_size(bytes)
 }
 
 #[derive(Default)]
@@ -38,13 +46,13 @@ impl Tracker {
             .iter()
             .filter(|a| a.state == StoreState::Installing && a.restart.is_none())
         {
-            let (title, line, percent) = text::install_progress(a, size);
+            let s = step::of(a, size);
             now.insert(
                 a.id.clone(),
                 Shown {
-                    title,
-                    line,
-                    percent,
+                    title: s.title,
+                    line: s.line,
+                    percent: s.percent,
                 },
             );
         }
@@ -68,6 +76,7 @@ impl Tracker {
 mod tests {
     use super::*;
     use mdm_core::local::{InstallPhase, InstallProgress, StoreApp};
+    use mdm_ui_core::text;
 
     #[test]
     fn show_update_end() {
@@ -84,6 +93,7 @@ mod tests {
                 phase: InstallPhase::Downloading,
                 done_bytes: 50,
                 total_bytes: Some(100),
+                ..Default::default()
             }),
             kind: None,
             ..Default::default()

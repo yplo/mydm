@@ -307,7 +307,7 @@ try:
             subprocess.run(SCP + [f"lab@{ip}:{out.replace(chr(92), '/')}.png", png])
         ok(os.path.exists(png), "screenshot: the tray menu")
         vm(f"Get-CimInstance Win32_Process -Filter \"Name='mdm-tray.exe'\" | Where-Object {{ $_.ExecutablePath -like '{DIR}*' }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force }}")
-        # Web store (what Linux and older Windows get): the tray serves it, Edge shows it as an app.
+        # Web store (what Linux desktops without an app of their own get; on Windows only with MDM_STORE_WEB): the tray serves it, Edge shows it as an app.
         cmd = f"{DIR}\\open-web.cmd"
         vm(f"Set-Content -Encoding ascii '{cmd}' '@echo off','set MDM_AGENT_SOCKET={SAFE}','set MDM_STORE_WEB=1','start \"\" \"{DIR}\\mdm-tray.exe\" --store'")
         in_session(cmd, "Web")

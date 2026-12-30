@@ -65,6 +65,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `backend/RemovalManager.java` | Removal requests on Android (`mdm.removal_request@1`; docs/design/removal-requests.md): sends and takes back the person's request, keeps the server's answer for the status screen, and holds an approved unenroll until its notice has run out. |
 | `backend/SigninManager.java` | `android.user_signin@1` in offline mode (PLAN.md, "User sign-in on enrolled devices and kiosk hardening"). |
 | `backend/StorageJob.java` | The agent's storage job on Android, `mdm.agent_storage@1` (docs/design/storage-limits-and-logging-controls.md, "Agent storage job", "Android"). <p>Runs at the end of a round, at most once an hour. |
+| `backend/StoreAppDetails.java` | The descriptions of the App Store's apps (`AppDetails`), asked for when the store opens and kept in the app's files, so the store reads the same offline. |
 | `backend/StoreAppIcons.java` | Icons of the apps the App Store offers (`mdm.icon` of `android.applications@1`, contract §25), for apps that aren't installed yet: fetched from the content store by SHA-256 and kept in the app's files under that name, so the store shows … |
 | `backend/StoreHistory.java` | Keeps the app store's history (`InstallHistory`) of the apps the policies name: `android.applications@1` and `android.play_app@1`. |
 | `backend/StoreIconOverrides.java` | The admin's own icon pictures and icon package (owner, 5 Dec 2026; `mdm.agent_ui@1 store_icon_overrides` and `store_icon_pack`): each is downloaded by its SHA-256 from the content store during the sync (checked by `HttpClient#download`) … |
@@ -101,6 +102,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `sync/SyncJobService.java` | HTTPS polling as a scheduled job (PLAN.md, "HTTPS fallback polling"). |
 | `sync/SyncNowReceiver.java` | "Sync now" from the shell, for lab scripts: `adb shell am broadcast -n net.yplo.mydm.agent/.sync.SyncNowReceiver`. |
 | `ui/AgentActivity.java` | Base of the agent's screens: Material 3 (AppCompat, which Material Components need), dynamic colour from the wallpaper on Android 12+ where the device offers it (the brand colours otherwise), and the top app bar wired up. |
+| `ui/CheckLine.java` | How the check for changes goes that the person asked for (`SyncRound`): a ring and a line that TalkBack reads out. |
 | `ui/IconPacks.java` | The built-in icon sets, shipped as packages in the APK's assets (`icon-packs/<set>.mdmicons`, copied from `ui/assets/icon-packs` by the build; owner, 5 Dec 2026), read once per set and decoded per icon with a small memory cache. |
 | `ui/InstallConfirmActivity.java` | Shows Android's question whether to install an app in the work profile, opened by the agent's notification. |
 | `ui/InstallFailures.java` | Why an app didn't install, as the store, its history and the notifications say it. |

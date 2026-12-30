@@ -397,14 +397,21 @@ async fn app_control_lists_training_policy_and_requests(
     assert_eq!(val["lists"][0]["version"], 1, "the list version is pinned");
     let started = val["training"]["started_at"].as_str().unwrap().to_string();
     assert_ne!(started, "2001-01-01T00:00:00Z");
-    let (s, _) = adm(
-        &admin,
-        Method::POST,
-        &format!("/api/v1/policies/{pid}/versions"),
-        Some(json!({"settings": [setting]})),
-    )
-    .await;
-    assert_eq!(s, StatusCode::CREATED);
+    // The same again is no change: what the server filled in is the same too.
+    let lock = json!({"type": "desktop.screen_lock@1", "value": {"idle_lock_secs": 600}});
+    for (settings, want) in [
+        (json!([setting]), StatusCode::CONFLICT),
+        (json!([setting, lock]), StatusCode::CREATED),
+    ] {
+        let (s, v) = adm(
+            &admin,
+            Method::POST,
+            &format!("/api/v1/policies/{pid}/versions"),
+            Some(json!({"settings": settings})),
+        )
+        .await;
+        assert_eq!(s, want, "{v}");
+    }
     let (_, v2) = adm(
         &admin,
         Method::GET,

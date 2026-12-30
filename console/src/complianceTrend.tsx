@@ -13,6 +13,7 @@ import { useLoad } from "./pages";
 import { usePaged } from "./readable";
 import { Empty, Note, platformLabel, Section } from "./ui";
 import { fmtDate, t } from "./i18n";
+import { useKept, useKeptNumber } from "./place";
 
 export interface TrendPoint {
   day: string;
@@ -164,9 +165,12 @@ export function fmtDay(day: string): string {
 }
 
 export function ComplianceTrend() {
-  const [f, setF] = useState({ group: "", platform: "", days: 90 });
-  const [profile, setProfile] = useState("");
   const [groups] = useLoad<Group[]>("/device-groups");
+  const [group, setGroup] = useKept("complianceTrend.group", "", groups && ["", ...groups.map((g) => g.id)]);
+  const [platform, setPlatform] = useKept("complianceTrend.platform", "", ["", ...PLATFORMS]);
+  const [days, setDays] = useKeptNumber("complianceTrend.days", 90, RANGES);
+  const f = { group, platform, days };
+  const [profile, setProfile] = useKept("complianceTrend.profile", "");
   const q = new URLSearchParams({ days: String(f.days) });
   if (f.group) q.set("group_id", f.group);
   if (f.platform) q.set("platform", f.platform);
@@ -189,7 +193,7 @@ export function ComplianceTrend() {
             </option>
           ))}
         </select>
-        <select aria-label={t("Group")} value={f.group} onChange={(e) => setF({ ...f, group: e.target.value })}>
+        <select aria-label={t("Group")} value={f.group} onChange={(e) => setGroup(e.target.value)}>
           <option value="">{t("All groups")}</option>
           {(groups ?? []).map((g) => (
             <option key={g.id} value={g.id}>
@@ -197,7 +201,7 @@ export function ComplianceTrend() {
             </option>
           ))}
         </select>
-        <select aria-label={t("Platform")} value={f.platform} onChange={(e) => setF({ ...f, platform: e.target.value })}>
+        <select aria-label={t("Platform")} value={f.platform} onChange={(e) => setPlatform(e.target.value)}>
           <option value="">{t("All platforms")}</option>
           {PLATFORMS.map((p) => (
             <option key={p} value={p}>
@@ -205,7 +209,7 @@ export function ComplianceTrend() {
             </option>
           ))}
         </select>
-        <select aria-label={t("Time range")} value={f.days} onChange={(e) => setF({ ...f, days: Number(e.target.value) })}>
+        <select aria-label={t("Time range")} value={f.days} onChange={(e) => setDays(Number(e.target.value))}>
           {RANGES.map((d) => (
             <option key={d} value={d}>
               {t("Last {n} days", { n: d })}

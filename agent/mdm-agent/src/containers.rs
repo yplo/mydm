@@ -240,6 +240,7 @@ fn api_lists(sys: &dyn Sys, endpoint: &str, key: &str, out: &mut Containers) {
                 tags: tags(&i["RepoTags"]),
                 size_bytes: i["Size"].as_u64(),
                 created: rfc3339(i["Created"].as_i64()),
+                digests: mdm_core::containers::repo_digests(&i["RepoDigests"]),
                 ..Default::default()
             });
         }
@@ -514,7 +515,7 @@ fn users(sys: &dyn Sys) -> Vec<User> {
 }
 
 /// (process name, owner uid) of every running process, from `/proc`.
-fn processes(sys: &dyn Sys) -> Vec<(String, u32)> {
+pub(crate) fn processes(sys: &dyn Sys) -> Vec<(String, u32)> {
     sys.list_subdirs(Path::new("/proc"))
         .unwrap_or_default()
         .into_iter()
@@ -535,7 +536,7 @@ fn processes(sys: &dyn Sys) -> Vec<(String, u32)> {
         .collect()
 }
 
-fn find_binary(sys: &dyn Sys, name: &str) -> Option<String> {
+pub(crate) fn find_binary(sys: &dyn Sys, name: &str) -> Option<String> {
     [
         "/usr/bin",
         "/usr/local/bin",
@@ -789,6 +790,7 @@ fn podman_engine(
                     .collect(),
                 size_bytes: i["Size"].as_u64(),
                 created: rfc3339(i["Created"].as_i64()),
+                digests: mdm_core::containers::repo_digests(&i["RepoDigests"]),
                 ..Default::default()
             });
         }
@@ -803,7 +805,7 @@ pub(crate) mod tests {
     const PODMAN_VERSION: &str = r#"{"Platform":{"Name":"linux/amd64"},"Components":[{"Name":"Podman Engine","Version":"5.4.0"}],"Version":"5.4.0","ApiVersion":"1.41","Os":"linux","Arch":"amd64","KernelVersion":"6.6.87.2-microsoft-standard-WSL2"}"#;
     const PODMAN_INFO: &str = r#"{"OperatingSystem":"fedora","KernelVersion":"6.6.87.2-microsoft-standard-WSL2","Architecture":"x86_64","NCPU":8,"MemTotal":2000000000,"Driver":"overlay","SecurityOptions":["name=seccomp"]}"#;
     const CONTAINERS: &str = r#"[{"Id":"0123456789abcdef","Names":["/mdm-db"],"Image":"docker.io/library/postgres:17","ImageID":"sha256:fedcba9876543210","State":"running","Status":"Up 3 hours","Created":1764500000,"Ports":[{"IP":"127.0.0.1","PrivatePort":5432,"PublicPort":5432,"Type":"tcp"}],"Labels":{"com.docker.compose.project":"mdm"}}]"#;
-    const IMAGES: &str = r#"[{"Id":"sha256:fedcba9876543210","RepoTags":["docker.io/library/postgres:17"],"Size":450000000,"Created":1764000000}]"#;
+    const IMAGES: &str = r#"[{"Id":"sha256:fedcba9876543210","RepoTags":["docker.io/library/postgres:17"],"RepoDigests":["postgres@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"],"Size":450000000,"Created":1764000000}]"#;
 
     fn windows_with_podman_machine() -> FakeSys {
         let sys = FakeSys::new(Platform::Windows);
@@ -863,6 +865,12 @@ pub(crate) mod tests {
         assert_eq!(k.project.as_deref(), Some("mdm"));
         assert_eq!(k.created.as_deref(), Some("2025-11-30T10:53:20Z"));
         assert_eq!(c.images[0].tags, vec!["docker.io/library/postgres:17"]);
+        assert_eq!(
+            c.images[0].digests,
+            vec![
+                "postgres@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+            ]
+        );
         // Read-only: nothing was run.
         assert!(sys.ran().is_empty());
         // And it survives the server's normalisation.
@@ -975,7 +983,7 @@ pub(crate) mod tests {
             0,
             r#"[{"Id":"aaaaaaaaaaaaaaaa","Names":["web"],"Image":"docker.io/library/nginx:latest","ImageID":"bbbbbbbbbbbbbbbb","State":"exited","Created":1764500000,"Ports":[{"host_ip":"","container_port":80,"host_port":8080,"range":2,"protocol":"tcp"}],"PodName":"site"}]"#,
         );
-        sys.answer("/usr/bin/podman images", 0, r#"[{"Id":"bbbbbbbbbbbbbbbb","RepoTags":null,"Names":["docker.io/library/nginx:latest"],"Size":190000000,"Created":1764000000}]"#);
+        sys.answer("/usr/bin/podman images", 0, r#"[{"Id":"bbbbbbbbbbbbbbbb","RepoTags":null,"Names":["docker.io/library/nginx:latest"],"RepoDigests":["docker.io/library/nginx@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"],"Size":190000000,"Created":1764000000}]"#);
         sys.answer(
             "/usr/sbin/runuser -u alice -- env HOME=/home/alice XDG_RUNTIME_DIR=/run/user/1000 /usr/bin/podman info",
             0,
@@ -997,6 +1005,7 @@ pub(crate) mod tests {
         );
         assert_eq!(web.pod.as_deref(), Some("site"));
         assert_eq!(c.images[0].tags, vec!["docker.io/library/nginx:latest"]);
+        assert_eq!(c.images[0].digests, vec!["docker.io/library/nginx@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"]);
         // Only list commands ran, and bob (no session) was never touched.
         for cmd in sys.ran() {
             assert!(

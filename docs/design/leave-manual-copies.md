@@ -14,7 +14,7 @@ Asked for by the owner on 25 Dec 2026. Built on branch `feature/leave-manual-cop
 
 ## Why
 
-**Upgrade where installed** and **Install everywhere** go by the version on the device. A copy that a person installed for a reason, such as an older version another program needs, was updated like any other. There was no choice to leave it.
+**Upgrade where installed** and **Install everywhere** (since [the four questions](app-version-choices.md): **Do nothing** and **Install it automatically**) go by the version on the device. A copy that a person installed for a reason, such as an older version another program needs, was updated like any other. There was no choice to leave it.
 
 ## What the setting does
 

@@ -7,12 +7,13 @@
 // temporary password is in the answer once; it is kept only in this component until it is closed.
 
 import { KeyRound } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { api } from "./api";
 import { fmtDateTime, t, tj } from "./i18n";
 import { fail, type Flash, Msg, useLoad } from "./pages";
+import { Confirm } from "./stepUp";
 import { Empty, Note, Section, Status } from "./ui";
-import { getAssertion } from "./webauthn";
+import { Copyable } from "./copyField";
 
 export interface Account {
   name: string;
@@ -46,8 +47,6 @@ interface Data {
   resets: Reset[];
 }
 
-export type Factor = { kind: string; code: string; challenge?: string };
-
 /** Why an account can't be reset here, and where to go instead. */
 export function refusalText(refusal: string): string {
   const texts: Record<string, string> = {
@@ -80,70 +79,6 @@ export function resetState(status: string): string {
 }
 
 const TONE: Record<string, string> = { awaiting_approval: "pending", approved: "pending", sent: "pending", set: "pending", changed: "done", denied: "rejected", failed: "failed", not_delivered: "failed", lapsed: "expired", expired: "expired" };
-
-/** The admin's own fresh second factor, by code, security key or single sign-on; `children` are
- * the fields above it. */
-export function Confirm({ action, ready = true, onConfirm, onCancel, children }: { action: string; ready?: boolean; onConfirm: (f: Factor) => Promise<void>; onCancel: () => void; children?: ReactNode }) {
-  const [kind, setKind] = useState("totp");
-  const [code, setCode] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [sso, setSso] = useState(false);
-  const [msg, setMsg] = useState<Flash>(null);
-  const run = async (f: () => Promise<void>) => {
-    setBusy(true);
-    setMsg(null);
-    try {
-      await f();
-    } catch (e) {
-      setMsg(fail(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  const withKey = () =>
-    run(async () => {
-      const s = await api.post<{ challenge?: string; webauthn?: unknown; oidc_url?: string }>("/me/step-up");
-      if (s.oidc_url) {
-        window.open(s.oidc_url, "mydm-step-up", "width=520,height=680");
-        setSso(true);
-      } else if (!s.challenge || !s.webauthn) {
-        setMsg({ error: t("Your account has no security key; use your authenticator app.") });
-      } else {
-        await onConfirm({ kind: "webauthn", code: await getAssertion(s.webauthn), challenge: s.challenge });
-      }
-    });
-  return (
-    <form
-      className="note step-up"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void run(() => onConfirm({ kind, code }));
-      }}
-    >
-      <Msg msg={msg} />
-      {children}
-      <select aria-label={t("Second factor")} value={kind} onChange={(e) => setKind(e.target.value)}>
-        <option value="totp">{t("authenticator app")}</option>
-        <option value="hotp">{t("hardware token (HOTP)")}</option>
-      </select>
-      <input placeholder={t("6-digit code")} value={code} inputMode="numeric" autoComplete="one-time-code" onChange={(e) => setCode(e.target.value.trim())} maxLength={10} />
-      <button type="submit" className="danger" disabled={busy || !ready || code.length < 6}>
-        {action}
-      </button>
-      <button type="button" disabled={busy || !ready} onClick={() => void withKey()}>
-        {t("Use security key or single sign-on")}
-      </button>
-      {sso && (
-        <button type="button" disabled={busy || !ready} onClick={() => void run(() => onConfirm({ kind: "oidc", code: "" }))}>
-          {t("I've confirmed it: continue")}
-        </button>
-      )}
-      <button type="button" onClick={onCancel}>
-        {t("Cancel")}
-      </button>
-    </form>
-  );
-}
 
 type Doing = { what: "reset"; account?: Account } | { what: "send" | "approve"; reset: Reset };
 
@@ -204,6 +139,7 @@ export function DevicePasswordReset({ deviceId, platform, canReset, canResetFact
       const approve = doing.what === "approve";
       return (
         <Confirm
+          danger={!approve}
           action={approve ? t("Approve") : t("Reset password")}
           onCancel={() => setDoing(null)}
           onConfirm={async (second_factor) => {
@@ -249,7 +185,7 @@ export function DevicePasswordReset({ deviceId, platform, canReset, canResetFact
       );
     }
     return (
-      <Confirm action={a ? t("Reset password") : t("Remove passcode")} ready={reason.trim().length >= 3} onCancel={() => setDoing(null)} onConfirm={(second_factor) => send({ account: a?.name, reason, reset_factors: factors, second_factor })}>
+      <Confirm danger action={a ? t("Reset password") : t("Remove passcode")} ready={reason.trim().length >= 3} onCancel={() => setDoing(null)} onConfirm={(second_factor) => send({ account: a?.name, reason, reset_factors: factors, second_factor })}>
         {fields}
       </Confirm>
     );
@@ -271,7 +207,7 @@ export function DevicePasswordReset({ deviceId, platform, canReset, canResetFact
       <Msg msg={msg} />
       {shown && (
         <div className="note note-ok">
-          <p>{tj("Temporary password of {account}: {password}", { account: <strong>{shown.account}</strong>, password: <strong className="mono">{shown.password}</strong> })}</p>
+          <p>{tj("Temporary password of {account}: {password}", { account: <strong>{shown.account}</strong>, password: <strong className="mono"><Copyable value={shown.password} what={t("Password")} /></strong> })}</p>
           <p>{t("It is shown only now and stored nowhere. It works once the device has received it (see below), and must be changed at the next sign-in.")}</p>
           <button onClick={() => setShown(null)}>{t("Done, hide it")}</button>
         </div>

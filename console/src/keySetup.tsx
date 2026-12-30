@@ -16,6 +16,7 @@ import { t, tj } from "./i18n";
 import { HeldError, keyApi } from "./keyRequests";
 import { Note, Section } from "./ui";
 import { type Ceremony, type Choices, type Kit, type KeySetupState, type StepId, defaultChoices, kitFileName, kitFits, makeKeys, sameKeys, stage, steps } from "./keySetupSteps";
+import { Copyable } from "./copyField";
 
 function stepLabel(id: StepId): string {
   switch (id) {
@@ -230,7 +231,9 @@ export function KeySetup({ canManage }: { canManage: boolean }) {
               return (
                 r && (
                   <p key={f} style={{ overflowWrap: "anywhere" }}>
-                    {f.toUpperCase()}: <span className="mono">{r.sha256}</span>{" "}
+                    {f.toUpperCase()}: <span className="mono">
+                      <Copyable value={r.sha256} what="SHA-256" />
+                    </span>{" "}
                     <button className="small" onClick={() => setChoices({ ...choices, own: { ...choices.own, [f]: undefined } })}>
                       {t("Remove")}
                     </button>

@@ -9,7 +9,9 @@ use gtk::glib;
 use mdm_core::local::{StoreApp, StoreState};
 use mdm_core::store::{CatalogApp, HistoryEntry, StoreFilter};
 use mdm_linux_common as common;
-use mdm_linux_common::gtk4::{class, day_title, draw_icon, off};
+use mdm_linux_common::gtk4::{
+    check_button, check_line, class, day_title, draw_icon, escape_closes, off, Details,
+};
 use mdm_linux_common::{View, PAGE};
 use mdm_ui_core::about;
 use mdm_ui_core::i18n::{tr, trf};
@@ -66,6 +68,8 @@ struct Store {
     content: gtk::Stack,
     empty: adw::StatusPage,
     rows: RefCell<Vec<Rc<AppRow>>>,
+    /// The open window with an app's details.
+    details: RefCell<Option<Rc<Details>>>,
     view: RefCell<View>,
     icon_set: RefCell<Option<String>>,
     loaded: Cell<u32>,
@@ -185,6 +189,8 @@ pub fn open(app: &adw::Application, query: &str) {
         .valign(gtk::Align::Start)
         .build();
     content.add_named(&days, Some(HISTORY));
+    let said = check_line();
+    column.append(&said);
     column.append(&tools);
     column.append(&note);
     column.append(&content);
@@ -232,6 +238,7 @@ pub fn open(app: &adw::Application, query: &str) {
         content,
         empty,
         rows: RefCell::default(),
+        details: RefCell::default(),
         view: RefCell::new(View {
             query: query.to_string(),
             ..Default::default()
@@ -288,7 +295,8 @@ pub fn open(app: &adw::Application, query: &str) {
         }
     });
     let weak = Rc::downgrade(&s);
-    refresh.connect_clicked(move |_| {
+    // The list comes again once the agent has read the policy.
+    check_button(&refresh, &said, move || {
         if let Some(s) = weak.upgrade() {
             s.reload();
         }
@@ -374,6 +382,8 @@ impl Store {
                 Err(e) => {
                     s.clear();
                     s.show_empty(e);
+                    // The agent may just be starting again.
+                    s.look_again(false);
                     return;
                 }
             };
@@ -381,15 +391,22 @@ impl Store {
             s.pages[3].set_badge_number(p.counts.updates);
             s.pages[3].set_needs_attention(p.counts.updates > 0);
             s.unapproved.set_visible(p.unapproved_allowed);
+            let gone = common::category_gone(&p, asked.category.as_deref());
             s.fill_categories(
-                p.categories.iter().map(|c| c.name.clone()).collect(),
-                asked.category.as_deref(),
+                common::categories(&p),
+                asked.category.as_deref().filter(|_| !gone),
             );
+            if gone {
+                s.view.borrow_mut().category = None;
+                s.reload();
+                return;
+            }
             s.total.set(p.total);
             s.loaded.set(p.apps.len() as u32);
             if p.apps.is_empty() {
                 s.clear();
                 s.show_empty(&common::nothing(&p, &asked));
+                s.look_again(false);
                 return;
             }
             s.show(p.apps);
@@ -452,19 +469,18 @@ impl Store {
         self.content.set_visible_child_name(HISTORY);
     }
 
-    fn fill_categories(&self, names: Vec<String>, current: Option<&str>) {
+    fn fill_categories(&self, of: Vec<(String, String, u32)>, current: Option<&str>) {
+        let first = tr("All categories");
+        let words: Vec<&str> = std::iter::once(first.as_str())
+            .chain(of.iter().map(|c| c.1.as_str()))
+            .collect();
         let all: Vec<Option<String>> = std::iter::once(None)
-            .chain(names.into_iter().map(Some))
+            .chain(of.iter().map(|c| Some(c.0.clone())))
             .collect();
         self.categories.set_visible(all.len() > 1);
         if *self.names.borrow() == all {
             return;
         }
-        let first = tr("All categories");
-        let words: Vec<&str> = all
-            .iter()
-            .map(|c| c.as_deref().unwrap_or(first.as_str()))
-            .collect();
         self.filling.set(true);
         self.categories
             .set_model(Some(&gtk::StringList::new(&words)));
@@ -495,6 +511,11 @@ impl Store {
                     .all(|(r, a)| r.app.borrow().id == a.id)
         };
         let busy = apps.iter().any(common::installing);
+        if let Some(d) = &*self.details.borrow() {
+            if let Some(a) = apps.iter().find(|a| a.id == d.id) {
+                d.set(a, class);
+            }
+        }
         if same {
             for (r, a) in self.rows.borrow().iter().zip(apps) {
                 r.set(a);
@@ -504,17 +525,21 @@ impl Store {
             self.add(apps);
         }
         self.content.set_visible_child_name("list");
-        if busy {
-            // Look again shortly, so the bars move.
-            let weak = Rc::downgrade(self);
-            let id = glib::timeout_add_local_once(Duration::from_secs(1), move || {
-                if let Some(s) = weak.upgrade() {
-                    s.timer.borrow_mut().take();
-                    s.load(s.loaded.get().max(PAGE));
-                }
-            });
-            *self.timer.borrow_mut() = Some(id);
-        }
+        self.look_again(busy);
+    }
+
+    /// Look again by itself: shortly while something installs, so the bars move, else now and
+    /// then, because an install can also start elsewhere (a required app, the tray).
+    fn look_again(self: &Rc<Self>, busy: bool) {
+        let weak = Rc::downgrade(self);
+        let secs = if busy { 1 } else { 5 };
+        let id = glib::timeout_add_local_once(Duration::from_secs(secs), move || {
+            if let Some(s) = weak.upgrade() {
+                s.timer.borrow_mut().take();
+                s.load(s.loaded.get().max(PAGE));
+            }
+        });
+        *self.timer.borrow_mut() = Some(id);
     }
 
     fn add(self: &Rc<Self>, apps: Vec<StoreApp>) {
@@ -552,11 +577,63 @@ impl Store {
             let (weak, of) = (Rc::downgrade(self), Rc::downgrade(&r));
             r.button.connect_clicked(move |_| {
                 if let (Some(s), Some(r)) = (weak.upgrade(), of.upgrade()) {
-                    s.install(&r);
+                    s.install(&r, &r.button);
+                }
+            });
+            r.row.set_activatable(true);
+            let (weak, of) = (Rc::downgrade(self), Rc::downgrade(&r));
+            r.row.connect_activated(move |_| {
+                if let (Some(s), Some(r)) = (weak.upgrade(), of.upgrade()) {
+                    s.open_details(&r);
                 }
             });
             self.rows.borrow_mut().push(r);
         }
+    }
+
+    fn open_details(self: &Rc<Self>, r: &Rc<AppRow>) {
+        let a = r.app.borrow().clone();
+        let (of, set) = (a.clone(), self.icon_set.borrow().clone());
+        let d = Rc::new(Details::new(&common::about(&a), move || {
+            common::icon(&of, set.as_deref())
+        }));
+        d.button.add_css_class("suggested-action");
+        d.set(&a, class);
+        let (weak, r) = (Rc::downgrade(self), r.clone());
+        d.button.connect_clicked(move |b| {
+            if let Some(s) = weak.upgrade() {
+                s.install(&r, b);
+            }
+        });
+        self.show_details(&d);
+        *self.details.borrow_mut() = Some(d);
+    }
+
+    fn show_details(self: &Rc<Self>, d: &Rc<Details>) -> adw::Window {
+        let all = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let title = adw::WindowTitle::new(&tr("Details"), "");
+        all.append(&adw::HeaderBar::builder().title_widget(&title).build());
+        all.append(&d.root);
+        let w = adw::Window::builder()
+            .transient_for(&self.window)
+            .modal(true)
+            .title(tr("Details"))
+            .default_width(620)
+            .default_height(560)
+            .content(&all)
+            .build();
+        escape_closes(&w);
+        // Not the first text, which would then be selected.
+        gtk::prelude::GtkWindowExt::set_focus(&w, Some(&d.root));
+        let weak = Rc::downgrade(self);
+        w.connect_close_request(move |_| {
+            if let Some(s) = weak.upgrade() {
+                s.details.borrow_mut().take();
+            }
+            glib::Propagation::Proceed
+        });
+        w.present();
+        w
     }
 
     /// Restart the computer, once the person said yes; once more when others are signed in too.
@@ -590,18 +667,19 @@ impl Store {
         d.present();
     }
 
-    fn install(self: &Rc<Self>, r: &Rc<AppRow>) {
+    /// `button`: the row's, or the one in the details.
+    fn install(self: &Rc<Self>, r: &Rc<AppRow>, button: &gtk::Button) {
         if r.app.borrow().restart.is_some() {
             return self.restart(false);
         }
-        r.button.set_sensitive(false);
+        button.set_sensitive(false);
         let id = r.app.borrow().id.clone();
-        let (s, r) = (self.clone(), r.clone());
+        let (s, button) = (self.clone(), button.clone());
         glib::spawn_future_local(async move {
             if let Some(Err(e)) = off(move || common::install(&id)).await {
                 s.say(&trf("Failed: {reason}", &[("reason", &e)]));
             }
-            r.button.set_sensitive(true);
+            button.set_sensitive(true);
             if !s.in_history() && !s.unapproved.is_active() {
                 s.load(s.loaded.get().max(PAGE));
             }
@@ -680,14 +758,39 @@ impl Store {
                 .label(tr("Request"))
                 .valign(gtk::Align::Center)
                 .build();
-            let weak = Rc::downgrade(self);
+            let (weak, of) = (Rc::downgrade(self), c.clone());
             b.connect_clicked(move |_| {
                 if let Some(s) = weak.upgrade() {
-                    s.ask(c.clone());
+                    s.ask(of.clone());
                 }
             });
             row.add_suffix(&b);
         }
+        row.set_activatable(true);
+        let weak = Rc::downgrade(self);
+        row.connect_activated(move |_| {
+            let Some(s) = weak.upgrade() else { return };
+            let (of, set) = (c.clone(), s.icon_set.borrow().clone());
+            let d = Rc::new(Details::new(&common::catalog_about(&c), move || {
+                common::catalog_icon(&of, set.as_deref())
+            }));
+            if let Some((words, tone)) = common::request_line(&c) {
+                d.say(&words, class(tone), common::request_note(&c).as_deref());
+            }
+            if common::can_request(&c) {
+                d.offer(Some(&tr("Request")));
+            }
+            let w = s.show_details(&d);
+            let (weak, of, w) = (Rc::downgrade(&s), c.clone(), w.downgrade());
+            d.button.connect_clicked(move |_| {
+                if let Some(w) = w.upgrade() {
+                    w.close();
+                }
+                if let Some(s) = weak.upgrade() {
+                    s.ask(of.clone());
+                }
+            });
+        });
         self.list.append(&row);
     }
 

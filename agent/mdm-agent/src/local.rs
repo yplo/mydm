@@ -28,10 +28,10 @@ use crate::sys::Sys;
 use anyhow::Result;
 use mdm_core::local::{
     compliance_of, Hello, InstallAccepted, Op, Request, Response, SettingStatus, Status,
-    SyncAccepted, UiOptions, MAX_LINE, VERSIONS,
+    SyncAccepted, SyncRefused, UiOptions, MAX_LINE, VERSIONS,
 };
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
@@ -58,6 +58,8 @@ pub struct Local {
     nudge: Arc<Notify>,
     syncing: AtomicBool,
     last_sync_now: Mutex<Option<Instant>>,
+    /// The number of the round that somebody last asked for (`round_status`).
+    asked_round: AtomicU64,
     sys: Arc<dyn Sys>,
     /// One startup PIN change at a time.
     pin_lock: Mutex<()>,
@@ -67,7 +69,13 @@ pub struct Local {
     netcheck_wanted: Mutex<Option<bool>>,
     netcheck_running: AtomicBool,
     last_netcheck: Mutex<Option<Instant>>,
+    /// The apps' descriptions are being asked for (crate::store_details).
+    describing: Arc<AtomicBool>,
 }
+
+/// How long opening the store waits for the descriptions of new apps, and how long asking takes.
+const DESCRIBE_WAIT: Duration = Duration::from_secs(3);
+const DESCRIBE_LONGEST: Duration = Duration::from_secs(60);
 
 /// Open connections per caller (`MAX_PER_CALLER`).
 #[derive(Default)]
@@ -117,12 +125,14 @@ impl Local {
             nudge,
             syncing: AtomicBool::new(false),
             last_sync_now: Mutex::new(None),
+            asked_round: AtomicU64::new(0),
             sys,
             pin_lock: Mutex::new(()),
             password_lock: tokio::sync::Mutex::new(()),
             netcheck_wanted: Mutex::new(None),
             netcheck_running: AtomicBool::new(false),
             last_netcheck: Mutex::new(None),
+            describing: Default::default(),
         })
     }
 
@@ -148,12 +158,14 @@ impl Local {
             return SyncAccepted {
                 started: false,
                 detail: Some("this device is not enrolled".into()),
+                ..Default::default()
             };
         }
         if self.netcheck_running.load(Ordering::SeqCst) {
             return SyncAccepted {
                 started: false,
                 detail: Some("the troubleshooter is already running".into()),
+                ..Default::default()
             };
         }
         let mut last = self.last_netcheck.lock().unwrap_or_else(|e| e.into_inner());
@@ -161,6 +173,7 @@ impl Local {
             return SyncAccepted {
                 started: false,
                 detail: Some("the troubleshooter ran moments ago".into()),
+                ..Default::default()
             };
         }
         *last = Some(Instant::now());
@@ -171,7 +184,7 @@ impl Local {
         self.nudge.notify_one();
         SyncAccepted {
             started: true,
-            detail: None,
+            ..Default::default()
         }
     }
 
@@ -978,6 +991,7 @@ impl Local {
         }
         let mut apps = crate::appstore::list(&st, &merged, &crate::appstore::load(&self.dir));
         apps.extend(crate::appstore::list_required(&st, &merged, &self.dir));
+        crate::store_details::fill(&mut apps, &crate::store_details::load(&self.dir));
         apps.extend(crate::store_updates::list(&st, &merged));
         let mut p = mdm_core::store::page(
             apps,
@@ -993,6 +1007,36 @@ impl Local {
                 .to_string(),
         );
         Ok(p)
+    }
+
+    /// Before `store_list`: ask the server how the apps are described, when it is time. Waits a
+    /// moment for the answer only when an app was never asked for; the store never hangs on it.
+    async fn describe_apps(&self) {
+        use crate::store_details::{due, load, refresh, wanted, Due};
+        let Ok((st, merged)) = self.held() else {
+            return;
+        };
+        if !ui_options(&merged).show_app_store {
+            return;
+        }
+        let apps = wanted(&st, &merged, &self.dir);
+        let due = due(&load(&self.dir), &apps, crate::clock::now());
+        if due == Due::No || self.describing.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let client = Store::new(self.dir.clone())
+            .key_of(&st)
+            .and_then(|k| crate::net::client_for(&st, k.as_deref()));
+        let (dir, describing) = (self.dir.clone(), self.describing.clone());
+        let asking = tokio::spawn(async move {
+            if let Ok(c) = client {
+                let _ = tokio::time::timeout(DESCRIBE_LONGEST, refresh(&c, &dir, apps)).await;
+            }
+            describing.store(false, Ordering::SeqCst);
+        });
+        if due == Due::New {
+            let _ = tokio::time::timeout(DESCRIBE_WAIT, asking).await;
+        }
     }
 
     /// `store_history`: one page of what was installed, updated and removed here
@@ -1191,32 +1235,66 @@ impl Local {
         });
     }
 
+    /// A round for the person, at most one every [`SYNC_NOW_EVERY`]. The answer names the round to
+    /// follow (`Status::round`), also when one runs or ran just now, so the person gets its result
+    /// instead of an error.
     fn sync_now(&self) -> SyncAccepted {
-        if self.syncing.load(Ordering::SeqCst) {
-            return SyncAccepted {
-                started: false,
-                detail: Some("a sync is already running".into()),
-            };
+        let no = |refused, detail: &str, round| SyncAccepted {
+            started: false,
+            detail: Some(detail.into()),
+            round,
+            refused: Some(refused),
+        };
+        let held = match Store::new(self.dir.clone()).load() {
+            Ok(Some(st)) => crate::agent::held_merged(&st, self.sys.platform()),
+            _ => {
+                return no(
+                    SyncRefused::NotEnrolled,
+                    "this device is not enrolled",
+                    None,
+                )
+            }
+        };
+        if !ui_options(&held).show_sync_button {
+            return no(
+                SyncRefused::Off,
+                "your organization doesn't let people start a sync here",
+                None,
+            );
         }
-        let enrolled = matches!(Store::new(self.dir.clone()).load(), Ok(Some(_)));
-        if !enrolled {
-            return SyncAccepted {
-                started: false,
-                detail: Some("this device is not enrolled".into()),
-            };
+        if self.syncing.load(Ordering::SeqCst) {
+            let now = crate::round_status::current();
+            // It has read the policy already and still installs: what changed since comes right
+            // after it.
+            if now.as_ref().is_some_and(|r| r.checked_at.is_some()) {
+                self.nudge_soon();
+            }
+            return no(
+                SyncRefused::Running,
+                "a sync is already running",
+                now.map(|r| r.number),
+            );
         }
         let mut last = self.last_sync_now.lock().unwrap_or_else(|e| e.into_inner());
         if last.is_some_and(|t| t.elapsed() < SYNC_NOW_EVERY) {
-            return SyncAccepted {
-                started: false,
-                detail: Some("a sync was asked for moments ago".into()),
-            };
+            // The one asked for, or the last one if that was not asked for by a person.
+            let asked = self.asked_round.load(Ordering::SeqCst);
+            let ran = crate::round_status::current().map_or(0, |r| r.number);
+            return no(
+                SyncRefused::TooSoon,
+                "a sync was asked for moments ago",
+                Some(asked.max(ran)).filter(|n| *n > 0),
+            );
         }
         *last = Some(Instant::now());
+        let round = crate::round_status::next();
+        self.asked_round.store(round, Ordering::SeqCst);
         self.nudge.notify_one();
         SyncAccepted {
             started: true,
             detail: None,
+            round: Some(round),
+            refused: None,
         }
     }
 
@@ -1283,6 +1361,7 @@ impl Local {
                     last: crate::netcheck::last_report(&self.dir),
                 });
                 s.startup_install = crate::store_restart::running(chrono::Utc::now());
+                s.round = crate::round_status::current();
                 s
             }
             Ok(None) => Status {
@@ -1426,6 +1505,7 @@ pub fn status_with(st: &State, syncing: bool, requests: &crate::appstore::Reques
         no_contact_since: None, // filled by `Local::status_plain`
         games_reported: st.report_games,
         syncing,
+        round: None, // filled by `Local::status_plain`
         compliance,
         checked_at: st.last_checked_at,
         settings: if ui.show_settings == "off" {
@@ -1664,6 +1744,9 @@ async fn conversation<S: AsyncRead + AsyncWrite + Unpin>(
                     return;
                 }
                 continue;
+            }
+            if VERSIONS.contains(&req.v) && req.op == Op::StoreList {
+                local.describe_apps().await;
             }
         }
         // Admin operations may run PowerShell or getent: keep the reactor free meanwhile. The
@@ -2188,6 +2271,7 @@ mod tests {
         assert!(!s.enrolled);
         let sync = l.answer(r#"{"v":1,"op":"sync_now"}"#).sync.unwrap();
         assert!(!sync.started);
+        assert_eq!(sync.refused, Some(SyncRefused::NotEnrolled));
         let e = l
             .answer(r#"{"v":1,"op":"install_app","id":"7zip"}"#)
             .error
@@ -2210,6 +2294,54 @@ mod tests {
         assert!(!body.contains("pass-"));
         let r = rt.block_on(l.change_password(&req, None));
         assert_eq!(r.error.unwrap().code, "not_allowed");
+    }
+
+    #[test]
+    fn a_sync_asked_for_names_its_round() {
+        let dir = std::env::temp_dir().join(format!("mdm-round-{}", uuid::Uuid::new_v4()));
+        let store = Store::new(dir.clone());
+        let mut st = State::default_for_tests();
+        store.save(&st).unwrap();
+        let l = Local::new(
+            dir.clone(),
+            Arc::new(Notify::new()),
+            Arc::new(crate::sys::FakeSys::new(mdm_core::Platform::Linux)),
+        );
+        let a = l.sync_now();
+        assert!(a.started && a.refused.is_none(), "{a:?}");
+        let n = a.round.unwrap();
+        // Pressed again: the same round to follow, not a second one.
+        let b = l.sync_now();
+        assert_eq!((b.started, b.refused), (false, Some(SyncRefused::TooSoon)));
+        assert!(b.round.unwrap() >= n);
+        l.syncing.store(true, Ordering::SeqCst);
+        assert_eq!(l.sync_now().refused, Some(SyncRefused::Running));
+        // The organization hides Sync now: Refresh starts none either.
+        l.syncing.store(false, Ordering::SeqCst);
+        let id = uuid::Uuid::nil();
+        st.group_manifests.insert(
+            id,
+            serde_json::from_value(serde_json::json!({
+                "format": "group_manifest@1", "tenant_id": id, "group_id": id, "revision": 1,
+                "issued_at": "2026-12-29T00:00:00Z",
+                "policies": [{"policy_id": id, "version": 1, "priority": 1, "sha256": ""}]
+            }))
+            .unwrap(),
+        );
+        st.policies.insert(
+            format!("{id}@1"),
+            serde_json::from_value(serde_json::json!({
+                "format": "policy@1", "tenant_id": id, "policy_id": id, "version": 1, "name": "p",
+                "published_at": "2026-12-29T00:00:00Z",
+                "settings": [{"type": "mdm.agent_ui@1", "id": "default",
+                              "value": {"show_sync_button": false}}]
+            }))
+            .unwrap(),
+        );
+        store.save(&st).unwrap();
+        let off = l.sync_now();
+        assert_eq!((off.refused, off.round), (Some(SyncRefused::Off), None));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

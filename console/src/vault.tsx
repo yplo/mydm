@@ -11,11 +11,13 @@
 
 import { useEffect, useState } from "react";
 import { api, ApiError } from "./api";
-import { getAssertion } from "./webauthn";
 
 import { fmtDateTime, t, tj } from "./i18n";
 import { Paged } from "./readable";
+import { Confirm, type Factor } from "./stepUp";
 import { ObjLink } from "./ui";
+import { CopyButton } from "./copy";
+import { Copyable } from "./copyField";
 interface VaultAccount {
   account: string;
   current_counter?: number;
@@ -218,7 +220,9 @@ export function CredentialVault({ deviceId, kind = "password" }: { deviceId: str
             {bl && (
               <>
                 <dt>{t("Recovery key ID")}</dt>
-                <dd className="mono">{keyId(a) ?? "—"}</dd>
+                <dd className="mono">
+                  <Copyable value={keyId(a)} what={t("Recovery key ID")} />
+                </dd>
               </>
             )}
             <dt>{t("Last rotated")}</dt>
@@ -269,7 +273,7 @@ export function CredentialVault({ deviceId, kind = "password" }: { deviceId: str
                 {bg ? (shown.password.match(/.{1,5}/g) ?? []).join("-") : shown.password}
               </p>
               {bg && <p className="hint">{t("Works once, on this device only, with no network and whatever its clock says. The device makes a new one at its next contact.")}</p>}
-              <button onClick={() => navigator.clipboard?.writeText(shown.password)}>{t("Copy")}</button>{" "}
+              <CopyButton text={shown.password} />{" "}
               <button onClick={() => setShown(null)}>{t("Hide")}</button>
             </div>
           )}
@@ -363,17 +367,13 @@ function StepUp({
   onCancel: () => void;
 }) {
   const [reason, setReason] = useState("");
-  const [code, setCode] = useState("");
-  const [kind, setKind] = useState("totp");
-  const [err, setErr] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const [needsApproval, setNeedsApproval] = useState(false);
   // Checkout mode: keep the password for a set time; rotated at check-in or when the time is up.
   const [checkout, setCheckout] = useState(0);
 
-  const view = async (second_factor: { kind: string; code: string; challenge?: string }) => {
-    setBusy(true);
-    setErr(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  const view = async (second_factor: Factor) => {
     try {
       const r = await api.post<Revealed>(`/devices/${deviceId}/credentials/${encodeURIComponent(account)}/view`, {
         counter,
@@ -385,48 +385,14 @@ function StepUp({
       onDone(r);
     } catch (e) {
       if (e instanceof ApiError && e.code === "approval_required") setNeedsApproval(true);
-      setErr((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  // Single sign-on users confirm at their identity provider in a new window, then come back.
-  const [ssoOpened, setSsoOpened] = useState(false);
-
-  const withKey = async () => {
-    try {
-      const s = await api.post<{ challenge?: string; webauthn?: unknown; oidc_url?: string }>("/me/step-up");
-      if (s.oidc_url) {
-        window.open(s.oidc_url, "mydm-step-up", "width=520,height=680");
-        setSsoOpened(true);
-        setErr(null);
-        return;
-      }
-      if (!s.challenge || !s.webauthn) {
-        setErr(t("Your account has no security key; use your authenticator app."));
-        return;
-      }
-      await view({ kind: "webauthn", code: await getAssertion(s.webauthn), challenge: s.challenge });
-    } catch (e) {
-      setErr((e as Error).message);
+      throw e;
     }
   };
 
   return (
-    <form
-      className="note"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void view({ kind, code });
-      }}
-    >
-      <p>{t("Showing a {secret} is audited with your name and the reason. Confirm it is you with your second factor.", { secret })}</p>
-      <input placeholder={t("Reason or ticket number")} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} required minLength={3} autoFocus />
-      <select value={kind} onChange={(e) => setKind(e.target.value)}>
-        <option value="totp">{t("authenticator app")}</option>
-        <option value="hotp">{t("hardware token (HOTP)")}</option>
-      </select>
+    <Confirm action={t("Show {secret}", { secret })} ready={reason.trim().length >= 3} onConfirm={view} onCancel={onCancel}>
+      <p>{t("Showing a {secret} is audited with your name and the reason.", { secret })}</p>
+      <input aria-label={t("Reason or ticket number")} placeholder={t("Reason or ticket number")} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} required minLength={3} autoFocus />
       {counter === undefined && (
         <select value={checkout} onChange={(e) => setCheckout(Number(e.target.value))} aria-label={t("Checkout")}>
           <option value={0}>{t("just show it")}</option>
@@ -436,22 +402,6 @@ function StepUp({
           <option value={1440}>{t("check out for 24 hours")}</option>
         </select>
       )}
-      <input placeholder={t("6-digit code")} value={code} inputMode="numeric" autoComplete="one-time-code" onChange={(e) => setCode(e.target.value.trim())} maxLength={10} />
-      <button type="submit" disabled={busy || reason.trim().length < 3 || code.length < 6}>
-        {t("Show {secret}", { secret })}
-      </button>
-      <button type="button" disabled={busy || reason.trim().length < 3} onClick={withKey}>
-        {t("Use security key or single sign-on")}
-      </button>
-      {ssoOpened && (
-        <button type="button" disabled={busy || reason.trim().length < 3} onClick={() => void view({ kind: "oidc", code: "" })}>
-          {t("I've confirmed it: show {secret}", { secret })}
-        </button>
-      )}
-      <button type="button" onClick={onCancel}>
-        {t("Cancel")}
-      </button>
-      {err && <p className="error">{err}</p>}
       {needsApproval && (
         <button
           type="button"
@@ -468,17 +418,18 @@ function StepUp({
           {t("Ask a second admin to approve")}
         </button>
       )}
-    </form>
+      {err && <p className="error">{err}</p>}
+    </Confirm>
   );
 }
 
 /** A four-eyes request: shown to everyone who may view; another admin approves with their own code. */
 function Approval({ r, onDone }: { r: ViewRequestRow; onDone: () => void }) {
-  const [code, setCode] = useState("");
+  const [approving, setApproving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const decide = async (approve: boolean) => {
+  const deny = async () => {
     try {
-      await api.post(`/credential-requests/${r.id}/${approve ? "approve" : "deny"}`, approve ? { second_factor: { kind: "totp", code } } : {});
+      await api.post(`/credential-requests/${r.id}/deny`, {});
       onDone();
     } catch (e) {
       setErr((e as Error).message);
@@ -491,15 +442,21 @@ function Approval({ r, onDone }: { r: ViewRequestRow; onDone: () => void }) {
           ? t("Approved by {decided_by} for {requested_by}; usable until {v3}.", { decided_by: r.decided_by, requested_by: r.requested_by, v3: when(r.expires_at) })
           : `${r.requested_by} asks to see version ${r.counter ?? "current"}: “${r.reason}” (${when(r.requested_at)}).`}
       </p>
-      {r.status === "pending" && (
+      {r.status === "pending" && !approving && (
         <>
-          <input placeholder={t("Your 6-digit code")} value={code} inputMode="numeric" autoComplete="one-time-code" onChange={(e) => setCode(e.target.value.trim())} maxLength={10} />
-          <button disabled={code.length < 6} onClick={() => decide(true)}>
-            {t("Approve")}
-          </button>{" "}
-          <button onClick={() => decide(false)}>{t("Deny")}</button>
+          <button onClick={() => setApproving(true)}>{t("Approve")}</button> <button onClick={() => void deny()}>{t("Deny")}</button>
           {err && <p className="error">{err}</p>}
         </>
+      )}
+      {approving && (
+        <Confirm
+          action={t("Approve")}
+          onCancel={() => setApproving(false)}
+          onConfirm={async (second_factor) => {
+            await api.post(`/credential-requests/${r.id}/approve`, { second_factor });
+            onDone();
+          }}
+        />
       )}
     </div>
   );
@@ -573,11 +530,17 @@ export function RecoveryKeySearch({ go }: { go: (route: string) => void }) {
                       {k.hostname ?? k.device_id.slice(0, 8)}
                     </ObjLink>
                   </strong>
-                  {k.serial && <div className="muted small-text mono">{k.serial}</div>}
+                  {k.serial && (
+                    <div className="muted small-text mono">
+                      <Copyable quiet value={k.serial} what={t("Serial number")} />
+                    </div>
+                  )}
                   {k.device_status === "retired" && <div className="muted small-text">{t("retired")}</div>}
                 </td>
                 <td>{k.label ?? "—"}</td>
-                <td className="mono small-text">{k.key_id}</td>
+                <td className="mono small-text">
+                  <Copyable quiet="touch" value={k.key_id} what={t("Key ID")} />
+                </td>
                 <td>
                   {k.counter}
                   {k.current ? " (current)" : ""}

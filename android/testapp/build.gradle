@@ -27,8 +27,10 @@ android {
     // -PtestappIcon=<PNG file> gives the app an icon of its own, for pictures of installed apps.
     def iconFile = project.findProperty("testappIcon")
     if (iconFile) {
-        def resDir = layout.buildDirectory.dir("generated/icon/res").get().asFile
-        def png = new File(resDir, "drawable-nodpi/testapp_icon.png")
+        // Written while Gradle configures, so outside this module's build folder: `:testapp:clean`
+        // in the same run would delete it before the resources are linked.
+        def resDir = rootProject.layout.buildDirectory.dir("testapp-icon/res").get().asFile
+        def png = new File(resDir, "drawable-xxxhdpi/testapp_icon.png")
         png.parentFile.mkdirs()
         png.bytes = new File(iconFile).bytes
         sourceSets.main.res.srcDirs += resDir
@@ -38,7 +40,8 @@ android {
     // compression doesn't shrink it.
     def padMb = Integer.parseInt(project.findProperty("testappPadMb") ?: "0")
     if (padMb > 0) {
-        def padDir = layout.buildDirectory.dir("generated/pad").get().asFile
+        // Outside this module's build folder, like the icon above: `:testapp:clean` would delete it.
+        def padDir = rootProject.layout.buildDirectory.dir("testapp-pad").get().asFile
         def pad = new File(padDir, "pad.bin")
         if (pad.length() != padMb * 1048576L) {
             padDir.mkdirs()

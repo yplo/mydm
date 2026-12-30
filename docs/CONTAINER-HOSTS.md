@@ -13,6 +13,8 @@ Turn a Linux or Windows machine into a container host, and a Linux one into a Gi
   - [Rolling the token](#rolling-the-token)
 - [Other apps on k3s](#other-apps-on-k3s)
 - [Updating Helm apps you installed yourself](#updating-helm-apps-you-installed-yourself)
+- [Which containers have a newer image](#which-containers-have-a-newer-image)
+- [Updating containers](#updating-containers)
 - [A Windows host](#a-windows-host)
 - [Docker, Podman and build tools on the machine](#docker-podman-and-build-tools-on-the-machine)
 - [Taking it off again](#taking-it-off-again)
@@ -126,6 +128,64 @@ stateDiagram-v2
 Devices run the updates with a Helm that MyDM's staging downloads from get.helm.sh within a few minutes of the first chart being tracked. Until it has, **Manage** says so and publishes nothing; try again a little later. Where staging can't reach get.helm.sh, tick **Use the device's own Helm** (`--use-device-helm` on the command line): the device then needs Helm 3.14 or newer.
 
 On the command line: `mydmctl devices helm-apps <device>` and `mydmctl devices manage-helm-app`.
+
+## Which containers have a newer image
+
+Open the device, **Inventory**. **Containers** lists every container that Docker, Podman or another engine runs outside Kubernetes, with its image and the start of the digest the device pulled. The **Update** column says:
+
+| It says | Meaning |
+| --- | --- |
+| **Update to …** | A tracked image names something newer: a newer tag of the pattern it follows (`17.x`), or the tag it follows (`latest`) now names another image |
+| **Up to date** | The device runs what the tracked image names now |
+| **Not reported: update the agent** | The agent sends no digest to compare: an older agent, or an image loaded from a file |
+| **Waiting for the first check** | The image was tracked a moment ago and staging hasn't listed its versions yet |
+| **Tracked for another tag** | The image is tracked, but for other tags than the container's |
+| **Not tracked** | Nothing watches this image. **Track** adds its registry as a feed and follows the container's tag, or the newest tag of its shape within the same major version (`17.1-alpine` follows `17.x-alpine`) |
+| **Built on the device** | No registry has this image |
+
+Tracking changes nothing on the device. On the command line: `mydmctl devices container-images <device>`.
+
+## Updating containers
+
+MyDM can move a container that Docker, or Podman as root, runs to a newer image and keep everything else about it. The device downloads the image from MyDM, not from the registry, so this also works where devices can't reach the internet.
+
+1. **Track** the image as above.
+2. **Manage.** Next to a tracked container, **Manage…** asks for the policy and the tracked image its updates come from. Staging then downloads that image for the device's processor (for example `linux/amd64`). The container stays as it is.
+3. **Approve.** New versions wait out the quarantine and then for you, on the app's page under **Apps → App updates**, with the same rules as other apps: rollout per group, pins, business hours, roll back.
+
+How the container is replaced depends on what made it:
+
+| Made by | What MyDM does |
+| --- | --- |
+| Docker Compose or Podman Compose | Gives the new image the name the Compose file names and has Compose recreate that one service, without pulling. A Compose file that names a fixed version (`postgres:16.4`) is changed only when **Change the tag in the Compose file** is ticked: MyDM changes that one `image:` line, keeps a copy and puts it back when the update fails. A Compose file kept in Git is better changed there |
+| A systemd unit (Quadlet, `podman generate systemd`) | Gives the new image the name the unit names and restarts the unit. Only a tag the unit already names (`latest`, `16`) |
+| `docker run`, `podman run` | Stops the old container, keeps it under the name `<name>-mydm-old`, makes a new one with the same name, volumes, networks, ports, restart rule and environment, and starts it |
+| Kubernetes, Swarm | Not updated: use Helm apps above, or the Swarm service |
+
+```mermaid
+stateDiagram-v2
+  [*] --> Waiting: an approved version reaches the device
+  Waiting: Pending
+  Waiting --> Replacing: business hours allow it
+  Replacing --> Watching: the new container started
+  Replacing --> Back: an error
+  Watching --> Compliant: up and healthy for a minute
+  Watching --> Back: stopped, restarted or unhealthy
+  Replacing --> Back: interrupted by a power cut
+  Back: Failed, the old container runs
+  Back --> Waiting: Try again, or a newer version
+```
+
+- **Downtime:** the container is away for a few seconds while it is replaced.
+- **The watch:** the new container must stay up for `health_seconds` (60), and pass its image's health check where it has one. Otherwise the old container comes back. An update cut off by a power cut or a stopped agent goes back at the next round.
+- **Going back** restores the program, not the data: a database that a new version converted stays converted. A pattern such as `16.x` never crosses a major version.
+- **Not touched:** containers removed when they stop (`--rm`), with an anonymous volume, sharing another container's network, and MyDM's own server.
+- **Your settings** stay on the device: MyDM never reads a container's environment into a report, log or file.
+- **Try again:** raise **Attempt** in the setting and publish.
+- The old image stays on the device unless **Remove old image** is set (`keep_old_image` off).
+- Removing the setting leaves the container as it is.
+
+On the command line: `mydmctl devices manage-container <device> <name> --engine docker --policy … --source …`.
 
 ## A Windows host
 

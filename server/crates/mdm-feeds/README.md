@@ -28,6 +28,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 <!-- modules:begin -->
 | File | What it holds |
 | --- | --- |
+| `about.rs` | What a feed says about one app, as plain text for people (docs/design/ app-lifecycle-and-internal-app-store.md, "Descriptions on devices"): its summary first, since lists show only the start, then the long description. |
 | `adb.rs` | apk-tools v3 "ADB" containers: the `packages.adb` index and v3 `.apk` packages (PLAN.md, "Upstream updates", Alpine sources). |
 | `alpine.rs` | Alpine (apk) repositories as a feed (`FeedKind::Alpine`; PLAN.md, "Upstream updates", Alpine sources): Alpine's own `main` and `community` repositories, mirrors, and repositories made with `abuild` or `apk mkndx`, as an … |
 | `apt.rs` | APT repositories as a feed (`FeedKind::Apt`; PLAN.md, "Upstream updates", apt sources). |
@@ -54,6 +55,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `nuget_v2.rs` | NuGet v2 OData feeds: the Chocolatey community repository and company Chocolatey feeds (Nexus, ProGet, Artifactory). |
 | `nuget_v3.rs` | NuGet v3 feeds (`index.json`): Azure Artifacts, GitHub Packages, BaGet, nuget.org. |
 | `oci.rs` | Container registries as a feed (`FeedKind::Oci`; docs/design/helm-and-container-updates.md, "Finding updates"): Docker Hub, `ghcr.io`, `quay.io`, GitLab and private registries over the OCI distribution API. |
+| `oci_archive.rs` | An approved container image as one file for the content store (docs/design/ helm-and-container-updates.md, "Containers"), so a device loads it with `docker load` or `podman load` and never asks a registry. |
 | `presets.rs` | Ready-made feeds (`schema/feeds/presets.json`): Chocolatey, winget, Debian and Ubuntu releases with their updates and security suites, Rocky, Alma, EPEL and Fedora, Alpine, vendor repositories (Microsoft, Docker, Google) and F-Droid, each … |
 | `progress.rs` | Download progress of a feed refresh (docs/design/app-lifecycle-and-internal-app-store.md, "Feed refresh"): staging runs an index or catalog read inside [`scope`] and reads the counter while it runs, so the console can show how far a … |
 | `releases.rs` | What each version of a package changed (docs/design/app-lifecycle-and-internal-app-store.md, "Release notes"): Chocolatey and winget give notes per version, F-Droid its "what's new", Helm charts an annotation, and Debian and Ubuntu keep … |

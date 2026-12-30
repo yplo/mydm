@@ -32,6 +32,7 @@ pub struct PkiOverview {
     authorities: Vec<pki::Ca>,
     live_issued_certificates: i64,
     rotation: Rotation,
+    blocks: crate::codesign_block::BlockState,
 }
 
 /// How far devices are with the newest list of trusted roots (contract §50).
@@ -70,6 +71,7 @@ pub async fn overview(State(st): State<AppState>) -> ApiResult<Json<PkiOverview>
     let trust_version = pki::latest_server_trust(&st.pool, st.tenant_id)
         .await?
         .map(|(v, _)| v);
+    let blocks = crate::codesign_block::state(&st, &cas).await?;
     let mut conn = st.pool.acquire().await?;
     let devices =
         pki::trust_counts(&mut conn, st.tenant_id, trust_version.unwrap_or_default()).await?;
@@ -92,6 +94,7 @@ pub async fn overview(State(st): State<AppState>) -> ApiResult<Json<PkiOverview>
             devices,
             signed_by,
         },
+        blocks,
     }))
 }
 
@@ -571,10 +574,15 @@ pub(crate) fn check_intermediate(
         Some(k) => mdm_pki::KeyType::parse(k)
             .ok_or_else(|| bad("`key_type` must be ecdsa-p384, rsa-4096 or ecdsa-p256"))?,
     };
-    // Only the server TLS chain has an RSA twin (for clients that take only RSA); devices,
-    // edges and the network role use the ECDSA chain, so an RSA one would never be used.
-    if key_type.family() == mdm_pki::KeyFamily::Rsa && role != CaRole::ServerTls {
-        return Err(bad("RSA intermediates are for server_tls only"));
+    // Only server TLS (for clients that take only RSA) and code signing (docs/design/
+    // rsa-code-signing.md) have an RSA twin; devices, edges and the network role use the ECDSA
+    // chain, so an RSA one would never be used.
+    if key_type.family() == mdm_pki::KeyFamily::Rsa
+        && !matches!(role, CaRole::ServerTls | CaRole::CodeSigning)
+    {
+        return Err(bad(
+            "RSA intermediates are for server_tls and code_signing only",
+        ));
     }
     Ok((role, key_type))
 }
@@ -1017,6 +1025,13 @@ pub struct WithdrawIn {
     /// How many devices would have to be enrolled again, as the refusal counted them.
     #[serde(default)]
     pub(crate) confirm_devices: Option<i64>,
+    /// With `compromised`: Windows devices also refuse everything this CA signed or issued
+    /// (docs/design/untrusted-certificates.md).
+    #[serde(default)]
+    pub(crate) block: bool,
+    /// With `block`: go ahead although this many files policies use still carry its signature.
+    #[serde(default)]
+    pub(crate) confirm_files: Option<i64>,
 }
 
 /// Withdraw an intermediate: cancel a pending one, retire the RSA server CA (RSA-only clients then
@@ -1040,6 +1055,11 @@ pub(crate) async fn end_intermediate(
     b: &WithdrawIn,
     run: &Run,
 ) -> ApiResult<pki::Ca> {
+    if b.block && !b.compromised {
+        return Err(bad(
+            "`block` goes with `compromised`: only a CA revoked as compromised is blocked",
+        ));
+    }
     // Locked and read inside the transaction: an upload that activates it, or a second
     // withdrawal, waits for this one and then sees the new status.
     let ca = pki::lock_intermediate(conn, st.tenant_id, id)
@@ -1069,6 +1089,18 @@ pub(crate) async fn end_intermediate(
         }
         (other, _) => return Err(ApiError::Conflict(format!("this intermediate is already {other}"))),
     };
+    // The only side of code signing Windows devices still trust: only a leaked key ends it.
+    if ca.status == "active"
+        && ca.role == "code_signing"
+        && !b.compromised
+        && mdm_db::codesign::stopped(&mut *conn, st.tenant_id)
+            .await?
+            .is_some_and(|s| s.key_family != ca.key_family)
+    {
+        return Err(ApiError::Conflict(
+            "MyDM signs only with this code-signing CA, since the other kind of signature is no longer trusted: trust that one again first".into(),
+        ));
+    }
     if to == "revoked" {
         refuse_key_in_use(st, &ca, id).await?;
         // Devices whose certificate it issued lose their connection and have to be enrolled
@@ -1086,7 +1118,9 @@ pub(crate) async fn end_intermediate(
             ApiError::Conflict("this intermediate changed meanwhile: look again".into())
         })?;
     let certs = if to == "revoked" {
+        // The publisher and time-stamping certificates are kept apart from the issued ones.
         pki::revoke_issued_by(conn, st.tenant_id, id, "ca_compromised").await?
+            + mdm_db::codesign::revoke_issued_by(conn, st.tenant_id, id).await?
     } else {
         0
     };
@@ -1099,6 +1133,10 @@ pub(crate) async fn end_intermediate(
         run.detail(json!({"role": ca.role, "key_family": ca.key_family, "from": ca.status, "to": to, "devices": devices, "certificates_revoked": certs})),
     )
     .await?;
+    if b.block {
+        let by = actor();
+        return crate::codesign_block::block_in(st, conn, id, b.confirm_files, &by, run).await;
+    }
     Ok(ended)
 }
 

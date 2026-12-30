@@ -128,6 +128,8 @@ Progress banner for installs on the home screen; wallpaper and icon grid size fr
 
 **As built.** The agent works the setting out (`backend/KioskLookManager`) and hands it to the launcher in the kiosk's configuration under `home`. The launcher takes the grid and icon size in `InvariantDeviceProfile` and draws the picture (`launcher/KioskLook`); a change starts its activity anew. The limits and the bar's choices are in `android/core` (`KioskHome.grid`, `KioskInstalls`), the bar is the agent's (`ui/KioskInstallBar`). Without the setting nothing changes: the bar shows only with it. The percentage counts the download; while Android installs, the bar moves without a number. A fallback to the basic grid is tried again when this setting changes too.
 
+**Lab run** (28 Dec 2026, API 35 emulator, `android/scripts/kiosk-launcher3-emulator-test.sh` with `TESTAPPS`): 54 of 54 checks passed. The picture is drawn behind the apps in portrait and landscape, three columns with large icons widen the cells, the setting is reported, and dropping it brings the phone's own wallpaper back. The bar showed the install of a kiosk app and its update, went away after both, and the app kept its place while it updated. Not run: an agent without the setting (an older APK) and a real phone.
+
 **Decision for the owner:** build it as above (recommended), or leave the home screen as it is.
 
 ## Decisions for the owner

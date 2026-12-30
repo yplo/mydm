@@ -37,6 +37,7 @@ mod network_reports;
 pub mod pacing;
 pub mod pass_through;
 pub mod password_resets;
+mod ports;
 pub mod proxy_tls;
 mod ransomware;
 pub mod recover;
@@ -515,9 +516,16 @@ fn v1(state: AppState) -> Router<AppState> {
             post(usb_control::events)
                 .layer(axum::extract::DefaultBodyLimit::max(usb_control::MAX_BODY)),
         )
+        // Incoming connections counted while training or closing ports (docs/design/listening-ports.md).
+        .route(
+            "/ports/observations",
+            post(ports::observations).layer(axum::extract::DefaultBodyLimit::max(4 * 1024 * 1024)),
+        )
         // The app store's unapproved apps: catalogue search and requests (crate::store).
         .route("/store/catalog", get(store::catalog))
         .route("/store/requests", post(store::request))
+        // How the apps of the device's own policies are described to people.
+        .route("/store/details", post(store::details))
         // Device users signing in with their MyDM account (PLAN.md, User sign-in on enrolled devices).
         .route("/user-signin", post(user_signin::signin))
         .route("/user-signin/ticket", post(user_signin::signin_with_ticket))

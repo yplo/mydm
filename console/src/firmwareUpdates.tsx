@@ -14,6 +14,7 @@ import { Empty, Note, Section, Stat, Status } from "./ui";
 import { useLoad } from "./pages";
 import { can, type Me } from "./access";
 import { fmtDate, fmtDateTime, t, tn } from "./i18n";
+import { useKeptFlag, useKeptText } from "./place";
 
 export interface FirmwareApproval {
   id: string;
@@ -87,9 +88,9 @@ function urgency(u?: string | null): string | null {
 export function FirmwareUpdates() {
   const [data, setData] = useState<List | null>(null);
   const [groups, setGroups] = useState<Group[]>([]);
-  const [needed, setNeeded] = useState(true);
+  const [needed, setNeeded] = useKeptFlag("firmware.needed", true);
   const [target, setTarget] = useState("");
-  const [q, setQ] = useState("");
+  const [q, setQ] = useKeptText("firmware");
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [back, setBack] = useState<{ row: FirmwareRow; from: string } | null>(null);

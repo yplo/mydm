@@ -407,6 +407,8 @@ impl Plugin for DriverUpdates {
                             continue;
                         }
                     };
+                    let _turn = crate::progress::turn(&format!("driver:{}", item.update_id));
+                    crate::progress::started();
                     let before = dev.driver.clone().unwrap_or_default();
                     let mut ok = false;
                     let mut kept = false;

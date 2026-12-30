@@ -15,6 +15,7 @@ import { Empty, Note, ObjLink, Section, Stat, Status } from "./ui";
 import { useLoad } from "./pages";
 import { can, type Me } from "./access";
 import { t, tn } from "./i18n";
+import { useKeptText } from "./place";
 
 export type DriverPlatform = "linux" | "freebsd";
 
@@ -92,7 +93,7 @@ export function DriverPackages({ platform }: { platform: DriverPlatform }) {
   const [feeds] = useLoad<Feed[]>("/app-feeds");
   const [me] = useLoad<Me>("/me");
   const [target, setTarget] = useState("");
-  const [q, setQ] = useState("");
+  const [q, setQ] = useKeptText(`driver-packages-${platform}`);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [link, setLink] = useState({ feed_id: "", package_id: "", hardware_id: "" });

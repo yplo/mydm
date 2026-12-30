@@ -31,7 +31,9 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | File | What it holds |
 | --- | --- |
 | `Abis.java` | Whether an app's APK runs on this device's processor (PLAN.md, "App catalog": packages for another CPU). |
+| `AppChoices.java` | What a policy does with an app that is there in another version than it names, or not at all (docs/design/app-version-choices.md, contract §81): the fields of `mdm` in `android.applications@1`, with the same defaults as the server … |
 | `AppControl.java` | `android.app_control@1` (PLAN.md, "Application allow and block lists (app control)"): the merge of every held app control setting and the decision for one app. |
+| `AppDetails.java` | How the App Store's apps are described (`POST /device/v1/store/details`, contract §25; docs/design/app-lifecycle-and-internal-app-store.md, "Descriptions on devices"): publisher, category, description and website by catalogue app … |
 | `AppIcons.java` | Icons of installed apps (docs/contracts/v1.md §62): the limits, and what the server asks for in `icons_wanted`. |
 | `B64.java` | base64url without padding, as every binary value in the contract (docs/contracts/v1.md §1). |
 | `Backoff.java` | Shared backoff (ARCHITECTURE.md §9.4; docs/contracts/v1.md §37): from 1 minute, doubling, ±20% jitter, capped at 3 days. |
@@ -73,6 +75,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `StoreIcons.java` | The App Store's category kinds (owner, 5 Dec 2026), mirroring `mdm_core::store_icons`: a store category (free text) maps to one of twenty-three kinds by its words; without one that says a kind, a well-known app's name does … |
 | `StoreList.java` | One page of the app store, the Android twin of `mdm_core::store::page` (PLAN.md, "App lifecycle and internal app store": full-screen store). |
 | `SyncEngine.java` | One HTTPS sync round (docs/contracts/v1.md §5-7): fetch, verify every envelope against the trust store, refuse downgrades and replays, merge the group policies and hand back what to apply and which commands to run. |
+| `SyncRound.java` | What the sync round does now and how the last one went, and the check for changes a person asked for with <b>Refresh</b> or <b>Sync now</b> (docs/design/progress-and-notifications-on-devices.md, "A check somebody asked for"). |
 | `TrustStore.java` | Roots from enrollment plus the newest accepted key manifest (docs/contracts/v1.md §3-4). |
 | `Unlock.java` | Offline unlock codes `unlock@1` (docs/contracts/v1.md §10). |
 | `UpdateSchedule.java` | `mdm.update_schedule@1`: business hours, maintenance windows, activity holds and deferral limits (docs/design/business-hours-and-activity-aware-updates.md). |

@@ -669,6 +669,42 @@ button.entry-toggle {
 .app-entry > div {
   min-width: 0;
 }
+/* The versions waiting for approval have more columns than the catalog, so their packages stand less far in. */
+.version-used {
+  align-self: end;
+  min-height: 36px;
+}
+.version-list tr.app-member > td:has(> input) + td {
+  padding-left: 52px;
+}
+/* An app's row in the list of versions: its platforms before the number of versions. */
+.version-group-about {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+/* What approving or rejecting several versions covers, and what it leaves out. */
+.decide-list {
+  max-height: 40vh;
+  margin: 0 0 12px;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.decide-list > li + li {
+  margin-top: 10px;
+}
+.decide-list ul,
+.decide-out ul {
+  margin: 4px 0 0;
+  padding-left: 20px;
+}
+.decide-list .mono {
+  overflow-wrap: anywhere;
+}
+.decide-out {
+  margin: 12px 0;
+}
 /* One button and the menu with the rest, on one line. */
 .row-actions {
   display: flex;
@@ -1008,10 +1044,34 @@ pre {
   flex-wrap: wrap;
   align-items: center;
 }
-.step-up > :is(.field, .note, p, div) {
+.step-up > :is(.field, .note, p, div, details) {
   flex: 1 1 100%;
   min-width: 0;
   margin: 0;
+}
+/* Who confirms, set off from what the action itself needs. */
+.step-up-who {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.step-up-who:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+.step-up :is(.step-up-who, .add-authenticator, .emergency-password) > p {
+  margin: 4px 0 8px;
+}
+.add-authenticator .qr {
+  width: 240px;
+  max-width: 100%;
+}
+.emergency-password label {
+  display: grid;
+  gap: 4px;
+}
+.emergency-password input {
+  width: 100%;
+  max-width: 520px;
 }
 /* What an upgrade left to do, at the top of the part that fixes it (fixSections.tsx). */
 .fix-section {
@@ -1206,6 +1266,81 @@ h3 .platforms {
 .mode-hint {
   display: block;
 }
+/* The one list of a policy's page (policyList.tsx). */
+.policy-list-head,
+.policy-list-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.policy-list-group {
+  margin: 18px 0 10px;
+  padding-left: 15px;
+}
+.policy-list-group h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 15px;
+}
+.policy-list-group h3 small,
+.policy-list-group > .muted {
+  color: var(--muted);
+  font-weight: 400;
+}
+.policy-list-tools {
+  margin-left: auto;
+}
+.row-tick {
+  flex: none;
+  width: 16px;
+}
+.policy-app-state {
+  flex: 0 0 auto;
+  min-width: 7.5rem;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+.policy-app-buttons {
+  flex-wrap: nowrap;
+  margin-left: auto;
+}
+.waiting-next {
+  padding-left: 62px;
+}
+@container (max-width: 640px) {
+  .waiting-next {
+    padding-left: 0;
+  }
+}
+.setting.removed .policy-app-name strong {
+  text-decoration: line-through;
+}
+.policy-entry-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+.policy-entry-title > .closed {
+  transform: rotate(-90deg);
+}
+.setting-head > .policy-app-state {
+  margin-left: auto;
+}
+.nav-waits {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--warn);
+}
 /* The modes compared: the chosen one's column is tinted. */
 .modal:has(.mode-table) {
   width: min(760px, calc(100vw - 32px));
@@ -1216,27 +1351,56 @@ h3 .platforms {
   line-height: 1.35;
   table-layout: fixed;
 }
-.mode-table th:first-child {
-  width: 22%;
+.mode-table caption {
+  padding: 0 0 6px;
+  font-weight: 600;
+  text-align: start;
 }
 .mode-table th,
 .mode-table td {
   padding: 6px 8px;
   vertical-align: top;
 }
+.mode-table tr > :first-child {
+  width: 20%;
+}
 .mode-table th {
+  font-weight: 400;
   text-transform: none;
   letter-spacing: 0;
 }
 .mode-table .chosen {
-  background: var(--hover);
+  background: var(--accent-soft);
 }
-.mode-table thead .chosen {
+.mode-table th.chosen {
+  font-weight: 600;
   color: var(--text);
   box-shadow: inset 0 -2px var(--accent);
 }
-.table-scroll:has(.mode-table) + .hint {
+.mode-table td.chosen {
+  font-weight: 600;
+}
+.mode-table .differs {
+  display: block;
+  margin-top: 4px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--warn-soft);
+}
+.choices .unavailable {
+  color: var(--muted);
+}
+.version-choice .android-too {
+  margin-left: 24px;
+}
+.mode-outcome > .hint {
   margin-bottom: 0;
+}
+.policy-app-does {
+  flex: 1 1 11rem;
+}
+.mode-details {
+  max-width: 860px;
 }
 .policy-app-row > .mode-hint,
 .policy-app-row > .leave-copies {
@@ -1247,8 +1411,46 @@ h3 .platforms {
   align-items: flex-start;
   gap: 8px;
 }
+/* What happens with an older and a newer version, next to each other; a line of its own on a phone. */
+.version-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 0 12px;
+}
+.version-choices > .version-choice:nth-child(3) {
+  grid-column: 1 / -1;
+}
+.version-choice label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 8px 0;
+}
+.version-choice label > input {
+  flex: none;
+  margin-top: 4px;
+}
+.platform-note > .platform-icon {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+}
+.platform-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.platform-note.strong {
+  padding: 6px 8px;
+  border-left: 3px solid var(--warn);
+  border-radius: 4px;
+  background: var(--warn-soft);
+}
 .policy-app-name {
-  flex: 1 1 12rem;
+  flex: 2 1 13rem;
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -1657,7 +1859,79 @@ table.kv input {
   height: 20px;
 }
 
-/* Server status overlay (systemStatus.tsx): shown while the server starts, restarts or is unreachable. */
+/* Loading indicator (systemStatus.tsx): a bar while something loads slowly, words when it takes long. */
+.loading-bar {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 901;
+  height: 3px;
+  overflow: hidden;
+  background: var(--accent-soft);
+}
+.loading-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 40%;
+  background: var(--accent);
+  animation: loading-slide 1.4s ease-in-out infinite;
+}
+.loading-note {
+  position: fixed;
+  top: 12px;
+  left: 0;
+  right: 0;
+  z-index: 900;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+.loading-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  max-width: calc(100vw - 24px);
+  padding: 7px 14px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  box-shadow: 0 4px 18px #0003;
+  pointer-events: auto;
+}
+.loading-spin {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  border: 2px solid var(--line-strong);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: loading-turn 0.9s linear infinite;
+}
+@keyframes loading-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
+  }
+}
+@keyframes loading-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .loading-bar::after {
+    width: 100%;
+    animation: none;
+  }
+  .loading-spin {
+    animation-duration: 4s;
+  }
+}
+
+/* Server status overlay (systemStatus.tsx): shown while the server starts, restarts or is out of reach. */
 .server-down {
   position: fixed;
   inset: 0;
@@ -2070,6 +2344,21 @@ input.table-search {
 }
 button.small {
   padding: 3px 9px;
+  font-size: 13px;
+}
+/* Read out by screen readers only. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.copy-failed {
+  margin-left: 8px;
+  color: var(--bad);
   font-size: 13px;
 }
 .inventory-section + .inventory-section {
@@ -4229,6 +4518,13 @@ td.feed-address {
   cursor: pointer;
   padding: 0.35rem 0;
 }
+/* Under the version and the number of devices: what is different about this entry. */
+.chain-differs {
+  display: block;
+  margin-left: 1.1rem;
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
+}
 .chain details {
   margin: 0;
   padding: 0;
@@ -4441,20 +4737,29 @@ td.feed-address {
   }
   .mode-table.mode-table > tbody > tr {
     display: grid;
-    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     padding: 0;
   }
-  .mode-table.mode-table.mode-table > tbody > tr > * {
+  .mode-table.mode-table > thead {
+    display: none;
+  }
+  .mode-table.mode-table > caption {
+    display: block;
+  }
+  .mode-table.mode-table.mode-table > tbody > tr > td::before {
+    content: none;
+  }
+  .mode-table.mode-table.mode-table > tbody > tr > td {
+    display: block;
     padding: 8px;
   }
-  .mode-table.mode-table > tbody > tr > th {
-    width: auto;
-    border-bottom: 0;
-  }
-  .mode-table.mode-table > tbody > tr > td:not(.chosen),
-  .mode-table.mode-table > tbody > tr > td.chosen::before,
-  .mode-table:not(:has(.chosen)) {
+  .mode-table.mode-table.mode-table > tbody > tr > td:not(.chosen) {
     display: none;
+  }
+  .mode-table.mode-table > tbody > tr > * {
+    width: auto;
+    padding: 8px;
+    border-bottom: 0;
   }
 }
 
@@ -4868,6 +5173,14 @@ td.feed-address {
   margin: 4px 0;
 }
 
+/* Listening ports: long paths wrap, and the group whose exceptions show stands out. */
+.wrap-any {
+  overflow-wrap: anywhere;
+}
+tr.selected > td {
+  background: var(--accent-soft);
+}
+
 /* Application templates of one's own (ownTemplatesView.tsx). */
 .own-template-picker {
   max-height: 320px;
@@ -4921,4 +5234,73 @@ td.feed-address {
   overflow: auto;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+
+/* ---- a value with its copy button (copyField.tsx) ---- */
+button.copy-icon {
+  position: relative;
+  vertical-align: middle;
+  min-height: 0;
+  margin: -4px 0 -4px 2px;
+  padding: 4px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+}
+button.copy-icon:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+button.copy-icon.copied {
+  color: var(--ok);
+}
+button.copy-icon.failed {
+  color: var(--bad);
+}
+/* In lists: only under the mouse or the keyboard's focus. It takes no room, so rows and columns keep their
+   size, and lies over what is beside it while it shows. */
+@media (hover: hover) {
+  .copyable.quiet > .copy-icon {
+    position: absolute;
+    margin-top: -2px;
+    background: var(--surface);
+  }
+  .copyable.quiet > .copy-icon:not(:focus-visible, .copied, .failed) {
+    opacity: 0;
+  }
+  .copyable.quiet:hover > .copy-icon,
+  :is(td, dd):hover .copyable.quiet > .copy-icon {
+    opacity: 1;
+  }
+}
+@media (hover: none) {
+  .copyable.quiet:not(.on-touch) > .copy-icon {
+    display: none;
+  }
+}
+/* Fingers: a target of about 40 px that doesn't make rows higher. */
+@media (pointer: coarse) {
+  button.copy-icon::after {
+    content: "";
+    position: absolute;
+    inset: -9px;
+  }
+}
+.copy-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(84px + env(safe-area-inset-bottom));
+  z-index: 80;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: var(--text);
+  color: var(--surface);
+  font: 14px/1.4 system-ui, sans-serif;
+  letter-spacing: normal;
+  white-space: normal;
+  word-break: normal;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.25);
 }

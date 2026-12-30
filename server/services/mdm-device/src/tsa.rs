@@ -44,10 +44,14 @@ pub async fn stamp(
         return Err(ApiError::BadRequest("not a time-stamp request".into()));
     }
     let publisher = mdm_http::codesign::publisher_name(&values);
-    let authority = mdm_http::codesign::authority(&st.pool, st.kek.as_ref(), tenant, &publisher)
+    let family = mdm_http::codesign::family(&st.pool, tenant, &values).await?;
+    let kek = st.kek.as_ref();
+    let authority = mdm_http::codesign::authority(&st.pool, kek, tenant, family, &publisher)
         .await
         .map_err(|e| match e {
-            NotReady::NoCa | NotReady::NoKek => ApiError::Unavailable(e.to_string()),
+            NotReady::NoCa | NotReady::NoCaLeft(..) | NotReady::NoKek => {
+                ApiError::Unavailable(e.to_string())
+            }
             NotReady::Other(e) => ApiError::Internal(e),
         })?;
     let reply = authority.respond(&body, chrono::Utc::now());

@@ -664,6 +664,11 @@ async fn serve(staging: std::sync::Arc<Staging>) -> anyhow::Result<()> {
                     Ok(_) => {}
                     Err(e) => tracing::warn!(error = %format!("{e:#}"), "firmware round failed"),
                 }
+                match staging.release_memory().await {
+                    Ok(0) => {}
+                    Ok(n) => tracing::debug!(indexes = n, "package indexes let go"),
+                    Err(e) => tracing::warn!(error = %format!("{e:#}"), "memory not released"),
+                }
             }
             _ = mdm_http::shutdown_signal() => return Ok(()),
         }

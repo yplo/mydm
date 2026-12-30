@@ -9,7 +9,7 @@ import { t } from "./i18n";
 import { APPS, APP_CONTROL, UPDATES, MYDM_UPDATES, WEB_APPS } from "./processesApps";
 import { ENROLL, LIFECYCLE, LOST, NETBOOT, SCRIPTS } from "./processesDevices";
 import { ACCOUNTS, ADMIN_RIGHTS, PEOPLE, POLICIES, SETTINGS_SYNC } from "./processesPeople";
-import { COMPLIANCE, KEYS, PASSWORDS, RANSOMWARE, SETTINGS, USB } from "./processesSecurity";
+import { COMPLIANCE, KEYS, PASSWORDS, PORTS, RANSOMWARE, SETTINGS, USB } from "./processesSecurity";
 
 /** What an admin needs to do a step. */
 export interface Needs {
@@ -60,7 +60,7 @@ export interface Process {
   arrows: [string, string, string?][];
 }
 
-export const PROCESSES: Process[] = [APPS, APP_CONTROL, WEB_APPS, UPDATES, MYDM_UPDATES, ENROLL, NETBOOT, LIFECYCLE, LOST, SCRIPTS, POLICIES, PEOPLE, ADMIN_RIGHTS, SETTINGS_SYNC, COMPLIANCE, USB, RANSOMWARE, PASSWORDS, ACCOUNTS, KEYS, SETTINGS];
+export const PROCESSES: Process[] = [APPS, APP_CONTROL, WEB_APPS, UPDATES, MYDM_UPDATES, ENROLL, NETBOOT, LIFECYCLE, LOST, SCRIPTS, POLICIES, PEOPLE, ADMIN_RIGHTS, SETTINGS_SYNC, COMPLIANCE, USB, PORTS, RANSOMWARE, PASSWORDS, ACCOUNTS, KEYS, SETTINGS];
 
 /** The process a page's info icon opens. */
 export function processFor(route: string): Process | null {

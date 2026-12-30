@@ -76,8 +76,8 @@ fn words(v: &StartupInstall) -> Shown {
             progress: v.progress.clone(),
             ..Default::default()
         };
-        let (title, mut line, percent) =
-            mdm_ui_core::text::install_progress(&a, &mdm_ui_core::text::format_size);
+        let s = mdm_ui_core::step::of(&a, &crate::progress::size);
+        let mut line = s.line;
         let installing = v
             .progress
             .as_ref()
@@ -85,7 +85,7 @@ fn words(v: &StartupInstall) -> Shown {
         if installing {
             line = format!("{line} ({}:{:02})", v.seconds / 60, v.seconds % 60);
         }
-        (title, line, percent.filter(|_| !installing))
+        (s.title, line, s.percent)
     } else {
         (tr("Getting ready"), v.names.join(", "), None)
     };
@@ -425,7 +425,7 @@ mod tests {
         };
         let w = words(&v);
         assert_eq!(w.app, "Installing Tool");
-        assert_eq!(w.line, "Running the installer (1:05)");
+        assert_eq!(w.line, "Installing… (1:05)");
         assert_eq!(w.percent, None, "an installer doesn't say how far it is");
         assert_eq!(
             (w.total.as_str(), w.total_percent),
@@ -435,6 +435,7 @@ mod tests {
             phase: InstallPhase::Downloading,
             done_bytes: 1,
             total_bytes: Some(4),
+            ..Default::default()
         });
         assert_eq!(words(&v).percent, Some(25));
         v.current = None;

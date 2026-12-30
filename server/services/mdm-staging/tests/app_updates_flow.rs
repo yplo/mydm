@@ -59,6 +59,8 @@ struct Feed {
     installers: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     /// What `/pictures/icon` answers.
     icon: Arc<Mutex<Vec<u8>>>,
+    /// The versions of the one package of the winget REST source at `/winget/`.
+    winget: Arc<Mutex<Vec<Value>>>,
 }
 
 fn script_for(base: &str) -> String {
@@ -205,6 +207,13 @@ async fn start_feed() -> Feed {
             get(|State(f): State<Feed>| async move { f.icon.lock().unwrap().clone() }),
         )
         .route("/files/app-setup.exe", get(|| async { INSTALLER.to_vec() }))
+        .route(
+            "/winget/packageManifests/{id}",
+            get(|State(f): State<Feed>, Path(id): Path<String>| async move {
+                let versions = f.winget.lock().unwrap().clone();
+                axum::Json(json!({"Data": {"PackageIdentifier": id, "Versions": versions}}))
+            }),
+        )
         .route("/files/v/{version}/app-setup.exe", get(installer_of))
         .route(
             "/files/tool/{names}",
@@ -1115,6 +1124,175 @@ async fn apps_follow_the_approval_setting(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(rule(own).await, is("manual", true, "manual"));
+}
+
+/// `by=app`: one app's packages from several feeds stand together, pages count apps, and a package
+/// another repository of the same release has newer is marked.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn versions_by_app(pool: PgPool) {
+    let state = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()]);
+    let app = mdm_api::router(state);
+    let fedora = "https://dl.fedoraproject.org/pub/fedora/linux";
+    let deb = |suite: &str| json!({"suite": suite, "architecture": "amd64"});
+    let feeds = [
+        (
+            "Fedora 44",
+            "rpm",
+            format!("{fedora}/releases/44/Everything/x86_64/os/"),
+            json!({"architecture": "x86_64"}),
+        ),
+        (
+            "Fedora 44 updates",
+            "rpm",
+            format!("{fedora}/updates/44/Everything/x86_64/"),
+            json!({"architecture": "x86_64"}),
+        ),
+        (
+            "Debian 12",
+            "apt",
+            "https://deb.debian.org/debian".into(),
+            deb("bookworm"),
+        ),
+        (
+            "Debian 12 backports",
+            "apt",
+            "https://deb.debian.org/debian".into(),
+            deb("bookworm-backports"),
+        ),
+        (
+            "Chocolatey",
+            "nuget_v2",
+            "https://community.chocolatey.org/api/v2/".into(),
+            json!({}),
+        ),
+    ];
+    let mut ids = HashMap::new();
+    for (name, kind, url, options) in feeds {
+        let id = uuid::Uuid::now_v7();
+        sqlx::query("INSERT INTO app_feeds (id, tenant_id, name, kind, url, options, created_by) VALUES ($1, $2, $3, $4, $5, $6, 't')")
+            .bind(id).bind(DEFAULT_TENANT_ID).bind(name).bind(kind).bind(url).bind(options)
+            .execute(&pool).await.unwrap();
+        ids.insert(name, id);
+    }
+    // (feed, package, version, status, days ago)
+    let versions = [
+        ("Fedora 44", "putty", "0.83-4.fc44", "ready", 9),
+        ("Fedora 44 updates", "putty", "0.84-1.fc44", "ready", 1),
+        ("Debian 12", "putty", "0.78-2+deb12u2", "needs_review", 5),
+        ("Debian 12 backports", "putty", "0.83-1~bpo12+1", "ready", 4),
+        ("Fedora 44", "vlc", "3.0.21-1.fc44", "ready", 2),
+        // The newer one isn't out of quarantine, so nothing replaces the older one yet.
+        (
+            "Fedora 44 updates",
+            "vlc",
+            "3.0.22-1.fc44",
+            "quarantined",
+            2,
+        ),
+        ("Chocolatey", "winmerge", "2.16.40", "ready", 3),
+        ("Chocolatey", "winmerge", "2.16.44", "ready", 3),
+    ];
+    let mut sources: HashMap<(&str, &str), uuid::Uuid> = HashMap::new();
+    for (feed, package, version, status, days) in versions {
+        let source = match sources.get(&(feed, package)) {
+            Some(s) => *s,
+            None => {
+                let (a, s) = (uuid::Uuid::now_v7(), uuid::Uuid::now_v7());
+                let platform = if feed == "Chocolatey" {
+                    "windows"
+                } else {
+                    "linux"
+                };
+                sqlx::query("INSERT INTO apps (id, tenant_id, platform, identifier, name, created_by) VALUES ($1, $2, $3, $4, $5, 't')")
+                    .bind(a).bind(DEFAULT_TENANT_ID).bind(platform).bind(format!("{package}@{feed}")).bind(package)
+                    .execute(&pool).await.unwrap();
+                sqlx::query("INSERT INTO app_sources (id, tenant_id, feed_id, package_id, app_id, created_by) VALUES ($1, $2, $3, $4, $5, 't')")
+                    .bind(s).bind(DEFAULT_TENANT_ID).bind(ids[feed]).bind(package).bind(a)
+                    .execute(&pool).await.unwrap();
+                sources.insert((feed, package), s);
+                s
+            }
+        };
+        sqlx::query("INSERT INTO app_upstream_versions (tenant_id, source_id, version, status, setting, published_at) VALUES ($1, $2, $3, $4, '{\"format\": \"x\"}', now() - make_interval(days => $5))")
+            .bind(DEFAULT_TENANT_ID).bind(source).bind(version).bind(status).bind(days)
+            .execute(&pool).await.unwrap();
+    }
+    let device = uuid::Uuid::now_v7();
+    sqlx::query("INSERT INTO devices (id, tenant_id, platform, hostname, status) VALUES ($1, $2, 'linux', 'f', 'active')")
+        .bind(device).bind(DEFAULT_TENANT_ID).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO device_inventory (device_id, section, data, sha256, observed_at) VALUES ($1, 'os', $2, 'x', now())")
+        .bind(device).bind(json!({"distribution": "fedora", "os_version": "44"})).execute(&pool).await.unwrap();
+
+    let list = |qs: &str| {
+        let (app, url) = (app.clone(), format!("/api/v1/app-updates/versions?{qs}"));
+        async move { admin(&app, Method::GET, &url, None).await }
+    };
+    let rows = |v: &Value| -> Vec<(String, String)> {
+        let items = v["items"].as_array().unwrap();
+        items
+            .iter()
+            .map(|i| {
+                (
+                    i["group"]["name"].as_str().unwrap().to_string(),
+                    i["version"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect()
+    };
+    let (s, all) = list("by=app&status=ready,needs_review").await;
+    assert_eq!(s, StatusCode::OK, "{all}");
+    assert_eq!((&all["apps"], &all["total"]), (&json!(3), &json!(7)));
+    let of = |v: &str| {
+        let items = all["items"].as_array().unwrap();
+        items.iter().find(|i| i["version"] == v).unwrap()["group"].clone()
+    };
+    // The newest release first; an app's versions together, whatever their own dates.
+    let names: Vec<String> = rows(&all).into_iter().map(|r| r.0.to_lowercase()).collect();
+    assert_eq!(names[..4], ["putty", "putty", "putty", "putty"]);
+    // The catalog's name for the app, not the package's.
+    assert_eq!(names[4], "vlc media player", "{names:?}");
+    assert_eq!(names[5..], ["winmerge", "winmerge"]);
+    assert_eq!(of("0.83-4.fc44")["newer"]["feed_name"], "Fedora 44 updates");
+    assert_eq!(of("0.83-4.fc44")["newer"]["version"], "0.84-1.fc44");
+    assert_eq!(of("0.84-1.fc44")["newer"], Value::Null);
+    // Devices take backports only when asked to; a quarantined version replaces nothing.
+    assert_eq!(of("0.78-2+deb12u2")["newer"], Value::Null);
+    assert_eq!(of("3.0.21-1.fc44")["newer"], Value::Null);
+    assert_eq!(of("2.16.40")["newer"]["version"], "2.16.44");
+    assert_eq!(of("0.84-1.fc44")["release_in_use"], true);
+    assert_eq!(of("0.78-2+deb12u2")["release_in_use"], false);
+    assert_eq!(of("2.16.44")["release_in_use"], Value::Null);
+
+    // Pages count apps and never split one.
+    let (_, first) = list("by=app&status=ready,needs_review&limit=1").await;
+    assert_eq!((rows(&first).len(), &first["apps"]), (4, &json!(3)));
+    let (_, last) = list("by=app&status=ready,needs_review&limit=2&offset=2").await;
+    assert_eq!(rows(&last).len(), 2);
+    let (_, none) = list("by=app&status=ready,needs_review&offset=3").await;
+    assert_eq!(
+        (rows(&none).len(), &none["apps"], &none["total"]),
+        (0, &json!(3), &json!(7))
+    );
+    // A filter narrows an app's row to what matches; what replaces a version still counts.
+    let (_, one) = list(&format!("by=app&feed_id={}&q=putty", ids["Fedora 44"])).await;
+    assert_eq!((&one["apps"], &one["total"]), (&json!(1), &json!(1)));
+    assert_eq!(one["items"][0]["group"]["newer"]["version"], "0.84-1.fc44");
+    // Only releases a device reports: Debian 12 goes, feeds for no single release stay.
+    let (_, used) = list("by=app&status=ready,needs_review&release_in_use=true").await;
+    assert_eq!(
+        (&used["total"], &used["left_out"], &used["apps"]),
+        (&json!(5), &json!(2), &json!(3))
+    );
+    assert_eq!(all["left_out"], Value::Null);
+    let (_, flat) = list("status=ready,needs_review&release_in_use=true").await;
+    assert_eq!((&flat["total"], &flat["left_out"]), (&json!(5), &json!(2)));
+    // Without it the list stays as it was.
+    let (_, flat) = list("status=ready,needs_review&limit=2").await;
+    assert_eq!(
+        (&flat["total"], &flat["apps"], &flat["items"][0]["group"]),
+        (&json!(7), &Value::Null, &Value::Null)
+    );
+    assert_eq!(list("by=feed").await.0, StatusCode::BAD_REQUEST);
 }
 
 #[sqlx::test(migrator = "mdm_db::MIGRATOR")]
@@ -3225,6 +3403,288 @@ async fn an_app_whose_feeds_name_different_makers(pool: PgPool) {
     let f = families().await;
     assert_eq!(f[0]["key"], f[1]["key"]);
     assert!(f[0]["similar"].is_null() && f[1]["similar"].is_null());
+}
+
+/// The package lists leave a portable version out when the app surely has an installer version, and
+/// say how many they left out; a tracked one, one asked for by name and an app that only comes as
+/// portable stay in sight.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn portable_versions_give_way_to_installers(pool: PgPool) {
+    let state = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()]);
+    let app = mdm_api::router(state);
+    let mut feeds = vec![];
+    for (name, kind, url) in [
+        (
+            "Chocolatey",
+            "nuget_v2",
+            "https://community.chocolatey.org/api/v2/",
+        ),
+        (
+            "winget",
+            "winget_github",
+            "https://github.com/microsoft/winget-pkgs",
+        ),
+    ] {
+        let (s, f) = admin(
+            &app,
+            Method::POST,
+            "/api/v1/app-feeds",
+            Some(json!({"name": name, "kind": kind, "url": url})),
+        )
+        .await;
+        assert!(s.is_success(), "{f}");
+        feeds.push(f["id"].as_str().unwrap().to_string());
+    }
+    for (feed, id, name) in [
+        (0, "inkpad", "Inkpad"),
+        (0, "inkpad.install", "Inkpad (Install)"),
+        (0, "inkpad.portable", "Inkpad (Portable)"),
+        (0, "solotool.portable", "Solotool (Portable)"),
+        (1, "Contoso.Sketch", "Sketch"),
+        (1, "Contoso.Sketch.Portable", "Sketch Portable"),
+    ] {
+        sqlx::query(
+            "INSERT INTO feed_packages (tenant_id, feed_id, package_id, name, version, publisher)
+             VALUES ($1, $2::uuid, $3, $4, '1.0.0', 'Contoso')",
+        )
+        .bind(DEFAULT_TENANT_ID)
+        .bind(&feeds[feed])
+        .bind(id)
+        .bind(name)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    use mdm_db::feed_packages::{replace_ids, IdKind};
+    replace_ids(
+        &mut pool.acquire().await.unwrap(),
+        DEFAULT_TENANT_ID,
+        feeds[1].parse().unwrap(),
+        &[(
+            "Contoso.Sketch",
+            IdKind::Product,
+            "{cec6de46-720e-4bdf-88eb-531bc85b5279}",
+        )],
+    )
+    .await
+    .unwrap();
+    let read = |uri: String| {
+        let app = app.clone();
+        async move {
+            let (s, v) = admin(&app, Method::GET, &format!("/api/v1{uri}"), None).await;
+            assert_eq!(s, StatusCode::OK, "{v}");
+            v
+        }
+    };
+    let ids = |v: &Value| -> Vec<String> {
+        let mut l: Vec<String> = v["packages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["id"].as_str().unwrap().to_string())
+            .collect();
+        l.sort();
+        l
+    };
+    let of = |v: &Value, id: &str| -> Value {
+        let l = v["packages"].as_array().unwrap();
+        l.iter()
+            .find(|p| p["id"] == id)
+            .cloned()
+            .unwrap_or_default()
+    };
+
+    // As before unless asked; every portable version is marked, with the installer version it has.
+    let all = read("/feed-packages".into()).await;
+    assert_eq!(
+        (&all["total"], &all["hidden_portable"]),
+        (&json!(6), &json!(0)),
+        "{all}"
+    );
+    let p = of(&all, "inkpad.portable");
+    assert_eq!(p["portable"], true, "{p}");
+    assert_eq!(p["installer"]["package_id"], "inkpad.install", "{p}");
+    assert_eq!(p["installer"]["feed_name"], "Chocolatey", "{p}");
+    let p = of(&all, "solotool.portable");
+    assert_eq!(p["portable"], true, "{p}");
+    assert!(p["installer"].is_null(), "{p}");
+    assert_eq!(of(&all, "inkpad.install")["portable"], false);
+
+    // Left out: from all feeds, from one, from a search and from the pages.
+    let v = read("/feed-packages?hide_portable=true".into()).await;
+    assert_eq!(
+        (&v["total"], &v["hidden_portable"]),
+        (&json!(4), &json!(2)),
+        "{v}"
+    );
+    let shown = [
+        "Contoso.Sketch",
+        "inkpad",
+        "inkpad.install",
+        "solotool.portable",
+    ];
+    assert_eq!(ids(&v), shown);
+    let mut paged = vec![];
+    for skip in [0, 2] {
+        let v = read(format!(
+            "/feed-packages?hide_portable=true&limit=2&skip={skip}"
+        ))
+        .await;
+        assert_eq!(v["total"], 4, "{v}");
+        paged.extend(ids(&v));
+    }
+    paged.sort();
+    assert_eq!(paged, shown);
+    let v = read(format!(
+        "/app-feeds/{}/packages?hide_portable=true",
+        feeds[1]
+    ))
+    .await;
+    assert_eq!(ids(&v), ["Contoso.Sketch"]);
+    assert_eq!(v["hidden_portable"], 1, "{v}");
+    let v = read("/feed-packages?hide_portable=true&q=inkpad".into()).await;
+    assert_eq!(ids(&v), ["inkpad", "inkpad.install"]);
+    assert_eq!(v["hidden_portable"], 1, "{v}");
+    // A search that finds none of them says so too.
+    let v = read("/feed-packages?hide_portable=true&q=solotool".into()).await;
+    assert_eq!(v["hidden_portable"], 0, "{v}");
+
+    // By its own name it is found.
+    let v = read("/feed-packages?hide_portable=true&q=inkpad.portable".into()).await;
+    assert!(ids(&v).contains(&"inkpad.portable".to_string()), "{v}");
+
+    // The suggestions follow the same rule.
+    for (q, want) in [("inkpad", false), ("inkpad.portable", true)] {
+        let v = read(format!("/app-updates/suggest?hide_portable=true&q={q}")).await;
+        let found = v
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["package_id"] == "inkpad.portable");
+        assert_eq!(found.is_some(), want, "{v}");
+        assert!(found.is_none_or(|s| s["portable"] == true), "{v}");
+    }
+
+    // A blocked installer is no reason to hide the portable version.
+    let (s, b) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/app-updates/blocklist",
+        Some(json!({"pattern": "Contoso.Sketch"})),
+    )
+    .await;
+    assert!(s.is_success(), "{b}");
+    let v = read("/feed-packages?hide_portable=true".into()).await;
+    assert_eq!(v["hidden_portable"], 1, "{v}");
+
+    // Tracked: in sight, whatever else there is.
+    let (s, t) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/app-updates/sources",
+        Some(json!({"feed_id": feeds[0], "package_id": "inkpad.portable"})),
+    )
+    .await;
+    assert!(s.is_success(), "{t}");
+    let v = read("/feed-packages?hide_portable=true".into()).await;
+    assert_eq!(v["hidden_portable"], 0, "{v}");
+    let p = of(&v, "inkpad.portable");
+    assert!(p["tracked"].is_string() && p["installer"].is_null(), "{p}");
+}
+
+/// An app tracked while its winget package was portable stays portable when a version brings an
+/// installer too, until an admin chooses the installer.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn a_tracked_portable_app_is_not_switched_to_an_installer(pool: PgPool) {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let content = std::env::temp_dir().join(format!("mdm-staging-test-{}", uuid::Uuid::now_v7()));
+    let state = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+        .with_content(mdm_content::ContentStore::new(&content));
+    let app = mdm_api::router(state);
+    let staging = mdm_staging::Staging {
+        pool: pool.clone(),
+        tenant_id: DEFAULT_TENANT_ID,
+        store: mdm_content::ContentStore::new(&content),
+        feed_keys: vec![],
+        max_bytes: 10 << 20,
+        egress: Default::default(),
+    };
+    let feed = start_feed().await;
+    let portable = json!({"Architecture": "x64", "InstallerType": "zip",
+        "NestedInstallerType": "portable",
+        "NestedInstallerFiles": [{"RelativeFilePath": "tool-1.0\\bin\\tool.exe"}],
+        "InstallerUrl": format!("{}/files/tool/tool.zip", feed.base),
+        "InstallerSha256": hex::encode(sha2::Sha256::digest(tool_zip("tool")))});
+    let setup = json!({"Architecture": "x64", "InstallerType": "inno", "Scope": "machine",
+        "InstallerUrl": format!("{}/files/app-setup.exe", feed.base),
+        "InstallerSha256": hex::encode(sha2::Sha256::digest(INSTALLER))});
+    let version = |v: &str, installers: Value| {
+        json!({"PackageVersion": v, "Installers": installers,
+               "DefaultLocale": {"PackageName": "Tool", "Publisher": "Contoso"}})
+    };
+    feed.winget
+        .lock()
+        .unwrap()
+        .push(version("1.0.0", json!([portable])));
+    let (s, f) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/app-feeds",
+        Some(json!({"name": "winget", "kind": "winget_rest", "url": format!("{}/winget/", feed.base)})),
+    )
+    .await;
+    assert!(s.is_success(), "{f}");
+    let (s, src) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/app-updates/sources",
+        Some(json!({"feed_id": f["id"], "package_id": "Contoso.Tool"})),
+    )
+    .await;
+    assert!(s.is_success(), "{src}");
+    let sid = src["id"].as_str().unwrap().to_string();
+    let uri = format!("/api/v1/app-updates/sources/{sid}");
+    let source = || async { admin(&app, Method::GET, &uri, None).await.1["source"].clone() };
+    let t0 = Utc::now();
+    staging.poll_due(t0).await.unwrap();
+    let v = version_status(&app, &sid, "1.0.0").await;
+    assert_eq!(v["setting"]["kind"], "zip", "{v}");
+    let s = source().await;
+    assert_eq!(s["portable"], true, "{s}");
+    assert!(s["prefs"]["installer"].is_null(), "{s}");
+
+    // The next version has both: the zip again, and the choice is on record.
+    feed.winget
+        .lock()
+        .unwrap()
+        .push(version("1.1.0", json!([setup, portable])));
+    staging.poll_due(t0 + Duration::days(1)).await.unwrap();
+    let v = version_status(&app, &sid, "1.1.0").await;
+    assert_eq!(v["setting"]["kind"], "zip", "{v}");
+    let s = source().await;
+    assert_eq!(s["prefs"]["installer"], "portable", "{s}");
+    let kept: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM audit_log WHERE action = 'app_source.kept_portable'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(kept, 1);
+
+    // The admin's choice switches it.
+    let (s, v) = admin(
+        &app,
+        Method::PATCH,
+        &uri,
+        Some(json!({"prefs": {"installer": "msi"}})),
+    )
+    .await;
+    assert!(s.is_success(), "{v}");
+    staging.poll_due(t0 + Duration::days(2)).await.unwrap();
+    let v = version_status(&app, &sid, "1.1.0").await;
+    assert_eq!(v["resolved"]["installer"]["installer_type"], "inno", "{v}");
+    assert!(v["setting"]["kind"].is_null(), "{v}");
+    let _ = std::fs::remove_dir_all(&content);
 }
 
 /// Quarantine is per version (PLAN.md, "Upstream updates: quarantine, then automatic or manual

@@ -82,7 +82,7 @@ async fn functions_that_forget_the_tenant_show_nothing(
     .unwrap();
     scope(A, async {
         for tenant in [A, B] {
-            let (total, rows) = fp::search(&pool, tenant, None, "firefox", None, 0, 10)
+            let (total, _, rows) = fp::search(&pool, tenant, None, "firefox", None, &[], 0, 10)
                 .await
                 .unwrap();
             assert_eq!(total, 2, "the broken function returned both");
@@ -141,7 +141,7 @@ async fn requests_search_their_own_tenant(opts: PgPoolOptions, connect: PgConnec
             rows.into_iter().map(|p| p.package_id).collect()
         };
         // The same id or name, then what starts so, then the description.
-        let (total, rows) = fp::search(&pool, A, None, "Firefox", None, 0, 10)
+        let (total, _, rows) = fp::search(&pool, A, None, "Firefox", None, &[], 0, 10)
             .await
             .unwrap();
         assert_eq!(total, 4);
@@ -150,11 +150,11 @@ async fn requests_search_their_own_tenant(opts: PgPoolOptions, connect: PgConnec
             ["firefox", "Mozilla.Firefox", "firefox-tools", "palemoon"]
         );
         // A page of it, with the same total; past the end too.
-        let (total, rows) = fp::search(&pool, A, None, "firefox", None, 1, 1)
+        let (total, _, rows) = fp::search(&pool, A, None, "firefox", None, &[], 1, 1)
             .await
             .unwrap();
         assert_eq!((total, ids(rows)), (4, vec!["Mozilla.Firefox".to_string()]));
-        let (total, rows) = fp::search(&pool, A, None, "firefox", None, 50, 10)
+        let (total, _, rows) = fp::search(&pool, A, None, "firefox", None, &[], 50, 10)
             .await
             .unwrap();
         assert_eq!((total, rows.len()), (4, 0));
@@ -164,7 +164,9 @@ async fn requests_search_their_own_tenant(opts: PgPoolOptions, connect: PgConnec
             ("100%_", "100%_real"),
             ("palemon", "palemoon"),
         ] {
-            let (_, rows) = fp::search(&pool, A, None, q, None, 0, 10).await.unwrap();
+            let (_, _, rows) = fp::search(&pool, A, None, q, None, &[], 0, 10)
+                .await
+                .unwrap();
             assert_eq!(
                 rows.first().map(|p| p.package_id.as_str()),
                 Some(want),
@@ -172,11 +174,11 @@ async fn requests_search_their_own_tenant(opts: PgPoolOptions, connect: PgConnec
             );
         }
         // Another tenant's feed or id finds nothing or is refused.
-        let (total, _) = fp::search(&pool, A, Some(theirs), "firefox", None, 0, 10)
+        let (total, ..) = fp::search(&pool, A, Some(theirs), "firefox", None, &[], 0, 10)
             .await
             .unwrap();
         assert_eq!(total, 0);
-        assert!(fp::search(&pool, B, None, "firefox", None, 0, 10)
+        assert!(fp::search(&pool, B, None, "firefox", None, &[], 0, 10)
             .await
             .is_err());
         assert!(fp::candidates(&pool, B, &["firefox".into()], "", 10)
@@ -201,13 +203,34 @@ async fn requests_search_their_own_tenant(opts: PgPoolOptions, connect: PgConnec
             .is_none());
         assert!(fp::one(&pool, B, theirs, "firefox").await.is_err());
         // The packages without a category, by the same list.
-        let (total, rows) = fp::search(&pool, A, None, "", Some(""), 0, 10)
+        let (total, _, rows) = fp::search(&pool, A, None, "", Some(""), &[], 0, 10)
             .await
             .unwrap();
         assert_eq!(total, rows.len() as i64);
         // Without a query: the shortest ids first, all counted.
-        let (total, rows) = fp::search(&pool, A, None, " ", None, 0, 1).await.unwrap();
+        let (total, _, rows) = fp::search(&pool, A, None, " ", None, &[], 0, 1)
+            .await
+            .unwrap();
         assert_eq!((total, ids(rows)), (6, vec!["firefox".to_string()]));
+        // Packages left out are counted apart, on a page past the end too.
+        let without = ["firefox-tools", "palemoon"].map(|package_id| fp::Without {
+            feed_id: ours,
+            package_id,
+            category: "",
+        });
+        let (total, hidden, rows) = fp::search(&pool, A, None, "firefox", None, &without, 0, 10)
+            .await
+            .unwrap();
+        assert_eq!((total, hidden), (2, 2));
+        assert_eq!(ids(rows), ["firefox", "Mozilla.Firefox"]);
+        let (total, hidden, rows) = fp::search(&pool, A, None, "firefox", None, &without, 50, 10)
+            .await
+            .unwrap();
+        assert_eq!((total, hidden, rows.len()), (2, 2, 0));
+        let (total, hidden, rows) = fp::search(&pool, A, None, " ", None, &without, 0, 10)
+            .await
+            .unwrap();
+        assert_eq!((total, hidden, rows.len()), (4, 2, 4));
     })
     .await;
 }

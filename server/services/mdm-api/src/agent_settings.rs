@@ -12,7 +12,9 @@
 //!
 //! The same policy carries `windows.update_source@1` when the Settings page chooses a Windows
 //! Update server ([`crate::windows_update`]), and `windows.code_signing_trust@1` once MyDM has a
-//! code-signing certificate ([`crate::codesign::device_trust`]).
+//! code-signing certificate ([`crate::codesign::device_trust`]) and
+//! `windows.untrusted_certificates@1` for revoked CAs that are blocked
+//! ([`crate::codesign_block::device_block`]).
 
 use crate::{policy, rbac, AppState};
 use axum::{
@@ -47,9 +49,14 @@ async fn group_name(st: &AppState, group_id: Uuid) -> ApiResult<String> {
 }
 
 /// What a group's managed policy holds, as stored beside it: the `mdm.agent_config@1` value alone,
-/// or with the Windows Update server and the code-signing trust next to it.
-fn content(agent: Value, update_source: Option<&Value>, trust: Option<&Value>) -> Value {
-    if update_source.is_none() && trust.is_none() {
+/// or with the Windows Update server, the code-signing trust and the blocked CAs next to it.
+fn content(
+    agent: Value,
+    update_source: Option<&Value>,
+    trust: Option<&Value>,
+    blocked: Option<&Value>,
+) -> Value {
+    if update_source.is_none() && trust.is_none() && blocked.is_none() {
         return agent;
     }
     let mut v = json!({"agent_config": agent});
@@ -59,7 +66,21 @@ fn content(agent: Value, update_source: Option<&Value>, trust: Option<&Value>) -
     if let Some(t) = trust {
         v["code_signing_trust"] = t.clone();
     }
+    if let Some(b) = blocked {
+        v["untrusted_certificates"] = b.clone();
+    }
     v
+}
+
+/// Whether a group's managed policy tells devices to trust or to refuse certificates.
+pub async fn carries_trust(st: &AppState, group_id: Uuid) -> ApiResult<bool> {
+    let mut conn = st.pool.acquire().await?;
+    let stored = reg::managed_policy(&mut conn, st.tenant_id, group_id).await?;
+    Ok(stored.is_some_and(|m| {
+        ["code_signing_trust", "untrusted_certificates"]
+            .iter()
+            .any(|k| m.value.get(k).is_some())
+    }))
 }
 
 /// The Windows Update server to deliver. With the choice incomplete (its address went missing),
@@ -81,9 +102,12 @@ pub async fn behind(st: &AppState, group_id: Uuid, values: &reg::Values) -> ApiR
     let (agent, _) = reg::agent_config(values, &ov);
     let mut conn = st.pool.acquire().await?;
     let stored = reg::managed_policy(&mut conn, st.tenant_id, group_id).await?;
+    drop(conn);
     let source = update_source(st, values, stored.as_ref());
     let trust = crate::codesign::device_trust(st, values).await?;
-    Ok(stored.map(|m| m.value) != Some(content(agent, source.as_ref(), trust.as_ref())))
+    let blocked = crate::codesign_block::device_block(st).await?;
+    let want = content(agent, source.as_ref(), trust.as_ref(), blocked.as_ref());
+    Ok(stored.map(|m| m.value) != Some(want))
 }
 
 /// Bring one group's managed policy in line with the resolved values: create it the first time
@@ -98,8 +122,14 @@ pub async fn sync_group(st: &AppState, group_id: Uuid, actor: &str) -> ApiResult
     drop(conn);
     let source = update_source(st, &values, existing.as_ref());
     let trust = crate::codesign::device_trust(st, &values).await?;
-    let value = content(agent.clone(), source.as_ref(), trust.as_ref());
-    if existing.is_none() && !changed && source.is_none() && trust.is_none() {
+    let blocked = crate::codesign_block::device_block(st).await?;
+    let value = content(
+        agent.clone(),
+        source.as_ref(),
+        trust.as_ref(),
+        blocked.as_ref(),
+    );
+    if existing.is_none() && !changed && source.is_none() && trust.is_none() && blocked.is_none() {
         return Ok(()); // nothing differs from the defaults: nothing new for the group or its devices
     }
     if st.signer.is_none() {
@@ -134,6 +164,13 @@ pub async fn sync_group(st: &AppState, group_id: Uuid, actor: &str) -> ApiResult
             items.push(json!({
                 "type": crate::codesign::TRUST_SETTING_TYPE,
                 "value": t,
+                "platforms": ["windows"],
+            }));
+        }
+        if let Some(b) = &blocked {
+            items.push(json!({
+                "type": crate::codesign_block::SETTING_TYPE,
+                "value": b,
                 "platforms": ["windows"],
             }));
         }
@@ -178,7 +215,7 @@ async fn create_managed(st: &AppState, group_id: Uuid, actor: &str) -> ApiResult
         return Ok(m.policy_id); // made meanwhile by another request
     }
     let description =
-        "Kept by the Settings page (agent timing, Windows Update server, code signing). Change the values there.";
+        "Kept by the Settings page (agent timing, Windows Update server, code signing, blocked certificate authorities). Change the values there.";
     let mut candidate = policy_name(&name);
     let mut n = 1;
     let p = loop {

@@ -715,7 +715,8 @@ fn details_dialog(status: Option<&Status>) -> bool {
         return false;
     };
     let (head, body) = details_text(status);
-    let can_sync = status.is_some_and(|s| s.enrolled && s.ui.show_sync_button && !s.syncing);
+    let can_sync =
+        status.is_some_and(|s| s.enrolled && s.ui.show_sync_button && !text::checking(s));
     let mut c = std::process::Command::new(tool);
     // Without a UTF-8 locale (no LANG in some autostart environments) zenity refuses the
     // text's ✓ and ⚠ marks as "This option is not available".
@@ -1014,6 +1015,8 @@ pub fn run(opts: Options) -> Result<()> {
         let mut told = false;
         // The helpdesk the policy names, for the "From …" line of messages from IT.
         let mut helpdesk: Option<String> = None;
+        // The notification of the check that the person started.
+        let mut check_note = 0u32;
         loop {
             tokio::select! {
                 e = ev_rx.recv() => match e {
@@ -1040,6 +1043,11 @@ pub fn run(opts: Options) -> Result<()> {
                     }
                     Some(Event::Notify { title, body, warning }) => {
                         let _ = note_tx.send((title, body, warning));
+                    }
+                    Some(Event::Check(l)) => {
+                        if let Some(bus) = bus.as_ref() {
+                            check_note = check_notify(bus, &l, check_note).await;
+                        }
                     }
                     Some(Event::Message { id: _, title, body }) => {
                         let from = mdm_ui_core::text::message_from(helpdesk.as_deref());
@@ -1759,6 +1767,47 @@ async fn has_name(bus: &zbus::Connection, name: &str) -> bool {
         return false;
     };
     r.body().deserialize::<bool>().unwrap_or(false)
+}
+
+/// How the check goes that the person started from the menu: one notification, replaced in place
+/// (`note`: its id, 0 for a new one). Returns the id to replace next, 0 once the check is over.
+async fn check_notify(bus: &zbus::Connection, l: &mdm_ui_core::refresh::Look, note: u32) -> u32 {
+    let mut hints: HashMap<&str, zbus::zvariant::Value> = HashMap::new();
+    hints.insert("desktop-entry", zbus::zvariant::Value::from("mydm-tray"));
+    hints.insert("suppress-sound", zbus::zvariant::Value::Bool(true));
+    // Normal for the first and the result (GNOME shows a banner), low for the steps between.
+    let quiet = l.busy() && note != 0;
+    hints.insert("urgency", zbus::zvariant::Value::U8(u8::from(!quiet)));
+    let icon = if l.bad() {
+        "dialog-warning"
+    } else {
+        "view-refresh"
+    };
+    let actions: Vec<&str> = vec![];
+    // Stays while the check runs, then as long as the desktop shows any.
+    let time = if l.busy() { 0i32 } else { -1 };
+    let r = bus
+        .call_method(
+            Some("org.freedesktop.Notifications"),
+            "/org/freedesktop/Notifications",
+            Some("org.freedesktop.Notifications"),
+            "Notify",
+            &(
+                "MyDM", // product name
+                note,
+                icon,
+                l.title.as_str(),
+                l.body(),
+                actions,
+                hints,
+                time,
+            ),
+        )
+        .await;
+    match r.map(|r| r.body().deserialize::<u32>()) {
+        Ok(Ok(id)) if l.busy() => id,
+        _ => 0,
+    }
 }
 
 async fn notify(bus: &zbus::Connection, title: &str, body: &str, warning: bool) {

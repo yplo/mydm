@@ -37,6 +37,13 @@ pub const MAX_QUERY: usize = 100;
 pub const MAX_REASON: usize = 500;
 /// Largest `data` (base64) of a catalogue item's picture, so that a full page stays small.
 pub const MAX_CATALOG_ICON: usize = 64 * 1024;
+/// Longest description of an app, in characters.
+pub const MAX_DESCRIPTION: usize = 4000;
+/// Most apps one request for details names.
+pub const MAX_DETAILS: usize = 200;
+/// `store_list` `category` for the apps without one ("No category"). A control character, which
+/// [`clean_category`] drops, so no real category can have this name.
+pub const NO_CATEGORY: &str = "\u{1}";
 
 /// Which apps of the store a page shows.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,6 +90,11 @@ pub struct StorePage {
     /// Categories of the apps matching the search, by name.
     #[serde(default)]
     pub categories: Vec<CategoryCount>,
+    /// Apps without a category that match the search, shown last among the categories as "No
+    /// category" ([`NO_CATEGORY`]; added 30 Dec 2026). Absent when every app has a category or none
+    /// has: then there is nothing to tell apart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uncategorized: Option<u32>,
     /// The admin lets this device list unapproved apps (the store then offers a toggle).
     #[serde(default)]
     pub unapproved_allowed: bool,
@@ -180,6 +192,95 @@ pub struct PackageRef {
     pub package_id: String,
 }
 
+/// `POST /device/v1/store/details`: what the server knows about apps this device's policies name.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DetailsRequest {
+    pub apps: Vec<DetailsWanted>,
+}
+
+/// One catalogue app (`mdm.app_id`) and the `hash` of the details the device holds.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DetailsWanted {
+    pub app_id: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hash: Option<String>,
+}
+
+/// An app that is in neither list isn't named by the device's policies (any more).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DetailsAnswer {
+    #[serde(default)]
+    pub apps: Vec<AppDetails>,
+    /// Apps whose details still have the `hash` the device sent.
+    #[serde(default)]
+    pub unchanged: Vec<Uuid>,
+}
+
+/// How an app is described to people. For display only: nothing is decided from it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppDetails {
+    pub app_id: Uuid,
+    #[serde(default)]
+    pub hash: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publisher: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    /// Plain text; never read as HTML or Markdown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// An `https://` address ([`crate::local::valid_website`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub website: Option<String>,
+}
+
+impl AppDetails {
+    /// Every text within its limits and without control characters; what is empty is left out.
+    pub fn clean(mut self) -> Self {
+        self.name = clean_text(self.name.as_deref(), 100);
+        self.publisher = clean_text(self.publisher.as_deref(), 100);
+        self.category = self.category.as_deref().and_then(clean_category);
+        self.description = clean_text(self.description.as_deref(), MAX_DESCRIPTION);
+        self.website = self
+            .website
+            .filter(|w| w.len() <= 300 && crate::local::valid_website(w));
+        self
+    }
+}
+
+/// Text for people: at most `max` characters, trimmed, without control characters but line breaks.
+pub fn clean_text(t: Option<&str>, max: usize) -> Option<String> {
+    let t: String = t?
+        .chars()
+        .filter(|c| !c.is_control() || *c == '\n')
+        .collect();
+    shorten(&t, max)
+}
+
+/// `t` trimmed and in at most `max` characters: cut after a word, with "…" to say so. `None` when
+/// nothing is left.
+pub fn shorten(t: &str, max: usize) -> Option<String> {
+    let t = t.trim();
+    if t.is_empty() || max == 0 {
+        return None;
+    }
+    if t.char_indices().nth(max).is_none() {
+        return Some(t.to_string());
+    }
+    let end = t.char_indices().nth(max - 1).map_or(0, |(i, _)| i);
+    let cut = &t[..end];
+    // A word longer than half the text, or a language without spaces, is cut anywhere.
+    let word = if t[end..].starts_with(char::is_whitespace) {
+        None
+    } else {
+        cut.rfind(char::is_whitespace).filter(|i| *i > end / 2)
+    };
+    let cut = cut[..word.unwrap_or(end)].trim_end_matches(|c: char| c.is_whitespace() || c == ',');
+    Some(format!("{cut}…"))
+}
+
 /// Plain search text: trimmed, cut to `MAX_QUERY` characters, no control characters.
 pub fn clean_query(q: &str) -> String {
     q.chars()
@@ -264,6 +365,19 @@ pub fn page(
     limit: u32,
 ) -> StorePage {
     let q = clean_query(query);
+    let none_chosen = category == Some(NO_CATEGORY);
+    let category = category.and_then(clean_category);
+    let same = |a: &crate::local::StoreApp, c: &str| {
+        a.category
+            .as_deref()
+            .is_some_and(|x| x.to_lowercase() == c.to_lowercase())
+    };
+    let some_named = apps.iter().any(|a| a.category.is_some());
+    // The chosen entry stays while a search finds nothing in it; it goes when its last app does.
+    let chosen = category
+        .as_deref()
+        .and_then(|c| apps.iter().find(|a| same(a, c))?.category.clone());
+    let keep_none = none_chosen && apps.iter().any(|a| a.category.is_none());
     let mut hits: Vec<crate::local::StoreApp> = apps
         .into_iter()
         .filter(|a| {
@@ -284,10 +398,15 @@ pub fn page(
             cats.entry(c.to_lowercase()).or_insert((c.clone(), 0)).1 += 1;
         }
     }
-    let category = category.and_then(clean_category);
-    if let Some(c) = &category {
-        let c = c.to_lowercase();
-        hits.retain(|a| a.category.as_deref().map(str::to_lowercase).as_deref() == Some(&c));
+    if let Some(c) = chosen {
+        cats.entry(c.to_lowercase()).or_insert((c, 0));
+    }
+    let bare = hits.iter().filter(|a| a.category.is_none()).count() as u32;
+    let uncategorized = (some_named && (bare > 0 || keep_none)).then_some(bare);
+    if none_chosen {
+        hits.retain(|a| a.category.is_none());
+    } else if let Some(c) = &category {
+        hits.retain(|a| same(a, c));
     }
     let counts = StoreCounts {
         all: hits.len() as u32,
@@ -329,6 +448,7 @@ pub fn page(
             .into_values()
             .map(|(name, count)| CategoryCount { name, count })
             .collect(),
+        uncategorized,
         unapproved_allowed: false,
         icon_set: None,
     }
@@ -648,6 +768,100 @@ mod tests {
             p.apps.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(),
             ["NanaZip", "VLC"]
         );
+    }
+
+    #[test]
+    fn apps_without_a_category_have_an_entry_of_their_own() {
+        let kind = |mut a: StoreApp, k: &str| {
+            a.kind = Some(k.into());
+            a
+        };
+        let all = || {
+            vec![
+                app("Firefox", Some("Internet"), StoreState::Installed),
+                app("Notes", Some("No category"), StoreState::Available),
+                app("Misc", Some("Other"), StoreState::Available),
+                app("7-Zip", None, StoreState::Installed),
+                kind(app("Audio", None, StoreState::Available), "driver"),
+                kind(app("BIOS", None, StoreState::Available), "firmware"),
+                kind(
+                    app("KB1", Some(WINDOWS_UPDATES), StoreState::Available),
+                    "windows_update",
+                ),
+            ]
+        };
+        let page = |q: &str, c: Option<&str>| page(all(), q, c, StoreFilter::All, 0, 50);
+        let p = page("", None);
+        // Every app is in exactly one of them.
+        let named: u32 = p.categories.iter().map(|c| c.count).sum();
+        assert_eq!((p.uncategorized, named), (Some(3), 4));
+        assert_eq!(p.counts.all, 7);
+        let ids = |p: &StorePage| -> Vec<String> { p.apps.iter().map(|a| a.id.clone()).collect() };
+        assert_eq!(
+            ids(&page("", Some(NO_CATEGORY))),
+            ["7-zip", "audio", "bios"]
+        );
+        assert_eq!(ids(&page("zip", Some(NO_CATEGORY))), ["7-zip"]);
+        // A category somebody called that is another one.
+        assert_eq!(ids(&page("", Some("No category"))), ["notes"]);
+        assert_eq!(clean_category(NO_CATEGORY), None);
+        // The chosen entry stays while the search finds nothing in it.
+        let p = page("firefox", Some(NO_CATEGORY));
+        assert_eq!((p.total, p.uncategorized), (0, Some(0)));
+        let p = page("zip", Some("internet"));
+        assert_eq!(
+            p.categories,
+            [CategoryCount {
+                name: "Internet".into(),
+                count: 0
+            }]
+        );
+        assert!(page("", Some("Gone"))
+            .categories
+            .iter()
+            .all(|c| c.name != "Gone"));
+        // Nothing to tell apart: no app has a category, or every app has one.
+        let p = super::page(
+            vec![app("7-Zip", None, StoreState::Installed)],
+            "",
+            None,
+            StoreFilter::All,
+            0,
+            50,
+        );
+        assert_eq!(p.uncategorized, None);
+        let p = super::page(all()[..3].to_vec(), "", None, StoreFilter::All, 0, 50);
+        assert_eq!(p.uncategorized, None);
+    }
+
+    #[test]
+    fn long_text_is_cut_after_a_word() {
+        let cut = |t, max| shorten(t, max).unwrap();
+        assert_eq!(cut(" one two ", 7), "one two");
+        assert_eq!(cut("one two, three", 10), "one two…");
+        assert_eq!(cut("one two three", 8), "one two…");
+        assert_eq!(cut("one two three", 9), "one two…");
+        assert_eq!(cut("一二三四五六", 4), "一二三…");
+        assert_eq!(cut("ab", 1), "…");
+        assert_eq!(shorten(" ", 5), None);
+    }
+
+    #[test]
+    fn details_are_plain_text_within_limits() {
+        let d = AppDetails {
+            name: Some(" 7-Zip\u{7} ".into()),
+            publisher: Some("  ".into()),
+            category: Some("\u{1}".into()),
+            description: Some(format!("One\r\nTwo <b>{}", "x".repeat(5000))),
+            website: Some("javascript:alert(1)".into()),
+            ..Default::default()
+        }
+        .clean();
+        assert_eq!(d.name.as_deref(), Some("7-Zip"));
+        assert_eq!((d.publisher, d.category, d.website), (None, None, None));
+        let t = d.description.unwrap();
+        assert!(t.starts_with("One\nTwo <b>x"));
+        assert_eq!(t.chars().count(), MAX_DESCRIPTION);
     }
 
     #[test]

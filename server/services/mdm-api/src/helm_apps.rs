@@ -75,7 +75,7 @@ pub struct DeviceHelmApps {
     pub items: Vec<DeviceHelmApp>,
 }
 
-async fn device(st: &AppState, id: Uuid) -> ApiResult<devices::Device> {
+pub(crate) async fn device(st: &AppState, id: Uuid) -> ApiResult<devices::Device> {
     let d = devices::get(&st.pool, st.tenant_id, id)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -87,7 +87,7 @@ async fn device(st: &AppState, id: Uuid) -> ApiResult<devices::Device> {
     Ok(d)
 }
 
-async fn section(st: &AppState, device: Uuid, name: &str) -> ApiResult<Option<Value>> {
+pub(crate) async fn section(st: &AppState, device: Uuid, name: &str) -> ApiResult<Option<Value>> {
     Ok(sqlx::query_scalar(
         "SELECT i.data FROM device_inventory i JOIN devices d ON d.id = i.device_id
           WHERE d.tenant_id = $1 AND i.device_id = $2 AND i.section = $3",

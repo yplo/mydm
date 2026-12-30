@@ -43,6 +43,19 @@ describe("app catalogue", () => {
     expect(ids({ show: "unused" })).toEqual(["h"]);
   });
 
+  it("filters by the form an app comes in", () => {
+    const src = (feed_kind: string) => ({ feed_kind }) as NonNullable<CatalogApp["sources"]>[number];
+    const app = (id: string, key: string, kind?: string): CatalogApp => ({ id, name: id, identifier: id, platform: "linux", family: { key, name: key, custom: false }, sources: kind ? [src(kind)] : [] });
+    const entries = catalogEntries([app("deb", "runner", "apt"), app("chart", "runner", "helm"), app("image", "runner", "oci"), app("htop", "htop")]);
+    const all = { q: "", platform: "", show: "", category: "" };
+    const ids = (form: string) => filterEntries(entries, { ...all, form }).map((e) => e.members.map((m) => m.id).sort().join("+"));
+    expect(ids("")).toEqual(["chart+deb+image", "htop"]);
+    expect(ids("helm")).toEqual(["chart"]);
+    expect(ids("container")).toEqual(["image"]);
+    // An uploaded package has no feed, and is a package.
+    expect(ids("package")).toEqual(["deb", "htop"]);
+  });
+
   it("moves through a row's menu with the keyboard", () => {
     expect([menuMove("ArrowDown", 2, 3), menuMove("ArrowUp", 0, 3), menuMove("Home", 2, 3), menuMove("End", 0, 3), menuMove("a", 0, 3)]).toEqual([0, 2, 0, 2, null]);
   });

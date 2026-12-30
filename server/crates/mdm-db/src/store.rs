@@ -120,6 +120,39 @@ pub async fn catalog(
     Ok((total, rows))
 }
 
+/// How the apps `ids` are described to people, before any cleaning: their own description, else
+/// the one borrowed for them, and the website their feed's list gives.
+pub async fn app_details(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    ids: &[Uuid],
+) -> sqlx::Result<Vec<AppText>> {
+    sqlx::query_as(
+        "SELECT a.id, NULLIF(a.name, a.identifier) AS name, a.publisher, a.category,
+                coalesce(NULLIF(btrim(a.description), ''), a.borrowed_description) AS description,
+                (SELECT p.homepage FROM app_sources s
+                   JOIN feed_packages p ON p.tenant_id = s.tenant_id AND p.feed_id = s.feed_id
+                                       AND p.package_id = s.package_id
+                  WHERE s.tenant_id = a.tenant_id AND s.app_id = a.id
+                    AND p.homepage LIKE 'https://%' LIMIT 1) AS website
+           FROM apps a WHERE a.tenant_id = $1 AND a.id = ANY($2) ORDER BY a.id",
+    )
+    .bind(tenant_id)
+    .bind(ids)
+    .fetch_all(pool)
+    .await
+}
+
+#[derive(Debug, Clone, FromRow)]
+pub struct AppText {
+    pub id: Uuid,
+    pub name: Option<String>,
+    pub publisher: Option<String>,
+    pub category: Option<String>,
+    pub description: Option<String>,
+    pub website: Option<String>,
+}
+
 /// A feed package as the catalogue holds it: (name, feed kind), or None when there is no such
 /// package on an enabled feed.
 pub async fn package(

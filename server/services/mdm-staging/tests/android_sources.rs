@@ -410,8 +410,8 @@ async fn fdroid_feed_browse_track_convert_and_roll_out(pool: PgPool) {
         .any(|s| s.setting_type == "android.play_app@1"));
 
     // From the catalog into a policy, without anyone typing the APK's details: to install, to
-    // offer, and several apps at once.
-    for mode in ["install", "store", "bulk"] {
+    // offer, several apps at once, and nothing where the app is missing.
+    for mode in ["install", "store", "bulk", "upgrade"] {
         let (_, p) = admin(
             &app,
             Method::POST,
@@ -427,11 +427,11 @@ async fn fdroid_feed_browse_track_convert_and_roll_out(pool: PgPool) {
             &app,
             Method::POST,
             &one,
-            Some(json!({"policy_id": new, "mode": "upgrade"})),
+            Some(json!({"policy_id": new, "mode": "vm"})),
         )
         .await;
         assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
-        assert!(v.to_string().contains("mode install or store"), "{v}");
+        assert!(v.to_string().contains("mode"), "{v}");
         let (s, v) = if mode == "bulk" {
             admin(
                 &app,
@@ -471,6 +471,8 @@ async fn fdroid_feed_browse_track_convert_and_roll_out(pool: PgPool) {
         assert_eq!(value["installType"], want, "{value}");
         assert_eq!(value["packageName"], "org.example.hello");
         assert!(value.get("action").is_none(), "{value}");
+        let missing = (mode == "upgrade").then_some("nothing");
+        assert_eq!(value["mdm"]["when_missing"].as_str(), missing, "{value}");
         assert_eq!(value["mdm"]["app_id"], app_id.as_str());
         assert_eq!(value["mdm"]["sha256"], sha.as_str());
         assert_eq!(value["mdm"]["versionCode"], 3);
@@ -731,8 +733,9 @@ async fn fdroid_feed_browse_track_convert_and_roll_out(pool: PgPool) {
                 .clone()
         }
     };
-    let mdm = publish(|_, _| {}).await;
-    assert_eq!(mdm["critical"], true, "nothing changed: {mdm}");
+    let mdm = publish(|m, _| m["when_older"] = json!("offer")).await;
+    assert_eq!(mdm["when_older"], "offer", "{mdm}");
+    assert_eq!(mdm["critical"], true, "another choice changed: {mdm}");
     assert_eq!(mdm["forced_version"], 3, "{mdm}");
     let mdm = publish(|m, _| m["critical"] = json!(false)).await;
     assert_eq!(mdm["critical"], false, "{mdm}");

@@ -78,6 +78,7 @@ Lifecycle diagrams by feature: [enrollment and device records](ARCHITECTURE.md#7
 | Guide | What it covers |
 | --- | --- |
 | [The web admin console](docs/WEB-ADMIN.md) | Signing in (single sign-on, local accounts with TOTP or security keys), every console page: devices, policies, groups, apps, enrollment, keys, access, audit |
+| [Listening ports](docs/LISTENING-PORTS.md) | See which programs on Windows and Linux wait for other machines, learn which ports are used, and close the rest |
 | [Admin runbook](docs/ADMIN-RUNBOOK.md) | For the person who runs the server: what to check every day, week, month and year, routine work with a key calendar, and what to do when something goes wrong, from a server that doesn't start to a lost device, a leaked key and a restore |
 | [Ransomware protection](docs/RANSOMWARE-PROTECTION.md) | Stopping programs that destroy files: reporting first, allowed programs, decoy files, cutting a device off, incidents and what to do after an attack |
 | [Antivirus products](docs/ANTIVIRUS.md) | PCs protected by Norton, Kaspersky, ClamAV or another product than Defender: what MyDM shows, the compliance rule, suites with their own firewall, when a product blocks the agent |

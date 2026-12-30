@@ -143,15 +143,20 @@ pub async fn changed(st: &AppState, actor: &str) {
 /// Publishes the choice to groups that don't have it yet: the first-run wizard runs before the
 /// signing keys exist, and its groups (like a demo server's) aren't made through the API.
 pub async fn round(st: &AppState) -> ApiResult<usize> {
+    // CAs an older release revoked: what is blocked now goes out with the rest.
+    crate::codesign_block::block_earlier(st).await?;
     let values = reg::load(&st.pool, st.tenant_id).await?;
-    // Also publishes the code-signing trust when it changed (a root was switched to).
-    if !matches!(from_settings(st, &values), Ok(Some(_)))
+    // Also publishes the code-signing trust and the blocked CAs when they changed (a root was
+    // switched to). With nothing to deliver, only groups that still carry one are looked at: it
+    // ended.
+    let nothing = !matches!(from_settings(st, &values), Ok(Some(_)))
         && crate::codesign::device_trust(st, &values).await?.is_none()
-    {
-        return Ok(0);
-    }
+        && crate::codesign_block::device_block(st).await?.is_none();
     let mut done = 0;
     for g in mdm_db::groups::list(&st.pool, st.tenant_id).await? {
+        if nothing && !agent_settings::carries_trust(st, g.id).await? {
+            continue;
+        }
         if agent_settings::behind(st, g.id, &values).await? {
             agent_settings::sync_group(st, g.id, ACTOR).await?;
             done += 1;

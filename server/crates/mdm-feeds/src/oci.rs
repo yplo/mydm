@@ -188,6 +188,16 @@ pub struct ImageDetails {
     /// When the image says it was made. The maker can write anything here.
     #[serde(default)]
     pub created: Option<DateTime<Utc>>,
+    /// Set once staging downloaded the image for one platform ([`crate::oci_archive`]): the
+    /// digest of its configuration, its ID on a device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_id: Option<String>,
+    /// The platform of that download, `linux/amd64`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
+    /// The digest of that platform's manifest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manifest: Option<String>,
 }
 
 /// One platform an image was built for.
@@ -483,6 +493,32 @@ impl<'a> Repo<'a> {
             .await
     }
 
+    /// A manifest's own bytes with its digest and JSON, for an archive that carries it as it is.
+    /// One asked by digest is checked against it.
+    pub(crate) async fn manifest_raw(&self, reference: &str) -> Result<(String, Vec<u8>, Value)> {
+        let url = self.url(&format!("manifests/{reference}"));
+        let bytes = read_capped(self.ask(false, &url, MANIFESTS).await?, MAX_MANIFEST).await?;
+        let digest = format!("sha256:{}", hex::encode(sha2::Sha256::digest(&bytes)));
+        if is_digest(reference) && reference != digest {
+            return Err(FeedError::Checksum {
+                expected: reference.into(),
+                actual: digest,
+            });
+        }
+        let v =
+            serde_json::from_slice(&bytes).map_err(|e| FeedError::Parse(format!("{url}: {e}")))?;
+        Ok((digest, bytes, v))
+    }
+
+    /// A blob opened for reading in pieces: the caller counts its bytes and checks its digest.
+    pub(crate) async fn open_blob(&self, digest: &str) -> Result<reqwest::Response> {
+        if !is_digest(digest) {
+            return Err(FeedError::Parse(format!("{digest}: not a SHA-256 digest")));
+        }
+        let url = self.url(&format!("blobs/{digest}"));
+        self.ask(false, &url, "*/*").await
+    }
+
     /// A small JSON blob (an image's configuration), checked against its digest.
     pub async fn json_blob(&self, digest: &str) -> Result<Value> {
         if !is_digest(digest) {
@@ -622,7 +658,7 @@ pub async fn versions(
     Ok(out)
 }
 
-fn platform_of(m: &Value) -> Option<String> {
+pub(crate) fn platform_of(m: &Value) -> Option<String> {
     let p = &m["platform"];
     let (os, arch) = (p["os"].as_str()?, p["architecture"].as_str()?);
     // Build attestations are listed as platform "unknown/unknown".
@@ -635,11 +671,10 @@ fn platform_of(m: &Value) -> Option<String> {
     })
 }
 
-/// What one version is: its digest, platforms and what the image says about itself. No layer is
-/// downloaded.
-pub async fn resolve(c: &FeedClient, id: &str, follow: &Follow, version: &str) -> Result<Resolved> {
-    let repo = Repo::new(c, id)?;
-    let (reference, tag) = match follow {
+/// What to ask the registry for a version, and the tag it goes by: a followed tag's version is
+/// its digest, a pattern's is a tag.
+pub(crate) fn reference_of(follow: &Follow, version: &str) -> Result<(String, String)> {
+    Ok(match follow {
         Follow::Tag(t) => (
             version_digest(version)
                 .ok_or_else(|| FeedError::Parse(format!("{version}: no digest in it")))?,
@@ -647,7 +682,14 @@ pub async fn resolve(c: &FeedClient, id: &str, follow: &Follow, version: &str) -
         ),
         Follow::Newest(_) if is_tag(version) => (version.to_string(), version.to_string()),
         Follow::Newest(_) => return Err(FeedError::Parse(format!("{version}: not a tag"))),
-    };
+    })
+}
+
+/// What one version is: its digest, platforms and what the image says about itself. No layer is
+/// downloaded.
+pub async fn resolve(c: &FeedClient, id: &str, follow: &Follow, version: &str) -> Result<Resolved> {
+    let repo = Repo::new(c, id)?;
+    let (reference, tag) = reference_of(follow, version)?;
     let (digest, top) = repo.manifest(&reference).await?;
     let mut platforms: Vec<Platform> = top["manifests"]
         .as_array()
@@ -716,6 +758,7 @@ pub async fn resolve(c: &FeedClient, id: &str, follow: &Follow, version: &str) -
                 .as_str()
                 .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
                 .map(|t| t.with_timezone(&Utc)),
+            ..Default::default()
         }),
         ..Default::default()
     })

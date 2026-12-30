@@ -1,6 +1,8 @@
 <RCC>
   <qresource prefix="/mydm">
     <file>Agent.qml</file>
+    <file>Check.qml</file>
+    <file>CheckLine.qml</file>
     <file>Info.qml</file>
     <file>Store.qml</file>
   </qresource>

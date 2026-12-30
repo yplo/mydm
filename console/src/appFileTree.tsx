@@ -3,7 +3,6 @@
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // On an app's page: its files over all devices as one folder tree, each with the versions devices have and what
 // approves them (docs/design/app-provenance-tracing.md, "Approved files"). The same data as App control's list.
-import { useState } from "react";
 import { FolderTree } from "lucide-react";
 import { useLoad } from "./pages";
 import { Note, Section, Status } from "./ui";
@@ -11,6 +10,7 @@ import { t, tn } from "./i18n";
 import { fileTree, type TreeNode } from "./fileTree";
 import { installedBy, signerText } from "./provenance";
 import { byText, searchFiles, type AppFile, type AppFiles } from "./appFiles";
+import { useKeptText } from "./place";
 
 type Found = AppFile & { path: string };
 
@@ -49,7 +49,7 @@ function Folder({ node, own, checked }: { node: TreeNode<Found>; own: Set<string
 
 export function AppFileTree({ appId }: { appId: string }) {
   const [d, err] = useLoad<AppFiles>(`/apps/${appId}/files`);
-  const [q, setQ] = useState("");
+  const [q, setQ] = useKeptText("appFiles");
   const hits = searchFiles(d?.files ?? [], q).filter((f): f is Found => !!f.path);
   const own = new Set(d?.folders.map((f) => f.path.toLowerCase()));
   return (

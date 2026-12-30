@@ -71,7 +71,9 @@ fn setting_icon(setting_type: &str) -> &'static str {
         | "desktop.driver_package"
         | "freebsd.updates"
         | "mdm.install_plan" => "update",
-        "desktop.ca_certificates" | "windows.code_signing_trust" => "certificate",
+        "desktop.ca_certificates"
+        | "windows.code_signing_trust"
+        | "windows.untrusted_certificates" => "certificate",
         "desktop.password"
         | "desktop.screen_lock"
         | "windows.bitlocker"
@@ -406,7 +408,8 @@ fn status_tab(status: Option<&Status>, now: DateTime<Utc>) -> Tab {
         if let Some(r) = &s.policy_revision {
             rows.push(row("policy", tr("Policy revision"), r.clone()));
         }
-        if s.ui.show_sync_button && !s.syncing {
+        // Also while a round runs: the window then follows that one (`refresh`).
+        if s.ui.show_sync_button {
             buttons.push(Button {
                 action: "sync_now".into(),
                 label: tr("Sync now"),
@@ -625,7 +628,9 @@ fn setting_group(setting_type: &str) -> &'static str {
         | "windows.security_policy"
         | "mdm.agent_protection"
         | "mdm.offline_codes" => "security",
-        "desktop.ca_certificates" | "windows.code_signing_trust" => "certificates",
+        "desktop.ca_certificates"
+        | "windows.code_signing_trust"
+        | "windows.untrusted_certificates" => "certificates",
         "desktop.network"
         | "windows.mapped_drives"
         | "mdm.network_recovery"
@@ -656,6 +661,9 @@ struct AppLine<'a> {
     removed: bool,
     /// The setting the App Store offers it by.
     store_id: Option<&'a str>,
+    /// The setting that installs or upgrades it: the agent's `store_icon` knows its picture by
+    /// this id too (`appstore::required_icon`), so required apps show their own icon.
+    own_id: Option<&'a str>,
     installed: Option<&'a str>,
     /// The version an upgrade is waiting to bring.
     to: Option<&'a str>,
@@ -692,6 +700,7 @@ fn app_sections(s: &Status, attention: &[&SettingStatus], fine: &[&SettingStatus
                     offered: false,
                     removed: false,
                     store_id: None,
+                    own_id: None,
                     installed: None,
                     to: None,
                     state: x.state,
@@ -712,6 +721,16 @@ fn app_sections(s: &Status, attention: &[&SettingStatus], fine: &[&SettingStatus
         if a.want == AppWant::Available {
             l.store_id = Some(&x.id);
         }
+        // The agent knows an upgrade's picture only where the app is (`ONLY_WHERE_INSTALLED`).
+        let known = match a.want {
+            AppWant::Required => true,
+            AppWant::Upgraded => a.installed_version.is_some(),
+            _ => false,
+        };
+        // The setting that installs it wins over one that only upgrades it.
+        if known && (l.own_id.is_none() || a.want == AppWant::Required) {
+            l.own_id = Some(&x.id);
+        }
         l.installed = l.installed.or(a.installed_version.as_deref());
         if a.upgrade && l.to.is_none() {
             l.to = a.version.as_deref();
@@ -727,8 +746,9 @@ fn app_sections(s: &Status, attention: &[&SettingStatus], fine: &[&SettingStatus
         let line = |value: String, t: Tone| Row {
             switch: None,
             icon: Some("app".into()),
-            // Its own picture where the store has it, else the one for apps of its kind.
-            picture: Some(match l.store_id {
+            // Its own picture, by the setting that offers it or else the one that installs it (the
+            // agent falls back to the icon for apps of its kind there); a removed app has none.
+            picture: Some(match l.store_id.or(l.own_id.filter(|_| !l.removed)) {
                 Some(id) => id.to_string(),
                 None => format!("kind:{}", store_icons::picture_for_app(l.name, None).id()),
             }),
@@ -1311,6 +1331,24 @@ mod tests {
                 want("This device", &["Managed apps (old) | OK"]),
             ]
         );
+        // Every app is drawn with its own picture, asked for by the setting that offers or
+        // installs it; only a removed app falls back to the icon for apps of its kind.
+        let pictures: Vec<(String, String)> = tab
+            .sections
+            .iter()
+            .flat_map(|x| &x.rows)
+            .filter_map(|r| Some((r.label.clone(), r.picture.clone()?)))
+            .collect();
+        let picture = |name: &str| {
+            pictures
+                .iter()
+                .find(|(l, _)| l == name)
+                .map(|(_, p)| p.as_str())
+        };
+        assert_eq!(picture("Paint"), Some("a"));
+        assert_eq!(picture("7-Zip"), Some("b"));
+        assert_eq!(picture("GIMP"), Some("e"));
+        assert!(picture("Game").is_some_and(|p| p.starts_with("kind:")));
         assert_eq!(
             tab.headline.as_deref(),
             Some("1 setting is still being applied")

@@ -362,6 +362,10 @@ pub fn named_items<'a>(settings: impl IntoIterator<Item = &'a Setting>) -> Vec<P
             {
                 out.insert(app(Kind::AppUpgrade, text(v, "version")));
             }
+            // A container's image: its version is the tracked image's, under `mdm`.
+            "linux.container_update@1" if hash(&mdm).is_some() => {
+                out.insert(app(Kind::AppUpgrade, text(&mdm, "version")));
+            }
             "android.applications@1" if hash(&mdm).is_some() => {
                 let removing = matches!(
                     v.get("installType").and_then(Value::as_str),

@@ -1,6 +1,6 @@
 # Apps from archives and script packages
 
-**Status:** approved by the owner on 24 Dec 2026. Part 1 (archive apps) is built on the branch `feature/archive-apps`, contract §64; part 2 (script packages) isn't built. Security path: the agent writes programs into Program Files and changes the machine's `PATH` as SYSTEM, and script packages will run an admin's script as SYSTEM or root, so the owner reviews it before it is merged.
+**Status:** approved by the owner on 24 Dec 2026. Part 1 (archive apps) is built and merged, contract §64; part 2 (script packages) isn't built. Security path: the agent writes programs into Program Files and changes the machine's `PATH` as SYSTEM, and script packages will run an admin's script as SYSTEM or root, so the owner reviews it before it is merged.
 
 It replaces the idea of running Chocolatey's own install scripts on devices ("Script fallback" in [App lifecycle and internal app store](app-lifecycle-and-internal-app-store.md)).
 

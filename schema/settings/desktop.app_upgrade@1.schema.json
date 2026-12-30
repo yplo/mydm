@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "mdm:setting/desktop.app_upgrade@1",
-  "title": "Upgrade where installed (Windows and Linux)",
+  "title": "App looked after where installed (Windows and Linux)",
   "description": "Keeps one application up to date only on the devices that already have it: where an older version is installed, the agent installs this package silently, like \"Application\"; where the application isn't installed, nothing happens, and a newer installed version is never downgraded. The package comes from the MDM's content store, usually from a tracked app (App updates), which moves this setting to each approved version. One setting id per application.",
   "x-category": "Apps",
   "x-platforms": [
@@ -174,6 +174,34 @@
       "pattern": "^[a-zA-Z0-9][a-zA-Z0-9+._-]{0,127}$",
       "title": "Package name",
       "description": ".deb and .rpm only: the package's name, e.g. htop, to check and remove it."
+    },
+    "when_older": {
+      "type": "string",
+      "enum": [
+        "update",
+        "offer"
+      ],
+      "default": "update",
+      "title": "When a device has an older version",
+      "description": "Update automatically: the agent installs the approved version by itself, within the update times. People update it: nothing changes by itself; the approved version is shown as an update in the app store on the device, and until the person installs it the older version stays and counts as meeting the policy. Agents older than this setting ignore it and update by themselves.",
+      "x-enum-descriptions": {
+        "update": "Update automatically",
+        "offer": "People update it"
+      }
+    },
+    "when_newer": {
+      "type": "string",
+      "enum": [
+        "restore",
+        "keep"
+      ],
+      "default": "keep",
+      "title": "When a device has a newer version",
+      "description": "Go back: the agent installs the approved version in place of the newer one; some Windows installers refuse that, and the device then reports the app as failed. Keep: the newer version stays and counts as meeting the policy. Agents older than this setting ignore it and keep the newer version.",
+      "x-enum-descriptions": {
+        "restore": "Go back to the approved version",
+        "keep": "Keep the newer version"
+      }
     },
     "mdm": {
       "type": "object",

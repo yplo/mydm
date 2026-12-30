@@ -2,14 +2,15 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! The code-signing and time-stamping certificates in use (docs/design/code-signing.md), shared
-//! by `mdm-api` (signing uploads) and `mdm-device` (the public time-stamping address).
+//! by `mdm-api` (signing uploads) and `mdm-device` (the public time-stamping address). There is one
+//! of each per key family with a code-signing CA (docs/design/rsa-code-signing.md).
 //!
 //! Both are issued by the tenant's active code-signing CA on first use and again when they come
 //! within [`RENEW_BEFORE_DAYS`] of their end, when the CA was replaced, or when the publisher name
 //! changed. Their keys are made on the server and kept wrapped under the KEK.
 
 use mdm_db::codesign::{self as db, SigningCert};
-use mdm_pki::SigningPurpose;
+use mdm_pki::{KeyFamily, SigningPurpose};
 use uuid::Uuid;
 
 /// Replace a signing certificate this long before it ends.
@@ -62,6 +63,8 @@ fn common_name(cert_pem: &str) -> Option<String> {
 /// Why there is no certificate to sign with.
 #[derive(Debug, thiserror::Error)]
 pub enum NotReady {
+    #[error("the {0} code-signing CA is missing, and {1} signatures are no longer trusted: create the CA under Settings, Certificates (role code signing) and have the root sign it")]
+    NoCaLeft(&'static str, &'static str),
     #[error("no code-signing CA yet: create it under Settings, Certificates (role code signing) and have the root sign it")]
     NoCa,
     #[error("the server has no key-encryption key (MDM_KEK)")]
@@ -76,19 +79,52 @@ impl From<sqlx::Error> for NotReady {
     }
 }
 
-/// The certificate for `purpose`, issued first if needed.
+/// The key family new signatures come from: RSA once its code-signing CA is in use, unless the
+/// setting says ECDSA; never the side that is no longer trusted (docs/design/rsa-code-signing.md).
+pub async fn family(
+    pool: &sqlx::PgPool,
+    tenant_id: Uuid,
+    values: &mdm_db::settings::Values,
+) -> sqlx::Result<KeyFamily> {
+    if let Some(s) = db::stopped(pool, tenant_id).await? {
+        return Ok(match s.key_family.as_str() {
+            "ecdsa" => KeyFamily::Rsa,
+            _ => KeyFamily::Ecdsa,
+        });
+    }
+    if values.str("codesign.key_family") == "ecdsa" {
+        return Ok(KeyFamily::Ecdsa);
+    }
+    let rsa = mdm_db::pki::active_in(pool, tenant_id, "code_signing", "rsa").await?;
+    Ok(match rsa {
+        Some(_) => KeyFamily::Rsa,
+        None => KeyFamily::Ecdsa,
+    })
+}
+
+/// The certificate for `purpose` from the CA of `family`, issued first if needed.
+#[allow(clippy::too_many_arguments)]
 pub async fn in_use(
     pool: &sqlx::PgPool,
     kek: Option<&mdm_signer::Kek>,
     tenant_id: Uuid,
     purpose: SigningPurpose,
+    family: KeyFamily,
     publisher: &str,
     actor: &str,
 ) -> Result<InUse, NotReady> {
     let kek = kek.ok_or(NotReady::NoKek)?;
-    let ca = mdm_db::pki::active(pool, tenant_id, "code_signing")
-        .await?
-        .ok_or(NotReady::NoCa)?;
+    let fam = family.as_str();
+    let ca = match mdm_db::pki::active_in(pool, tenant_id, "code_signing", fam).await? {
+        Some(ca) => ca,
+        None => {
+            return Err(match (family, db::stopped(pool, tenant_id).await?) {
+                (KeyFamily::Rsa, Some(_)) => NotReady::NoCaLeft("RSA", "ECDSA"),
+                (KeyFamily::Ecdsa, Some(_)) => NotReady::NoCaLeft("ECDSA", "RSA"),
+                _ => NotReady::NoCa,
+            })
+        }
+    };
     let ca_der = mdm_pki::pem_to_der(ca.cert_pem.as_deref().unwrap_or_default())
         .map_err(|e| anyhow::anyhow!(e))?;
     let name = subject_name(purpose, publisher);
@@ -98,16 +134,24 @@ pub async fn in_use(
             && common_name(&c.cert_pem).as_deref() == Some(name.as_str())
     };
     let mut issued = false;
-    let cert = match db::active(pool, tenant_id, purpose.as_str()).await? {
+    let cert = match db::active(pool, tenant_id, purpose.as_str(), fam).await? {
         Some(c) if fresh(&c) => c,
         _ => {
+            // An RSA key takes seconds: off the request threads, before anything is locked.
+            let key = tokio::task::spawn_blocking(move || mdm_pki::new_signing_key(family))
+                .await
+                .map_err(|e| anyhow::anyhow!(e))?
+                .map_err(|e| anyhow::anyhow!(e))?;
             let mut tx = pool.begin().await?;
             db::lock(&mut tx, tenant_id, purpose.as_str()).await?;
-            let c = match db::active_in(&mut tx, tenant_id, purpose.as_str()).await? {
+            let c = match db::active_in(&mut tx, tenant_id, purpose.as_str(), fam).await? {
                 Some(c) if fresh(&c) => c, // issued meanwhile by another request
                 _ => {
                     issued = true;
-                    issue(&mut tx, kek, tenant_id, &ca, &ca_der, purpose, &name, actor).await?
+                    issue(
+                        &mut tx, kek, tenant_id, &ca, &ca_der, &key, purpose, &name, actor,
+                    )
+                    .await?
                 }
             };
             tx.commit().await?;
@@ -140,6 +184,7 @@ async fn issue(
     tenant_id: Uuid,
     ca: &mdm_db::pki::Ca,
     ca_der: &[u8],
+    key: &mdm_pki::KeyPair,
     purpose: SigningPurpose,
     name: &str,
     actor: &str,
@@ -157,8 +202,9 @@ async fn issue(
         SigningPurpose::CodeSigning => CODE_SIGNING_DAYS,
         SigningPurpose::Timestamping => TIMESTAMPING_DAYS,
     };
-    let (issued, key) = mdm_pki::issue_signing_cert(ca_der, &ca_key, purpose, name, days, &links)
-        .map_err(|e| anyhow::anyhow!(e))?;
+    let (issued, key) =
+        mdm_pki::issue_signing_cert(ca_der, &ca_key, key, purpose, name, days, &links)
+            .map_err(|e| anyhow::anyhow!(e))?;
     let id = Uuid::now_v7();
     let (kid, wrapped) = kek.wrap(&db::key_aad(tenant_id, id), &key);
     let subject = mdm_pki::inspect(&issued.der)
@@ -169,6 +215,7 @@ async fn issue(
         tenant_id,
         id,
         purpose.as_str(),
+        &ca.key_family,
         ca.id,
         &mdm_pki::der_to_pem(&issued.der),
         &issued.sha256,
@@ -187,18 +234,20 @@ async fn issue(
         actor,
         "pki.signing_cert.issue",
         &format!("signing_cert:{id}"),
-        serde_json::json!({"purpose": purpose.as_str(), "subject": subject,
+        serde_json::json!({"purpose": purpose.as_str(), "key_family": ca.key_family, "subject": subject,
             "sha256": issued.sha256, "not_after": issued.not_after}),
     )
     .await?;
     Ok(c)
 }
 
-/// The local time-stamping authority.
+/// The local time-stamping authority of `family`: the same side as the signature it stamps, so that
+/// one doesn't fall with the other.
 pub async fn authority(
     pool: &sqlx::PgPool,
     kek: Option<&mdm_signer::Kek>,
     tenant_id: Uuid,
+    family: KeyFamily,
     publisher: &str,
 ) -> Result<mdm_codesign::tsa::Authority, NotReady> {
     let tsa = in_use(
@@ -206,6 +255,7 @@ pub async fn authority(
         kek,
         tenant_id,
         SigningPurpose::Timestamping,
+        family,
         publisher,
         "system",
     )

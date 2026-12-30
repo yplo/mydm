@@ -9,7 +9,10 @@
 //! - `POST /device/v1/store/requests`: a person on the device asks for one; it waits under App
 //!   store requests in the console. Audited.
 //!
-//! Both answer only when a policy assigned to the device's group sets `mdm.agent_ui@1`
+//! - `POST /device/v1/store/details`: how the apps the device's own policies name are described to
+//!   people (publisher, category, description, website), for those the settings say little about.
+//!
+//! The first two answer only when a policy assigned to the device's group sets `mdm.agent_ui@1`
 //! `store_show_unapproved` (the agent checks its merged policy too) and otherwise `403`. Blocked
 //! packages (the app blocklist) are never listed or requested. Older agents never call these.
 //!
@@ -22,7 +25,8 @@ use crate::{AppState, AuthedDevice};
 use axum::extract::{Query, State};
 use axum::Json;
 use mdm_core::store::{
-    CatalogApp, CatalogPage, RequestState, RequestStatus, StoreRequest, MAX_REASON,
+    shorten, AppDetails, CatalogApp, CatalogPage, DetailsAnswer, DetailsRequest, RequestState,
+    RequestStatus, StoreRequest, MAX_DETAILS, MAX_REASON,
 };
 use mdm_core::store_icons::picture_for_app;
 use mdm_db::feed_packages::{described, listed_names};
@@ -31,7 +35,8 @@ use mdm_feeds::FeedKind;
 use mdm_http::{ApiError, ApiResult};
 use serde::Deserialize;
 use serde_json::json;
-use std::collections::HashMap;
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeSet, HashMap};
 use uuid::Uuid;
 
 /// Open requests one device may hold at once.
@@ -222,7 +227,7 @@ pub async fn catalog(
                 .description
                 .as_ref()
                 .or_else(|| elsewhere.get(&name.to_lowercase()))
-                .map(|d| d.chars().take(500).collect()),
+                .and_then(|d| shorten(d, 500)),
             name,
             feed_id: r.feed_id,
             package_id: r.package_id,
@@ -330,4 +335,71 @@ pub async fn request(
         decided_at: r.decided_at,
         note: r.note,
     }))
+}
+
+/// The catalogue apps (`mdm.app_id`) the settings of a stored policy envelope name.
+fn named_apps(env: serde_json::Value, out: &mut BTreeSet<Uuid>) {
+    let policy = serde_json::from_value::<mdm_core::envelope::Envelope>(env)
+        .ok()
+        .and_then(|e| e.payload_bytes().ok())
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
+    let settings = policy.as_ref().and_then(|p| p["settings"].as_array());
+    out.extend(settings.into_iter().flatten().filter_map(|s| {
+        let id = s.pointer("/value/mdm/app_id")?.as_str()?;
+        id.parse::<Uuid>().ok()
+    }));
+}
+
+/// How apps are described to people, for the device's App Store: only apps named by a policy the
+/// device gets. The others are left out, whether or not they exist.
+pub async fn details(
+    State(st): State<AppState>,
+    AuthedDevice(dev): AuthedDevice,
+    Json(b): Json<DetailsRequest>,
+) -> ApiResult<Json<DetailsAnswer>> {
+    if b.apps.len() > MAX_DETAILS {
+        return Err(ApiError::BadRequest(format!(
+            "at most {MAX_DETAILS} apps at once"
+        )));
+    }
+    let mut out = DetailsAnswer::default();
+    if b.apps.is_empty() {
+        return Ok(Json(out));
+    }
+    let mut named = BTreeSet::new();
+    let device = mdm_db::devices::get(&st.pool, dev.tenant_id, dev.id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    for g in mdm_db::user_groups::policy_groups(&st.pool, dev.tenant_id, &device).await? {
+        for env in mdm_db::policies::assigned_envelopes(&st.pool, dev.tenant_id, g).await? {
+            named_apps(env, &mut named);
+        }
+    }
+    let held: HashMap<Uuid, Option<String>> = b
+        .apps
+        .into_iter()
+        .filter(|a| named.contains(&a.app_id))
+        .map(|a| (a.app_id, a.hash))
+        .collect();
+    let ids: Vec<Uuid> = held.keys().copied().collect();
+    for a in db::app_details(&st.pool, dev.tenant_id, &ids).await? {
+        let mut d = AppDetails {
+            app_id: a.id,
+            hash: String::new(),
+            name: a.name,
+            publisher: a.publisher,
+            category: a.category,
+            description: a.description,
+            website: a.website,
+        }
+        .clean();
+        let text = serde_json::to_vec(&d).map_err(|e| ApiError::Internal(e.into()))?;
+        d.hash = hex::encode(&Sha256::digest(text)[..16]);
+        if held.get(&a.id).and_then(Option::as_ref) == Some(&d.hash) {
+            out.unchanged.push(a.id);
+        } else {
+            out.apps.push(d);
+        }
+    }
+    Ok(Json(out))
 }

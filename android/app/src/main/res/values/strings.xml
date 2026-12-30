@@ -22,7 +22,6 @@
     <string name="status_not_managed">This device isn\'t managed</string>
     <string name="status_enroll_waiting">Enrollment is waiting for a network connection.</string>
     <string name="status_ask_it">Ask your IT department to set it up.</string>
-    <string name="status_syncing">Syncing with your organization…</string>
     <string name="status_checking">Checking this device\'s settings</string>
     <plurals name="status_attention">
         <item quantity="one">%d setting needs attention</item>
@@ -33,7 +32,6 @@
     <string name="status_offline">Can\'t reach the server right now (last sync %s). Your settings stay in force.</string>
     <string name="status_last_sync">Last sync %s</string>
     <string name="sync_now">Sync now</string>
-    <string name="syncing">Syncing…</string>
     <string name="app_store">App store</string>
     <string name="kiosk_device_settings">Device settings</string>
     <string name="section_settings">Settings from your organization</string>
@@ -142,16 +140,18 @@
     <string name="store_none">No apps are offered to this device right now.</string>
     <string name="store_open">Open</string>
     <string name="store_install">Install</string>
+    <string name="store_starting">Starting…</string>
+    <string name="store_downloading">Downloading…</string>
     <string name="store_installing">Installing…</string>
     <string name="store_try_again">Try again</string>
     <string name="store_not_installed">Not installed: %s</string>
     <string name="channel_downloads">Downloads</string>
+    <string name="install_downloading_title">Downloading %1$s</string>
     <string name="install_title">Installing %1$s</string>
     <string name="install_downloading_of">Downloading: %1$s of %2$s</string>
     <string name="install_downloading">Downloading: %1$s</string>
     <string name="install_percent">%1$d %%</string>
     <string name="install_checking">Checking the download</string>
-    <string name="install_running">Running the installer</string>
     <string name="install_done">%1$s is installed</string>
     <string name="install_failed">%1$s didn\'t install</string>
     <string name="install_why_space">not enough free space</string>
@@ -209,6 +209,12 @@
     <string name="store_filter_available">Available (%1$d)</string>
     <string name="store_filter_updates">Updates (%1$d)</string>
     <string name="store_all_categories">All categories</string>
+    <string name="store_no_category">No category</string>
+    <string name="store_category">Category</string>
+    <string name="store_version">Version</string>
+    <string name="store_source">Source</string>
+    <string name="store_package">Package</string>
+    <string name="store_open_website">Open website</string>
     <string name="store_show_unapproved">Show unapproved apps</string>
     <string name="store_unapproved_note">These apps aren\'t approved for this device. You can ask IT for one.</string>
     <string name="store_request">Request</string>
@@ -417,4 +423,22 @@
     <string name="contact_lock_body">This phone is locked because it has not reached your organization since %1$s. Connect it to a known Wi-Fi network, or ask your IT department for an unlock code.</string>
     <string name="contact_lock_retry">Try again</string>
     <string name="setting_mdm_contact_loss">Long time without contact</string>
+    <!-- A check for changes somebody asked for (ui/CheckLine) -->
+    <string name="check_title">Checking for changes…</string>
+    <string name="check_busy">Checking…</string>
+    <string name="check_contacting">Contacting the server…</string>
+    <string name="check_nothing">Checked %s. Nothing new.</string>
+    <plurals name="check_changes">
+        <item quantity="one">Checked %2$s. %1$d change.</item>
+        <item quantity="other">Checked %2$s. %1$d changes.</item>
+    </plurals>
+    <string name="check_again">MyDM looks again as soon as it has finished installing.</string>
+    <string name="check_off">Your organization has turned this off here. MyDM checks for changes by itself.</string>
+    <string name="check_unreachable">Can\'t reach the server right now. Your settings stay enforced and the agent keeps trying.</string>
+    <string name="check_server_busy">The server is busy. MyDM tries again shortly.</string>
+    <string name="check_certificate">The server\'s certificate isn\'t accepted. Check this device\'s date and time, or contact your IT support.</string>
+    <string name="check_refused">The server no longer accepts this device. Contact your IT support.</string>
+    <string name="check_waiting">MyDM is still busy with something else. Try again later.</string>
+    <string name="check_failed">Something went wrong. The agent tries again by itself.</string>
+    <string name="store_refresh">Refresh</string>
 </resources>

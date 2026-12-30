@@ -577,3 +577,74 @@ async fn approvals_last_owner_and_removal(opts: PgPoolOptions, connect: PgConnec
     .await;
     assert_eq!(s, StatusCode::CREATED);
 }
+
+/// The account is just a password: the Owner chooses it, the name is `emergency` by itself, and the
+/// sign-in asks for the password alone.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn a_chosen_password(opts: PgPoolOptions, connect: PgConnectOptions) {
+    let (pool, app) = server(opts, connect).await;
+    let ana = Person::new(&app, "ana", "owner").await;
+    let alone = |p: &str| json!({"emergency": true, "password": p});
+    let login = "/api/v1/auth/login";
+
+    // No emergency account yet: answered like a wrong password.
+    let (s, e) = post(&app, login, None, alone("lantern otter velvet 47")).await;
+    assert_eq!(
+        (s, &e["error"]["code"]),
+        (StatusCode::FORBIDDEN, &json!("invalid_login"))
+    );
+
+    // A weak password is refused before the code is used, so the same code still works after it.
+    let f = ana.factor(&pool).await;
+    let chosen = "Lantern otter-velvet 47";
+    let make = |p: &str, f: &Value| json!({"password": p, "second_factor": f});
+    let (s, e) = post(&app, BG, Some(&ana.token), make("emergency 2026", &f)).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{e}");
+    // A chosen password doesn't replace the Owner's own second factor.
+    let wrong = json!({"kind": "totp", "code": "000000"});
+    let (s, _) = post(&app, BG, Some(&ana.token), make(chosen, &wrong)).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, sheet) = post(&app, BG, Some(&ana.token), make(chosen, &f)).await;
+    assert_eq!(s, StatusCode::CREATED, "{sheet}");
+    assert_eq!(sheet, json!({"username": "emergency", "password": null}));
+
+    // The password alone signs in, however it is typed; the name still works as well.
+    let (s, _) = post(&app, login, None, alone("lantern otter velvet 48")).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    // An Owner's own password doesn't open it.
+    let (s, _) = post(&app, login, None, alone("correct horse battery")).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, l) = post(&app, login, None, alone("LANTERN-OTTER-VELVET-47")).await;
+    assert_eq!((s, &l["break_glass"]), (StatusCode::OK, &json!(true)));
+    sign_in(&app, chosen).await;
+    let o = overview(&app, &ana.token).await;
+    assert_eq!(o["uses"].as_array().unwrap().len(), 1);
+
+    // Replacing it needs another password; a new code each time.
+    let replace = "/api/v1/break-glass/password";
+    let f = ana.factor(&pool).await;
+    let (s, e) = post(&app, replace, Some(&ana.token), make(chosen, &f)).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{e}");
+    let f = ana.factor(&pool).await;
+    let next = "copper meadow 19 violin";
+    let (s, sheet) = post(&app, replace, Some(&ana.token), make(next, &f)).await;
+    assert_eq!((s, &sheet["password"]), (StatusCode::OK, &Value::Null));
+    assert_eq!(password_step(&app, chosen).await.0, StatusCode::FORBIDDEN);
+    sign_in(&app, next).await;
+
+    // The audit log says who made the password, never what it is.
+    let rows: Vec<String> = sqlx::query_scalar(
+        "SELECT detail::text FROM audit_log WHERE action IN
+            ('break_glass.create', 'break_glass.replace_password') ORDER BY id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), 2);
+    for d in rows {
+        assert!(d.contains("\"chosen\""), "{d}");
+        for p in ["lantern", "copper"] {
+            assert!(!d.to_lowercase().contains(p), "{d}");
+        }
+    }
+}

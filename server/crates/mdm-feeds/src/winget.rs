@@ -32,7 +32,8 @@ pub struct Prefs {
     #[serde(default)]
     pub allow_user_scope: bool,
     /// `msi` or `exe`: the installer type to take where a package has both. Anything else, or
-    /// none, takes the MSI. A package with only the other type still gets that one.
+    /// none, takes the MSI. A package with only the other type still gets that one. `portable`
+    /// takes the zip or single program before any installer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub installer: Option<String>,
 }
@@ -121,6 +122,10 @@ fn s(v: &Value) -> Option<String> {
 }
 
 // ---------- installer selection (shared by GitHub and REST) ----------
+
+/// winget's installer type of a program without an installer, and the value of
+/// [`Prefs::installer`] that asks for it.
+pub const PORTABLE: &str = "portable";
 
 const INHERITED: &[&str] = &[
     "InstallerType",
@@ -214,7 +219,9 @@ fn nested_files(i: &Value) -> Vec<(String, Option<String>)> {
 }
 
 /// The installer [`plan`] takes: the preferred processor first, then MSI before EXE (or the other
-/// way round where [`Prefs::installer`] asks for it), then machine scope before none given.
+/// way round where [`Prefs::installer`] asks for it), then machine scope before none given. A
+/// portable program is taken only where no installer fits the same processor, unless `portable`
+/// is asked for; an installer for every processor (`neutral`) fits as well.
 fn choose<'a>(installers: &'a [Value], prefs: &Prefs) -> Option<&'a Value> {
     let scope_ok = |i: &Value| match s(&i["Scope"]).as_deref() {
         // Without an installer the agent decides where it goes: Program Files, for everyone. A
@@ -231,25 +238,45 @@ fn choose<'a>(installers: &'a [Value], prefs: &Prefs) -> Option<&'a Value> {
         _ => 2,
     };
     let exe_first = prefs.installer.as_deref() == Some("exe");
+    let portable_first = prefs.installer.as_deref() == Some(PORTABLE);
     let type_rank = |i: &Value| {
         let (t, _) = effective_type(i);
-        if matches!(t.as_str(), "msi" | "wix") {
+        if t == PORTABLE {
+            if portable_first {
+                -1
+            } else {
+                3
+            }
+        } else if matches!(t.as_str(), "msi" | "wix") {
             i32::from(exe_first)
         } else if matches!(t.as_str(), "exe" | "inno" | "nullsoft" | "burn") {
             i32::from(!exe_first)
-        } else if t == "portable" {
-            2
         } else if matches!(t.as_str(), "msix" | "appx") {
-            3
+            2
         } else {
             4
         }
     };
+    let arch_of = |i: &Value| {
+        s(&i["Architecture"])
+            .unwrap_or_else(|| "neutral".into())
+            .to_ascii_lowercase()
+    };
+    // An installer for every processor goes before a portable program for one.
+    let neutral_installer = !portable_first
+        && prefs
+            .architectures
+            .iter()
+            .any(|a| a.eq_ignore_ascii_case("neutral"))
+        && installers
+            .iter()
+            .any(|i| scope_ok(i) && arch_of(i) == "neutral" && type_rank(i) < 3);
     let mut best: Option<(usize, i32, i32, &Value)> = None;
     for i in installers.iter().filter(|i| scope_ok(i)) {
-        let arch = s(&i["Architecture"])
-            .unwrap_or_else(|| "neutral".into())
-            .to_ascii_lowercase();
+        if neutral_installer && type_rank(i) == 3 {
+            continue;
+        }
+        let arch = arch_of(i);
         let Some(ai) = prefs
             .architectures
             .iter()
@@ -346,6 +373,7 @@ pub fn plan(
         | Format::Alpine
         | Format::Freebsd
         | Format::Chart
+        | Format::Image
         | Format::Unknown => {
             let mut a = split(s(&sw["Silent"]));
             if a.is_empty() {
@@ -479,7 +507,10 @@ pub fn resolve_manifests(
         version: version.into(),
         name,
         publisher: s(&locale["Publisher"]),
-        description: s(&locale["ShortDescription"]).or_else(|| s(&locale["Description"])),
+        description: crate::about::text(
+            s(&locale["ShortDescription"]).as_deref(),
+            s(&locale["Description"]).as_deref(),
+        ),
         installer: plan,
         review,
         script: None,
@@ -945,6 +976,51 @@ ManifestVersion: 1.6.0
         assert_eq!(
             url(json!({"installer": "msi", "architectures": ["x86"]})),
             "https://x/n.exe"
+        );
+    }
+
+    #[test]
+    fn an_installer_goes_before_a_portable_program() {
+        let one = |arch: &str, kind: &str| {
+            format!("- Architecture: {arch}\n  InstallerType: {kind}\n  Scope: machine\n  InstallerUrl: https://x/{arch}-{kind}\n  InstallerSha256: AA\n")
+        };
+        let taken = |list: &[(&str, &str)], want: Option<&str>| {
+            let y: String = list.iter().map(|(a, k)| one(a, k)).collect();
+            let m = parse_yaml(&format!("Commands:\n- x\nInstallers:\n{y}")).unwrap();
+            let prefs = Prefs {
+                installer: want.map(str::to_string),
+                ..Prefs::default()
+            };
+            choose(m["Installers"].as_array().unwrap(), &prefs)
+                .and_then(|i| s(&i["InstallerUrl"]))
+                .unwrap_or_default()
+        };
+        // Whatever the order in the manifest, and before MSIX too.
+        for kind in ["inno", "wix", "msix"] {
+            let both = [("x64", "portable"), ("x64", kind)];
+            assert_eq!(taken(&both, None), format!("https://x/x64-{kind}"));
+        }
+        assert_eq!(
+            taken(&[("x64", "portable"), ("neutral", "wix")], None),
+            "https://x/neutral-wix"
+        );
+        // Only the portable one fits the processor.
+        assert_eq!(
+            taken(&[("x64", "portable"), ("arm64", "wix")], None),
+            "https://x/x64-portable"
+        );
+        assert_eq!(
+            taken(&[("x64", "portable"), ("x86", "wix")], None),
+            "https://x/x64-portable"
+        );
+        // Asked for.
+        assert_eq!(
+            taken(&[("x64", "wix"), ("x64", "portable")], Some(PORTABLE)),
+            "https://x/x64-portable"
+        );
+        assert_eq!(
+            taken(&[("neutral", "wix"), ("x64", "portable")], Some(PORTABLE)),
+            "https://x/x64-portable"
         );
     }
 

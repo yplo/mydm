@@ -16,6 +16,7 @@ use mdm_core::api::{
     InventoryReportResponse, SyncResponse,
 };
 use mdm_core::envelope::TrustStore;
+use mdm_core::local::{RoundError, RoundStep};
 use mdm_core::policy::{Command, CommandStatus, CommandType};
 use mdm_core::secrets::sha256_hex;
 use reqwest::StatusCode;
@@ -50,9 +51,14 @@ pub async fn enroll_with(
     a: EnrollArgs,
     signin: Option<SigninMode>,
 ) -> Result<State> {
-    if store.load()?.is_some() && !a.reenroll {
+    let before = store.load()?;
+    if before.is_some() && !a.reenroll {
         bail!("this device is already enrolled (use --reenroll to replace the enrollment)");
     }
+    // What this agent did on this machine (certificates it added, apps it installed) is a fact of the
+    // machine, not of the enrollment: kept, so that the new enrollment still undoes it when its policy
+    // drops the setting. Without it, an earlier enrollment's roots and blocks stayed for good.
+    let applied = before.map(|old| old.applied).unwrap_or_default();
     let server = a.server.trim_end_matches('/').to_string();
     let https = server.starts_with("https://");
     if !https && !a.allow_http {
@@ -185,7 +191,7 @@ pub async fn enroll_with(
         poll_interval_secs: e.poll_interval_secs.map(u64::from).unwrap_or(300),
         mqtt_port: None,
         report_games: false,
-        applied: Default::default(),
+        applied,
         offline_secret: e.offline_secret,
         inventory_hashes: Default::default(),
         inventory_at: None,
@@ -385,7 +391,12 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
         st.etag = etag;
         r
     };
+    crate::round_status::step(RoundStep::Policy);
+    let held_before = (!out.not_modified).then(|| held_merged(&st, sys.platform()));
     let o = sync::apply(&mut st, &r, sys.platform(), now);
+    let changes = held_before.map_or(0, |b| {
+        crate::round_status::changes(&b, &held_merged(&st, sys.platform()))
+    });
     out.problems = o.problems.clone();
     // The server's root CA is being replaced (contract §50).
     if let Some(Err(e)) = r
@@ -424,6 +435,8 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
     }
     // Keep the seen-command list before acking, so a crash never runs a command twice.
     store.save(&st)?;
+    // The windows and the store read the saved state: whoever asked for this round has the answer.
+    crate::round_status::checked(changes);
     if !acks.is_empty() {
         let sent = send_acks(&client, "/device/v1/acks", acks).await;
         if let Some(p) = erase {
@@ -466,6 +479,10 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
     if let Err(e) = crate::usb_control::sync(&client, &store.dir).await {
         out.problems.push(format!("USB reports: {e:#}"));
     }
+    // Listening ports: which were used and from where (docs/design/listening-ports.md).
+    if let Err(e) = crate::ports::sync(&client, &store.dir).await {
+        out.problems.push(format!("listening ports: {e:#}"));
+    }
     // Ransomware protection: programs stopped or reported since the last round (contract §47).
     if let Err(e) = crate::ransomware::sync(&client, &store.dir).await {
         out.problems.push(format!("ransomware reports: {e:#}"));
@@ -507,12 +524,16 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
         // Driver offers and downloads depend on this PC's hardware: read it once per process.
         crate::drivers::ensure_read(sys, &m);
         crate::fwupd::ensure_read(sys, &m);
+        crate::appstore::without_store(&mut m, sys.platform());
         crate::store_restart::required(&store.dir, sys, &m, &st.applied);
         let marked = crate::appstore::mark(&store.dir, &mut m);
+        crate::appstore::mark_updates(&mut m, &st.applied);
         plugins::applications::components::mark(sys, &mut m, &st.applied);
         plugins::applications::package_set::mark(sys, &mut m);
         // Installers deleted for space come back once their setting needs them (crate::storage).
         crate::storage::settle(&store.dir, &m, &st.last_settings);
+        // What happens to each app, for the store and the tray, until this block ends.
+        let _steps = crate::progress::begin(crate::content::steps(&m));
         let fetched = crate::content::fetch(&client, &store.dir, &m).await;
         out.problems.extend(fetched.problems);
         out.retry_download = fetched.retry_after;
@@ -611,6 +632,9 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
         // USB control: the winning setting, standing enforcement, every device present (§59).
         out.problems
             .extend(crate::usb_control::configure(&store.dir, sys, &m));
+        // Listening ports: list and count them, and close them where the policy says so.
+        out.problems
+            .extend(crate::ports::configure(&store.dir, sys, &m));
         out.problems.extend(crate::ransomware::configure(
             &store.dir, sys, &m, &st.server,
         ));
@@ -707,6 +731,7 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
         });
         out.problems.push(p);
     }
+    crate::round_status::step(RoundStep::Reporting);
     // Offline codes used or refused since the last report (contract §27).
     let offline_events = crate::kiosk_unlock::pending_events(&store.dir);
     let prompt_events = crate::install_prompts::pending_events(&store.dir);
@@ -814,24 +839,32 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
         if let Some(s) = crate::usb_control::inventory(&store.dir) {
             all.insert(mdm_core::usb_control::SECTION.into(), s);
         }
+        crate::ports::take_inventory_due();
+        if let Some(s) = crate::ports::inventory(&store.dir) {
+            all.insert(mdm_core::ports::SECTION.into(), s);
+        }
         crate::inventory::add_games(&mut all, sys, st.report_games, &st.inventory_hashes);
         let mut inv = crate::inventory::changed(all, &st.inventory_hashes);
-        let mut resp = client.post("/device/v1/inventory", &inv).await?;
-        // A server older than the security tools inventory refuses unknown sections with 400:
-        // send the rest again without the newer ones (newer servers ignore unknown sections).
-        if resp.status == reqwest::StatusCode::BAD_REQUEST
-            && crate::inventory::NEWER_SECTIONS
-                .iter()
-                .filter(|n| inv.sections.remove(**n).is_some())
-                .count()
-                > 0
-            && !inv.sections.is_empty()
-        {
-            resp = client.post("/device/v1/inventory", &inv).await?;
+        // Nothing changed since the last one: the server refuses a report without sections (400),
+        // which would fail the round.
+        if !inv.sections.is_empty() {
+            let mut resp = client.post("/device/v1/inventory", &inv).await?;
+            // A server older than the security tools inventory refuses unknown sections with 400:
+            // send the rest again without the newer ones (newer servers ignore unknown sections).
+            if resp.status == reqwest::StatusCode::BAD_REQUEST
+                && crate::inventory::NEWER_SECTIONS
+                    .iter()
+                    .filter(|n| inv.sections.remove(**n).is_some())
+                    .count()
+                    > 0
+                && !inv.sections.is_empty()
+            {
+                resp = client.post("/device/v1/inventory", &inv).await?;
+            }
+            let r: InventoryReportResponse = resp.ok()?.json()?;
+            crate::app_icons::send(&client, &store.dir, &r).await;
+            st.inventory_hashes = r.hashes;
         }
-        let r: InventoryReportResponse = resp.ok()?.json()?;
-        crate::app_icons::send(&client, &store.dir, &r).await;
-        st.inventory_hashes = r.hashes;
         st.inventory_at = Some(now);
         st.inventory_host = host;
         st.accounts_checked_at = Some(now);
@@ -857,27 +890,36 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
             }
         }
     }
-    // A USB device came or went: the section `usb` goes alone, so the console's list of
-    // devices plugged in follows within a round (contract §59.4).
+    // A USB device came or went, or a port was opened or closed: that section goes alone, so the
+    // console follows within a round (contract §59.4).
+    let mut one = std::collections::BTreeMap::new();
     if crate::usb_control::take_inventory_due() {
         if let Some(v) = crate::usb_control::inventory(&store.dir) {
-            let mut one = std::collections::BTreeMap::new();
             one.insert(mdm_core::usb_control::SECTION.to_string(), v);
-            let inv = crate::inventory::changed(one, &st.inventory_hashes);
-            if !inv.sections.is_empty() {
-                match client
-                    .post("/device/v1/inventory", &inv)
-                    .await
-                    .and_then(|r| r.ok())
-                {
-                    Ok(resp) => match resp.json::<InventoryReportResponse>() {
-                        Ok(r) => st.inventory_hashes = r.hashes,
-                        Err(e) => tracing::warn!(error = %format!("{e:#}"), "USB inventory"),
-                    },
-                    // An older server refuses the section (400): the full inventory drops it.
-                    Err(e) => tracing::warn!(error = %format!("{e:#}"), "USB inventory"),
-                }
-            }
+        }
+    }
+    if crate::ports::take_inventory_due() {
+        if let Some(v) = crate::ports::inventory(&store.dir) {
+            one.insert(mdm_core::ports::SECTION.to_string(), v);
+        }
+    }
+    for (name, v) in one {
+        let one = std::collections::BTreeMap::from([(name.clone(), v)]);
+        let inv = crate::inventory::changed(one, &st.inventory_hashes);
+        if inv.sections.is_empty() {
+            continue;
+        }
+        match client
+            .post("/device/v1/inventory", &inv)
+            .await
+            .and_then(|r| r.ok())
+        {
+            Ok(resp) => match resp.json::<InventoryReportResponse>() {
+                Ok(r) => st.inventory_hashes = r.hashes,
+                Err(e) => tracing::warn!(error = %format!("{e:#}"), section = %name, "inventory"),
+            },
+            // An older server refuses the section (400): the full inventory drops it.
+            Err(e) => tracing::warn!(error = %format!("{e:#}"), section = %name, "inventory"),
         }
     }
 
@@ -1463,6 +1505,7 @@ fn unenroll_steps(
         .chain(crate::device_setup::remove_all(dir, sys, keep))
         .chain(crate::app_control::teardown_all(sys))
         .chain(crate::usb_control::teardown_all(dir, sys))
+        .chain(crate::ports::teardown_all(dir, sys))
         .chain(crate::ransomware::teardown_all(sys))
         .chain(crate::store_launcher::forget(sys))
         .collect();
@@ -1557,9 +1600,12 @@ pub fn enforce_offline(
     let mut merged = mdm_core::policy::merge(&refs, &held, sys.platform());
     // Settings the network troubleshooter relaxed stay out until MyDM answers or time is up.
     let relaxed = crate::netcheck::hold_back(&store.dir, &mut merged, Utc::now().timestamp());
+    crate::appstore::without_store(&mut merged, sys.platform());
     let marked = crate::appstore::mark(&store.dir, &mut merged);
+    crate::appstore::mark_updates(&mut merged, &st.applied);
     plugins::applications::components::mark(sys, &mut merged, &st.applied);
     plugins::applications::package_set::mark(sys, &mut merged);
+    let _steps = crate::progress::begin(crate::content::steps(&merged));
     crate::content::attach(&store.dir, &mut merged);
     crate::appstore::starting(
         &store.dir,
@@ -1645,6 +1691,9 @@ pub fn enforce_offline(
     for p in crate::usb_control::configure(&store.dir, sys, &merged) {
         tracing::warn!(problem = %p, "USB control");
     }
+    for p in crate::ports::configure(&store.dir, sys, &merged) {
+        tracing::warn!(problem = %p, "listening ports");
+    }
     for p in crate::ransomware::configure(&store.dir, sys, &merged, &st.server) {
         tracing::warn!(problem = %p, "ransomware protection");
     }
@@ -1672,6 +1721,7 @@ pub fn enforce_offline(
 pub async fn run(store: &Store, sys: &dyn Sys) -> Result<()> {
     let plugins = plugins::all();
     let mut failures: u32 = 0;
+    let mut was_busy = false;
     // MQTT push wakes the loop early; it only nudges, the round verifies everything.
     let nudge = std::sync::Arc::new(tokio::sync::Notify::new());
     // A new network ends the wait after a failed round, and moves the push connection over.
@@ -1808,9 +1858,24 @@ pub async fn run(store: &Store, sys: &dyn Sys) -> Result<()> {
             }
             local.network_check_done();
         }
+        crate::round_status::begin();
         local.set_syncing(true);
         networks.borrow_and_update();
         let result = round(store, sys, &plugins).await;
+        match &result {
+            // Only the recovery path answered: the policy wasn't read.
+            Ok(r) if r.recovery_only => {
+                let again = matches!(store.load(), Ok(Some(s)) if s.reenroll_since.is_some());
+                crate::round_status::failed(if again {
+                    RoundError::Reenroll
+                } else {
+                    RoundError::Refused
+                });
+            }
+            Ok(_) => {}
+            Err(e) => crate::round_status::failed(crate::round_status::kind(e)),
+        }
+        crate::round_status::end();
         local.set_syncing(false);
         // Whether the server couldn't be reached, so that a new network is worth a try.
         let mut unreached = false;
@@ -1837,7 +1902,9 @@ pub async fn run(store: &Store, sys: &dyn Sys) -> Result<()> {
                 next_wait(&r, unit_random())
             }
             Err(e) => {
-                failures += 1;
+                let busy = net::busy_in(&e);
+                failures = mdm_core::backoff::count(failures, was_busy, busy.is_some());
+                was_busy = busy.is_some();
                 tracing::warn!(error = %format!("{e:#}"), failures, "sync failed");
                 let lock = store.lock();
                 if let (Ok(_), Ok(Some(mut st))) = (&lock, store.load()) {
@@ -1874,7 +1941,7 @@ pub async fn run(store: &Store, sys: &dyn Sys) -> Result<()> {
                 let wait = backoff(n.backoff_start_secs, n.backoff_cap_secs.min(900), failures);
                 // A busy server (503/429 with Retry-After) names the earliest retry: wait at
                 // least that, spread out, but no longer than the shared limit (contract §37).
-                match net::busy_in(&e) {
+                match busy {
                     Some(b) => mdm_core::backoff::after_busy(b.secs, wait, unit_random()),
                     None => {
                         unreached = true;

@@ -9,6 +9,7 @@ image to the one that carries the agent packages, see
 **Contents**
 
 - [Next release (not released yet)](#next-release-not-released-yet)
+- [26.12.31](#261231)
 - [26.12.29](#261229)
 - [26.12.28](#261228)
 - [26.12.27](#261227)
@@ -26,6 +27,98 @@ image to the one that carries the agent packages, see
 ## Next release (not released yet)
 
 Nothing yet.
+
+## 26.12.31
+
+- **Four questions for every app in a policy** ([guide](WEB-ADMIN.md#what-happens-with-an-app-on-devices), contract §81). **Upgrade where installed**, **Install everywhere** and **Offer in the app store** are now the answers **Do nothing**, **Install it automatically** and **Offer it in the app store** to "When a device doesn't have the app". New beside them: what happens with an older version, with a newer version, and when someone uninstalls the app. The same questions hold for Windows, Linux, FreeBSD and Android. Migration `20270108000100_app_version_choices` adds one column.
+  - **Runs by itself:** the migration. **Policies you have keep doing exactly what they do now**: nothing is signed again, and an app without a choice follows its first answer as before. For example an app that was installed everywhere is still updated automatically, put back to the approved version on Windows and Linux, and installed again when someone removes it.
+  - **By hand:** nothing. Choose on the policy's page, for one app or several at once, if you want something else.
+  - **Android:** **Do nothing** is new there: only devices that have the app are looked after, and the app store doesn't show it on the others. Going back to an approved version is new too. It deletes the app's data on the device, so it needs a tick, which the audit log records. Android still keeps newer versions until you choose that.
+  - **Older agents** ignore the choices and stay compliant. They do what the first answer does by itself: they update an app you left to people, put a newer version back on Windows and Linux or keep it on Android, and don't block uninstalling on Windows, Linux and FreeBSD. An older Android agent offers an app set to **Do nothing** in its app store. Update the agents before you rely on a choice.
+  - **The policy page** has one list, **Apps and settings**, instead of three. Pending apps can be changed there like any other.
+  - **Versions like `2026-12-15`** (Sysinternals Suite) were taken for a pre-release and waited for ever. They go through the quarantine like other versions now (fix).
+  - **API clients:** `add-to-policy` takes `when_older`, `when_newer`, `when_uninstalled` and `android_data_loss`, all optional. A policy with an Android app that goes back without the confirmation is refused with `400`. `mydmctl` has the same as options.
+  - **A policy without a change can't be signed as a new version** any more, and says so. A renamed policy, app details that changed or a newer base policy count as changes. **Scripts** that publish the same file on every run now get `409`: ask `GET /api/v1/policies/{id}/unpublished` first, or treat it as nothing to do.
+  - **Rolling back:** the older server keeps the choices in its policies and sends them on, but doesn't show them, and updated agents go on following them. Set such apps back to the usual answers first.
+
+- **Windows refuses what a revoked certificate authority signed** ([guide](WEB-ADMIN.md#blocking-a-revoked-ca), contract §82). Migration `20270106000100` (three optional columns), new setting type `windows.untrusted_certificates@1`, published by the server in each group's `Settings: <group>` policy.
+  - **Runs by itself:** if you ever revoked an intermediate CA as compromised and no policy uses a file it signed, Windows devices block it at their next sync. Without such a CA nothing changes.
+  - **By hand, only if the upgrade check names a revoked CA:** policies still use files it signed. Under **Settings → Certificate authorities**, open **Blocking** in its row, sign the files again, then block it.
+  - **Older agents:** report the setting as *unsupported*, which counts as compliant, and go on accepting those signatures until they are updated.
+  - **Rolling back:** the older server publishes the policies without the setting, and the agents take the certificates out again.
+
+- **RSA 4096 code signing beside ECDSA** ([guide](WEB-ADMIN.md#rsa-and-ecdsa-signatures), [design](design/rsa-code-signing.md)). MyDM can sign uploaded programs with RSA as well, and Windows devices can stop trusting either kind of signature. Migration `20270105000100` adds a column to `signing_certs` and the tables `codesign_stopped` and `replaced_signed_copies`. New setting `codesign.key_family`, no variable, secret or port.
+  - **Runs by itself:** the migration. Nothing is signed differently until an RSA code-signing CA is in use.
+  - **By hand, if you want RSA signatures:** create an intermediate for **Code signing** with key **RSA 4096**, sign it with the RSA root and upload it. From then on new files get RSA signatures; files signed before keep theirs. A server set up before 26.12.17 needs an RSA root first.
+  - **Older agents:** trust both kinds and drop a root like current ones. In App Control they keep rules for a signer that is no longer trusted until their policy changes.
+  - **Rolling back:** first press **Trust again** if you stopped trusting a kind, because the older server doesn't know about it and puts both roots back. Files signed with RSA stay valid. The older server goes back to signing with ECDSA.
+
+- **Listening ports are listed, and can be closed** ([guide](LISTENING-PORTS.md), contract §79). New page **Security → Listening ports**, setting type `desktop.port_exceptions@1`, settings `ports.hardening` and `ports.training_days`, device route `POST /device/v1/ports/observations`. Migration `20270102000100_listening_ports` adds the tables `device_ports` and `port_observations`.
+  - **Runs by itself:** with the agent's update, Windows 10 and 11, Windows Server and Linux devices list their open ports and record which are used. **Nothing is closed.** For the recording, Linux devices get an nftables table `inet mydm_ports` that lets everything pass, and Windows devices write the Windows firewall's log. To record nothing, set **Settings → Listening ports → Incoming ports** to **Off** before you update the agents.
+  - **By hand, when you want ports closed:** let a group train for about two weeks, check the proposed exceptions, publish them, and turn closing on for that group. Closed devices don't answer ping without an exception.
+  - **Policies with a Firewall setting** stay as they are. Their inbound allow rules count as exceptions once closing is on.
+  - **Older agents:** report no ports and close none. They report port exceptions as *unsupported*, which counts as compliant.
+  - **Rolling back:** first open closed groups again (**Open the ports again**) and wait for their check-in, because an older agent doesn't know MyDM's rules and leaves them in place. If you forgot: on Linux run `nft delete table inet mydm_ports`; on Windows run `Remove-NetFirewallRule -PolicyStore localhost -Group 'MyDM listening ports'` and `Set-NetFirewallProfile -All -PolicyStore localhost -DefaultInboundAction NotConfigured -AllowLocalFirewallRules NotConfigured`, then `gpupdate /target:computer`. An older server ignores the new tables.
+
+- **Revoking a code-signing CA as compromised** (security fix, [design](design/code-signing.md)). Until now the CA was revoked, but the certificates it had issued stayed trusted publishers on Windows devices, and a file it had signed was handed out with the old signature when it was uploaded again. Now both end with the CA. Migration `20270103000100` does this for CAs revoked before the update.
+  - **Runs by itself:** the migration; groups get their new Settings policy within a minute or so, and devices drop the certificates with their next round.
+  - **By hand:** only if you revoked a code-signing CA as compromised before: upload the files it signed again and put the new copies in their policies. Existing policies keep the file they name.
+  - **Rolling back:** the certificates stay revoked, which the older server understands.
+
+- **Containers updated to approved images** ([guide](CONTAINER-HOSTS.md#updating-containers)). New setting type `linux.container_update@1`. A tracked image (feed kind `oci`) that an admin manages for a container now has its approved versions downloaded by staging as an image file. No migration, variable, secret or port.
+  - **Runs by itself:** nothing changes on devices until an admin uses **Manage**. Tracked images keep being watched only, as before.
+  - **By hand:** nothing. Staging needs room for one image file per approved version and platform; old versions are cleaned up like other apps' files.
+  - **Older agents:** report the setting `unsupported` (compliant); **Manage** is offered only for devices whose agent can do it.
+  - **Rolling back:** the older release ignores the files' new kind and shows the versions as tracked only. Containers stay as they were last updated.
+
+- **The emergency account is just a password** ([guide](WEB-ADMIN.md#the-emergency-account-owner)). You can choose its password (at least 16 characters) or let the console make one, and the sign-in page has **Use the emergency password**, without a username. The password can be saved as a file when it is made, and the sign-in page reads that file. Where the console asks you to confirm it's you, it shows only what your account has, and sets up an authenticator app there if it has nothing. No migration, variable, secret or port.
+  - **Runs by itself:** an emergency account you made before keeps its name and password.
+  - **By hand:** nothing.
+  - **API clients:** `POST /api/v1/break-glass` and `/break-glass/password` take an optional `password`; the answer's `password` is then `null`. `username` became optional. `POST /api/v1/auth/login` takes `emergency: true` instead of a username.
+  - **Rolling back:** the account and a chosen password keep working; sign in with the username on the sheet then.
+
+- **Devices come back sooner after a server outage** (fix). A device that was turned away by a busy server waited up to 15 minutes by its own count, although the server asked for 2, and many devices came back in the same second.
+  - **Runs by itself:** with the agent's update. Older agents keep the longer waits.
+  - **By hand:** nothing.
+  - **Rolling back:** the older agent waits as before.
+
+- **Versions waiting for approval are listed by app** ([guide](WEB-ADMIN.md#app-updates)). Nothing to do. An app from several feeds is one row that opens to each feed's version; page numbers count apps. **Approve** takes only what is ready unless you also tick the versions in quarantine or in need of review. A version the malware scan rejected can be approved only on the app's own page (**Approve anyway**), no longer from this list. The API is unchanged without the new parameters `by=app` and `release_in_use=true` of `GET /api/v1/app-updates/versions`.
+
+- **Portable versions are hidden when the app has an installer version** ([guide](APP-STORE.md#portable-versions)). The package lists and suggestions under **Apps → Add apps** leave them out until you tick **Show portable versions**. No migration, variable, secret or port.
+  - **Runs by itself:** apps you already track as portable stay in sight, keep updating and stay portable. A newly tracked winget package that has both an installer (MSIX included) and a portable version gets the installer.
+  - **By hand:** nothing. To move a tracked app to its installer, choose **MSI** or **EXE** under **Rules** on its page.
+  - **API clients:** the lists are unchanged unless asked with `hide_portable=true`.
+  - **Rolling back:** the older server takes the MSI, then the EXE, for an app that was kept portable, for versions not approved yet.
+
+- **The console's and the download port can stay on the server itself** ([guide](PORTS.md#keep-the-plain-http-ports-to-the-server-itself)): new optional variables `MDM_PUBLISH_CONSOLE` and `MDM_PUBLISH_HTTP` in `deploy/compose.yml`.
+  - **By hand, if you use a reverse proxy on the same host:** replace your `compose.yml` with this release's and set them. Without them both ports are published as before.
+
+- **The console stays where you were when you refresh** ([guide](WEB-ADMIN.md#pages)): the page of a list, the tab, filters, searches and the part of a policy. No migration, variable, secret or port.
+  - **Runs by itself:** everything. Old links and bookmarks keep working.
+  - **By hand:** nothing.
+  - **Rolling back:** nothing to do.
+
+- **A slow server is no longer reported as down.** The console shows that it is loading and waits, instead of covering the page and reloading it; what you typed stays. No migration, variable, secret or port.
+  - **Runs by itself:** everything. A console tab that is open during the upgrade needs one reload to get this.
+  - **By hand:** nothing.
+  - **Rolling back:** nothing to do.
+
+- **A busy server keeps answering instead of saying it is down.** While the admin API answers late, requests wait for it. Until now one check that took more than two seconds made the server refuse everything with `503` until the next good one. No migration, variable, secret or port.
+  - **Runs by itself:** requests are refused only when the API's process has gone or it has been silent for 30 seconds. `/system/v1/status` then says `degraded` as before, only later for an API that hangs.
+  - **By hand:** nothing. If a monitor or a proxy in front of MyDM gives up after a few seconds, it now sees a slow answer where it used to see a `503`.
+  - **Rolling back:** nothing to do.
+
+- **The download service (`mdm-staging`) needs less memory.** It kept the whole package list of every Linux, FreeBSD and F-Droid feed in memory, together about 1.2 GB with all default feeds. Now it keeps only the lists of feeds with a tracked app. No migration, variable, secret or port.
+  - **Runs by itself:** from the first start. While it reads all feeds for the first time it still needs a few hundred MB for a short time.
+  - **By hand:** nothing. A search that asks a Linux feed directly, or the first look at what an app from an untracked feed needs, can take some seconds longer, because the list is downloaded again.
+  - **Rolling back:** nothing to do.
+
+- **Whole descriptions in the App Store** ([guide](APP-STORE.md#what-users-see), contract §25). Runs by itself: migration `20270107000100` makes staging fetch the descriptions of apps followed in a feed once more at its next check, because they were cut before. Descriptions you wrote yourself stay. Policies needn't be published again, but devices show the new details only with the new agent. Older agents go on as before. Rolling back needs nothing.
+
+- **A recovery kit from key files made on the command line** ([guide](WEB-ADMIN.md#certificate-authorities)). `mydmctl keytool kit-make` makes a recovery kit from the files of `root-new`, `ca-root-new`, `ca-root-next` and `release-key-new`, so the console can sign certificate authorities in the browser on these servers too. No migration, variable, secret or port.
+  - **Runs by itself:** the console now says which server a kit was made for when it doesn't fit. `mydmctl keytool` gives new private files to your own account alone; files made before keep the rights they have.
+  - **By hand:** nothing. Make a kit if this server's root CA was made with `mydmctl` and you want to sign in the browser.
+  - **Rolling back:** older servers and `mydmctl` open these kits as well.
 
 ## 26.12.29
 
@@ -338,7 +431,7 @@ Nothing yet.
   - **By hand, if you want it:** let your existing apps follow the setting under **Settings → App updates → Apps with their own approval rule** (all at once, or untick some), or with `mydmctl apps follow-approval --all`.
   - **Rolling back:** each app keeps the rule it has at that moment, and the older server copies the setting to new apps only.
 
-- **A policy shows its pending apps at once** ([guide](WEB-ADMIN.md#apps)). An app added to a policy before any of its versions was approved was listed only in **Apps in this policy**, after the others, while the rest of the page said the policy had no settings. It is now first in that list, among the settings of the next version and under **Pending apps** in the page's side list, with what it waits for and, as was missing before, when its quarantine ends. **All policies** counts them. An app's rule for new versions is plain text now ("New versions: you approve them") instead of a ticked label, and **Add by package ID** follows the server's **Approval** setting unless another is picked.
+- **A policy shows its pending apps at once** ([guide](WEB-ADMIN.md#apps)). An app added to a policy before any of its versions was approved was listed only in **Apps in this policy** (now **Apps and settings**), after the others, while the rest of the page said the policy had no settings. It is now first in that list, among the settings of the next version and under **Pending apps** in the page's side list, with what it waits for and, as was missing before, when its quarantine ends. **All policies** counts them. An app's rule for new versions is plain text now ("New versions: you approve them") instead of a ticked label, and **Add by package ID** follows the server's **Approval** setting unless another is picked.
   - **Runs by itself:** with the server's update, also for apps added before. Devices still get only approved versions.
   - **By hand:** nothing.
   - **Rolling back:** the older console lists them only in **Apps in this policy**.

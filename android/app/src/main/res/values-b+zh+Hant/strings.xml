@@ -7,7 +7,6 @@
     <string name="status_not_managed">此裝置未受管理</string>
     <string name="status_enroll_waiting">註冊正在等待網路連線。</string>
     <string name="status_ask_it">請聯絡 IT 部門進行設定。</string>
-    <string name="status_syncing">正在與您的組織同步…</string>
     <string name="status_checking">正在檢查此裝置的設定</string>
     <plurals name="status_attention">
         <item quantity="other">%d 項設定需要處理</item>
@@ -17,7 +16,6 @@
     <string name="status_offline">目前無法連線至伺服器（上次同步：%s）。您的設定仍然有效。</string>
     <string name="status_last_sync">上次同步：%s</string>
     <string name="sync_now">立即同步</string>
-    <string name="syncing">正在同步…</string>
     <string name="app_store">應用程式商店</string>
     <string name="kiosk_device_settings">裝置設定</string>
     <string name="section_settings">來自您組織的設定</string>
@@ -110,16 +108,18 @@
     <string name="store_none">目前沒有為此裝置提供應用程式。</string>
     <string name="store_open">開啟</string>
     <string name="store_install">安裝</string>
+    <string name="store_starting">正在開始…</string>
+    <string name="store_downloading">正在下載…</string>
     <string name="store_installing">正在安裝…</string>
     <string name="store_try_again">重試</string>
     <string name="store_not_installed">未安裝：%s</string>
     <string name="channel_downloads">下載</string>
+    <string name="install_downloading_title">正在下載 %1$s</string>
     <string name="install_title">正在安裝 %1$s</string>
     <string name="install_downloading_of">正在下載：%1$s / %2$s</string>
     <string name="install_downloading">正在下載：%1$s</string>
     <string name="install_percent">%1$d%%</string>
     <string name="install_checking">正在檢查下載的檔案</string>
-    <string name="install_running">正在執行安裝程式</string>
     <string name="install_done">%1$s 已安裝</string>
     <string name="install_failed">%1$s 未能安裝</string>
     <string name="install_why_space">可用空間不足</string>
@@ -176,6 +176,12 @@
     <string name="store_filter_available">可安裝 (%1$d)</string>
     <string name="store_filter_updates">更新 (%1$d)</string>
     <string name="store_all_categories">所有類別</string>
+    <string name="store_no_category">無類別</string>
+    <string name="store_category">類別</string>
+    <string name="store_version">版本</string>
+    <string name="store_source">來源</string>
+    <string name="store_package">套件</string>
+    <string name="store_open_website">開啟網站</string>
     <string name="store_show_unapproved">顯示未核准的應用程式</string>
     <string name="store_unapproved_note">這些應用程式未獲准在此裝置上使用。您可以向 IT 申請。</string>
     <string name="store_request">申請</string>
@@ -378,4 +384,21 @@
     <string name="contact_lock_body">此手機自 %1$s 起未能連線到您的組織，因此已鎖定。請連線到已知的 Wi-Fi，或向 IT 部門索取解鎖碼。</string>
     <string name="contact_lock_retry">重試</string>
     <string name="setting_mdm_contact_loss">長時間失去聯繫</string>
+    <!-- A check for changes somebody asked for (ui/CheckLine) -->
+    <string name="check_title">正在檢查變更…</string>
+    <string name="check_busy">正在檢查…</string>
+    <string name="check_contacting">正在連線至伺服器…</string>
+    <string name="check_nothing">已檢查：%s。沒有新內容。</string>
+    <plurals name="check_changes">
+        <item quantity="other">已檢查：%2$s。%1$d 項變更。</item>
+    </plurals>
+    <string name="check_again">安裝完成後，MyDM 會再次檢查。</string>
+    <string name="check_off">您的組織已在此處關閉此功能。MyDM 會自動檢查變更。</string>
+    <string name="check_unreachable">目前無法連線至伺服器。您的設定仍然有效，代理程式會持續重試。</string>
+    <string name="check_server_busy">伺服器忙碌中。MyDM 很快會重試。</string>
+    <string name="check_certificate">伺服器的憑證未被接受。請檢查此裝置的日期和時間，或聯絡 IT 支援。</string>
+    <string name="check_refused">伺服器不再接受此裝置。請聯絡 IT 支援。</string>
+    <string name="check_waiting">MyDM 仍在處理其他作業。請稍後再試。</string>
+    <string name="check_failed">發生問題。代理程式會自動重試。</string>
+    <string name="store_refresh">重新整理</string>
 </resources>

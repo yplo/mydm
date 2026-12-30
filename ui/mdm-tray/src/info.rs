@@ -32,13 +32,12 @@ pub fn tab_index(info: &Info, id: &str) -> usize {
     info.tabs.iter().position(|t| t.id == id).unwrap_or(0)
 }
 
-/// Ask the agent for a sync round (the Status tab's **Sync now**).
-pub fn sync_now() {
-    if let Ok(mut c) = mdm_ui_core::Client::connect() {
-        let _ = c.sync_now();
-    }
+/// **Sync now** of the Status tab and **Refresh** of the store: a check whose window follows it
+/// with `mdm_ui_core::refresh::current`.
+pub fn check() -> mdm_ui_core::refresh::Look {
     // Settings sync may just have been opened: start its watcher without waiting.
     std::thread::spawn(crate::sync_runner::check);
+    mdm_ui_core::refresh::start()
 }
 
 /// A switch of the settings sync tab (`choose:<part>:on|off[:here]`): runs

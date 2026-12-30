@@ -355,9 +355,9 @@ fn open_root(root: &RootCaFile) -> Result<Opened> {
     })
 }
 
-/// Checks that a root CA file's certificate and key belong together.
-pub(crate) fn check_key(root: &RootCaFile) -> Result<()> {
-    open_root(root).map(|_| ())
+/// Checks that a root CA file's certificate and key belong together; returns the key's type.
+pub(crate) fn check_key(root: &RootCaFile) -> Result<KeyType> {
+    open_root(root).map(|o| o.key_type)
 }
 
 /// Checks that a root CA made elsewhere can be this server's root: what [`check_key`] checks, that

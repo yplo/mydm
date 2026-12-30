@@ -4,16 +4,17 @@
 // App updates: feeds (Chocolatey/NuGet, winget, apt repositories), tracked apps, versions in quarantine, approval and
 // rollout per group (PLAN.md, "Upstream updates: quarantine, then automatic or manual approval").
 import { DurationInput, formatDuration } from "./duration";
-import { useEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Ban, ClipboardList, CircleAlert, FileCode2, Gavel, Trash2, Hourglass, ListFilter, Plus, RefreshCw, Rss, Save, Send, ShieldCheck, Undo2, Users, Zap } from "lucide-react";
+import { Fragment, useEffect, useRef, useState } from "react";
+import { ArrowDown, ArrowUp, Ban, ChevronDown, ChevronRight, ClipboardList, CircleAlert, FileCode2, Gavel, Trash2, Hourglass, ListFilter, Plus, RefreshCw, Rss, Save, Send, ShieldCheck, Undo2, Users, Zap } from "lucide-react";
 import { api } from "./api";
 import { AppIcon } from "./appIcon";
 import { ruleName, ruleOf } from "./approvalFollow";
 import { type InstalledVersion, OnDevices } from "./onDevices";
+import { unconfirmed, type AppChoices } from "./appChoices";
 import { canLeave, ModeChoice } from "./policyAppRow";
 import { fail, Msg, useLoad, type Flash } from "./pages";
-import { Empty, InnerLink, Note, ObjLink, platformLabel, Section, Status } from "./ui";
-import { fmtDateTime, t, tj, tn } from "./i18n";
+import { Empty, InnerLink, Note, ObjLink, PlatformIcon, platformLabel, Section, Status } from "./ui";
+import { fmtDate, fmtDateTime, fmtNumber, t, tj, tn } from "./i18n";
 import { formChanges } from "./changes";
 import { ReleaseNotes } from "./releaseNotes";
 import { SaveBar } from "./saveBar";
@@ -22,8 +23,11 @@ import { Pager } from "./pager";
 import { JsonToggle, Paged, usePageSize } from "./readable";
 import { pickRows, SelectionBar, type Picked } from "./selection";
 import { batches, coveredBy } from "./versionDecision";
+import { DecideDialog, newerText } from "./versionDecisionDialog";
+import { distinct, stateCounts, upstreamVersions, versionGroups, type VersionGroup } from "./versionGroups";
 import { isGuestTools } from "./virtualMachines";
 import { KnownMultiPicker } from "./knownPicker";
+import { useKeptFilters, useKeptOffset, useLastPage } from "./place";
 
 export interface Feed {
   id: string;
@@ -135,6 +139,8 @@ export interface Source {
   last_poll_at?: string;
   last_error?: string;
   approved_version?: string;
+  /** Its versions are a zip file or a single program, without an installer. */
+  portable?: boolean;
   pending: number;
   /** Approved versions the nightly cleanup keeps besides the current one; null = server setting. */
   keep_previous_approved?: number | null;
@@ -276,7 +282,10 @@ export const isMsix = (value?: Record<string, unknown>) => typeof value?.package
 
 /** The setting type a tracked app's versions go into policies as. */
 export const settingTypeOf = (kind: string, value?: Record<string, unknown>) =>
-  isArchive(value) ? "windows.archive_app@1" : isMsix(value) ? "windows.msix_app@1" : ({ fdroid: "android.applications@1", alpine: "linux.apk_package@1", freebsd: "freebsd.pkg_package@1", helm: "linux.helm_release@1" })[kind] ?? "desktop.applications@1"; // i18n-ignore
+  isArchive(value) ? "windows.archive_app@1" : isMsix(value) ? "windows.msix_app@1" : ({ fdroid: "android.applications@1", alpine: "linux.apk_package@1", freebsd: "freebsd.pkg_package@1", helm: "linux.helm_release@1", oci: "linux.container_update@1" })[kind] ?? "desktop.applications@1"; // i18n-ignore
+
+/** The platform a feed's packages are for. */
+export const feedPlatform = (kind: string) => ({ fdroid: "android", freebsd: "freebsd", alpine: "linux", apt: "linux", yum: "linux", rpm: "linux", helm: "linux" })[kind] ?? "windows"; // i18n-ignore
 
 /** Feeds whose packages only go into policies to install: no app store and no upgrade-only setting. */
 export const installOnlyKind = (kind?: string) => kind === "alpine" || kind === "freebsd";
@@ -1199,7 +1208,7 @@ export function AppUpdateDetail({ id, embedded, go }: { id: string; embedded?: b
   if (err) return <Note tone="bad">{err}</Note>;
   if (!d) return null;
   const s = d.source;
-  const base = { ...s, approval: s.approval_follows ? "default" : s.approval, display_name: (s.prefs.display_name as string) ?? "", version_source: (s.prefs.version_source as string) ?? "", installer: s.prefs.installer === "exe" ? "exe" : "", abis: (s.prefs.abis as string[] | undefined) ?? ABIS };
+  const base = { ...s, approval: s.approval_follows ? "default" : s.approval, display_name: (s.prefs.display_name as string) ?? "", version_source: (s.prefs.version_source as string) ?? "", installer: (s.prefs.installer as string | undefined) ?? (s.portable ? "portable" : "msi"), abis: (s.prefs.abis as string[] | undefined) ?? ABIS };
   const e = edit ?? base;
   const followed = d.approval_default ? t("Server setting (now: {rule})", { rule: ruleName(d.approval_default) }) : t("Server setting");
   const changes = formChanges<typeof e>(base, e, {
@@ -1218,16 +1227,18 @@ export function AppUpdateDetail({ id, embedded, go }: { id: string; embedded?: b
       label: t("Installed version comes from (EXE)"),
       text: (v) => (v === "display" ? t("The source's Apps-and-features version") : v === "file" ? t("The installer file's version") : v === "upstream" ? t("The package version") : t("Best guess")),
     },
-    installer: { label: t("Installer type, where the package has both"), text: (v) => (v === "exe" ? "EXE" : "MSI") }, // i18n-ignore
+    installer: { label: t("Installer type, where the package has both"), text: (v) => (v === "portable" ? t("Portable (no installer)") : v === "exe" ? "EXE" : "MSI") }, // i18n-ignore
     include_prerelease: t("Include pre-release versions"),
     sync_details: { label: t("Take the icon and description from the feed (untick to keep your own)"), text: (v) => (v === false ? t("No") : t("Yes")) },
   });
   const save = async (resume = false) => {
     const prefs: Record<string, unknown> = { ...s.prefs };
-    for (const k of ["display_name", "version_source", "installer"] as const) {
+    for (const k of ["display_name", "version_source"] as const) {
       if (e[k]) prefs[k] = e[k];
       else delete prefs[k];
     }
+    // Stored once chosen: without a choice, an app that is portable stays so.
+    if (e.installer !== base.installer) prefs.installer = e.installer;
     if (s.feed_kind === "fdroid" && e.abis) prefs.abis = e.abis;
     try {
       await api.patch(`/app-updates/sources/${id}`, {
@@ -1354,8 +1365,9 @@ export function AppUpdateDetail({ id, embedded, go }: { id: string; embedded?: b
           <label className="field">
             <span className="label">{t("Installer type, where the package has both")}</span>
             <select value={e.installer} onChange={(x) => setEdit({ ...e, installer: x.target.value })}>
-              <option value="">MSI</option> {/* i18n-ignore */}
+              <option value="msi">MSI</option> {/* i18n-ignore */}
               <option value="exe">EXE</option> {/* i18n-ignore */}
+              <option value="portable">{t("Portable (no installer)")}</option>
             </select>
             <span className="hint">{t("Choose the type your devices already have: the other type is installed beside it, and the app is then listed twice. Versions not approved yet are fetched again; approved ones stay as they are.")}</span>
           </label>
@@ -1463,7 +1475,7 @@ export function AppUpdateDetail({ id, embedded, go }: { id: string; embedded?: b
       {s.feed_kind === "helm" ? (
         <p className="hint">{t("A chart updates Helm apps that are already installed: open a device that has the app and choose Manage under Inventory.")}</p>
       ) : (
-        <AddToPolicy sourceId={s.id} name={s.name} packageId={s.package_id} onDone={done} android={s.feed_kind === "fdroid"} installOnly={installOnlyKind(s.feed_kind) || [isArchive, isMsix].some((is) => is(d.versions.find((v) => v.setting)?.setting))} go={go} />
+        <AddToPolicy sourceId={s.id} name={s.name} packageId={s.package_id} onDone={done} android={s.feed_kind === "fdroid"} type={settingTypeOf(s.feed_kind, d.versions.find((v) => v.setting)?.setting)} platform={feedPlatform(s.feed_kind)} installOnly={installOnlyKind(s.feed_kind) || [isArchive, isMsix].some((is) => is(d.versions.find((v) => v.setting)?.setting))} go={go} />
       )}
       {deps && <NeedsSection id={id} name={s.name} d={deps} onDone={done} />}
       {d.installed && d.installed.length > 0 && (
@@ -1521,6 +1533,7 @@ interface CatalogRow {
   rolled_out_to: number;
   /** Newest malware scan result per scanner. */
   scans?: ScanResult[];
+  group?: VersionGroup;
 }
 
 /**
@@ -1543,19 +1556,22 @@ export function needsRescan<T extends { source_id: string; version: string; form
     .map((r) => `${r.source_id} ${r.version}`);
 }
 
-/** Every version of every tracked app, filtered and paged, with bulk approve and reject. */
+/** Every version of every tracked app, one row per app that opens to its packages; filtered, paged by app, with bulk approve and reject. */
 function VersionList({ sources, feeds, onChanged }: { sources: Source[] | null; feeds: Feed[] | null; onChanged: () => void }) {
-  const [f, setF] = useState({ status: "ready,needs_review", arch: "", pinned: "", feed_id: "", source_id: "", q: "", sort: "released" });
+  const [f, setF] = useKeptFilters("appVersions", { status: "ready,needs_review", arch: "", pinned: "", feed_id: "", source_id: "", release_in_use: "", q: "", sort: "released" });
   const [limit, setLimit] = usePageSize("appVersions");
-  const [offset, setOffset] = useState(0);
+  const [offset, setOffset] = useKeptOffset("appVersions", limit);
   const [picked, setPicked] = useState<Picked<CatalogRow>>(new Map());
   const [msg, setMsg] = useState<Flash>(null);
   const qs = new URLSearchParams();
   for (const [k, v] of Object.entries(f)) if (v) qs.set(k, v);
   qs.set("limit", String(limit));
   qs.set("offset", String(offset));
-  const [data, err, reload] = useLoad<{ items: CatalogRow[]; total: number }>(`/app-updates/versions?${qs}`);
+  const [data, err, reload] = useLoad<{ items: CatalogRow[]; total: number; apps?: number; left_out?: number }>(`/app-updates/versions?${qs}&by=app`);
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
+  const [deciding, setDeciding] = useState<"approve" | "reject" | null>(null);
   const key = (r: CatalogRow) => `${r.source_id} ${r.version}`;
+  useLastPage(data?.apps ?? data?.total, offset, limit, setOffset);
   const rows = data?.items ?? [];
   // Every ticked version, on whichever page: as it is now where this page shows it.
   const here = new Map(rows.map((r) => [key(r), r]));
@@ -1566,11 +1582,11 @@ function VersionList({ sources, feeds, onChanged }: { sources: Source[] | null; 
     setPicked(new Map());
   };
   const onPage = rows.filter((r) => picked.has(key(r))).length;
-  const beyond = picked.size > onPage;
   const pageFull = rows.length > 0 && onPage === rows.length;
   // The filters the list shows now, so a slow "select all" can't tick rows of an earlier filter.
-  const filters = useRef(f);
-  filters.current = f;
+  const shownNow = JSON.stringify(f);
+  const filters = useRef(shownNow);
+  filters.current = shownNow;
   const pickMatching = async () => {
     try {
       let all: Picked<CatalogRow> = new Map();
@@ -1579,7 +1595,7 @@ function VersionList({ sources, feeds, onChanged }: { sources: Source[] | null; 
       for (let from = 0, of = 1; from < of; from += 1000) {
         q.set("offset", String(from));
         const r = await api.get<{ items: CatalogRow[]; total: number }>(`/app-updates/versions?${q}`);
-        if (filters.current !== f) return;
+        if (filters.current !== shownNow) return;
         all = pickRows(all, r.items, key, true);
         of = r.total;
       }
@@ -1604,39 +1620,16 @@ function VersionList({ sources, feeds, onChanged }: { sources: Source[] | null; 
       return false;
     }
   };
-  const decide = async (decision: "approve" | "reject") => {
-    let items = chosen;
-    if (!items.length) return;
-    if (beyond) {
-      const { go, left } = coveredBy(decision, chosen);
-      const out = left.length ? " " + tn(left.length, "{n} is left out: decided already, withdrawn, or without a package yet.", "{n} are left out: decided already, withdrawn, or without a package yet.") : "";
-      if (!go.length) {
-        setMsg({ error: t("None of the selected versions can be decided on.") + out });
-        return;
-      }
-      const ask = decision === "approve" ? tn(go.length, "Approve {n} version, also on other pages?", "Approve {n} versions, also on other pages?") : tn(go.length, "Reject {n} version, also on other pages?", "Reject {n} versions, also on other pages?");
-      if (!window.confirm(ask + out)) return;
-      items = go;
-    }
-    // A version staging hasn't converted yet has no package to send devices: say so here, next to
-    // the button, instead of letting the server refuse the whole batch.
-    const unconverted = decision === "approve" ? items.filter((r) => !r.format) : [];
-    if (unconverted.length) {
-      setMsg({
-        error: t("No package yet for {names}: staging is still converting it (failed downloads are retried on their own). Untick it to approve the others.", {
-          names: unconverted.map((r) => `${r.name} ${r.version}`).join(", "),
-        }),
-      });
-      return;
-    }
-    const early = decision === "approve" && items.some((r) => r.status !== "ready");
-    const reason = early || decision === "reject" ? window.prompt(early ? t("Some of these are still in quarantine or need review. Why approve them now?") : t("Reason for rejecting (optional)")) : "";
-    if (reason === null) return;
+  const decide = async (decision: "approve" | "reject", items: CatalogRow[], reason: string) => {
+    setMsg(null);
     const ok = await send(items, 200, async (b) => void (await api.post("/app-updates/versions/decide", { decision, items: b, reason: reason || undefined })));
-    if (ok) setMsg(`${items.length} version${items.length > 1 ? "s" : ""} ${decision === "approve" ? "approved" : "rejected"}.`);
+    setDeciding(null);
+    if (ok) setMsg(decision === "approve" ? tn(items.length, "{n} version approved.", "{n} versions approved.") : tn(items.length, "{n} version rejected.", "{n} versions rejected."));
     reload();
     onChanged();
   };
+  // One version that is ready needs no question; anything else first shows what the decision covers.
+  const ask = (decision: "approve" | "reject") => (decision === "approve" && chosen.length === 1 && coveredBy(decision, chosen).go.length === 1 ? void decide(decision, chosen, "") : setDeciding(decision));
   const rescan = async () => {
     if (!chosen.length) return;
     let queued = 0;
@@ -1654,17 +1647,142 @@ function VersionList({ sources, feeds, onChanged }: { sources: Source[] | null; 
     );
   };
   const total = data?.total ?? 0;
+  const apps = data?.apps ?? total;
+  const groups = versionGroups(rows);
+  const toggle = (k: string) => {
+    const next = new Set(opened);
+    if (!next.delete(k)) next.add(k);
+    setOpened(next);
+  };
   const statusTone = (st: string) => (st === "quarantined" ? "pending" : st === "needs_review" ? "unsupported" : st === "withdrawn" ? "failed" : st);
+  const versionRow = (r: CatalogRow, member: boolean) => (
+    <tr key={key(r)} className={member ? "app-member" : undefined}>
+      <td>
+        <input
+          type="checkbox"
+          aria-label={t("Select {name} {version}", { name: r.name, version: r.version })}
+          checked={picked.has(key(r))}
+          onChange={(e) => setPicked(pickRows(picked, [r], key, e.target.checked))}
+        />
+      </td>
+      <td>
+        {member ? (
+          <a href={`#/app-update/${r.source_id}`}>{r.feed_name}</a>
+        ) : (
+          <span className="device-cell">
+            {r.group && <PlatformIcon platform={r.group.platform} size={16} />}
+            <a href={`#/app-update/${r.source_id}`}>
+              <strong>{r.name}</strong>
+            </a>
+          </span>
+        )}
+        <div className="mono small-text">{member ? r.package_id : `${r.package_id} · ${r.feed_name}`}</div>
+        {r.group?.release_in_use === false && <div className="muted small-text">{t("No device reports this release")}</div>}
+      </td>
+      <td>
+        <span className="mono nowrap">{r.version}</span>
+        {r.group?.newer && <div className="muted small-text">{newerText(r.group.newer)}</div>}
+      </td>
+      <td>
+        <Status value={statusTone(r.status)} label={STATUS_LABEL[r.status] ?? r.status} />
+        {r.review.length > 0 && (
+          <div className="small-text bad-text" title={r.review.join(" · ")}>
+            {tn(r.review.length, "{n} review note", "{n} review notes")}
+          </div>
+        )}
+        {r.approval_rule && <div className="small-text muted">{r.approval_rule}</div>}
+        {(r.scans ?? []).map((x) => (
+          <div key={x.scanner} className={`small-text ${x.verdict === "clean" ? "muted" : "bad-text"}`} title={x.signature_version ? t("Signatures {v}", { v: x.signature_version }) : undefined}>
+            {scanLine(x)}
+          </div>
+        ))}
+      </td>
+      <td>{r.architecture ?? "—"}</td>
+      <td>{r.installer_type ? `${r.installer_type.toUpperCase()}${r.format ? ` → ${r.format.toUpperCase()}` : ""}` : "—"}</td>
+      <td title={when(r.published_at ?? r.first_seen_at)}>
+        <span className="nowrap">{fmtDate(r.published_at ?? r.first_seen_at)}</span>
+      </td>
+      <td>{r.pinned_by.length ? r.pinned_by.join(", ") : "—"}</td>
+      <td>{r.rolled_out_to || "—"}</td>
+    </tr>
+  );
+  const groupRow = (g: (typeof groups)[number]) => {
+    const shown = opened.has(g.key);
+    const ticked = g.members.filter((r) => picked.has(key(r))).length;
+    const versions = upstreamVersions(g.members);
+    const pinned = distinct(g.members.flatMap((r) => r.pinned_by));
+    const notes = g.members.reduce((n, r) => n + r.review.length, 0);
+    const bad = g.members.filter((r) => r.scans?.some((x) => x.verdict !== "clean")).length;
+    const newest = g.members.map((r) => r.published_at ?? r.first_seen_at).reduce((a, b) => (Date.parse(b) > Date.parse(a) ? b : a));
+    return (
+      <tr className="click" onClick={() => toggle(g.key)}>
+        <td onClick={(e) => e.stopPropagation()}>
+          <input
+            type="checkbox"
+            aria-label={t("Select {name}", { name: g.name })}
+            ref={(el) => {
+              if (el) el.indeterminate = ticked > 0 && ticked < g.members.length;
+            }}
+            checked={ticked === g.members.length}
+            onChange={(e) => setPicked(pickRows(picked, g.members, key, e.target.checked))}
+          />
+        </td>
+        <td>
+          <div className="device-cell app-entry">
+            <button className="icon-only entry-toggle" aria-expanded={shown} aria-label={t("Show the packages of {name}", { name: g.name })} onClick={(e) => (e.stopPropagation(), toggle(g.key))}>
+              {shown ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
+            </button>
+            <div>
+              <strong>{g.name}</strong>
+              <div className="muted small-text version-group-about">
+                {distinct(g.members.map((r) => r.group?.platform)).map((p) => (
+                  <span key={p} title={platformLabel(p)}>
+                    <PlatformIcon platform={p} size={14} />
+                  </span>
+                ))}
+                {tn(g.members.length, "{n} version", "{n} versions")}
+              </div>
+            </div>
+          </div>
+        </td>
+        <td>
+          {versions.slice(0, 3).map((v, i, all) => (
+            <Fragment key={v}>
+              <span className="mono nowrap">{v}</span>
+              {i < all.length - 1 && ", "}
+            </Fragment>
+          ))}
+          {versions.length > 3 && <div className="muted small-text">{t("{n} more", { n: versions.length - 3 })}</div>}
+        </td>
+        <td>
+          <div className="chips">
+            {stateCounts(g.members).map(([st, n]) => (
+              <Status key={st} value={statusTone(st)} label={`${STATUS_LABEL[st] ?? st}: ${fmtNumber(n)}`} />
+            ))}
+          </div>
+          {notes > 0 && <div className="small-text bad-text">{tn(notes, "{n} review note", "{n} review notes")}</div>}
+          {bad > 0 && <div className="small-text bad-text">{tn(bad, "{n} malware scan to look at", "{n} malware scans to look at")}</div>}
+        </td>
+        <td>{distinct(g.members.map((r) => r.architecture)).join(", ") || "—"}</td>
+        <td>{distinct(g.members.map((r) => (r.format ?? r.installer_type)?.toUpperCase())).join(", ") || "—"}</td>
+        <td title={when(newest)}>
+          <span className="nowrap">{fmtDate(newest)}</span>
+        </td>
+        <td>{pinned.join(", ") || "—"}</td>
+        <td>{g.members.reduce((n, r) => n + r.rolled_out_to, 0) || "—"}</td>
+      </tr>
+    );
+  };
   return (
     <Section
       title={t("All versions")}
       icon={ListFilter}
       actions={
         <>
-          <button className="primary" disabled={!picked.size} onClick={() => decide("approve")}>
+          <button className="primary" disabled={!picked.size} onClick={() => ask("approve")}>
             <ShieldCheck size={16} aria-hidden="true" /> {t("Approve")} {picked.size || ""}
           </button>
-          <button disabled={!picked.size} onClick={() => decide("reject")}>
+          <button disabled={!picked.size} onClick={() => ask("reject")}>
             {t("Reject")} {picked.size || ""}
           </button>
           <button
@@ -1751,6 +1869,10 @@ function VersionList({ sources, feeds, onChanged }: { sources: Source[] | null; 
             <option value="status">{t("Status")}</option>
           </select>
         </label>
+        <label className="check version-used">
+          <input type="checkbox" checked={f.release_in_use === "true"} onChange={(e) => set("release_in_use", e.target.checked ? "true" : "")} /> {t("Leave out releases no device reports")}
+          {data?.left_out !== undefined && <span className="muted">({tn(data.left_out, "{n} version left out", "{n} versions left out")})</span>}
+        </label>
       </div>
       {err && <Note tone="bad">{err}</Note>}
       <Msg msg={msg} />
@@ -1758,7 +1880,7 @@ function VersionList({ sources, feeds, onChanged }: { sources: Source[] | null; 
       {rows.length === 0 ? (
         data && <Empty icon={ListFilter}>{t("No versions match these filters.")}</Empty>
       ) : (
-        <table>
+        <table className="version-list">
           <thead>
             <tr>
               <th>
@@ -1780,50 +1902,21 @@ function VersionList({ sources, feeds, onChanged }: { sources: Source[] | null; 
             </tr>
           </thead>
           <tbody>
-            {rows.map((r) => (
-              <tr key={key(r)}>
-                <td>
-                  <input
-                    type="checkbox"
-                    aria-label={t("Select {name} {version}", { name: r.name, version: r.version })}
-                    checked={picked.has(key(r))}
-                    onChange={(e) => setPicked(pickRows(picked, [r], key, e.target.checked))}
-                  />
-                </td>
-                <td>
-                  <a href={`#/app-update/${r.source_id}`}>
-                    <strong>{r.name}</strong>
-                  </a>
-                  <div className="mono small-text">
-                    {r.package_id} · {r.feed_name}
-                  </div>
-                </td>
-                <td className="mono nowrap">{r.version}</td>
-                <td>
-                  <Status value={statusTone(r.status)} label={STATUS_LABEL[r.status] ?? r.status} />
-                  {r.review.length > 0 && (
-                    <div className="small-text bad-text" title={r.review.join(" · ")}>
-                      {tn(r.review.length, "{n} review note", "{n} review notes")}
-                    </div>
-                  )}
-                  {r.approval_rule && <div className="small-text muted">{r.approval_rule}</div>}
-                  {(r.scans ?? []).map((x) => (
-                    <div key={x.scanner} className={`small-text ${x.verdict === "clean" ? "muted" : "bad-text"}`} title={x.signature_version ? t("Signatures {v}", { v: x.signature_version }) : undefined}>
-                      {scanLine(x)}
-                    </div>
-                  ))}
-                </td>
-                <td>{r.architecture ?? "—"}</td>
-                <td>{r.installer_type ? `${r.installer_type.toUpperCase()}${r.format ? ` → ${r.format.toUpperCase()}` : ""}` : "—"}</td>
-                <td>{when(r.published_at ?? r.first_seen_at)}</td>
-                <td>{r.pinned_by.length ? r.pinned_by.join(", ") : "—"}</td>
-                <td>{r.rolled_out_to || "—"}</td>
-              </tr>
-            ))}
+            {groups.map((g) =>
+              g.members.length === 1 ? (
+                versionRow(g.members[0], false)
+              ) : (
+                <Fragment key={g.key}>
+                  {groupRow(g)}
+                  {opened.has(g.key) && g.members.map((r) => versionRow(r, true))}
+                </Fragment>
+              ),
+            )}
           </tbody>
         </table>
       )}
-      <Pager offset={offset} limit={limit} total={total} onOffset={setOffset} onLimit={setLimit} />
+      <Pager offset={offset} limit={limit} total={apps} onOffset={setOffset} onLimit={setLimit} />
+      {deciding && <DecideDialog decision={deciding} chosen={chosen} onDecide={(items, reason) => decide(deciding, items, reason)} onClose={() => setDeciding(null)} />}
     </Section>
   );
 }
@@ -2254,16 +2347,17 @@ export function Blocklist() {
 }
 
 /** Put a tracked app in a policy: on every device, only where installed, or in the app store. */
-function AddToPolicy({ sourceId, name, packageId, onDone, installOnly, android, go }: { sourceId: string; name: string; packageId?: string; onDone: (m: Flash) => void; installOnly?: boolean; android?: boolean; go?: (r: string) => void }) {
+function AddToPolicy({ sourceId, name, packageId, onDone, type, platform, installOnly, android, go }: { sourceId: string; name: string; packageId?: string; onDone: (m: Flash) => void; type: string; platform: string; installOnly?: boolean; android?: boolean; go?: (r: string) => void }) {
   const [policies] = useLoad<{ id: string; name: string }[]>("/policies");
   const [policy, setPolicy] = useState("");
   const guest = !installOnly && !android && isGuestTools(name, packageId);
   const [mode, setMode] = useState(installOnly || android ? "install" : guest ? "vm" : "upgrade");
   const [leave, setLeave] = useState(false);
+  const [version, setVersion] = useState<Partial<AppChoices>>({});
   const [added, setAdded] = useState<{ id: string; name: string } | null>(null);
   const add = async () => {
     try {
-      const r = await api.post<{ version: number; package_version: string }>(`/app-updates/sources/${sourceId}/add-to-policy`, { policy_id: policy, mode, leave_manual_copies: !installOnly && leave && canLeave(mode) });
+      const r = await api.post<{ version: number; package_version: string }>(`/app-updates/sources/${sourceId}/add-to-policy`, { policy_id: policy, mode, leave_manual_copies: !installOnly && leave && canLeave(mode), ...version });
       const p = policies?.find((x) => x.id === policy)?.name ?? policy;
       setAdded({ id: policy, name: p });
       onDone(t("{name} {version} added to {policy} as version {policy_version}. Groups that have that version assigned get it; later approved versions follow by your rollout rules.", { name, version: r.package_version, policy: p, policy_version: r.version }));
@@ -2285,9 +2379,9 @@ function AddToPolicy({ sourceId, name, packageId, onDone, installOnly, android, 
             ))}
           </select>
         </label>
-        <ModeChoice modes={installOnly ? ["install"] : android ? ["install", "store"] : guest ? ["upgrade", "install", "store", "vm"] : ["upgrade", "install", "store"]} value={mode} onChange={setMode} leave={leave} onLeave={installOnly || android ? undefined : setLeave} />
+        <ModeChoice modes={installOnly ? ["install"] : android ? ["upgrade", "install", "store"] : guest ? ["upgrade", "install", "store", "vm"] : ["upgrade", "install", "store"]} value={mode} onChange={setMode} platforms={[platform]} types={[type]} choices={version} onChoices={setVersion} leave={leave} onLeave={installOnly || android ? undefined : setLeave} />
       </div>
-      <button className="primary" disabled={!policy} onClick={add}>
+      <button className="primary" disabled={!policy || unconfirmed(version, [platform])} onClick={add}>
         <Plus size={16} aria-hidden="true" /> {t("Add the newest approved version")}
       </button>
       {added && go && (

@@ -9,7 +9,7 @@ import { api } from "./api";
 import { fail, Msg, useLoad, type Flash } from "./pages";
 import { InnerLink, PlatformIcon, platformLabel, Note, Section, Status } from "./ui";
 import { t, tn } from "./i18n";
-import { PackageName } from "./feedPackage";
+import { PackageName, PortableTag } from "./feedPackage";
 import { allPlatforms, byPlatform, instead, open, type PackageMatch } from "./appFamilies";
 import { pickKey } from "./packagePicks";
 import type { CatalogApp } from "./apps";
@@ -68,7 +68,7 @@ export function TrackDialog({ name, matches, onTrack, onClose }: { name: string;
             <label key={pickKey(m)} className="check">
               <input type="checkbox" disabled={!open(m)} checked={ticked.has(pickKey(m))} onChange={(e) => set([m], e.target.checked)} />{" "}
               <span>
-                {m.feed_name} · <span className="mono">{m.package_id}</span> <span className="muted">{m.version}</span>{" "}
+                {m.feed_name} · <span className="mono">{m.package_id}</span> <span className="muted">{m.version}</span> {m.portable && <PortableTag />}{" "}
                 {m.source_id && <Status value="active" label={t("In the catalog")} />}
                 {m.blocked && <Status value="failed" label={t("Blocked: {pattern}", { pattern: m.blocked })} />}
                 {m.match === "likely" && <div className="muted small-text">{t("Probably the same app: the name and version are the same, but the feed names another maker.")} {m.publisher}</div>}
@@ -107,7 +107,7 @@ export function PolicyFeedDialog({ name, better, asked, onChoose, onClose }: { n
         <label key={pickKey(m)} className="check">
           <input type="radio" name="policy-feed" checked={chosen === m} onChange={() => setChosen(m)} />{" "}
           <span>
-            {m.feed_name} · <span className="mono">{m.package_id}</span> <span className="muted">{m.version}</span>{" "}
+            {m.feed_name} · <span className="mono">{m.package_id}</span> <span className="muted">{m.version}</span> {m.portable && <PortableTag />}{" "}
             {m.source_id && <Status value="active" label={t("In the catalog")} />}
           </span>
         </label>

@@ -253,6 +253,12 @@ pub const CHECKS: &[Check] = &[
         link: "#/settings/signing-keys/restored_key_manifest",
     },
     Check {
+        id: "revoked_cas_blocked",
+        since: "after 26.12.29",
+        title: "Windows refuses what a revoked certificate authority signed",
+        link: "#/settings/cert-authorities/revoked_cas_blocked",
+    },
+    Check {
         id: "settings_locked_stale",
         since: "26.12.2",
         title: "Settings fixed by environment variables",
@@ -353,6 +359,18 @@ async fn run(st: &AppState, c: &Check) -> ApiResult<Outcome> {
                     "these intermediates don't name the organization and region in Settings yet: {}. Create each again with New intermediate and sign it offline; devices and the server move to the new one by themselves",
                     roles.join(", ")
                 ), json!({"intermediates": intermediates}))
+            }
+        }
+        "revoked_cas_blocked" => {
+            // One with no files in use is blocked by itself within a minute (codesign_block).
+            let waiting = mdm_db::pki::block_undecided(&st.pool, st.tenant_id).await?;
+            if waiting.is_empty() {
+                Outcome::Ok
+            } else {
+                needs(format!(
+                    "{} certificate authorities were revoked as compromised, but Windows devices still accept what they signed, because policies use files with their signature: sign those files again, then block the authority",
+                    waiting.len()
+                ))
             }
         }
         "ca_key_types" => {

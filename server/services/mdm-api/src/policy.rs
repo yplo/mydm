@@ -544,6 +544,11 @@ pub struct PublishVersion {
     /// MyDM relies on (`windows.service@1`, `linux.systemd_unit@1`; contract §26.4, §52.1). Older consoles don't send it.
     #[serde(default)]
     pub confirm_warnings: bool,
+    /// Sign the latest version's content as a new version although nothing changed: only taken
+    /// where that version lacks a signature of the active key and MyDM can't add it by itself
+    /// (`crate::unpublished`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sign_again: bool,
     /// A stacked policy (docs/design/policy-stacking.md): the layers and exceptions `settings` (its
     /// own settings) sit in. The server resolves it and signs the result. Older consoles don't send it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -595,15 +600,20 @@ pub struct PublishedVersion {
     pub warnings: Vec<String>,
 }
 
-/// Publish the next immutable version, signed once with the policy key.
+/// Publish the next immutable version, signed once with the policy key. `409` when it would say
+/// the same as the latest one.
 pub async fn publish_version(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
     Json(body): Json<PublishVersion>,
 ) -> ApiResult<(StatusCode, Json<PublishedVersion>)> {
     let actor = crate::rbac::actor();
+    let again = crate::unpublished::refuse_unchanged(&st, id, &body).await?;
     let mut tx = st.pool.begin().await?;
     let published = publish_in(&st, &mut tx, id, body, &actor).await?;
+    if again {
+        crate::unpublished::note_signed_again(&st, &mut tx, id, published.version, &actor).await?;
+    }
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(published)))
 }
@@ -630,6 +640,7 @@ pub async fn publish_in(
         }
         None => None,
     };
+    crate::codesign_block::refuse_own(&body.settings)?;
     let warnings = service_warnings(&body.settings);
     if !warnings.is_empty() && !body.confirm_warnings {
         return Err(ApiError::BadRequest(format!(
@@ -777,6 +788,7 @@ pub async fn check_settings(
     crate::web_apps::stamp(st, &mut settings).await?;
     crate::scripts::stamp(st, &mut settings).await?;
     crate::user_sync_apps::stamp(st, &mut settings).await?;
+    crate::ports::stamp(id, &mut settings);
     let mut problems = crate::cert_names::stamp(&mut settings);
     problems.extend(crate::removal_tools::stamp(st, &mut settings).await?);
     problems.extend(crate::sso::device::stamp(st, &mut settings));
@@ -803,8 +815,10 @@ pub async fn check_settings(
             problems.push(e);
         } else if let Some(e) = mdm_core::k3s::problem(s.type_name(), &s.value)
             .or_else(|| mdm_core::helm_release::problem(s.type_name(), &s.value))
+            .or_else(|| mdm_core::container_update::problem(s.type_name(), &s.value))
             .or_else(|| mdm_core::mapped_drives::problem(s.type_name(), &s.value))
             .or_else(|| mdm_core::shortcuts::problem(s.type_name(), &s.value))
+            .or_else(|| mdm_core::app_choices::problem(s.type_name(), &s.value))
         {
             problems.push(format!("{} `{}`: {e}", s.setting_type, s.id));
         } else if s.type_name() == mdm_core::archive_app::TYPE_NAME {
@@ -817,6 +831,10 @@ pub async fn check_settings(
             }
         } else if s.setting_type == mdm_core::usb_control::SETTING {
             if let Err(e) = crate::usb_control::check_setting(&s.value) {
+                problems.push(format!("{} `{}`: {e}", s.setting_type, s.id));
+            }
+        } else if s.type_name() == mdm_core::ports::SETTING_NAME {
+            if let Err(e) = mdm_core::ports::check(&s.value) {
                 problems.push(format!("{} `{}`: {e}", s.setting_type, s.id));
             }
         } else if s.type_name() == mdm_core::network_access::WIFI {
@@ -940,6 +958,16 @@ pub(crate) async fn sign_settings(
         .await
         .map_err(signer_err)?;
     let sha = payload_sha256(&env)?;
+    // Android apps that go back to the approved version, which deletes their data: confirmed.
+    let deletes_data: Vec<&str> = payload
+        .settings
+        .iter()
+        .filter_map(|s| mdm_core::app_choices::deletes_data(s.type_name(), &s.value))
+        .collect();
+    let mut entry = json!({"version": version, "sha256": sha, "kid": env.kid, "settings": payload.settings.len()});
+    if !deletes_data.is_empty() {
+        entry["android_data_loss_confirmed"] = json!(deletes_data);
+    }
     policies::insert_version(
         &mut *tx,
         st.tenant_id,
@@ -957,7 +985,7 @@ pub(crate) async fn sign_settings(
         actor,
         "policy.publish",
         &format!("policy:{id}"),
-        json!({"version": version, "sha256": sha, "kid": env.kid, "settings": payload.settings.len()}),
+        entry,
     )
     .await?;
     Ok(PublishedVersion {

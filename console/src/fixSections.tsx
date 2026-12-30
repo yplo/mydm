@@ -34,7 +34,7 @@ export function fixPart(link: string): string | null {
 /** Whether a button can fix it. The others need a change in the server's environment, or a key made offline. */
 export function hasButton(c: Check): boolean {
   if (c.id === "ca_key_types") return !!c.fix?.old_root || !!c.fix?.intermediates?.length;
-  return c.id !== "kek" && c.id !== "restored_key_manifest" && c.id !== "settings_locked_stale" && !(c.id === "ca_pin" && c.fix?.mismatch);
+  return c.id !== "kek" && c.id !== "revoked_cas_blocked" && c.id !== "restored_key_manifest" && c.id !== "settings_locked_stale" && !(c.id === "ca_pin" && c.fix?.mismatch);
 }
 
 /** Whether this account may open the page a check's link leads to. */
@@ -230,6 +230,13 @@ function body(c: Check, can: (perm: string) => boolean, owner: boolean, onFixed:
       );
     case "ca_key_types":
       return <CaKeyTypes fix={fix} allowed={can("key.manage")} />;
+    case "revoked_cas_blocked":
+      return (
+        <>
+          <p>{t("A certificate authority was revoked because its key leaked, but Windows devices still accept what it signed. MyDM didn't block it by itself, because policies use files with its signature.")}</p>
+          <p>{t("Under Certificate authorities below, open Blocking in its row: sign the files again, then block it. MyDM blocks it by itself once no policy uses such a file.")}</p>
+        </>
+      );
     case "break_glass":
       return (
         <>

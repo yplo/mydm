@@ -104,8 +104,10 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `plugins/agent_config.rs` | `mdm.agent_config@1`: the agent's own numbers (poll interval, backoff). |
 | `plugins/applications.rs` | `desktop.applications@1`: install, update or remove one application from a package in the content store (PLAN.md, Plugins: apps; README phase 5 exit test "install a catalog app"). |
 | `plugins/applications/by_hand.rs` | Copies of an app that MyDM didn't install: someone installed them by hand, or something else did. |
+| `plugins/applications/choice.rs` | What a policy does with an older and a newer version of an app that is there (docs/design/app-version-choices.md, contract §81). |
 | `plugins/applications/components.rs` | What an app needs, installed before it (`mdm.components` of the app setting types, docs/design/app-dependencies.md): the Visual C++ runtime, .NET and other packages the server put into the app's own signed setting, in the order to install … |
 | `plugins/applications/package_set.rs` | Linux apps that bring what they need (`mdm.package_sets`, docs/design/app-dependencies.md "Linux packages"): the server sends, per distribution release, every package the app may need. |
+| `plugins/applications/protect.rs` | Uninstalling an app is blocked where the policy says so (`when_uninstalled: block`, docs/design/app-version-choices.md, contract §81). |
 | `plugins/applications/registered.rs` | What an EXE installer really wrote under Apps and features, where a feed only knows the package's title and version (docs/design/app-lifecycle-and-internal-app-store.md, "What an installer registers"). |
 | `plugins/applications/registered_tests.rs` | Tests of `registered`: catalog apps whose installer registers another name or version. |
 | `plugins/applications/scope.rs` | Whom a Windows app is installed for: everyone, one person, or only the system account (docs/design/install-scope-mismatch.md, contract §70). |
@@ -113,6 +115,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `plugins/branding.rs` | `desktop.branding@1`: the organisation's images on Windows and Linux (PLAN.md, "Branding images"): desktop wallpaper, lock screen, a Windows screensaver, a Linux boot splash and the Windows "About" logo and support details. |
 | `plugins/ca_certificates.rs` | `desktop.ca_certificates@1`: CA certificates in the machine trust store (PLAN.md, Plugins: certificates with Windows system and user scopes; this is the machine scope). |
 | `plugins/conf.rs` | Editing configuration files the agent shares with the system: the agent's lines live in one marked block at the end, and lines it overrides are commented out with a marker, so removing the setting gives back the file exactly as it was. |
+| `plugins/container_update.rs` | `linux.container_update@1`: moves a container somebody made with Docker or Podman to the approved image and keeps everything else about it (docs/design/helm-and-container-updates.md, "Containers"; contract §80). |
 | `plugins/device_sso.rs` | `desktop.device_sso@1` (contract §41): browsers pick the device-user certificate by themselves at the server's certificate sign-in address, and only there (`AutoSelectCertificateForUrls` of Chrome, Edge and Chromium). |
 | `plugins/directory_signin.rs` | `linux.directory_signin@1`: sign in to Linux with directory accounts (contract §39; docs/design/identity-sso-and-sign-in-security.md, "Linux sign-in"). |
 | `plugins/driver_packages.rs` | `desktop.driver_package@1`: one driver package from a feed on Linux or FreeBSD, installed where the device has hardware it serves, or held for a block (docs/design/driver-updates-on-every-platform.md). |
@@ -130,6 +133,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `plugins/network.rs` | `desktop.network@1`: Wi-Fi and wired 802.1X networks in the ONC shape (PLAN.md, Plugins: Wi-Fi and wired 802.1X). |
 | `plugins/password.rs` | `desktop.password@1`: local account password and lockout rules. |
 | `plugins/pinned_apps.rs` | `windows.pinned_apps@1`: the apps pinned to the taskbar (policy template "Remove preinstalled apps", so removed apps don't stay pinned there). |
+| `plugins/port_exceptions.rs` | `desktop.port_exceptions@1`: which ports stay open while MyDM closes the others (docs/design/listening-ports.md). |
 | `plugins/registry.rs` | `windows.registry@1`: machine-wide registry values. |
 | `plugins/regpol.rs` | The `Registry.pol` file format: moved to `mdm_core::regpol`, shared with the server's import of Microsoft's GPO backups. |
 | `plugins/remove_apps.rs` | `windows.remove_apps@1`: removes preinstalled or unwanted apps (PLAN.md, "Apps"; policy templates "Remove preinstalled apps" and "Remove OneDrive, Office and Copilot"). |
@@ -151,7 +155,10 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `plugins/web_apps.rs` | `desktop.web_app@1` (docs/contracts/v1.md §28.4; PLAN.md "Web apps as installable apps"): a web site from the catalogue installed as an app. |
 | `plugins/windows_updates.rs` | `windows.updates@1`: offline update scan against Microsoft's catalog and installs of approved updates **through the Windows Update channel** (PLAN.md, "Windows updates from the WSUS catalog"; README phase 7 spikes "offline scan and … |
 | `pnp_nodes.rs` | Every device Windows knows, connected or not, with the driver packages its record names (docs/design/driver-cleanup.md). |
-| `progress.rs` | How far the agent got with each package it is fetching or installing, by SHA-256 (PLAN.md, "Progress and notifications on devices"). |
+| `ports/linux.rs` | Listening ports on Linux: who listens (`/proc`), and one nftables table, `inet mydm_ports`, that counts new incoming connections and, in `enforce`, drops the ones no exception covers. |
+| `ports/mod.rs` | Listening ports (docs/design/listening-ports.md): which ports this device listens on and for which program, which of them other machines use (training), and closing the rest. |
+| `ports/windows.rs` | Listening ports on Windows 10 and later, through Windows Defender Firewall. |
+| `progress.rs` | How far the agent got with what it downloads and installs (docs/design/ progress-and-notifications-on-devices.md, "The step of an install"). |
 | `protection.rs` | Protecting MyDM's own Windows service (contract §26.2; PLAN.md, Windows service hardening, part B). |
 | `provenance.rs` | Where the apps on this device came from (inventory section `app_provenance`, docs/design/app-provenance-tracing.md). |
 | `public_files.rs` | Files the agent writes for other people to read: wallpapers, the desktop's settings database, browser policies, icons. |
@@ -162,6 +169,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `ransomware/mod.rs` | Ransomware protection on Windows and Linux (docs/design/ransomware-protection.md; contract §47; security path: the agent ends and blocks programs by itself). |
 | `ransomware/windows.rs` | The Windows watcher of ransomware protection (docs/design/ransomware-protection.md). |
 | `removal.rs` | Removal requests on the device (docs/design/removal-requests.md): a person asks, through the tray or `mydm-agent request-removal`, to take the device out of management. |
+| `round_status.rs` | What the sync round does now and how the last one went, for people who press **Refresh** or **Sync now** (docs/design/progress-and-notifications-on-devices.md, "A check somebody asked for"; `agent_local@1` `round`). |
 | `runtimes.rs` | Shared runtimes on this device (docs/design/runtime-templates.md): which version of the Visual C++ redistributable, .NET or .NET Framework is installed, from the registry keys Microsoft's installers keep for exactly this question, and what … |
 | `schedule.rs` | Business hours and activity holds on the desktop agent (`mdm.update_schedule@1`; docs/design/business-hours-and-activity-aware-updates.md). |
 | `script_exec.rs` | Starting one script run and collecting its result (docs/design/remote-commands-and-scripts.md, "Running a script on the device"): the interpreter from a fixed list, no shell in between, a clean environment, SYSTEM/root or a signed-in user, … |
@@ -176,6 +184,8 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `signin_factors.rs` | Second factors at the OS sign-in, the device's part (contract §35; docs/design/identity-sso-and-sign-in-security.md, "Second factors at the OS sign-in", "Lost factors and recovery"). |
 | `state.rs` | What the agent keeps between runs (PLAN.md, "Agent core": local state). |
 | `storage.rs` | The agent's storage budget and log controls (docs/design/storage-limits-and-logging-controls.md, "Agent storage job"; setting `mdm.agent_storage@1`). |
+| `store_details.rs` | How the App Store's apps are described (docs/design/app-lifecycle-and-internal-app-store.md, "Descriptions on devices"; contract §25): publisher, category, description and website, from `POST /device/v1/store/details`. |
+| `store_details_tests.rs` | Tests of `store_details.rs`: when it asks, what it keeps, and what the store then shows. |
 | `store_history.rs` | The App Store's history: what was installed, updated and removed here in the last year, and what didn't work (`store_history`, docs/contracts/v1.md §72, docs/design/app-lifecycle-and-internal-app-store.md, "History"). |
 | `store_history_tests.rs` | Tests of `store_history.rs`: rounds as the plugins report them, and what the history says. |
 | `store_launcher.rs` | "MyDM App Store" in the Start menu and the Linux app menu (docs/WINDOWS-LINUX.md "App store"). |

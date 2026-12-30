@@ -18,6 +18,7 @@ import { Err, useLoad } from "./pages";
 import { flatten } from "./policyMerge";
 import { saveSheets } from "./sheet";
 import { InnerLink, LinkStat, PlatformIcon, platformLabel, Empty, Note, Section, Stat, Status } from "./ui";
+import { useKept, useKeptFlag, useKeptText } from "./place";
 
 const PLATFORMS = ["windows", "linux", "android", "freebsd"];
 
@@ -211,13 +212,16 @@ export function DevicesHolding({ h, group, platform, onShow }: { h: Holding; gro
  * with what the device reported); otherwise `groupId` or `userGroupId`, with a platform switch.
  */
 export function EffectivePolicyView({ deviceId, groupId, userGroupId, canSetup = false }: { deviceId?: string; groupId?: string; userGroupId?: string; canSetup?: boolean }) {
-  const [platform, setPlatform] = useState<string | null>(null);
-  const [withGroups, setWithGroups] = useState<string[]>([]);
+  const [platformKept, setPlatform] = useKept("effective.platform", "");
+  const platform = platformKept || null;
+  const [groupsKept, setGroupsKept] = useKept("effective.groups", "");
+  const withGroups = groupsKept.split(",").filter(Boolean);
+  const setWithGroups = (ids: string[]) => setGroupsKept(ids.join(","));
   const path = effectivePath({ deviceId, userGroupId, groupId }, platform, withGroups);
   const [eff, err] = useLoad<EffectivePolicy>(path, [path]);
   const [types] = useLoad<{ items: SettingType[] }>("/setting-types");
-  const [query, setQuery] = useState("");
-  const [onlyConflicts, setOnlyConflicts] = useState(false);
+  const [query, setQuery] = useKeptText("effective");
+  const [onlyConflicts, setOnlyConflicts] = useKeptFlag("effective.conflicts");
   const [history, setHistory] = useState<Set<string>>(new Set());
   if (!eff) return <Err msg={err} />;
   const rowKey = (r: EffRow) => `${r.type}#${r.id}#${r.scope ?? ""}`;

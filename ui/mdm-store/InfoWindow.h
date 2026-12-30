@@ -45,6 +45,7 @@ namespace MyDMStore
         AppView view = AppView::Details;
         bool viewed = false;
         bool busy = false;
+        Checker checker;
         // **Only on this PC** is ticked: switches apply to this device only.
         bool here = false;
     };

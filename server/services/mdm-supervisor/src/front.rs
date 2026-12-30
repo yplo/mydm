@@ -8,8 +8,9 @@
 //! - `GET /system/v1/status` and `GET /system/v1/events` (server-sent events) are always served
 //!   here, also once the API runs; so is `GET /system/v1/resources` (memory, disk and network
 //!   figures for the sizing page, `resources.rs`).
-//! - Everything else goes to `mdm-api` on its internal address while the API answers. Until then,
-//!   or when a request can't reach it, `/api/…` gets `503 {"error":{"code":"starting"|"unavailable"}}`
+//! - Everything else goes to `mdm-api` on its internal address once the API answered. A late answer
+//!   doesn't change that: requests wait for a busy API ([`Watch`]). Before the first answer, after
+//!   its process has gone or after a long silence, `/api/…` gets `503 {"error":{"code":"starting"|"unavailable"}}`
 //!   with `Retry-After`, and any other path (the console) gets the status page, which reloads
 //!   itself into the console once the server runs.
 //! - Windows Update's four paths ([`for_windows_update`]) go to `mdm-device`: Windows can only use
@@ -206,9 +207,12 @@ async fn forward(
         match proxy(&f, &f.api, f.internal_key.as_deref(), peer, req).await {
             Ok(r) => return r,
             Err(e) => {
-                // The API went away between checks: say so now rather than at the next check.
+                // The API went away between checks: say so now rather than at the next check. A
+                // connection that broke while the API still listens is this request's trouble only.
                 tracing::warn!(error = %e, %path, "admin API unreachable");
-                f.ready.store(false, Ordering::Relaxed);
+                if refused(&e) {
+                    f.ready.store(false, Ordering::Relaxed);
+                }
                 return unavailable(&f, &path).await;
             }
         }
@@ -369,23 +373,72 @@ async fn proxy(
 }
 
 /// The HTTP client for the internal hop: no redirects followed, no timeout on the whole request
-/// (uploads of agent packages and apps can be large), a short connect timeout.
+/// (uploads of agent packages and apps can be large). A closed port is refused at once (on Windows
+/// after two seconds), so the connect timeout only ends a wait for a machine that is too busy.
 pub fn client() -> reqwest::Client {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(std::time::Duration::from_secs(2))
+        .connect_timeout(std::time::Duration::from_secs(10))
         .pool_idle_timeout(std::time::Duration::from_secs(30))
         .build()
         .expect("HTTP client")
 }
 
+/// How the API took a readiness check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answer {
+    /// It answered.
+    Ready,
+    /// Nothing listens there: its process has gone, or hasn't got that far yet.
+    Gone,
+    /// It listens, but didn't answer in time or not as it should.
+    Late,
+}
+
+/// Nothing listens at the address. A connection that wasn't made in time says only that the
+/// machine is busy.
+fn refused(e: &reqwest::Error) -> bool {
+    e.is_connect() && !e.is_timeout()
+}
+
+/// How long one readiness check waits for its answer: longer than Windows takes to refuse a
+/// connection to a closed port.
+const CHECK: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// Ask the API whether it answers (`GET /api/versions`, no authentication needed).
-pub async fn api_ready(client: &reqwest::Client, api: &str, key: Option<&str>) -> bool {
-    internal(client.get(format!("{api}/api/versions")), key)
-        .timeout(std::time::Duration::from_secs(2))
+pub async fn ask_api(client: &reqwest::Client, api: &str, key: Option<&str>) -> Answer {
+    match internal(client.get(format!("{api}/api/versions")), key)
+        .timeout(CHECK)
         .send()
         .await
-        .is_ok_and(|r| r.status().is_success())
+    {
+        Ok(r) if r.status().is_success() => Answer::Ready,
+        Err(e) if refused(&e) => Answer::Gone,
+        _ => Answer::Late,
+    }
+}
+
+/// A running API that stays silent for this long counts as down. On a machine that is short of
+/// memory, answers can take several seconds; while they do, requests wait instead of being refused.
+pub const SILENT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Whether requests go to the API, from the checks made once a second.
+#[derive(Default)]
+pub struct Watch {
+    /// When the API last answered; `None` before its first answer and once it counts as down.
+    answered: Option<std::time::Instant>,
+}
+
+impl Watch {
+    /// The API's state after a check at `now`.
+    pub fn ready(&mut self, answer: Answer, now: std::time::Instant) -> bool {
+        self.answered = match (answer, self.answered) {
+            (Answer::Ready, _) => Some(now),
+            (Answer::Late, Some(t)) if now.duration_since(t) < SILENT => Some(t),
+            _ => None,
+        };
+        self.answered.is_some()
+    }
 }
 
 #[cfg(test)]
@@ -502,8 +555,9 @@ mod tests {
         assert_eq!(res.status(), 404);
 
         // Ready: requests reach the API with body, response headers and X-Forwarded-For.
-        assert!(!api_ready(&f.client, &api, None).await, "key required");
-        assert!(api_ready(&f.client, &api, f.internal_key.as_deref()).await);
+        let ask = |key| ask_api(&f.client, &api, key);
+        assert_eq!(ask(None).await, Answer::Late, "key required");
+        assert_eq!(ask(f.internal_key.as_deref()).await, Answer::Ready);
         f.ready.store(true, Ordering::Relaxed);
 
         // The version only for a signed-in admin; visitors still get the state.
@@ -676,7 +730,75 @@ mod tests {
             .unwrap();
         assert_eq!(r.status(), 503);
         assert!(!f.ready.load(Ordering::Relaxed));
-        assert!(!api_ready(&f.client, &f.api, None).await);
+        assert_eq!(ask_api(&f.client, &f.api, None).await, Answer::Gone);
+    }
+
+    #[test]
+    fn a_late_answer_is_not_an_outage() {
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let at = |secs| start + Duration::from_secs(secs);
+        let mut w = Watch::default();
+        // Starting: nothing listens yet, or it listens and hasn't answered once.
+        assert!(!w.ready(Answer::Gone, at(0)));
+        assert!(!w.ready(Answer::Late, at(1)));
+        assert!(w.ready(Answer::Ready, at(2)));
+        // Slow for a while, then an answer: never down, and the silence counts anew.
+        assert!(w.ready(Answer::Late, at(5)));
+        assert!(w.ready(Answer::Late, at(31)));
+        assert!(w.ready(Answer::Ready, at(31)));
+        assert!(w.ready(Answer::Late, at(60)));
+        // Silent for too long: down until it answers, however often it is late again.
+        assert!(!w.ready(Answer::Late, at(61)));
+        assert!(!w.ready(Answer::Late, at(62)));
+        assert!(w.ready(Answer::Ready, at(63)));
+        // Its process has gone: down at once.
+        assert!(!w.ready(Answer::Gone, at(64)));
+    }
+
+    /// A request to an API that answers later than a readiness check allows waits for its answer.
+    #[tokio::test]
+    async fn requests_wait_for_a_slow_api() {
+        let slow = || async {
+            tokio::time::sleep(CHECK + std::time::Duration::from_millis(700)).await;
+            "late"
+        };
+        let api = serve(
+            Router::new()
+                .route("/api/versions", get(slow))
+                .route("/api/v1/devices", get(slow)),
+        )
+        .await;
+        let f = front(&api);
+        f.ready.store(true, Ordering::Relaxed);
+        let base = serve(router(f.clone())).await;
+        let (asked, r) = tokio::join!(
+            ask_api(&f.client, &api, None),
+            reqwest::get(format!("{base}/api/v1/devices"))
+        );
+        assert_eq!(asked, Answer::Late);
+        assert_eq!(r.unwrap().text().await.unwrap(), "late");
+        assert!(f.ready.load(Ordering::Relaxed));
+    }
+
+    /// The API closes a connection without an answer: that request fails, the others go on.
+    #[tokio::test]
+    async fn a_broken_connection_is_no_outage() {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let api = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((c, _)) = l.accept().await {
+                drop(c);
+            }
+        });
+        let f = front(&api);
+        f.ready.store(true, Ordering::Relaxed);
+        let base = serve(router(f.clone())).await;
+        let r = reqwest::get(format!("{base}/api/v1/devices"))
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 503);
+        assert!(f.ready.load(Ordering::Relaxed));
     }
 
     #[test]

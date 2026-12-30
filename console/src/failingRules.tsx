@@ -14,6 +14,7 @@ import { Empty, Note, ObjLink, PlatformIcon, platformLabel, Section } from "./ui
 import { fmtDateTime, t, tn } from "./i18n";
 import { Paged } from "./readable";
 import { saveSheets, type Sheet } from "./sheet";
+import { useKeptFilters } from "./place";
 
 export interface FailingRule {
   rule_id: string;
@@ -160,7 +161,7 @@ function RuleDevices({ rule, filters, go }: { rule: FailingRule; filters: Filter
 }
 
 export function FailingRulesReport({ go }: { go: (to: string) => void }) {
-  const [f, setF] = useState<Filters>({ profile: "", group: "", platform: "" });
+  const [f, setF] = useKeptFilters<Filters & Record<string, string>>("failingRules", { profile: "", group: "", platform: "" });
   const [open, setOpen] = useState<string | null>(null);
   const [msg, setMsg] = useState<Flash>(null);
   const [groups] = useLoad<Group[]>("/device-groups");

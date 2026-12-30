@@ -5,9 +5,10 @@
 import { describe, expect, it } from "vitest";
 import type { CatalogApp } from "./apps";
 import type { Setting } from "./api";
-import { APP_CASES, modeOf, modesFor, outcome, withLeave, withMode } from "./policyAppRow";
+import { APP_CASES, cellOf, modeOf, modesFor, outcome, withLeave, withMode } from "./policyAppRow";
 import { mayLeave } from "./bulkDialogs";
-import { isPublished, removedApps, waitingApps, waitingCounts, waitingState } from "./policyApps";
+import { waitingApps, waitingCounts, waitingState } from "./policyApps";
+import { answered, entryState, removedEntries } from "./policyList";
 
 type Waiting = NonNullable<CatalogApp["waiting_policies"]>[number];
 const app = (id: string, waiting?: Waiting[], source: object = {}): CatalogApp => ({
@@ -37,15 +38,45 @@ describe("waitingApps", () => {
   });
 });
 
-describe("removedApps", () => {
-  it("lists what the published version still has and the editor took out", () => {
-    const [a, b] = ["01a2a8c5-aa2f-74aa-9ad2-5a798cc1e4ac", "01a2a8e2-3918-7280-955f-7137804312ee"];
-    const of = (id: string) => setting("desktop.store_app@1", { mdm: { app_id: id } });
-    const catalog = [app(a), app(b)];
-    expect(removedApps([of(a)], [of(a), of(b)], catalog).map((x) => x.id)).toEqual([b]);
-    // Changed from the store to installing it: still there.
-    expect(removedApps([of(a), setting("desktop.applications@1", { mdm: { app_id: b } })], [of(a), of(b)], catalog)).toEqual([]);
-    expect(removedApps([of(a)], null, catalog)).toEqual([]);
+describe("the entries of the list", () => {
+  const [a, b] = ["01a2a8c5-aa2f-74aa-9ad2-5a798cc1e4ac", "01a2a8e2-3918-7280-955f-7137804312ee"];
+  const of = (id: string, type = "desktop.store_app@1", more: object = {}) => setting(type, { ...more, mdm: { app_id: id } });
+  const catalog = [app(a), app(b)];
+  const wifi = (ssid: string): Setting => ({ type: "desktop.wifi@1", id: "office", value: { ssid } });
+  it("keeps an app that changes its setting type as one changed entry", () => {
+    const published = [of(a), of(b), wifi("x")];
+    expect(entryState(of(a), published, catalog)).toBe("live");
+    expect(entryState(of(b, "desktop.applications@1"), published, catalog)).toBe("changed");
+    expect(entryState(of(a, undefined, { when_older: "update" }), published, catalog)).toBe("changed");
+    expect(entryState(wifi("y"), published, catalog)).toBe("changed");
+    expect(entryState(of(b), [of(a)], catalog)).toBe("new");
+    expect(entryState(of(b), null, catalog)).toBe("new");
+    expect(removedEntries([of(a), of(b, "desktop.applications@1")], published, catalog)).toEqual([wifi("x")]);
+    expect(removedEntries([of(a), wifi("y")], published, catalog)).toEqual([of(b)]);
+    expect(removedEntries([of(a)], null, catalog)).toEqual([]);
+  });
+});
+
+describe("one answer for several apps", () => {
+  const msi = setting("desktop.applications@1", { action: "install", format: "msi", name: "7-Zip", mdm: { app_id: "a" } });
+  const apk = setting("android.applications@1", { installType: "FORCE_INSTALLED", mdm: { app_id: "b" } });
+  it("changes only what was picked, and keeps answers that are chosen already", () => {
+    const kept = answered(msi, { choices: { when_older: "offer" } }, "windows").next;
+    expect(kept.value).toEqual({ ...(msi.value as object), when_older: "offer" });
+    expect(answered(kept, { choices: { when_newer: "keep" } }, "windows").next.value).toMatchObject({ when_older: "offer", when_newer: "keep" });
+  });
+  it("goes back on Android only when losing the data was confirmed", () => {
+    expect(answered(apk, { choices: { when_newer: "restore" } }, "android")).toEqual({ next: apk, not: ["when_newer"] });
+    expect(answered(apk, { choices: { when_newer: "restore", android_data_loss: true } }, "android").next.value).toMatchObject({ mdm: { when_newer: "restore", downgrade_deletes_data: true } });
+  });
+  it("keeps what an unanswered question did when the first answer changes", () => {
+    const upgrade = withMode(msi, "upgrade");
+    expect(answered(upgrade, { mode: "install", choices: {} }, "windows").next.value).toMatchObject({ when_newer: "keep" });
+    expect(answered(withMode(msi, "store"), { mode: "install", choices: { when_newer: "restore" } }, "windows").next.value).toMatchObject({ when_older: "offer", when_newer: "restore" });
+  });
+  it("says what an app can't take", () => {
+    expect(answered(msi, { mode: "store", choices: { when_uninstalled: "block" } }, "windows").not).toEqual(["when_uninstalled"]);
+    expect(answered(setting("linux.apk_package@1", {}), { mode: "store", choices: {} }, "linux").not).toEqual(["missing"]);
   });
 });
 
@@ -59,12 +90,20 @@ describe("waitingCounts", () => {
 describe("waitingState", () => {
   const state = (more: Partial<Waiting>, source: object = {}) => waitingState(app("a", [], source), at("office", "install", "waiting", more));
   it("says when the quarantine ends and whether an approval is still needed", () => {
-    const held = { version: "1.0", version_status: "quarantined", ready_at: "2026-12-25T16:10:00Z" };
+    const held = { version: "1.0", version_status: "quarantined", ready_at: "2099-12-25T16:10:00Z" };
     expect(state(held).until).toContain(new Date(held.ready_at).toLocaleString());
     expect(state(held).next).toContain("Then approve it");
     expect(state(held, { approval: "automatic" }).next).toContain("is approved and goes into a new version of the policy by itself");
     // Not certain to be approved by itself: don't promise it.
     expect(state(held, { approval: "after_history" }).next).toContain("Then approve it");
+  });
+  it("never says a quarantine that is over still runs, and says what it waits for", () => {
+    const over = { version: "2.70.0", version_status: "quarantined", ready_at: "2026-12-01T00:00:00Z" };
+    expect(state(over).label).toBe("Quarantine over");
+    expect(state(over).until).toBeUndefined();
+    const stuck = state({ ...over, problem: "The download answered 403" });
+    expect(stuck.label).toBe("Can't get the package");
+    expect(stuck.next).toContain("The download answered 403.");
   });
   it("shows a pause, a version to review and why adding failed", () => {
     expect(state({ version_status: "ready" }, { halted_reason: "pulled", approval: "automatic" }).label).toBe("Paused");
@@ -74,23 +113,18 @@ describe("waitingState", () => {
   });
 });
 
-describe("isPublished", () => {
-  const v = (action: string) => setting("desktop.applications@1", { action, mdm: { app_id: "a" } });
-  it("tells the published version from the next one", () => {
-    expect(isPublished(v("install"), [v("install")])).toBe(true);
-    expect(isPublished(v("remove"), [v("install")])).toBe(false);
-    expect(isPublished(v("install"), [])).toBe(false);
-    expect(isPublished(v("install"), null)).toBe(false);
-  });
-});
-
 describe("the table that compares the modes", () => {
   // Kept in step with the agent: plugins/applications.rs, Applications::apply and AppUpgrade::apply.
   it("says what the agent does with each mode", () => {
     const column = (m: "upgrade" | "install" | "store") => APP_CASES.map((c) => outcome(m, c));
-    expect(column("upgrade")).toEqual(["Nothing happens", "Updated automatically", "Left alone", "Stays uninstalled"]);
-    expect(column("install")).toEqual(["Installed automatically", "Updated automatically", "Back to the policy's version", "Installed again"]);
-    expect(column("store")).toEqual(["People install it", "People update it", "Left alone", "Stays uninstalled"]);
+    expect(column("upgrade")).toEqual(["Nothing happens", "Updated automatically", "Newer version stays", "Stays uninstalled"]);
+    expect(column("install")).toEqual(["Installed automatically", "Updated automatically", "Back to the approved version", "Installed again"]);
+    expect(column("store")).toEqual(["People install it", "People update it", "Newer version stays", "Stays uninstalled"]);
+  });
+  it("names the platforms that do something else", () => {
+    const all = ["windows", "linux", "android"];
+    expect(cellOf("install", "newer", { when_newer: "restore" }, all)).toEqual({ text: "Back to the approved version", others: [{ platform: "android", text: "Newer version stays" }] });
+    expect(cellOf("install", "older", {}, all).others).toEqual([]);
   });
 });
 

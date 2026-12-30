@@ -37,6 +37,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `android_privacy.rs` | Android management modes and the privacy of personal phones (docs/design/android-management-modes.md, "Build spec: work profiles"; contract §31). |
 | `api.rs` | Wire contract for `/device/v1` (enrollment, check-in, inventory). |
 | `apk_pkg.rs` | Alpine packages as apk-tools reads them (docs/design/app-dependencies.md "Alpine"): the order of versions, one dependency (`so:libz.so.1`, `name>=1.2`, `name~1.2`), and the list of what is installed (`/lib/apk/db/installed`). |
+| `app_choices.rs` | What a policy does with an app's older version, newer version and uninstalled copy (docs/design/app-version-choices.md): the values, which mode and setting type has which choice, and the default of each. |
 | `app_control.rs` | Application allow and block lists (PLAN.md, "Application allow and block lists (app control)"). |
 | `app_icon.rs` | Icons of installed apps (docs/contracts/v1.md, "Icons of installed apps"): the limits the agents and the server share. |
 | `arch.rs` | Which processor architectures an app package runs on (PLAN.md, "App catalog": packages for another CPU). |
@@ -49,6 +50,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `compliance/scap.rs` | XCCDF/OVAL import (stub): converts the rules of an XCCDF benchmark whose OVAL checks map one-to-one onto MDM check types, and flags everything else for manual review (PLAN.md, Compliance configuration: "Imported XCCDF/OVAL content is … |
 | `compliance/setting.rs` | The setting `desktop.compliance_profile@1` and the results upload (docs/contracts/v1.md §20; PLAN.md, Compliance configuration). |
 | `contact_loss.rs` | A long time without contact with the server (`mdm.contact_loss@1`, contract §57; docs/design/expired-certificates-and-reconnecting.md "Build spec: what a device does after a long time without contact"). |
+| `container_update.rs` | `linux.container_update@1` (docs/design/helm-and-container-updates.md, "Containers"): moves one container somebody made with Docker or Podman to the approved image and keeps everything else about it. |
 | `containers.rs` | Container engines and Kubernetes inventory (docs/design/device-inventory-and-change-history.md "Container engines"): the engines on a Windows or Linux device (Docker, Podman, containerd, CRI-O, LXC, LXD, Incus, systemd-nspawn, Apptainer), … |
 | `device_address.rs` | A device address without a DNS record of its own (docs/design/device-api-behind-a-reverse-proxy.md, "One DNS name"). |
 | `device_name.rs` | Renaming a device (docs/design/device-names.md, docs/contracts/v1.md §65): the name shown in MyDM, and the rules for a computer's own host name. |
@@ -99,6 +101,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `platform.rs` | Device platforms (`windows`, `linux`, `android`, `freebsd`) and device statuses as they appear on the wire and in the database, with string parsing for both. |
 | `policy.rs` | Policy versions, group manifests, the deterministic merge and commands (docs/contracts/v1.md §5–6; PLAN.md, "Policy model"). |
 | `policy_stack.rs` | Stacked policies: layers and exceptions resolved into one list of settings before the server signs a policy version (docs/design/policy-stacking.md). |
+| `ports.rs` | Listening ports (docs/design/listening-ports.md): the inventory section `listening_ports`, the setting `desktop.port_exceptions@1`, and what devices report about incoming connections while they train or close ports. |
 | `pq.rs` | ML-DSA-65 (FIPS 204, NIST security level 3), the post-quantum half of MyDM's dual signatures (docs/contracts/v1.md §29). |
 | `provenance.rs` | Where an installed app came from, what is usual for it, and when a difference is an alert (docs/design/app-provenance-tracing.md). |
 | `quiet.rs` | Quiet reporting (PLAN.md, "Quiet reporting: special handling for noisy apps"): programs that change all the time in harmless ways (developer builds, self-updating per-user apps, helpers an installer unpacks, package-manager tools) are … |

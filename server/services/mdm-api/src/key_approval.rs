@@ -10,6 +10,8 @@
 //! holds a private key or a secret.
 
 use crate::answers::Items;
+use crate::codesign_block::{self as blocks, BlockIn};
+use crate::codesign_sides::{self as sides, StopIn, TrustIn, Trusted};
 use crate::pki::{IntermediateIn, RootIn, RootStepIn, WithdrawIn};
 use crate::policy::{ManifestVersion, NewKey, NewRoot, PublishManifest, Revoke};
 use crate::rbac::{actor, PRINCIPAL};
@@ -45,16 +47,46 @@ pub enum Op {
     AddTrustRoot(NewRoot),
     AddReleaseKey(NewOfflineKey),
     AddPublisherKeys(NewPublisherKeys),
-    ActivateKey { kid: String },
-    RetireKey { kid: String },
-    RevokeKey { kid: String, revoke: Revoke },
+    ActivateKey {
+        kid: String,
+    },
+    RetireKey {
+        kid: String,
+    },
+    RevokeKey {
+        kid: String,
+        revoke: Revoke,
+    },
     PublishManifest(PublishManifest),
     AddRoot(RootIn),
-    ActivateRoot { id: Uuid, step: RootStepIn },
-    RetireRoot { id: Uuid, step: RootStepIn },
+    ActivateRoot {
+        id: Uuid,
+        step: RootStepIn,
+    },
+    RetireRoot {
+        id: Uuid,
+        step: RootStepIn,
+    },
     CreateIntermediate(IntermediateIn),
-    AddIntermediateCertificate { id: Uuid, certificate_pem: String },
-    WithdrawIntermediate { id: Uuid, withdraw: WithdrawIn },
+    AddIntermediateCertificate {
+        id: Uuid,
+        certificate_pem: String,
+    },
+    WithdrawIntermediate {
+        id: Uuid,
+        withdraw: WithdrawIn,
+    },
+    /// Windows devices stop trusting one side of code signing (docs/design/rsa-code-signing.md).
+    StopSignatures(StopIn),
+    TrustSignatures(TrustIn),
+    /// Windows devices refuse what a revoked CA signed (docs/design/untrusted-certificates.md).
+    BlockIntermediate {
+        id: Uuid,
+        block: BlockIn,
+    },
+    UnblockIntermediate {
+        id: Uuid,
+    },
 }
 
 /// How an operation runs; the audit entries of what it does say so.
@@ -98,6 +130,7 @@ pub enum Answer {
     Keys(Vec<dbkeys::SigningKey>),
     Ca { ca: Box<pki::Ca>, added: bool },
     Manifest(ManifestVersion),
+    Signatures(Trusted),
 }
 
 /// What became of the call: done, or waiting for a second admin.
@@ -144,6 +177,14 @@ impl Outcome {
     pub fn manifest(self, code: StatusCode) -> ApiResult<Held<ManifestVersion>> {
         match self {
             Outcome::Done(Answer::Manifest(m)) => Ok(Held::Done(code, Box::new(m))),
+            Outcome::Waiting(r) => Ok(Held::Waiting(r)),
+            Outcome::Done(_) => mixed_up(),
+        }
+    }
+
+    pub fn signatures(self, code: StatusCode) -> ApiResult<Held<Trusted>> {
+        match self {
+            Outcome::Done(Answer::Signatures(t)) => Ok(Held::Done(code, Box::new(t))),
             Outcome::Waiting(r) => Ok(Held::Waiting(r)),
             Outcome::Done(_) => mixed_up(),
         }
@@ -230,6 +271,13 @@ async fn perform(
         Op::WithdrawIntermediate { id, withdraw } => {
             ca(ca_steps::end_intermediate(st, conn, *id, withdraw, run).await?)
         }
+        Op::StopSignatures(b) => Answer::Signatures(sides::stop(st, conn, b, run).await?),
+        Op::TrustSignatures(b) => Answer::Signatures(sides::allow(st, conn, b, run).await?),
+        Op::BlockIntermediate { id, block } => {
+            let by = actor();
+            ca(blocks::block_in(st, conn, *id, block.confirm_files, &by, run).await?)
+        }
+        Op::UnblockIntermediate { id } => ca(blocks::unblock_in(st, conn, *id, run).await?),
     }))
 }
 
@@ -246,9 +294,21 @@ async fn after(st: &AppState, op: &Op, answer: &Answer) -> ApiResult<()> {
         (Op::AddRoot(_) | Op::ActivateRoot { .. } | Op::RetireRoot { .. }, _) => {
             ca_steps::after_root_change(st).await;
         }
+        (Op::StopSignatures(_) | Op::TrustSignatures(_), _) => sides::after_change(st).await,
+        (Op::BlockIntermediate { .. } | Op::UnblockIntermediate { .. }, _) => {
+            blocks::after_change(st).await;
+        }
         // Devices refuse it once they take the signed list that names it (contract §50.1).
         (Op::WithdrawIntermediate { .. }, Answer::Ca { ca, .. }) if ca.status == "revoked" => {
             crate::server_trust::publish_now(st).await;
+            // Windows devices stop trusting the publishers of a revoked code-signing CA. The
+            // revocation stands whatever happens here; `windows_update::round` brings a group
+            // it fails for in line within a minute.
+            if ca.role == "code_signing" || ca.blocked_at.is_some() {
+                if let Err(e) = crate::agent_settings::sync_all(st, &actor()).await {
+                    tracing::warn!("code-signing trust not published to the groups yet: {e}");
+                }
+            }
         }
         _ => {}
     }
@@ -378,6 +438,8 @@ async fn alone(st: &AppState, op: &Op) -> ApiResult<bool> {
         Op::RevokeKey { .. } => true,
         Op::RetireRoot { step, .. } => step.compromised,
         Op::WithdrawIntermediate { withdraw, .. } => withdraw.compromised,
+        // Of a CA that is revoked already; allowing it again needs both admins.
+        Op::BlockIntermediate { .. } => true,
         Op::PublishManifest(b) => match latest_manifest(st).await? {
             Some(old) => only_revokes(&old, &manifest_of(&b.envelope)?),
             None => false,
@@ -652,7 +714,49 @@ async fn describe_ca(st: &AppState, op: &Op) -> ApiResult<Seen> {
             if let Some(n) = withdraw.confirm_devices {
                 w.add("devices_left_behind", n);
             }
+            if withdraw.block {
+                w.add("block", true);
+            }
+            if let Some(n) = withdraw.confirm_files {
+                w.add("files_left_behind", n);
+            }
             (format!("ca:{id}"), of(&c.key_family, &[c.role.as_str()]))
+        }
+        Op::BlockIntermediate { id, .. } | Op::UnblockIntermediate { id } => {
+            let c = find(id)?;
+            w.add("role", c.role.clone());
+            w.add("sha256", json!(c.cert_sha256));
+            w.add("key_family", c.key_family.clone());
+            w.add("status", c.status.clone());
+            if let Op::BlockIntermediate {
+                block: BlockIn {
+                    confirm_files: Some(n),
+                },
+                ..
+            } = op
+            {
+                w.add("files_left_behind", *n);
+            }
+            let mut state = of(&c.key_family, &[c.role.as_str()]);
+            state["blocked_at"] = json!(c.blocked_at);
+            (format!("ca:{id}"), state)
+        }
+        Op::StopSignatures(StopIn { key_family, .. })
+        | Op::TrustSignatures(TrustIn { key_family }) => {
+            let stopped = mdm_db::codesign::stopped(&st.pool, st.tenant_id).await?;
+            w.add("signatures", key_family.clone());
+            if let Op::StopSignatures(StopIn {
+                confirm_files: Some(n),
+                ..
+            }) = op
+            {
+                w.add("files_left_behind", *n);
+            }
+            let mut state = json!({ "stopped": stopped.map(|s| s.key_family) });
+            for f in ["ecdsa", "rsa"] {
+                state[f] = of(f, &["code_signing"]);
+            }
+            (format!("code_signing:{key_family}"), state)
         }
         _ => return mixed_up(),
     };

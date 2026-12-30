@@ -427,6 +427,92 @@ async fn charts_and_images_are_tracked_and_charts_reach_helm_apps(pool: PgPool) 
         .iter()
         .any(|v| v.resolved.as_ref().unwrap()["chart"]["app_version"] == "19.6.2"));
 
+    // What a device runs, against the tracked images (contract §61.4).
+    let host = base.trim_start_matches("http://");
+    let vm = Uuid::now_v7();
+    sqlx::query("INSERT INTO devices (id, tenant_id, platform, status, hostname) VALUES ($1, $2, 'linux', 'active', 'runner-host')")
+        .bind(vm)
+        .bind(DEFAULT_TENANT_ID)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let runner = format!("{host}/gitlab-org/gitlab-runner");
+    let container = |name: &str, image: &str, id: &str| json!({"engine": "docker", "name": name, "image": image, "image_id": id, "state": "running"});
+    let mut pod = container("job-1", &format!("{runner}:latest"), "a1");
+    pod["namespace"] = json!("ci");
+    let inventory = json!({
+    "containers": [
+        container("old", &format!("{runner}:latest"), "a1"),
+        container("new", &format!("{runner}:latest"), "a2"),
+        container("nineteen", &format!("{runner}:v19.6.1"), "a3"),
+        container("older-agent", &format!("{runner}:latest"), "a4"),
+        container("twenty", &format!("{runner}:v20.0.0"), "a5"),
+        container("web", "nginx:1.27", "a6"),
+        container("mine", "localhost/tool:1", "a7"),
+        pod,
+    ],
+    "images": [
+        {"engine": "docker", "id": "a1", "digests": [format!("{runner}@{first}")]},
+        // A mirror's digest says nothing about the tracked registry.
+        {"engine": "docker", "id": "a2", "digests": [format!("{runner}@{second}"), format!("mirror.example/gitlab-org/gitlab-runner@{first}")]},
+        {"engine": "docker", "id": "a3", "digests": [format!("{runner}@{first}")]},
+        {"engine": "docker", "id": "a4"},
+    ]});
+    sqlx::query("INSERT INTO device_inventory (device_id, section, data, sha256, observed_at) VALUES ($1, 'containers', $2, 'x', now())")
+        .bind(vm)
+        .bind(inventory)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (s, v) = admin(
+        &app,
+        Method::GET,
+        &format!("/api/v1/devices/{vm}/container-images"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let by: HashMap<String, Value> = v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| (i["name"].as_str().unwrap().to_string(), i.clone()))
+        .collect();
+    assert!(!by.contains_key("job-1"), "pods belong to Kubernetes: {v}");
+    let status = |n: &str| by[n]["status"].as_str().unwrap().to_string();
+    assert_eq!(status("old"), "update_available", "{v}");
+    assert_eq!(by["old"]["sources"][0]["source_id"], json!(latest));
+    assert_eq!(by["old"]["sources"][0]["newest_label"], "20.0.0");
+    assert_eq!(by["old"]["digests"], json!([first]));
+    assert_eq!(status("new"), "up_to_date", "{v}");
+    assert_eq!(status("nineteen"), "update_available", "{v}");
+    assert_eq!(
+        by["nineteen"]["sources"][0]["follows"], "v19.x.x",
+        "the source that applies first"
+    );
+    assert_eq!(by["nineteen"]["sources"][0]["newest_version"], "v19.6.2");
+    assert_eq!(
+        status("older-agent"),
+        "not_reported",
+        "never up to date: {v}"
+    );
+    assert_eq!(status("twenty"), "other_tag", "{v}");
+    assert_eq!(status("web"), "not_tracked", "{v}");
+    assert_eq!(
+        by["web"]["track"],
+        json!({"registry": "docker.io", "repository": "library/nginx", "follow": "1.x"})
+    );
+    assert_eq!(status("mine"), "local", "{v}");
+    assert!(by["mine"]["track"].is_null());
+    let (s, _) = admin(
+        &app,
+        Method::GET,
+        &format!("/api/v1/devices/{}/container-images", Uuid::now_v7()),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+
     // Several apps at once leave both out, with the reason: each is decided for itself.
     let app_of = |id: Uuid| {
         let pool = pool.clone();

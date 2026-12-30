@@ -22,7 +22,7 @@ use axum::{
 use mdm_db::{apps, audit, codesign as db};
 use mdm_http::codesign::{self as cs, NotReady};
 use mdm_http::{ApiError, ApiResult};
-use mdm_pki::SigningPurpose;
+use mdm_pki::{KeyFamily, SigningPurpose};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -38,6 +38,9 @@ pub struct SignOutcome {
     /// The upload as it came, when a signed copy is used instead.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_sha256: Option<String>,
+    /// `ecdsa` or `rsa`, the kind of signature, when signed here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key_family: Option<String>,
     /// The signer's subject (MyDM's code-signing certificate) when signed here.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub signer: Option<String>,
@@ -60,6 +63,7 @@ impl SignOutcome {
             sha256: blob.sha256.clone(),
             size: blob.size,
             source_sha256: None,
+            key_family: None,
             signer: None,
             timestamp: None,
             reason,
@@ -67,22 +71,25 @@ impl SignOutcome {
     }
 }
 
-fn publisher(values: &mdm_db::settings::Values) -> String {
+pub(crate) fn publisher(values: &mdm_db::settings::Values) -> String {
     cs::publisher_name(values)
 }
 
-fn not_ready(e: NotReady) -> ApiError {
+pub(crate) fn not_ready(e: NotReady) -> ApiError {
     match e {
-        NotReady::NoCa | NotReady::NoKek => ApiError::Unavailable(e.to_string()),
+        NotReady::NoCa | NotReady::NoCaLeft(..) | NotReady::NoKek => {
+            ApiError::Unavailable(e.to_string())
+        }
         NotReady::Other(e) => ApiError::Internal(e),
     }
 }
 
-/// A time stamp over `digest`: the configured source, falling back to MyDM's own authority when
-/// a public server fails. Returns the token and which source gave it.
+/// A time stamp over `digest`: the configured source, falling back to MyDM's own authority (of the
+/// signature's key family) when a public server fails. Returns the token and which source gave it.
 async fn timestamp(
     st: &AppState,
     values: &mdm_db::settings::Values,
+    family: KeyFamily,
     digest: [u8; 32],
 ) -> ApiResult<Option<(Vec<u8>, &'static str)>> {
     let mode = values.str("codesign.timestamp");
@@ -101,7 +108,7 @@ async fn timestamp(
         }
     }
     let kek = st.signer.as_ref().map(|s| &s.kek);
-    let authority = cs::authority(&st.pool, kek, st.tenant_id, &publisher(values))
+    let authority = cs::authority(&st.pool, kek, st.tenant_id, family, &publisher(values))
         .await
         .map_err(not_ready)?;
     let (req, nonce) = mdm_codesign::tsa::request(&digest);
@@ -153,26 +160,36 @@ pub async fn sign_upload(
             Some("signing uploads is off (Settings, Code signing)".into()),
         ));
     }
-    match sign_blob(st, &values, blob, program_name).await {
+    match sign_blob(st, &values, blob, program_name, false).await {
         Ok(o) => Ok(o),
         Err(ApiError::Unavailable(m)) => Ok(SignOutcome::left("not_signed", blob, Some(m))),
         Err(e) => Err(e),
     }
 }
 
-/// Sign a blob (see [`sign_upload`]); errors are the caller's.
-async fn sign_blob(
+/// Sign a blob (see [`sign_upload`]); errors are the caller's. With `again`, a copy that carries the
+/// other kind of signature is replaced by a new one.
+pub(crate) async fn sign_blob(
     st: &AppState,
     values: &mdm_db::settings::Values,
     blob: &apps::Blob,
     program_name: Option<&str>,
+    again: bool,
 ) -> ApiResult<SignOutcome> {
+    let family = cs::family(&st.pool, st.tenant_id, values).await?;
     let store = crate::apps::store(st)?;
     let path = store.path(&blob.sha256).ok_or(ApiError::NotFound)?;
-    // Signed before: the same copy again.
+    // Signed before: the same copy again, unless its certificate was revoked or its kind of
+    // signature is no longer trusted.
     if let Some(done) = db::signed_copy(&st.pool, st.tenant_id, &blob.sha256).await? {
-        if store.exists(&done.signed_sha256).await {
-            let cert = db::get(&st.pool, st.tenant_id, done.signing_cert_id).await?;
+        let cert = db::get(&st.pool, st.tenant_id, done.signing_cert_id).await?;
+        let stopped = db::stopped(&st.pool, st.tenant_id).await?;
+        let outdated = cert.as_ref().is_some_and(|c| {
+            c.status == "revoked"
+                || stopped.is_some_and(|s| s.key_family == c.key_family)
+                || (again && c.key_family != family.as_str())
+        });
+        if !outdated && store.exists(&done.signed_sha256).await {
             let size =
                 tokio::fs::metadata(store.path(&done.signed_sha256).ok_or(ApiError::NotFound)?)
                     .await
@@ -183,6 +200,7 @@ async fn sign_blob(
                 sha256: done.signed_sha256,
                 size,
                 source_sha256: Some(blob.sha256.clone()),
+                key_family: cert.as_ref().map(|c| c.key_family.clone()),
                 signer: cert.map(|c| c.subject),
                 timestamp: Some(done.timestamp_source),
                 reason: None,
@@ -215,6 +233,7 @@ async fn sign_blob(
         kek,
         st.tenant_id,
         SigningPurpose::CodeSigning,
+        family,
         &publisher(values),
         &actor(),
     )
@@ -250,7 +269,7 @@ async fn sign_blob(
         }
         Err(e) => return Err(ApiError::Internal(anyhow::anyhow!(e))),
     };
-    let stamp = timestamp(st, values, prepared.timestamp_digest()).await?;
+    let stamp = timestamp(st, values, family, prepared.timestamp_digest()).await?;
     let source = stamp.as_ref().map(|(_, s)| *s).unwrap_or("none");
     let tmp = store.tmp_path().map_err(|e| ApiError::Internal(e.into()))?;
     let (input, out) = (path.clone(), tmp.clone());
@@ -300,7 +319,7 @@ async fn sign_blob(
         "content.sign",
         &format!("content:{}", stored.sha256),
         json!({"source": blob.sha256, "format": outcome.format.as_str(),
-            "signing_cert": cert_id, "timestamp": source, "filename": blob.filename}),
+            "signing_cert": cert_id, "key_family": family.as_str(), "timestamp": source, "filename": blob.filename}),
     )
     .await?;
     tx.commit().await?;
@@ -309,6 +328,7 @@ async fn sign_blob(
         sha256: signed_blob.sha256,
         size: signed_blob.size,
         source_sha256: Some(blob.sha256.clone()),
+        key_family: Some(family.as_str().into()),
         signer: Some(subject),
         timestamp: Some(source.to_string()),
         reason: None,
@@ -329,7 +349,7 @@ pub async fn sign_existing(
         .await?
         .ok_or(ApiError::NotFound)?;
     let values = crate::settings::values(&st).await?;
-    let out = sign_blob(&st, &values, &blob, None).await?;
+    let out = sign_blob(&st, &values, &blob, None, false).await?;
     match out.status {
         "signed" | "already_signed" => Ok(Json(out)),
         "not_applicable" => Err(ApiError::BadRequest(
@@ -346,6 +366,8 @@ pub async fn sign_existing(
 pub struct CertView {
     pub id: uuid::Uuid,
     pub purpose: String,
+    /// `ecdsa` or `rsa`.
+    pub key_family: String,
     pub subject: String,
     pub sha256: String,
     pub not_before: chrono::DateTime<chrono::Utc>,
@@ -359,6 +381,7 @@ impl From<db::SigningCert> for CertView {
         CertView {
             id: c.id,
             purpose: c.purpose,
+            key_family: c.key_family,
             subject: c.subject,
             sha256: c.sha256,
             not_before: c.not_before,
@@ -371,18 +394,29 @@ impl From<db::SigningCert> for CertView {
 
 #[derive(Serialize)]
 pub struct Status {
-    /// Whether the code-signing CA is active (Certificate authorities, role `code_signing`).
+    /// Whether the code-signing CA new signatures come from is active (Certificate authorities, role
+    /// `code_signing`).
     pub ca_ready: bool,
     pub ca_id: Option<uuid::Uuid>,
+    /// The key family new signatures come from: `ecdsa` or `rsa`.
+    pub signs_with: String,
+    /// Both key families: their CA and whether Windows devices are to trust their signatures.
+    pub sides: Vec<crate::codesign_sides::Side>,
     /// Every signing certificate, newest first (retired ones stay: what they signed stays valid).
     pub certificates: Vec<CertView>,
     /// How many uploads MyDM signed.
     pub signed_uploads: i64,
 }
 
-/// `GET /api/v1/code-signing`: the code-signing CA and the certificates it issued.
+/// `GET /api/v1/code-signing`: the code-signing CAs and the certificates it issued.
 pub async fn status(State(st): State<AppState>) -> ApiResult<Json<Status>> {
-    let ca = mdm_db::pki::active(&st.pool, st.tenant_id, "code_signing").await?;
+    let values = crate::settings::values(&st).await?;
+    let family = cs::family(&st.pool, st.tenant_id, &values).await?;
+    let sides = crate::codesign_sides::sides(&st).await?;
+    let ca_id = sides
+        .iter()
+        .find(|s| s.key_family == family.as_str())
+        .and_then(|s| s.ca_id);
     let certificates = db::list(&st.pool, st.tenant_id)
         .await?
         .into_iter()
@@ -394,8 +428,10 @@ pub async fn status(State(st): State<AppState>) -> ApiResult<Json<Status>> {
             .fetch_one(&st.pool)
             .await?;
     Ok(Json(Status {
-        ca_ready: ca.is_some(),
-        ca_id: ca.map(|c| c.id),
+        ca_ready: ca_id.is_some(),
+        ca_id,
+        signs_with: family.as_str().into(),
+        sides,
         certificates,
         signed_uploads,
     }))
@@ -405,6 +441,9 @@ pub async fn status(State(st): State<AppState>) -> ApiResult<Json<Status>> {
 pub struct RenewIn {
     /// `code_signing` or `timestamping`.
     purpose: String,
+    /// `ecdsa` or `rsa`; left out: the one new signatures come from.
+    #[serde(default)]
+    key_family: Option<String>,
     /// Revoke the old certificate (its key may have leaked): it goes on the code-signing CA's
     /// CRL, and Windows devices that check it stop trusting what it signed.
     #[serde(default)]
@@ -420,9 +459,25 @@ pub async fn renew(
     let purpose = SigningPurpose::parse(&b.purpose).ok_or_else(|| {
         ApiError::BadRequest("purpose must be code_signing or timestamping".into())
     })?;
+    let values = crate::settings::values(&st).await?;
+    let family = match b.key_family.as_deref() {
+        None => cs::family(&st.pool, st.tenant_id, &values).await?,
+        Some(f) => KeyFamily::parse(f)
+            .ok_or_else(|| ApiError::BadRequest("key_family must be ecdsa or rsa".into()))?,
+    };
+    let stopped = db::stopped(&st.pool, st.tenant_id).await?;
+    if stopped.is_some_and(|s| s.key_family == family.as_str()) {
+        return Err(ApiError::Conflict(
+            "signatures of this kind are no longer trusted: trust them again first".into(),
+        ));
+    }
+    mdm_db::pki::active_in(&st.pool, st.tenant_id, "code_signing", family.as_str())
+        .await?
+        .ok_or_else(|| not_ready(NotReady::NoCa))?;
     let mut tx = st.pool.begin().await?;
     db::lock(&mut tx, st.tenant_id, purpose.as_str()).await?;
-    db::retire(&mut tx, st.tenant_id, purpose.as_str(), b.revoke).await?;
+    let fam = family.as_str();
+    db::retire(&mut tx, st.tenant_id, purpose.as_str(), fam, b.revoke).await?;
     audit::append(
         &mut tx,
         st.tenant_id,
@@ -433,17 +488,17 @@ pub async fn renew(
             "pki.signing_cert.retire"
         },
         &format!("signing_cert:{}", purpose.as_str()),
-        json!({"purpose": purpose.as_str(), "revoke": b.revoke}),
+        json!({"purpose": purpose.as_str(), "key_family": fam, "revoke": b.revoke}),
     )
     .await?;
     tx.commit().await?;
-    let values = crate::settings::values(&st).await?;
     let kek = st.signer.as_ref().map(|s| &s.kek);
     let in_use = cs::in_use(
         &st.pool,
         kek,
         st.tenant_id,
         purpose,
+        family,
         &publisher(&values),
         &actor(),
     )
@@ -464,11 +519,14 @@ pub fn delivered_key(key: &str) -> bool {
     matches!(key, "codesign.trust_on_devices" | "codesign.publisher")
 }
 
-/// The `windows.code_signing_trust@1` value for the groups' Settings policies: the roots in use
-/// (Trusted Root), the code-signing CA (Intermediate) and the code-signing certificates that
-/// signed files may carry (Trusted Publishers: the active one and earlier ones not yet ended or
-/// revoked). `None` until a code-signing certificate exists, or with `codesign.trust_on_devices`
-/// off.
+/// Most certificates `windows.code_signing_trust@1` takes.
+const TRUST_MAX: usize = 20;
+
+/// The `windows.code_signing_trust@1` value for the groups' Settings policies: for each key family
+/// that signed files and is still trusted, the roots in use (Trusted Root), the code-signing CAs
+/// (Intermediate) and the code-signing certificates that signed files may carry (Trusted
+/// Publishers: the active one and earlier ones not yet ended or revoked). `None` until a
+/// code-signing certificate exists, or with `codesign.trust_on_devices` off.
 pub async fn device_trust(
     st: &AppState,
     values: &mdm_db::settings::Values,
@@ -477,52 +535,79 @@ pub async fn device_trust(
         return Ok(None);
     }
     let now = chrono::Utc::now();
+    let stopped = db::stopped(&st.pool, st.tenant_id).await?;
     let publishers: Vec<db::SigningCert> = db::list(&st.pool, st.tenant_id)
         .await?
         .into_iter()
         .filter(|c| c.purpose == "code_signing" && c.status != "revoked" && c.not_after > now)
-        .take(5)
+        .filter(|c| {
+            stopped
+                .as_ref()
+                .is_none_or(|s| s.key_family != c.key_family)
+        })
         .collect();
     if publishers.is_empty() {
         return Ok(None);
     }
+    // The newest five of each side; fewer when both sides together would be too many.
+    for newest in (1..=5).rev() {
+        let certs = trust_of(st, &publishers, newest).await?;
+        if certs.len() <= TRUST_MAX || newest == 1 {
+            return Ok(Some(json!({"certificates": certs})));
+        }
+    }
+    Ok(None)
+}
+
+async fn trust_of(
+    st: &AppState,
+    publishers: &[db::SigningCert],
+    newest: usize,
+) -> ApiResult<Vec<serde_json::Value>> {
     let b64 = |pem: &str| -> ApiResult<String> {
         use base64::Engine;
         let der = mdm_pki::pem_to_der(pem).map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?;
         Ok(base64::engine::general_purpose::STANDARD.encode(der))
     };
-    let mut certs = vec![];
-    for (i, r) in mdm_db::pki::all_roots(&st.pool, st.tenant_id)
-        .await?
-        .iter()
-        .filter(|r| matches!(r.status.as_str(), "active" | "next" | "retiring"))
-        .enumerate()
-    {
-        if let Some(pem) = &r.cert_pem {
-            let name = if i == 0 {
-                "MyDM root".to_string()
-            } else {
-                format!("MyDM root {}", i + 1)
-            };
-            certs.push(json!({"name": name, "x509": b64(pem)?, "store": "root"}));
-        }
-    }
-    let mut cas = vec![];
-    for p in &publishers {
-        if cas.contains(&p.ca_id) {
+    let (mut roots, mut cas, mut leaves) = (vec![], vec![], vec![]);
+    for family in ["ecdsa", "rsa"] {
+        let of: Vec<_> = publishers
+            .iter()
+            .filter(|p| p.key_family == family)
+            .take(newest)
+            .collect();
+        if of.is_empty() {
             continue;
         }
-        cas.push(p.ca_id);
-        if let Some(ca) = mdm_db::pki::get(&st.pool, st.tenant_id, p.ca_id).await? {
-            if let Some(pem) = &ca.cert_pem {
-                let name = format!("MyDM Code Signing CA {}", cas.len());
-                certs.push(json!({"name": name, "x509": b64(pem)?, "store": "intermediate"}));
+        for r in mdm_db::pki::all_roots_in(&st.pool, st.tenant_id, family).await? {
+            if !matches!(r.status.as_str(), "active" | "next" | "retiring") {
+                continue;
+            }
+            if let Some(pem) = &r.cert_pem {
+                let name = match roots.len() {
+                    0 => "MyDM root".to_string(),
+                    n => format!("MyDM root {}", n + 1),
+                };
+                roots.push(json!({"name": name, "x509": b64(pem)?, "store": "root"}));
             }
         }
+        let mut seen = vec![];
+        for p in of {
+            if !seen.contains(&p.ca_id) {
+                seen.push(p.ca_id);
+                let ca = mdm_db::pki::get(&st.pool, st.tenant_id, p.ca_id).await?;
+                if let Some(pem) = ca.and_then(|c| c.cert_pem) {
+                    let name = format!("MyDM Code Signing CA {}", cas.len() + 1);
+                    cas.push(json!({"name": name, "x509": b64(&pem)?, "store": "intermediate"}));
+                }
+            }
+            let name = format!("MyDM publisher {}", leaves.len() + 1);
+            leaves.push(
+                json!({"name": name, "x509": b64(&p.cert_pem)?, "store": "trusted_publisher"}),
+            );
+        }
     }
-    for (i, p) in publishers.iter().enumerate() {
-        let name = format!("MyDM publisher {}", i + 1);
-        certs.push(json!({"name": name, "x509": b64(&p.cert_pem)?, "store": "trusted_publisher"}));
-    }
-    Ok(Some(json!({"certificates": certs})))
+    roots.extend(cas);
+    roots.extend(leaves);
+    Ok(roots)
 }

@@ -433,6 +433,8 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         | "/api/v1/devices/{id}/app-provenance"
         | "/api/v1/apps/{id}/outcomes"
         | "/api/v1/apps/{id}/provenance"
+        | "/api/v1/apps/{id}/provenance/paths"
+        | "/api/v1/apps/{id}/provenance/paths/{key}/devices"
         | "/api/v1/apps/{id}/usual-origin"
         | "/api/v1/apps/{id}/files"
         | "/api/v1/devices/{id}/reports"
@@ -440,6 +442,7 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         | "/api/v1/devices/{id}/install-plan"
         | "/api/v1/devices/{id}/erase"
         | "/api/v1/devices/{id}/helm-apps"
+        | "/api/v1/devices/{id}/container-images"
         | "/api/v1/devices/{id}/readiness" => "device.view",
                 "/api/v1/devices/{id}/replace/preview" => "device.view",
         "/api/v1/replacements" if get => "device.view",
@@ -583,7 +586,9 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
             }
         }
         "/api/v1/policies/{id}/versions" | "/api/v1/policies/{id}/draft/publish" => "policy.publish",
-        "/api/v1/policies/{id}/setting-history" => "policy.view",
+        "/api/v1/policies/{id}/setting-history" | "/api/v1/policies/{id}/unpublished" => {
+            "policy.view"
+        }
         // On every device group; the handler refuses callers limited to some groups.
         "/api/v1/policies/{id}/all-groups" => {
             if get {
@@ -607,7 +612,8 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         // The same for several apps; moving groups along also needs group.assign.
         | "/api/v1/apps/add-to-policy"
         | "/api/v1/apps/remove-from-policies"
-        | "/api/v1/devices/{id}/helm-apps/manage" => "policy.publish",
+        | "/api/v1/devices/{id}/helm-apps/manage"
+        | "/api/v1/devices/{id}/container-images/manage"
         | "/api/v1/apps/{id}/waiting-policies/{policy_id}" => "policy.publish",
         // Puts the app on a block list, publishes it and the policies that use it (the handler
         // also checks group.assign before it moves groups).
@@ -902,6 +908,12 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         | "/api/v1/installed-apps/devices"
         | "/api/v1/installed-apps/icon" => "device.view",
         "/api/v1/games" | "/api/v1/games/devices" => "device.view",
+        "/api/v1/ports"
+        | "/api/v1/ports/groups"
+        | "/api/v1/ports/devices"
+        | "/api/v1/ports/suggestions"
+        | "/api/v1/devices/{id}/ports" => "device.view",
+        "/api/v1/ports/review" => "policy.edit",
         // An app devices report, put into the catalog without a feed.
         "/api/v1/installed-apps/catalog" => "app.upload",
         "/api/v1/compliance/import" | "/api/v1/compliance/baselines/import" => "policy.edit",
@@ -1029,8 +1041,12 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         | "/api/v1/pki/health"
         | "/api/v1/key-setup"
         | "/api/v1/key-encryption"
-        | "/api/v1/code-signing" => "key.view",
-        "/api/v1/code-signing/renew" => "key.manage",
+        | "/api/v1/code-signing"
+        | "/api/v1/code-signing/files" => "key.view",
+        "/api/v1/code-signing/renew"
+        | "/api/v1/code-signing/sign-again"
+        | "/api/v1/code-signing/stop-trusting"
+        | "/api/v1/code-signing/trust-again" => "key.manage",
         "/api/v1/content/{sha256}/sign" => "app.upload",
         "/api/v1/upgrade" => "setting.view",
         "/api/v1/upgrade/acknowledge" => "setting.edit",
@@ -1154,7 +1170,9 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         | "/api/v1/pki/roots/{id}/retire"
         | "/api/v1/pki/intermediates"
         | "/api/v1/pki/intermediates/{id}/certificate"
-        | "/api/v1/pki/intermediates/{id}/withdraw" => "key.manage",
+        | "/api/v1/pki/intermediates/{id}/withdraw"
+        | "/api/v1/pki/intermediates/{id}/block"
+        | "/api/v1/pki/intermediates/{id}/unblock" => "key.manage",
         // Network boot (PLAN.md, Network boot installs and recovery): approving a machine or
         // arming a reinstall wipes a disk, so those need boot.approve.
         "/api/v1/boot/images"

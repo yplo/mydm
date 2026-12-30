@@ -6,6 +6,7 @@ Design of one part of MyDM (moved from `PLAN.md` on 4 Dec 2026). The order in wh
 **Contents**
 
 - [Who serves the page when nothing else runs](#who-serves-the-page-when-nothing-else-runs)
+- [Slow is not down](#slow-is-not-down)
 - [Getting in the first time](#getting-in-the-first-time)
 - [Choice 1: new server](#choice-1-new-server)
 - [Choice 2: add a high-availability server](#choice-2-add-a-high-availability-server)
@@ -25,8 +26,35 @@ The admin API (`mdm-api`) needs the database and the unlocked KEK, so it can't s
 
 - **Supervisor states:** `unconfigured` → `setup` → `starting` → `running`, plus `locked` (waiting for the KEK to be unlocked), `upgrading`, `restoring`, `joining`, `repair` and `degraded`. The state and the step history are persisted in the supervisor's own volume (`/var/lib/mdm/system/`), so they survive restarts.
 - **Routing:** while the state isn't `running`, the supervisor answers on 8080 itself: the setup wizard or the status page (a small static app built with the console, sharing its look), `/system/v1/*` and `/setup/v1/*`. Once `running`, it hands the port to `mdm-api` (or proxies to it) and serves only `/system/v1/status` beside it. Both APIs are versioned like the others (AGENTS.md rule 1).
-- **`GET /system/v1/status`** (public, no secrets): state, the version (only for a signed-in admin or API token), current step and its progress (`step`, `of`, a percentage when known, e.g. "Migrating the database: 12 of 31", "Copying content: 4.2 of 18 GB"), recent step log lines, health of each service, and for a cluster each node's state. **`GET /system/v1/events`** streams the same as server-sent events, without the version. The console shows a status banner and an **Upgrades and system** page from these, and switches to the full-screen status page whenever the API stops answering, then back to the console when it returns.
+- **A late answer is not an outage** (29 Dec 2026): the supervisor asks the API once a second (`front::Watch`). Once it has answered, requests go to it however long it takes; only a refused connection (its process has gone) or 30 seconds without an answer count as down, and then requests get `503` and the status is `degraded`. Before, a single check later than 2 seconds refused every request, which on a server short of memory happened many times an hour.
+- **`GET /system/v1/status`** (public, no secrets): state, the version (only for a signed-in admin or API token), current step and its progress (`step`, `of`, a percentage when known, e.g. "Migrating the database: 12 of 31", "Copying content: 4.2 of 18 GB"), recent step log lines, health of each service, and for a cluster each node's state. **`GET /system/v1/events`** streams the same as server-sent events, without the version. The console shows a status banner and an **Upgrades and system** page from these, and covers the page with the server's status when the server is down ([Slow is not down](#slow-is-not-down)), then goes on when it returns.
 - **Authentication without the API:** setup uses a one-time **setup code**. Afterwards, actions on the status page (unlock, repair, roll back) need an Owner sign-in checked by the supervisor against a copy of the Owner accounts it holds (Argon2id hash and TOTP or WebAuthn, kept current by `mdm-api`), or the **break-glass recovery code** from the recovery kit. All of them are audited (into the database once it is back, into the supervisor log before then).
+
+## Slow is not down
+
+Added 29 Dec 2026 (`console/src/serverWatch.ts`, `api.ts`, `systemStatus.tsx`; owner: "It should show busy loading indicators instead of saying server down"). A server that is short of memory or processor time answers some requests seconds late, and the supervisor then refuses requests with `503 unavailable` although nothing has stopped. The console used to say "The server isn't working properly" at the first such answer, and to reload the page as soon as the server answered again, which started the slow load anew and threw away what somebody had typed.
+
+When a request gets no answer (`503` from the supervisor, which always carries `Retry-After`; a broken connection; `502` or `504` from a proxy), the console asks `/system/v1/status` and decides (`judge`, `watch`):
+
+```mermaid
+stateDiagram-v2
+  ok --> checking: a request got no answer
+  checking --> ok: the API answers
+  checking --> busy: mdm-api runs but is late
+  checking --> down: starting, stopping or stopped
+  checking --> down: nothing answers for 3 s
+  busy --> ok: the API answers
+  busy --> down: silent for 45 s
+  down --> ok: the API answers
+```
+
+- **Reads wait** in every state and are asked again by themselves, spread out, at most 20 times (3 times after broken connections). A page that asks again every few seconds joins the read that already waits.
+- **Changes are never sent twice.** The form says that the change may not have gone through, and keeps its fields.
+- **What the person sees:** a bar at the top after 1 second, "Still loading…" after 6, "The server is busy. Still loading…" while busy, and the overlay with the supervisor's steps only while down.
+- **The page is never reloaded by itself.** When the server came back with another version of the console, a note offers the reload.
+- `503 unavailable` without `Retry-After` comes from `mdm-api` itself (an identity provider that doesn't answer, no key-encryption key) and stays an error of that request.
+
+Lab: `console/scripts/slow-load-test.mjs` pauses `mdm-api` in a container and stops the whole server.
 
 ## Getting in the first time
 

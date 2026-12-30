@@ -16,6 +16,7 @@ import { fmtDateTime, t } from "./i18n";
 import { formChanges } from "./changes";
 import { SaveBar } from "./saveBar";
 import { mappingsText, RoleMappings, type Mapping } from "./access";
+import { Copyable } from "./copyField";
 
 interface IdpCert {
   sha256: string;
@@ -258,7 +259,9 @@ export function SamlSso({ onSaved }: { onSaved: () => void }) {
               {p.saml_idp_certs.map((c) => (
                 <tr key={c.sha256}>
                   <td className="mono small-text" title={c.subject}>
-                    {c.sha256.slice(0, 16)}…
+                    <Copyable quiet="touch" value={c.sha256} what="SHA-256">
+                      {c.sha256.slice(0, 16)}…
+                    </Copyable>
                   </td>
                   <td>{expiresSoon(c.not_after) ? <Status value="failed" label={fmtDateTime(c.not_after)} /> : fmtDateTime(c.not_after)}</td>
                   <td>{c.source === "manual" ? t("added by hand") : t("metadata")}</td>
@@ -291,7 +294,7 @@ export function SamlSso({ onSaved }: { onSaved: () => void }) {
               {keys.map((k) => (
                 <tr key={k.kid}>
                   <td className="mono small-text" title={k.certificate_sha256 ?? ""}>
-                    {k.kid}
+                    <Copyable quiet="touch" value={k.kid} what={t("Key ID")} />
                   </td>
                   <td>
                     <Status value={k.status === "active" ? "applied" : k.status === "retired" ? "retired" : "pending"} label={k.status} />

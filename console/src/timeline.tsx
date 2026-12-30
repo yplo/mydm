@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // Device timeline and the past-inventory view (docs/contracts/v1.md §44).
-import { useState } from "react";
 import { History } from "lucide-react";
 import { fmtDateTime, t, tn } from "./i18n";
 import { useServerPage } from "./pages";
 import { Empty, nice, Section } from "./ui";
+import { useKept } from "./place";
 
 export type TimelineRow = {
   at: string;
@@ -165,7 +165,7 @@ export function rowText(r: TimelineRow): { title: string; lines: string[] } {
 }
 
 export function DeviceTimeline({ id }: { id: string }) {
-  const [kind, setKind] = useState("");
+  const [kind, setKind] = useKept("timeline.kind", "");
   const { rows, err, pager } = useServerPage<TimelineRow>(`/devices/${id}/timeline${kind ? `?kinds=${kind}` : ""}`, "timeline");
   return (
     <Section

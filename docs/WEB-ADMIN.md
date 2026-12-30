@@ -9,12 +9,14 @@ public admin API (`/api/v1`), so anything it does can also be scripted.
 - [Signing in](#signing-in)
   - [Signing in as another account (Owner or Admin)](#signing-in-as-another-account-owner-or-admin)
   - [The emergency account (Owner)](#the-emergency-account-owner)
+  - [Confirm it's you](#confirm-its-you)
   - [Setting up single sign-on (Owner)](#setting-up-single-sign-on-owner)
   - [Single sign-on for web apps](#single-sign-on-for-web-apps)
   - [Signing in silently on managed devices](#signing-in-silently-on-managed-devices)
 - [The save bar](#the-save-bar)
 - [Pages](#pages)
   - [How a page works, and who may do what](#how-a-page-works-and-who-may-do-what)
+  - [Copying values](#copying-values)
   - [On a phone or tablet](#on-a-phone-or-tablet)
   - [Home page](#home-page)
   - [Devices](#devices)
@@ -45,6 +47,7 @@ public admin API (`/api/v1`), so anything it does can also be scripted.
   - [Keys](#keys)
   - [Keys in the server's environment](#keys-in-the-servers-environment)
   - [Certificate authorities](#certificate-authorities)
+  - [Blocking a revoked CA](#blocking-a-revoked-ca)
   - [Code signing](#code-signing)
   - [Access](#access)
   - [Roles](#roles)
@@ -62,7 +65,8 @@ public admin API (`/api/v1`), so anything it does can also be scripted.
 
 **With a MyDM account:** enter your username and password, then the 6-digit code from your
 authenticator app (or a hardware token code, or a recovery code). The first time, the console shows a
-key to add to your authenticator app and then gives you 10 recovery codes; keep them safe. Owners
+QR code to scan with your authenticator app (or a key to copy into it) and then gives you 10 recovery codes;
+**Copy the codes** and keep them safe. Owners
 create accounts under **Settings → Console accounts** and can reset one (new password, second steps set
 up again), **Edit** one (name, role, device groups, security key required; a new role or scope signs
 the person out), disable or **Delete** one, or import many from a CSV file (columns `username`,
@@ -128,13 +132,18 @@ with a token or the emergency account, and only for console accounts: people who
 ### The emergency account (Owner)
 
 The way back into the console when nobody can sign in with their own account: single sign-on is down, every
-Owner lost their second step, or the only Owner left. It is an Owner account with a long password on paper.
-Make it before you need it.
+Owner lost their second step, or the only Owner left. It is just a password, kept on paper or in a file, that
+signs in as Owner. Make it before you need it.
 
-1. Under **Settings → Console accounts → Emergency account**, press **Make the emergency account**, choose
-   its name and confirm with your own second step.
-2. **Print the sheet** and lock it away. The password is shown only this once.
-3. If the server still accepts a token from `MDM_ADMIN_TOKENS`, the page says so. The server needs at
+1. Under **Settings → Console accounts → Emergency account**, press **Make the emergency account** and type a
+   password of at least 16 characters, for example four unrelated words. Spaces and dashes don't count, and MyDM
+   refuses passwords that are easy to guess. **Make a strong one for me** fills in a random one, which is safer.
+2. [Confirm it's you](#confirm-its-you) with your **own** second step. The emergency account itself never has one.
+3. **Print the sheet**, **Save as a file**, or copy the password into a password manager, and lock it away. MyDM can't
+   show it again. The file is plain text that anyone can read, so whoever has it can sign in as Owner: move it into a
+   password manager or onto a USB stick in the safe, and delete the copy in Downloads. On an iPhone or iPad it is saved
+   to the Files app.
+4. If the server still accepts a token from `MDM_ADMIN_TOKENS`, the page says so. The server needs at
    least one token there to start, so with the sheet in the safe, replace a token that people know with a new random
    one that nobody keeps, and restart the server.
 
@@ -146,13 +155,15 @@ account while it is the only way in.
 
 ![The emergency account under Console accounts](images/console-break-glass.png)
 
-**In an emergency**, enter the name and password from the sheet on the normal sign-in page. Dashes, spaces and lower
-case don't matter, and no second step is asked for. The session ends after one hour. Repair or make a normal Owner
+**In an emergency**, press **Use the emergency password** on the sign-in page and type the password from the sheet,
+or press **Read from a file** and pick the saved file, then **Sign in**. The file is read in your browser and isn't uploaded.
+Dashes, spaces and capital letters don't matter, and neither a username nor a second step is asked for. (The normal
+form and `mydmctl` take it too, with the username on the sheet.) The session ends after one hour. Repair or make a normal Owner
 account first: the emergency account can't view device passwords or recovery keys and can't give approvals.
 
 **Afterwards** every Owner sees a warning on every page, with the time, the address and a link to what was done. It
 stays until an Owner signed in with a normal account enters the reason. Then press **Replace password** and print a new
-sheet: the old password and any session opened with it end at once.
+sheet or save a new file: the old password and any session opened with it end at once.
 
 ![The warning every Owner sees after the account was used](images/console-break-glass-warning.png)
 
@@ -162,8 +173,22 @@ sheet: the old password and any session opened with it end at once.
   it off).
 - While [a second admin approves roles and accounts](#a-second-admin-for-roles-and-accounts), the emergency account
   can't be made and its password can't be replaced. Turn that setting off together first.
+- **Using a saved file again**, for example on a server you installed anew: press **Make the emergency account**, then
+  **Read from a file**. The file names the address it was made for, so you can tell the files of several servers apart.
 - There is one such account. It can't be edited, get a second step or another role, and doesn't count as the last
   Owner account that must stay.
+
+### Confirm it's you
+
+Some actions ask for your own second step again, so that nobody who finds your console open can do them: making,
+replacing or removing the emergency account, viewing a device password or recovery key, resetting a person's password
+or sign-in factors, and approving such a request. The form shows only what **your** account has: a code from your
+authenticator app or hardware token, your security key, or single sign-on.
+
+If your account has no second step yet, the form says so and sets up an authenticator app right there: scan the QR code,
+or on the phone itself open the app or **Copy the key**, and enter the code it shows. Then wait for the app's next code,
+since each code works only once, and use that to confirm. From then on your sign-ins ask for a code too. Make recovery
+codes afterwards under [Your account](#your-account).
 
 ### Setting up single sign-on (Owner)
 
@@ -468,6 +493,10 @@ them. **Rows** picks 25, 50, 100, 500 or 1000 rows per page, and each list remem
 browser. Searching a feed that MyDM holds no copy of shows only the pages up to the next one, because the
 feed doesn't say how many results it has.
 
+Refreshing the window keeps you where you were: the same page of a list, tab, filter and search, and the same
+part of a policy. **Back** does too. A copied link opens the same page, tab and filters, but leaves out what you
+typed in a search box. Changes you haven't saved are still lost when you refresh.
+
 Where rows can be ticked (**All versions** of app updates, suggested apps in App control, the package
 browser), your selection stays while you move between pages. A bar shows how many rows are selected and how
 many of them are on other pages, with **Clear**. The checkbox in the table's header ticks the page you see;
@@ -496,6 +525,17 @@ can see what roles exist and what they allow, but not who has them. `mydmctl rol
 ![How apps get tracked and approved, as an App manager sees it](images/console-process-apps.png)
 
 ![What happens when ransomware is suspected, as Helpdesk sees it](images/console-process-ransomware.png)
+
+### Copying values
+
+Values you often need elsewhere have a small copy button beside them: host and user names, serial numbers,
+asset tags, network addresses, IDs, fingerprints, and every password, token or code the console shows. In lists
+the button appears when you point at the cell or reach it with the Tab key. On a phone, open the device or person
+to copy from its page. Shortened fingerprints are copied whole. The console confirms with the field's name, never with the
+value, and says so when the browser refused to copy.
+
+A stored password still has to be shown first, with your second step where it asks for one, and viewing it is
+recorded as before. A copied password stays on your clipboard until you copy something else.
 
 ### On a phone or tablet
 
@@ -863,7 +903,7 @@ whose agent is older show Docker and Podman only, or no section at all.
 
 1. Name a group and press **Create**.
 2. **Add a person** by name, or enter a **group of the identity provider** (for Microsoft Entra ID its object ID). The box suggests groups MyDM saw at people's sign-ins. Before saving, the console says how many people join or leave and how many devices get or lose the group's policies.
-3. Under **Assignments**, add policies and press **Save and sign**. A policy's own page offers the same under **User groups**.
+3. Under **Assignments**, add policies and press **Save and sign**. A policy's own page offers the same under **User groups**. When the policy can't go to user groups, it says there why: it is on device groups already, or it has settings about the device itself.
 
 What to know:
 
@@ -1115,11 +1155,12 @@ and approvals go, while its history stays in the audit log and its name is free 
 #### A policy on every device group
 
 For a policy every device should have, such as your organization's own root CA, open the policy and
-choose **Put on every device group** under **Every device group**. Every group gets its latest
-version, also groups you make later, and devices without a group get it through the built-in group
+pick **Every device group** in the list under **Device groups** and press **Put on every device
+group**. Every group gets its latest version, also groups you make later, and devices without a group get it through the built-in group
 **Devices without a group**. User groups don't.
 
-There you also change it for all groups at once:
+The **Device groups** card then says that every group has the policy. There you also change it for
+all groups at once:
 
 - **Version:** publishing a new version moves no group. Choose **Move every group to v…**; an older
   version is a rollback.
@@ -1270,6 +1311,15 @@ the draft is marked outdated: compare the two with **Compare and merge**, bring 
 date, save it and publish then. **Discard draft** throws it away. While a policy has unpublished
 changes, these buttons are in the [save bar](#the-save-bar). If two people edit the same draft
 at once, the second save is refused with a note to reload, so nobody overwrites the other.
+
+**Without a change there is nothing to publish.** If the next version would say the same as the
+published one, **Publish and sign** and **Save draft** are grey and the page says **No changes since
+v20**. Something you changed and changed back counts as no change, and so does an app that waits for
+its approval: it goes into a new version by itself. Sometimes the page says that a new version would
+change something although nobody edited the policy: it was renamed, an app's details or an app list
+changed, or a policy it is built on has a newer version. A new signing key needs no new version,
+because MyDM signs the policies again itself. Only if it refuses to, after a key was revoked, the page
+offers **Sign again with the current key**. Look at the settings before you use it.
 
 ```mermaid
 stateDiagram-v2
@@ -1582,8 +1632,8 @@ Everything about apps is on one page, in the order you use it:
    keep it in the catalog with its new versions, or **Add to policy** to track it and put it in a policy (if no version is approved yet, it goes
    in once one is). Below: the allow list for several sources at once, application templates, and
    uploads of an Android app or a desktop package.
-3. **Apps → Catalog**: each app once, with its packages from every feed inside ([guide](APP-STORE.md)), with filters (name, platform, category, blocked, not in a
-   policy, seen on devices; the category is the app's own, filled from the feed's index or set on
+3. **Apps → Catalog**: each app once, with its packages from every feed inside ([guide](APP-STORE.md)), with filters (name, platform, form, category, blocked, not in a
+   policy, seen on devices; the form is package, Helm chart or container image, shown when the catalog holds more than one; the category is the app's own, filled from the feed's index or set on
    its page, without regard to case, apps without one under **Other**), the feed each app comes from, **Add to tracked apps** (opens **Feeds**, where you
    pick apps to track or upload a package), the policies that use each app, **Add to policy**, and **Block** or
    **Unblock** and **Untrack** in the row's **…** menu. Open an app for its details, versions, quarantine, approval and rollout per group.
@@ -1593,25 +1643,23 @@ Everything about apps is on one page, in the order you use it:
 4. **Add to policy** (on a catalog row or an app's page): pick a policy and how the app reaches
    devices. This publishes a new signed version of the policy.
 5. **The policy's page**: assign the policy to device groups (**Device groups** section). The
-   policy's **Apps in this policy** section lists its apps with **Configure rollout**, **Pause** or
-   **Resume**, **Urgent push** and **Remove**. **State** says whether an app is in the published version or only in the next one.
+   policy's **Apps and settings** section is one list: its apps first, then its other settings. Each entry says
+   whether it is **Live**, **Changed**, **New** or **Removed** against the published version. An app's row says in a few words
+   what happens on devices, **Change** opens [its four questions](#what-happens-with-an-app-on-devices), and the **…** menu has
+   **Configure rollout**, **Pause** or **Resume**, **Urgent push** and **Remove**. Tick several apps to change them at once.
    An app you remove stays listed as **Removed when you publish**: until then the change is a draft, and
    devices keep the app. The catalog says so under the policy too. After publishing, move the device
    groups to the new version. If MyDM publishes a version meanwhile, for instance with an app that was
    just approved, your draft takes that along and can still be published.
    An app added before any of its versions was approved is listed there at once, first in the list, from
-   whichever feed it comes, and also under **Pending apps** in the page's side list and among the
-   settings of the next version. **All policies** says how many apps are pending in each policy. Its state says when its quarantine ends and whether it then needs your approval. **Review**
+   whichever feed it comes, and has an hourglass in the page's side list. It can be changed like any other app: what you
+   choose is kept and used once a version is approved. **All policies** says how many apps are pending in each policy. Its state says when its quarantine ends and whether it then needs your approval. **Review**
    opens its page, **Approve early** approves it now (it asks for a reason), and the bin takes it off
    the list. Once approved it goes into a new version of the policy by itself; then move the device
    groups to that version. **Not added** means that this failed, with the reason: fix it and use **Add
    to policy** again.
 
-   Under **Settings in the next version** a tracked app is one short row: its version, what happens on
-   devices (**Install everywhere**, **Upgrade where installed**, **Offer in the app store** or **Remove
-   from devices**), a line saying what that means for devices with and without the app, and a bin. The rest of the setting is behind **Advanced**; the app's details and
-   approval are on its own page. **Remove from devices** isn't offered for EXE packages, which the agent
-   can't uninstall. Apps you don't track keep the full form.
+   Apps you don't track keep the full form of their setting, and other settings open with a click on their name.
 
 ![From a feed to a policy, step by step](images/console-apps-flow.gif)
 
@@ -1944,28 +1992,58 @@ a newer version that isn't assigned, get it with the next version you publish. *
 | **Large packages from** (256 MB) | From this size a package waits for a quiet server |
 | **Large packages wait at most** (24 hours) | Then it is read with the memory that is free |
 
-**Add to a policy** on a tracked app's page puts its newest approved version into a policy: **Upgrade
-where installed** (only devices that already have the app get new versions; it is never installed
-fresh, never downgraded and never removed), **Install everywhere** (every device in the groups that
-have the policy) or **Offer in the app store** (nothing happens automatically: people install the app, and later each
-of its updates, from the App Store). Approved versions then reach each group by its
-rollout rules. Agents older than the upgrade setting report it unsupported and stay compliant.
+#### What happens with an app on devices
 
-What each choice does on a Windows or Linux device (the dialog shows the same table):
+**Add to policy** puts an app's newest approved version into a policy; later approved versions reach each group by its
+rollout rules. For every app you answer the same four questions, whatever its platform: when you add it, when you add several,
+and on its row in the policy. What a platform can't do stands beside the answer.
 
-| On the device | Upgrade where installed | Install everywhere | Offer in the app store |
+| Question | Answers |
+|---|---|
+| **When a device doesn't have the app** | **Do nothing**: only devices that have the app are looked after. **Offer it in the app store**: people install it when they want it. **Install it automatically**: every device gets it (VMware Tools and drivers for virtual machines: only virtual machines) |
+| **When a device has an older version** | **Update automatically**, within the update times you set, or **People update it**: the app store shows an **Update** button, and until someone presses it the older version stays and counts as meeting the policy |
+| **When a device has a newer version** | **Go back to the approved version** or **Keep the newer version** |
+| **When someone uninstalls it** | **Install it again** or **Block uninstalling**. Asked only for apps that are installed automatically |
+
+Until you choose something else, the answers are:
+
+| First answer | Older version | Newer version | Uninstalled |
 |---|---|---|---|
-| App is missing | Nothing happens | Installed automatically | People install it |
-| Older version | Updated automatically | Updated automatically | People update it |
-| Newer version | Left alone | Back to the policy's version | Left alone |
-| Someone uninstalls it | Stays uninstalled | Installed again | Stays uninstalled |
+| Do nothing | Update automatically | Keep | Stays uninstalled |
+| Offer it in the app store | People update it | Keep | Stays uninstalled |
+| Install it automatically | Update automatically | Go back; on Android, for MSIX and on Google Play: keep | Install it again |
+
+An answer you chose stays when you change the first one. **Remove from devices** takes the app off every device, and isn't
+offered for EXE packages, which the agent can't uninstall.
+
+**What differs between platforms:**
+
+| | Windows | Linux | FreeBSD | Android |
+|---|---|---|---|---|
+| People update it | In the App Store of MyDM | In the App Store on a desktop. On servers and Alpine someone updates the package on the device | Not possible: updates install automatically | In the App Store of MyDM. Google Play updates its own apps |
+| Go back | Yes. Some installers refuse, and the device then reports the app as failed. MSIX apps can't go back | Yes | Yes | **Deletes the app's data**, see below. Google Play apps can't go back |
+| Block uninstalling | The Uninstall button goes away. Not for apps unpacked from a zip file | apt, dnf and yum refuse. Not on Alpine and SUSE | pkg refuses | Uninstalling is switched off |
+| Someone gets round the block | Installed again | Installed again | Installed again | Doesn't happen while the device is managed |
+
+Where a device can't do what you chose, it does the other thing named here and still meets the policy. A block is lifted when the
+app leaves the policy or the device leaves MyDM, and MyDM itself can always update and remove the app.
+
+**Going back on Android deletes data.** Android never puts an older version over a newer one. MyDM uninstalls the app, with its
+data and sign-ins on that device, and installs the approved version. So you must tick **I understand that this deletes the app's
+data on Android devices**; the audit log records who did. Without the tick, Android devices keep the newer version and other
+platforms go back. The agent downloads and checks the approved version before it removes anything, and does this once for each
+newer version, so an app that something else updates again doesn't lose its data time after time: the device then reports it as
+failed. Apps that came with the device, and all apps in a work profile, keep the newer version.
 
 The agent goes by the version it finds, not by who installed it: a copy that someone installed by hand
-is treated the same way. An app that may update itself keeps its newer version. Automatic updates wait for the update schedule, if the policy has one.
+is treated the same way. An app that may update itself keeps its newer version, unless you chose to go back. Automatic updates wait
+for the update schedule, if the policy has one. **Urgent push** updates the app even where people normally do.
+
+Agents older than these choices ignore them and do what the first answer does by itself (the table above).
 
 To keep copies that MyDM didn't install as they are, tick **Leave copies installed by hand alone** under
-**Upgrade where installed** or **Install everywhere**, there, when you add several apps, or on the app's row in the policy. The table
-then holds for the copies MyDM installed, and the device's report names the version it left alone. It is
+**Do nothing** or **Install it automatically**, there, when you add several apps, or on the app's row in the policy. The answers
+then hold for the copies MyDM installed, and the device's report names the version it left alone. It is
 off unless you tick it, and agents older than this choice still update every copy
 ([how MyDM tells them apart](design/leave-manual-copies.md)).
 
@@ -1974,7 +2052,7 @@ rollout of new versions for every group (groups keep what they have; manual roll
 until **Resume automatic rollout**. **Roll back** on an approved version moves every group on it to
 the previous approved version (a new signed policy version, as any rollout), rejects the version so
 no group gets it again, and pauses. Devices then install the older package; an installer that
-refuses to downgrade reports failed, and **Upgrade where installed** never downgrades. **On
+refuses to downgrade reports failed, and apps set to **Keep the newer version** stay as they are. **On
 devices** names the devices that run each version, each opening its page (from linked installed apps). For a Windows update,
 approve it with the action **uninstall** to take it back.
 
@@ -2120,12 +2198,26 @@ at once, and devices install them within their update schedule. Groups pinned to
 never moved from here, and **Update all** also leaves out apps whose rollout is paused. On the
 command line: `mydmctl apps outdated` and `mydmctl apps update`.
 
-**Waiting for approval** starts with the versions that wait for a decision. Its filters show every
-version of every tracked app: status (unapproved, ready,
+**Waiting for approval** starts with the versions that wait for a decision, **one row per app**, as in
+the catalog. An app that comes from several feeds sums up how many of its versions are ready, in
+quarantine or need review; open the row to see the version of each feed. There:
+
+- *Fedora 44 updates has the newer 0.84-1.fc44* marks a package that a newer one replaces: devices on
+  that release would get the newer one. MyDM says so only for repositories of the same release,
+  processor and distributor, and only when the newer one is approved or ready.
+- *No device reports this release* marks a package for a distribution release none of your devices
+  runs. Nothing is hidden because of it; tick **Leave out releases no device reports** to see the list
+  without them, with how many are left out.
+
+Tick an app, or only some of its versions, and click **Approve** or **Reject**. MyDM first lists what
+the decision covers. **Approving an app takes only what is ready**: versions in quarantine or in need
+of review stay out unless you tick them in that window and give a reason. Every version keeps its own
+checks, approval and audit log entry.
+
+The filters show every version of every tracked app: status (unapproved, ready,
 needs review, in quarantine, approved, rejected, withdrawn), architecture, pinned or not, feed, app,
 and a search over name, package and version; sort by release, first seen, name or status; 25, 50,
-100, 500 or 1000 rows per page (remembered). Tick versions to **Approve** or **Reject** them together; a
-version still in quarantine or with review notes asks for a reason.
+100, 500 or 1000 apps per page (remembered).
 
 Who approves new versions is a setting for all tracked apps: **Settings → App updates → Approval**.
 Apps follow it, also when you change it later, unless an app has a rule of its own: on the app's
@@ -2192,7 +2284,8 @@ catalog links to its page and keeps **Add to policy**.
   the first copy, and for other NuGet feeds and private winget sources, staging asks the feed
   (winget only answers searches by package ID or name). Tick packages on any
   tab and they join the allow list. Tracked packages and packages the blocklist covers can't be
-  ticked.
+  ticked. Portable versions of apps that also have an installer version are hidden until you tick
+  **Show portable versions** ([details](APP-STORE.md#portable-versions)).
 - **apt repositories** (Debian, Ubuntu, vendor repositories such as Microsoft's or Docker's): add
   them under Settings → App feeds as *apt repository* with the suite (`bookworm`, `resolute`), the
   components (`main contrib`), the architecture and the repository's **signing key** (its armored
@@ -2351,11 +2444,11 @@ The pictures come from a sample server, so some of them show other apps.
    ![Newly tracked apps in the catalog](images/console-store-07-tracked.png)
 
 4. **Approve a version** (Apps → Catalog → Waiting for approval). New versions wait out the quarantine; to
-   approve one earlier, tick it, click **Approve** and give a reason (it goes into the audit log). A
-   version staging hasn't converted yet (no installer shown) can't be approved, and
-   the list says which one when you try.
+   approve one earlier, tick it, click **Approve**, tick it again in the window that opens and give a
+   reason (it goes into the audit log). A version staging hasn't converted yet (no installer shown)
+   can't be approved; the window says how many are left out.
 
-   ![Versions waiting for approval, two of them ticked](images/console-store-08-approve.png)
+   ![Approving two apps: every version the decision covers](images/console-store-08-approve.png)
 
    Set **Status** to **Approved** to see what has been approved, and why:
 
@@ -2532,6 +2625,23 @@ With keys on an offline machine, replace the steps that need a key:
 - `mydmctl keytool kit-open` turns a recovery kit into these files: `root-ca.json`, `root-ca-rsa.json`,
   and `root-ca-2.json`, `root-ca-3.json` and so on for roots made later. Use a `mydmctl` at least as new
   as the server: an older one writes only the first root.
+- `mydmctl keytool kit-make` does the reverse: it makes a recovery kit from the key files, so a server
+  whose keys were made on the command line can use the buttons above too:
+
+  ```sh
+  mydmctl keytool kit-make --key root-ca.json --key root-1.json --organization "Example Co" --server-root <SHA-256 of the root> --out mydm-recovery-kit.age
+  ```
+
+  Give every trust root, root CA and release key file with its own `--key`, root CAs in the order they
+  were made. `--server-root` takes the SHA-256 of the root CA in use, or its certificate as a file, both
+  from the page above, and refuses to write a kit that can't sign for that server. The command asks for a passphrase of at least 16 characters, twice. It checks each key,
+  opens the new kit once to be sure, and leaves the key files as they are. Only your own account can read the new
+  kit; a USB stick without file rights can't keep that, and the command then says so. Keep the kit offline, and
+  delete key files you no longer need only after the kit opened in the console.
+
+**"This kit doesn't hold the root CA in use"** means the kit was made for another server, or before the
+root was replaced. The message says which server the kit was made for and when. Open the newest kit of
+this server, or make one with `kit-make` as above.
 
 **Certificates and keys in other formats**
 
@@ -2598,7 +2708,8 @@ such addresses: the root is offline and publishes no revocation list.
 
 **Key types.** Roots and intermediates are ECDSA P-384 (servers set up before 26.12.17 have P-256,
 which keeps working). The server TLS chain can have an RSA 4096 twin, with its own root, for clients
-that take only RSA; the server sends the RSA chain only to them. **Key setup** makes both on a new
+that take only RSA; the server sends the RSA chain only to them. Code signing can have one too, below
+the same RSA root ([RSA and ECDSA signatures](#rsa-and-ecdsa-signatures)). **Key setup** makes both on a new
 server. On an older one, make an RSA root offline with
 `mydmctl keytool ca-root-new --key-type rsa-4096`, register it under **Register a root**, then create
 a **Server TLS** intermediate with key **RSA 4096** and sign it with that root. The **Key** column
@@ -2615,7 +2726,9 @@ withdrawn without a replacement, so no device is locked out by accident:
 - An ECDSA intermediate **in use**: create a new one with **New intermediate** and sign it; that
   retires the old one. Certificates it issued keep working until they are renewed or end.
 - The RSA server intermediate in use: **Withdraw**. Clients that take only RSA can no longer reach
-  the server; everything else uses the ECDSA chain.
+  the server; everything else uses the ECDSA chain. The RSA code-signing intermediate can be withdrawn
+  as well: new files are then signed with ECDSA. The one kind of signature Windows devices still trust
+  can't lose its intermediate that way.
 - A **retired** intermediate whose key may be in other hands: **Its key leaked** revokes it and every
   certificate it issued (they go on its revocation list). The console says how many devices hold
   such a certificate and asks you to confirm that number: those devices lose their connection and
@@ -2631,6 +2744,41 @@ withdrawn without a replacement, so no device is locked out by accident:
   The RSA root, which agents don't rely on, can be withdrawn once its intermediates are; devices
   drop it from their trust store with the next version of the **MyDM roots** policy.
 
+### Blocking a revoked CA
+
+When the key of an intermediate CA leaked, **Its key leaked** in its row revokes it, with every
+certificate it issued. Windows doesn't notice by itself: it goes on accepting a program that CA
+signed. So the same form offers **Block it on Windows devices too**. At their next sync, Windows
+devices then put the CA into their Untrusted Certificates (`windows.untrusted_certificates@1`).
+
+What changes on a Windows device:
+
+- A person can't start a program that CA signed as administrator: Windows' prompt has no **Yes**
+  button. Every signature check calls the signature not trusted.
+- AppLocker rules that allow its publisher no longer match. App Control goes on allowing only the
+  exact files your policies install, by their hash.
+- **A program started normally still starts**, as an unsigned one would. Only an
+  [app control list](APP-CONTROL.md) stops it.
+
+Your own programs signed by that CA are refused too, until they are signed again. In this order
+nothing of yours is refused in between:
+
+1. Make a new code-signing CA, if there isn't one in use yet (**New intermediate**).
+2. **Its key leaked** in the row of the old one. With files in use the form counts them and leaves
+   the box unticked. Tick it all the same when somebody may already be signing with the stolen key.
+3. **Blocking** in the row, then **Sign these files again**. MyDM signs each upload again and moves the
+   policies to the new copies. A policy with a draft, or an older version in use, you change by hand;
+   the list names it.
+4. **Block on Windows devices**.
+
+**Allow again** takes the block back; the CA stays revoked. With two-admin approval, blocking can be
+done at once by one admin, and allowing again needs a second one. The page counts the devices that
+follow. Devices with an older agent change nothing and stay compliant.
+
+A CA revoked before MyDM could do this is blocked by itself once no policy uses a file it signed.
+Until then the page and the upgrade check say that it waits. Design:
+[Untrusted certificates](design/untrusted-certificates.md).
+
 ### Code signing
 
 MyDM signs Windows programs (EXE) and installers (MSI) that you upload to the app catalog without a
@@ -2644,7 +2792,8 @@ by their maker, are never changed. Design: [Code signing](design/code-signing.md
 1. **Settings → Keys and secrets → Certificate authorities → New intermediate**, **Used for**
    *Code signing*. Download its certificate request, sign it on the offline machine with
    `mydmctl keytool ca-sign-intermediate --key root-ca.json --csr code_signing.csr.pem --out
-   code_signing.pem`, and upload the certificate.
+   code_signing.pem`, and upload the certificate. Do it twice, once with key **ECDSA P-384** and once
+   with **RSA 4096**, each signed by the root of the same kind, to have both kinds of signature.
 2. Optionally **Settings → Keys and secrets → Code signing**: the **Publisher name** Windows shows
    (empty: your Organization under Branding), and where time stamps come from.
 
@@ -2655,6 +2804,48 @@ to a policy points at the signed copy (the file as uploaded stays in the content
 the same file again gives the same signed copy. A file uploaded before the CA existed can be signed
 with `POST /api/v1/content/<sha256>/sign`; then point the policy at the new SHA-256, or upload the
 file again.
+
+#### RSA and ECDSA signatures
+
+MyDM can sign with RSA 4096 and with ECDSA, each with a code-signing CA below a root of its own. Keep
+both: if one of the two is ever broken, you can move to the other without setting up a new CA first.
+**Settings → Keys and secrets → Code signing** shows both under **Kinds of signature**.
+
+- **New files** are signed with RSA once its CA is in use, else with ECDSA. The setting **Kind of
+  signature** can keep them on ECDSA. A file gets one signature, because an MSI can hold only one and
+  Windows 7 sees only the first. Its time stamp comes from the same side.
+- **Files signed before** keep their signature, and Windows trusts both.
+
+If one kind of signature is no longer safe, for example ECDSA:
+
+1. **Sign again with RSA 4096** signs every file that policies use and that has an ECDSA signature
+   again, from the file as it was uploaded, and publishes the policies with the new copies. Devices don't
+   install an app again because of this. A policy with an unpublished draft is left alone and named, and
+   so is a group that is kept on an older version of a policy.
+2. **Stop trusting ECDSA signatures** takes MyDM's ECDSA root and its publisher certificates off
+   Windows devices at their next sync, and MyDM never signs with ECDSA again. Files that still have the
+   old signature then count as not trusted; the console shows how many and asks you to confirm.
+
+It works the same way for RSA. The console says what each one costs:
+
+| | Stop trusting ECDSA | Stop trusting RSA |
+| --- | --- | --- |
+| Signatures | Files signed with ECDSA are not trusted on Windows | Files signed with RSA are not trusted on Windows |
+| Browsers and other programs on Windows | Stop trusting server addresses with MyDM's ECDSA certificate, such as the console's when it uses one | Programs that take only RSA certificates can't reach the server |
+| MyDM's agent | Keeps its connection | Keeps its connection |
+| Linux, FreeBSD and Android | Nothing changes | Nothing changes |
+
+You can't stop trusting both, nor the only one with a CA. **Trust again** undoes it. In an app control
+list, an entry for a publisher no longer covers files with a refused signature; apps that MyDM installed
+and files approved by hash stay allowed, by their hash. This needs the agent of this release: an older
+one keeps the rules it made for the signer until its App Control policy changes.
+
+A root that you gave devices yourself, with a **CA certificates** setting of your own or outside MyDM,
+stays where it is: remove it there too.
+
+On the command line: `mydmctl pki code-signing`, `signed-files`, `sign-again`, `stop-trusting` and
+`trust-again` (each of the last four with `ecdsa` or `rsa`). With two admins for key operations on,
+stopping and trusting again wait for the second one.
 
 **Time stamps** keep a signature valid after the signing certificate ends (after two years; it is
 renewed by itself 30 days before):
@@ -2678,11 +2869,13 @@ certificates by hand (**Certificate authorities** shows them for download). Turn
 Windows shouldn't trust the MyDM root.
 
 **Renew or revoke:** `POST /api/v1/code-signing/renew` with `{"purpose": "code_signing"}` (or
-`timestamping`) issues a new certificate now; files signed before stay valid. Add `"revoke": true`
+`timestamping`, and `"key_family": "ecdsa"` or `"rsa"` to choose the side) issues a new certificate now;
+files signed before stay valid. Add `"revoke": true`
 only when the key may have leaked: the old certificate goes on the code-signing CA's revocation
 list, Windows devices stop trusting what it signed, and those files must be signed again.
 `GET /api/v1/code-signing` lists the certificates. Every signature (`content.sign`) and every new,
-retired or revoked certificate (`pki.signing_cert.*`) is in the audit log.
+retired or revoked certificate (`pki.signing_cert.*`) is in the audit log, and so are signing files
+again, stopping and trusting again (`codesign.sign_again`, `.stop_trusting`, `.trust_again`).
 
 ### Access
 

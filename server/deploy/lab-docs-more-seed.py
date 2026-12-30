@@ -11,7 +11,7 @@ written into the lab's own database where a real machine would be needed (boot s
 items, bans, last-seen dates). Names, serials and addresses are made up.
     LAB=<folder> API=… DEVICE_API=… DB=mdm_docs_lab python server/deploy/lab-docs-more-seed.py [part …]
 Parts (default all but the last two): names inventory locations usb people sync netboot bans reports
-drivers firmware idle, ransomware (just before its pictures: open incidents put a warning on every page) and
+drivers firmware ports idle, ransomware (just before its pictures: open incidents put a warning on every page) and
 ransomware_closed; apps, office_apps and rpm_app
 (the Apps pages; staging needs a few minutes to fetch the new versions afterwards).
 """
@@ -479,12 +479,65 @@ def approval_closed():
         req("POST", API + f"/settings/requests/{r['id']}/approve", {}, other)
 
 
+def lp(proto, port, program, path, service=None, dynamic=False, state="open", **kw):
+    p = {"protocol": proto, "port": port, "program": program, "path": path, "state": state, **kw}
+    if service:
+        p["service"] = service
+    if dynamic:
+        p["dynamic"] = True
+    return p
+
+
+def ports():
+    """Listening ports with ten days of training on Windows and three weeks on Linux."""
+    svchost = r"C:\Windows\System32\svchost.exe"
+    windows = [
+        lp("tcp", 135, "svchost.exe", svchost, "RpcSs"),
+        lp("tcp", 445, "system", None),
+        lp("tcp", 7680, "svchost.exe", svchost, "DoSvc"),
+        lp("udp", 5353, "svchost.exe", svchost, "Dnscache"),
+        lp("tcp", 0, "lsass.exe", r"C:\Windows\System32\lsass.exe", dynamic=True),
+    ]
+    rdp = lp("tcp", 3389, "svchost.exe", svchost, "TermService")
+    lic = lp("tcp", 27000, "lmgrd.exe", r"C:\Program Files\Acme Tools\License Server\lmgrd.exe", "AcmeLicense")
+    share = lp("tcp", 8000, "python.exe", r"C:\Users\sam\AppData\Local\Programs\Python\python.exe")
+    ssh = lp("tcp", 22, "sshd", "/usr/sbin/sshd", "ssh.service")
+    linux = [ssh, lp("udp", 5353, "avahi-daemon", "/usr/sbin/avahi-daemon", "avahi-daemon.service")]
+    web = [lp("tcp", 80, "nginx", "/usr/sbin/nginx", "nginx.service"), lp("tcp", 443, "nginx", "/usr/sbin/nginx", "nginx.service")]
+    db = lp("tcp", 5432, "postgres", "/usr/lib/postgresql/16/bin/postgres", "postgresql.service")
+    before = {"FIN-LT-014": windows, "ENG-WS-022": windows + [rdp, lic], "SALES-LT-031": windows, "HR-DT-008": windows + [rdp],
+              "eng-build-03": linux, "eng-lt-07": linux, "web-rocky-01": [ssh] + web}
+    later = {"SALES-LT-031": [share], "eng-build-03": [db]}
+    for host, base in before.items():
+        since = ago(days=10 if host[0].isupper() else 21)
+        for found in (base, base + later.get(host, [])):
+            dev(host, "POST", "/inventory", {"sections": {"listening_ports": {
+                "ports": found, "local_only": 6, "mode": "train", "training_since": since}}})
+    office, branch, outside = "10.20.30.0/24", "10.20.40.0/24", "203.0.113.0/24"
+    used = {
+        "ENG-WS-022": [(rdp, 4, [office]), (lic, 212, [office, branch]), (windows[1], 9, [office])],
+        "HR-DT-008": [(rdp, 1, [office])],
+        "FIN-LT-014": [(windows[2], 31, [office])],
+        "SALES-LT-031": [(share, 2, [office]), (windows[2], 18, [office])],
+        "eng-build-03": [(ssh, 26, [office]), (db, 340, [office])],
+        "eng-lt-07": [(ssh, 3, [office])],
+        "web-rocky-01": [(ssh, 7, [office]), (web[0], 2100, [office, branch, outside]), (web[1], 18400, [office, branch, outside])],
+    }
+    for host, lines in used.items():
+        batch = []
+        for back in range(1, 11):
+            for p, n, nets in lines:
+                batch.append({k: p[k] for k in ("protocol", "port", "program", "path", "service") if p.get(k)} | {
+                    "day": ago(days=back)[:10], "connections": max(1, n + back % 3), "networks": nets, "last_at": ago(days=back, hours=2)})
+        dev(host, "POST", "/ports/observations", {"items": batch})
+
+
 def ransomware_closed():
     for i in items("/ransomware/incidents?status=open"):
         adm("POST", f"/devices/{i['device_id']}/ransomware/incidents/{i['id']}/resolve", {"resolution": "test"})
 
 
-PARTS = [names, inventory, locations, usb, people, sync, netboot, bans, reports, drivers, firmware, idle]
+PARTS = [names, inventory, locations, usb, people, sync, netboot, bans, reports, drivers, firmware, ports, idle]
 # Open incidents put a warning on every page, so these run only when named, for their own pictures.
 LATER = [apps, office_apps, rpm_app, android_agent, approval, approval_closed, reinstall, ransomware, ransomware_closed,
          packages_waiting, packages_waiting_closed, break_glass, break_glass_closed]

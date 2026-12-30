@@ -7,11 +7,14 @@
 // every Owner sees on every page after someone signed in with it.
 
 import { useEffect, useState } from "react";
-import { LifeBuoy, Printer, RotateCcw, Siren, Trash2 } from "lucide-react";
+import { Download, Eye, EyeOff, LifeBuoy, Printer, RotateCcw, Siren, Trash2, WandSparkles } from "lucide-react";
 import { api } from "./api";
-import { fmtDateTime, t, tn } from "./i18n";
+import { CopyButton } from "./copy";
+import { EmergencyFileButton, emergencyFileName, emergencyFileText } from "./emergencyFile";
+import { fmtDateTime, t, tj, tn } from "./i18n";
 import { fail, Msg, type Flash } from "./pages";
-import { Confirm, type Factor } from "./passwordReset";
+import { download } from "./sheet";
+import { Confirm, type Factor } from "./stepUp";
 import { Note, Section, Status } from "./ui";
 
 export interface Use {
@@ -43,6 +46,20 @@ export interface Overview {
 interface Sheet {
   username: string;
   password: string;
+}
+
+/** Fewest characters of a chosen password, as `break_glass.rs` `MIN_CHOSEN` counts them. */
+export const MIN_CHOSEN = 16;
+
+/** How many characters of a password count: spaces and dashes don't. */
+export const countedLength = (pw: string): number => pw.replace(/[\s-]/g, "").length;
+
+/** A strong password like the server's own: 160 random bits as letters and the digits 2 to 7, in
+ * groups of four for typing from paper. */
+export function strongPassword(): string {
+  const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"; // i18n-ignore
+  const b = crypto.getRandomValues(new Uint8Array(32));
+  return [...b].map((x, i) => (i && i % 4 === 0 ? "-" : "") + letters[x & 31]).join("");
 }
 
 /** Sign-ins no Owner has confirmed yet. */
@@ -162,7 +179,8 @@ function printSheet(s: Sheet) {
       row(t("Made"), fmtDateTime(new Date().toISOString())) +
       `<ul style="margin-top:20px">` +
       `<li>${esc(t("Use it only when nobody can sign in with their own account."))}</li>` +
-      `<li>${esc(t("Dashes, spaces and lower case make no difference when you type the password. There are no digits 0 and 1 in it."))}</li>` +
+      `<li>${esc(t("On the sign-in page press \"Use the emergency password\" and type it. Dashes, spaces and lower case make no difference."))}</li>` +
+      (/^[A-Z2-7]{4}(-[A-Z2-7]{4}){7}$/.test(s.password) ? `<li>${esc(t("There are no digits 0 and 1 in it."))}</li>` : "") +
       `<li>${esc(t("The session ends after one hour, and every Owner sees that the account was used."))}</li>` +
       `<li>${esc(t("Afterwards an Owner confirms the use and replaces the password; this sheet is then worthless."))}</li>` +
       `</ul><script>window.print()</script></body>`,
@@ -176,10 +194,16 @@ export function BreakGlassSection() {
   const [o, err] = useOverview("");
   const [doing, setDoing] = useState<"create" | "replace" | "remove" | null>(null);
   const [name, setName] = useState("emergency"); // i18n-ignore
+  const [password, setPassword] = useState("");
+  const [visible, setVisible] = useState(false);
+  const [fileProblem, setFileProblem] = useState<string | null>(null);
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [msg, setMsg] = useState<Flash>(null);
   const start = (x: typeof doing) => {
     setDoing(x);
+    setPassword("");
+    setVisible(false);
+    setFileProblem(null);
     setSheet(null);
     setMsg(null);
   };
@@ -189,40 +213,51 @@ export function BreakGlassSection() {
     return () => window.removeEventListener(MAKE, make);
   }, []);
   const run = async (second_factor: Factor) => {
-    if (doing === "create") setSheet(await api.post<Sheet>("/break-glass", { username: name, second_factor }));
-    else if (doing === "replace") setSheet(await api.post<Sheet>("/break-glass/password", { second_factor }));
+    // The answer has no password, since the server didn't make it: the sheet shows the typed one.
+    if (doing === "create") setSheet({ ...(await api.post<Sheet>("/break-glass", { username: name, password, second_factor })), password });
+    else if (doing === "replace") setSheet({ ...(await api.post<Sheet>("/break-glass/password", { password, second_factor })), password });
     else {
       await api.del("/break-glass", { second_factor });
       setMsg(t("The emergency account is removed."));
     }
     setDoing(null);
+    setPassword("");
     changed();
   };
   const a = o?.account;
   return (
     <Section title={t("Emergency account")} icon={LifeBuoy}>
-      <p className="muted">{t("The way back into this console when nobody can sign in with their own account: single sign-on is down, or every Owner lost their second step. It is an Owner account with a long password that you print and lock away. It needs no second step, and every Owner sees when it is used.")}</p>
+      <p className="muted">{t("The way back into this console when nobody can sign in with their own account: single sign-on is down, or every Owner lost their second step. It is just a password that you choose, print and lock away. It signs in as Owner without a second step, and every Owner sees when it is used.")}</p>
       {err && <Note tone="bad">{err}</Note>}
       <Msg msg={msg} />
       {sheet && (
         <div className="note note-ok">
           <div>
-            <p>{t("Print this now or write it down: the password is shown only this once.")}</p>
+            <p>{t("Print this or save it as a file now: MyDM can't show the password again.")}</p>
             <dl className="kv">
               <div>
                 <dt>{t("Username")}</dt>
-                <dd className="mono">{sheet.username}</dd>
+                <dd>
+                  <span className="mono">{sheet.username}</span> <CopyButton text={sheet.username} label={t("Copy username")} />
+                </dd>
               </div>
               <div>
                 <dt>{t("Password")}</dt>
-                <dd className="mono break-glass-password">{sheet.password}</dd>
+                <dd>
+                  <span className="mono break-glass-password">{sheet.password}</span> <CopyButton text={sheet.password} label={t("Copy password")} />
+                </dd>
               </div>
             </dl>
             <button className="primary" onClick={() => printSheet(sheet)}>
               <Printer aria-hidden="true" />
               {t("Print the sheet")}
             </button>{" "}
+            <button onClick={() => download(emergencyFileName(window.location.origin), emergencyFileText(sheet, window.location.origin), "text/plain;charset=utf-8")}>
+              <Download aria-hidden="true" />
+              {t("Save as a file")}
+            </button>{" "}
             <button onClick={() => setSheet(null)}>{t("Done, hide it")}</button>
+            <p className="muted">{t("Whoever has the file can sign in as Owner. Keep it in a password manager or on a USB stick in the safe, not in Downloads.")}</p>
           </div>
         </div>
       )}
@@ -243,7 +278,9 @@ export function BreakGlassSection() {
           <dl className="kv">
             <div>
               <dt>{t("Username")}</dt>
-              <dd className="mono">{a.username}</dd>
+              <dd>
+                <span className="mono">{a.username}</span> <CopyButton text={a.username} label={t("Copy username")} />
+              </dd>
             </div>
             <div>
               <dt>{t("Made by")}</dt>
@@ -271,14 +308,67 @@ export function BreakGlassSection() {
         </>
       )}
       {doing && (
-        <Confirm key={doing} action={doing === "create" ? t("Make the account") : doing === "replace" ? t("Replace password") : t("Remove")} ready={doing !== "create" || name.trim().length >= 2} onCancel={() => setDoing(null)} onConfirm={run}>
-          {doing === "create" && (
-            <label className="field">
-              <span className="label">{t("Username")}</span>
-              <input value={name} maxLength={64} onChange={(e) => setName(e.target.value)} />
-            </label>
+        <Confirm
+          key={doing}
+          danger={doing !== "create"}
+          action={doing === "create" ? t("Make the account") : doing === "replace" ? t("Replace password") : t("Remove")}
+          why={
+            doing === "create"
+              ? t("So that nobody who finds your console open can make this account. The code is your own; the emergency account never asks for one.")
+              : doing === "replace"
+                ? t("So that nobody who finds your console open can change this password. The code is your own; the emergency account never asks for one.")
+                : undefined
+          }
+          ready={doing === "remove" || (countedLength(password) >= MIN_CHOSEN && (doing === "replace" || name.trim().length >= 2))}
+          onCancel={() => setDoing(null)}
+          onConfirm={run}
+        >
+          {doing === "replace" && <p>{t("The old password and any session opened with it end at once.")}</p>}
+          {doing !== "remove" && (
+            <div className="emergency-password">
+              <label>
+                <strong>{t("Emergency password")}</strong>
+                <input type={visible ? "text" : "password"} className={visible ? "mono" : ""} value={password} maxLength={128} autoComplete="new-password" autoCapitalize="off" autoCorrect="off" spellCheck={false} onChange={(e) => setPassword(e.target.value)} />
+              </label>
+              <p className="muted">
+                {countedLength(password) >= MIN_CHOSEN || !password
+                  ? t("At least {min} characters, for example four unrelated words. Capital letters, spaces and dashes make no difference.", { min: MIN_CHOSEN })
+                  : t("{n} of at least {min} characters. Spaces and dashes don't count.", { n: countedLength(password), min: MIN_CHOSEN })}
+              </p>
+              <div className="buttons">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPassword(strongPassword());
+                    setVisible(true);
+                  }}
+                >
+                  <WandSparkles aria-hidden="true" />
+                  {t("Make a strong one for me")}
+                </button>
+                <button type="button" onClick={() => setVisible(!visible)}>
+                  {visible ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
+                  {visible ? t("Hide") : t("Show")}
+                </button>
+                {password && <CopyButton text={password} label={t("Copy password")} />}
+                <EmergencyFileButton
+                  onProblem={setFileProblem}
+                  onRead={(f) => {
+                    setPassword(f.password);
+                    setFileProblem(null);
+                  }}
+                />
+              </div>
+              {fileProblem && <Note tone="bad">{fileProblem}</Note>}
+            </div>
           )}
-          {doing === "replace" && <p>{t("The password on the old sheet and any session opened with it end at once.")}</p>}
+          {doing === "create" && (
+            <details>
+              <summary>{tj("Username: {name}", { name: <span className="mono">{name}</span> })}</summary>
+              <input aria-label={t("Username")} value={name} maxLength={64} autoComplete="off" autoCapitalize="off" onChange={(e) => setName(e.target.value)} />
+              <p className="muted">{t("You need it only to sign in on the command line.")}</p>
+            </details>
+          )}
           {doing === "remove" && <p>{t("The sheet stops working at once. The record of its uses stays.")}</p>}
         </Confirm>
       )}

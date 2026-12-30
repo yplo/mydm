@@ -15,6 +15,7 @@ use crate::app_updates::{approve_in, clean_reason, may_move_groups, payload_of, 
 use crate::AppState;
 use axum::{extract::State, Json};
 use chrono::Utc;
+use mdm_core::app_choices::AppChoices;
 use mdm_core::policy::Setting;
 use mdm_db::{app_updates as db, apps, audit, groups, policies};
 use mdm_feeds::{version, FeedKind};
@@ -189,6 +190,9 @@ pub struct AddItem {
     /// As the request's `leave_manual_copies`, for this app; default the request's.
     #[serde(default)]
     leave_manual_copies: Option<bool>,
+    /// As the request's, for this app; what is left out is as in the request.
+    #[serde(flatten)]
+    choices: AppChoices,
 }
 
 /// Body of `POST /api/v1/apps/add-to-policy`.
@@ -209,6 +213,10 @@ pub struct AddApps {
     /// install stay as they are.
     #[serde(default)]
     leave_manual_copies: bool,
+    /// What happens with an older version, a newer version and an uninstalled copy; what is left
+    /// out is the mode's default (docs/design/app-version-choices.md).
+    #[serde(flatten)]
+    choices: AppChoices,
 }
 
 /// What became of one app.
@@ -279,9 +287,9 @@ pub async fn add(State(st): State<AppState>, Json(b): Json<AddApps>) -> ApiResul
 
     let mut settings = now.settings.clone();
     let mut results: Vec<AddResult> = vec![];
-    // (place in `results`, setting) and (source, app, mode, leave_manual_copies).
+    // (place in `results`, setting) and (source, app, mode, leave_manual_copies, choices).
     let mut new: Vec<(usize, Setting)> = vec![];
-    let mut wait: Vec<(Uuid, Uuid, String, bool)> = vec![];
+    let mut wait: Vec<(Uuid, Uuid, String, bool, AppChoices)> = vec![];
     let mut seen = BTreeSet::new();
     for item in &b.apps {
         if !seen.insert(item.app_id) {
@@ -293,6 +301,7 @@ pub async fn add(State(st): State<AppState>, Json(b): Json<AddApps>) -> ApiResul
         };
         let mode = item.mode.as_deref().unwrap_or(&b.mode);
         let leave = item.leave_manual_copies.unwrap_or(b.leave_manual_copies);
+        let choices = item.choices.or(&b.choices);
         let src = sources.get(&app.id);
         if let Some(why) = src.and_then(workload) {
             results.push(AddResult::failed(app.id, &app.name, why.into()));
@@ -300,7 +309,9 @@ pub async fn add(State(st): State<AppState>, Json(b): Json<AddApps>) -> ApiResul
         }
         if let Some(src) = src {
             if !crate::apps::has_approved(&st, src.id).await? && b.when_approved {
-                if let Err(e) = crate::app_discovery::check_waiting(&src.feed_kind, mode, leave) {
+                if let Err(e) =
+                    crate::app_discovery::check_waiting(&src.feed_kind, mode, leave, &choices)
+                {
                     results.push(AddResult::failed(app.id, &app.name, reason_of(e)?));
                     continue;
                 }
@@ -308,15 +319,17 @@ pub async fn add(State(st): State<AppState>, Json(b): Json<AddApps>) -> ApiResul
                 results.push(if settings.iter().any(|s| is_for(s, &id, None)) {
                     AddResult::new(app.id, &app.name, "has")
                 } else {
-                    wait.push((src.id, app.id, mode.to_string(), leave));
+                    wait.push((src.id, app.id, mode.to_string(), leave, choices));
                     AddResult::new(app.id, &app.name, "waiting")
                 });
                 continue;
             }
         }
         let made = match src {
-            Some(src) => app_setting(&st, &index, src, mode, None, None, None, leave).await,
-            None => crate::apps::uploaded_setting(&st, app, mode).await,
+            Some(src) => {
+                app_setting(&st, &index, src, mode, None, None, None, leave, &choices).await
+            }
+            None => crate::apps::uploaded_setting(&st, app, mode, &choices).await,
         };
         let mut made = match made {
             Ok(m) => m,
@@ -405,7 +418,7 @@ pub async fn add(State(st): State<AppState>, Json(b): Json<AddApps>) -> ApiResul
             .await?;
         }
     }
-    for (source, app, mode, leave) in &wait {
+    for (source, app, mode, leave, choices) in &wait {
         db::queue_policy_add(
             &mut tx,
             st.tenant_id,
@@ -413,6 +426,7 @@ pub async fn add(State(st): State<AppState>, Json(b): Json<AddApps>) -> ApiResul
             b.policy_id,
             mode,
             *leave,
+            choices,
             &actor,
         )
         .await?;
@@ -423,7 +437,7 @@ pub async fn add(State(st): State<AppState>, Json(b): Json<AddApps>) -> ApiResul
             "app.add_to_policy_queued",
             &format!("app:{app}"),
             json!({"policy_id": b.policy_id, "policy_name": out.policy_name, "mode": mode,
-                   "leave_manual_copies": leave, "waiting": true}),
+                   "leave_manual_copies": leave, "choices": choices, "waiting": true}),
         )
         .await?;
     }

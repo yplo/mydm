@@ -14,6 +14,8 @@ import { usePaged } from "./readable";
 import { signerText } from "./provenance";
 import { byText, isOpen, searchFiles, type Allowed, type AppFile } from "./appFiles";
 import { describeRule } from "./appControl";
+import { Copyable } from "./copyField";
+import { useKeptFlag, useKeptText } from "./place";
 
 const FIRST = 5;
 
@@ -29,7 +31,7 @@ function FileLine({ f, decide }: { f: AppFile; decide?: Decide }) {
           {b.malware && <Status value="failed" label={t("Malware: {name}", { name: b.malware })} />}
           {b.later && <span> · {t("Added or changed after the install")}</span>}
           <span className="muted"> · {[b.version ? t("Version {version}", { version: b.version }) : "", signerText(b.signer), tn(b.devices, "{n} device", "{n} devices")].filter(Boolean).join(" · ")}</span>
-          {b.sha256 && <div className="mono muted">SHA-256 {b.sha256}</div>}
+          {b.sha256 && <div className="mono muted">SHA-256 <Copyable quiet="touch" value={b.sha256} what="SHA-256" /></div>}
           {!b.by && b.sha256 && decide && (
             <div className="row">
               <button type="button" onClick={() => decide([b.sha256!], "approved")}>
@@ -82,8 +84,8 @@ export function ApprovedFiles({ listId, go }: { listId?: string; go: (r: string)
 
 function Files({ list }: { list: ListRow }) {
   const [data, err, reload] = useLoad<{ items: Allowed[] }>(`/app-lists/${list.id}/files`);
-  const [q, setQ] = useState("");
-  const [only, setOnly] = useState(false);
+  const [q, setQ] = useKeptText("approvedFiles");
+  const [only, setOnly] = useKeptFlag("approvedFiles.open");
   const [msg, setMsg] = useState<Flash>(null);
   const decideFor = (e: Allowed): Decide | undefined =>
     e.app_id && list.kind === "allow" && e.action === "allow"

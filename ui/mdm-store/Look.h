@@ -49,6 +49,33 @@ namespace MyDMStore
                                                                     AppView now, std::wstring const& place,
                                                                     std::function<void(AppView)> chosen);
 
+    // **Refresh** and **Sync now**: a button that asks the agent for a check for changes and a line
+    // that says how it goes, both as `mydm-tray --check` tells it (mdm_ui_core::refresh). The
+    // button is off while the check runs, a ring turns on it, and a good result goes away after a
+    // while. The window may build both anew at any time: they come back as things stand.
+    class Checker
+    {
+    public:
+        // Runs after the check, with the result's text and whether the person should act on it.
+        std::function<void(std::wstring const& text, bool bad)> over;
+
+        winrt::Microsoft::UI::Xaml::Controls::Button Button(std::wstring const& label, bool accent);
+        winrt::Microsoft::UI::Xaml::Controls::TextBlock Line();
+        winrt::fire_and_forget Start();
+
+    private:
+        void Show();
+        void Take(std::string const& json);
+
+        std::wstring label, word, text;
+        bool running = false, bad = false, focused = false;
+        winrt::Microsoft::UI::Xaml::Controls::Button button{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::TextBlock words{ nullptr }, line{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::FontIcon icon{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::ProgressRing ring{ nullptr };
+        winrt::Microsoft::UI::Xaml::DispatcherTimer hide{ nullptr };
+    };
+
     // Places the cards of `list` beside each other, as many as fit at `cardWidth`, all of a row
     // equally high.
     void Reflow(winrt::Microsoft::UI::Xaml::Controls::Grid const& list, double cardWidth);

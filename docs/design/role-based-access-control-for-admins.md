@@ -111,7 +111,8 @@ four), shows it once with a page to print, and stores only its Argon2id hash. Th
 
 **Signing in**
 
-- The normal sign-in page, with the account's name and password, also when single sign-on is the rule.
+- **Use the emergency password** on the sign-in page asks for the password alone (since 29 Dec 2026); the normal form
+  takes the account's name and password too. Both work also when single sign-on is the rule.
 - No second step: it has to work when every second factor is lost, and the password can't be guessed.
 - Wrong passwords never lock this account, or anyone could lock the organisation out of it. The limits and bans
   per address (`protection.*`) apply as everywhere.
@@ -180,6 +181,25 @@ sessions end at once; the last-Owner rule ignores it; the password is in no tabl
 - An Owner account made during the emergency can confirm the use, or nobody could when the only Owner left. The audit
   log shows who made that account.
 - The password is typed as printed, or without dashes, with spaces, or in lower case.
+- **A chosen password** (owner, 29 Dec 2026: "The account should just be a password"; branch `feature/clear-confirm`).
+  `POST /break-glass` and `/break-glass/password` take an optional `password`; without one the server makes it as before.
+  `break_glass.rs` `check_chosen` wants printable ASCII, at least 16 characters (spaces and dashes don't count, nor do the
+  words username, emergency, password and mydm), 8 different ones, and no keyboard rows, alphabet runs or repetition. It is
+  weaker than the server's own 160 bits, and the account never locks: what protects it is its length, Argon2id and the
+  limits per address. A weak one is refused before the second factor is used up; one equal to the current
+  password only after it, so that the answer can't be used to guess the current one. The answer leaves a chosen password
+  out, and the audit entry says only `chosen` or `generated`.
+- **Signing in with the password alone:** `login` takes `emergency: true` instead of a username. Without an emergency
+  account it answers like a wrong password.
+- **The password as a file** (owner, 29 Dec 2026: "Make it downloable and restorable from file"; `console/src/emergencyFile.tsx`):
+  the browser writes the password it shows at that moment into a text file and reads such a file back on the sign-in page
+  or when the account is made. The server never sees the file and keeps no readable copy, and a password from a file goes
+  through the same `login` call, limits and audit entries as a typed one. The file has no passphrase: it is worth what the
+  printed sheet is, and a second secret that nobody has used for years is what would be missing in an emergency. The lines
+  `MyDM-Address:` and `MyDM-Emergency-Password:` are never renamed or translated, since files are kept for years.
+- **Confirming without a second step:** an account that has none sets up an authenticator app in the form itself, through the same
+  calls as Your account. Whoever sits at an open session of such an account could do that before too; only a second step
+  set up beforehand, or `auth.require_second_factor`, stops them.
 - Sign-in has the usual two calls: `login` answers `break_glass: true` with a challenge, and `verify` with `kind`
   `break_glass` opens the session.
 - `GET /api/v1/audit` takes `actor`, `from` and `until`; the warning links to the session's entries that way.

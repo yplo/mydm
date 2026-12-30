@@ -169,3 +169,26 @@ describe("insteadInPolicy", () => {
 it("lists platforms in the usual order", () => {
   expect(byPlatform([m("a", "fdroid", "android", "known"), m("b", "apt", "linux", "known"), m("c", "nuget_v2", "windows", "known")]).map(([p]) => p)).toEqual(["windows", "linux", "android"]);
 });
+
+describe("portable versions", () => {
+  const list = [
+    m("Chocolatey", "nuget_v2", "windows", "asked"),
+    m("winget", "winget_github", "windows", "maker", { portable: true }),
+  ];
+  it("never take the place of an installer", () => {
+    expect(instead(list)).toBeUndefined();
+    expect(insteadInPolicy(list)).toBeUndefined();
+  });
+  it("come after an installer where any package will do", () => {
+    const two = [
+      m("winget", "winget_github", "windows", "maker", { portable: true }),
+      m("Chocolatey", "nuget_v2", "windows", "maker"),
+      m("F-Droid", "fdroid", "android", "asked"),
+    ];
+    expect(allPlatforms(two).map((x) => x.feed_id)).toEqual(["Chocolatey", "F-Droid"]);
+  });
+  it("follow the order of feeds among themselves", () => {
+    const both = list.map((x) => ({ ...x, portable: true }));
+    expect(instead(both)?.feed_id).toBe("winget");
+  });
+});

@@ -33,7 +33,16 @@ const FIXTURE: &str = concat!(
 
 type Files = Arc<HashMap<String, Vec<u8>>>;
 
+/// Package lists handed out, by the repository's file map (its address in memory).
+static LISTS_READ: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(vec![]);
+
 async fn file(State(files): State<Files>, uri: axum::http::Uri) -> impl IntoResponse {
+    if uri.path().contains("primary") {
+        LISTS_READ
+            .lock()
+            .unwrap()
+            .push(Arc::as_ptr(&files) as usize);
+    }
     match files.get(uri.path()) {
         Some(b) => (StatusCode::OK, b.clone()),
         None => (StatusCode::NOT_FOUND, vec![]),
@@ -47,6 +56,11 @@ async fn serve_repo() -> String {
 /// The fixture repository, with or without `repomd.xml.asc` (a repository that signs only its
 /// packages, as Fedora and EPEL do).
 async fn serve(signed_list: bool) -> String {
+    serve_counted(signed_list).await.0
+}
+
+/// [`serve`], and how often its package list was downloaded.
+async fn serve_counted(signed_list: bool) -> (String, impl Fn() -> usize) {
     let primary = std::fs::read_to_string(format!("{FIXTURE}/primary_name.txt")).unwrap();
     let mut files = HashMap::new();
     for p in [
@@ -65,9 +79,19 @@ async fn serve(signed_list: bool) -> String {
     }
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", l.local_addr().unwrap());
-    let app = Router::new().fallback(file).with_state(Arc::new(files));
+    let files = Arc::new(files);
+    let me = Arc::as_ptr(&files) as usize;
+    let app = Router::new().fallback(file).with_state(files);
     tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
-    format!("{base}/repo/")
+    let read = move || {
+        LISTS_READ
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| **r == me)
+            .count()
+    };
+    (format!("{base}/repo/"), read)
 }
 
 async fn admin(
@@ -393,5 +417,75 @@ async fn rpm_feed_with_package_signatures(pool: PgPool) {
         ),
         "{bad}"
     );
+    let _ = std::fs::remove_dir_all(&content);
+}
+
+/// The package list of a feed nobody tracks an app of isn't held in memory, and an unchanged
+/// repository still isn't downloaded again; once an app is tracked the list stays held.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn an_unchanged_list_is_downloaded_once(pool: PgPool) {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let content = std::env::temp_dir().join(format!("mdm-staging-test-{}", uuid::Uuid::now_v7()));
+    let state = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+        .with_content(mdm_content::ContentStore::new(&content));
+    let app = mdm_api::router(state);
+    let staging = mdm_staging::Staging {
+        pool: pool.clone(),
+        tenant_id: DEFAULT_TENANT_ID,
+        store: mdm_content::ContentStore::new(&content),
+        feed_keys: vec![],
+        max_bytes: 10 << 20,
+        egress: Default::default(),
+    };
+    let (url, lists_read) = serve_counted(true).await;
+    let (s, feed) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/app-feeds",
+        Some(json!({"name": "rocky test", "kind": "rpm", "url": url,
+                    "options": {"architecture": "x86_64", "signed_by": key("key.asc")}})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{feed}");
+    let day = |n| Utc::now() + chrono::Duration::days(n);
+
+    assert_eq!(staging.refresh_indexes(day(0)).await.unwrap(), 1);
+    assert_eq!(lists_read(), 1);
+    assert_eq!(staging.refresh_indexes(day(1)).await.unwrap(), 0);
+    assert_eq!(lists_read(), 1, "unchanged: only repomd.xml is read");
+
+    // A tracked app needs the packages: read once more, then held through the rounds after it.
+    let (s, v) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/app-updates/sources/import",
+        Some(
+            json!({"packages": [{"feed_id": feed["id"], "package_id": "hello", "name": "Hello"}],
+                    "track": {"approval": "manual"}}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let sum = staging.poll_due(day(1)).await.unwrap();
+    assert!(sum.converted >= 1, "{sum:?}");
+    assert_eq!(lists_read(), 2);
+    staging.release_memory().await.unwrap();
+    assert_eq!(staging.refresh_indexes(day(2)).await.unwrap(), 0);
+    let sum = staging.poll_due(day(2)).await.unwrap();
+    assert_eq!((sum.sources, sum.errors), (1, 0), "{sum:?}");
+    assert_eq!(lists_read(), 2);
+
+    // The stored list is still whole.
+    let (_, page) = admin(
+        &app,
+        Method::GET,
+        &format!(
+            "/api/v1/app-feeds/{}/packages",
+            feed["id"].as_str().unwrap()
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(page["total"], 2, "{page}");
     let _ = std::fs::remove_dir_all(&content);
 }

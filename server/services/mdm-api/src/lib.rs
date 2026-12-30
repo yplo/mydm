@@ -34,6 +34,7 @@ pub mod app_force;
 pub mod app_icon_publish;
 pub mod app_icons;
 mod app_outcomes;
+pub mod app_paths;
 pub mod app_removal;
 pub mod app_templates;
 pub mod app_updates;
@@ -53,10 +54,13 @@ pub mod cert_trust;
 pub mod cleanup;
 pub mod cli_signin;
 pub mod codesign;
+pub mod codesign_block;
+pub mod codesign_sides;
 pub mod company_admin;
 pub mod compliance;
 pub mod compliance_actions;
 pub mod compliance_trend;
+pub mod container_images;
 pub mod dashboard;
 pub mod default_policies;
 pub mod demo_traces;
@@ -105,6 +109,8 @@ pub mod pki;
 pub mod play;
 pub mod policy;
 pub mod policy_drafts;
+pub mod portable;
+mod ports;
 pub mod provenance;
 pub mod ransomware;
 pub mod rbac;
@@ -146,6 +152,7 @@ pub mod token_import;
 mod tokens;
 pub mod trace_learning;
 pub mod training;
+pub mod unpublished;
 pub mod update_approvals;
 pub mod updates;
 pub mod upgrade;
@@ -154,6 +161,7 @@ pub mod user_groups;
 pub mod user_sync;
 pub mod user_sync_apps;
 pub mod vault;
+pub mod version_groups;
 pub mod waiting_devices;
 pub mod way_in;
 pub mod web_app_detect;
@@ -232,6 +240,7 @@ pub struct AppState {
     pub wizard: Arc<wizard::Wizard>,
     /// How many feed packages are in each category, until a list changes.
     pub(crate) feed_categories: app_discovery::CategoryCache,
+    pub(crate) portable: portable::Cache,
     /// The last round of moving stored secrets to the newest key-encryption key.
     pub(crate) kek_round: Arc<std::sync::Mutex<kek_rewrap::Round>>,
 }
@@ -274,6 +283,7 @@ impl AppState {
             app_templates: None,
             wizard: Default::default(),
             feed_categories: Default::default(),
+            portable: Default::default(),
             kek_round: Default::default(),
         }
     }
@@ -770,7 +780,15 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/devices/{id}/setup", post(device_setup::approve))
         .route("/devices/{id}/driver-cleanup", post(driver_cleanup::remove))
         .route("/devices/{id}/helm-apps", get(helm_apps::list))
+        .route(
+            "/devices/{id}/container-images",
+            get(container_images::list),
+        )
         .route("/devices/{id}/helm-apps/manage", post(helm_apps::manage))
+        .route(
+            "/devices/{id}/container-images/manage",
+            post(container_images::manage),
+        )
         .route("/devices/{id}/rename", post(device_names::rename))
         .route("/devices/{id}/unlock-codes", post(policy::unlock_code))
         .route("/devices/{id}/credentials", get(vault::list))
@@ -906,6 +924,12 @@ fn v1(state: AppState) -> Router<AppState> {
             post(app_control::deny_request),
         )
         // USB control on Windows and Linux (contract §59).
+        .route("/ports", get(ports::list))
+        .route("/ports/groups", get(ports::groups))
+        .route("/ports/devices", get(ports::holders))
+        .route("/ports/review", post(ports::review))
+        .route("/ports/suggestions", get(ports::suggestions))
+        .route("/devices/{id}/ports", get(ports::device))
         .route("/usb/events", get(usb_control::events))
         .route("/usb/models", get(usb_control::models))
         .route("/usb/requests", get(usb_control::requests))
@@ -983,6 +1007,7 @@ fn v1(state: AppState) -> Router<AppState> {
                 .delete(policy::delete_policy),
         )
         .route("/policies/{id}/versions", post(policy::publish_version))
+        .route("/policies/{id}/unpublished", get(unpublished::get))
         .route(
             "/policies/{id}/draft",
             get(policy_drafts::get)
@@ -1269,6 +1294,11 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/package-jobs/{package}/run", post(package_jobs::run))
         .route("/apps/{id}/outcomes", get(app_outcomes::show))
         .route("/apps/{id}/provenance", get(provenance::app))
+        .route("/apps/{id}/provenance/paths", get(app_paths::list))
+        .route(
+            "/apps/{id}/provenance/paths/{key}/devices",
+            get(app_paths::devices),
+        )
         .route("/apps/{id}/usual-origin", get(provenance::usual_origin))
         .route("/apps/{id}/files", get(allowed_files::app))
         .route("/devices/{id}/app-provenance", get(provenance::device))
@@ -1619,6 +1649,16 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/pki/health", get(pki::health))
         .route("/code-signing", get(codesign::status))
         .route("/code-signing/renew", post(codesign::renew))
+        .route("/code-signing/files", get(codesign_sides::files))
+        .route("/code-signing/sign-again", post(codesign_sides::sign_again))
+        .route(
+            "/code-signing/stop-trusting",
+            post(codesign_sides::stop_trusting),
+        )
+        .route(
+            "/code-signing/trust-again",
+            post(codesign_sides::trust_again),
+        )
         .route("/pki/roots", post(pki::add_root))
         .route("/pki/roots/{id}/activate", post(pki::activate_root))
         .route("/pki/roots/{id}/retire", post(pki::retire_root))
@@ -1626,6 +1666,11 @@ fn v1(state: AppState) -> Router<AppState> {
         .route(
             "/pki/intermediates/{id}/withdraw",
             post(pki::withdraw_intermediate),
+        )
+        .route("/pki/intermediates/{id}/block", post(codesign_block::block))
+        .route(
+            "/pki/intermediates/{id}/unblock",
+            post(codesign_block::unblock),
         )
         .route(
             "/pki/intermediates/{id}/certificate",

@@ -49,6 +49,7 @@ pub const SECTIONS: &[&str] = &[
     crate::virtualization::SECTION,
     crate::fwupd::SECTION,
     KERNEL_SECURITY_SECTION,
+    crate::ports::SECTION,
     crate::driver_store::SECTION,
     crate::network_boot::SECTION,
 ];
@@ -202,6 +203,12 @@ pub fn normalize_section(name: &str, value: &Value) -> Result<Value, String> {
         let g = crate::games::parse(value)?;
         return Ok(canonicalize(
             &serde_json::to_value(g).expect("games serialise"),
+        ));
+    }
+    if name == crate::ports::SECTION {
+        let p = crate::ports::parse(value)?;
+        return Ok(canonicalize(
+            &serde_json::to_value(p).expect("ports serialise"),
         ));
     }
     if name == crate::driver_store::SECTION {
@@ -421,6 +428,14 @@ pub fn diff_games(old: Option<&crate::games::Games>, new: &crate::games::Games) 
     diff_maps(
         old.map(crate::games::items).unwrap_or_default(),
         crate::games::items(new),
+    )
+}
+
+/// Diff two `listening_ports` sections by protocol, port and program.
+pub fn diff_ports(old: Option<&crate::ports::Ports>, new: &crate::ports::Ports) -> Vec<Change> {
+    diff_maps(
+        old.map(crate::ports::items).unwrap_or_default(),
+        crate::ports::items(new),
     )
 }
 

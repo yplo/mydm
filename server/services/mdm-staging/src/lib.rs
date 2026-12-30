@@ -28,6 +28,7 @@ pub mod boot_images;
 pub mod drivers;
 pub mod feed_search;
 pub mod firmware;
+pub mod held;
 pub mod helm_program;
 pub mod os_catalog;
 pub mod package_sets;
@@ -41,53 +42,44 @@ pub mod web_app_icons;
 
 use anyhow::Context;
 use chrono::{DateTime, Utc};
+use held::Held;
 use mdm_codesign::publisher::Publisher;
 use mdm_core::archive_app;
 use mdm_core::helm_release::Release;
+use mdm_core::store::{shorten, MAX_DESCRIPTION};
 use mdm_db::app_updates as db;
 use mdm_feeds::{
     archive, choco, fetch, winget, FeedClient, FeedConfig, FeedError, FeedKind, Format, Resolved,
 };
 use serde_json::{json, Value};
 use sqlx::PgPool;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::{Arc, LazyLock};
 use uuid::Uuid;
 
 /// The apt index each feed was read at last, kept between rounds so tracked apps and searches
 /// don't download the repository's index again (only its signed `Release`, to see whether it
-/// changed). Keyed by tenant and feed.
-type AptIndexes = HashMap<(Uuid, Uuid), Arc<mdm_feeds::apt::Index>>;
-static APT_INDEXES: LazyLock<Mutex<AptIndexes>> = LazyLock::new(Default::default);
+/// changed). Which of them stay: [`held`].
+static APT_INDEXES: LazyLock<Held<mdm_feeds::apt::Index>> = LazyLock::new(Default::default);
 /// The same for F-Droid indexes (only the signed `entry.jar` is fetched while unchanged).
-type FdroidIndexes = HashMap<(Uuid, Uuid), Arc<mdm_feeds::fdroid::Index>>;
-static FDROID_INDEXES: LazyLock<Mutex<FdroidIndexes>> = LazyLock::new(Default::default);
+static FDROID_INDEXES: LazyLock<Held<mdm_feeds::fdroid::Index>> = LazyLock::new(Default::default);
 /// The same for rpm indexes (only the signed `repomd.xml` is fetched while unchanged).
-type RpmIndexes = HashMap<(Uuid, Uuid), Arc<mdm_feeds::rpm::Index>>;
-static RPM_INDEXES: LazyLock<Mutex<RpmIndexes>> = LazyLock::new(Default::default);
+static RPM_INDEXES: LazyLock<Held<mdm_feeds::rpm::Index>> = LazyLock::new(Default::default);
 /// The same for Alpine indexes (only the index file is fetched; parsed again when it changed).
-type AlpineIndexes = HashMap<(Uuid, Uuid), Arc<mdm_feeds::alpine::Index>>;
-static ALPINE_INDEXES: LazyLock<Mutex<AlpineIndexes>> = LazyLock::new(Default::default);
+static ALPINE_INDEXES: LazyLock<Held<mdm_feeds::alpine::Index>> = LazyLock::new(Default::default);
 /// The same for FreeBSD pkg repositories.
-type FreebsdIndexes = HashMap<(Uuid, Uuid), Arc<mdm_feeds::freebsd::Index>>;
-static FREEBSD_INDEXES: LazyLock<Mutex<FreebsdIndexes>> = LazyLock::new(Default::default);
+static FREEBSD_INDEXES: LazyLock<Held<mdm_feeds::freebsd::Index>> = LazyLock::new(Default::default);
 /// The same for Helm chart repositories.
-type HelmIndexes = HashMap<(Uuid, Uuid), Arc<mdm_feeds::helm::Index>>;
-static HELM_INDEXES: LazyLock<Mutex<HelmIndexes>> = LazyLock::new(Default::default);
+static HELM_INDEXES: LazyLock<Held<mdm_feeds::helm::Index>> = LazyLock::new(Default::default);
 
 /// Forgets every index held between rounds, as if they were all older than their ten minutes:
 /// for tests that move a feed's time forward without waiting.
 #[doc(hidden)]
 pub fn forget_held_indexes() {
-    fn clear<K, V>(m: &Mutex<HashMap<K, V>>) {
-        m.lock().unwrap_or_else(|e| e.into_inner()).clear();
-    }
-    clear(&APT_INDEXES);
-    clear(&FDROID_INDEXES);
-    clear(&RPM_INDEXES);
-    clear(&ALPINE_INDEXES);
-    clear(&FREEBSD_INDEXES);
-    clear(&HELM_INDEXES);
+    forget_indexes();
+    FDROID_INDEXES.clear();
+    FREEBSD_INDEXES.clear();
+    HELM_INDEXES.clear();
 }
 
 /// The wait in seconds a rate-limited feed asked for, anywhere in an error's chain (the client's
@@ -108,18 +100,9 @@ fn apt_max_age() -> chrono::Duration {
 
 /// Read every Linux repository again at its next use: an admin asked for today's packages.
 pub fn forget_indexes() {
-    APT_INDEXES
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clear();
-    RPM_INDEXES
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clear();
-    ALPINE_INDEXES
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clear();
+    APT_INDEXES.clear();
+    RPM_INDEXES.clear();
+    ALPINE_INDEXES.clear();
 }
 
 /// Largest icon copied from a feed.
@@ -202,6 +185,16 @@ impl Staging {
     }
 
     async fn client(&self, feed: &db::Feed) -> anyhow::Result<FeedClient> {
+        self.client_from(feed, None).await
+    }
+
+    /// [`Self::client`] for a refresh of the stored package list: with the list's hash in `stored`
+    /// an index that is still the same comes back without its packages when it isn't held.
+    async fn client_from(
+        &self,
+        feed: &db::Feed,
+        stored: Option<&str>,
+    ) -> anyhow::Result<FeedClient> {
         let kind = FeedKind::parse(&feed.kind);
         let open = |sealed: &Option<String>| -> anyhow::Result<Option<(String, String)>> {
             match sealed {
@@ -254,60 +247,15 @@ impl Staging {
                 tx.commit().await?;
             }
         }
-        let held = (kind == FeedKind::Apt)
-            .then(|| {
-                APT_INDEXES
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .get(&(self.tenant_id, feed.id))
-                    .cloned()
-            })
-            .flatten();
-        let held_fdroid = (kind == FeedKind::Fdroid)
-            .then(|| {
-                FDROID_INDEXES
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .get(&(self.tenant_id, feed.id))
-                    .cloned()
-            })
-            .flatten();
-        let held_rpm = (kind == FeedKind::Rpm)
-            .then(|| {
-                RPM_INDEXES
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .get(&(self.tenant_id, feed.id))
-                    .cloned()
-            })
-            .flatten();
-        let held_alpine = (kind == FeedKind::Alpine)
-            .then(|| {
-                ALPINE_INDEXES
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .get(&(self.tenant_id, feed.id))
-                    .cloned()
-            })
-            .flatten();
-        let held_freebsd = (kind == FeedKind::Freebsd)
-            .then(|| {
-                FREEBSD_INDEXES
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .get(&(self.tenant_id, feed.id))
-                    .cloned()
-            })
-            .flatten();
-        let held_helm = (kind == FeedKind::Helm)
-            .then(|| {
-                HELM_INDEXES
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .get(&(self.tenant_id, feed.id))
-                    .cloned()
-            })
-            .flatten();
+        let key = (self.tenant_id, feed.id);
+        fn of<I: held::Index>(
+            wanted: bool,
+            held: &Held<I>,
+            key: held::Key,
+            stored: Option<&str>,
+        ) -> Option<Arc<I>> {
+            wanted.then(|| held.get(key, stored)).flatten()
+        }
         Ok(FeedClient::new(
             kind,
             FeedConfig {
@@ -319,12 +267,12 @@ impl Staging {
                 egress: feed_egress(&self.current_egress().await?, &feed.options),
             },
         )
-        .with_apt_index(held)
-        .with_fdroid_index(held_fdroid)
-        .with_rpm_index(held_rpm)
-        .with_alpine_index(held_alpine)
-        .with_freebsd_index(held_freebsd)
-        .with_helm_index(held_helm))
+        .with_apt_index(of(kind == FeedKind::Apt, &APT_INDEXES, key, stored))
+        .with_fdroid_index(of(kind == FeedKind::Fdroid, &FDROID_INDEXES, key, stored))
+        .with_rpm_index(of(kind == FeedKind::Rpm, &RPM_INDEXES, key, stored))
+        .with_alpine_index(of(kind == FeedKind::Alpine, &ALPINE_INDEXES, key, stored))
+        .with_freebsd_index(of(kind == FeedKind::Freebsd, &FREEBSD_INDEXES, key, stored))
+        .with_helm_index(of(kind == FeedKind::Helm, &HELM_INDEXES, key, stored)))
     }
 
     /// After a credential change the previous credential stays usable as a fallback; once the
@@ -361,59 +309,70 @@ impl Staging {
         Ok(())
     }
 
-    /// Keep the apt index a client read for the next round (and for searches).
+    /// Keep the index a client read for the next round (and for searches).
     async fn keep_apt_index(&self, feed: &db::Feed, c: &FeedClient) {
+        self.keep_index(feed, c, true).await
+    }
+
+    /// Keep the index a client read, or only what tells whether it changed (`whole` = false).
+    async fn keep_index(&self, feed: &db::Feed, c: &FeedClient, whole: bool) {
+        let key = (self.tenant_id, feed.id);
+        let age = apt_max_age();
         match c.kind {
             FeedKind::Helm => {
                 if let Some(i) = c.held_helm_index() {
-                    HELM_INDEXES
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .insert((self.tenant_id, feed.id), i);
+                    HELM_INDEXES.put(key, i, whole);
                 }
             }
             FeedKind::Apt => {
-                if let Ok(i) = c.apt_index(apt_max_age()).await {
-                    APT_INDEXES
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .insert((self.tenant_id, feed.id), i);
+                if let Ok(i) = c.apt_index(age).await {
+                    APT_INDEXES.put(key, i, whole);
                 }
             }
             FeedKind::Fdroid => {
-                if let Ok(i) = c.fdroid_index(apt_max_age()).await {
-                    FDROID_INDEXES
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .insert((self.tenant_id, feed.id), i);
+                if let Ok(i) = c.fdroid_index(age).await {
+                    FDROID_INDEXES.put(key, i, whole);
                 }
             }
             FeedKind::Rpm => {
-                if let Ok(i) = c.rpm_index(apt_max_age()).await {
-                    RPM_INDEXES
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .insert((self.tenant_id, feed.id), i);
+                if let Ok(i) = c.rpm_index(age).await {
+                    RPM_INDEXES.put(key, i, whole);
                 }
             }
             FeedKind::Alpine => {
-                if let Ok(i) = c.alpine_index(apt_max_age()).await {
-                    ALPINE_INDEXES
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .insert((self.tenant_id, feed.id), i);
+                if let Ok(i) = c.alpine_index(age).await {
+                    ALPINE_INDEXES.put(key, i, whole);
                 }
             }
             FeedKind::Freebsd => {
-                if let Ok(i) = c.freebsd_index(apt_max_age()).await {
-                    FREEBSD_INDEXES
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .insert((self.tenant_id, feed.id), i);
+                if let Ok(i) = c.freebsd_index(age).await {
+                    FREEBSD_INDEXES.put(key, i, whole);
                 }
             }
             _ => {}
         }
+    }
+
+    /// The feeds a tracked app comes from: their indexes are read every round, so they stay held.
+    async fn tracked_feeds(&self) -> sqlx::Result<HashSet<Uuid>> {
+        let sources = db::sources(&self.pool, self.tenant_id).await?;
+        Ok(sources.into_iter().map(|s| s.feed_id).collect())
+    }
+
+    /// Let go of the package indexes nothing needed for a while ([`held`]) and give freed memory
+    /// back to the system: after each round.
+    pub async fn release_memory(&self) -> anyhow::Result<usize> {
+        let tracked = self.tracked_feeds().await?;
+        let wanted = |k: &held::Key| k.0 != self.tenant_id || tracked.contains(&k.1);
+        let now = std::time::Instant::now();
+        let gone = APT_INDEXES.sweep(now, wanted)
+            + FDROID_INDEXES.sweep(now, wanted)
+            + RPM_INDEXES.sweep(now, wanted)
+            + ALPINE_INDEXES.sweep(now, wanted)
+            + FREEBSD_INDEXES.sweep(now, wanted)
+            + HELM_INDEXES.sweep(now, wanted);
+        tokio::task::spawn_blocking(held::give_back).await?;
+        Ok(gone)
     }
 
     /// Read the package index of every enabled apt feed that is due (its poll interval passed,
@@ -433,6 +392,7 @@ impl Staging {
             .iter()
             .filter(|f| f.enabled && FeedKind::parse(&f.kind).has_index())
             .count() as u64;
+        let tracked = self.tracked_feeds().await?;
         let (mut read, mut failed, mut first_error) = (0u64, 0u64, None::<String>);
         for feed in feeds {
             let kind = FeedKind::parse(&feed.kind);
@@ -453,7 +413,10 @@ impl Staging {
             let progress = RefreshProgress::start(&self.pool, self.tenant_id, feed.id).await;
             let res = progress
                 .scope(async {
-                    let c = self.client(&feed).await?;
+                    let stored = st.and_then(|s| s.release_sha256.as_deref());
+                    let c = self
+                        .client_from(&feed, Some(stored.unwrap_or_default()))
+                        .await?;
                     // Always ask the repository: a held index is reused only if its signed Release
                     // (apt) or entry (F-Droid) is unchanged.
                     let i = match kind {
@@ -478,7 +441,7 @@ impl Staging {
                             IndexRows::from_apt(&i)
                         }
                     };
-                    self.keep_apt_index(&feed, &c).await;
+                    self.keep_index(&feed, &c, tracked.contains(&feed.id)).await;
                     Ok::<_, anyhow::Error>(i)
                 })
                 .await;
@@ -790,11 +753,13 @@ impl Staging {
             .with_context(|| format!("listing {}", src.package_id))?;
         self.keep_apt_index(&feed, &client).await;
         self.retire_previous_credential(&feed, &client).await?;
+        let offered_at_all = listed.len();
         let wanted: Vec<_> = listed
             .into_iter()
             .filter(|v| src.include_prerelease || !v.prerelease)
             .collect();
-        let baseline = !src.baseline_done;
+        // Nothing recorded yet: also an app whose feed had no version to take at first.
+        let baseline = !src.baseline_done || known.is_empty();
         let mut new = 0;
         // New versions. The baseline round records only the newest offered version.
         // Older versions than the baseline are history, not updates.
@@ -971,7 +936,17 @@ impl Staging {
             )
             .await?;
         }
-        db::mark_polled(&mut tx, self.tenant_id, src.id, now, None, true, retry).await?;
+        // An app without any version would otherwise wait for its first one without a word.
+        let none = (known.is_empty() && new == 0).then(|| match offered_at_all {
+            0 => "the feed lists no version of this app".to_string(),
+            _ if wanted.is_empty() => {
+                "the feed lists only pre-releases of this app: allow pre-releases to get them"
+                    .to_string()
+            }
+            _ => "none of the feed's versions of this app can be taken".to_string(),
+        });
+        let (now_known, why) = (none.is_none(), none.as_deref());
+        db::mark_polled(&mut tx, self.tenant_id, src.id, now, why, now_known, retry).await?;
         tx.commit().await?;
         Ok((new, converted))
     }
@@ -983,13 +958,36 @@ impl Staging {
         version: &str,
         offered: Option<&mdm_feeds::UpstreamVersion>,
     ) -> anyhow::Result<()> {
-        // Images are only described: nothing is downloaded or scanned, and no setting is made, so
-        // there is nothing to approve or install.
+        // Images are described. One whose containers MyDM updates (`prefs.platform`, set by
+        // Manage) is also downloaded for that platform as one archive, which makes a
+        // `linux.container_update@1` setting to approve; the others have nothing to approve.
         if client.kind.tracks_only() {
-            let r = client
+            let mut r = client
                 .describe(&src.package_id, &src.prefs, version)
                 .await?;
-            self.store_converted(src, version, r.clone(), None, package_sets::Sets::default())
+            let mut file = None;
+            if let Some(platform) = src.prefs["platform"].as_str() {
+                let follow =
+                    mdm_feeds::oci::Follow::of(&src.prefs).map_err(|e| anyhow::anyhow!(e))?;
+                let a = mdm_feeds::oci_archive::download(
+                    client,
+                    &src.package_id,
+                    &follow,
+                    version,
+                    platform,
+                    self.max_bytes,
+                    self.store.tmp_path()?,
+                )
+                .await?;
+                let img = r.image.get_or_insert_with(Default::default);
+                img.image_id = Some(a.image_id);
+                img.platform = Some(a.platform.clone());
+                img.manifest = Some(a.manifest);
+                img.tag = a.tag;
+                r.installer = Some(image_plan(&a.platform));
+                file = Some(a.file);
+            }
+            self.store_converted(src, version, r.clone(), file, package_sets::Sets::default())
                 .await?;
             if let Err(e) = self.sync_details(client, src, version, &r, None).await {
                 tracing::warn!(source = %src.id, error = %format!("{e:#}"), "description not updated");
@@ -1198,6 +1196,34 @@ impl Staging {
             let mut r = client
                 .resolve_winget(&src.package_id, version, &prefs)
                 .await?;
+            // Tracked as portable, and the package now has an installer too: the app stays as it
+            // is until an admin chooses the installer (`prefs.installer`).
+            let archive = |r: &Resolved| r.installer.as_ref().is_some_and(|p| p.archive.is_some());
+            if src.portable && prefs.installer.is_none() && !archive(&r) {
+                let keep = winget::Prefs {
+                    installer: Some(winget::PORTABLE.into()),
+                    ..prefs.clone()
+                };
+                let portable = client
+                    .resolve_winget(&src.package_id, version, &keep)
+                    .await?;
+                if archive(&portable) {
+                    let mut tx = self.pool.begin().await?;
+                    if db::keep_portable(&mut tx, self.tenant_id, src.id).await? {
+                        mdm_db::audit::append(
+                            &mut tx,
+                            self.tenant_id,
+                            ACTOR,
+                            "app_source.kept_portable",
+                            &format!("app_source:{}", src.id),
+                            json!({"package": src.package_id, "version": version}),
+                        )
+                        .await?;
+                    }
+                    tx.commit().await?;
+                    r = portable;
+                }
+            }
             relax_lab_http(&mut r, &client.cfg.url);
             let bytes = match r.installer.clone() {
                 Some(p) if downloadable(&r) => {
@@ -1393,9 +1419,7 @@ impl Staging {
         let description: Option<String> = r
             .description
             .as_deref()
-            .map(str::trim)
-            .filter(|d| !d.is_empty())
-            .map(|d| d.chars().take(2000).collect());
+            .and_then(|d| shorten(d, MAX_DESCRIPTION));
         let (icon_src, icon) = match (embedded_icon, r.icon_url.as_deref()) {
             (Some(b), _) => (Some("package".to_string()), Some(b)),
             (None, Some(url)) if src.icon_url.as_deref() != Some(url) => (
@@ -1655,6 +1679,8 @@ impl Staging {
                     // Read whole in convert (read_archive).
                     Format::Archive => "zip",
                     Format::Msix => "msix",
+                    // Each blob checked against its digest as it was written (oci_archive).
+                    Format::Image => "image",
                 };
                 let checked = matches!(
                     plan.format,
@@ -1663,6 +1689,7 @@ impl Staging {
                         | Format::Chart
                         | Format::Archive
                         | Format::Msix
+                        | Format::Image
                 );
                 if !checked && info.as_ref().map(|i| i.format) != Some(expect) {
                     resolved.review.push(format!(
@@ -2077,6 +2104,30 @@ pub fn build_android_setting(
 
 /// The `desktop.applications@1` value for a converted version, and review notes.
 ///
+/// The plan of an image archive staging made itself ([`mdm_feeds::oci_archive`]).
+fn image_plan(platform: &str) -> mdm_feeds::InstallerPlan {
+    mdm_feeds::InstallerPlan {
+        format: Format::Image,
+        url: None,
+        embedded: None,
+        checksum: None,
+        architecture: Some(platform.into()),
+        scope: None,
+        installer_type: "image".into(),
+        install_args: vec![],
+        msi_properties: vec![],
+        product_code: None,
+        display_name: None,
+        display_version: None,
+        display_name_prefix: false,
+        android: None,
+        alpine: None,
+        abi: None,
+        nested: None,
+        archive: None,
+    }
+}
+
 /// Version for detection: MSI uses the file's ProductVersion (what Windows lists); EXE uses the
 /// source's Apps-and-features version, else the file's version resource, else the upstream
 /// version, and says which, because a version that differs from what Windows lists would make
@@ -2100,6 +2151,28 @@ pub fn build_setting(
         .chars()
         .take(100)
         .collect::<String>();
+    if plan.format == Format::Image {
+        // `linux.container_update@1` without the container it is for: rollouts put these fields
+        // into the settings an admin made with Manage.
+        let img = r.image.clone().unwrap_or_default();
+        let mut m = json!({"sha256": sha256, "size": size, "app_id": app_id, "version": r.version,
+            "tag": img.tag, "image_id": img.image_id, "platform": img.platform,
+            "digest": img.manifest});
+        if let Some(o) = m.as_object_mut() {
+            o.retain(|_, x| !x.is_null());
+        }
+        let v = json!({"mdm": m});
+        let mut probe = v.clone();
+        probe["engine"] = json!("docker");
+        probe["name"] = json!("x");
+        probe["image"] = json!("x");
+        if let Err(e) = mdm_core::container_update::Update::of(&probe) {
+            notes.push(format!(
+                "the image can't be used for container updates: {e}"
+            ));
+        }
+        return (v, notes);
+    }
     if plan.format == Format::Chart {
         // `linux.helm_release@1` without the Helm app it is for: rollouts put these fields into
         // the settings an admin made with Manage.
@@ -2259,7 +2332,7 @@ pub fn build_setting(
             }
         }
         // Answered above.
-        Format::Chart => {}
+        Format::Chart | Format::Image => {}
         Format::Archive => match plan.archive.as_ref() {
             // `windows.archive_app@1`: the plan is what read_archive found in the file.
             Some(a) => {

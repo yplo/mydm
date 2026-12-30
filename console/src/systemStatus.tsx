@@ -1,32 +1,20 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
-// Server status in the console (PLAN.md, "First-run setup, recovery and system status in the web
-// admin"). When an API call finds the server starting, restarting or unreachable, the console
-// shows this overlay with live progress from the supervisor's /system/v1/status (served even while
-// the admin API is down) and carries on by itself once the server runs again.
+// Server status in the console (docs/design/first-run-setup-recovery-and-system-status-in-the-web-admin.md). A slow load
+// shows a bar at the top, and words when it takes long. Only when the server is down (serverWatch.ts
+// decides) does an overlay cover the page, with live progress from the supervisor's /system/v1/status.
+// Both go away by themselves, and the page is never reloaded: what somebody typed stays.
 
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 import { fmtTime, t } from "./i18n";
+import { onWatch, slowness, watchState, type Phase, type Slowness, type SystemStatus, type WatchState } from "./serverWatch";
 
-export interface SystemStatus {
-  v: number;
-  state: string;
-  since: number;
-  step?: { name: string; service?: string; done: number; of: number; percent?: number };
-  services: { name: string; running: boolean; restarts: number; failing: boolean }[];
-  log: { at: number; text: string }[];
-}
-
-export const UNAVAILABLE_EVENT = "mydm:server-unavailable";
-
-/** API error codes meaning the server, not the request, is the problem. */
-export function isServerDown(status: number, code: string): boolean {
-  return status === 503 && ["starting", "unavailable", "stopping"].includes(code);
-}
-
-export function notifyServerDown() {
-  window.dispatchEvent(new Event(UNAVAILABLE_EVENT));
+/** Whether an answer means that the admin API didn't get to the request. The supervisor answers for it
+ * with one of three codes and `Retry-After`; the API itself also says `unavailable` (no key-encryption
+ * key, an identity provider that doesn't answer), without that header: that is the request's own error. */
+export function isServerDown(status: number, code: string, retryAfter: boolean): boolean {
+  return status === 503 && retryAfter && ["starting", "unavailable", "stopping"].includes(code);
 }
 
 function title(state: string): string {
@@ -42,43 +30,11 @@ function title(state: string): string {
 
 /** Overlay shown while the server is down; renders nothing otherwise. */
 export function ServerStatusOverlay() {
-  const [down, setDown] = useState(false);
-  const [status, setStatus] = useState<SystemStatus | null>(null);
-  const [unreachable, setUnreachable] = useState(false);
+  const w = useSyncExternalStore(onWatch, watchState, watchState);
+  return w.phase === "down" ? <DownCard status={w.status} unreachable={w.unreachable} /> : null;
+}
 
-  useEffect(() => {
-    const on = () => setDown(true);
-    window.addEventListener(UNAVAILABLE_EVENT, on);
-    return () => window.removeEventListener(UNAVAILABLE_EVENT, on);
-  }, []);
-
-  useEffect(() => {
-    if (!down) return;
-    let stop = false;
-    const tick = async () => {
-      try {
-        const r = await fetch("/system/v1/status", { cache: "no-store" });
-        const s = (await r.json()) as SystemStatus;
-        if (stop) return;
-        setUnreachable(false);
-        setStatus(s);
-        if (s.state === "running") {
-          // Back: reload so every page fetches fresh data and the session is checked again.
-          window.location.reload();
-        }
-      } catch {
-        if (!stop) setUnreachable(true);
-      }
-    };
-    tick();
-    const timer = setInterval(tick, 2000);
-    return () => {
-      stop = true;
-      clearInterval(timer);
-    };
-  }, [down]);
-
-  if (!down) return null;
+export function DownCard({ status, unreachable }: { status: SystemStatus | null; unreachable: boolean }) {
   const step = status?.step;
   return (
     <div className="server-down" role="alertdialog" aria-live="polite" aria-label={t("Server status")}>
@@ -114,5 +70,45 @@ export function ServerStatusOverlay() {
         )}
       </div>
     </div>
+  );
+}
+
+/** What the loading indicator says; null for the bar alone. */
+export function loadingText(phase: Phase, slow: Slowness): string | null {
+  if (phase === "busy") return t("The server is busy. Still loading…");
+  if (slow.level < 2) return null;
+  return slow.reading ? t("Still loading…") : t("Still working…");
+}
+
+/** The bar at the top while something loads slowly, and the note that a newer console is ready. */
+export function LoadingIndicator() {
+  const w = useSyncExternalStore(onWatch, watchState, watchState);
+  const slow = useSyncExternalStore(onWatch, slowness, slowness);
+  return <LoadingView watch={w} slow={slow} />;
+}
+
+export function LoadingView({ watch, slow }: { watch: WatchState; slow: Slowness }) {
+  const loading = watch.phase !== "down" && (watch.phase === "busy" || slow.level > 0);
+  const text = loading ? loadingText(watch.phase, slow) : null;
+  return (
+    <>
+      {loading && <div className="loading-bar" aria-hidden="true" />}
+      <div className="loading-note" role="status">
+        {text && (
+          <span className="loading-pill">
+            <span className="loading-spin" aria-hidden="true" />
+            {text}
+          </span>
+        )}
+        {!loading && watch.updated && (
+          <span className="loading-pill">
+            {t("The server was updated.")}
+            <button type="button" onClick={() => window.location.reload()}>
+              {t("Reload")}
+            </button>
+          </span>
+        )}
+      </div>
+    </>
   );
 }

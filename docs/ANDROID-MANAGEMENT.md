@@ -59,7 +59,7 @@ phone. Everything below works offline: the phone only needs your server, never t
 | `android.wifi@1` | Saved Wi-Fi networks: open, WPA2 and WPA3 personal, and [company Wi-Fi](#company-wi-fi) (enterprise, 802.1X) |
 | `android.time@1` | Automatic date and time, and a fixed time zone |
 | `android.ca_certificate@1` | Trusted CA certificates. **Import from file** takes PEM, CRT, CER, DER, P12 and PFX files, or paste the certificate; its name is its common name (CN). In new policies, add **Trusted CA certificates** and tick **Android**, alone or with the computers' platforms |
-| `android.applications@1` | Required, available, blocked apps from the content store |
+| `android.applications@1` | Required, available, blocked apps from the content store. What happens with an older or newer version, and going back to an older one, which deletes the app's data: [What happens with an app on devices](WEB-ADMIN.md#what-happens-with-an-app-on-devices) |
 | `android.kiosk@1` | Single-app or multi-app kiosk |
 | `mdm.removal_request@1` | People may ask to remove the phone from management; instructions, who decides, notice |
 | `android.kiosk_home@1` | Wallpaper, grid, icon size and install bar of the multi-app kiosk's home screen |
@@ -116,7 +116,7 @@ In landscape and on tablets the store shows its apps in two or three columns:
 
 While an app downloads and installs, the phone shows a notification with a progress bar: the
 download with its size ("75 MB of 157 MB") and percent, then checking the file and installing with a
-moving bar. It uses its own **Downloads** notification channel, which never makes a sound, so users
+moving bar. Its title and the button in the store say which of the two runs. It uses its own **Downloads** notification channel, which never makes a sound, so users
 can turn it down without losing messages from IT. When the user asked for the app in the store, a
 short notice says it is installed (or why it didn't install); the store button then says **Open**.
 As device owner the agent allows its own notifications on Android 13 and later, so nobody has to

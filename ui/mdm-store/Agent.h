@@ -35,6 +35,8 @@ namespace MyDMStore
     // Runs mydm-tray (next to this folder) with `args` and returns what it printed; empty when the
     // tray isn't there. Blocking: call it off the UI thread.
     std::string RunTray(std::wstring const& args);
+    // The same for one that goes on for a while: `line` gets each line as soon as it is printed.
+    void FollowTray(std::wstring const& args, std::function<void(std::string const&)> const& line);
     std::wstring FromUtf8(std::string const& s);
 
     std::vector<uint8_t> Base64(std::wstring const& s);

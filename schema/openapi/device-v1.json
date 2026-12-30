@@ -1414,6 +1414,46 @@
     }
    }
   },
+  "/device/v1/ports/observations": {
+   "post": {
+    "operationId": "ports.observations",
+    "tags": [
+     "/device/v1/ports"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/core.ports.ObservationBatch"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/core.ports.ObservationAnswer"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/device/v1/ransomware/incidents": {
    "post": {
     "operationId": "ransomware.report",
@@ -2231,6 +2271,47 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/core.store.CatalogPage"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/device/v1/store/details": {
+   "post": {
+    "operationId": "store.details",
+    "summary": "How apps are described to people, for the device's App Store: only apps named by a policy the device gets.",
+    "tags": [
+     "/device/v1/store"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/core.store.DetailsRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/core.store.DetailsAnswer"
         }
        }
       }
@@ -5887,6 +5968,93 @@
      }
     ]
    },
+   "core.ports.Observation": {
+    "description": "Incoming connections to one port on one day: totals of the day so far, so sending a day again never counts twice.",
+    "type": "object",
+    "properties": {
+     "day": {
+      "type": "string",
+      "format": "date"
+     },
+     "protocol": {
+      "type": "string"
+     },
+     "port": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "0 with `dynamic`, as in [`Port`]."
+     },
+     "dynamic": {
+      "type": "boolean"
+     },
+     "program": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "path": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "service": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "connections": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "blocked": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Dropped by hardening."
+     },
+     "networks": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Where they came from, as /24 (IPv4) and /64 (IPv6) networks: never a single address."
+     },
+     "last_at": {
+      "type": "string",
+      "format": "date-time"
+     }
+    },
+    "required": [
+     "day",
+     "protocol",
+     "last_at"
+    ]
+   },
+   "core.ports.ObservationAnswer": {
+    "type": "object",
+    "properties": {
+     "accepted": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "accepted"
+    ]
+   },
+   "core.ports.ObservationBatch": {
+    "type": "object",
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/core.ports.Observation"
+      }
+     }
+    }
+   },
    "core.quiet.QuietInfo": {
     "description": "On an observation or event of a quiet group.",
     "type": "object",
@@ -6623,6 +6791,55 @@
      "hash"
     ]
    },
+   "core.store.AppDetails": {
+    "description": "How an app is described to people.",
+    "type": "object",
+    "properties": {
+     "app_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "hash": {
+      "type": "string"
+     },
+     "name": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "publisher": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "category": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "description": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Plain text; never read as HTML or Markdown."
+     },
+     "website": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "An `https://` address ([`crate::local::valid_website`])."
+     }
+    },
+    "required": [
+     "app_id",
+     "hash"
+    ]
+   },
    "core.store.CatalogApp": {
     "description": "A package from a feed catalogue that the device's store doesn't offer.",
     "type": "object",
@@ -6730,6 +6947,64 @@
      "total",
      "offset",
      "items"
+    ]
+   },
+   "core.store.DetailsAnswer": {
+    "description": "An app that is in neither list isn't named by the device's policies (any more).",
+    "type": "object",
+    "properties": {
+     "apps": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/core.store.AppDetails"
+      }
+     },
+     "unchanged": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "format": "uuid"
+      },
+      "description": "Apps whose details still have the `hash` the device sent."
+     }
+    },
+    "required": [
+     "apps",
+     "unchanged"
+    ]
+   },
+   "core.store.DetailsRequest": {
+    "description": "`POST /device/v1/store/details`: what the server knows about apps this device's policies name.",
+    "type": "object",
+    "properties": {
+     "apps": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/core.store.DetailsWanted"
+      }
+     }
+    },
+    "required": [
+     "apps"
+    ]
+   },
+   "core.store.DetailsWanted": {
+    "description": "One catalogue app (`mdm.app_id`) and the `hash` of the details the device holds.",
+    "type": "object",
+    "properties": {
+     "app_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "hash": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "app_id"
     ]
    },
    "core.store.RequestState": {

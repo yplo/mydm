@@ -464,6 +464,8 @@ fn install_all(
             );
             let _ = sys.run_input("wall", &[], text.as_bytes());
         }
+        let _turn = crate::progress::turn(&format!("firmware:{}", e.item.release_id));
+        crate::progress::started();
         let result = fwupd::install(sys, file, e.item.action == Action::Downgrade);
         if let Ok(now) = fwupd::read(sys) {
             devices = now;

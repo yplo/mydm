@@ -366,8 +366,14 @@ pub(super) fn install(sys: &dyn Sys, a: &App, file: &str) -> Result<(), String> 
     if a.format == "apk" {
         return install_alpine(sys, a, &files);
     }
-    let run = |program: &str, options: &[&str]| {
-        out_text(sys.run(program, &[options, files.as_slice()].concat()))
+    // Package managers want to be told that an older version is meant (super::choice).
+    let back = |option: &'static str| a.back.then_some(option);
+    let run = |program: &str, options: &[&str], more: Option<&'static str>| {
+        let more: Vec<&str> = more.into_iter().collect();
+        out_text(sys.run(
+            program,
+            &[options, more.as_slice(), files.as_slice()].concat(),
+        ))
     };
     let (ok, code, text) = match a.format.as_str() {
         "deb" if has(sys, "apt-get") => run(
@@ -385,11 +391,15 @@ pub(super) fn install(sys: &dyn Sys, a: &App, file: &str) -> Result<(), String> 
                 "-o",
                 "Dir::Etc::sourceparts=/dev/null",
             ],
+            back("--allow-downgrades"),
         ),
-        "deb" => run("dpkg", &["-i"]),
-        _ if has(sys, "dnf") => run("dnf", &["install", "-y", "-q", "--disablerepo=*"]),
-        _ if has(sys, "yum") => run("yum", &["install", "-y", "-q", "--disablerepo=*"]),
-        _ => run("rpm", &["-U", "--replacepkgs"]),
+        "deb" => run("dpkg", &["-i"], None),
+        _ if has(sys, "dnf") => run("dnf", &["install", "-y", "-q", "--disablerepo=*"], None),
+        _ if has(sys, "yum") => {
+            let verb = if a.back { "downgrade" } else { "install" };
+            run("yum", &[verb, "-y", "-q", "--disablerepo=*"], None)
+        }
+        _ => run("rpm", &["-U", "--replacepkgs"], back("--oldpackage")),
     };
     if !ok {
         return Err(super::exited("installer", code, &text));

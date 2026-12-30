@@ -37,6 +37,7 @@ GLOBAL = (
     ".gitlab-ci.yml",
     ".github/workflows/",
     "scripts/ci-affected.py",
+    "scripts/run-tests.py",
 )
 
 # schema/ folders and the packages that embed or test them (the rest of schema/ runs everything).

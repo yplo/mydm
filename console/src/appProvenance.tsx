@@ -2,15 +2,18 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // How an app got onto a device (docs/design/app-provenance-tracing.md, "The chain in the console"): feed, catalog
-// app, policy version, installer, device and the programs it wrote, on the app's page (per device) and on the
-// device's page (per app).
+// app, policy version, installer, device and the programs it wrote, on the app's page (one entry for all devices
+// with the same way) and on the device's page (per app).
 import { useState, type ReactNode } from "react";
 import { AppWindow, FileSliders, Globe, HardDriveDownload, MonitorSmartphone, Package, RefreshCw, Rss, Route, type LucideIcon } from "lucide-react";
-import { useLoad } from "./pages";
+import { useLoad, useServerPage } from "./pages";
+import { Pager } from "./pager";
 import { InnerLink, Empty, Note, Section, Status } from "./ui";
 import { formatBytes } from "./readable";
 import { fmtDateTime, t, tn } from "./i18n";
-import { factLabel, factValue, fromMydm, installedBy, matchesSearch, programName, signerText, type Chain, type Trace, type UsualOrigin } from "./provenance";
+import { factLabel, factValue, fromMydm, installedBy, matchesSearch, pathDifferences, pathMissing, programName, signerText, type AppPath, type AppPaths, type Chain, type Trace, type UsualOrigin } from "./provenance";
+import { Copyable } from "./copyField";
+import { useKept, useKeptFlag, useKeptOffset, useKeptText, useLastPage } from "./place";
 
 function Step({ icon: I, label, children }: { icon: LucideIcon; label: string; children: ReactNode }) {
   return (
@@ -27,19 +30,25 @@ function Hash({ value }: { value?: string | null }) {
   if (!value) return null;
   return (
     <span className="mono small-text" title={value}>
-      SHA-256 {value.slice(0, 12)}…
+      <Copyable quiet="touch" value={value} what="SHA-256">{/* i18n-ignore */}
+        SHA-256 {value.slice(0, 12)}…
+      </Copyable>
     </span>
   );
 }
 
-/** One app's steps, first to last. A step nobody reported says so instead of being left out. */
-export function ChainSteps({ c }: { c: Chain }) {
+/** One app's steps, first to last, for one device or for all that share them. A step nobody reported says so instead of being left out. */
+export function ChainSteps({ c }: { c: Chain | AppPath }) {
+  const path = "key" in c ? c : null;
+  const device = path ? path.only_device : (c as Chain);
   const x = c.trace;
   const mdm = fromMydm(x);
   // MyDM's own installer; whatever brought the version of today is an update.
   const installer = x.first ? (x.first.sha256 ? { sha256: x.first.sha256 } as NonNullable<Trace["installer"]> : null) : x.installer;
-  const unknown = <span className="muted">{c.traced ? t("Not known") : t("Not reported by this device's agent")}</span>;
+  const unknown = <span className="muted">{c.traced ? t("Not known") : path && !device ? t("Not reported by these devices' agents") : t("Not reported by this device's agent")}</span>;
   const signer = signerText(x.app_signer);
+  const from = path ? path.first_installed_at : x.first ? x.first.at : x.installed_at;
+  const to = path?.last_installed_at;
   return (
     <ol className="chain">
       {mdm ? (
@@ -95,18 +104,18 @@ export function ChainSteps({ c }: { c: Chain }) {
         )}
       </Step>
       <Step icon={MonitorSmartphone} label={t("Installed")}>
-        <InnerLink href={`#/device/${c.device_id}/app-origins`}>{c.hostname || c.device_id}</InnerLink>
+        {device ? <InnerLink href={`#/device/${device.device_id}/app-origins`}>{device.hostname || device.device_id}</InnerLink> : <strong>{tn(path!.devices, "{n} device", "{n} devices")}</strong>}
         <span className="small-text">
           {x.name} {x.first ? x.first.version : x.version}
         </span>
-        {(x.first ? x.first.at : x.installed_at) && <span className="small-text">{fmtDateTime((x.first ? x.first.at : x.installed_at)!)}</span>}
+        {from && <span className="small-text">{to && to !== from ? t("Between {from} and {to}", { from: fmtDateTime(from), to: fmtDateTime(to) }) : fmtDateTime(from)}</span>}
       </Step>
       {!!x.updates?.length && (
         <Step icon={RefreshCw} label={t("Updated outside MyDM")}>
           {x.updates.map((u) => (
             <div key={u.at + u.to}>
               <strong>{u.from ? t("{from} to {to}", { from: u.from, to: u.to }) : u.to}</strong>
-              <span className="small-text"> {fmtDateTime(u.at)}</span>
+              {!path && <span className="small-text"> {fmtDateTime(u.at)}</span>}
               {!!u.signers?.length && <div className="small-text">{t("Signed by {signer}", { signer: u.signers.join(", ") })}</div>}
               {u.same_signer === true && <div className="small-text">{t("The same signer as before")}</div>}
               {u.same_signer === false && <Status value="failed" label={t("Not the same signer as before")} />}
@@ -148,26 +157,114 @@ function ChainList({ items, title }: { items: Chain[]; title: (c: Chain) => Reac
   );
 }
 
-/** On an app's page: its way onto each device MyDM installed it on. */
-export function AppProvenanceSection({ appId }: { appId: string }) {
-  const [limit, setLimit] = useState(20);
-  const [d, err] = useLoad<{ items: Chain[]; more: boolean }>(`/apps/${appId}/provenance?limit=${limit}`);
+const PATH_DEVICES = 25;
+
+/** The devices of one path, by name; asked for only once somebody opens the list. */
+function PathDevices({ appId, p }: { appId: string; p: AppPath }) {
+  const list = `path-${short(p.key)}`; // i18n-ignore
+  const [q, setQ] = useKeptText(list);
+  const [offset, setOffset] = useKeptOffset(list, PATH_DEVICES);
+  const query = new URLSearchParams({ limit: String(PATH_DEVICES), offset: String(offset), ...(q.trim() && { q: q.trim() }) });
+  const [d, err] = useLoad<{ items: { device_id: string; hostname?: string | null; installed_at?: string | null; updated_at?: string | null }[]; total: number }>(`/apps/${appId}/provenance/paths/${p.key}/devices?${query}`);
+  useLastPage(d?.total, offset, PATH_DEVICES, setOffset);
   return (
-    <Section title={t("From policy to program")} icon={Route} fold={{ id: "app-provenance", closed: true, summary: d && (d.items.length ? tn(d.items.length, "{n} device", "{n} devices") + (d.more ? "+" : "") : t("Not reported by any device yet")) }}>
-      <p className="hint">{t("How this app got onto each device: the feed, the policy that installed it, the installer and the programs it wrote.")}</p>
-      {err && <Note tone="bad">{err}</Note>}
-      {d && d.items.length === 0 && <p className="muted">{t("Not reported by any device yet")}</p>}
-      {d && (
-        <ChainList
-          items={d.items}
-          title={(c) => (
-            <>
-              <strong>{c.hostname || c.device_id}</strong> {c.trace.version}
-            </>
-          )}
+    <>
+      {p.devices > 10 && (
+        <input
+          type="search"
+          placeholder={t("Search devices")}
+          aria-label={t("Search devices")}
+          value={q}
+          onChange={(e) => {
+            setQ(e.target.value);
+            setOffset(0);
+          }}
         />
       )}
-      {d?.more && limit < 200 && <button onClick={() => setLimit(200)}>{t("Show more")}</button>}
+      {err && <Note tone="bad">{err}</Note>}
+      {!d && !err && <p className="muted">{t("Loading…")}</p>}
+      {d?.total === 0 && <p className="muted">{t("No device matches this search.")}</p>}
+      {!!d?.items.length && (
+        <table>
+          <thead>
+            <tr>
+              <th>{t("Device")}</th>
+              <th>{t("Installed")}</th>
+              {p.trace.first && <th>{t("Updated outside MyDM")}</th>}
+            </tr>
+          </thead>
+          <tbody>
+            {d.items.map((x) => (
+              <tr key={x.device_id}>
+                <td>
+                  <InnerLink href={`#/device/${x.device_id}/app-origins`}>{x.hostname || x.device_id}</InnerLink>
+                </td>
+                <td>{x.installed_at ? fmtDateTime(x.installed_at) : "—"}</td>
+                {p.trace.first && <td>{x.updated_at ? fmtDateTime(x.updated_at) : "—"}</td>}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {d && <Pager offset={offset} limit={PATH_DEVICES} total={d.total} onOffset={setOffset} />}
+    </>
+  );
+}
+
+const short = (key: string) => key.slice(0, 8);
+
+/** On an app's page: its ways onto the devices MyDM installed it on, one entry for all that share one. */
+export function AppProvenanceSection({ appId }: { appId: string }) {
+  const { data: d, rows, err, pager } = useServerPage<AppPath, AppPaths>(`/apps/${appId}/provenance/paths`, "appPaths");
+  // The most common way is open until somebody opens or closes one.
+  const [opened, setOpened] = useKept("appPaths.open", "");
+  const [listed, setListed] = useKept("appPaths.devices", "");
+  const first = rows?.find((p) => p.most_common) ?? rows?.[0];
+  const open = opened ? opened.split(",") : first ? [short(first.key)] : [];
+  const lists = listed.split(",");
+  const toggled = (all: string[], key: string, on: boolean) => [...all.filter((k) => k && k !== key), ...(on ? [key] : [])].join(",");
+  const summary = d && (d.devices ? tn(d.devices, "{n} device", "{n} devices") + (d.total > 1 ? ` · ${tn(d.total, "{n} way", "{n} different ways")}` : "") : t("Not reported by any device yet"));
+  return (
+    <Section title={t("From policy to program")} icon={Route} fold={{ id: "app-provenance", closed: true, summary }}>
+      <p className="hint">{t("How this app got onto devices: the feed, the policy that installed it, the installer and the programs it wrote. Devices that got it the same way share one entry.")}</p>
+      {err && <Note tone="bad">{err}</Note>}
+      {d?.total === 0 && <p className="muted">{t("Not reported by any device yet")}</p>}
+      {rows?.map((p) => {
+        const id = short(p.key);
+        const differs = pathDifferences(p);
+        const missing = pathMissing(p);
+        const isOpen = open.includes(id);
+        return (
+          // Its own element: a summary's click is the only thing that opens or closes it.
+          <details key={p.key} className="chain-item" open={isOpen}>
+            <summary
+              onClick={(e) => {
+                e.preventDefault();
+                setOpened(toggled(open, id, !isOpen) || "-");
+              }}
+            >
+              <strong>{p.trace.version || t("Version not known")}</strong> {p.only_device ? p.only_device.hostname || p.only_device.device_id : tn(p.devices, "{n} device", "{n} devices")}
+              {p.most_common && d!.total > 1 && <span className="muted"> · {t("Most common")}</span>}
+              {differs.length > 0 && <span className="chain-differs">{t("Differs: {what}", { what: differs.join(" · ") })}</span>}
+              {missing && <span className="chain-differs muted">{missing}</span>}
+            </summary>
+            {isOpen && (
+              <>
+                <ChainSteps c={p} />
+                {!p.only_device && (
+                  <>
+                    <button type="button" aria-expanded={lists.includes(id)} onClick={() => setListed(toggled(lists, id, !lists.includes(id)))}>
+                      {lists.includes(id) ? t("Hide devices") : tn(p.devices, "Show {n} device", "Show {n} devices")}
+                    </button>
+                    {lists.includes(id) && <PathDevices appId={appId} p={p} />}
+                  </>
+                )}
+              </>
+            )}
+          </details>
+        );
+      })}
+      {pager}
     </Section>
   );
 }
@@ -251,8 +348,8 @@ export function UsualOriginSection({ appId }: { appId: string }) {
 /** On a device's page: each app's way onto it. */
 export function DeviceAppProvenance({ deviceId }: { deviceId: string }) {
   const [d, err] = useLoad<{ items: Chain[] }>(`/devices/${deviceId}/app-provenance`);
-  const [q, setQ] = useState("");
-  const [mine, setMine] = useState(true);
+  const [q, setQ] = useKeptText("deviceProvenance");
+  const [mine, setMine] = useKeptFlag("deviceProvenance.mine", true);
   const [shown, setShown] = useState(50);
   if (err) return <Note tone="bad">{err}</Note>;
   if (!d) return <p className="muted">{t("Loading…")}</p>;

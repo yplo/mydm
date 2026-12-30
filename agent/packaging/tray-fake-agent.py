@@ -100,11 +100,38 @@ settings = [
 ]
 
 
+ROUND = {'number': 1, 'step': 'apps', 'checked_at': now(), 'changes': 0, 'finished_at': now()}
+
+
+def ask_round():
+    """One round of three seconds; MYDM_FAKE_ROUND=unreachable lets it fail."""
+    if 'finished_at' not in ROUND:
+        return {'started': False, 'detail': 'a sync is already running', 'refused': 'running',
+                'round': ROUND['number']}
+    n = ROUND['number'] + 1
+    ROUND.clear()
+    ROUND.update(number=n, step='contacting', started_at=now())
+
+    def run():
+        time.sleep(1.5)
+        error = os.environ.get('MYDM_FAKE_ROUND')
+        if error:
+            ROUND.update(error=error, finished_at=now())
+            return
+        ROUND['step'] = 'policy'
+        time.sleep(1.5)
+        ROUND.update(step='apps', checked_at=now(), changes=int(os.environ.get('MYDM_FAKE_CHANGES', 0)),
+                     finished_at=now())
+
+    threading.Thread(target=run, daemon=True).start()
+    return {'started': True, 'round': n}
+
+
 def status():
     return {'agent_version': '0.3.1', 'enrolled': True, 'server': 'https://mdm.lab:8443',
             'device_id': '01a21df1-0000-7000-8000-00000000a11c', 'groups': 1,
             'policy_revision': 'bcc2dd10fb99', 'last_sync': now(), 'last_error': None,
-            'syncing': False, 'compliance': 'compliant', 'checked_at': now(),
+            'syncing': 'finished_at' not in ROUND, 'round': dict(ROUND), 'compliance': 'compliant', 'checked_at': now(),
             'settings': settings,
             'ui': {'show_sync_button': True, 'show_settings': 'basic',
                    'support_contact': 'IT help desk, ext. 4357', 'show_app_store': True},
@@ -225,7 +252,7 @@ def serve(conn):
         elif op == 'status':
             r['status'] = status()
         elif op == 'sync_now':
-            r['sync'] = {'started': True}
+            r['sync'] = ask_round()
         elif op == 'install_app':
             a = install(req.get('id'))
             r.update({'install': a} if a else

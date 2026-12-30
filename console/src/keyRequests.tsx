@@ -85,6 +85,14 @@ export function operationLabel(op: string): string {
       return t("Put an intermediate CA's certificate in use");
     case "withdraw_intermediate":
       return t("Withdraw an intermediate CA");
+    case "block_intermediate":
+      return t("Block a revoked CA on Windows devices");
+    case "unblock_intermediate":
+      return t("Allow a blocked CA again on Windows devices");
+    case "stop_signatures":
+      return t("Stop trusting a kind of code signature");
+    case "trust_signatures":
+      return t("Trust a kind of code signature again");
   }
   return nice(op);
 }
@@ -137,6 +145,12 @@ function wordLabel(name: string): string {
       return t("Signed by the root before");
     case "compromised":
       return t("The key may have leaked");
+    case "signatures":
+      return t("Kind of signature");
+    case "block":
+      return t("Also blocked on Windows devices");
+    case "files_left_behind":
+      return t("Files that keep a refused signature");
     case "devices_left_behind":
       return t("Devices that lose their connection");
   }
@@ -146,6 +160,7 @@ function wordLabel(name: string): string {
 function wordValue(name: string, v: unknown): string {
   if (typeof v === "boolean") return v ? t("Yes") : t("No");
   if (Array.isArray(v)) return v.join(", ");
+  if (name === "signatures" && typeof v === "string") return v.toUpperCase();
   if (name === "valid_until" && typeof v === "string") return fmtDateTime(v);
   if ((name === "role" || name === "status") && typeof v === "string") return nice(v);
   return v == null ? "—" : String(v);

@@ -20,6 +20,7 @@ import net.yplo.mydm.agent.net.HttpClient;
 import net.yplo.mydm.agent.ui.InstallNotifications;
 import net.yplo.mydm.agent.ui.KioskInstallBar;
 import net.yplo.mydm.core.Abis;
+import net.yplo.mydm.core.AppChoices;
 import net.yplo.mydm.core.B64;
 import net.yplo.mydm.core.InstallPrompts;
 import net.yplo.mydm.core.KioskInstalls;
@@ -121,6 +122,7 @@ public final class AppInstaller {
         if (wrongCpu != null && !isInstalled(pkg)) {
             return new PolicyBackend.Result("unsupported", wrongCpu);
         }
+        settleGoingBack(state, pkg, mdm == null ? 0 : mdm.optLong("versionCode", 0));
         switch (type) {
             case "BLOCKED":
                 if (isInstalled(pkg)) {
@@ -130,8 +132,16 @@ public final class AppInstaller {
                 return PolicyBackend.Result.of("compliant");
             case "AVAILABLE":
             case "INSTALL_TYPE_UNSPECIFIED":
-                // Offered in the app store screen; nothing to enforce here.
-                return extras(pkg, v, isInstalled(pkg));
+                // Offered in the app store screen: only a version that is there already, or one
+                // the agent took away to go back, is the agent's to change.
+                if (!goingBack(state, pkg, v)) {
+                    if (!isInstalled(pkg)) return PolicyBackend.Result.of("compliant");
+                    AppChoices.Step step = AppChoices.step(v, installedVersion(pkg));
+                    if (step != AppChoices.Step.UPDATE && step != AppChoices.Step.GO_BACK) {
+                        return extras(pkg, v, true);
+                    }
+                }
+                return bring(pkg, v, state, type, wrongCpu);
             case "PREINSTALLED":
                 if (state.optBoolean("preinstalled:" + pkg, false) || isInstalled(pkg)) {
                     state.put("preinstalled:" + pkg, true);
@@ -140,82 +150,175 @@ public final class AppInstaller {
                 // fall through: install once
             case "FORCE_INSTALLED":
             case "REQUIRED_FOR_SETUP":
-            case "KIOSK": {
-                long want = Math.max(v.optLong("minimumVersionCode", 0), mdm == null ? 0 : mdm.optLong("versionCode", 0));
-                long have = installedVersion(pkg);
-                if (have >= 0 && have >= want) {
-                    if ("PREINSTALLED".equals(type)) state.put("preinstalled:" + pkg, true);
-                    return extras(pkg, v, true);
-                }
-                // Work profile: an app the person already has on the personal side is copied in
-                // without asking (same package, Android keeps one copy of the code).
-                if (have < 0 && !dpm.isDeviceOwnerApp(ctx.getPackageName()) && Build.VERSION.SDK_INT >= 28) {
-                    try {
-                        if (dpm.installExistingPackage(admin, pkg) && installedVersion(pkg) >= want) {
-                            return extras(pkg, v, true);
-                        }
-                    } catch (SecurityException | IllegalArgumentException ignored) {
-                        // not installed on the personal side, or not allowed: install it below
-                    }
-                }
-                if (mdm == null || !mdm.has("sha256")) {
-                    return new PolicyBackend.Result("failed", "no content-store APK in the policy (mdm.sha256)");
-                }
-                // An update of an installed app waits for business hours and activity
-                // (mdm.update_schedule@1); a first install doesn't.
-                String item = pkg + ":" + want, asked = "app:" + item, name = displayName(ctx, v);
-                // Somebody using the phone is asked first (mdm.install_prompts@1, contract §56), below.
-                boolean ask = have >= 0 && prompts != null && prompts.asks() && !mdm.optBoolean("critical", false);
-                boolean overdue = false;
-                if (have >= 0 && gate != null && !(ask && prompts.pastSchedule(asked))) {
-                    JSONObject d = ask ? gate.checkAsked("app", item) : gate.check("app", item, false);
-                    overdue = "deadline".equals(d.optString("decision"));
-                    if (!net.yplo.mydm.core.UpdateSchedule.goes(d)) {
-                        if (ask) prompts.heldBack(InstallPrompts.APP, asked, name, true);
-                        return new PolicyBackend.Result("pending", "update to version " + want + ": "
-                                + net.yplo.mydm.core.UpdateSchedule.detail(d));
-                    }
-                }
-                // Roaming, metered networks and the person's pause (mdm.download_rules@1, contract
-                // §45): installs and updates wait; `mdm.critical` goes when the rules let it.
-                if (downloads != null) {
-                    String d = downloads.check("app", pkg, mdm.optBoolean("critical", false), mdm.optLong("size", -1));
-                    if (!net.yplo.mydm.core.DownloadRules.GO.equals(d)) {
-                        if (!net.yplo.mydm.core.DownloadRules.HELD_USER_PAUSE.equals(d)) {
-                            KioskInstallBar.report(ctx, pkg, name, KioskInstalls.Phase.WAITING, -1);
-                        }
-                        if (ask) prompts.heldBack(InstallPrompts.APP, asked, name, false);
-                        return new PolicyBackend.Result("pending", downloads.detail(d));
-                    }
-                }
-                // Install plans (contract §38): the server may hold this version back.
-                if (plan != null) {
-                    String why = plan.held(mdm.optString("sha256", null), this::installedVersion);
-                    if (why != null) {
-                        if (ask) prompts.heldBack(InstallPrompts.APP, asked, name, false);
-                        return new PolicyBackend.Result("pending", "version " + want + ": " + why);
-                    }
-                }
-                if (waitingForUser(ctx, pkg)) {
-                    return new PolicyBackend.Result("pending", "waiting_for_user: the person must confirm the install (notification)");
-                }
-                if (ask) {
-                    JSONObject d = prompts.check(InstallPrompts.APP, asked, name, overdue);
-                    if (!InstallPrompts.goes(d)) {
-                        return new PolicyBackend.Result("pending", "update to version " + want + ": " + prompts.detail(d));
-                    }
-                }
-                try {
-                    install(pkg, name, mdm, false);
-                    return new PolicyBackend.Result("pending", "installing version " + mdm.optLong("versionCode"));
-                } catch (SyncEngine.Busy e) {
-                    return new PolicyBackend.Result("pending", DownloadTurn.DETAIL);
-                } catch (Exception e) {
-                    return new PolicyBackend.Result("failed", net.yplo.mydm.core.DeviceAddress.shownIn(e.getMessage()));
-                }
-            }
+            case "KIOSK":
+                return bring(pkg, v, state, type, wrongCpu);
             default:
                 return new PolicyBackend.Result("unsupported", "installType " + type);
+        }
+    }
+
+    /** In the state of the rounds: the version an app was uninstalled for, and what was tried. */
+    private static final String GOING_BACK = "going_back:", WENT_BACK = "went_back:";
+
+    /** Forgets what an earlier round noted once the version is there or the policy names another. */
+    private void settleGoingBack(JSONObject state, String pkg, long named) {
+        if (state.has(GOING_BACK + pkg) && (state.optLong(GOING_BACK + pkg) != named || installedVersion(pkg) == named)) {
+            state.remove(GOING_BACK + pkg);
+        }
+        if (state.has(WENT_BACK + pkg) && !state.optString(WENT_BACK + pkg).endsWith(">" + named)) {
+            state.remove(WENT_BACK + pkg);
+        }
+    }
+
+    /** Whether the agent uninstalled the app to go back to the version the policy names. */
+    private boolean goingBack(JSONObject state, String pkg, JSONObject v) {
+        if (!state.has(GOING_BACK + pkg)) return false;
+        JSONObject mdm = v.optJSONObject("mdm");
+        return !isInstalled(pkg) && mdm != null && mdm.has("sha256");
+    }
+
+    /** Installs the policy's version, updates to it or goes back to it, as far as the policy says. */
+    private PolicyBackend.Result bring(String pkg, JSONObject v, JSONObject state, String type, String wrongCpu) {
+        JSONObject mdm = v.optJSONObject("mdm");
+        long want = Math.max(v.optLong("minimumVersionCode", 0), mdm == null ? 0 : mdm.optLong("versionCode", 0));
+        long have = installedVersion(pkg);
+        AppChoices.Step step = have < 0 ? AppChoices.Step.UPDATE : AppChoices.step(v, have);
+        boolean back = step == AppChoices.Step.GO_BACK;
+        String stays = back ? cantGoBack(pkg, wrongCpu) : null;
+        if (have >= 0 && (step != AppChoices.Step.UPDATE && !back || stays != null)) {
+            if ("PREINSTALLED".equals(type)) state.put("preinstalled:" + pkg, true);
+            PolicyBackend.Result r = extras(pkg, v, true);
+            if (stays != null) return new PolicyBackend.Result(r.state, "version " + have + " stays: " + stays);
+            if (step == AppChoices.Step.PEOPLE_UPDATE) {
+                return new PolicyBackend.Result(r.state, "version " + have + " stays until someone updates it in the app store");
+            }
+            return r;
+        }
+        // Once for each pair of versions: an app that something else updates again would
+        // otherwise lose its data in every round.
+        String pair = have + ">" + want;
+        if (back && pair.equals(state.optString(WENT_BACK + pkg, ""))) {
+            state.remove(GOING_BACK + pkg);
+            extras(pkg, v, true);
+            return new PolicyBackend.Result("failed", "version " + have + " is there again after going back to version " + want + "; it isn't tried twice, since the app's data is deleted each time");
+        }
+        // The agent took the newer version away: the approved one comes at once.
+        if (goingBack(state, pkg, v)) {
+            try {
+                if (waitingForUser(ctx, pkg)) return new PolicyBackend.Result("pending", "waiting_for_user: the person must confirm the install (notification)");
+                install(pkg, displayName(ctx, v), mdm, false);
+                return new PolicyBackend.Result("pending", "going back: installing version " + want);
+            } catch (SyncEngine.Busy e) {
+                return new PolicyBackend.Result("pending", DownloadTurn.DETAIL);
+            } catch (Exception e) {
+                return new PolicyBackend.Result("failed", net.yplo.mydm.core.DeviceAddress.shownIn(e.getMessage()));
+            }
+        }
+        // Work profile: an app the person already has on the personal side is copied in
+        // without asking (same package, Android keeps one copy of the code).
+        if (have < 0 && !dpm.isDeviceOwnerApp(ctx.getPackageName()) && Build.VERSION.SDK_INT >= 28) {
+            try {
+                if (dpm.installExistingPackage(admin, pkg) && installedVersion(pkg) >= want) {
+                    return extras(pkg, v, true);
+                }
+            } catch (SecurityException | IllegalArgumentException ignored) {
+                // not installed on the personal side, or not allowed: install it below
+            }
+        }
+        if (mdm == null || !mdm.has("sha256")) {
+            return new PolicyBackend.Result("failed", "no content-store APK in the policy (mdm.sha256)");
+        }
+        // An update of an installed app waits for business hours and activity
+        // (mdm.update_schedule@1); a first install doesn't.
+        String item = pkg + ":" + want, asked = "app:" + item, name = displayName(ctx, v);
+        // Somebody using the phone is asked first (mdm.install_prompts@1, contract §56), below.
+        boolean ask = have >= 0 && prompts != null && prompts.asks() && !mdm.optBoolean("critical", false);
+        boolean overdue = false;
+        if (have >= 0 && gate != null && !(ask && prompts.pastSchedule(asked))) {
+            JSONObject d = ask ? gate.checkAsked("app", item) : gate.check("app", item, false);
+            overdue = "deadline".equals(d.optString("decision"));
+            if (!net.yplo.mydm.core.UpdateSchedule.goes(d)) {
+                if (ask) prompts.heldBack(InstallPrompts.APP, asked, name, true);
+                return new PolicyBackend.Result("pending", "update to version " + want + ": "
+                        + net.yplo.mydm.core.UpdateSchedule.detail(d));
+            }
+        }
+        // Roaming, metered networks and the person's pause (mdm.download_rules@1, contract
+        // §45): installs and updates wait; `mdm.critical` goes when the rules let it.
+        if (downloads != null) {
+            String d = downloads.check("app", pkg, mdm.optBoolean("critical", false), mdm.optLong("size", -1));
+            if (!net.yplo.mydm.core.DownloadRules.GO.equals(d)) {
+                if (!net.yplo.mydm.core.DownloadRules.HELD_USER_PAUSE.equals(d)) {
+                    KioskInstallBar.report(ctx, pkg, name, KioskInstalls.Phase.WAITING, -1);
+                }
+                if (ask) prompts.heldBack(InstallPrompts.APP, asked, name, false);
+                return new PolicyBackend.Result("pending", downloads.detail(d));
+            }
+        }
+        // Install plans (contract §38): the server may hold this version back.
+        if (plan != null) {
+            String why = plan.held(mdm.optString("sha256", null), this::installedVersion);
+            if (why != null) {
+                if (ask) prompts.heldBack(InstallPrompts.APP, asked, name, false);
+                return new PolicyBackend.Result("pending", "version " + want + ": " + why);
+            }
+        }
+        if (waitingForUser(ctx, pkg)) {
+            return new PolicyBackend.Result("pending", "waiting_for_user: the person must confirm the install (notification)");
+        }
+        if (ask) {
+            JSONObject d = prompts.check(InstallPrompts.APP, asked, name, overdue);
+            if (!InstallPrompts.goes(d)) {
+                return new PolicyBackend.Result("pending", "update to version " + want + ": " + prompts.detail(d));
+            }
+        }
+        try {
+            if (back) {
+                // Everything that can be checked is, before anything is deleted.
+                verifyVersion(fetch(pkg, name, mdm, false), want);
+                state.put(WENT_BACK + pkg, pair).put(GOING_BACK + pkg, want);
+                uninstall(pkg);
+                return new PolicyBackend.Result("pending", "going back from version " + have + " to " + want + ": removing the app and its data");
+            }
+            install(pkg, name, mdm, false);
+            return new PolicyBackend.Result("pending", "installing version " + mdm.optLong("versionCode"));
+        } catch (SyncEngine.Busy e) {
+            return new PolicyBackend.Result("pending", DownloadTurn.DETAIL);
+        } catch (Exception e) {
+            return new PolicyBackend.Result("failed", net.yplo.mydm.core.DeviceAddress.shownIn(e.getMessage()));
+        }
+    }
+
+    /** Why a newer version stays although the policy goes back, or null when it can. */
+    private String cantGoBack(String pkg, String wrongCpu) {
+        if (wrongCpu != null) return wrongCpu;
+        // In a work profile the person must confirm the install: the app would be gone until then,
+        // and a newer copy on the personal side stops it altogether.
+        if (!dpm.isDeviceOwnerApp(ctx.getPackageName())) {
+            return "in a work profile Android doesn't let the agent put an app back by itself";
+        }
+        try {
+            int f = ctx.getPackageManager().getApplicationInfo(pkg, 0).flags;
+            if ((f & (android.content.pm.ApplicationInfo.FLAG_SYSTEM | android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0) {
+                return "the app came with the device";
+            }
+        } catch (PackageManager.NameNotFoundException e) {
+            return "the app isn't there";
+        }
+        return null;
+    }
+
+    /** The package is the version it was named as, and this Android installs it. */
+    private void verifyVersion(File apk, long want) {
+        PackageInfo info = ctx.getPackageManager().getPackageArchiveInfo(apk.getPath(), 0);
+        if (info == null || info.applicationInfo == null) throw new IllegalStateException("not an installable APK");
+        long code = Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode;
+        if (code != want) throw new IllegalStateException("APK is version " + code + ", policy says " + want);
+        int least = info.applicationInfo.minSdkVersion, made = info.applicationInfo.targetSdkVersion;
+        // Android 14 refuses apps made for Android 5 and older, Android 15 those for 6.
+        int accepted = Build.VERSION.SDK_INT >= 35 ? 24 : Build.VERSION.SDK_INT == 34 ? 23 : 0;
+        if (least > Build.VERSION.SDK_INT || made < accepted) {
+            throw new IllegalStateException("version " + want + " doesn't install on this Android; the newer version stays");
         }
     }
 
@@ -267,11 +370,14 @@ public final class AppInstaller {
     }
 
     /**
-     * User-initiated install of an AVAILABLE app from the app store screen. The same checks as a
+     * User-initiated install of an AVAILABLE app from the app store screen, or the update of an app
+     * whose updates the policy leaves to people. The same checks as a
      * required install apply: hash, package name and signer from the signed policy.
      */
     public void installAvailable(JSONObject v) throws Exception {
-        if (!"AVAILABLE".equals(v.optString("installType"))) throw new IllegalArgumentException("not an available app");
+        long have = installedVersion(v.getString("packageName"));
+        boolean update = have >= 0 && AppChoices.step(v, have) == AppChoices.Step.PEOPLE_UPDATE;
+        if (!"AVAILABLE".equals(v.optString("installType")) && !update) throw new IllegalArgumentException("not an available app");
         JSONObject mdm = v.optJSONObject("mdm");
         if (mdm == null || !mdm.has("sha256")) throw new IllegalStateException("no content-store APK in the policy");
         String wrongCpu = Abis.mismatch(Build.SUPPORTED_ABIS, v);
@@ -287,7 +393,7 @@ public final class AppInstaller {
         try {
             installWithProgress(pkg, title, mdm, asked);
         } catch (SyncEngine.Busy e) {
-            KioskInstallBar.drop(pkg);
+            InstallNotifications.drop(pkg);
             throw e; // its turn comes later: nobody needs to hear of it
         } catch (Exception e) {
             String why = net.yplo.mydm.core.DeviceAddress.shownIn(e.getMessage());
@@ -297,7 +403,8 @@ public final class AppInstaller {
         }
     }
 
-    private void installWithProgress(String pkg, String named, JSONObject mdm, boolean asked) throws Exception {
+    /** Downloads the policy's package and checks its hash, name and signer. */
+    private File fetch(String pkg, String named, JSONObject mdm, boolean asked) throws Exception {
         String sha = mdm.getString("sha256");
         File dir = new File(ctx.getCacheDir(), "apk");
         //noinspection ResultOfMethodCallIgnored
@@ -321,6 +428,12 @@ public final class AppInstaller {
         }
         InstallNotifications.working(ctx, pkg, named, false);
         verifyArchive(apk, pkg, mdm.optString("signingCertSha256", null));
+        return apk;
+    }
+
+    private void installWithProgress(String pkg, String named, JSONObject mdm, boolean asked) throws Exception {
+        String sha = mdm.getString("sha256");
+        File apk = fetch(pkg, named, mdm, asked);
         // The policy's name stays (it is what the store showed); the APK's own label otherwise.
         String title = named.equals(pkg) ? label(apk, pkg) : named;
         InstallNotifications.working(ctx, pkg, title, true);

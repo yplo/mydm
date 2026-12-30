@@ -46,13 +46,18 @@ fn ask(q: &Value) -> Result<Value, String> {
             };
             let limit = number("limit").unwrap_or(common::PAGE);
             let p = common::list_from_start(&view, limit)?;
+            let categories = common::categories(&p);
             json!({
                 "empty": p.apps.is_empty().then(|| common::nothing(&p, &view)),
                 "apps": p.apps.iter().map(app).collect::<Vec<_>>(),
                 "busy": p.apps.iter().any(common::installing),
                 "total": p.total,
                 "counts": p.counts,
-                "categories": p.categories,
+                "categories": categories
+                    .iter()
+                    .map(|(id, name, count)| json!({ "id": id, "name": name, "count": count }))
+                    .collect::<Vec<_>>(),
+                "gone": common::category_gone(&p, view.category.as_deref()),
                 "unapproved": p.unapproved_allowed,
                 "icons": p.icon_set,
             })
@@ -111,7 +116,9 @@ fn ask(q: &Value) -> Result<Value, String> {
             Some(i) => json!(i),
             None => return Err(tr("The store can't reach the MyDM agent.")),
         },
-        "act" => json!({ "ok": common::info_action(text("action")) }),
+        // Refresh and Sync now: start a check for changes, and how it stands.
+        "check" => json!({ "look": mdm_ui_core::refresh::start() }),
+        "checking" => json!({ "look": mdm_ui_core::refresh::shown() }),
         "choose" => {
             let on = q["on"].as_bool().unwrap_or_default();
             let here = q["here"].as_bool().unwrap_or_default();
@@ -142,15 +149,17 @@ fn tone(t: Tone) -> &'static str {
     }
 }
 
-/// One row. A QML list wants the same fields, of the same kind, in every row.
+/// One row. A QML list wants the same fields, of the same kind, in every row; `facts` is therefore
+/// text: a JSON list of pairs, what it is and the fact.
 fn app(a: &StoreApp) -> Value {
     let (state, t) = common::state_line(a);
     let percent = a.progress.as_ref().and_then(|p| p.percent());
+    let about = common::about(a);
     json!({
         "id": a.id,
         "name": a.name,
-        "about": common::meta_line(a),
-        "description": a.description.clone().unwrap_or_default(),
+        "about": about.line,
+        "description": about.description,
         "category": a.category.clone().unwrap_or_default(),
         "own": a.has_icon,
         "state": state,
@@ -163,16 +172,19 @@ fn app(a: &StoreApp) -> Value {
         "percent": percent.map_or(-1, i64::from),
         "action": common::action(a).unwrap_or_default(),
         "package": "",
+        "facts": json!(about.facts).to_string(),
+        "website": about.website.unwrap_or_default(),
     })
 }
 
 fn catalog_app(c: &CatalogApp) -> Value {
     let (state, t) = common::request_line(c).unwrap_or((String::new(), Tone::Plain));
+    let about = common::catalog_about(c);
     json!({
-        "id": format!("{}/{}", c.feed_id, c.package_id),
+        "id": about.id,
         "name": c.name,
-        "about": common::catalog_line(c),
-        "description": c.description.clone().unwrap_or_default(),
+        "about": about.line,
+        "description": about.description,
         "category": "",
         "own": false,
         "state": state,
@@ -184,6 +196,8 @@ fn catalog_app(c: &CatalogApp) -> Value {
         "percent": -1,
         "action": if common::can_request(c) { tr("Request") } else { String::new() },
         "package": json!(c).to_string(),
+        "facts": json!(about.facts).to_string(),
+        "website": "",
     })
 }
 
@@ -209,6 +223,8 @@ fn change(e: &HistoryEntry) -> Value {
         "percent": -1,
         "action": "",
         "package": "",
+        "facts": "[]",
+        "website": "",
     })
 }
 

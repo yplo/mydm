@@ -10,6 +10,7 @@ import { Ban, RefreshCw } from "lucide-react";
 import { api } from "./api";
 import { Empty, Note, Section } from "./ui";
 import { fmtDateTime, t } from "./i18n";
+import { Copyable } from "./copyField";
 
 export interface BannedClient {
   address: string;
@@ -96,7 +97,9 @@ export function BannedClients({ canEdit }: { canEdit: boolean }) {
             {[...banned, ...past].map((r) => (
               <tr key={r.address}>
                 <td>
-                  <code>{r.address}</code>
+                  <code>
+                    <Copyable quiet="touch" value={r.address} what={t("Address")} />
+                  </code>
                 </td>
                 <td>{banReason(r.reason)}</td>
                 <td>{r.strikes}</td>

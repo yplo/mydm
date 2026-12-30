@@ -82,6 +82,44 @@ export const USB: Process = {
   ],
 };
 
+export const PORTS: Process = {
+  id: "ports",
+  title: t("How listening ports get closed"),
+  intro: t("Computers first record which ports are used. You make exceptions for those, then close all others, one group at a time."),
+  routes: ["ports"],
+  stages: [
+    {
+      title: t("Training"),
+      steps: [
+        { id: "record", label: t("Record what is used"), detail: t("Every computer lists its open ports and counts connections to them. Nothing is closed."), who: "device" },
+        { id: "look", label: t("Look at new ports"), detail: t("See the program behind each port and mark the ones you know."), who: { calls: ["POST /ports/review"], perms: ["policy.edit"] }, route: "ports" },
+      ],
+    },
+    {
+      title: t("Exceptions"),
+      steps: [
+        { id: "policy", label: t("Create a policy with the exceptions"), detail: t("MyDM proposes one for each port in use."), who: { calls: ["POST /policies/{id}/versions"], perms: ["policy.publish"] }, route: "ports" },
+        { id: "assign", label: t("Assign the policy to a group"), detail: t("The exceptions of several policies add up."), who: { calls: ["PUT /device-groups/{id}/policies"], perms: ["group.assign"] }, route: "groups" },
+      ],
+    },
+    {
+      title: t("Close"),
+      steps: [
+        { id: "close", label: t("Close the group's other ports"), detail: t("You can open them again at any time."), who: { calls: ["PATCH /settings/groups/{id}"], perms: ["setting.edit"] }, route: "ports" },
+        { id: "drop", label: t("Turn away everything else"), detail: t("What is turned away is recorded too, so a missing exception shows up."), who: "device" },
+      ],
+    },
+  ],
+  arrows: [
+    ["record", "look"],
+    ["record", "policy"],
+    ["policy", "assign"],
+    ["assign", "close"],
+    ["close", "drop"],
+    ["drop", "policy", t("Something is missing")],
+  ],
+};
+
 export const RANSOMWARE: Process = {
   id: "ransomware",
   title: t("What happens when ransomware is suspected"),
@@ -185,9 +223,17 @@ export const KEYS: Process = {
       ],
     },
     {
+      title: t("Leave a broken kind of code signature"),
+      steps: [
+        { id: "sign_again", label: t("Sign the files again"), detail: t("Files that policies use get a signature of the other kind, and the policies name the new copies."), who: { calls: ["GET /code-signing/files", "POST /code-signing/sign-again"], perms: ["key.view", "key.manage"] }, route: "settings/code_signing" },
+        { id: "stop_trusting", label: t("Stop trusting the broken one"), detail: t("Windows devices remove its root and publisher certificates at their next sync."), who: { calls: ["POST /code-signing/stop-trusting", "POST /code-signing/trust-again"], perms: ["key.manage"] }, route: "settings/code_signing" },
+      ],
+    },
+    {
       title: t("Keep watch"),
       steps: [
         { id: "watch", label: t("See keys and certificates"), detail: t("Which keys are in use and when certificates end."), who: { calls: ["GET /keys", "GET /pki/health"], perms: ["key.view"] }, route: "settings/signing-keys" },
+        { id: "block", label: t("Block a revoked CA"), detail: t("Windows devices refuse what it signed. Sign the files that policies use again first."), who: { calls: ["POST /pki/intermediates/{id}/withdraw", "POST /pki/intermediates/{id}/block", "POST /pki/intermediates/{id}/unblock"], perms: ["key.manage"] }, route: "settings/cert-authorities" },
         { id: "revoke", label: t("Revoke a stolen key"), detail: t("Devices refuse it once they have the next key list."), who: { calls: ["POST /keys/{kid}/revoke"], perms: ["key.manage"] }, route: "settings/signing-keys" },
       ],
     },
@@ -198,9 +244,11 @@ export const KEYS: Process = {
     ["next", "learn", t("New signed list")],
     ["learn", "activate"],
     ["activate", "retire"],
+    ["sign_again", "stop_trusting"],
     ["activate", "watch"],
     ["watch", "revoke", t("In an emergency")],
     ["revoke", "next"],
+    ["revoke", "block", t("A certificate authority")],
   ],
 };
 

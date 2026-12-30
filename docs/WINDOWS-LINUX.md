@@ -170,7 +170,7 @@ What differs between releases, with the place that explains it. The settings eac
 ### Windows 10 and 11
 
 - **Agent:** `mydm-agent-<version>-windows-<arch>.msi`, for x64, x86 and Arm64.
-- **App Store:** the WinUI 3 app from Windows 10 1809 on, the web store before that ([App store](#app-store)).
+- **App Store:** the WinUI 3 app from Windows 10 1809 on, an older window before that ([App store](#app-store)).
 - **Installs** show as notifications with Windows' progress bar ([Install progress](#install-progress)).
 - **Only here:** Store app removal, pinned apps, driver updates, kiosk mode, the Ask IT tile in the
   administrator prompt, app allow and block lists, disk encryption with a startup PIN, and the firewall
@@ -257,7 +257,14 @@ settings).
 Clicking it opens a menu with the status, the last sync, a **Settings** list with each setting's
 state, **Sync now** and **Device status…** (device ID, policy revision, agent version, and the
 details of any setting that needs attention, to read out to the help desk). Users get a
-notification when a sync they asked for finishes and when the device stops meeting policy.
+notification when the device stops meeting policy.
+
+**Sync now** and **Refresh** in the App Store both ask the device to look for changes. The button is
+busy while it does, and a line beside it (from the tray: one notification) says what it is doing and
+how it ended: "Checked just now. Nothing new", the number of changes, or why it failed, such as a
+server that can't be reached. New apps are in the list at that moment; what is still being installed
+shows on the app itself. The device looks at most once every 10 seconds. Where the policy hides
+**Sync now**, Refresh only loads the list again and says that your organization turned it off.
 
 A device that was out of contact for so long that its certificate expired more than 180 days ago
 can't reconnect by itself. The icon then turns amber and says **Re-enrollment needed**, and a
@@ -439,16 +446,14 @@ The same apps in each view of the **View** button:
 
 **Which store opens.** On Windows 10 1809 and later the store is a WinUI 3 app installed with the
 agent (`store\MyDM.Store.exe`). GNOME, KDE Plasma and Xfce have [an app of their
-own](#apps-for-gnome-kde-and-xfce). On other Linux desktops, and on older Windows or when the MSI was
-built without it, the tray serves the same store as a web page on a local address and opens it as an app window
-of Microsoft Edge or Chromium, in the default browser, or, on Linux without a browser, in
-[a window of its own](#desktops). Only the browser or window the tray opened can use
+own](#apps-for-gnome-kde-and-xfce). On older Windows, and when the MSI was built without the WinUI 3
+app, the tray opens a store window of its own. On other Linux desktops the tray serves the store as a
+web page on a local address and opens it as an app window of Microsoft Edge or Chromium, in the
+default browser, or, without a browser, in [a window of its own](#desktops). Only the browser or window the tray opened can use
 that page: each opening carries a one-time address, and the page can only ask the agent for what
 the store shows.
 
-![The web store in an Edge app window on Windows 11, with Team Notes installed](images/windows-11-web-store.png)
-
-![The same web store served by the tray on Ubuntu 24.04, with sample apps](images/linux-web-store.png)
+![The web store served by the tray on Ubuntu 24.04, with sample apps](images/linux-web-store.png)
 
 Installing an app on Linux, step by step (Ubuntu GNOME; the icons follow the desktop in use):
 
@@ -486,16 +491,19 @@ the server; agents older than this store ignore the setting.
 
 ![Unapproved apps from the Chocolatey feed on Windows 7, one requested](images/windows-7-store-requested.png)
 
-![The Unapproved apps page on Windows 11, with Git requested (sample apps)](images/windows-11-store-unapproved.png)
+![The Unapproved apps page on Windows 11, with Audacity requested (sample apps)](images/windows-11-store-unapproved.png)
 
 ![App store requests in the console](images/console-store-requests.png)
 
 #### Install progress
 
 While an app installs, the user sees how far it got in the desktop's own notifications: what is
-happening (waiting, downloading with sizes such as "30.4 MB of 48.6 MB", checking the download,
-running the installer) and a progress bar, updated about once a second without a sound after the
-first alert. The store shows the same progress bar on the app. When the install ends the progress goes away and
+happening (starting, downloading with sizes such as "30.4 MB of 48.6 MB", checking the download,
+installing) and a progress bar, updated about once a second without a sound after the
+first alert. The bar fills during the download and only moves while the app installs. When several
+apps are asked for, all are downloaded first and then installed one after another; an app that waits
+says for what, such as "Downloaded. Waiting for Git to finish". The store says the same and shows the
+same progress bar on the app. When the install ends the progress goes away and
 a notice says the app is ready (or why it didn't install). An older agent that doesn't report
 progress yet is still shown as installing, with a moving bar and no percent.
 
@@ -509,10 +517,13 @@ stateDiagram-v2
   available --> installing: user picks Install
   state installing {
     direction LR
-    [*] --> queued
-    queued --> downloading: next agent round
+    [*] --> starting
+    starting --> queued: something is in the way
+    starting --> downloading
+    queued --> downloading: its turn
     downloading --> verifying: SHA-256 check
-    verifying --> running_installer
+    verifying --> ready
+    ready --> running_installer: its turn
   }
   installing --> installed: installer succeeded
   installing --> failed: download, check or installer failed

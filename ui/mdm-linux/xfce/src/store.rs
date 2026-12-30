@@ -10,7 +10,9 @@ use gtk::prelude::*;
 use mdm_core::local::StoreApp;
 use mdm_core::store::{CatalogApp, HistoryEntry, StoreFilter, StorePage};
 use mdm_linux_common as common;
-use mdm_linux_common::gtk4::{day_title, draw_icon, off, texture, wrapped};
+use mdm_linux_common::gtk4::{
+    check_button, check_line, day_title, draw_icon, escape_closes, off, texture, wrapped, Details,
+};
 use mdm_linux_common::{View, PAGE};
 use mdm_ui_core::about;
 use mdm_ui_core::i18n::{tr, trf};
@@ -37,6 +39,7 @@ enum Place {
 struct AppRow {
     id: String,
     name: String,
+    row: gtk::ListBoxRow,
     /// It waits for a restart, which the button starts.
     restart: Cell<bool>,
     about: gtk::Label,
@@ -62,6 +65,10 @@ struct Store {
     content: gtk::Stack,
     empty: gtk::Label,
     rows: RefCell<Vec<Rc<AppRow>>>,
+    /// The open window with an app's details.
+    details: RefCell<Option<Rc<Details>>>,
+    /// The apps shown, as last heard.
+    apps: RefCell<Vec<StoreApp>>,
     query: RefCell<String>,
     icon_set: RefCell<Option<String>>,
     loaded: Cell<u32>,
@@ -105,7 +112,8 @@ pub fn open(app: &gtk::Application, query: &str) {
     note.set_visible(false);
     let said = wrapped("");
     let saying = gtk::Revealer::builder().child(&said).build();
-    for l in [&note, &said] {
+    let checked = check_line();
+    for l in [&note, &said, &checked] {
         l.set_margin_top(6);
         l.set_margin_bottom(6);
         l.set_margin_start(12);
@@ -136,6 +144,7 @@ pub fn open(app: &gtk::Application, query: &str) {
     content.add_named(&scroll, Some("list"));
     content.add_named(&empty, Some("empty"));
     let right = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    right.append(&checked);
     right.append(&note);
     right.append(&content);
     right.append(&saying);
@@ -174,6 +183,8 @@ pub fn open(app: &gtk::Application, query: &str) {
         content,
         empty,
         rows: RefCell::default(),
+        details: RefCell::default(),
+        apps: RefCell::default(),
         query: RefCell::new(query.trim().to_string()),
         icon_set: RefCell::default(),
         loaded: Cell::new(0),
@@ -229,7 +240,8 @@ pub fn open(app: &gtk::Application, query: &str) {
         }
     });
     let weak = Rc::downgrade(&s);
-    refresh.connect_clicked(move |_| {
+    // The list comes again once the agent has read the policy.
+    check_button(&refresh, &checked, move || {
         if let Some(s) = weak.upgrade() {
             s.reload();
         }
@@ -345,16 +357,25 @@ impl Store {
                 Err(e) => {
                     s.clear();
                     s.show_empty(&e);
+                    // The agent may just be starting again.
+                    s.look_again(false);
                     return;
                 }
             };
             *s.icon_set.borrow_mut() = p.icon_set.clone();
+            if common::category_gone(&p, asked.category.as_deref()) {
+                *s.place.borrow_mut() = Place::Filter(0);
+                s.fill_side(&p);
+                s.reload();
+                return;
+            }
             s.fill_side(&p);
             s.total.set(p.total);
             s.loaded.set(p.apps.len() as u32);
             if p.apps.is_empty() {
                 s.clear();
                 s.show_empty(&common::nothing(&p, &asked));
+                s.look_again(false);
                 return;
             }
             s.show(p.apps);
@@ -439,9 +460,9 @@ impl Store {
             places.push((Place::Unapproved, tr("Unapproved apps"), 0));
         }
         places.extend(
-            p.categories
-                .iter()
-                .map(|c| (Place::Category(c.name.clone()), c.name.clone(), c.count)),
+            common::categories(p)
+                .into_iter()
+                .map(|(key, name, n)| (Place::Category(key), name, n)),
         );
         if *self.places.borrow() == places {
             return;
@@ -491,6 +512,11 @@ impl Store {
     /// Show these apps: rows already there are updated in place, so nothing jumps or loses focus.
     fn show(self: &Rc<Self>, apps: Vec<StoreApp>) {
         let busy = apps.iter().any(common::installing);
+        if let Some(d) = &*self.details.borrow() {
+            if let Some(a) = apps.iter().find(|a| a.id == d.id) {
+                d.set(a, class);
+            }
+        }
         let same = {
             let rows = self.rows.borrow();
             rows.len() == apps.len() && rows.iter().zip(&apps).all(|(r, a)| r.id == a.id)
@@ -505,7 +531,13 @@ impl Store {
                 let (weak, of) = (Rc::downgrade(self), Rc::downgrade(&r));
                 r.button.connect_clicked(move |_| {
                     if let (Some(s), Some(r)) = (weak.upgrade(), of.upgrade()) {
-                        s.install(&r);
+                        s.install(&r, &r.button);
+                    }
+                });
+                let (weak, of, app) = (Rc::downgrade(self), Rc::downgrade(&r), a.id.clone());
+                opens(&r.row, move || {
+                    if let (Some(s), Some(r)) = (weak.upgrade(), of.upgrade()) {
+                        s.open_details(&r, &app);
                     }
                 });
                 self.rows.borrow_mut().push(r);
@@ -514,18 +546,23 @@ impl Store {
         for (r, a) in self.rows.borrow().iter().zip(&apps) {
             r.set(a);
         }
+        *self.apps.borrow_mut() = apps;
         self.content.set_visible_child_name("list");
-        if busy {
-            // Look again shortly, so the bars move.
-            let weak = Rc::downgrade(self);
-            let id = glib::timeout_add_local_once(Duration::from_secs(1), move || {
-                if let Some(s) = weak.upgrade() {
-                    s.timer.borrow_mut().take();
-                    s.load(s.loaded.get().max(PAGE));
-                }
-            });
-            *self.timer.borrow_mut() = Some(id);
-        }
+        self.look_again(busy);
+    }
+
+    /// Look again by itself: shortly while something installs, so the bars move, else now and
+    /// then, because an install can also start elsewhere (a required app, the tray).
+    fn look_again(self: &Rc<Self>, busy: bool) {
+        let weak = Rc::downgrade(self);
+        let secs = if busy { 1 } else { 5 };
+        let id = glib::timeout_add_local_once(Duration::from_secs(secs), move || {
+            if let Some(s) = weak.upgrade() {
+                s.timer.borrow_mut().take();
+                s.load(s.loaded.get().max(PAGE));
+            }
+        });
+        *self.timer.borrow_mut() = Some(id);
     }
 
     /// An empty row at the end of the list, and its picture.
@@ -587,6 +624,7 @@ impl Store {
         let r = AppRow {
             id: id.into(),
             name: name.into(),
+            row,
             restart: Cell::new(false),
             about,
             description,
@@ -595,6 +633,48 @@ impl Store {
             button,
         };
         (Rc::new(r), image)
+    }
+
+    fn open_details(self: &Rc<Self>, r: &Rc<AppRow>, id: &str) {
+        let Some(a) = self.apps.borrow().iter().find(|a| a.id == id).cloned() else {
+            return;
+        };
+        let (of, set) = (a.clone(), self.icon_set.borrow().clone());
+        let d = Rc::new(Details::new(&common::about(&a), move || {
+            common::icon(&of, set.as_deref())
+        }));
+        d.set(&a, class);
+        let (weak, r) = (Rc::downgrade(self), r.clone());
+        d.button.connect_clicked(move |b| {
+            if let Some(s) = weak.upgrade() {
+                s.install(&r, b);
+            }
+        });
+        self.show_details(&d);
+        *self.details.borrow_mut() = Some(d);
+    }
+
+    fn show_details(self: &Rc<Self>, d: &Rc<Details>) -> gtk::Window {
+        let w = gtk::Window::builder()
+            .transient_for(&self.window)
+            .modal(true)
+            .title(tr("Details"))
+            .default_width(600)
+            .default_height(520)
+            .child(&d.root)
+            .build();
+        escape_closes(&w);
+        // Not the first text, which would then be selected.
+        gtk::prelude::GtkWindowExt::set_focus(&w, Some(&d.root));
+        let weak = Rc::downgrade(self);
+        w.connect_close_request(move |_| {
+            if let Some(s) = weak.upgrade() {
+                s.details.borrow_mut().take();
+            }
+            glib::Propagation::Proceed
+        });
+        w.present();
+        w
     }
 
     /// Restart the computer, once the person said yes; once more when others are signed in too.
@@ -628,17 +708,18 @@ impl Store {
         d.present();
     }
 
-    fn install(self: &Rc<Self>, r: &Rc<AppRow>) {
+    /// `button`: the row's, or the one in the details.
+    fn install(self: &Rc<Self>, r: &Rc<AppRow>, button: &gtk::Button) {
         if r.restart.get() {
             return self.restart(false);
         }
-        r.button.set_sensitive(false);
-        let (s, r, id) = (self.clone(), r.clone(), r.id.clone());
+        button.set_sensitive(false);
+        let (s, button, id) = (self.clone(), button.clone(), r.id.clone());
         glib::spawn_future_local(async move {
             if let Some(Err(e)) = off(move || common::install(&id)).await {
                 s.say(&trf("Failed: {reason}", &[("reason", &e)]));
             }
-            r.button.set_sensitive(true);
+            button.set_sensitive(true);
             if !s.unapproved() && !s.in_history() {
                 s.load(s.loaded.get().max(PAGE));
             }
@@ -702,12 +783,45 @@ impl Store {
         if common::can_request(&c) {
             r.offer(&tr("Request"));
             let (weak, button) = (Rc::downgrade(self), r.button.clone());
+            let (c, r) = (c.clone(), Rc::downgrade(&r));
             button.connect_clicked(move |_| {
-                if let Some(s) = weak.upgrade() {
-                    s.ask(c.clone(), r.clone());
+                if let (Some(s), Some(r)) = (weak.upgrade(), r.upgrade()) {
+                    s.ask(c.clone(), r);
                 }
             });
         }
+        let (weak, of) = (Rc::downgrade(self), Rc::downgrade(&r));
+        opens(&r.row, move || {
+            if let (Some(s), Some(r)) = (weak.upgrade(), of.upgrade()) {
+                s.open_catalog_details(&c, r);
+            }
+        });
+        // Its row is the only one that knows it.
+        self.rows.borrow_mut().push(r);
+    }
+
+    fn open_catalog_details(self: &Rc<Self>, c: &CatalogApp, r: Rc<AppRow>) {
+        let (of, set) = (c.clone(), self.icon_set.borrow().clone());
+        let d = Rc::new(Details::new(&common::catalog_about(c), move || {
+            common::catalog_icon(&of, set.as_deref())
+        }));
+        // As its row has it: a request may have been sent since the list came.
+        let class = r.state.css_classes();
+        let class = class.first().map(|c| c.as_str()).unwrap_or("dim-label");
+        d.say(&r.state.label(), class, r.state.tooltip_text().as_deref());
+        if r.button.is_visible() {
+            d.offer(Some(&tr("Request")));
+        }
+        let w = self.show_details(&d).downgrade();
+        let (weak, c) = (Rc::downgrade(self), c.clone());
+        d.button.connect_clicked(move |_| {
+            if let Some(w) = w.upgrade() {
+                w.close();
+            }
+            if let Some(s) = weak.upgrade() {
+                s.ask(c.clone(), r.clone());
+            }
+        });
     }
 
     /// Ask IT for an app, with an optional reason.
@@ -747,12 +861,7 @@ impl Store {
             .child(&all)
             .default_widget(&send)
             .build();
-        let keys = gtk::ShortcutController::new();
-        keys.add_shortcut(gtk::Shortcut::new(
-            gtk::ShortcutTrigger::parse_string("Escape"),
-            gtk::ShortcutAction::parse_string("action(window.close)"),
-        ));
-        d.add_controller(keys);
+        escape_closes(&d);
         let of = d.downgrade();
         cancel.connect_clicked(move |_| {
             if let Some(d) = of.upgrade() {
@@ -781,6 +890,28 @@ impl Store {
             });
         });
         d.present();
+    }
+}
+
+/// A click on the row, or Enter, opens its app's details.
+fn opens(row: &gtk::ListBoxRow, open: impl Fn() + 'static) {
+    row.set_activatable(true);
+    row.set_focusable(true);
+    // The list says which of its rows was activated.
+    if let Some(list) = row.parent().and_downcast::<gtk::ListBox>() {
+        let weak = row.downgrade();
+        let id = list.connect_row_activated(move |_, r| {
+            if weak.upgrade().as_ref() == Some(r) {
+                open();
+            }
+        });
+        let (list, id) = (list.downgrade(), RefCell::new(Some(id)));
+        row.connect_parent_notify(move |r| {
+            if let (None, Some(l), Some(id)) = (r.parent(), list.upgrade(), id.borrow_mut().take())
+            {
+                l.disconnect(id);
+            }
+        });
     }
 }
 

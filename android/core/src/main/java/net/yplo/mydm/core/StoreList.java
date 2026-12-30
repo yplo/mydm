@@ -18,6 +18,9 @@ import java.util.TreeMap;
 public final class StoreList {
     private StoreList() {}
 
+    /** The category of the apps without one ({@code mdm_core::store::NO_CATEGORY}): no real one can have this name. */
+    public static final String NO_CATEGORY = "\u0001";
+
     public enum Filter { ALL, INSTALLED, AVAILABLE, UPDATES }
 
     /** One offered app as the store sees it. */
@@ -59,6 +62,8 @@ public final class StoreList {
         public int all, installed, available, updates;
         /** Category name and count, by name. */
         public final Map<String, Integer> categories = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        /** Matching apps without a category; -1 when every app has one or none has: nothing to tell apart. */
+        public int uncategorized = -1;
     }
 
     public static boolean matches(String query, Item it) {
@@ -96,12 +101,33 @@ public final class StoreList {
         }
     }
 
+    /** The chosen category went with its last app: the store shows all apps then. */
+    public static boolean gone(Page p, String category) {
+        if (category == null) return false;
+        return NO_CATEGORY.equals(category) ? p.uncategorized < 0 : !p.categories.containsKey(category);
+    }
+
     public static Page page(List<Item> all, String query, String category, Filter filter, int offset, int limit) {
         Page p = new Page();
         List<Item> hits = new ArrayList<>();
         for (Item it : all) if (matches(query, it)) hits.add(it);
         for (Item it : hits) if (it.category != null) p.categories.merge(it.category, 1, Integer::sum);
-        if (category != null && !category.isEmpty()) {
+        boolean named = false;
+        boolean bare = false;
+        String chosen = null;
+        for (Item it : all) {
+            named |= it.category != null;
+            bare |= it.category == null;
+            if (it.category != null && it.category.equalsIgnoreCase(category)) chosen = it.category;
+        }
+        // The chosen entry stays while a search finds nothing in it; it goes when its last app does.
+        if (chosen != null) p.categories.putIfAbsent(chosen, 0);
+        int without = 0;
+        for (Item it : hits) if (it.category == null) without++;
+        if (named && (without > 0 || bare && NO_CATEGORY.equals(category))) p.uncategorized = without;
+        if (NO_CATEGORY.equals(category)) {
+            hits.removeIf(it -> it.category != null);
+        } else if (category != null && !category.isEmpty()) {
             List<Item> keep = new ArrayList<>();
             for (Item it : hits) if (it.category != null && it.category.equalsIgnoreCase(category)) keep.add(it);
             hits = keep;

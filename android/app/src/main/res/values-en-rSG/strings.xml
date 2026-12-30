@@ -2,7 +2,6 @@
 <!-- Only what differs from US English; the rest comes from values/. -->
 <resources>
     <string name="push_text">Connected to your organisation</string>
-    <string name="status_syncing">Syncing with your organisation…</string>
     <string name="status_good">This device meets your organisation\'s policy</string>
     <string name="section_settings">Settings from your organisation</string>
     <string name="store_required">Installed by your organisation</string>
@@ -39,4 +38,5 @@
     <string name="contact_loss_body">This device has not reached your organisation since %1$s. Connect it to the internet, or ask your IT department. Your settings stay in force.</string>
     <string name="contact_lock_body">This phone is locked because it has not reached your organisation since %1$s. Connect it to a known Wi-Fi network, or ask your IT department for an unlock code.</string>
     <string name="store_history_managed">Managed by your organisation</string>
+    <string name="check_off">Your organisation has turned this off here. MyDM checks for changes by itself.</string>
 </resources>

@@ -316,10 +316,14 @@ loop like an MQTT nudge, at most once every 10 seconds; nothing on the socket ch
 `status` also carries the app store (`apps`: id, name, offered and installed version, state
 `available|installed|update_available|installing|failed`) unless `show_app_store` is off.
 
-**Upgrade where installed** (`desktop.app_upgrade@1`, `src/plugins/applications.rs` `AppUpgrade`): the
+**Do nothing where the app is missing** (`desktop.app_upgrade@1`, `src/plugins/applications.rs` `AppUpgrade`): the
 package fields of `desktop.applications@1` plus `detect` (Windows: names in Apps and features, prefix
 or exact; Linux: the package). Installs the package only over an older installed version; leaves
 devices without the app, with a newer or an unknown version alone; dropping the setting removes nothing.
+
+**Older, newer and uninstalled apps** (`when_older`, `when_newer`, `when_uninstalled`, contract §81):
+`src/plugins/applications/choice.rs` decides whether a version stays, `protect.rs` blocks uninstalling and
+lifts the block when the setting goes. A setting without these fields behaves as before.
 
 **App store** (`src/appstore.rs`, `desktop.store_app@1`): `install_app` takes the setting id of an
 app the held, verified policy offers (anything else gets `not_offered`) and records it in

@@ -24,7 +24,7 @@
 
 use crate::poll::Cmd;
 use anyhow::{bail, Context, Result};
-use mdm_core::local::{Op, Response};
+use mdm_core::local::{Op, Response, StoreState};
 use mdm_core::store::{PackageRef, StoreFilter};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -558,6 +558,10 @@ impl Server {
                     &bytes,
                 )
             }
+            ("GET", "/api/check") => {
+                let l = json!(mdm_ui_core::refresh::current()).to_string();
+                respond(&mut c, "200 OK", "application/json", &[], l.as_bytes())
+            }
             ("GET", "/api/icon") => {
                 let id = query_param(&r.query, "id").unwrap_or_default();
                 let mut req = request(Op::StoreIcon);
@@ -581,15 +585,10 @@ impl Server {
                     respond(&mut c, "403 Forbidden", "text/plain", &[], b"");
                     return Ok(());
                 }
-                if p == "/api/sync_now" {
-                    let cmds = self.cmds.lock().unwrap_or_else(|e| e.into_inner()).clone();
-                    match cmds {
-                        Some(tx) => {
-                            let _ = tx.send(Cmd::SyncNow);
-                        }
-                        None => crate::info::sync_now(),
-                    }
-                    respond(&mut c, "200 OK", "application/json", &[], b"{}");
+                // Refresh and Sync now: the page follows it with GET /api/check.
+                if p == "/api/check" {
+                    let l = json!(crate::info::check()).to_string();
+                    respond(&mut c, "200 OK", "application/json", &[], l.as_bytes());
                     return Ok(());
                 }
                 let body: Value = serde_json::from_slice(&r.body).unwrap_or(json!({}));
@@ -644,7 +643,11 @@ impl Server {
             "list" => {
                 let mut r = request(Op::StoreList);
                 r.query = text("query", mdm_core::store::MAX_QUERY);
-                r.category = text("category", 60).filter(|c| !c.is_empty());
+                r.category = if b["category"] == mdm_core::store::NO_CATEGORY {
+                    Some(mdm_core::store::NO_CATEGORY.into())
+                } else {
+                    text("category", 60).filter(|c| !c.is_empty())
+                };
                 r.filter = serde_json::from_value::<StoreFilter>(b["filter"].clone()).ok();
                 r.offset = num("offset");
                 r.limit = num("limit");
@@ -697,7 +700,16 @@ impl Server {
                         let _ = t.send(Cmd::Installing);
                     }
                 }
-                serde_json::to_value(&a).unwrap_or(json!({}))
+                let mut v = serde_json::to_value(&a).unwrap_or(json!({}));
+                // What an install does now, in the words every window uses.
+                for (i, app) in a.store.iter().flat_map(|s| s.apps.iter().enumerate()) {
+                    if app.state == StoreState::Installing {
+                        let s = mdm_ui_core::step::of(app, &crate::progress::size);
+                        v["store"]["apps"][i]["step"] =
+                            json!({"line": s.full(), "button": s.button, "percent": s.percent});
+                    }
+                }
+                v
             }
             Err(_) => json!({"error": {"code": "unreachable",
                 "message": mdm_ui_core::i18n::tr("The store can't reach the MyDM agent.")}}),

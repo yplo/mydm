@@ -7,7 +7,6 @@
     <string name="status_not_managed">此设备不受管理</string>
     <string name="status_enroll_waiting">注册正在等待网络连接。</string>
     <string name="status_ask_it">请联系 IT 部门进行设置。</string>
-    <string name="status_syncing">正在与您的组织同步…</string>
     <string name="status_checking">正在检查此设备的设置</string>
     <plurals name="status_attention">
         <item quantity="other">%d 项设置需要处理</item>
@@ -17,7 +16,6 @@
     <string name="status_offline">暂时无法连接服务器（上次同步：%s）。您的设置仍然有效。</string>
     <string name="status_last_sync">上次同步：%s</string>
     <string name="sync_now">立即同步</string>
-    <string name="syncing">正在同步…</string>
     <string name="app_store">应用商店</string>
     <string name="kiosk_device_settings">设备设置</string>
     <string name="section_settings">来自您组织的设置</string>
@@ -110,16 +108,18 @@
     <string name="store_none">目前没有为此设备提供应用。</string>
     <string name="store_open">打开</string>
     <string name="store_install">安装</string>
+    <string name="store_starting">正在开始…</string>
+    <string name="store_downloading">正在下载…</string>
     <string name="store_installing">正在安装…</string>
     <string name="store_try_again">重试</string>
     <string name="store_not_installed">未安装：%s</string>
     <string name="channel_downloads">下载</string>
+    <string name="install_downloading_title">正在下载 %1$s</string>
     <string name="install_title">正在安装 %1$s</string>
     <string name="install_downloading_of">正在下载：%1$s / %2$s</string>
     <string name="install_downloading">正在下载：%1$s</string>
     <string name="install_percent">%1$d%%</string>
     <string name="install_checking">正在检查下载的文件</string>
-    <string name="install_running">正在运行安装程序</string>
     <string name="install_done">%1$s 已安装</string>
     <string name="install_failed">%1$s 未能安装</string>
     <string name="install_why_space">可用空间不足</string>
@@ -176,6 +176,12 @@
     <string name="store_filter_available">可安装 (%1$d)</string>
     <string name="store_filter_updates">更新 (%1$d)</string>
     <string name="store_all_categories">所有类别</string>
+    <string name="store_no_category">无类别</string>
+    <string name="store_category">类别</string>
+    <string name="store_version">版本</string>
+    <string name="store_source">来源</string>
+    <string name="store_package">软件包</string>
+    <string name="store_open_website">打开网站</string>
     <string name="store_show_unapproved">显示未批准的应用</string>
     <string name="store_unapproved_note">这些应用未获准在此设备上使用。您可以向 IT 申请。</string>
     <string name="store_request">申请</string>
@@ -378,4 +384,21 @@
     <string name="contact_lock_body">此手机自 %1$s 起未能连接到您的组织，因此已锁定。请连接到已知的 Wi-Fi，或向 IT 部门索取解锁码。</string>
     <string name="contact_lock_retry">重试</string>
     <string name="setting_mdm_contact_loss">长时间失去联系</string>
+    <!-- A check for changes somebody asked for (ui/CheckLine) -->
+    <string name="check_title">正在检查更改…</string>
+    <string name="check_busy">正在检查…</string>
+    <string name="check_contacting">正在连接服务器…</string>
+    <string name="check_nothing">已检查：%s。没有新内容。</string>
+    <plurals name="check_changes">
+        <item quantity="other">已检查：%2$s。%1$d 项更改。</item>
+    </plurals>
+    <string name="check_again">安装完成后，MyDM 会再次检查。</string>
+    <string name="check_off">您的组织已在此处关闭此功能。MyDM 会自动检查更改。</string>
+    <string name="check_unreachable">暂时无法连接服务器。您的设置仍然有效，代理程序会继续重试。</string>
+    <string name="check_server_busy">服务器正忙。MyDM 很快会重试。</string>
+    <string name="check_certificate">服务器的证书未被接受。请检查此设备的日期和时间，或联系 IT 支持。</string>
+    <string name="check_refused">服务器不再接受此设备。请联系 IT 支持。</string>
+    <string name="check_waiting">MyDM 仍在忙于其他操作。请稍后重试。</string>
+    <string name="check_failed">出现问题。代理程序会自动重试。</string>
+    <string name="store_refresh">刷新</string>
 </resources>

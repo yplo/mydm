@@ -8,6 +8,8 @@
 #   rustup target add wasm32-unknown-unknown
 #   cargo install --locked wasm-bindgen-cli --version <version>
 set -eu
+# This module makes the offline keys: never from the shared build cache (AGENTS.md "Build limits").
+unset RUSTC_WRAPPER
 here=$(cd "$(dirname "$0")/.." && pwd)
 server="$here/../server"
 want=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/[^0-9.]/, ""); print; exit }' "$server/Cargo.lock")

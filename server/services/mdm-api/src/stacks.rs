@@ -91,9 +91,12 @@ fn envelope_settings(env: Value) -> ApiResult<Vec<Setting>> {
 }
 
 /// Every live policy's current bases, by policy.
-async fn bases_by_policy(st: &AppState) -> ApiResult<BTreeMap<Uuid, Vec<Base>>> {
+async fn bases_by_policy(
+    ex: impl sqlx::PgExecutor<'_>,
+    st: &AppState,
+) -> ApiResult<BTreeMap<Uuid, Vec<Base>>> {
     let mut m: BTreeMap<Uuid, Vec<Base>> = BTreeMap::new();
-    for b in policy_stacks::current_bases(&st.pool, st.tenant_id).await? {
+    for b in policy_stacks::current_bases(ex, st.tenant_id).await? {
         m.entry(b.policy_id).or_default().push(b);
     }
     Ok(m)
@@ -159,7 +162,7 @@ pub async fn load(
             "a stack has one `own` layer at most".into(),
         ));
     }
-    let graph = bases_by_policy(st).await?;
+    let graph = bases_by_policy(&mut *conn, st).await?;
     let mut layers = Vec::new();
     let mut bases = Vec::new();
     let mut filled = stack.clone();
@@ -227,7 +230,7 @@ pub async fn load(
                         i + 1
                     )));
                 }
-                let p = policies::get(&st.pool, st.tenant_id, *policy_id)
+                let p = policies::get(&mut *conn, st.tenant_id, *policy_id)
                     .await?
                     .filter(|p| p.deleted_at.is_none() || version.is_some())
                     .ok_or_else(|| {
@@ -418,7 +421,7 @@ pub async fn after_publish(
     version: i64,
     actor: &str,
 ) -> ApiResult<()> {
-    let graph = bases_by_policy(st).await?;
+    let graph = bases_by_policy(&st.pool, st).await?;
     for (pid, bs) in &graph {
         if !bs.iter().any(|b| {
             b.base_policy_id == Some(base) && b.follow_latest && b.base_version != Some(version)
@@ -467,7 +470,7 @@ pub async fn latest_body(
     conn: &mut sqlx::PgConnection,
     id: Uuid,
 ) -> ApiResult<Option<PublishVersion>> {
-    let Some(p) = policies::get(&st.pool, st.tenant_id, id).await? else {
+    let Some(p) = policies::get(&mut *conn, st.tenant_id, id).await? else {
         return Ok(None);
     };
     let Some(v) = p.latest_version else {
@@ -482,6 +485,7 @@ pub async fn latest_body(
     Ok(Some(PublishVersion {
         settings: own,
         confirm_warnings: false,
+        sign_again: false,
         stack: Some(stack),
     }))
 }
@@ -681,7 +685,7 @@ pub async fn policy_dependencies(
     let p = policies::get(&st.pool, st.tenant_id, id)
         .await?
         .ok_or(ApiError::NotFound)?;
-    let graph = bases_by_policy(&st).await?;
+    let graph = bases_by_policy(&st.pool, &st).await?;
     let mut built_from = Vec::new();
     let mut exceptions = 0;
     if let Some(v) = p.latest_version {
@@ -710,7 +714,7 @@ pub async fn template_dependencies(
     if template_settings(&id).is_none() {
         return Err(ApiError::NotFound);
     }
-    let graph = bases_by_policy(&st).await?;
+    let graph = bases_by_policy(&st.pool, &st).await?;
     let used_by = dependents(&st, &graph, &Of::Template(&id), &mut BTreeSet::new()).await?;
     Ok(Json(Dependencies {
         built_from: vec![],
@@ -820,7 +824,7 @@ async fn refresh(
         });
     }
     let actor = crate::rbac::actor();
-    let graph = bases_by_policy(st).await?;
+    let graph = bases_by_policy(&st.pool, st).await?;
     let direct: Vec<Uuid> = graph
         .iter()
         .filter(|(_, bs)| {

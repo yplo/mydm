@@ -230,6 +230,22 @@ pub async fn apply_report(
                 None => None,
             };
             mdm_core::inventory::diff_games(old_g.as_ref(), &new_g)
+        } else if name == mdm_core::ports::SECTION {
+            let new_p = mdm_core::ports::parse(&value).map_err(anyhow::Error::msg)?;
+            let old_p = match prev {
+                Some(p) => Some(mdm_core::ports::parse(&p.data).map_err(anyhow::Error::msg)?),
+                None => None,
+            };
+            crate::ports::sync(
+                &mut *conn,
+                tenant_id,
+                device_id,
+                &new_p,
+                prev.is_none(),
+                observed_at,
+            )
+            .await?;
+            mdm_core::inventory::diff_ports(old_p.as_ref(), &new_p)
         } else if name == mdm_core::provenance::SECTION {
             // The app list's own changes say what was installed; accounts and download hosts
             // don't belong in a history without their retention.

@@ -5,7 +5,7 @@
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
-use sqlx::{FromRow, PgConnection, PgPool};
+use sqlx::{FromRow, PgConnection, PgExecutor, PgPool};
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -29,12 +29,21 @@ pub struct Ca {
     pub cross_cert_pem: Option<String>,
     /// `ecdsa` or `rsa`: the chain this CA belongs to (`mdm_pki::KeyFamily`).
     pub key_family: String,
+    /// Since when Windows devices refuse everything below this revoked CA
+    /// (docs/design/untrusted-certificates.md).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocked_at: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocked_by: Option<String>,
+    /// When it was chosen to block it or not; without it on a revoked CA nobody has chosen yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub block_decided_at: Option<DateTime<Utc>>,
 }
 
 /// The family agents use and every call without one means.
 pub const ECDSA: &str = "ecdsa";
 
-const COLS: &str = "id, role, status, csr_pem, cert_pem, cert_sha256, key_kek_kid, key_wrapped, not_after, created_at, activated_at, cross_cert_pem, key_family";
+const COLS: &str = "id, role, status, csr_pem, cert_pem, cert_sha256, key_kek_kid, key_wrapped, not_after, created_at, activated_at, cross_cert_pem, key_family, blocked_at, blocked_by, block_decided_at";
 
 /// A root: `active` when it is the tenant's first, else `next` (docs/design/root-ca-rotation.md).
 #[allow(clippy::too_many_arguments)]
@@ -587,7 +596,8 @@ pub async fn lock_intermediate(
 }
 
 /// End an intermediate that is still `from`: `retired` (no longer issues) or `revoked` (its key
-/// may be in other hands). None when its status changed meanwhile.
+/// may be in other hands). None when its status changed meanwhile. Whoever revokes it also chooses
+/// whether to block it ([`block`]), so that counts as chosen.
 pub async fn end_intermediate(
     conn: &mut PgConnection,
     tenant_id: Uuid,
@@ -596,7 +606,8 @@ pub async fn end_intermediate(
     to: &str,
 ) -> sqlx::Result<Option<Ca>> {
     sqlx::query_as(&format!(
-        "UPDATE cert_authorities SET status = $4
+        "UPDATE cert_authorities SET status = $4,
+                block_decided_at = CASE WHEN $4 = 'revoked' THEN now() END
           WHERE tenant_id = $1 AND id = $2 AND role <> 'root' AND status = $3 RETURNING {COLS}"
     ))
     .bind(tenant_id)
@@ -604,6 +615,92 @@ pub async fn end_intermediate(
     .bind(from)
     .bind(to)
     .fetch_optional(conn)
+    .await
+}
+
+/// The CAs Windows devices are told to refuse, oldest block first.
+pub async fn blocked(ex: impl PgExecutor<'_>, tenant_id: Uuid) -> sqlx::Result<Vec<Ca>> {
+    sqlx::query_as(&format!(
+        "SELECT {COLS} FROM cert_authorities
+          WHERE tenant_id = $1 AND blocked_at IS NOT NULL ORDER BY blocked_at, id"
+    ))
+    .bind(tenant_id)
+    .fetch_all(ex)
+    .await
+}
+
+/// Revoked intermediates nobody has chosen for: a release that couldn't block revoked them.
+pub async fn block_undecided(ex: impl PgExecutor<'_>, tenant_id: Uuid) -> sqlx::Result<Vec<Ca>> {
+    sqlx::query_as(&format!(
+        "SELECT {COLS} FROM cert_authorities
+          WHERE tenant_id = $1 AND role <> 'root' AND status = 'revoked'
+            AND cert_pem IS NOT NULL AND block_decided_at IS NULL ORDER BY created_at, id"
+    ))
+    .bind(tenant_id)
+    .fetch_all(ex)
+    .await
+}
+
+/// Block a revoked intermediate on Windows devices, or with `by` = None allow it again. None when
+/// it isn't revoked.
+pub async fn set_blocked(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    id: Uuid,
+    by: Option<&str>,
+) -> sqlx::Result<Option<Ca>> {
+    sqlx::query_as(&format!(
+        "UPDATE cert_authorities SET blocked_by = $3, block_decided_at = now(),
+                blocked_at = CASE WHEN $3::text IS NOT NULL THEN now() END
+          WHERE tenant_id = $1 AND id = $2 AND role <> 'root' AND status = 'revoked'
+            AND cert_pem IS NOT NULL RETURNING {COLS}"
+    ))
+    .bind(tenant_id)
+    .bind(id)
+    .bind(by)
+    .fetch_optional(conn)
+    .await
+}
+
+/// Where a block stands on the active Windows devices, from the newest report of each.
+#[derive(Debug, Clone, Default, Serialize, FromRow)]
+pub struct BlockReach {
+    /// They reported the setting as applied since the block last changed.
+    pub blocked: i64,
+    /// They reported since then that it failed.
+    pub failed: i64,
+    /// Their agent is too old for it.
+    pub unsupported: i64,
+    /// No report with it since then.
+    pub not_reported: i64,
+}
+
+/// How far the block, delivered as the setting type `setting`, has come; `since` = its last change.
+pub async fn block_reach(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    setting: &str,
+    since: DateTime<Utc>,
+) -> sqlx::Result<BlockReach> {
+    sqlx::query_as(
+        "SELECT count(*) FILTER (WHERE state IN ('applied', 'compliant')) AS blocked,
+                count(*) FILTER (WHERE state = 'failed') AS failed,
+                count(*) FILTER (WHERE state = 'unsupported') AS unsupported,
+                count(*) FILTER (WHERE state IS NULL
+                    OR state NOT IN ('applied', 'compliant', 'failed', 'unsupported')) AS not_reported
+           FROM (SELECT (SELECT x->>'state' FROM jsonb_array_elements(r.settings) x
+                          WHERE x->>'type' = $2 LIMIT 1) AS state
+                   FROM devices d
+                   LEFT JOIN LATERAL (SELECT r.settings FROM device_reports r
+                          WHERE r.device_id = d.id AND r.tenant_id = d.tenant_id
+                            AND r.received_at > $3
+                          ORDER BY r.observed_at DESC, r.id DESC LIMIT 1) r ON true
+                  WHERE d.tenant_id = $1 AND d.platform = 'windows' AND d.status = 'active') s",
+    )
+    .bind(tenant_id)
+    .bind(setting)
+    .bind(since)
+    .fetch_one(pool)
     .await
 }
 

@@ -132,6 +132,51 @@
           "type": "boolean",
           "title": "Block uninstalling"
         },
+        "when_missing": {
+          "type": "string",
+          "enum": [
+            "offer",
+            "nothing"
+          ],
+          "title": "When a device doesn't have the app",
+          "description": "For an app offered in the app store. Offer: everyone can choose it. Nothing: only devices that have the app already are looked after, and the store doesn't show it on the others. Agents older than this setting ignore it and offer the app.",
+          "x-enum-descriptions": {
+            "offer": "Offer it in the app store",
+            "nothing": "Do nothing"
+          }
+        },
+        "when_older": {
+          "type": "string",
+          "enum": [
+            "update",
+            "offer"
+          ],
+          "title": "When a device has an older version",
+          "description": "Update automatically: the agent installs the approved version by itself, within the update times; in a work profile Android may ask the person to confirm. People update it: the approved version is shown as an update in the app store, and until the person installs it the older version stays and counts as meeting the policy. An app offered in the app store is updated by people unless this says otherwise. Agents older than this setting ignore it.",
+          "x-enum-descriptions": {
+            "update": "Update automatically",
+            "offer": "People update it"
+          }
+        },
+        "when_newer": {
+          "type": "string",
+          "enum": [
+            "restore",
+            "keep"
+          ],
+          "default": "keep",
+          "title": "When a device has a newer version",
+          "description": "Android can't put an older version over a newer one. Go back: the agent uninstalls the app, which deletes its data and sign-ins on this device, and then installs the approved version; apps that came with the device stay as they are, and in a work profile the newer version stays, since Android lets the agent put an app back only on fully managed devices. It is done once for each newer version. Keep: the newer version stays and counts as meeting the policy. Agents older than this setting ignore it and keep the newer version.",
+          "x-enum-descriptions": {
+            "restore": "Go back to the approved version",
+            "keep": "Keep the newer version"
+          }
+        },
+        "downgrade_deletes_data": {
+          "type": "boolean",
+          "title": "Going back deletes the app's data: confirmed",
+          "description": "Needed to go back to the approved version: an administrator confirms that the app's data is deleted on Android devices. Without it the policy can't be published, and devices keep the newer version."
+        },
         "critical": {
           "type": "boolean",
           "title": "Critical",

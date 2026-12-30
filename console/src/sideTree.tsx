@@ -7,6 +7,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { Search, type LucideIcon } from "lucide-react";
 import { t } from "./i18n";
 import { NarrowFold } from "./narrow";
+import { routeOf } from "./place";
 
 export interface SideNode {
   id: string;
@@ -78,7 +79,7 @@ export function TreeLayout({
       className={on ? "active" : ""}
       aria-current={on ? current : undefined}
       onClick={() => {
-        if (window.location.hash === `#/${n.route}`) onAgain?.();
+        if (routeOf(window.location.hash) === n.route) onAgain?.();
       }}
     >
       {n.icon && <n.icon size={16} aria-hidden="true" />}

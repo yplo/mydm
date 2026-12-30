@@ -25,13 +25,17 @@
 //!
 //! The store also lists the apps the policy installs by itself ([`list_required`]; owner, 26 Dec
 //! 2026: "apps in policy should still be listed"), so people see every app they get from their
-//! organization in one place. Nobody can ask for those: `offered` alone decides what a request
-//! may name.
+//! organization in one place. Nobody can ask for those, except to update one whose updates the
+//! policy leaves to people (`when_older: offer`, docs/design/app-version-choices.md): that one is
+//! listed like an offer while its update waits, so every client shows its Update button.
 
+use crate::plugins::applications::choice;
 use crate::state::State;
 use chrono::{DateTime, Utc};
 use mdm_core::api::SettingReport;
-use mdm_core::local::{StoreApp, StoreRestart, StoreState};
+use mdm_core::local::{
+    InstallPhase, InstallProgress, InstallWait, StoreApp, StoreRestart, StoreState,
+};
 use mdm_core::policy::{MergedPolicy, SettingState};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -183,11 +187,78 @@ fn firmware_offers(merged: &MergedPolicy) -> Vec<(String, mdm_core::fwupd::Item,
         .collect()
 }
 
+/// Every app a person may ask for: (setting type, setting id, value). The offers, and the apps
+/// the policy installs or upgrades whose updates it leaves to people.
+pub fn askable(merged: &MergedPolicy) -> Vec<(&str, &str, &Value)> {
+    let mut out: Vec<(&str, &str, &Value)> = offered(merged)
+        .into_iter()
+        .map(|(id, v)| (TYPE, id, v))
+        .collect();
+    let native = native_format();
+    for m in &merged.settings {
+        let (t, id, v) = (
+            m.setting.type_name(),
+            m.setting.id.as_str(),
+            &m.setting.value,
+        );
+        if REQUIRED.contains(&t)
+            && t != crate::plugins::applications::PKG_TYPE
+            && choice::by_people(v)
+            && crate::cpu::fits_here(v)
+            && format_fits(v, native)
+            && !out.iter().any(|(_, i, _)| *i == id)
+        {
+            out.push((t, id, v));
+        }
+    }
+    out
+}
+
+/// Where nobody can press Update, the app updates by itself: without the App Store (FreeBSD has
+/// none, and a policy can turn it off) `when_older: offer` counts as not chosen.
+pub fn without_store(merged: &mut MergedPolicy, platform: mdm_core::Platform) {
+    if platform != mdm_core::Platform::Freebsd && crate::local::ui_options(merged).show_app_store {
+        return;
+    }
+    for m in &mut merged.settings {
+        if REQUIRED.contains(&m.setting.type_name()) && choice::by_people(&m.setting.value) {
+            if let Some(o) = m.setting.value.as_object_mut() {
+                o.remove(mdm_core::app_choices::WHEN_OLDER);
+            }
+        }
+    }
+}
+
+/// Offers that change their version by themselves once somebody has them: their package is
+/// fetched when the version that is there, as the last round found it, isn't the policy's.
+pub fn mark_updates(merged: &mut MergedPolicy, applied: &BTreeMap<String, Value>) {
+    for m in &mut merged.settings {
+        if !is_offer(m.setting.type_name()) {
+            continue;
+        }
+        let Some(rec) = applied.get(&format!("{TYPE}#{}", m.setting.id)) else {
+            continue;
+        };
+        let v = &mut m.setting.value;
+        let there = rec["installed_version"].as_str().unwrap_or_default();
+        let want = v["version"].as_str().unwrap_or_default();
+        if there.is_empty() || want.is_empty() || !choice::moves_by_itself(v, there, want) {
+            continue;
+        }
+        if let Some(mdm) = v["mdm"].as_object_mut() {
+            mdm.insert(FETCH.into(), Value::Bool(true));
+        }
+    }
+}
+
+/// Agent-side only, in `mdm` of an offer: fetch the package though nobody asked for it.
+pub const FETCH: &str = "fetch";
+
 /// Every id the store offers: apps, then fitting optional drivers and firmware.
 fn offer_ids(merged: &MergedPolicy) -> Vec<String> {
-    offered(merged)
+    askable(merged)
         .into_iter()
-        .map(|(i, _)| i.to_string())
+        .map(|(_, i, _)| i.to_string())
         .chain(driver_offers(merged).into_iter().map(|(i, _)| i))
         .chain(firmware_offers(merged).into_iter().map(|(i, _, _)| i))
         .collect()
@@ -257,9 +328,10 @@ pub fn starting(dir: &Path, merged: &mut MergedPolicy, marked: &[String], boot: 
     let _w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
     let mut r = load(dir);
     let mut changed = false;
+    let ask = asked_settings(merged);
     for m in merged.settings.iter_mut() {
         let id = m.setting.id.clone();
-        if !is_offer(m.setting.type_name())
+        if !ask.contains(&(m.setting.type_name().to_string(), id.clone()))
             || !marked.contains(&id)
             || m.setting.value.pointer("/mdm/local_path").is_none()
         {
@@ -285,6 +357,14 @@ pub fn starting(dir: &Path, merged: &mut MergedPolicy, marked: &[String], boot: 
     }
 }
 
+/// The settings a request can name, by type and id.
+fn asked_settings(merged: &MergedPolicy) -> Vec<(String, String)> {
+    askable(merged)
+        .into_iter()
+        .map(|(t, id, _)| (t.to_string(), id.to_string()))
+        .collect()
+}
+
 /// After the settings were applied: which of the marked apps now wait for a restart, from the
 /// records the applications plugin left. Returns whether one came new.
 pub fn note_restarts(dir: &Path, applied: &BTreeMap<String, Value>, marked: &[String]) -> bool {
@@ -296,9 +376,10 @@ pub fn note_restarts(dir: &Path, applied: &BTreeMap<String, Value>, marked: &[St
         let Some(req) = r.get_mut(id).filter(|x| !x.gave_up) else {
             continue;
         };
-        let found = applied
-            .get(&format!("{TYPE}#{id}"))
-            .and_then(|rec| rec[RESTART].as_str());
+        let found = std::iter::once(TYPE)
+            .chain(REQUIRED)
+            .filter_map(|t| applied.get(&format!("{t}#{id}")))
+            .find_map(|rec| rec[RESTART].as_str());
         let wait = match found {
             Some(FINISH) => StoreRestart::Finish,
             Some(RETRY) => StoreRestart::Retry,
@@ -328,6 +409,7 @@ pub fn mark(dir: &Path, merged: &mut MergedPolicy) -> Vec<String> {
     if r.is_empty() {
         return marked;
     }
+    let ask = asked_settings(merged);
     for m in merged.settings.iter_mut() {
         if m.setting.type_name() == DRIVERS {
             for d in m
@@ -367,7 +449,7 @@ pub fn mark(dir: &Path, merged: &mut MergedPolicy) -> Vec<String> {
             }
             continue;
         }
-        if !is_offer(m.setting.type_name()) {
+        if !ask.contains(&(m.setting.type_name().to_string(), m.setting.id.clone())) {
             continue;
         }
         let Some(req) = r.get(&m.setting.id).filter(|x| !x.gave_up) else {
@@ -401,6 +483,7 @@ pub fn settle(dir: &Path, merged: &MergedPolicy, reports: &[SettingReport], mark
     }
     let before = r.len();
     let offers = offer_ids(merged);
+    let ask = asked_settings(merged);
     r.retain(|id, req| {
         // A driver that no longer fits (installed meanwhile) is no longer offered: done.
         if !offers.contains(id) {
@@ -414,7 +497,8 @@ pub fn settle(dir: &Path, merged: &MergedPolicy, reports: &[SettingReport], mark
         } else if id.starts_with(FIRMWARE) {
             (mdm_core::fwupd::TYPE_NAME, None)
         } else {
-            (TYPE, Some(id.as_str()))
+            let t = ask.iter().find(|(_, i)| i == id).map(|(t, _)| t.as_str());
+            (t.unwrap_or(TYPE), Some(id.as_str()))
         };
         let pending = reports
             .iter()
@@ -473,7 +557,7 @@ fn list_firmware(st: &State, merged: &MergedPolicy, requests: &Requests) -> Vec<
                 version: Some(i.version),
                 installed_version: Some(from),
                 progress: (state == StoreState::Installing)
-                    .then(|| crate::progress::get(&i.sha256).unwrap_or_default()),
+                    .then(|| step(st, requests, &id, &id, Some(&i.sha256), None)),
                 detail: why.map(|t| t.chars().take(200).collect()),
                 state,
                 kind: Some("firmware".into()),
@@ -527,12 +611,8 @@ fn list_drivers(st: &State, merged: &MergedPolicy, requests: &Requests) -> Vec<S
                     .collect(),
                 version: d["version"].as_str().map(String::from),
                 installed_version: installed,
-                progress: (state == StoreState::Installing).then(|| {
-                    d["sha256"]
-                        .as_str()
-                        .and_then(crate::progress::get)
-                        .unwrap_or_default()
-                }),
+                progress: (state == StoreState::Installing)
+                    .then(|| step(st, requests, &id, &id, d["sha256"].as_str(), None)),
                 detail: if failed {
                     report
                         .and_then(|x| x.detail.as_ref())
@@ -609,10 +689,54 @@ fn required<'a>(st: &State, merged: &'a MergedPolicy) -> Vec<(&'static str, &'a 
     out
 }
 
+/// How far an app, driver or firmware is that somebody asked for, or what it waits for. `key` is
+/// its name in crate::progress.
+fn step(
+    st: &State,
+    requests: &Requests,
+    id: &str,
+    key: &str,
+    sha: Option<&str>,
+    report: Option<&SettingReport>,
+) -> InstallProgress {
+    if let Some(p) = crate::progress::of(key)
+        .or_else(|| sha.and_then(crate::progress::get))
+        .or_else(|| crate::progress::asked(key))
+    {
+        return p;
+    }
+    // Between two rounds. Asked for a moment ago: the round it woke is about to begin.
+    let new = requests
+        .get(id)
+        .is_some_and(|r| (Utc::now() - r.at).num_seconds() < 15);
+    let detail = report
+        .filter(|r| r.state == SettingState::Pending)
+        .map(|r| r.detail.as_deref().unwrap_or_default());
+    let waits = if new {
+        None
+    } else if (st.last_error.as_deref()).is_some_and(|e| e.contains("cannot reach")) {
+        Some(InstallWait::Network)
+    } else if detail.is_some_and(|d| d.contains(crate::content::ITS_TURN)) {
+        Some(InstallWait::Server)
+    } else {
+        (detail.is_some() || st.last_error.is_some()).then_some(InstallWait::Retry)
+    };
+    InstallProgress {
+        phase: if waits.is_some() {
+            InstallPhase::Queued
+        } else {
+            InstallPhase::Starting
+        },
+        waits,
+        ..Default::default()
+    }
+}
+
 /// The apps the policy installs by itself, as the store shows them (`store_list` only: the
 /// status, and the tray's notifications that come from it, stay with what is offered).
 pub fn list_required(st: &State, merged: &MergedPolicy, dir: &Path) -> Vec<StoreApp> {
     let history = crate::store_history::entries(dir, true);
+    let requests = load(dir);
     required(st, merged)
         .into_iter()
         .map(|(t, id, v)| {
@@ -631,15 +755,23 @@ pub fn list_required(st: &State, merged: &MergedPolicy, dir: &Path) -> Vec<Store
                 .or(is(SettingState::Compliant).then_some(""))
                 .map(String::from);
             // Only while the agent works on it; waiting for the allowed hours isn't installing.
-            let progress = v
-                .pointer("/mdm/sha256")
-                .and_then(Value::as_str)
-                .and_then(crate::progress::get);
+            let progress = crate::progress::of(&format!("{t}#{id}")).or_else(|| {
+                v.pointer("/mdm/sha256")
+                    .and_then(Value::as_str)
+                    .and_then(crate::progress::get)
+            });
             // The next try waits, so the last report no longer says that one failed.
             let retry = (progress.is_none() && is(SettingState::Pending))
                 .then(|| crate::store_history::last_failure(&history, id, version.as_deref()))
                 .flatten();
-            let state = if progress.is_some() {
+            // An update that people start: listed like an offer while it waits.
+            let waits = choice::by_people(v)
+                && t != crate::plugins::applications::PKG_TYPE
+                && rec
+                    .zip(version.as_deref())
+                    .is_some_and(|(r, w)| choice::update_waiting(v, r, w));
+            let request = requests.get(id).filter(|r| waits && !r.gave_up);
+            let state = if progress.is_some() || request.is_some() {
                 StoreState::Installing
             } else if is(SettingState::Failed) || retry.is_some() {
                 StoreState::Failed
@@ -647,7 +779,7 @@ pub fn list_required(st: &State, merged: &MergedPolicy, dir: &Path) -> Vec<Store
                 StoreState::Available
             } else if rec
                 .zip(version.as_deref())
-                .is_some_and(|(r, w)| crate::plugins::applications::upgrade_waiting(r, w))
+                .is_some_and(|(r, w)| choice::update_waiting(v, r, w))
             {
                 StoreState::UpdateAvailable
             } else {
@@ -668,10 +800,13 @@ pub fn list_required(st: &State, merged: &MergedPolicy, dir: &Path) -> Vec<Store
                 has_icon: icon_of(v).is_some() || installed.is_some() && own_icon(dir, v).is_some(),
                 installed_version: installed,
                 state,
-                progress,
+                restart: request.and_then(|r| r.restart),
+                progress: progress.or(request
+                    .filter(|r| r.restart.is_none())
+                    .map(|_| Default::default())),
                 publisher: short(&v["publisher"], 100),
                 app_id: app_id_of(v).map(|a| a.chars().take(64).collect()),
-                required: true,
+                required: !waits,
                 ..Default::default()
             }
         })
@@ -745,11 +880,7 @@ fn list_apps(st: &State, merged: &MergedPolicy, requests: &Requests) -> Vec<Stor
             } else {
                 match (&installed, &version) {
                     (None, _) => StoreState::Available,
-                    (Some(_), Some(w))
-                        if rec.is_some_and(|r| {
-                            crate::plugins::applications::upgrade_waiting(r, w)
-                        }) =>
-                    {
+                    (Some(_), Some(w)) if rec.is_some_and(|r| choice::update_waiting(v, r, w)) => {
                         StoreState::UpdateAvailable
                     }
                     (Some(_), _) => StoreState::Installed,
@@ -764,13 +895,9 @@ fn list_apps(st: &State, merged: &MergedPolicy, requests: &Requests) -> Vec<Stor
                 progress: if request.is_some_and(|r| r.restart.is_some()) {
                     None
                 } else if state == StoreState::Installing {
-                    // Waiting for the round until the download starts.
-                    Some(
-                        v.pointer("/mdm/sha256")
-                            .and_then(Value::as_str)
-                            .and_then(crate::progress::get)
-                            .unwrap_or_default(),
-                    )
+                    let sha = v.pointer("/mdm/sha256").and_then(Value::as_str);
+                    let key = format!("{TYPE}#{id}");
+                    Some(step(st, requests, id, &key, sha, report))
                 } else {
                     None
                 },
@@ -791,7 +918,8 @@ fn list_apps(st: &State, merged: &MergedPolicy, requests: &Requests) -> Vec<Stor
                     .as_str()
                     .and_then(mdm_core::store::clean_category),
                 publisher: short(&v["publisher"], 100),
-                description: short(&v["description"], 500),
+                description: short(&v["description"], mdm_core::store::MAX_DESCRIPTION),
+                website: None,
                 has_icon: icon_of(v).is_some(),
                 app_id: v
                     .pointer("/mdm/app_id")
@@ -1046,6 +1174,55 @@ mod tests {
                 .collect(),
             overridden: vec![],
         }
+    }
+
+    #[test]
+    fn updates_left_to_people_are_offered_where_there_is_a_store() {
+        let v = json!({"name": "7-Zip", "format": "msi", "action": "install", "version": "2.0", "when_older": "offer"});
+        let auto = json!({"name": "Git", "format": "msi", "action": "install", "version": "2.0"});
+        let m = merged(&[
+            ("desktop.applications@1", "zip", v.clone()),
+            ("desktop.applications@1", "git", auto),
+        ]);
+        let ids = |m: &MergedPolicy| -> Vec<String> {
+            askable(m).iter().map(|(_, i, _)| i.to_string()).collect()
+        };
+        assert_eq!(ids(&m), ["zip"]);
+        let mut windows = m.clone();
+        without_store(&mut windows, mdm_core::Platform::Windows);
+        assert_eq!(ids(&windows), ["zip"]);
+        // Nobody can press Update there.
+        let mut freebsd = m.clone();
+        without_store(&mut freebsd, mdm_core::Platform::Freebsd);
+        assert!(ids(&freebsd).is_empty());
+        assert!(freebsd.settings[0].setting.value["when_older"].is_null());
+        let mut off = merged(&[
+            ("desktop.applications@1", "zip", v),
+            ("mdm.agent_ui@1", "ui", json!({"show_app_store": false})),
+        ]);
+        without_store(&mut off, mdm_core::Platform::Windows);
+        assert!(ids(&off).is_empty());
+    }
+
+    #[test]
+    fn an_offer_that_updates_itself_fetches_its_package_once_it_is_there() {
+        let v = json!({"name": "7-Zip", "format": "msi", "version": "2.0", "when_older": "update",
+            "mdm": {"sha256": "a".repeat(64)}});
+        let fetches = |v: &Value, there: Option<&str>| {
+            let mut m = merged(&[(TYPE, "zip", v.clone())]);
+            let applied = there
+                .map(|x| (format!("{TYPE}#zip"), json!({"installed_version": x})))
+                .into_iter()
+                .collect();
+            mark_updates(&mut m, &applied);
+            m.settings[0].setting.value["mdm"][FETCH] == true
+        };
+        assert!(fetches(&v, Some("1.0")));
+        assert!(!fetches(&v, Some("2.0")));
+        assert!(!fetches(&v, None));
+        let mut asks = v.clone();
+        asks["when_older"] = json!("offer");
+        assert!(!fetches(&asks, Some("1.0")));
     }
 
     struct TmpDir(std::path::PathBuf);

@@ -107,6 +107,11 @@ const PATHS: &[(&str, &str)] = &[
     ("/app-updates/sources/{id}/versions/{version}", "1.2.3"),
     ("/approval-rules/{id}", "{approval_rule}"),
     ("/apps/{id}", "{app}"),
+    // A path key is a hash of how the app got onto devices; the app (tenant A's) is what is checked.
+    (
+        "/apps/{id}/provenance/paths/{key}",
+        "0123456789abcdef0123456789abcdef",
+    ),
     ("/apps/{id}/waiting-policies/{policy_id}", "{policy}"),
     ("/blocked-addresses/{address}", "192.0.2.1"),
     ("/boot/codes/{id}", "{boot_code}"),
@@ -1297,7 +1302,9 @@ impl World {
         self.make(
             "PUT",
             &format!("/policies/{policy}/draft"),
-            json!({"settings": settings}),
+            // Another value than version 1: a draft that changes nothing isn't saved.
+            json!({"settings": [{"type": "linux.sysctl@1", "id": MARKER,
+                                 "value": {"values": {"kernel.dmesg_restrict": "0"}}}]}),
         )
         .await;
 

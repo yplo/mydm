@@ -10,13 +10,15 @@
 # The drivers are those of VMware Tools 13.1.5, by the names, versions and classes in their INF files.
 # With -IconPack (a file of ui/assets/icon-packs) it also answers store_icon.
 #
-#   powershell -ExecutionPolicy Bypass -File tray-fake-agent.ps1 [-Pipe MyDM.Fake] [-DownloadSecs 40] [-AutoInstallSecs 0] [-IconPack windows11.mdmicons]
+#   powershell -ExecutionPolicy Bypass -File tray-fake-agent.ps1 [-Pipe MyDM.Fake] [-DownloadSecs 40] [-AutoInstallSecs 0] [-IconPack windows11.mdmicons] [-RoundError unreachable] [-Changes 3]
 #   set MDM_AGENT_SOCKET=\\.\pipe\MyDM.Fake & mdm-tray.exe
 param(
     [string]$Pipe = 'MyDM.Fake',
     [int]$DownloadSecs = 40,
     [int]$AutoInstallSecs = 0,
-    [string]$IconPack = ''
+    [string]$IconPack = '',
+    [string]$RoundError = '',
+    [int]$Changes = 0
 )
 $ErrorActionPreference = 'Stop'
 $started = Get-Date
@@ -41,7 +43,29 @@ function App-State {
     return $a
 }
 
+# A round of three seconds; -RoundError unreachable lets it fail (contract section 19, `round`).
+$round = 1
+$roundAt = (Get-Date).AddMinutes(-5)
+function Round {
+    $t = ((Get-Date) - $script:roundAt).TotalSeconds
+    $r = [ordered]@{ number = $script:round; step = 'contacting'; started_at = $script:roundAt.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') }
+    if ($t -lt 1.5) { return $r }
+    $ended = $script:roundAt.AddSeconds(3).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    if ($RoundError -and $script:round -gt 1) { $r.error = $RoundError; $r.finished_at = $ended; return $r }
+    $r.step = 'policy'
+    if ($t -lt 3) { return $r }
+    $r.step = 'apps'; $r.checked_at = $ended; $r.changes = $Changes; $r.finished_at = $ended
+    return $r
+}
+function Ask-Round {
+    if ($null -eq (Round).finished_at) { return [ordered]@{ started = $false; detail = 'a sync is already running'; refused = 'running'; round = $script:round } }
+    $script:round++
+    $script:roundAt = Get-Date
+    return [ordered]@{ started = $true; round = $script:round }
+}
+
 function Status {
+    $round = Round
     if ($AutoInstallSecs -gt 0 -and $null -eq $script:installAt -and ((Get-Date) - $started).TotalSeconds -ge $AutoInstallSecs) {
         $script:installAt = Get-Date
     }
@@ -52,7 +76,7 @@ function Status {
     [ordered]@{
         agent_version = '0.3.2'; enrolled = $true; server = 'https://mdm.lab:8443'
         device_id = '01a21df1-0000-7000-8000-00000000a11c'; groups = 1; policy_revision = 'bcc2dd10fb99'
-        last_sync = (Now); last_error = $null; syncing = $false; compliance = 'compliant'; checked_at = (Now)
+        last_sync = (Now); last_error = $null; syncing = ($null -eq $round.finished_at); round = $round; compliance = 'compliant'; checked_at = (Now)
         settings = @($settings)
         ui = [ordered]@{ show_sync_button = $true; show_settings = 'basic'; support_contact = 'IT help desk, ext. 4357'; show_app_store = $true }
         apps = @((App-State), [ordered]@{ id = '7zip'; name = '7-Zip'; version = '26.6.0'; installed_version = '26.6.0'; state = 'installed'; detail = $null })
@@ -121,7 +145,7 @@ function Answer($line) {
     switch ($req.op) {
         'hello' { $r.hello = [ordered]@{ versions = @(1); agent_version = '0.3.2' } }
         'status' { $r.status = Status }
-        'sync_now' { $r.sync = [ordered]@{ started = $true } }
+        'sync_now' { $r.sync = Ask-Round }
         'install_app' {
             if ($req.id -eq 'mydm-lab-app' -and $null -eq $script:installAt) { $script:installAt = Get-Date; $r.install = [ordered]@{ queued = $true } }
             else { $r.error = [ordered]@{ code = 'not_offered'; message = "this app isn't offered on this device" } }

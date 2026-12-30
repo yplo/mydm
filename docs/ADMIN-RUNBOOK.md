@@ -197,6 +197,8 @@ Devices keep enforcing the last policy they got while the server is away. An out
 
 **Symptom:** instead of the console, the browser shows a status page: **The server is starting** or **The server isn't working properly**. It updates by itself.
 
+**The server is busy. Still loading…** at the top of the console is something else: the server runs, but answers late. Pages go on by themselves. If you see it often, look at the memory and processor use of the machine; a full swap space is the usual cause.
+
 **Check:** the service that is *failing*, and the error line below it. **Recent steps** shows what happened. A service counts as failing after 5 stops in 5 minutes and is then tried again up to once a minute.
 
 | What it says | What to do |

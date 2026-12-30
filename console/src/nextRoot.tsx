@@ -13,10 +13,23 @@ import { fmtDate, t, tn } from "./i18n";
 import { RootKeys } from "./caFormats";
 import { ceremony, download } from "./ceremonyModule";
 import { KitOpener } from "./keySetup";
-import { type Ceremony, type Kit, kitFileName, type RootCaFile, sameKeys } from "./keySetupSteps";
+import { type Ceremony, type Kit, kitFileName, kitOrigin, type RootCaFile, sameKeys } from "./keySetupSteps";
 import { followable, makeNextRoot, registerRoot, rootInKit, signWaiting, unregistered, waiting } from "./nextRootSteps";
 import { HeldError, keyApi } from "./keyRequests";
 import { nice, Note } from "./ui";
+
+/** Why a kit can't sign here: which root is missing, which server the kit is from, and what to do when
+ * the keys were made on the command line, so that no kit of this server exists yet. */
+function otherKit(k: Kit, sha256?: string | null): string {
+  const from = kitOrigin(k);
+  return [
+    t("This kit doesn't hold the root CA in use ({hash}). Open the newest kit of this server.", { hash: sha256?.slice(0, 12) ?? "" }),
+    from.name && t("The kit you opened was made for {server} on {date}.", { server: from.name, date: fmtDate(from.date) }),
+    t("If this server's keys were made on the command line, make a kit from their files first: {command}", { command: "mydmctl keytool kit-make" }), // i18n-ignore
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
 
 /** How long the tab keeps opened keys without a click or key press. */
 const FORGET_MS = 10 * 60_000;
@@ -165,7 +178,7 @@ function Make({ c, overview, roots, run }: { c: Ceremony; overview: PkiOverview;
           c={c}
           label={t("Open the kit")}
           onOpen={(k) => {
-            if (!rootInKit(k, root.cert_sha256)) return t("This kit doesn't hold the root CA in use ({hash}). Open the newest kit of this server.", { hash: root.cert_sha256?.slice(0, 12) ?? "" });
+            if (!rootInKit(k, root.cert_sha256)) return otherKit(k, root.cert_sha256);
             setKit(k);
             return null;
           }}
@@ -252,7 +265,7 @@ function Sign({ c, overview, run }: { c: Ceremony; overview: PkiOverview; run: (
         label={t("Open the kit and sign")}
         onOpen={(k) => {
           const missing = requests.filter((w) => !rootInKit(k, w.root.cert_sha256));
-          if (missing.length === requests.length) return t("This kit doesn't hold the root CA in use ({hash}). Open the newest kit of this server.", { hash: missing[0].root.cert_sha256?.slice(0, 12) ?? "" });
+          if (missing.length === requests.length) return otherKit(k, missing[0].root.cert_sha256);
           setBusy(true);
           run(() => signWaiting(keyApi, c, k, overview));
           return null;

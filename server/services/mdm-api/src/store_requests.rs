@@ -269,11 +269,10 @@ pub async fn stamp(st: &AppState, settings: &mut [mdm_core::policy::Setting]) ->
             mdm.insert("icon".into(), icon);
         }
         if desktop && s.value.get("description").and_then(Value::as_str).is_none() {
-            if let Some(d) = description.map(|d| d.trim().chars().take(500).collect::<String>()) {
-                if !d.is_empty() {
-                    if let Some(o) = s.value.as_object_mut() {
-                        o.insert("description".into(), Value::String(d));
-                    }
+            // Older agents show only this one; newer ones ask for the whole text.
+            if let Some(d) = description.and_then(|d| mdm_core::store::shorten(&d, 500)) {
+                if let Some(o) = s.value.as_object_mut() {
+                    o.insert("description".into(), Value::String(d));
                 }
             }
         }

@@ -562,6 +562,10 @@ fn install(
     let mut changed = false;
     if !in_use {
         if let Some(from) = &from {
+            if let Some(why) = applications::choice::stays(value, from, &s.version) {
+                rec["installed_version"] = json!(from);
+                return Ok(applications::choice::left(why, rec.clone()));
+            }
             if let Some(r) = applications::held(id, from, Some(&s.version), rec.clone()) {
                 return Ok(r);
             }
@@ -591,6 +595,7 @@ fn install(
             return Ok(pending("waits for its package", rec.clone()));
         };
         write_book(sys, &s.folder, &b)?;
+        crate::progress::started();
         let v = unpack_new(sys, p, s, &dir).inspect_err(|_| {
             let _ = sys.remove_tree(Path::new(&at(&home, &format!("{dir}.new"))));
         })?;

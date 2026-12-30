@@ -19,7 +19,6 @@ import com.github.openjson.JSONArray;
 import com.github.openjson.JSONObject;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
-import com.google.android.material.progressindicator.LinearProgressIndicator;
 
 import net.yplo.mydm.agent.AgentStore;
 import net.yplo.mydm.agent.backend.RemovalManager;
@@ -50,9 +49,8 @@ public final class StatusActivity extends AgentActivity {
     private LinearLayout side;
     private LinearLayout extra;
     private final Handler handler = new Handler(Looper.getMainLooper());
-    /** Refresh every second until this time while a sync the user asked for runs. */
-    private long watchUntil;
-    private String attemptBefore;
+    /** How Sync now goes. */
+    private CheckLine check;
     /** The round the screen shows: one that ends in the background redraws it. */
     private String shownRound;
     /** The first render after the screen comes to the front starts at the top of every pane. */
@@ -68,6 +66,7 @@ public final class StatusActivity extends AgentActivity {
         main = findViewById(R.id.pane_main);
         side = findViewById(R.id.pane_side);
         extra = findViewById(R.id.pane_extra);
+        check = new CheckLine(this, this::render);
     }
 
     @Override
@@ -75,13 +74,14 @@ public final class StatusActivity extends AgentActivity {
         super.onResume();
         opened = true;
         render();
+        check.resume();
         pauseWatch.start();
         handler.postDelayed(this::watchRounds, 3000);
     }
 
     /** Redraw when a background round has ended, so an open screen never shows an old state. */
     private void watchRounds() {
-        if (watchUntil == 0 && !java.util.Objects.equals(shownRound, AgentStore.get(this).status().optString("last_attempt", null))) render();
+        if (!java.util.Objects.equals(shownRound, AgentStore.get(this).status().optString("last_attempt", null))) render();
         handler.postDelayed(this::watchRounds, 3000);
     }
 
@@ -89,23 +89,8 @@ public final class StatusActivity extends AgentActivity {
     protected void onPause() {
         super.onPause();
         handler.removeCallbacksAndMessages(null);
+        check.pause();
         pauseWatch.stop();
-    }
-
-    private void tick() {
-        String attemptNow = AgentStore.get(this).status().optString("last_attempt", null);
-        boolean done = !SyncJobService.running && !java.util.Objects.equals(attemptBefore, attemptNow);
-        if (done || System.currentTimeMillis() >= watchUntil) watchUntil = 0;
-        render();
-        if (watchUntil > 0) handler.postDelayed(this::tick, 1000);
-    }
-
-    private void syncNow() {
-        attemptBefore = AgentStore.get(this).status().optString("last_attempt", null);
-        SyncJobService.syncNow(this);
-        watchUntil = System.currentTimeMillis() + 60_000;
-        render();
-        handler.postDelayed(this::tick, 1000);
     }
 
     /** The person paused or resumed: redraw, and time the redraw at the new pause's end. */
@@ -123,7 +108,8 @@ public final class StatusActivity extends AgentActivity {
         JSONObject status = store.status();
         shownRound = status.optString("last_attempt", null);
         JSONObject ui = agentUi(store);
-        boolean syncing = SyncJobService.running || watchUntil > System.currentTimeMillis();
+        // A round that installs isn't a check any more: the apps say what it does.
+        boolean syncing = check.busy() || SyncJobService.ROUNDS.reading();
         List<JSONObject> settings = new ArrayList<>();
         JSONArray a = status.optJSONArray("settings");
         for (int i = 0; a != null && i < a.length(); i++) {
@@ -160,7 +146,7 @@ public final class StatusActivity extends AgentActivity {
                     : net.yplo.mydm.agent.backend.ContactLossGuard.notice(this);
             if (syncing) {
                 tone = Ui.Tone.BUSY;
-                head = getString(R.string.status_syncing);
+                head = getString(R.string.check_title);
             } else if (status.has(AgentStore.REENROLL_SINCE)) {
                 tone = Ui.Tone.ATTENTION;
                 head = getString(R.string.reenroll_title);
@@ -212,13 +198,6 @@ public final class StatusActivity extends AgentActivity {
             games.setPadding(0, Ui.dp(this, 12), 0, 0);
             hero.addView(games);
         }
-        if (syncing) {
-            LinearProgressIndicator bar = new LinearProgressIndicator(this);
-            bar.setIndeterminate(true);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.topMargin = Ui.dp(this, 16);
-            hero.addView(bar, lp);
-        }
         if (!enrolled && store.pendingEnrollment() == null) {
             MaterialButton b2 = null;
             if (workCopy) {
@@ -239,9 +218,9 @@ public final class StatusActivity extends AgentActivity {
             actions.setOrientation(LinearLayout.HORIZONTAL);
             actions.setPadding(0, Ui.dp(this, 16), 0, 0);
             if (ui.optBoolean("show_sync_button", true)) {
-                MaterialButton sync = Ui.button(this, getString(syncing ? R.string.syncing : R.string.sync_now), Ui.ButtonStyle.FILLED, R.drawable.ic_refresh);
-                sync.setEnabled(!syncing);
-                sync.setOnClickListener(v -> syncNow());
+                MaterialButton sync = Ui.button(this, getString(check.busy() ? R.string.check_busy : R.string.sync_now), Ui.ButtonStyle.FILLED, R.drawable.ic_refresh);
+                sync.setEnabled(!check.busy());
+                sync.setOnClickListener(v -> check.press());
                 actions.addView(sync);
             }
             if (ui.optBoolean("show_app_store", true)) {
@@ -252,6 +231,7 @@ public final class StatusActivity extends AgentActivity {
                 actions.addView(storeBtn, lp);
             }
             if (actions.getChildCount() > 0) hero.addView(actions);
+            if (ui.optBoolean("show_sync_button", true)) check.moveTo(hero);
             // android.user_sync@1: the person's synced logins and tokens.
             if (SyncActivity.offered(this)) {
                 MaterialButton mine = Ui.button(this, getString(R.string.usersync_title), Ui.ButtonStyle.TEXT, R.drawable.ic_key);

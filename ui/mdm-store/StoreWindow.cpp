@@ -19,6 +19,32 @@ namespace MyDMStore
     namespace
     {
         constexpr int64_t PageSize = 48;
+        // `store_list` category for the apps without one (mdm_core::store NO_CATEGORY): no real
+        // category can have this name.
+        constexpr wchar_t NoCategory[] = L"\x01";
+
+        // What names an app of a list for as long as it is there.
+        std::wstring KeyOf(Json const& a, bool unapproved)
+        {
+            return unapproved ? L"catalog:" + Str(a, L"feed_id") + L"/" + Str(a, L"package_id") : Str(a, L"id");
+        }
+
+        // A tooltip is for a glance: the details have the whole text.
+        std::wstring Tip(std::wstring const& line, std::wstring const& about)
+        {
+            if (about.empty())
+                return line;
+            return line + L"\n\n" + (about.size() > 500 ? about.substr(0, 499) + L"…" : about);
+        }
+
+        // The words a person reads as one line in a card.
+        std::wstring OneLine(std::wstring s)
+        {
+            for (auto& c : s)
+                if (c == L'\n' || c == L'\r')
+                    c = L' ';
+            return s;
+        }
 
         // Why it didn't install: the common reasons in the user's language (an older agent doesn't
         // name them), then what the installer printed.
@@ -33,6 +59,62 @@ namespace MyDMStore
                                                { L"version", of(L"version") }, { L"wanted", of(L"wanted") } });
             auto more = Str(r, L"more");
             return more.empty() ? said : said + L": " + more;
+        }
+
+        // What an install does now. The tray hands over a sentence for each kind; picking the kind
+        // mirrors `kind` in ui/mdm-ui-core/src/step.rs.
+        std::wstring StepKind(Json const& p)
+        {
+            auto phase = p ? Str(p, L"phase") : std::wstring();
+            bool behind = p && !Str(p, L"waiting_for").empty();
+            if (phase == L"downloading")
+                return Num(p, L"total_bytes") > 0 ? L"downloading" : L"downloading_unknown";
+            if (phase == L"verifying")
+                return L"checking";
+            if (phase == L"ready")
+                return behind ? L"ready_behind" : L"ready";
+            if (phase == L"queued" && behind)
+                return L"behind";
+            if (phase == L"queued")
+            {
+                auto waits = Str(p, L"waits");
+                for (auto known : { L"network", L"server", L"retry", L"round" })
+                    if (waits == known)
+                        return waits;
+            }
+            if (phase == L"starting" || phase == L"installing" || phase == L"finishing")
+                return phase;
+            return L"getting_ready";
+        }
+
+        // -1: not known, the bar then only moves.
+        int StepPercent(Json const& p)
+        {
+            if (StepKind(p) != L"downloading")
+                return -1;
+            return static_cast<int>((std::min)(int64_t(100), 100 * Num(p, L"done_bytes") / Num(p, L"total_bytes")));
+        }
+
+        // As the tray writes sizes in its notification.
+        std::wstring Size(int64_t bytes)
+        {
+            wchar_t buf[64]{};
+            if (FAILED(StrFormatByteSizeEx(static_cast<ULONGLONG>(bytes), SFBS_FLAGS_ROUND_TO_NEAREST_DISPLAYED_DIGIT, buf, ARRAYSIZE(buf))))
+                return std::to_wstring(bytes);
+            return buf;
+        }
+
+        std::wstring StepLine(Text const& t, Json const& p)
+        {
+            auto name = p ? Str(p, L"waiting_for") : std::wstring();
+            if (name == L"Windows updates")
+                name = t[name];
+            auto line = t.F(L"step." + StepKind(p) + L".line",
+                            { { L"done", Size(p ? Num(p, L"done_bytes") : 0) },
+                              { L"total", Size(p ? Num(p, L"total_bytes") : 0) },
+                              { L"name", name } });
+            int percent = StepPercent(p);
+            return percent < 0 ? line : line + L" (" + std::to_wstring(percent) + L" %)";
         }
 
         std::wstring Join(std::vector<std::wstring> const& parts)
@@ -90,6 +172,7 @@ namespace MyDMStore
         view = ViewOf(T[L"view.store"], AppView::Tiles);
         auto frame = MakeFrame(window, T[L"App Store"] + L" · MyDM", StoreKind, 1180, 800, 900);
         nav = frame.nav;
+        bar = frame.bar;
         int argc = 0;
         LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
         bool windowed = false;
@@ -108,6 +191,8 @@ namespace MyDMStore
                 filter = argv[++i];
             else if (a == L"--view" && i + 1 < argc)
                 view = ViewOf(argv[++i], view);
+            else if (a == L"--app" && i + 1 < argc)
+                openFirst = argv[++i];
         }
         LocalFree(argv);
         if (!windowed)
@@ -121,13 +206,18 @@ namespace MyDMStore
             if (item && !drawing)
                 Go(unbox_value<hstring>(item.Tag()).c_str());
         });
-        poll.Interval(std::chrono::seconds(2));
+        // The entry of the list the details were opened from leads back to it.
+        nav.ItemInvoked([this](auto&&, auto&&) {
+            if (!opened.empty())
+                Close();
+        });
+        bar.BackRequested([this](auto&&, auto&&) { Close(); });
         poll.Tick([this](auto&&, auto&&) {
             // Not under an open View menu: the next tick draws the list again.
             if (viewButton && viewButton.Flyout().IsOpen())
                 return;
             poll.Stop();
-            Load();
+            Load(true);
         });
         Load();
     }
@@ -150,6 +240,7 @@ namespace MyDMStore
                 return;
             query = q;
             offset = 0;
+            ShowDetails(false);
             Load();
         });
         search.TextChanged([this](auto&&, auto&&) {
@@ -169,34 +260,31 @@ namespace MyDMStore
 
     UIElement StoreWindow::Build()
     {
-        StackPanel main;
+        StackPanel main = page;
         main.Padding(ThicknessHelper::FromLengths(36, 24, 36, 36));
         main.Spacing(12);
-        Grid head;
         head.ColumnSpacing(8);
-        ColumnDefinition c0, c1, c2;
+        ColumnDefinition c0, c1, c2, c3;
         c0.Width(GridLengthHelper::FromValueAndType(1, GridUnitType::Star));
         c1.Width(GridLengthHelper::Auto());
         c2.Width(GridLengthHelper::Auto());
+        c3.Width(GridLengthHelper::Auto());
         head.ColumnDefinitions().Append(c0);
         head.ColumnDefinitions().Append(c1);
         head.ColumnDefinitions().Append(c2);
+        head.ColumnDefinitions().Append(c3);
         section.Style(Look(L"MyTitle"));
         Automation::AutomationProperties::SetHeadingLevel(section, Automation::Peers::AutomationHeadingLevel::Level1);
         head.Children().Append(section);
-        Button refresh;
-        StackPanel words;
-        words.Orientation(Orientation::Horizontal);
-        words.Spacing(8);
-        words.Children().Append(Icon(L"refresh"));
-        words.Children().Append(Words(T[L"Refresh"]));
-        refresh.Content(words);
-        Automation::AutomationProperties::SetName(refresh, T[L"Refresh"]);
-        refresh.VerticalAlignment(VerticalAlignment::Center);
-        refresh.Click([this](auto&&, auto&&) {
-            HideBanner();
-            Load();
-        });
+        // Asks the agent to look for changes; the list comes again once it has.
+        auto refresh = checker.Button(T[L"Refresh"], false);
+        refresh.Click([this](auto&&, auto&&) { HideBanner(); });
+        checker.over = [this](std::wstring const&, bool) { Load(); };
+        auto said = checker.Line();
+        said.MaxWidth(360);
+        said.TextAlignment(TextAlignment::Right);
+        Grid::SetColumn(said, 1);
+        head.Children().Append(said);
         auto look = ViewButton(T[L"View"],
                                { { AppView::Icons, T[L"Large icons"] },
                                  { AppView::Tiles, T[L"Tiles"] },
@@ -207,9 +295,9 @@ namespace MyDMStore
                                    Load();
                                });
         viewButton = look;
-        Grid::SetColumn(look, 1);
+        Grid::SetColumn(look, 2);
         head.Children().Append(look);
-        Grid::SetColumn(refresh, 2);
+        Grid::SetColumn(refresh, 3);
         head.Children().Append(refresh);
         main.Children().Append(head);
         note.Style(Look(L"MyBodyDim"));
@@ -253,7 +341,31 @@ namespace MyDMStore
         pager.Visibility(Visibility::Collapsed);
         main.Children().Append(pager);
         main.Children().Append(About());
-        scroll.Content(main);
+        details.Padding(ThicknessHelper::FromLengths(36, 24, 36, 36));
+        details.Spacing(16);
+        details.MaxWidth(900);
+        details.HorizontalAlignment(HorizontalAlignment::Left);
+        details.Visibility(Visibility::Collapsed);
+        Grid both;
+        both.Children().Append(main);
+        both.Children().Append(details);
+        scroll.Content(both);
+        // Back, as in the browser and the Gallery.
+        for (auto [key, with] : { std::pair{ Windows::System::VirtualKey::Escape, Windows::System::VirtualKeyModifiers::None },
+                                  std::pair{ Windows::System::VirtualKey::Left, Windows::System::VirtualKeyModifiers::Menu } })
+        {
+            Microsoft::UI::Xaml::Input::KeyboardAccelerator back;
+            back.Key(key);
+            back.Modifiers(with);
+            back.Invoked([this](auto&&, Microsoft::UI::Xaml::Input::KeyboardAcceleratorInvokedEventArgs const& e) {
+                if (opened.empty())
+                    return;
+                e.Handled(true);
+                Close();
+            });
+            scroll.KeyboardAccelerators().Append(back);
+        }
+        scroll.KeyboardAcceleratorPlacementMode(Microsoft::UI::Xaml::Input::KeyboardAcceleratorPlacementMode::Hidden);
         return scroll;
     }
 
@@ -327,6 +439,9 @@ namespace MyDMStore
                 // MyDM's own category is translated, an admin's isn't.
                 all.push_back({ L"category:" + name, name == L"Windows updates" ? T[L"Windows updates"] : name, L"folder", Num(c, L"count") });
             }
+        // Last: the apps without a category, so that the numbers add up.
+        if (store && store->HasKey(L"uncategorized"))
+            all.push_back({ std::wstring(L"category:") + NoCategory, T[L"No category"], L"folder", Num(*store, L"uncategorized") });
         size_t others = all.size();
         if ((store && Flag(*store, L"unapproved_allowed")) || showUnapproved)
             all.push_back({ L"unapproved", T[L"Unapproved apps"], L"question", std::nullopt });
@@ -391,6 +506,7 @@ namespace MyDMStore
         filter = tag.rfind(L"filter:", 0) == 0 ? tag.substr(7) : L"all";
         offset = 0;
         HideBanner();
+        ShowDetails(false);
         Load();
         scroll.ChangeView(nullptr, 0.0, nullptr, true);
     }
@@ -406,10 +522,24 @@ namespace MyDMStore
         next.IsEnabled(to < total);
     }
 
-    fire_and_forget StoreWindow::Load()
+    // Look again by itself: shortly while something installs, so the bars move, else now and then,
+    // because an install can also start elsewhere (a required app, the tray).
+    void StoreWindow::LookAgain(bool soon)
+    {
+        poll.Interval(std::chrono::seconds(soon ? 1 : 5));
+        poll.Start();
+    }
+
+    // `quiet`: a look by itself, which draws the list again only when something changed.
+    fire_and_forget StoreWindow::Load(bool quiet)
     {
         int id = ++loadId;
         poll.Stop();
+        if (!opened.empty())
+        {
+            LoadDetails(id, quiet);
+            co_return;
+        }
         apartment_context ui;
         JsonObject req;
         req.SetNamedValue(L"op", JsonValue::CreateStringValue(L"store_list"));
@@ -436,6 +566,12 @@ namespace MyDMStore
         if (err)
         {
             Log(L"agent: " + err->code + L": " + err->message);
+            // The agent may just be starting again: what is shown stays.
+            if (quiet && err->code == L"unreachable")
+            {
+                LookAgain(false);
+                co_return;
+            }
             if (err->code == L"unavailable" && err->message.find(L"turned off") != std::wstring::npos)
                 Banner(T[L"The app store is turned off on this device."], true);
             else if (err->code == L"unreachable" || err->code == L"untrusted")
@@ -448,7 +584,26 @@ namespace MyDMStore
             co_return;
         }
         JsonObject store = Obj(page, L"store");
+        std::wstring now(req.Stringify() + store.Stringify());
+        if (quiet && now == seen && !showUnapproved && !showHistory)
+        {
+            LookAgain(false);
+            co_return;
+        }
+        seen = now;
         DrawSide(&store);
+        // The category went with its last app: back to all of them.
+        if (!category.empty() && side.find(L"category:" + category) == std::wstring::npos)
+        {
+            bool there = false;
+            for (auto const& v : Arr(store, L"categories"))
+                there |= v.ValueType() == JsonValueType::Object && _wcsicmp(Str(v.GetObject(), L"name").c_str(), category.c_str()) == 0;
+            if (!there)
+            {
+                Go(L"filter:all");
+                co_return;
+            }
+        }
         list.Children().Clear();
         // The history is always a list by day.
         viewButton.Visibility(showHistory ? Visibility::Collapsed : Visibility::Visible);
@@ -495,11 +650,12 @@ namespace MyDMStore
             JsonArray items = Arr(cat, L"items");
             for (auto const& v : items)
                 if (v.ValueType() == JsonValueType::Object)
-                    list.Children().Append(CatalogCard(v.GetObject()));
+                    list.Children().Append(Draw(CatalogEntry(v.GetObject())));
             Reflow(list, CardWidth(view));
             empty.Text(T[L"No apps match."]);
             empty.Visibility(items.Size() == 0 ? Visibility::Visible : Visibility::Collapsed);
             Pager(Num(cat, L"total"));
+            returnTo.clear();
             co_return;
         }
         note.Visibility(Visibility::Collapsed);
@@ -511,16 +667,23 @@ namespace MyDMStore
                 continue;
             auto a = v.GetObject();
             installing |= Str(a, L"state") == L"installing" && Str(a, L"restart").empty();
-            list.Children().Append(AppCard(a));
+            auto e = AppEntry(a);
+            if (!openFirst.empty() && (_wcsicmp(openFirst.c_str(), e.name.c_str()) == 0 || openFirst == e.picture))
+            {
+                openFirst.clear();
+                Open(a, false);
+                co_return;
+            }
+            list.Children().Append(Draw(e));
         }
+        returnTo.clear();
         Reflow(list, CardWidth(view));
         int64_t all = Num(Obj(store, L"counts"), L"all");
         empty.Text(all == 0 && query.empty() && category.empty() ? T[L"Your organization hasn't offered any apps yet."]
                                                                  : T[L"No apps match."]);
         empty.Visibility(apps.Size() == 0 ? Visibility::Visible : Visibility::Collapsed);
         Pager(Num(store, L"total"));
-        if (installing)
-            poll.Start();
+        LookAgain(installing);
     }
 
     // What was installed, updated and removed in the last year, newest first, under its day.
@@ -688,10 +851,7 @@ namespace MyDMStore
         auto picture = pictures.Get(e.picture, e.name, 64);
         picture.HorizontalAlignment(HorizontalAlignment::Center);
         g.Children().Append(picture);
-        auto name = Words(e.name, L"MyStrong");
-        name.TextAlignment(TextAlignment::Center);
-        name.MaxLines(2);
-        name.TextTrimming(TextTrimming::CharacterEllipsis);
+        auto name = Name(e, L"MyStrong", 2, true);
         Grid::SetRow(name, 1);
         g.Children().Append(name);
         for (auto const& c : e.state.Children())
@@ -709,8 +869,10 @@ namespace MyDMStore
             Grid::SetRow(e.action, 3);
             g.Children().Append(e.action);
         }
-        ToolTipService::SetToolTip(g, box_value(Join({ e.name, e.meta, e.line })));
-        return Card(g, 12);
+        ToolTipService::SetToolTip(g, box_value(Tip(Join({ e.name, e.meta, e.line }), e.about)));
+        auto card = Card(g, 12);
+        Opens(card, e);
+        return card;
     }
 
     // A row: List has the name with how the app stands in one line under it, Details has columns
@@ -745,7 +907,7 @@ namespace MyDMStore
             return t;
         };
         put(pictures.Get(e.picture, e.name, 24), 0);
-        auto name = text(e.name, details ? L"MyStrong" : L"MyBody");
+        auto name = Name(e, details ? L"MyStrong" : L"MyBody", 1, false);
         if (!details)
         {
             // How the app stands is never left out: a failed app would look like an installed one.
@@ -776,9 +938,10 @@ namespace MyDMStore
             last.Children().Append(e.action);
         }
         put(last, details ? 4 : 2);
-        ToolTipService::SetToolTip(g, box_value(Join({ e.name, e.meta, e.line })));
+        ToolTipService::SetToolTip(g, box_value(Tip(Join({ e.name, e.meta, e.line }), e.about)));
         auto card = Card(g, 0);
         card.Padding(ThicknessHelper::FromLengths(12, 4, 8, 4));
+        Opens(card, e);
         return card;
     }
 
@@ -788,16 +951,14 @@ namespace MyDMStore
     {
         StackPanel what;
         what.Spacing(2);
-        auto name = Words(e.name, L"MyStrong");
         // Drivers and Windows updates have long names, whose end tells them apart, and no description.
-        name.MaxLines(e.about.empty() ? 2 : 1);
-        name.TextTrimming(TextTrimming::CharacterEllipsis);
+        auto name = Name(e, L"MyStrong", e.about.empty() ? 2 : 1, false);
         what.Children().Append(name);
         if (!e.meta.empty())
             what.Children().Append(Words(e.meta, L"MyCaption"));
         if (!e.about.empty())
         {
-            auto d = Words(e.about);
+            auto d = Words(OneLine(e.about));
             d.MaxLines(2);
             d.TextTrimming(TextTrimming::WordEllipsis);
             what.Children().Append(d);
@@ -837,12 +998,284 @@ namespace MyDMStore
         Grid::SetRow(bottom, 1);
         Grid::SetColumn(bottom, 1);
         g.Children().Append(bottom);
-        return Card(g);
+        ToolTipService::SetToolTip(g, box_value(Tip(Join({ e.name, e.meta }), e.about)));
+        auto card = Card(g);
+        Opens(card, e);
+        return card;
     }
 
-    UIElement StoreWindow::AppCard(JsonObject const& a)
+    // An app's name as a quiet button: the way into its details for the keyboard and a screen reader.
+    Button StoreWindow::Name(Entry const& e, std::wstring const& style, int lines, bool centred)
+    {
+        auto words = Words(e.name, style);
+        words.MaxLines(lines);
+        words.TextTrimming(TextTrimming::CharacterEllipsis);
+        if (lines == 1)
+            words.TextWrapping(TextWrapping::NoWrap);
+        Button b;
+        b.Content(words);
+        b.Background(SolidColorBrush(Colors::Transparent()));
+        b.BorderThickness(ThicknessHelper::FromUniformLength(0));
+        b.Padding(ThicknessHelper::FromLengths(4, 0, 4, 1));
+        b.HorizontalAlignment(centred ? HorizontalAlignment::Center : HorizontalAlignment::Left);
+        // The words stay in line with those under them.
+        if (!centred)
+            b.Margin(ThicknessHelper::FromLengths(-4, 0, 0, 0));
+        else
+            words.TextAlignment(TextAlignment::Center);
+        Automation::AutomationProperties::SetName(b, Join({ e.name, e.line }));
+        Automation::AutomationProperties::SetHelpText(b, T[L"Details"]);
+        auto app = e.app;
+        bool unapproved = e.unapproved;
+        b.Click([this, app, unapproved](auto&&, auto&&) { Open(app, unapproved); });
+        // Back from the details: the keyboard goes on where it was.
+        if (!returnTo.empty() && returnTo == KeyOf(app, unapproved))
+            b.Loaded([](winrt::Windows::Foundation::IInspectable const& sender, RoutedEventArgs const&) {
+                sender.as<Button>().Focus(FocusState::Programmatic);
+            });
+        return b;
+    }
+
+    void StoreWindow::Opens(Border const& card, Entry const& e)
+    {
+        auto app = e.app;
+        bool unapproved = e.unapproved;
+        card.Tapped([this, app, unapproved](winrt::Windows::Foundation::IInspectable const& sender,
+                                            Microsoft::UI::Xaml::Input::TappedRoutedEventArgs const& t) {
+            // Not a tap on one of the card's buttons.
+            auto at = t.OriginalSource().try_as<DependencyObject>();
+            for (auto card = sender.try_as<DependencyObject>(); at && at != card; at = VisualTreeHelper::GetParent(at))
+                if (at.try_as<Primitives::ButtonBase>())
+                    return;
+            t.Handled(true);
+            Open(app, unapproved);
+        });
+    }
+
+    void StoreWindow::Open(JsonObject const& app, bool unapproved)
+    {
+        opened = KeyOf(app, unapproved);
+        openedApp = app;
+        openedUnapproved = unapproved;
+        drawn.clear();
+        HideBanner();
+        DrawDetails(unapproved ? CatalogEntry(app) : AppEntry(app));
+        ShowDetails(true);
+        scroll.ChangeView(nullptr, 0.0, nullptr, true);
+        // Arrow keys scroll the text, and a screen reader says which app this is.
+        // Without a frame around the whole page, which would only say that the page is open.
+        scroll.UseSystemFocusVisuals(false);
+        scroll.Focus(FocusState::Programmatic);
+        Load();
+    }
+
+    void StoreWindow::Close()
+    {
+        returnTo = opened;
+        ShowDetails(false);
+        Load();
+    }
+
+    // The details take the place of the list, and give it back.
+    void StoreWindow::ShowDetails(bool on)
+    {
+        if (!on)
+        {
+            opened.clear();
+            openedApp = nullptr;
+            standing = nullptr;
+            details.Children().Clear();
+        }
+        page.Visibility(on ? Visibility::Collapsed : Visibility::Visible);
+        details.Visibility(on ? Visibility::Visible : Visibility::Collapsed);
+        bar.IsBackButtonVisible(on);
+        scroll.IsTabStop(on);
+        Automation::AutomationProperties::SetName(scroll, on ? Str(openedApp, L"name") : L"");
+    }
+
+    // An app's page, as the Gallery's: the picture beside its name and who makes it, how it stands
+    // with its button, the whole description, and the facts under it.
+    void StoreWindow::DrawDetails(Entry const& e)
+    {
+        std::wstring now;
+        for (auto const& s : { e.picture, e.name, e.meta, e.about, e.publisher, e.category, e.version, e.website, e.source })
+            now += s + L"\x01";
+        // Only how it stands moves while it installs: the text keeps its place and its selection.
+        Grid foot;
+        foot.ColumnSpacing(16);
+        ColumnDefinition f0, f1;
+        f0.Width(GridLengthHelper::Auto());
+        f1.Width(GridLengthHelper::FromValueAndType(1, GridUnitType::Star));
+        foot.ColumnDefinitions().Append(f0);
+        foot.ColumnDefinitions().Append(f1);
+        if (e.action)
+        {
+            e.action.VerticalAlignment(VerticalAlignment::Center);
+            foot.Children().Append(e.action);
+        }
+        e.state.VerticalAlignment(VerticalAlignment::Center);
+        Automation::AutomationProperties::SetLiveSetting(e.state, Automation::Peers::AutomationLiveSetting::Polite);
+        Grid::SetColumn(e.state, e.action ? 1 : 0);
+        Grid::SetColumnSpan(e.state, e.action ? 1 : 2);
+        foot.Children().Append(e.state);
+        if (standing && now == drawn)
+        {
+            standing.Children().Clear();
+            standing.Children().Append(foot);
+            return;
+        }
+        drawn = now;
+        details.Children().Clear();
+        auto readable = [](std::wstring const& s, std::wstring const& style) {
+            auto t = Words(s, style);
+            t.IsTextSelectionEnabled(true);
+            return t;
+        };
+        Grid top;
+        top.ColumnSpacing(24);
+        ColumnDefinition t0, t1;
+        t0.Width(GridLengthHelper::Auto());
+        t1.Width(GridLengthHelper::FromValueAndType(1, GridUnitType::Star));
+        top.ColumnDefinitions().Append(t0);
+        top.ColumnDefinitions().Append(t1);
+        top.Children().Append(pictures.Get(e.picture, e.name, 96));
+        StackPanel what;
+        what.Spacing(4);
+        auto name = readable(e.name, L"MyTitle");
+        Automation::AutomationProperties::SetHeadingLevel(name, Automation::Peers::AutomationHeadingLevel::Level1);
+        what.Children().Append(name);
+        if (!e.meta.empty())
+            what.Children().Append(readable(e.meta, L"MyBodyDim"));
+        standing = Grid();
+        standing.Margin(ThicknessHelper::FromLengths(0, 8, 0, 0));
+        standing.Children().Append(foot);
+        what.Children().Append(standing);
+        Grid::SetColumn(what, 1);
+        top.Children().Append(what);
+        details.Children().Append(top);
+        if (!e.about.empty())
+        {
+            StackPanel said;
+            said.Spacing(8);
+            auto h = Words(T[L"Description"], L"MyStrong");
+            Automation::AutomationProperties::SetHeadingLevel(h, Automation::Peers::AutomationHeadingLevel::Level2);
+            said.Children().Append(h);
+            said.Children().Append(readable(e.about, L"MyBody"));
+            details.Children().Append(Card(said));
+        }
+        Grid facts;
+        facts.ColumnSpacing(24);
+        facts.RowSpacing(8);
+        ColumnDefinition a, b;
+        a.Width(GridLengthHelper::Auto());
+        b.Width(GridLengthHelper::FromValueAndType(1, GridUnitType::Star));
+        facts.ColumnDefinitions().Append(a);
+        facts.ColumnDefinitions().Append(b);
+        auto fact = [&](std::wstring const& label, FrameworkElement const& value) {
+            RowDefinition r;
+            r.Height(GridLengthHelper::Auto());
+            facts.RowDefinitions().Append(r);
+            int row = static_cast<int>(facts.RowDefinitions().Size()) - 1;
+            auto l = Words(label, L"MyBodyDim");
+            Grid::SetRow(l, row);
+            Grid::SetRow(value, row);
+            Grid::SetColumn(value, 1);
+            facts.Children().Append(l);
+            facts.Children().Append(value);
+        };
+        for (auto const& [label, value] : { std::pair{ L"Publisher", e.publisher }, std::pair{ L"Category", e.category },
+                                            std::pair{ L"Version", e.version }, std::pair{ L"Source", e.source } })
+            if (!value.empty())
+                fact(T[label], readable(value, L"MyBody"));
+        // Only a web page, and only as the person's own click opens it.
+        if (e.website.rfind(L"https://", 0) == 0)
+        {
+            try
+            {
+                HyperlinkButton link;
+                link.NavigateUri(Windows::Foundation::Uri(e.website));
+                link.Content(box_value(e.website));
+                link.Padding(ThicknessHelper::FromUniformLength(0));
+                fact(T[L"Website"], link);
+            }
+            catch (hresult_error const&)
+            {
+            }
+        }
+        if (facts.Children().Size() > 0)
+            details.Children().Append(Card(facts));
+    }
+
+    // The open app as it is now. It is looked for by its name: the agent has no question for one app.
+    fire_and_forget StoreWindow::LoadDetails(int id, bool quiet)
+    {
+        apartment_context ui;
+        bool unapproved = openedUnapproved;
+        auto key = opened;
+        JsonObject req;
+        req.SetNamedValue(L"op", JsonValue::CreateStringValue(unapproved ? L"store_catalog" : L"store_list"));
+        req.SetNamedValue(L"query", JsonValue::CreateStringValue(Str(openedApp, L"name")));
+        req.SetNamedValue(L"offset", JsonValue::CreateNumberValue(0));
+        req.SetNamedValue(L"limit", JsonValue::CreateNumberValue((double)PageSize));
+        std::optional<AgentError> err;
+        JsonObject ans{ nullptr };
+        co_await resume_background();
+        try
+        {
+            ans = Call(req);
+        }
+        catch (AgentError const& e)
+        {
+            err = e;
+        }
+        co_await ui;
+        if (id != loadId)
+            co_return;
+        if (err)
+        {
+            // What is shown stays; the list says what is wrong.
+            Log(L"agent: " + err->code + L": " + err->message);
+            if (quiet && err->code == L"unreachable")
+            {
+                LookAgain(false);
+                co_return;
+            }
+            if (standing)
+                standing.Children().Append(Words(err->code == L"unreachable" || err->code == L"untrusted"
+                                                     ? T[L"The store can't reach the MyDM agent."]
+                                                     : err->message,
+                                                 Toned(L"MyState", L"bad")));
+            co_return;
+        }
+        for (auto const& v : Arr(Obj(ans, unapproved ? L"catalog" : L"store"), unapproved ? L"items" : L"apps"))
+        {
+            if (v.ValueType() != JsonValueType::Object || KeyOf(v.GetObject(), unapproved) != key)
+                continue;
+            // The same as before: its button keeps the keyboard.
+            if (quiet && !unapproved && v.GetObject().Stringify() == openedApp.Stringify())
+            {
+                LookAgain(false);
+                co_return;
+            }
+            openedApp = v.GetObject();
+            DrawDetails(unapproved ? CatalogEntry(openedApp) : AppEntry(openedApp));
+            if (!unapproved)
+                LookAgain(Str(openedApp, L"state") == L"installing" && Str(openedApp, L"restart").empty());
+            co_return;
+        }
+        // The app left the store.
+        if (!unapproved)
+            Close();
+    }
+
+    StoreWindow::Entry StoreWindow::AppEntry(JsonObject const& a)
     {
         Entry e;
+        e.app = a;
+        e.publisher = Str(a, L"publisher");
+        e.category = Str(a, L"category") == L"Windows updates" ? T[L"Windows updates"] : Str(a, L"category");
+        e.version = Str(a, L"version").empty() ? Str(a, L"installed_version") : Str(a, L"version");
+        e.website = Str(a, L"website");
         // The agent answers with the app's category icon when it has none of its own.
         e.picture = Str(a, L"id");
         e.name = Str(a, L"name");
@@ -872,7 +1305,7 @@ namespace MyDMStore
             tone = L"attention";
         }
         else if (state == L"installing")
-            line = T[L"Installing…"];
+            line = StepLine(T, Obj(a, L"progress"));
         else if (state == L"failed")
         {
             line = T.F(L"Failed: {reason}", { { L"reason", Failure(T, a) } });
@@ -891,10 +1324,8 @@ namespace MyDMStore
         {
             ProgressBar bar;
             bar.Margin(ThicknessHelper::FromLengths(0, 6, 0, 0));
-            JsonObject p = Obj(a, L"progress");
-            int64_t total = Num(p, L"total_bytes");
-            if (p && Str(p, L"phase") == L"downloading" && total > 0)
-                bar.Value((std::min)(100.0, 100.0 * (double)Num(p, L"done_bytes") / (double)total));
+            if (int percent = StepPercent(Obj(a, L"progress")); percent >= 0)
+                bar.Value(percent);
             else
                 bar.IsIndeterminate(true);
             foot.Children().Append(bar);
@@ -931,12 +1362,12 @@ namespace MyDMStore
         else if (!required && state == L"installing")
         {
             act = Button();
-            act.Content(box_value(T[L"Installing…"]));
+            act.Content(box_value(T[L"step." + StepKind(Obj(a, L"progress")) + L".button"]));
             act.IsEnabled(false);
             act.MinWidth(96);
         }
         e.action = act;
-        return Draw(e);
+        return e;
     }
 
     fire_and_forget StoreWindow::Install(std::wstring id, Button b)
@@ -1007,9 +1438,14 @@ namespace MyDMStore
         Load();
     }
 
-    UIElement StoreWindow::CatalogCard(JsonObject const& c)
+    StoreWindow::Entry StoreWindow::CatalogEntry(JsonObject const& c)
     {
         Entry e;
+        e.app = c;
+        e.unapproved = true;
+        e.publisher = Str(c, L"publisher");
+        e.version = Str(c, L"version");
+        e.source = Str(c, L"source");
         // The icon that comes with the list, else the picture for the app's kind (older servers: apps).
         JsonObject icon = Obj(c, L"icon");
         std::vector<uint8_t> bytes = icon ? Base64(Str(icon, L"data")) : std::vector<uint8_t>{};
@@ -1052,7 +1488,7 @@ namespace MyDMStore
             act.Click([this, c](auto&&, auto&&) { Ask(c); });
         }
         e.action = act;
-        return Draw(e);
+        return e;
     }
 
     fire_and_forget StoreWindow::Ask(JsonObject c)

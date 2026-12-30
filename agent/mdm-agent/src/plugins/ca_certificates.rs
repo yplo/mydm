@@ -36,19 +36,34 @@ pub struct CaCertificates;
 /// policy; its own setting type, so an admin's `desktop.ca_certificates@1` never replaces it.
 pub struct CodeSigningTrust;
 
+/// `windows.untrusted_certificates@1` (docs/design/untrusted-certificates.md): revoked CAs of
+/// MyDM in Windows' Untrusted Certificates, so Windows refuses what they signed or issued. Sent by
+/// the server in each group's Settings policy.
+pub struct UntrustedCertificates;
+
 struct Cert {
     name: String,
     der: Vec<u8>,
-    /// `Root`, `CA` or `TrustedPublisher` (Windows store names).
+    /// `Root`, `CA`, `TrustedPublisher` or `Disallowed` (Windows store names).
     store: &'static str,
 }
 
-fn parse(value: &Value) -> Result<Vec<Cert>, String> {
-    parse_with(value, false)
+/// What a setting type may put where.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    /// CAs into the trust stores.
+    Cas,
+    /// Also certificates for the Trusted Publishers store (they are not CAs).
+    Publishers,
+    /// CAs into Untrusted Certificates.
+    Untrusted,
 }
 
-/// `publishers`: certificates for the Trusted Publishers store are allowed (they are not CAs).
-fn parse_with(value: &Value, publishers: bool) -> Result<Vec<Cert>, String> {
+fn parse(value: &Value) -> Result<Vec<Cert>, String> {
+    parse_with(value, Kind::Cas)
+}
+
+fn parse_with(value: &Value, kind: Kind) -> Result<Vec<Cert>, String> {
     let mut out = vec![];
     for c in value["certificates"].as_array().into_iter().flatten() {
         let name = c["name"].as_str().unwrap_or_default().to_string();
@@ -72,9 +87,10 @@ fn parse_with(value: &Value, publishers: bool) -> Result<Vec<Cert>, String> {
         let (_, x) = x509_parser::parse_x509_certificate(&der)
             .map_err(|e| format!("{name}: not an X.509 certificate ({e})"))?;
         let store = match c["store"].as_str() {
+            _ if kind == Kind::Untrusted => "Disallowed",
             None | Some("root") => "Root",
             Some("intermediate") => "CA",
-            Some("trusted_publisher") if publishers => "TrustedPublisher",
+            Some("trusted_publisher") if kind == Kind::Publishers => "TrustedPublisher",
             Some(s) => return Err(format!("{name}: unknown store {s:?}")),
         };
         if store != "TrustedPublisher" && !x.is_ca() {
@@ -84,6 +100,10 @@ fn parse_with(value: &Value, publishers: bool) -> Result<Vec<Cert>, String> {
             return Err(format!(
                 "{name}: a trusted publisher is a signing certificate, not a CA"
             ));
+        }
+        // Windows would refuse everything of the organization.
+        if store == "Disallowed" && x.subject() == x.issuer() {
+            return Err(format!("{name}: a root CA is never blocked"));
         }
         out.push(Cert { name, der, store });
     }
@@ -243,8 +263,8 @@ fn apply_windows(sys: &dyn Sys, certs: &[Cert], prev: Option<&Value>) -> Applied
             .iter()
             .find(|h| h["thumb"] == t && h["store"] == c.store)
             .cloned();
-        // Whether the agent added it (so undo removes it) is decided the first time only.
-        let entry = before.unwrap_or_else(
+        // Whether the agent added it (so undo removes it): not when it was there the first time.
+        let mut entry = before.unwrap_or_else(
             || json!({"store": c.store, "thumb": t, "added": !present(sys, c.store, &t)}),
         );
         if !present(sys, c.store, &t) {
@@ -255,6 +275,8 @@ fn apply_windows(sys: &dyn Sys, certs: &[Cert], prev: Option<&Value>) -> Applied
                 match sys.run("certutil", &["-f", "-addstore", c.store, &file]) {
                     Ok(o) if o.ok() => {
                         changed = true;
+                        // Also one that another setting had added and taken out again.
+                        entry["added"] = json!(true);
                     }
                     Ok(o) => errors.push(format!("{}: certutil: {}", c.name, o.text())),
                     Err(e) => errors.push(format!("{}: certutil: {e}", c.name)),
@@ -329,16 +351,8 @@ impl Plugin for CaCertificates {
         }
     }
     fn remove(&self, sys: &dyn Sys, record: &Value) -> Result<(), String> {
-        if let Some(certs) = record["certs"].as_array() {
-            let errors: Vec<String> = certs
-                .iter()
-                .filter_map(|h| remove_one(sys, h).err())
-                .collect();
-            return if errors.is_empty() {
-                Ok(())
-            } else {
-                Err(errors.join("; "))
-            };
+        if record["certs"].is_array() {
+            return remove_windows(sys, record);
         }
         remove_linux(sys, record)
     }
@@ -355,23 +369,48 @@ impl Plugin for CodeSigningTrust {
         &[Platform::Windows]
     }
     fn apply(&self, sys: &dyn Sys, _id: &str, value: &Value, prev: Option<&Value>) -> Applied {
-        match parse_with(value, true) {
+        match parse_with(value, Kind::Publishers) {
             Ok(certs) => apply_windows(sys, &certs, prev),
             Err(e) => Applied::failed(e, prev.cloned()),
         }
     }
     fn remove(&self, sys: &dyn Sys, record: &Value) -> Result<(), String> {
-        let errors: Vec<String> = record["certs"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|h| remove_one(sys, h).err())
-            .collect();
-        if errors.is_empty() {
-            Ok(())
-        } else {
-            Err(errors.join("; "))
+        remove_windows(sys, record)
+    }
+}
+
+fn remove_windows(sys: &dyn Sys, record: &Value) -> Result<(), String> {
+    let errors: Vec<String> = record["certs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|h| remove_one(sys, h).err())
+        .collect();
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("; "))
+    }
+}
+
+impl Plugin for UntrustedCertificates {
+    fn name(&self) -> &'static str {
+        "windows.untrusted_certificates"
+    }
+    fn majors(&self) -> &'static [u32] {
+        &[1]
+    }
+    fn platforms(&self) -> &'static [Platform] {
+        &[Platform::Windows]
+    }
+    fn apply(&self, sys: &dyn Sys, _id: &str, value: &Value, prev: Option<&Value>) -> Applied {
+        match parse_with(value, Kind::Untrusted) {
+            Ok(certs) => apply_windows(sys, &certs, prev),
+            Err(e) => Applied::failed(e, prev.cloned()),
         }
+    }
+    fn remove(&self, sys: &dyn Sys, record: &Value) -> Result<(), String> {
+        remove_windows(sys, record)
     }
 }
 
@@ -389,6 +428,62 @@ mod tests {
         }
         let k = rcgen::KeyPair::generate().unwrap();
         p.self_signed(&k).unwrap().der().to_vec()
+    }
+
+    /// An intermediate CA, signed by a root of its own.
+    fn issued_ca(cn: &str, ca: bool) -> Vec<u8> {
+        let named = |cn: &str, ca: bool| {
+            let mut p = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+            p.distinguished_name.push(rcgen::DnType::CommonName, cn);
+            if ca {
+                p.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+            }
+            (p, rcgen::KeyPair::generate().unwrap())
+        };
+        let (root, root_key) = named("Root", true);
+        let root = rcgen::Issuer::new(root, root_key);
+        let (p, k) = named(cn, ca);
+        p.signed_by(&k, &root).unwrap().der().to_vec()
+    }
+
+    #[test]
+    fn a_blocked_ca_is_added_repaired_and_taken_out() {
+        let sys = FakeSys::new(Platform::Windows);
+        let (a, b) = (issued_ca("Old CA", true), issued_ca("Older CA", true));
+        let (ta, tb) = (thumb(&a), thumb(&b));
+        // Somebody else had put B there.
+        sys.answer(&format!("certutil -store Disallowed {ta}"), 1, "");
+        let r = UntrustedCertificates.apply(&sys, "default", &value(&[&a, &b]), None);
+        assert_eq!(r.state, SettingState::Applied, "{:?}", r.detail);
+        let added = |t: &str| {
+            let is = |c: &&String| c.contains("-addstore Disallowed") && c.contains(t);
+            sys.ran().iter().filter(is).count()
+        };
+        assert_eq!((added(&ta), added(&tb)), (1, 0));
+        // Still missing in the next round: added again.
+        let r = UntrustedCertificates.apply(&sys, "default", &value(&[&a, &b]), r.record.as_ref());
+        assert_eq!(added(&ta), 2);
+        // Allowed again: only the one the agent added goes.
+        sys.answer(&format!("certutil -store Disallowed {ta}"), 0, "");
+        UntrustedCertificates
+            .remove(&sys, &r.record.unwrap())
+            .unwrap();
+        let gone = |t: &str| {
+            sys.ran()
+                .contains(&format!("certutil -delstore Disallowed {t}"))
+        };
+        assert!(gone(&ta) && !gone(&tb), "{:?}", sys.ran());
+        assert_eq!(UntrustedCertificates.platforms(), &[Platform::Windows]);
+    }
+
+    #[test]
+    fn a_root_or_a_signing_certificate_is_never_blocked() {
+        let sys = FakeSys::new(Platform::Windows);
+        for bad in [ca_der("Root", true), issued_ca("Signer", false)] {
+            let r = UntrustedCertificates.apply(&sys, "default", &value(&[&bad]), None);
+            assert_eq!(r.state, SettingState::Failed);
+        }
+        assert!(sys.ran().is_empty());
     }
 
     fn value(ders: &[&[u8]]) -> Value {
@@ -581,5 +676,19 @@ mod tests {
             .ran()
             .iter()
             .any(|c| c.contains("-delstore") && c.contains(&tb)));
+    }
+
+    #[test]
+    fn a_certificate_put_back_is_the_agents_own() {
+        // Two settings hold the root; the one that added it lets go and takes it out, and the other
+        // one puts it back: it must also be able to take it out in the end.
+        let sys = FakeSys::new(Platform::Windows);
+        let a = ca_der("A", true);
+        let t = thumb(&a);
+        sys.answer("certutil -store Root", 1, "");
+        let held = json!({"certs": [{"store": "Root", "thumb": t, "added": false}]});
+        let r = CaCertificates.apply(&sys, "roots", &value(&[&a]), Some(&held));
+        assert_eq!(r.state, SettingState::Applied, "{:?}", r.detail);
+        assert_eq!(r.record.unwrap()["certs"][0]["added"], true);
     }
 }

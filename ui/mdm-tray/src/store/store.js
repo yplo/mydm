@@ -16,6 +16,10 @@ const t = (k, vars) => {
 const view = { query: "", category: null, filter: "all", offset: 0, unapproved: false, history: false };
 let timer = null;
 let lastStore = null;
+/** The app whose details are open: its key and the function that draws it. */
+let open = null;
+/** The category of the apps without one; no real category can have this name. */
+const NO_CATEGORY = "\u0001";
 /** The icon set the agent picked for this device (`store.icon_set`; older agents send none). */
 let iconSet = "";
 
@@ -54,6 +58,47 @@ function el(tag, cls, text) {
   if (cls) e.className = cls;
   if (text !== undefined && text !== null) e.textContent = text;
   return e;
+}
+
+// **Refresh** and **Sync now**: asks for a check for changes and follows it (mdm_ui_core::refresh).
+// `show` gets each change, the last one with the result.
+async function follow(show) {
+  let look = null;
+  try {
+    let r = await fetch("/api/check", { method: "POST", headers: { "X-MyDM-Store": "1" }, body: "{}" });
+    for (;;) {
+      if (!r.ok) return null;
+      look = await r.json();
+      show(look);
+      if (look.state !== "busy") return look;
+      await new Promise((f) => setTimeout(f, 500));
+      r = await fetch("/api/check");
+    }
+  } catch (_) {
+    return null; // the tray went away
+  }
+}
+
+let hideSaid = 0;
+
+function said(l) {
+  const p = $("said"), b = $("refresh");
+  const busy = l !== null && l.state === "busy";
+  b.disabled = busy;
+  b.textContent = (l && l.button) || t("Refresh");
+  b.classList.toggle("spins", busy);
+  p.classList.toggle("bad", l !== null && (l.state === "failed" || l.state === "refused"));
+  p.textContent = l === null ? "" : l.text;
+}
+
+// Refresh: the list comes again once the agent has read the policy, or whatever else came of it.
+async function check() {
+  banner(null);
+  clearTimeout(hideSaid);
+  const end = await follow(said);
+  if (end === null) said(null);
+  else if (end.state === "done") hideSaid = setTimeout(() => said(null), 10000);
+  load();
 }
 
 function banner(text, bad) {
@@ -111,7 +156,7 @@ function stateLine(a) {
     case "update_available":
       return [t("Installed {installed}, offered {version}", { installed: a.installed_version || "?", version: a.version || "?" }), "warn"];
     case "installing":
-      return [t("Installing…"), ""];
+      return [a.step.line, ""];
     case "failed":
       return [t("Failed: {reason}", { reason: failure(a) }) + (a.retry_waits ? " · " + t("Waiting to try again") : ""), "bad"];
     default:
@@ -127,14 +172,96 @@ function kindLabel(kind) {
 
 /** A category as shown: MyDM's own one is translated, an admin's isn't. */
 function categoryLabel(name) {
+  if (name === NO_CATEGORY) return t("No category");
   return name === "Windows updates" ? t("Windows updates") : name;
+}
+
+/** An app's name, which opens its details; a click anywhere else on the card does too. */
+function opens(li, x, key, draw) {
+  const name = el("p", "name");
+  const b = el("button", "open", x.name);
+  b.setAttribute("aria-haspopup", "dialog");
+  name.appendChild(b);
+  li.addEventListener("click", (e) => {
+    if (e.target.closest("button") && e.target !== b) return;
+    // Not after marking text.
+    if (e.target !== b && String(getSelection())) return;
+    showDetails(x, key, draw);
+  });
+  return name;
+}
+
+function showDetails(x, key, draw) {
+  const d = $("details");
+  open = { key, draw };
+  drawDetails(x);
+  d.onclose = () => { open = null; };
+  d.showModal();
+  d.scrollTo(0, 0);
+}
+
+/** `draw` gives the parts: the icon, the lines under the name, the state, the button and the facts. */
+function drawDetails(x) {
+  const p = open.draw(x);
+  $("details-standing").replaceChildren(...p.standing);
+  $("details-act").replaceChildren(...(p.action ? [p.action] : []));
+  // The text keeps its place and what is marked in it while an installation goes on.
+  const now = JSON.stringify([x.name, x.description, x.website, p.meta, p.facts]);
+  if (open.now === now) return;
+  open.now = now;
+  $("details-icon").replaceChildren(p.icon);
+  $("details-name").textContent = x.name;
+  $("details-meta").textContent = p.meta;
+  $("details-meta").hidden = !p.meta;
+  $("details-text").textContent = x.description || "";
+  $("details-text").hidden = !x.description;
+  const facts = [];
+  for (const [label, value] of p.facts) if (value) facts.push(el("dt", "", t(label)), el("dd", "", value));
+  if (/^https:\/\//.test(x.website || "")) {
+    const a = el("a", "", x.website);
+    a.href = x.website;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    const dd = el("dd");
+    dd.appendChild(a);
+    facts.push(el("dt", "", t("Website")), dd);
+  }
+  $("details-facts").replaceChildren(...facts);
+}
+
+/** How an app stands: its state in words, and a bar while it installs. */
+function standing(a) {
+  const [line, tone] = stateLine(a);
+  const out = [el("div", "state " + tone, line)];
+  if (a.state === "installing" && !a.restart) {
+    const bar = el("div", "bar");
+    const fill = el("span");
+    if (a.step.percent !== null) {
+      fill.style.width = a.step.percent + "%";
+    } else {
+      bar.classList.add("busy");
+    }
+    bar.appendChild(fill);
+    out.push(bar);
+  }
+  return out;
+}
+
+function appParts(a) {
+  return {
+    icon: iconFor(a),
+    meta: [a.publisher, kindLabel(a.kind)].filter(Boolean).join(" · "),
+    standing: standing(a),
+    action: appAction(a),
+    facts: [["Publisher", a.publisher], ["Category", categoryLabel(a.category)], ["Version", a.version || a.installed_version]],
+  };
 }
 
 function appCard(a) {
   const li = el("li", "app");
   li.appendChild(iconFor(a));
   const info = el("div", "info");
-  info.appendChild(el("p", "name", a.name));
+  info.appendChild(opens(li, a, a.id, appParts));
   const update = a.kind === "windows_update";
   const meta = [a.publisher, kindLabel(a.kind), update ? a.version : null].filter(Boolean).join(" · ");
   if (meta || a.category) {
@@ -146,22 +273,17 @@ function appCard(a) {
     info.appendChild(m);
   }
   if (a.description) info.appendChild(el("p", "desc", a.description));
-  const [line, tone] = stateLine(a);
-  info.appendChild(el("div", "state " + tone, line));
-  if (a.state === "installing" && !a.restart) {
-    const bar = el("div", "bar");
-    const fill = el("span");
-    const p = a.progress;
-    if (p && p.total_bytes && p.phase === "downloading") {
-      fill.style.width = Math.min(100, Math.round((100 * p.done_bytes) / p.total_bytes)) + "%";
-    } else {
-      bar.classList.add("busy");
-    }
-    bar.appendChild(fill);
-    info.appendChild(bar);
-  }
+  info.append(...standing(a));
   li.appendChild(info);
   const act = el("div", "act");
+  const b = appAction(a);
+  if (b) act.appendChild(b);
+  li.appendChild(act);
+  return li;
+}
+
+/** The button of an app, or nothing. */
+function appAction(a) {
   let label = null;
   // The organization installs required apps by itself: nothing to press.
   if (a.required) label = null;
@@ -180,18 +302,19 @@ function appCard(a) {
       }
       load();
     };
-    act.appendChild(b);
-  } else if (a.restart) {
+    return b;
+  }
+  if (a.restart) {
     const b = iconButton("primary", t("Restart now"), "update");
     b.onclick = restart;
-    act.appendChild(b);
-  } else if (a.state === "installing" && !a.required) {
-    const b = el("button", "primary", t("Installing…"));
-    b.disabled = true;
-    act.appendChild(b);
+    return b;
   }
-  li.appendChild(act);
-  return li;
+  if (a.state === "installing" && !a.required) {
+    const b = el("button", "primary", a.step.button);
+    b.disabled = true;
+    return b;
+  }
+  return null;
 }
 
 // The person says yes first, and once more when somebody else is signed in too.
@@ -211,27 +334,55 @@ async function restart() {
   }
 }
 
+/** Where a request for an unapproved app stands, and IT's answer. */
+function requestLines(c) {
+  const r = c.request;
+  if (!r) return [];
+  const words = { pending: [t("Requested"), "warn"], approved: [t("Approved, being prepared"), "ok"], denied: [t("Denied"), "bad"] }[r.state] || [r.state, ""];
+  const out = [el("div", "state " + words[1], words[0])];
+  if (r.note) out.push(el("div", "state", t("Note from IT: {note}", { note: r.note })));
+  return out;
+}
+
+function requestButton(c) {
+  if (c.request && c.request.state !== "denied") return null;
+  const b = iconButton("ghost", t("Request"), "request");
+  b.onclick = () => {
+    $("details").close();
+    ask(c);
+  };
+  return b;
+}
+
+function catalogMeta(c) {
+  return [c.publisher, c.version, c.source ? t("From {source}", { source: c.source }) : null].filter(Boolean).join(" · ");
+}
+
+const catalogKey = (c) => c.feed_id + "/" + c.package_id;
+
+function catalogParts(c) {
+  return {
+    icon: catalogIcon(c),
+    meta: catalogMeta(c),
+    standing: requestLines(c),
+    action: requestButton(c),
+    facts: [["Publisher", c.publisher], ["Version", c.version], ["Source", c.source]],
+  };
+}
+
 function catalogCard(c) {
   const li = el("li", "app");
   li.appendChild(catalogIcon(c));
   const info = el("div", "info");
-  info.appendChild(el("p", "name", c.name));
-  const meta = [c.publisher, c.version, c.source ? t("From {source}", { source: c.source }) : null].filter(Boolean).join(" · ");
+  info.appendChild(opens(li, c, catalogKey(c), catalogParts));
+  const meta = catalogMeta(c);
   if (meta) info.appendChild(el("p", "meta", meta));
   if (c.description) info.appendChild(el("p", "desc", c.description));
-  const r = c.request;
-  if (r) {
-    const words = { pending: [t("Requested"), "warn"], approved: [t("Approved, being prepared"), "ok"], denied: [t("Denied"), "bad"] }[r.state] || [r.state, ""];
-    info.appendChild(el("div", "state " + words[1], words[0]));
-    if (r.note) info.appendChild(el("div", "state", t("Note from IT: {note}", { note: r.note })));
-  }
+  info.append(...requestLines(c));
   li.appendChild(info);
   const act = el("div", "act");
-  if (!r || r.state === "denied") {
-    const b = iconButton("ghost", t("Request"), "request");
-    b.onclick = () => ask(c);
-    act.appendChild(b);
-  }
+  const b = requestButton(c);
+  if (b) act.appendChild(b);
   li.appendChild(act);
   return li;
 }
@@ -373,7 +524,9 @@ function drawSide(p) {
   }));
   const cats = $("cats");
   cats.replaceChildren();
-  const list = (p && p.categories) || [];
+  const list = [...((p && p.categories) || [])];
+  // Last: the apps without a category, so that the numbers add up.
+  if (p && p.uncategorized !== undefined) list.push({ name: NO_CATEGORY, count: p.uncategorized });
   $("cat-head").hidden = list.length === 0;
   if (list.length) {
     cats.appendChild(navItem(t("All categories"), null, !view.category && !view.history, () => { view.category = null; view.history = false; view.offset = 0; load(); }));
@@ -398,7 +551,10 @@ function pager(total) {
   $("next").disabled = to >= total;
 }
 
-async function load() {
+// What the list was drawn from: a look by itself (`quiet`) draws again only when it changed.
+let seen = "";
+
+async function load(quiet = false) {
   clearTimeout(timer);
   let p;
   try {
@@ -407,13 +563,34 @@ async function load() {
     banner(t("The store can't reach the MyDM agent."), true);
     return;
   }
+  // The agent may just be starting again: what is shown stays.
+  if (p.error && quiet && p.error.code === "unreachable") {
+    timer = setTimeout(() => load(true), 5000);
+    return;
+  }
   if (p.error) {
     banner(p.error.code === "unavailable" && /turned off/.test(p.error.message) ? t("The app store is turned off on this device.") : p.error.message, true);
     drawSide(null);
     return;
   }
+  // Shortly while something installs, so the bars move, else now and then: an install can also
+  // start elsewhere (a required app, the tray).
+  const again = () => {
+    const busy = p.store.apps.some((a) => a.state === "installing" && !a.restart);
+    timer = setTimeout(() => load(true), busy ? 1000 : 5000);
+  };
+  const now = JSON.stringify(p.store);
+  if (quiet && now === seen) return again();
+  seen = now;
   lastStore = p.store;
   iconSet = (p.store && p.store.icon_set) || "";
+  // The chosen category went with its last app: back to all of them.
+  const named = (c) => c.name.toLowerCase() === view.category.toLowerCase();
+  if (view.category && !(view.category === NO_CATEGORY ? p.store.uncategorized !== undefined : p.store.categories.some(named))) {
+    view.category = null;
+    view.offset = 0;
+    return load();
+  }
   drawSide(p.store);
   const apps = $("apps");
   const empty = $("empty");
@@ -439,6 +616,8 @@ async function load() {
     }
     const items = c.catalog.items || [];
     apps.replaceChildren(...items.map(catalogCard));
+    const now = open && items.find((c) => catalogKey(c) === open.key);
+    if (now) drawDetails(now);
     empty.hidden = items.length > 0;
     empty.textContent = t("No apps match.");
     pager(c.catalog.total);
@@ -448,11 +627,12 @@ async function load() {
   $("section-note").hidden = true;
   const s = p.store;
   apps.replaceChildren(...s.apps.map(appCard));
+  const shown = open && s.apps.find((a) => a.id === open.key);
+  if (shown) drawDetails(shown);
   empty.hidden = s.apps.length > 0;
   empty.textContent = s.counts.all === 0 && !view.query && !view.category ? t("Your organization hasn't offered any apps yet.") : t("No apps match.");
   pager(s.total);
-  // Installs in progress: look again shortly so the bars move.
-  if (s.apps.some((a) => a.state === "installing" && !a.restart)) timer = setTimeout(load, 2000);
+  again();
 }
 
 async function start() {
@@ -492,7 +672,8 @@ async function start() {
   });
   $("prev").onclick = () => { view.offset = Math.max(0, view.offset - PAGE); load(); main.scrollTo(0, 0); };
   $("next").onclick = () => { view.offset += PAGE; load(); document.querySelector("main").scrollTo(0, 0); };
-  $("refresh").onclick = () => { banner(null); load(); };
+  $("details-close").onclick = () => $("details").close();
+  $("refresh").onclick = check;
   // Lab screenshots and links: ?q=, ?filter=, ?unapproved=1, ?history=1
   const u = new URLSearchParams(location.search);
   if (u.get("q")) { view.query = u.get("q"); $("search").value = view.query; }

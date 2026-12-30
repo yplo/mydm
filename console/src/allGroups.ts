@@ -47,3 +47,18 @@ export function changesOf(s: AllGroupsState, f: AllGroupsForm): Record<string, u
 export function lockedPolicies(list: OnEveryGroup[] | undefined): Set<string> {
   return new Set((list ?? []).filter((p) => !p.excepted).map((p) => p.policy_id));
 }
+
+/** The entry "Every device group" in the list of device groups; no group's id. */
+export const EVERY_GROUP = "*";
+
+/** Why a policy can't go to user groups, as the server decides it (`user_groups.rs` `check`), so the
+ * card says it before anybody picks a group. `null`: it can. */
+export type UserGroupBlock = { why: "default" } | { why: "every" } | { why: "device-groups"; names: string[] } | { why: "settings"; types: string[] };
+
+export function userGroupBlock(p: { defaultPolicy: boolean; onEvery: boolean; deviceGroups: string[]; settingTypes: string[]; deviceOnly: (type: string) => boolean }): UserGroupBlock | null {
+  if (p.defaultPolicy) return { why: "default" };
+  const types = [...new Set(p.settingTypes)].filter(p.deviceOnly).sort();
+  if (types.length) return { why: "settings", types };
+  if (p.onEvery) return { why: "every" };
+  return p.deviceGroups.length ? { why: "device-groups", names: p.deviceGroups } : null;
+}

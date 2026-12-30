@@ -7,13 +7,15 @@
 // /api/v1/edges (mdm-api/src/sites.rs). Below them, remote staging machines (stagingMachines.tsx).
 
 import { useState } from "react";
-import { Copy, KeyRound, MapPin, Plus, RefreshCw, Server, Trash2 } from "lucide-react";
+import { KeyRound, MapPin, Plus, RefreshCw, Server, Trash2 } from "lucide-react";
 import { api, type Group } from "./api";
 import { useLoad } from "./pages";
 import { formatBytes } from "./readable";
 import { Empty, Note, Section, Status } from "./ui";
 import { fmtDateTime, t } from "./i18n";
 import { StagingMachines } from "./stagingMachines";
+import { CopyButton } from "./copy";
+import { Copyable } from "./copyField";
 
 interface Edge {
   id: string;
@@ -64,9 +66,7 @@ function JoinToken({ token, expires }: { token: string; expires?: string | null 
       })}
       <div className="row">
         <code className="mono">{token}</code>
-        <button className="secondary" onClick={() => void navigator.clipboard?.writeText(token)}>
-          <Copy size={14} /> {t("Copy")}
-        </button>
+        <CopyButton text={token} />
       </div>
     </Note>
   );
@@ -160,7 +160,9 @@ function SiteCard({ site, groups, canManage, reload }: { site: Site; groups: Gro
               <tr key={e.id}>
                 <td>{e.name}</td>
                 <td>
-                  <code>{e.url}</code>
+                  <code>
+                    <Copyable quiet="touch" value={e.url} what={t("Address")} />
+                  </code>
                 </td>
                 <td>
                   <Status value={e.status} label={e.status === "pending" ? t("Waiting to join") : e.status === "active" ? (e.report.wan_ok === false ? t("Server unreachable") : t("Active")) : t("Revoked")} />

@@ -1,0 +1,141 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/linux.container_update@1",
+  "title": "Container image updates",
+  "description": "Moves a container that Docker or Podman runs on the device to the approved image of a tracked image, and keeps everything else about it: name, volumes, networks, ports and restart rule. Make it with Manage on the device's Containers section. One setting id per container. The image comes from MyDM's content store, never from a registry.",
+  "x-category": "Apps",
+  "x-platforms": [
+    "linux"
+  ],
+  "x-impact": "The container is stopped and made again from the new image; it is away for a few seconds. When it isn't healthy in time, the old container comes back. Nothing is made where the container isn't, and dropping the setting leaves the container running as it is.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android"
+  },
+  "type": "object",
+  "required": [
+    "engine",
+    "name",
+    "image"
+  ],
+  "properties": {
+    "engine": {
+      "type": "string",
+      "enum": [
+        "docker",
+        "podman"
+      ],
+      "title": "Engine",
+      "x-enum-descriptions": {
+        "docker": "Docker",
+        "podman": "Podman (as root)"
+      }
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+      "title": "Container name",
+      "description": "As the device's Containers section names it."
+    },
+    "image": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500,
+      "title": "Image",
+      "description": "The image as the container names it now, e.g. nginx:1.27-alpine. The new image goes by the same name with the approved tag."
+    },
+    "mdm": {
+      "type": "object",
+      "title": "Image file",
+      "description": "The approved image in the content store. Filled in by rollouts.",
+      "properties": {
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "SHA-256",
+          "x-from-app": true
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "title": "Size in bytes",
+          "x-from-app": true
+        },
+        "image_id": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Image ID",
+          "description": "What the device calls the image once it is loaded.",
+          "x-from-app": true
+        },
+        "tag": {
+          "type": "string",
+          "maxLength": 128,
+          "title": "Tag",
+          "x-from-app": true
+        },
+        "platform": {
+          "type": "string",
+          "maxLength": 40,
+          "title": "Platform",
+          "x-from-app": true
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Registry digest",
+          "x-from-app": true
+        },
+        "version": {
+          "type": "string",
+          "maxLength": 200,
+          "title": "Version",
+          "x-from-app": true
+        },
+        "app_id": {
+          "type": "string",
+          "format": "uuid",
+          "title": "Catalog app",
+          "description": "The tracked image this comes from; rollouts of new approved versions replace the image fields."
+        }
+      }
+    },
+    "health_seconds": {
+      "type": "integer",
+      "minimum": 10,
+      "maximum": 300,
+      "default": 60,
+      "x-unit": "seconds",
+      "title": "Time to prove healthy",
+      "description": "The new container must pass its health check, or keep running without a restart, this long. Otherwise the old one comes back. The agent waits this long in its round."
+    },
+    "keep_old_image": {
+      "type": "boolean",
+      "default": true,
+      "x-editor": "tick",
+      "title": "Keep the old image",
+      "description": "So the container can go back to it later without a download."
+    },
+    "edit_compose": {
+      "type": "boolean",
+      "default": false,
+      "x-editor": "tick",
+      "title": "Change the tag in the Compose file",
+      "description": "For a Compose service that names a fixed version: the agent changes only the tag in its image line, keeps a copy of the file and puts it back when the update fails. Off: such a service only shows the update. A Compose file kept in Git is better changed there."
+    },
+    "allow_downgrade": {
+      "type": "boolean",
+      "default": false,
+      "title": "Go back to an older version",
+      "description": "Set by a rollback. Off: a container that runs a newer version is left alone."
+    },
+    "attempt": {
+      "type": "integer",
+      "minimum": 0,
+      "default": 0,
+      "title": "Attempt",
+      "description": "Count this up to try an update again that failed."
+    }
+  },
+  "x-merge": []
+}

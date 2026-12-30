@@ -25,6 +25,7 @@ import { t } from "./i18n";
 import { inCategory, templateCategories, templateCategoryLabel } from "./templateCategories";
 import { againPicked, type GroupDifference, type Template, type TemplateApp, type TemplateSummary } from "./ownTemplates";
 import { licensingLabel, StartTemplate, TemplateEditor, TemplateGroups, type Editing } from "./ownTemplatesView";
+import { useKept } from "./place";
 
 interface Outcome {
   key: string;
@@ -75,8 +76,11 @@ function outcomeLabel(r: string): [string, string] {
 export function AppTemplates({ onApplied }: { onApplied: () => void }) {
   const [list, err, reload] = useLoad<TemplateSummary[]>("/app-templates");
   const [groups] = useLoad<Group[]>("/device-groups");
-  const [sel, setSel] = useState<string | null>(null);
-  const [category, setCategory] = useState("");
+  const [selKept, setSelKept] = useKept("appTemplates.open", "");
+  // A template that was deleted since is not open.
+  const sel = selKept && list?.some((x) => x.id === selKept) ? selKept : null;
+  const setSel = (id: string | null) => setSelKept(id ?? "");
+  const [category, setCategory] = useKept("appTemplates.category", "");
   const [tpl, setTpl] = useState<Template | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [group, setGroup] = useState("");

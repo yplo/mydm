@@ -6,7 +6,6 @@
   "No settings from your organization yet": "No settings from your organisation yet",
   "Re-enrollment needed": "Re-enrolment needed",
   "Source code and license on GitHub": "Source code and licence on GitHub",
-  "Syncing with your organization…": "Syncing with your organisation…",
   "This device meets your organization's policy": "This device meets your organisation's policy",
   "This device was out of contact for too long to reconnect by itself. Your settings stay in force. Ask your IT department to enroll it again.": "This device was out of contact for too long to reconnect by itself. Your settings stay in force. Ask your IT department to enrol it again.",
   "This screensaver is set by your organization and has no options.": "This screensaver is set by your organisation and has no options.",
@@ -23,5 +22,7 @@
   "{name} isn't on your organization's list of allowed apps.": "{name} isn't on your organisation's list of allowed apps.",
   "This device has not reached your organization since {date}. Connect it to the internet, or ask your IT department. Your settings stay in force.": "This device has not reached your organisation since {date}. Connect it to the internet, or ask your IT department. Your settings stay in force.",
   "Everything your organization set up is in place": "Everything your organisation set up is in place",
-  "Managed by your organization": "Managed by your organisation"
+  "Managed by your organization": "Managed by your organisation",
+  "Your organization has turned this off here. MyDM checks for changes by itself.": "Your organisation has turned this off here. MyDM checks for changes by itself.",
+  "Reading your organization's settings and apps…": "Reading your organisation's settings and apps…"
 }

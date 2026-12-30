@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // The steps of an app's way onto a device as the API answers them, and their words.
-import { t } from "./i18n";
+import { t, tn } from "./i18n";
 
 export type Signer = "unsigned" | { by: string } | null;
 
@@ -37,6 +37,70 @@ export interface Chain {
   policy?: { id: string; name: string; version: number; published_by: string; published_at: string; deleted: boolean } | null;
   package?: { sha256: string; filename?: string | null; size: number } | null;
   trace: Trace;
+}
+
+/** In what a path isn't like the most common one. */
+export interface PathDifference {
+  kind: string;
+  programs?: { path: string; change: string }[];
+  programs_total?: number;
+}
+
+/** One way of an app onto devices: an entry of `GET /apps/{id}/provenance/paths`. */
+export interface AppPath extends Omit<Chain, "device_id" | "hostname"> {
+  key: string;
+  devices: number;
+  only_device?: { device_id: string; hostname?: string | null } | null;
+  first_installed_at?: string | null;
+  last_installed_at?: string | null;
+  most_common: boolean;
+  missing: string[];
+  differs: PathDifference[];
+}
+
+export interface AppPaths {
+  items: AppPath[];
+  total: number;
+  devices: number;
+}
+
+/** What makes a path another one than the most common, in words. */
+export function pathDifferences(p: AppPath): string[] {
+  return p.differs.flatMap((d) => {
+    switch (d.kind) {
+      case "feed":
+        return p.feed ? t("From the feed {name}", { name: p.feed.feed_name }) : t("Uploaded or added by hand");
+      case "policy":
+        return t("Policy {name}, version {version}", { name: p.policy?.name ?? "—", version: p.policy?.version ?? "—" });
+      case "policy_version":
+        return t("Policy version {version}", { version: p.policy?.version ?? "—" });
+      case "version":
+        return t("Version {version}", { version: p.trace.version ?? "—" });
+      case "installer":
+        return t("Another installer");
+      case "updated":
+        return p.trace.first ? t("Updated outside MyDM") : t("Not updated outside MyDM");
+      case "programs": {
+        const named = (d.programs ?? []).map((x) => {
+          const name = programName(x.path);
+          if (x.change === "changed") return t("{name} has another hash", { name });
+          return x.change === "missing" ? t("{name} is missing", { name }) : t("{name} is extra", { name });
+        });
+        const more = (d.programs_total ?? named.length) - named.length;
+        return more > 0 ? [...named, tn(more, "{n} more program differs", "{n} more programs differ")] : named;
+      }
+      default:
+        return [];
+    }
+  });
+}
+
+/** The steps nobody reported, in words. */
+export function pathMissing(p: AppPath): string {
+  if (!p.traced) return t("The agent on these devices doesn't report how the app got there");
+  const names: Record<string, string> = { feed: t("Feed"), policy: t("Policy"), installer: t("Installer"), programs: t("Programs") };
+  const steps = p.missing.map((m) => names[m]).filter(Boolean);
+  return steps.length ? t("Not known: {steps}", { steps: steps.join(", ") }) : "";
 }
 
 /** How the app was installed, in words. */

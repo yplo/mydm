@@ -10,6 +10,7 @@ use mdm_core::app_control::{BlockedItem, BlockedList, UserStyle};
 use mdm_core::local::{AdminAccess, Compliance, Status, StoreState, UpdatePrompt};
 use mdm_core::removal::{RemovalStatus, RequestState};
 use mdm_ui_core::i18n::{tr, trf};
+use mdm_ui_core::refresh::{Check, Look};
 use mdm_ui_core::{prompt, text, Client};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
@@ -77,6 +78,9 @@ pub enum Event {
         body: String,
         warning: bool,
     },
+    /// How the check goes that the person started from the menu: one notification, updated in
+    /// place. Rounds the agent starts by itself send none.
+    Check(Look),
     /// A message from IT (contract §60): shown as a notification that stays until it is read.
     Message {
         /// Windows: the toast's tag, so the same message replaces its own toast.
@@ -106,17 +110,12 @@ const ADMIN_EVERY: Duration = Duration::from_secs(30);
 /// How often the person is reminded of a program only its maker's tool can remove.
 const TOOLS_EVERY: Duration = Duration::from_secs(24 * 3600);
 
-/// A sync the user asked for, and what the status looked like then.
-struct Asked {
-    at: Instant,
-    last_sync: Option<DateTime<Utc>>,
-}
-
 pub fn run(cmds: Receiver<Cmd>, emit: impl Fn(Event)) {
     let mut client: Option<Client> = None;
     let mut last: Option<Status> = None;
     let mut first = true;
-    let mut asked: Option<Asked> = None;
+    // The check the person started from the menu, and what was last said about it.
+    let mut asked: Option<(Check, Option<Look>)> = None;
     let mut admin: Option<AdminAccess> = None;
     let mut admin_at: Option<Instant> = None;
     let mut installing_asked = false;
@@ -259,9 +258,20 @@ pub fn run(cmds: Receiver<Cmd>, emit: impl Fn(Event)) {
         }
         let sso = crate::sso::version();
         if first || differs(&last, &now) || std::mem::replace(&mut sso_shown, sso) != sso {
-            notify_changes(last.as_ref(), now.as_ref(), &mut asked, &emit);
+            notify_changes(last.as_ref(), now.as_ref(), asked.is_some(), &emit);
             emit(Event::Status(now.clone().map(Box::new)));
             first = false;
+        }
+        if let Some((check, said)) = asked.as_mut() {
+            let l = check.look(now.as_ref(), Utc::now());
+            let over = !l.busy();
+            if said.as_ref() != Some(&l) {
+                emit(Event::Check(l.clone()));
+                *said = Some(l);
+            }
+            if over {
+                asked = None;
+            }
         }
         // The troubleshooter the person started has a new report: say what it found.
         if let Some((at, before)) = netcheck_asked {
@@ -324,25 +334,14 @@ pub fn run(cmds: Receiver<Cmd>, emit: impl Fn(Event)) {
                     .as_mut()
                     .ok_or_else(|| anyhow::anyhow!("{}", tr("the MyDM agent isn't running")))
                     .and_then(|c| c.sync_now());
-                match r {
-                    Ok(a) if a.started => {
-                        asked = Some(Asked {
-                            at: Instant::now(),
-                            last_sync: last.as_ref().and_then(|s| s.last_sync),
-                        })
-                    }
-                    Ok(a) => emit(Event::Notify {
-                        title: tr("Sync not started"),
-                        body: a.detail.unwrap_or_default(),
-                        warning: false,
-                    }),
+                match r.map(|a| Check::new(&a, last.as_ref(), Utc::now())) {
+                    // Pressed again meanwhile: the same check goes on.
+                    Ok(Ok(check)) => asked = Some((check, asked.take().and_then(|a| a.1))),
+                    Ok(Err(refused)) => emit(Event::Check(refused)),
                     Err(e) => {
+                        eprintln!("mydm-tray: {e:#}");
                         client = None;
-                        emit(Event::Notify {
-                            title: tr("Sync not started"),
-                            body: format!("{e:#}"),
-                            warning: true,
-                        })
+                        emit(Event::Check(Look::gone()));
                     }
                 }
             }
@@ -544,12 +543,6 @@ pub fn run(cmds: Receiver<Cmd>, emit: impl Fn(Event)) {
             Ok(Cmd::Quit) | Err(RecvTimeoutError::Disconnected) => return,
             Err(RecvTimeoutError::Timeout) => {}
         }
-        if asked
-            .as_ref()
-            .is_some_and(|a| a.at.elapsed() > Duration::from_secs(180))
-        {
-            asked = None;
-        }
     }
 }
 
@@ -647,13 +640,16 @@ fn removal_news(
 fn notify_changes(
     before: Option<&Status>,
     now: Option<&Status>,
-    asked: &mut Option<Asked>,
+    // The person just started a check: its notification says this.
+    asked: bool,
     emit: &impl Fn(Event),
 ) {
     let Some(now) = now else { return };
     // Out of contact for too long: told when it happens, and again at the next sign-in.
-    if now.reenrollment_needed.is_some() && before.is_none_or(|b| b.reenrollment_needed.is_none()) {
-        *asked = None; // says more than "Sync finished"
+    if !asked
+        && now.reenrollment_needed.is_some()
+        && before.is_none_or(|b| b.reenrollment_needed.is_none())
+    {
         emit(Event::Notify {
             title: tr("Re-enrollment needed"),
             body: text::reenroll_body(),
@@ -662,7 +658,6 @@ fn notify_changes(
     }
     if before.is_none_or(|b| b.no_contact_since.is_none()) {
         if let Some(body) = text::no_contact_body(now) {
-            *asked = None;
             emit(Event::Notify {
                 title: tr("No contact for a long time"),
                 body,
@@ -739,25 +734,6 @@ fn notify_changes(
                 }),
                 _ => {}
             }
-        }
-    }
-    // The round the user asked for finished.
-    if let Some(a) = asked {
-        let finished = !now.syncing && (now.last_sync != a.last_sync || now.last_error.is_some());
-        if finished {
-            *asked = None;
-            let (head, tone) = text::headline(Some(now));
-            let body = match &now.last_error {
-                _ if now.reenrollment_needed.is_some() => text::reenroll_body(),
-                Some(_) => tr("Can't reach the server right now. Your settings stay enforced and the agent keeps trying."),
-                None => head,
-            };
-            emit(Event::Notify {
-                title: tr("Sync finished"),
-                body,
-                warning: tone == text::Tone::Attention || now.last_error.is_some(),
-            });
-            return;
         }
     }
     // Became non-compliant.

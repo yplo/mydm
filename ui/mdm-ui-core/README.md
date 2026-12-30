@@ -38,6 +38,8 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `lib.rs` | Client core shared by the MyDM user apps (tray now; the company portal apps later): connects to the agent service's local socket and speaks `agent_local@1` (`mdm_core::local`), plus the plain-language text every front end shows (PLAN.md, … |
 | `menu.rs` | The tray menu as data, built once here so every desktop shows the same entries in the same order: Windows (notification area), KDE Plasma, GNOME (AppIndicator), Xfce and the others that host a StatusNotifierItem. |
 | `prompt.rs` | What the tray says before updates close an app or the computer restarts, and when it says it again (docs/design/progress-and-notifications-on-devices.md, "Build spec: install prompts on Windows and Linux"; contract §56.6). |
+| `refresh.rs` | A check for changes that somebody asked for: **Refresh** in the stores, **Sync now** in the MyDM window and the tray (docs/design/progress-and-notifications-on-devices.md, "A check somebody asked for"). [`Check`] follows the agent's round … |
+| `step.rs` | What an install does now, in words and as a bar (docs/design/ progress-and-notifications-on-devices.md, "The step of an install"). |
 | `store.rs` | Text of the full-screen app store (PLAN.md, "Optional settings view and app store (Windows and Linux)"; `mdm_core::store`). |
 | `text.rs` | What the user apps say, the same on every desktop: headlines, states, times. |
 | `view.rs` | How a list of apps is shown: large icons, tiles, a list or details, as File Explorer's View menu has them. |

@@ -574,14 +574,18 @@
     "type": "object",
     "properties": {
      "username": {
-      "type": "string"
+      "type": "string",
+      "description": "May be left out with `emergency`."
      },
      "password": {
       "type": "string"
+     },
+     "emergency": {
+      "type": "boolean",
+      "description": "Sign in with the emergency account's password alone, whatever the account is called."
      }
     },
     "required": [
-     "username",
      "password"
     ]
    },

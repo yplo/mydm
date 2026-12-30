@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 import { DeviceHelmApps } from "./helmApps";
+import { DeviceContainerImages } from "./containerImages";
 import { oneLinerRows, unsignedState, type OneLinerCommands, type WindowsAgent } from "./oneLiners";
 import { UnsignedAgentNote } from "./unsignedAgent";
 import { deviceFilterQuery, devicesHref, filterChips, filtered, parseDeviceFilter, PLATFORMS, SEEN, seenLabel, stateLabel, STATES, type DeviceFilter } from "./deviceFilters";
@@ -22,7 +23,6 @@ import {
   CircleCheck,
   CircleX,
   Clock,
-  Copy,
   RotateCcw,
   Route,
   Cpu,
@@ -55,6 +55,7 @@ import {
   RefreshCw,
   Save,
   Search,
+  Radar,
   ShieldBan,
   ShieldCheck,
   SlidersHorizontal,
@@ -66,6 +67,7 @@ import {
   Unlink,
   Upload,
   Usb,
+  Users,
   UserCog,
   Wifi,
   X,
@@ -73,7 +75,7 @@ import {
   FileWarning,
 } from "lucide-react";
 import { lockedPolicies, type OnEveryGroup } from "./allGroups";
-import { PolicyDeviceGroups } from "./allGroupsSection";
+import { PolicyGroupCards } from "./allGroupsSection";
 import { api, ApiError, type Command, type Device, type DeviceCounts, type Group, type Policy, type PolicyDraft, type PolicyStack, type PolicyTemplate, type PolicyTemplateSummary, type Report, type Setting, type SettingType, type SigningKey } from "./api";
 import { appIdOf, FromApp, initialValue, prune, SchemaField, type Json } from "./schemaForm";
 import { INSTALLER, MSI_SCOPE, type PkgInfo, withImportOptions } from "./desktopApps";
@@ -100,6 +102,7 @@ import { DeviceRemovalRequest } from "./removalRequests";
 import { DeviceLocation } from "./location";
 import { ReconnectNotice } from "./reconnect";
 import { RansomwareIncidents } from "./ransomware";
+import { DevicePorts } from "./ports";
 import { DeviceDriverStore, DriverCleanupInfo } from "./driverStoreView";
 import { DeviceUsb } from "./usbDevices";
 import { downloadsLine, heldText, type DownloadsSection } from "./downloads";
@@ -122,14 +125,19 @@ import { usePackageJob } from "./packageJobs";
 import { PackageIcon } from "./appIcon";
 import { type AppRef } from "./trackedAs";
 import { EffectivePolicyView } from "./effectivePolicyView";
-import { appModeLabel, appOfSetting, inPolicyLabel, PolicyApps, PolicyGroups, WaitingAppRow, waitingApps, waitingCounts } from "./policyApps";
-import { PolicyAppRow } from "./policyAppRow";
+import { appOfSetting, waitingApps, waitingCounts } from "./policyApps";
+import { madeChoices, unconfirmed } from "./appChoices";
+import { OPEN_ENTRY, PolicyList, type Entry } from "./policyList";
 import type { CatalogApp } from "./apps";
 import { GroupPacing } from "./groupPacing";
 import { OTHER, SettingPicker } from "./settingPicker";
 import { PolicyReadiness } from "./readinessView";
 import { SearchProgress, useSearch } from "./feedSearch";
 import { UnsignedItems, type UnsignedItem } from "./unsignedItems";
+import { CopyButton } from "./copy";
+import { Copyable } from "./copyField";
+import { publishState, reasonText, stackKey, type Unpublished } from "./publishState";
+import { useKept, useKeptOffset, useKeptPart, useKeptText } from "./place";
 
 /** The note on MyDM's roots policy (`root_policy`). */
 const ROOT_POLICY_NOTE = () =>
@@ -169,9 +177,16 @@ export function useServerPage<T, P extends { items: T[]; total?: number } = { it
 ): { data: P | null; rows: T[] | undefined; err: string | null; reload: () => void; pager: ReactNode } {
   const [limit, setLimit] = usePageSize(list);
   // The offset belongs to the path it was chosen for, so another search never asks for an old page.
-  const [at, setAt] = useState({ path, offset: 0 });
-  const offset = at.path === path ? at.offset : 0;
-  const setOffset = (o: number) => setAt({ path, offset: o });
+  const [kept, setOffset] = useKeptOffset(list, limit);
+  const [of, setOf] = useState(path);
+  const same = of === path || of === null;
+  const offset = same ? kept : 0;
+  useEffect(() => {
+    if (of === path) return;
+    if (!same) setOffset(0);
+    setOf(path);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [path]);
   const [data, err, reload] = useLoad<P>(path && `${path}${path.includes("?") ? "&" : "?"}limit=${limit}&offset=${offset}`);
   const rows = data?.items;
   const all = data ? (total(data) ?? offset + data.items.length) : 0;
@@ -226,10 +241,10 @@ function NarrowStat({ filter, add, ...stat }: { filter: DeviceFilter; add: Devic
 }
 
 /** The device list. Its filters live in the address (`deviceFilters.ts`), so the home page's
- * tiles open it filtered, and reload and Back keep the filter; the search stays on the page. */
+ * tiles open it filtered, and reload and Back keep the filter; the search is kept beside it (`place.ts`). */
 export function Devices({ go, route = "devices" }: { go: Go; route?: string }) {
-  const [q, setQ] = useState("");
-  const [search, setSearch] = useState("");
+  const [q, setQ] = useKeptText("devices");
+  const [search, setSearch] = useState(q.trim());
   const filter = parseDeviceFilter(route);
   const setFilter = (f: DeviceFilter) => go(devicesHref(f).slice(2));
   useEffect(() => {
@@ -361,9 +376,11 @@ export function Devices({ go, route = "devices" }: { go: Go; route?: string }) {
                       <PlatformIcon platform={d.platform} size={18} />
                       <div>
                         <strong>
-                          <ObjLink kind="device" id={d.id}>
-                            {d.hostname ?? d.id.slice(0, 8)}
-                          </ObjLink>
+                          <Copyable quiet value={d.hostname} what={t("Host name")}>
+                            <ObjLink kind="device" id={d.id}>
+                              {d.hostname ?? d.id.slice(0, 8)}
+                            </ObjLink>
+                          </Copyable>
                         </strong>
                         <div className="muted small-text">
                           {osName(d)}
@@ -372,14 +389,20 @@ export function Devices({ go, route = "devices" }: { go: Go; route?: string }) {
                     </div>
                   </td>
                   <td className="mono small-text">
-                    {d.serial ?? "—"}
-                    {d.asset_tag && <div>{d.asset_tag}</div>}
+                    <Copyable quiet value={d.serial} what={t("Serial number")} />
+                    {d.asset_tag && (
+                      <div>
+                        <Copyable quiet value={d.asset_tag} what={t("Asset tag")} />
+                      </div>
+                    )}
                   </td>
                   <td>
                     {d.primary_user_name ? (
-                      <ObjLink kind="end-user" id={d.primary_user_id}>
-                        {d.primary_user_name}
-                      </ObjLink>
+                      <Copyable quiet value={d.primary_user_name} what={t("User")}>
+                        <ObjLink kind="end-user" id={d.primary_user_id}>
+                          {d.primary_user_name}
+                        </ObjLink>
+                      </Copyable>
                     ) : (
                       <span className="muted">—</span>
                     )}
@@ -491,7 +514,9 @@ function AssetTag({ device, onSaved }: { device: Device; onSaved: () => void }) 
   if (edit === null) {
     return (
       <>
-        {device.asset_tag ?? <span className="muted">{t("none")}</span>}{" "}
+        <Copyable value={device.asset_tag} what={t("Asset tag")}>
+          {device.asset_tag ?? <span className="muted">{t("none")}</span>}
+        </Copyable>{" "}
         {device.asset_tag_source === "device" && <span className="muted">{t("(from the device)")}</span>}{" "}
         <button className="link" onClick={() => setEdit(device.asset_tag ?? "")}>
           {t("Edit")}
@@ -543,7 +568,7 @@ const INVENTORY_ELSEWHERE = ["security_tools", "services", "systemd_units", "dri
 
 export function DeviceDetail({ id, canWipe = false, canAssign = false, canSeeUsers = false, canResetFactors = false, canResetPasswords = false, canSeeSync = false, canManageSync = false, canManageBoot = false, canLocate = false, canLostMode = false, canSetup = false, canReconnect = false, canRename = false, canSeeRansomware = false, canManageRansomware = false, canSeeUsb = false, canManageUsb = false, canCleanDrivers = false, tab = "overview", scriptPerms, go }: { id: string; canWipe?: boolean; canAssign?: boolean; canSeeUsers?: boolean; canResetFactors?: boolean; canResetPasswords?: boolean; canSeeSync?: boolean; canManageSync?: boolean; canManageBoot?: boolean; canLocate?: boolean; canLostMode?: boolean; canSetup?: boolean; canReconnect?: boolean; canRename?: boolean; canSeeRansomware?: boolean; canManageRansomware?: boolean; canSeeUsb?: boolean; canManageUsb?: boolean; canCleanDrivers?: boolean; tab?: string; scriptPerms?: ScriptPerms; go?: Go }) {
   const [d, err, reload] = useLoad<Device>(`/devices/${id}`);
-  const [q, setQ] = useState("");
+  const [q, setQ] = useKeptText("tree.device");
   const [cmds, , reloadCmds] = useLoad<Command[]>(`/devices/${id}/commands?limit=20`);
   const [reports] = useLoad<Report[]>(`/devices/${id}/reports?limit=1`);
   const [inv] = useLoad<{ sections: Record<string, unknown> }>(`/devices/${id}/inventory`);
@@ -565,7 +590,7 @@ export function DeviceDetail({ id, canWipe = false, canAssign = false, canSeeUse
   const [code, setCode] = useState<string | null>(null);
   const [invJson, setInvJson] = useState(false);
   // Past inventory (docs/contracts/v1.md §44.3): empty = now.
-  const [asOf, setAsOf] = useState("");
+  const [asOf, setAsOf] = useKept("inventory.at", "");
   const asOfIso = asOfParam(asOf);
   const [pastInv] = useLoad<{ sections: Record<string, unknown> }>(asOfIso ? `/devices/${id}/inventory?as_of=${encodeURIComponent(asOfIso)}` : null, [asOfIso]);
   const shownInv = asOfIso ? pastInv : inv;
@@ -647,11 +672,15 @@ export function DeviceDetail({ id, canWipe = false, canAssign = false, canSeeUse
         <Section title={t("Details")} icon={Info}>
           <dl>
             <dt>{t("ID")}</dt>
-            <dd className="mono">{d.id}</dd>
+            <dd className="mono">
+              <Copyable value={d.id} what={t("ID")} />
+            </dd>
             {d.custom_name && (
               <>
                 <dt>{t("Name on the device")}</dt>
-                <dd>{d.reported_hostname ?? "—"}</dd>
+                <dd>
+                  <Copyable value={d.reported_hostname} what={t("Name on the device")} />
+                </dd>
               </>
             )}
             <dt>{t("Platform")}</dt>
@@ -674,7 +703,9 @@ export function DeviceDetail({ id, canWipe = false, canAssign = false, canSeeUse
             <dd>{hardwareName(sectionData(inv, "hardware")) || "—"}</dd>
             <dt>{t("Serial number")}</dt>
             <dd>
-              <span className="mono">{d.serial ?? "—"}</span>
+              <span className="mono">
+                <Copyable value={d.serial} what={t("Serial number")} />
+              </span>
               {d.serial && d.serial_source && (
                 <div className="muted small-text">
                   {t("{source}: the firmware has no system serial number", { source: serialSourceText(d.serial_source) })}
@@ -692,7 +723,7 @@ export function DeviceDetail({ id, canWipe = false, canAssign = false, canSeeUse
                   {d.imeis!.map((i, n) => (
                     <div key={i}>
                       {d.imeis!.length > 1 ? t("SIM {v1}: ", { v1: n + 1 }) : ""}
-                      {i}
+                      <Copyable value={i} what={t("IMEI")} />
                     </div>
                   ))}
                 </dd>
@@ -720,7 +751,11 @@ export function DeviceDetail({ id, canWipe = false, canAssign = false, canSeeUse
             <dt>{t("Mode")}</dt>
             <dd>{d.management_mode ? nice(d.management_mode) : "—"}</dd>
             <dt>{t("Policy hash")}</dt>
-            <dd className="mono">{d.merged_policy_sha256?.slice(0, 16) ?? "—"}</dd>
+            <dd className="mono">
+              <Copyable value={d.merged_policy_sha256} what={t("Policy hash")}>
+                {d.merged_policy_sha256?.slice(0, 16) ?? "—"}
+              </Copyable>
+            </dd>
           </dl>
           {d.management_mode === "byod_work_profile" && (
             <p className="hint">
@@ -813,6 +848,7 @@ export function DeviceDetail({ id, canWipe = false, canAssign = false, canSeeUse
         <RansomwareIncidents deviceId={id} canManage={canManageRansomware} />
       </Section>
     ),
+    ports: () => <DevicePorts deviceId={id} section={sectionData(inv, "listening_ports")} />,
     usb: () => <DeviceUsb deviceId={id} canManage={canManageUsb} />,
     drivers: () => inv && <DeviceDriverStore deviceId={id} section={sectionData(inv, "driver_store")} canRemove={canCleanDrivers && d.status !== "retired"} onSent={reloadCmds} />,
     services: () => (
@@ -907,6 +943,7 @@ export function DeviceDetail({ id, canWipe = false, canAssign = false, canSeeUse
     inventory: () => (
       <>
       {d.platform === "linux" && !asOfIso && <DeviceHelmApps id={id} />}
+      {(d.platform === "linux" || d.platform === "windows") && !asOfIso && <DeviceContainerImages id={id} />}
       <Section
         title={t("Inventory")}
         icon={Cpu}
@@ -953,6 +990,7 @@ export function DeviceDetail({ id, canWipe = false, canAssign = false, canSeeUse
       nodes: [
         ...node("security-tools", t("Security tools"), ShieldCheck),
         ...node("ransomware", t("Ransomware"), FileWarning, canSeeRansomware && (d.platform === "windows" || d.platform === "linux")),
+        ...node("ports", t("Listening ports"), Radar, sectionData(inv, "listening_ports") !== undefined),
         ...node("usb", t("USB devices"), Usb, canSeeUsb && (d.platform === "windows" || d.platform === "linux")),
         ...node("services", t("Windows services"), Cog, d.platform === "windows" && sectionData(inv, "services") !== undefined),
         ...node("services", t("Linux services"), Cog, d.platform === "linux" && sectionData(inv, "systemd_units") !== undefined),
@@ -995,7 +1033,9 @@ export function DeviceDetail({ id, canWipe = false, canAssign = false, canSeeUse
       <section className="device-hero">
         <PlatformIcon platform={d.platform} size={34} />
         <div className="device-hero-text">
-          <h1>{d.hostname ?? d.id}</h1>
+          <h1>
+            <Copyable value={d.hostname ?? d.id} what={d.hostname ? t("Host name") : t("ID")} />
+          </h1>
           <p className="muted">
             {t("{os} · last check-in {when}", { os: osName(d), when: when(d.last_seen) })}
           </p>
@@ -1219,18 +1259,17 @@ export function GroupAssignments({ base, id, priority, onRevision }: { base: "de
 }
 
 /** Groups, at `#/groups/<id>`: the groups in a tree with a search, the open one beside it. */
-export function Groups({ id: sel, go }: { id?: string; go: Go }) {
+export function Groups({ id: asked, go }: { id?: string; go: Go }) {
   const [groups, err, reload] = useLoad<Group[]>("/device-groups");
+  // The address of a deleted group: the list to pick from, not an empty group.
+  const sel = groups && !groups.some((g) => g.id === asked) ? undefined : asked;
   const [name, setName] = useState("");
-  const [q, setQ] = useState("");
+  const [q, setQ] = useKeptText("tree.groups");
   const [rev, setRev] = useState<number | null>(null);
   const [msg, setMsg] = useState<Flash>(null);
-  const [groupView, setGroupView] = useState<"assign" | "effective">("assign");
+  const [groupView, setGroupView] = useKept<"assign" | "effective">("group.view", "assign", ["assign", "effective"]);
 
-  useEffect(() => {
-    setGroupView("assign");
-    setRev(null);
-  }, [sel]);
+  useEffect(() => setRev(null), [sel]);
   const remove = async (id: string) => {
     const g = groups?.find((x) => x.id === id);
     if (!confirm(t("Delete the group {name}? Its enrollment tokens stop working and its policy assignments, rollout rules and approvals are removed. Its history stays in the audit log. Only a group without active devices can be deleted.", { name: g?.name ?? id }))) return;
@@ -1426,7 +1465,7 @@ function PolicyTemplates({ go, onCreated }: { go: Go; onCreated: () => void }) {
   };
   const [msg, setMsg] = useState<Flash>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [platform, setPlatform] = useState("");
+  const [platform, setPlatform] = useKept("templates.platform", "");
   const [open, setOpen] = useState<Set<string>>(new Set());
   const use = async (s: PolicyTemplateSummary) => {
     setBusy(s.id);
@@ -1645,7 +1684,13 @@ function SettingScope({ s, onChange }: { s: Setting; onChange: (scope: string | 
   );
 }
 
-const settingAnchor = (i: number) => `policy-setting-${i}`;
+/** A setting's place on the page: the same after a reload, also when others come before it. */
+const settingAnchor = (all: Setting[], i: number) => {
+  const of = (s: Setting) => `policy-${s.type}-${s.id ?? ""}`.replace(/[^\w-]+/g, "-");
+  const id = of(all[i]);
+  const before = all.slice(0, i).filter((s) => of(s) === id).length;
+  return before ? `${id}-${before + 1}` : id;
+};
 const scrollToId = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
 
 /** Which platforms a setting is sent to, with a choice when its type works on more than one. */
@@ -1706,7 +1751,13 @@ function UnsupportedNote({ item }: { item?: SettingSupport["items"][number] }) {
 }
 
 /** The side list's group of apps that wait to go into the policy (a key no category has). */
-const PENDING = "\0pending";
+const APPS = "\0apps";
+
+/** Go to a setting's row and open it. */
+function openEntry(anchor: string) {
+  window.dispatchEvent(new CustomEvent(OPEN_ENTRY, { detail: anchor }));
+  setTimeout(() => scrollToId(anchor), 30);
+}
 
 export function PolicyEditor({ id, canPublish = true, canApprove = false }: { id: string; canPublish?: boolean; canApprove?: boolean }) {
   // Which settings are catalog apps, and what waits to go in (needs app.view; without it, none).
@@ -1729,6 +1780,7 @@ export function PolicyEditor({ id, canPublish = true, canApprove = false }: { id
   // Discard goes back to, and what the list of changes compares with.
   const [saved, setSaved] = useState<Setting[]>([]);
   const [published, setPublished] = useState<Setting[] | null>(null);
+  const [publishedStack, setPublishedStack] = useState<PolicyStack | null>(null);
   const edit = (next: Setting[]) => {
     setSettings(next);
     setDirty(true);
@@ -1737,7 +1789,7 @@ export function PolicyEditor({ id, canPublish = true, canApprove = false }: { id
   };
   const [loadedFrom, setLoadedFrom] = useState<number | null>(null);
   const [msg, setMsg] = useState<Flash>(null);
-  const [only, setOnly] = useState<string>("");
+  const [onlyKept, setOnly] = useKept("policy.platform", "");
   const supportFor = (type: string) => support?.items.find((x) => x.type === type);
   // No reporting device of the type's platforms can run it.
   const noneCanRun = (type: string) => {
@@ -1746,7 +1798,11 @@ export function PolicyEditor({ id, canPublish = true, canApprove = false }: { id
   };
   const [servicePicker, setServicePicker] = useState<ServiceOs | null>(null);
   const [picking, setPicking] = useState(false);
-  const [navQ, setNavQ] = useState("");
+  // Settings added on this page: their form starts open.
+  const [justAdded, setJustAdded] = useState<Setting[]>([]);
+  const [navQ, setNavQ] = useKeptText("policy");
+  // Where on the page the person is: every part with the class `anchor` counts (place.ts).
+  useKeptPart("policy.at", !!detail && !!types && loadedFrom !== null);
   const [closed, setClosed] = useState<string[]>([]);
   const addType = (x: SettingType) => {
     setPicking(false);
@@ -1754,10 +1810,12 @@ export function PolicyEditor({ id, canPublish = true, canApprove = false }: { id
       setServicePicker(serviceOs(x.type));
       return;
     }
-    const next = [...settings, { type: x.type, id: "default", platforms: defaultPlatforms(x.schema), value: initialValue(x.schema) }];
+    const added = { type: x.type, id: "default", platforms: defaultPlatforms(x.schema), value: initialValue(x.schema) };
+    const next = [...settings, added];
+    setJustAdded([...justAdded, added]);
     edit(next);
     setOnly("");
-    setTimeout(() => scrollToId(settingAnchor(next.length - 1)), 50);
+    setTimeout(() => scrollToId(settingAnchor(next, next.length - 1)), 50);
   };
   const removePolicy = async () => {
     if (!detail) return;
@@ -1776,7 +1834,11 @@ export function PolicyEditor({ id, canPublish = true, canApprove = false }: { id
     const latest = detail.latest_version ?? 0;
     // A stacked version's payload holds the resolved settings; its own settings come with the stack.
     const loadVersion = () => api.get<{ policy: { settings: Setting[] }; stack?: PolicyStack | null }>(`/policies/${id}/versions/${latest}`);
-    const version = () => loadVersion().then((v) => (v.stack ? (v.stack.own ?? []) : editable(v.policy.settings)));
+    const version = () =>
+      loadVersion().then((v) => {
+        setPublishedStack(v.stack ?? null);
+        return v.stack ? (v.stack.own ?? []) : editable(v.policy.settings);
+      });
     api
       .get<PolicyDraft>(`/policies/${id}/draft`)
       .then((d) => {
@@ -1798,6 +1860,7 @@ export function PolicyEditor({ id, canPublish = true, canApprove = false }: { id
           return;
         }
         loadVersion().then((full) => {
+          setPublishedStack(full.stack ?? null);
           const v = full.stack ? (full.stack.own ?? []) : editable(full.policy.settings);
           setStack(full.stack ? { layers: full.stack.layers, exceptions: full.stack.exceptions } : null);
           setSettings(v);
@@ -1822,7 +1885,20 @@ export function PolicyEditor({ id, canPublish = true, canApprove = false }: { id
     [dirty, !!draft, published, settings, types],
   );
   // Edits put back by hand leave nothing to save.
-  const pending = !!detail && !detail.deleted_at && !detail.managed_group_id && !detail.root_policy && (!!draft || (dirty && changes?.length !== 0));
+  const stackChanged = stackKey(stack) !== stackKey(publishedStack);
+  const pending = !!detail && !detail.deleted_at && !detail.managed_group_id && !detail.root_policy && (!!draft || (dirty && (stackChanged || changes?.length !== 0)));
+  // Whether a new version would say anything new: MyDM fills in more than the editor shows.
+  const editorFor = detail && !detail.deleted_at && !detail.managed_group_id && !detail.root_policy;
+  const [unpublished] = useLoad<Unpublished>(editorFor ? `/policies/${id}/unpublished` : null, [draft?.etag, detail?.latest_version, detail?.name]);
+  const can = publishState({
+    server: unpublished && (unpublished.version ?? 0) === (detail?.latest_version ?? 0) ? unpublished : null,
+    latest: detail?.latest_version ?? 0,
+    dirty,
+    hasDraft: !!draft,
+    changes: changes?.length ?? null,
+    stackChanged,
+    filled: settings.length > 0 || !!stack?.layers.length,
+  });
   /** Save the editor's settings as the draft. `quiet`: an autosave, no message on success. */
   const saveDraft = async (quiet = false, rebase = false): Promise<PolicyDraft | null> => {
     try {
@@ -1892,32 +1968,87 @@ export function PolicyEditor({ id, canPublish = true, canApprove = false }: { id
       setMsg(fail(e));
     }
   };
+  const signAgain = async () => {
+    if (!detail) return;
+    const version = String(detail.latest_version ?? 0);
+    if (!confirm(t("Sign v{version} again as a new version, with the same content? MyDM didn't sign it again by itself, because it couldn't check where it came from. Look at its settings first: you vouch for them.", { version }))) return;
+    try {
+      const r = await publishWithConfirm(id, cleaned(), stack, true);
+      if (!r) return;
+      setMsg(t("Published and signed v{version}. Assign it to a group to roll it out.", { version: r.version }));
+      reload();
+    } catch (e) {
+      setMsg(fail(e));
+    }
+  };
   const update = (i: number, patch: Partial<Setting>) => edit(settings.map((x, j) => (j === i ? { ...x, ...patch } : x)));
-  const shown = settings.map((s, i) => ({ s, i, sch: schemaFor(s.type) })).filter(({ s, sch }) => !only || settingPlatforms(s, sch).includes(only));
   const policyPlatforms = platformsOf(settings, schemaFor);
+  // A platform the policy no longer has settings for would leave the list empty with no button to change it.
+  const only = policyPlatforms.includes(onlyKept) ? onlyKept : "";
+  const shown = settings.map((s, i) => ({ s, i, sch: schemaFor(s.type) })).filter(({ s, sch }) => !only || settingPlatforms(s, sch).includes(only));
   const narrower = types && templates && !detail?.managed_group_id && !detail?.deleted_at ? narrowerPlatforms(settings, schemaFor, templates.items) : null;
   const appNameOf = (s: Setting) => (catalog ? appOfSetting(s, catalog)?.name : undefined);
   // The side list: the settings shown, by category, narrowed by its search.
   const needle = navQ.trim().toLowerCase();
-  const listed = shown.filter(({ s, sch }) => !needle || [appNameOf(s), sch?.title, s.type, s.id, sch?.["x-category"]].some((v) => v?.toLowerCase().includes(needle)));
+  const listed = shown.filter(({ s }) => !appNameOf(s) || !!detail?.managed_group_id).filter(({ s, sch }) => !needle || [appNameOf(s), sch?.title, s.type, s.id, sch?.["x-category"]].some((v) => v?.toLowerCase().includes(needle)));
   // Apps added to the policy that wait for an approved version: in none of its settings, listed all the same.
   const waiting = waitingApps(id, catalog ?? [], settings).filter((w) => !only || w.app.platform === only);
-  const waitingListed = waiting.filter((w) => !needle || w.app.name.toLowerCase().includes(needle));
+  // The side list's Apps: those in the policy and those that wait, which show an hourglass.
+  const appsListed = detail?.managed_group_id
+    ? []
+    : [...shown.flatMap(({ s, i }) => (appNameOf(s) ? [{ name: appNameOf(s)!, to: settingAnchor(settings, i), waits: false, platforms: settingPlatforms(s, schemaFor(s.type)) }] : [])), ...waiting.map((w) => ({ name: w.app.name, to: `waiting-${w.app.id}`, waits: true, platforms: [w.app.platform] }))]
+        .filter((a) => !needle || a.name.toLowerCase().includes(needle))
+        .sort((a, b) => a.name.localeCompare(b.name));
+  const waitCount = appsListed.filter((a) => a.waits).length;
   const infoPlatforms = [...new Set([...policyPlatforms, ...waiting.map((w) => w.app.platform)])];
   const listedBy = Array.from(new Set(listed.map((x) => x.sch?.["x-category"] ?? OTHER)))
     .sort()
     .map((c) => [c, listed.filter((x) => (x.sch?.["x-category"] ?? OTHER) === c)] as const);
 
   if (!detail) return <Err msg={err} />;
+  const entries: Entry[] = shown.map(({ s, i, sch }) => ({
+    s,
+    i,
+    anchor: settingAnchor(settings, i),
+    title: sch?.title ?? s.type,
+    icon: <CategoryIcon category={sch?.["x-category"]} />,
+    tags: (
+      <>
+        {s.id && s.id !== "default" && <span className="mono">{s.id}</span>}
+        {sch?.["x-category"] && <span className="tag">{sch["x-category"]}</span>}
+        {policyPlatforms.length > 1 && settingPlatforms(s, sch).map((p) => <PlatformIcon key={p} platform={p} size={13} />)}
+      </>
+    ),
+    platforms: settingPlatforms(s, sch),
+  }));
+  // Going back deletes an Android app's data: the server refuses the version until that is confirmed.
+  const dataLoss = settings.filter((s) => s.type === "android.applications@1" && unconfirmed(madeChoices(s), ["android"]));
   // In the save bar while there are changes, else under the settings.
+  const latest = String(detail.latest_version ?? 0);
   const saveButtons = (
     <>
-      <button onClick={() => void saveDraft()} disabled={!!draft && !dirty} title={t("Keep these changes without sending them to devices")}>
+      {canPublish && !can.publish && (
+        <span className="muted small-text">
+          {!detail.latest_version ? t("Add a setting or an app first.") : t("No changes since v{version}.", { version: latest })}{" "}
+          {!!detail.latest_version && waitCount > 0 && t("Apps that wait go into a new version by themselves once they are approved.")}
+          {can.signAgain && t("v{version} has no signature of the current key, so devices refuse it.", { version: latest })}
+        </span>
+      )}
+      {canPublish && !dirty && !draft && can.others.length > 0 && (
+        <span className="muted small-text">{t("Not edited since v{version}, but a new version would change {what}.", { version: latest, what: can.others.map(reasonText).join(", ") })}</span>
+      )}
+      <button onClick={() => void saveDraft()} disabled={!can.save} title={t("Keep these changes without sending them to devices")}>
         <Save aria-hidden="true" />
         {dirty || !draft ? t("Save draft") : t("Draft saved")}
       </button>
+      {canPublish && can.signAgain && (
+        <button onClick={() => void signAgain()}>
+          <KeyRound aria-hidden="true" />
+          {t("Sign again with the current key")}
+        </button>
+      )}
       {canPublish && (
-        <button className="primary" onClick={publish} disabled={!!draft && (draft.outdated || (!dirty && draft.problems.length > 0))}>
+        <button className="primary" onClick={publish} disabled={!can.publish || dataLoss.length > 0 || (!!draft && (draft.outdated || (!dirty && draft.problems.length > 0)))}>
           <ShieldCheck aria-hidden="true" />
           {t("Publish and sign v{version}", { version: String((detail.latest_version ?? 0) + 1) })}
         </button>
@@ -1953,8 +2084,40 @@ export function PolicyEditor({ id, canPublish = true, canApprove = false }: { id
               <input className="search" aria-label={t("Find a setting")} placeholder={t("Find a setting")} value={navQ} onChange={(e) => setNavQ(e.target.value)} />
             </div>
           )}
-          <div className="nav-title">{listed.length < settings.length ? t("Settings ({shown} of {total})", { shown: listed.length, total: settings.length }) : t("Settings ({total})", { total: settings.length })}</div>
-          {listed.length + waitingListed.length === 0 && <span className="muted nav-empty">{t("None")}</span>}
+          {!detail.managed_group_id && (
+            <div className="policy-nav-cat">
+              <button className="nav-link cat" aria-expanded={!closed.includes(APPS)} onClick={() => setClosed(closed.includes(APPS) ? closed.filter((c) => c !== APPS) : [...closed, APPS])}>
+                <AppWindow size={16} aria-hidden="true" />
+                <span className="nav-text">{t("Apps")}</span>
+                <small>{appsListed.length}</small>
+                {waitCount > 0 && (
+                  <small className="nav-waits" title={tn(waitCount, "{n} waits for approval", "{n} wait for approval")}>
+                    <Hourglass size={12} aria-hidden="true" /> {waitCount}
+                  </small>
+                )}
+                <ChevronRight size={15} aria-hidden="true" className="nav-arrow" />
+              </button>
+              {(!closed.includes(APPS) || needle) &&
+                appsListed.map((a) => (
+                  <button key={a.to} className="nav-link in-cat" title={a.waits ? t("Waits for approval") : undefined} onClick={() => scrollToId(a.to)}>
+                    <span className="nav-text">
+                      <span>
+                        {a.name} {a.waits && <Hourglass size={12} className="nav-waits" aria-label={t("Waits for approval")} />}
+                      </span>
+                      {policyPlatforms.length > 1 && (
+                        <span className="nav-platforms">
+                          {a.platforms.map((p) => (
+                            <PlatformIcon key={p} platform={p} size={11} />
+                          ))}
+                        </span>
+                      )}
+                    </span>
+                  </button>
+                ))}
+            </div>
+          )}
+          {listed.length > 0 && <div className="nav-title">{t("Settings ({total})", { total: listed.length })}</div>}
+          {listed.length + appsListed.length === 0 && <span className="muted nav-empty">{t("None")}</span>}
           {listedBy.map(([cat, list]) => (
             <div key={cat} className="policy-nav-cat">
               <button className="nav-link cat" aria-expanded={!closed.includes(cat)} onClick={() => setClosed(closed.includes(cat) ? closed.filter((c) => c !== cat) : [...closed, cat])}>
@@ -1965,7 +2128,7 @@ export function PolicyEditor({ id, canPublish = true, canApprove = false }: { id
               </button>
               {(!closed.includes(cat) || navQ.trim()) &&
                 list.map(({ s, i, sch }) => (
-                  <button key={i} className="nav-link in-cat" title={s.type} onClick={() => scrollToId(settingAnchor(i))}>
+                  <button key={i} className="nav-link in-cat" title={s.type} onClick={() => openEntry(settingAnchor(settings, i))}>
                     <span className="nav-text">
                       {appNameOf(s) ?? sch?.title ?? s.type}
                       {s.id && s.id !== "default" && !appNameOf(s) && <small>{s.id}</small>}
@@ -1981,30 +2144,16 @@ export function PolicyEditor({ id, canPublish = true, canApprove = false }: { id
                 ))}
             </div>
           ))}
-          {waitingListed.length > 0 && (
-            <div className="policy-nav-cat">
-              <button className="nav-link cat" aria-expanded={!closed.includes(PENDING)} onClick={() => setClosed(closed.includes(PENDING) ? closed.filter((c) => c !== PENDING) : [...closed, PENDING])}>
-                <Hourglass size={16} aria-hidden="true" />
-                <span className="nav-text">{t("Pending apps")}</span>
-                <small>{waitingListed.length}</small>
-                <ChevronRight size={15} aria-hidden="true" className="nav-arrow" />
-              </button>
-              {(!closed.includes(PENDING) || needle) &&
-                waitingListed.map(({ app }) => (
-                  <button key={app.id} className="nav-link in-cat" onClick={() => scrollToId(`waiting-${app.id}`)}>
-                    <span className="nav-text">{app.name}</span>
-                  </button>
-                ))}
-            </div>
-          )}
           {!detail.managed_group_id && (
             <>
-              <button className="nav-link" onClick={() => scrollToId("policy-apps")}>
-                <AppWindow size={16} aria-hidden="true" /> {t("Apps in this policy")}
-              </button>
               <button className="nav-link" onClick={() => scrollToId("policy-groups")}>
                 <Boxes size={16} aria-hidden="true" /> {t("Device groups")}
               </button>
+              {!detail.deleted_at && !detail.root_policy && (
+                <button className="nav-link" onClick={() => scrollToId("policy-user-groups")}>
+                  <Users size={16} aria-hidden="true" /> {t("User groups")}
+                </button>
+              )}
             </>
           )}
           <button
@@ -2056,27 +2205,25 @@ export function PolicyEditor({ id, canPublish = true, canApprove = false }: { id
               <PolicyInfo id={id} name={detail.name} description={detail.description} platforms={infoPlatforms} onSaved={reload} />
             </Section>
           </div>
-          {!detail.managed_group_id && (
-            <PolicyApps
-              policyId={id}
-              settings={settings}
-              published={published}
-              version={detail.latest_version}
-              catalog={catalog}
-              err={catalogErr}
-              canPublish={canPublish && !detail.deleted_at}
-              canApprove={canApprove && !detail.deleted_at}
-              unsaved={pending}
-              reload={reloadCatalog}
-              onAdded={reload}
-              onRemove={(i) => edit(settings.filter((_, j) => j !== i))}
-            />
-          )}
-          {!detail.deleted_at && !detail.managed_group_id && <PolicyDeviceGroups key={id} policyId={id} latestVersion={detail.latest_version} builtIn={!!detail.root_policy} />}
-          {!detail.deleted_at && !detail.managed_group_id && !detail.default_platform && !detail.root_policy && <PolicyGroups users policyId={id} latestVersion={detail.latest_version} />}
-          <Section
-            title={t("Settings in the next version")}
-            icon={SlidersHorizontal}
+          <PolicyList
+            policyId={id}
+            settings={settings}
+            shown={entries}
+            published={published}
+            version={detail.latest_version}
+            catalog={catalog}
+            err={catalogErr}
+            apps={!detail.managed_group_id}
+            canPublish={canPublish && !detail.deleted_at}
+            canApprove={canApprove && !detail.deleted_at}
+            unsaved={pending}
+            only={only}
+            clean={(s) => clean([s])[0]}
+            titleOf={(s) => [schemaFor(s.type)?.title ?? s.type, s.id && s.id !== "default" ? `(${s.id})` : ""].filter(Boolean).join(" ")}
+            opened={(i) => justAdded.includes(settings[i])}
+            edit={edit}
+            reload={reloadCatalog}
+            onAdded={reload}
             actions={
               <ExportButtons
                 label={t("Export these settings")}
@@ -2084,8 +2231,10 @@ export function PolicyEditor({ id, canPublish = true, canApprove = false }: { id
                 onExport={(f) => saveSheets(`${detail.name} v${(detail.latest_version ?? 0) + (loadedFrom === detail.latest_version ? 0 : 1)}`, [settingsSheet(t("Settings"), settings, schemaFor)], f)}
               />
             }
-          >
+            notes={
+              <>
             {draft && <DraftBanner draft={draft} dirty={dirty} canPublish={canPublish} onDiscard={discardDraft} onRebase={() => void saveDraft(false, true)} />}
+            {dataLoss.length > 0 && <Note tone="bad">{t("Confirm that going back deletes the app's data, or keep the newer version, before you publish: {apps}", { apps: dataLoss.map((s) => appNameOf(s) ?? s.id ?? s.type).join(", ") })}</Note>}
             {narrower && (
               <Note>
                 {t("This policy looks written for {platforms}, but some of its settings are also sent to other platforms. Limit them, then publish and move its groups to the new version.", { platforms: narrower.map(platformLabel).join(", ") })}{" "}
@@ -2099,7 +2248,7 @@ export function PolicyEditor({ id, canPublish = true, canApprove = false }: { id
                 {t("One policy can hold settings for several platforms. Each device applies only the settings for its own platform and skips the rest without reporting them. Use the platform buttons above the settings list to see what one platform gets.")}
               </Note>
             )}
-            {settings.length + waiting.length === 0 && <Empty icon={SlidersHorizontal}>{t("No settings yet. Add one from the list below.")}</Empty>}
+                {detail.managed_group_id && settings.length === 0 && <Empty icon={SlidersHorizontal}>{t("No settings yet. Add one from the list below.")}</Empty>}
             {only && shown.length < settings.length && (
               <p className="muted">
                 {tn(shown.length, "Showing the one setting {platform} devices get.", "Showing the {n} settings {platform} devices get.", { platform: platformLabel(only) })}{" "}
@@ -2108,10 +2257,18 @@ export function PolicyEditor({ id, canPublish = true, canApprove = false }: { id
                 </button>
               </p>
             )}
-            {shown.map(({ s, i, sch }) => {
-              const app = catalog ? appOfSetting(s, catalog) : undefined;
-              const form = (
+              </>
+            }
+            form={({ s, i }) => {
+              const sch = schemaFor(s.type);
+              return (
                 <>
+                  <label className="field">
+                    <span className="label">
+                      {t("Setting id")} <span className="mono muted">{s.type}</span>
+                    </span>
+                    <input className="small" value={s.id ?? "default"} title={t("Setting id (one per network, app, certificate…)")} onChange={(e) => update(i, { id: e.target.value })} />
+                  </label>
                   <SettingPlatforms s={s} sch={sch} onChange={(p) => update(i, { platforms: p })} />
                   {settingPlatforms(s, sch).includes("android") && <SettingScope s={s} onChange={(scope) => update(i, { scope })} />}
                   {sch?.["x-impact"] && (
@@ -2141,49 +2298,8 @@ export function PolicyEditor({ id, canPublish = true, canApprove = false }: { id
                   )}
                 </>
               );
-              // A tracked app keeps its details on its own page: here only what happens on devices.
-              if (app?.sources?.length)
-                return (
-                  <div key={i} id={settingAnchor(i)} className="setting anchor">
-                    <PolicyAppRow
-                      s={s}
-                      app={app}
-                      state={inPolicyLabel(s, published, detail.latest_version)}
-                      fallback={appModeLabel(s.type)}
-                      onChange={(next) => update(i, next)}
-                      onRemove={() => edit(settings.filter((_, j) => j !== i))}
-                    >
-                      <label className="field">
-                        <span className="label">
-                          {t("Setting id")} <span className="mono muted">{s.type}</span>
-                        </span>
-                        <input className="small" value={s.id ?? "default"} onChange={(e) => update(i, { id: e.target.value })} />
-                      </label>
-                      {form}
-                    </PolicyAppRow>
-                  </div>
-                );
-              return (
-                <div key={i} id={settingAnchor(i)} className="setting anchor">
-                  <div className="setting-head">
-                    <CategoryIcon category={sch?.["x-category"]} />
-                    <strong>{sch?.title ?? s.type}</strong>
-                    {sch?.["x-category"] && <span className="tag">{sch["x-category"]}</span>}
-                    <span className="mono muted">{s.type}</span>
-                    <input className="small" value={s.id ?? "default"} title={t("Setting id (one per network, app, certificate…)")} onChange={(e) => update(i, { id: e.target.value })} />
-                    <button className="icon-only" title={t("Remove this setting")} onClick={() => edit(settings.filter((_, j) => j !== i))}>
-                      <Trash2 aria-hidden="true" />
-                    </button>
-                  </div>
-                  {form}
-                </div>
-              );
-            })}
-            {waiting.map(({ app, add }) => (
-              <div key={app.id} id={`waiting-${app.id}`} className="setting anchor">
-                <WaitingAppRow app={app} add={add} />
-              </div>
-            ))}
+            }}
+          >
             <div id="policy-add" className="row add-setting anchor">
               <button type="button" aria-expanded={picking} onClick={() => setPicking(!picking)}>
                 <Plus aria-hidden="true" />
@@ -2218,11 +2334,12 @@ export function PolicyEditor({ id, canPublish = true, canApprove = false }: { id
                   edit(next);
                   setServicePicker(null);
                   setOnly("");
-                  if (added.length) setTimeout(() => scrollToId(settingAnchor(settings.length)), 50);
+                  if (added.length) setTimeout(() => scrollToId(settingAnchor(next, settings.length)), 50);
                 }}
               />
             )}
-          </Section>
+          </PolicyList>
+          {!detail.deleted_at && !detail.managed_group_id && <PolicyGroupCards key={id} policyId={id} latestVersion={detail.latest_version} builtIn={!!detail.root_policy} defaultPolicy={!!detail.default_platform} types={types?.items} />}
           <SaveBar
             title={detail.name}
             open={pending}
@@ -2318,9 +2435,11 @@ function DraftBanner({ draft, dirty, canPublish, onDiscard, onRebase }: { draft:
           </ul>
         </Note>
       )}
-      <button className="link" onClick={onDiscard}>
-        <Trash2 size={14} aria-hidden="true" /> {t("Discard draft")}
-      </button>
+      {dirty && (
+        <button className="link" onClick={onDiscard}>
+          <Trash2 size={14} aria-hidden="true" /> {t("Discard draft")}
+        </button>
+      )}
     </div>
   );
 }
@@ -2450,12 +2569,7 @@ export function Enrollment() {
             <Briefcase aria-hidden="true" />
             {t("Generate link (7 days)")}
           </button>
-          {byod && (
-            <button onClick={() => navigator.clipboard.writeText(byod.link)}>
-              <Copy aria-hidden="true" />
-              {t("Copy link")}
-            </button>
-          )}
+          {byod && <CopyButton text={byod.link} label={t("Copy link")} />}
         </div>
         {byod && (
           <>
@@ -2491,18 +2605,16 @@ export function Enrollment() {
               <div className="oneliner-head">
                 <PlatformIcon platform={r.platform} />
                 <h3>{r.title}</h3>
-                {!stops(r.platform) && (
-                  <button onClick={() => navigator.clipboard.writeText(r.command)}>
-                    <Copy aria-hidden="true" />
-                    {t("Copy")}
-                  </button>
-                )}
+                {!stops(r.platform) && <CopyButton text={r.command} />}
               </div>
               {r.platform === "windows" && <UnsignedAgentNote agent={lines.windows_agent} />}
               {!stops(r.platform) && <pre className="secret">{mask(r.command, lines.token)}</pre>}
               {r.sha256 && !stops(r.platform) && (
                 <p className="hint">
-                  {t("Script SHA-256")}: <span className="mono">{r.sha256}</span>
+                  {t("Script SHA-256")}:{" "}
+                  <span className="mono">
+                    <Copyable value={r.sha256} what={t("Script SHA-256")} />
+                  </span>
                 </p>
               )}
             </div>
@@ -2565,12 +2677,12 @@ export function DesktopPackageResult({ res, allUsers, noShortcuts }: { res: Desk
           <tr><th>{t("Format")}</th><td>{res.info.format.toUpperCase()}{res.info.installer && ` (${INSTALLER[res.info.installer] ?? res.info.installer})`}</td></tr>
           {res.info.name && <tr><th>{t("Name")}</th><td>{icon && <><PackageIcon sha={icon} size={20} /> </>}{res.info.name}{read?.waiting && <span className="muted small-text"> {t("The app's icon follows.")}</span>}</td></tr>}
           {res.info.version && <tr><th>{t("Version")}</th><td>{res.info.version}</td></tr>}
-          {res.info.product_code && <tr><th>{t("MSI product code")}</th><td className="mono">{res.info.product_code}</td></tr>}
-          {msix && <tr><th>{t("Package family name")}</th><td className="mono">{msix.package_family_name}</td></tr>}
+          {res.info.product_code && <tr><th>{t("MSI product code")}</th><td className="mono"><Copyable value={res.info.product_code} what={t("MSI product code")} /></td></tr>}
+          {msix && <tr><th>{t("Package family name")}</th><td className="mono"><Copyable value={msix.package_family_name} what={t("Package family name")} /></td></tr>}
           {msix && msix.needs.length > 0 && <tr><th>{t("What it needs")}</th><td className="mono">{msix.needs.map((n) => [n.package_family_name, n.min_version].filter(Boolean).join(" ≥ ")).join(", ")}</td></tr>}
           {msix && <tr><th>{t("Signed by")}</th><td>{msix.signer}</td></tr>}
           {res.info.install_scope && <tr><th>{t("Package installs for")}</th><td>{MSI_SCOPE[res.info.install_scope] ?? res.info.install_scope}</td></tr>}
-          {res.info.package_name && <tr><th>{t("Package name")}</th><td className="mono">{res.info.package_name}</td></tr>}
+          {res.info.package_name && <tr><th>{t("Package name")}</th><td className="mono"><Copyable value={res.info.package_name} what={t("Package name")} /></td></tr>}
           {res.info.manufacturer && <tr><th>{t("Publisher")}</th><td>{res.info.manufacturer}</td></tr>}
           {res.info.architecture && <tr><th>{t("Architecture")}</th><td>{res.info.architecture}</td></tr>}
           {res.signature && res.signature.status !== "not_applicable" && <tr><th>{t("Signature")}</th><td>{signatureText(res.signature)}</td></tr>}
@@ -3001,7 +3113,9 @@ export function Keys() {
         <tbody>
           {keys?.map((k) => (
             <tr key={k.kid}>
-              <td className="mono">{k.kid}</td>
+              <td className="mono">
+                <Copyable quiet="touch" value={k.kid} what={t("Key ID")} />
+              </td>
               <td>{nice(k.role)}</td>
               <td className="mono">{k.algorithm ?? "ed25519"}</td>
               <td>
@@ -3122,9 +3236,9 @@ export function Keys() {
  * turns off a service Windows or MyDM relies on, contract §26), show its warning and publish again
  * with `confirm_warnings` if the admin agrees. `null` when they don't.
  */
-export async function publishWithConfirm(id: string, settings: unknown[], stack?: PolicyStack | null): Promise<{ version: number } | null> {
+export async function publishWithConfirm(id: string, settings: unknown[], stack?: PolicyStack | null, signAgain = false): Promise<{ version: number } | null> {
   // A stacked policy sends its layers and exceptions with its own settings; the server resolves them.
-  const body = stack ? { settings, stack: { layers: stack.layers, exceptions: stack.exceptions } } : { settings };
+  const body = { settings, ...(stack ? { stack: { layers: stack.layers, exceptions: stack.exceptions } } : {}), ...(signAgain ? { sign_again: true } : {}) };
   try {
     return await api.post<{ version: number }>(`/policies/${id}/versions`, body);
   } catch (e) {

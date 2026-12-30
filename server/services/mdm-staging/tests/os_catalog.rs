@@ -508,7 +508,8 @@ async fn policies_follow_a_new_catalog_by_themselves(pool: PgPool) {
 
     // One group was left on the older version, the other has the newest.
     let held = lab.policy("Held").await;
-    lab.publish_policy(&held, body.clone()).await;
+    lab.publish_policy(&held, json!({"settings": [body["settings"][0]]}))
+        .await;
     lab.publish_policy(&held, body.clone()).await;
     let held_group = lab.group("Held back", &held, 1).await;
     let current_group = lab.group("Current", &held, 2).await;

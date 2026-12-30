@@ -896,6 +896,7 @@ pub async fn offer_approved(st: &AppState) -> ApiResult<usize> {
             how.category.as_deref(),
             how.runtime.as_ref(),
             false,
+            &Default::default(),
             SYSTEM,
         )
         .await;

@@ -8,13 +8,15 @@
 // (mdm-api/src/sso/admin.rs).
 
 import { useState } from "react";
-import { AppWindow, Copy, KeyRound, LogOut, Pencil, Plus, RefreshCw, Save, ShieldAlert, Trash2 } from "lucide-react";
+import { AppWindow, KeyRound, LogOut, Pencil, Plus, RefreshCw, Save, ShieldAlert, Trash2 } from "lucide-react";
 import { api } from "./api";
 import { fail, Msg, useLoad, type Flash } from "./pages";
 import { InnerLink, Empty, Note, Section, Status } from "./ui";
 import { usePaged } from "./readable";
 import { DurationInput } from "./duration";
 import { fmtDateTime, t, tn } from "./i18n";
+import { CopyButton } from "./copy";
+import { Copyable } from "./copyField";
 
 export interface Template {
   id: string;
@@ -186,9 +188,7 @@ function CopyLine({ label, value }: { label: string; value: string }) {
     <div className="row">
       <span className="label">{label}</span>
       <code className="mono">{value}</code>
-      <button className="secondary" onClick={() => void navigator.clipboard?.writeText(value)}>
-        <Copy size={14} /> {t("Copy")}
-      </button>
+      <CopyButton text={value} />
     </div>
   );
 }
@@ -568,7 +568,9 @@ function SsoKeys({ canManage }: { canManage: boolean }) {
           <tbody>
             {d.items.map((k) => (
               <tr key={k.kid}>
-                <td className="mono">{k.kid}</td>
+                <td className="mono">
+                  <Copyable quiet="touch" value={k.kid} what={t("Key ID")} />
+                </td>
                 <td>{k.algorithm}</td>
                 <td>
                   <Status value={k.status} />

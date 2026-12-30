@@ -29,6 +29,9 @@ Kirigami.ApplicationWindow {
     // Pictures already fetched, by app.
     property var pictures: ({})
 
+    // The list comes again once the agent has read the policy.
+    readonly property Check check: Check { onOver: root.reloadInPlace() }
+
     title: agent.tr("App Store")
     width: Kirigami.Units.gridUnit * 56
     height: Kirigami.Units.gridUnit * 40
@@ -42,7 +45,7 @@ Kirigami.ApplicationWindow {
         if (unapproved)
             return agent.tr("Unapproved apps")
         if (category !== "")
-            return category
+            return categories.find(c => c.id === category)?.name ?? ""
         return agent.tr({ installed: "Installed", available: "Available", updates: "Updates" }[filter] ?? "All")
     }
 
@@ -88,8 +91,10 @@ Kirigami.ApplicationWindow {
     }
 
     // The first `limit` apps of the view; what is shown stays until the answer is there.
-    function load(limit) {
+    // `quiet`: a look by itself, without the waiting sign.
+    function load(limit, quiet) {
         const mine = nextTurn()
+        loading = !quiet
         agent.ask({
             op: history ? "history" : "list", query: query, limit: limit, filter: filter,
             category: category === "" ? null : category
@@ -97,9 +102,13 @@ Kirigami.ApplicationWindow {
             if (mine !== turn)
                 return
             loading = false
+            again.interval = 5000
             if (a.error) {
                 apps.clear()
                 empty = a.error
+                // The agent may just be starting again.
+                if (!history)
+                    again.start()
                 return
             }
             if (a.counts) {
@@ -109,11 +118,18 @@ Kirigami.ApplicationWindow {
                     categories = a.categories
                 unapprovedAllowed = a.unapproved
             }
+            // Its last app went: back to all of them.
+            if (a.gone) {
+                choose("all", "", false)
+                return
+            }
             total = a.total
             empty = a.empty ?? ""
             show(a.apps)
-            if (a.busy)
+            if (!history) {
+                again.interval = a.busy ? 1000 : 5000
                 again.start()
+            }
         })
     }
 
@@ -152,6 +168,7 @@ Kirigami.ApplicationWindow {
 
     function act(index) {
         const a = apps.get(index)
+        details.close()
         if (a.package !== "") {
             request.app = a.id
             request.wanted = a.package
@@ -182,8 +199,9 @@ Kirigami.ApplicationWindow {
 
     Agent { id: agent }
     ListModel { id: apps }
-    // While something installs, look again shortly, so the bars move.
-    Timer { id: again; interval: 1000; onTriggered: root.reloadInPlace() }
+    // Look again by itself: shortly while something installs, so the bars move, else now and then,
+    // because an install can also start elsewhere (a required app, the tray).
+    Timer { id: again; interval: 1000; onTriggered: root.load(Math.max(apps.count, root.pageSize), true) }
 
     component SideItem: QQC2.ItemDelegate {
         property int count: 0
@@ -290,8 +308,8 @@ Kirigami.ApplicationWindow {
                             required property var modelData
                             text: modelData.name
                             count: modelData.count
-                            highlighted: !root.unapproved && root.category === modelData.name
-                            onClicked: root.choose("all", modelData.name, false)
+                            highlighted: !root.unapproved && root.category === modelData.id
+                            onClicked: root.choose("all", modelData.id, false)
                         }
                     }
                 }
@@ -303,10 +321,11 @@ Kirigami.ApplicationWindow {
         title: root.filterTitle()
         actions: [
             Kirigami.Action {
-                text: agent.tr("Refresh")
+                text: root.check.word || agent.tr("Refresh")
                 icon.name: "view-refresh"
                 shortcut: StandardKey.Refresh
-                onTriggered: root.reloadInPlace()
+                enabled: !root.check.busy
+                onTriggered: root.check.start()
             },
             Kirigami.Action {
                 text: agent.tr("About MyDM")
@@ -315,12 +334,20 @@ Kirigami.ApplicationWindow {
                 onTriggered: about.open()
             }
         ]
-        header: Kirigami.InlineMessage {
-            visible: root.unapproved || root.history
-            position: Kirigami.InlineMessage.Position.Header
-            text: root.history
-                ? agent.tr("What was installed, updated and removed on this device in the last year.")
-                : agent.tr("These apps aren't approved for this device. You can ask IT for one.")
+        header: ColumnLayout {
+            spacing: 0
+            CheckLine {
+                check: root.check
+                Layout.fillWidth: true
+            }
+            Kirigami.InlineMessage {
+                visible: root.unapproved || root.history
+                position: Kirigami.InlineMessage.Position.Header
+                text: root.history
+                    ? agent.tr("What was installed, updated and removed on this device in the last year.")
+                    : agent.tr("These apps aren't approved for this device. You can ask IT for one.")
+                Layout.fillWidth: true
+            }
         }
 
         Kirigami.CardsListView {
@@ -349,6 +376,13 @@ Kirigami.ApplicationWindow {
                 id: card
                 required property int index
                 required property var model
+                // The history has nothing more to say than its line.
+                showClickFeedback: !root.history
+                activeFocusOnTab: !root.history
+                Accessible.name: model.name + ", " + model.state
+                onClicked: if (!root.history) details.show(index)
+                Keys.onReturnPressed: clicked()
+                Keys.onEnterPressed: clicked()
                 contentItem: Item {
                     implicitHeight: row.implicitHeight
                     implicitWidth: row.implicitWidth
@@ -449,6 +483,108 @@ Kirigami.ApplicationWindow {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // An app's details, with its whole description. It follows the row while the app installs.
+    Kirigami.Dialog {
+        id: details
+        property int index: -1
+        property string app
+        readonly property var row: index >= 0 && index < apps.count ? apps.get(index) : null
+        readonly property bool here: row !== null && row.id === app
+        title: agent.tr("Details")
+        padding: Kirigami.Units.largeSpacing
+        preferredWidth: Kirigami.Units.gridUnit * 32
+        standardButtons: QQC2.Dialog.NoButton
+        onHereChanged: if (!here) close()
+        customFooterActions: [
+            Kirigami.Action {
+                visible: text !== ""
+                text: details.here ? details.row.action : ""
+                icon.name: "download"
+                onTriggered: root.act(details.index)
+            },
+            Kirigami.Action {
+                text: agent.tr("Close")
+                icon.name: "dialog-close"
+                onTriggered: details.close()
+            }
+        ]
+        function show(i) {
+            app = apps.get(i).id
+            index = i
+            open()
+        }
+        ColumnLayout {
+            spacing: Kirigami.Units.largeSpacing
+            RowLayout {
+                spacing: Kirigami.Units.largeSpacing
+                Image {
+                    Layout.preferredWidth: Kirigami.Units.iconSizes.huge
+                    Layout.preferredHeight: Kirigami.Units.iconSizes.huge
+                    Layout.alignment: Qt.AlignTop
+                    fillMode: Image.PreserveAspectFit
+                    sourceSize: Qt.size(width * Screen.devicePixelRatio, height * Screen.devicePixelRatio)
+                    source: details.visible ? root.pictures[details.app + "|" + root.icons] ?? "" : ""
+                }
+                ColumnLayout {
+                    spacing: Kirigami.Units.smallSpacing
+                    Layout.fillWidth: true
+                    Kirigami.Heading {
+                        text: details.here ? details.row.name : ""
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        Layout.fillWidth: true
+                    }
+                    Repeater {
+                        model: details.here ? [details.row.about, details.row.state, details.row.note].filter(t => t !== "") : []
+                        QQC2.Label {
+                            required property string modelData
+                            text: modelData
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                            opacity: 0.8
+                            Layout.fillWidth: true
+                        }
+                    }
+                    QQC2.ProgressBar {
+                        visible: details.here && details.row.installing
+                        indeterminate: !details.here || details.row.percent < 0
+                        value: details.here ? Math.max(details.row.percent, 0) / 100 : 0
+                        Layout.fillWidth: true
+                    }
+                }
+            }
+            Kirigami.SelectableLabel {
+                text: details.here ? details.row.description : ""
+                textFormat: Text.PlainText
+                visible: text !== ""
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+            }
+            Repeater {
+                model: details.here ? JSON.parse(details.row.facts) : []
+                RowLayout {
+                    id: fact
+                    required property var modelData
+                    QQC2.Label {
+                        text: fact.modelData[0]
+                        opacity: 0.7
+                        Layout.preferredWidth: Kirigami.Units.gridUnit * 8
+                    }
+                    Kirigami.SelectableLabel {
+                        text: fact.modelData[1]
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        Layout.fillWidth: true
+                    }
+                }
+            }
+            Kirigami.UrlButton {
+                visible: details.here && details.row.website !== ""
+                url: details.here ? details.row.website : ""
             }
         }
     }
