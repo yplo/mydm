@@ -53,6 +53,8 @@ pub fn take_over() -> Option<i32> {
 
 /// Start `command`, pass signals on to it and collect every child that ends, until it does.
 pub fn run(command: &mut Command) -> std::io::Result<i32> {
+    // Until the new child is known, signals wait in `EARLY` and never go to an earlier child.
+    CHILD.store(0, Ordering::SeqCst);
     let child = command.spawn()?.id() as i32;
     for sig in PASSED_ON {
         // SAFETY: `pass_on` only reads and writes atomics and calls kill(), as a handler may.
