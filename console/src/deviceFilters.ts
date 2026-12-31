@@ -16,6 +16,9 @@ export interface DeviceFilter {
   compliance?: string;
   /** `recent`, `not_seen` (longer ago than the setting `devices.not_seen_days`) or `never`. */
   seen?: string;
+  /** Windows, Linux and FreeBSD clocks: `off` (by more than the setting `devices.clock_off_secs`),
+   * `right` or `not_reported` (`CLOCKS`). */
+  clock?: string;
   /** Only devices assigned to nobody. */
   unassigned?: boolean;
   /** Only devices whose downloads are held back or paused. */
@@ -52,6 +55,8 @@ export interface DeviceFilter {
 export const PLATFORMS = ["windows", "linux", "android", "freebsd"];
 export const STATES = ["compliant", "non_compliant", "pending", "not_reporting"];
 export const SEEN = ["recent", "not_seen", "never"];
+/** The server's `mdm_db::dashboard::CLOCKS`. */
+export const CLOCKS = ["off", "right", "not_reported"];
 /** The server's `mdm_db::services::DEVICE_STATES`. */
 export const SERVICES = ["reporting", "finding", "failed", "rolled_back", "pending_reboot"];
 
@@ -59,7 +64,7 @@ export const SERVICES = ["reporting", "finding", "failed", "rolled_back", "pendi
 export const POLICY = ["in_sync", "not_yet_applied", "not_reported"];
 
 /** The keys in the order they are written, so one filter always has one address. */
-const KEYS = ["group", "platform", "compliance", "seen", "unassigned", "held", "noProfileResults", "services", "security", "staleDays", "reconnect", "replacement", "policy", "appKey", "appSource", "appId", "securityProduct", "appVersion", "agentVersion"] as const;
+const KEYS = ["group", "platform", "compliance", "seen", "clock", "unassigned", "held", "noProfileResults", "services", "security", "staleDays", "reconnect", "replacement", "policy", "appKey", "appSource", "appId", "securityProduct", "appVersion", "agentVersion"] as const;
 
 /** Address names of keys whose own name differs. */
 const PARAM: Partial<Record<(typeof KEYS)[number], string>> = {
@@ -104,6 +109,8 @@ export function parseDeviceFilter(route: string): DeviceFilter {
   if (compliance && STATES.includes(compliance)) f.compliance = compliance;
   const seen = q.get("seen");
   if (seen && SEEN.includes(seen)) f.seen = seen;
+  const clock = q.get("clock");
+  if (clock && CLOCKS.includes(clock)) f.clock = clock;
   if (q.get("unassigned") === "1") f.unassigned = true;
   if (q.get("held") === "1") f.held = true;
   const group = q.get("group");
@@ -137,6 +144,7 @@ export function deviceFilterQuery(f: DeviceFilter): string {
   if (f.platform) s += `&platform=${encodeURIComponent(f.platform)}`;
   if (f.compliance) s += `&compliance=${encodeURIComponent(f.compliance)}`;
   if (f.seen) s += `&seen=${encodeURIComponent(f.seen)}`;
+  if (f.clock) s += `&clock=${encodeURIComponent(f.clock)}`;
   if (f.unassigned) s += "&unassigned=true";
   if (f.held) s += "&downloads_held=true";
   if (f.noProfileResults) s += "&profile_results=none";
@@ -170,6 +178,20 @@ export function seenLabel(key: string, days?: number): string {
   if (key === "never") return t("Never seen");
   if (key === "not_seen") return days ? tn(days, "Not seen for {n} day", "Not seen for {n} days") : t("Not seen for a while");
   if (key === "recent") return days ? tn(days, "Seen in the last {n} day", "Seen in the last {n} days") : t("Seen recently");
+  return key;
+}
+
+/** A device clock as the list filters it, in words; `secs` is the setting `devices.clock_off_secs`
+ * when known. Not reported is never a wrong clock. */
+export function clockLabel(key: string, secs?: number): string {
+  if (key === "off") {
+    if (!secs) return t("Clock off");
+    return secs % 60 === 0
+      ? tn(secs / 60, "Clock off by more than {n} minute", "Clock off by more than {n} minutes")
+      : tn(secs, "Clock off by more than {n} second", "Clock off by more than {n} seconds");
+  }
+  if (key === "right") return t("Clock right");
+  if (key === "not_reported") return t("Clock not reported");
   return key;
 }
 
@@ -215,7 +237,7 @@ export function servicesLabel(key: string): string {
 }
 
 /** Each filter that is set, in words, with the filter left when it is cleared. */
-export function filterChips(f: DeviceFilter, days?: number, groupName?: (id: string) => string | undefined, appName?: string): { key: string; label: string; without: DeviceFilter }[] {
+export function filterChips(f: DeviceFilter, days?: number, groupName?: (id: string) => string | undefined, appName?: string, clockSecs?: number): { key: string; label: string; without: DeviceFilter }[] {
   const out: { key: string; label: string; without: DeviceFilter }[] = [];
   const drop = (k: keyof DeviceFilter): DeviceFilter => {
     const rest = { ...f };
@@ -226,6 +248,7 @@ export function filterChips(f: DeviceFilter, days?: number, groupName?: (id: str
   if (f.platform) out.push({ key: "platform", label: `${t("Platform")}: ${platformLabel(f.platform)}`, without: f.platform === "linux" ? { ...drop("platform"), services: undefined, policy: undefined } : { ...drop("platform"), policy: undefined } }); // the services filter means Windows without it
   if (f.compliance) out.push({ key: "compliance", label: `${t("Last policy report")}: ${stateLabel(f.compliance)}`, without: drop("compliance") });
   if (f.seen) out.push({ key: "seen", label: `${t("Last seen")}: ${seenLabel(f.seen, days)}`, without: drop("seen") });
+  if (f.clock) out.push({ key: "clock", label: clockLabel(f.clock, clockSecs), without: drop("clock") });
   if (f.unassigned) out.push({ key: "unassigned", label: t("Only devices without a user"), without: drop("unassigned") });
   if (f.held) out.push({ key: "held", label: t("Only devices with downloads held back or paused"), without: drop("held") });
   if (f.policy) out.push({ key: "policy", label: `${t("Merged policy")}: ${policyLabel(f.policy)}`, without: drop("policy") });

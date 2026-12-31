@@ -6700,5 +6700,14 @@
   "Block a revoked CA": "失効した CA をブロック",
   "Windows devices refuse what it signed. Sign the files that policies use again first.": "Windows デバイスはこの CA が署名したものを拒否します。先に、ポリシーが使用するファイルに署名し直してください。",
   "A certificate authority": "認証局の場合",
-  "in a draft or an older version: change that policy by hand": "下書きまたは古いバージョンにあります。そのポリシーを手動で変更してください"
+  "in a draft or an older version: change that policy by hand": "下書きまたは古いバージョンにあります。そのポリシーを手動で変更してください",
+  "Clock off": "時計のずれ",
+  "Clock right": "時計は正確",
+  "Clock not reported": "時計は未報告",
+  "Clock off by more than {n} minute": [
+    "時計が {n} 分以上ずれている"
+  ],
+  "Clock off by more than {n} second": [
+    "時計が {n} 秒以上ずれている"
+  ]
 }

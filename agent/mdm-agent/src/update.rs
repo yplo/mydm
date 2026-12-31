@@ -347,7 +347,16 @@ fn verified(
         }
     }
     if let Some(p) = publisher {
-        match updates::open_index_trusted(trust, p.index.as_bytes(), &p.signature, now) {
+        // The manifest's publisher key first, else MyDM's key built into this agent: the server
+        // offers these versions only while the Owner has automatic releases on.
+        let opened = match updates::open_index_trusted(trust, p.index.as_bytes(), &p.signature, now)
+        {
+            Err(updates::IndexError::NotTrusted) => {
+                updates::open_index_builtin(trust, p.index.as_bytes(), &p.signature, now)
+            }
+            other => other,
+        };
+        match opened {
             Ok((idx, _)) => out.extend(
                 p.versions
                     .iter()

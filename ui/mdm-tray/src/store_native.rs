@@ -4,7 +4,7 @@
 //! The App Store as a native Win32 window, for Windows 7, 8 and 8.1 (and Windows 10 before 1809),
 //! where the WinUI 3 store can't run and the browser may be Internet Explorer (contract §25,
 //! owner 4 Dec 2026). The same `agent_local@1` calls as the other stores (`store_list`,
-//! `store_history`, `store_icon`, `install_app`, `store_catalog`, `store_request`), made on a worker thread; the
+//! `store_history`, `store_icon`, `install_app`, `install_updates`, `store_catalog`, `store_request`), made on a worker thread; the
 //! same words (`mdm_ui_core::store::strings`), so every language the store speaks works here.
 //! `MDM_STORE_WEB` forces the web store instead.
 //!
@@ -18,7 +18,7 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 use mdm_core::local::{StoreApp, StoreState};
-use mdm_core::store::{CatalogApp, RequestState};
+use mdm_core::store::{CatalogApp, RequestState, StoreFilter, StorePage};
 use mdm_ui_core::i18n::tr;
 use mdm_ui_core::view::AppView;
 
@@ -104,6 +104,22 @@ fn label_in(view: AppView, name: &str, status: &str) -> String {
     }
 }
 
+/// **Install all updates (n)** over the list (docs/design/store-update-all.md): only on All apps
+/// and Updates (no category, not the unapproved apps or the history), and only while the agent
+/// counts at least one update that waits for the person. An older agent sends no count: no button.
+pub fn update_all_label(
+    page: Option<&StorePage>,
+    filter: StoreFilter,
+    category: Option<&str>,
+    elsewhere: bool,
+) -> Option<String> {
+    let here = !elsewhere
+        && category.is_none()
+        && matches!(filter, StoreFilter::All | StoreFilter::Updates);
+    let n = page?.policy_updates.filter(|n| *n >= 1)?;
+    here.then(|| tr("Install all updates ({n})").replace("{n}", &n.to_string()))
+}
+
 /// "1–50 of 120" under the list.
 pub fn page_text(offset: u32, shown: usize, total: u32) -> String {
     if total == 0 {
@@ -127,7 +143,7 @@ mod ui {
     };
     use anyhow::Result;
     use mdm_core::local::{Op, Response};
-    use mdm_core::store::{CatalogPage, HistoryPage, PackageRef, StoreFilter, StorePage};
+    use mdm_core::store::{CatalogPage, HistoryPage, PackageRef};
     use mdm_ui_core::text;
     use mdm_ui_core::view::{AppView, Place};
     use std::collections::HashMap;
@@ -165,6 +181,7 @@ mod ui {
     const WM_DONE: u32 = WM_APP + 3;
     const WM_SELECTED: u32 = WM_APP + 4;
     const ID_VIEW: i32 = 117;
+    const ID_UPDATE_ALL: i32 = 118;
     /// Icon sizes: large for the views Large icons and Tiles, small for List and Details.
     const LARGE: i32 = 64;
     const SMALL: i32 = 32;
@@ -569,6 +586,22 @@ mod ui {
         });
     }
 
+    /// **Install all updates**: the agent asks for every update the policy leaves to the person
+    /// (`install_updates`), each as `install_app` would; no question first, since each could be
+    /// asked for with one press already.
+    fn install_updates() {
+        std::thread::spawn(|| {
+            let msg = match call(request(Op::InstallUpdates)) {
+                Ok(a) if a.error.is_none() => tr("Starting…"),
+                Ok(a) => tr("Failed: {reason}")
+                    .replace("{reason}", &a.error.map(|e| e.message).unwrap_or_default()),
+                Err(_) => tr("The store can't reach the MyDM agent."),
+            };
+            model().message = msg;
+            post(WM_DONE);
+        });
+    }
+
     unsafe fn item(h: HWND, id: i32) -> HWND {
         GetDlgItem(h, id)
     }
@@ -921,6 +954,12 @@ mod ui {
             None => empty,
         };
         set_text(item(h, ID_STATUS), &status);
+        let update_all = update_all_label(
+            m.page.as_ref(),
+            m.filter,
+            m.category.as_deref(),
+            m.unapproved || m.history,
+        );
         // Filter tab counts and categories.
         if let Some(p) = &m.page {
             let f = item(h, ID_FILTER);
@@ -948,6 +987,29 @@ mod ui {
             );
         }
         drop(m);
+        let b = item(h, ID_UPDATE_ALL);
+        let was = IsWindowVisible(b) != 0;
+        match &update_all {
+            Some(label) => {
+                if get_text(b) != *label {
+                    set_text(b, label);
+                    button_picture(b, "update");
+                }
+                EnableWindow(b, 1);
+            }
+            None => keep_focus(h, b),
+        }
+        ShowWindow(
+            b,
+            if update_all.is_some() {
+                SW_SHOW
+            } else {
+                SW_HIDE
+            },
+        );
+        if was != update_all.is_some() {
+            layout(h);
+        }
         let offered = model().page.as_ref().map(mdm_ui_core::store::categories);
         if let Some(offered) = offered {
             let mut m = model();
@@ -1164,8 +1226,12 @@ mod ui {
             mv(id, x, y0, share(p), hgt);
             x += share(p) + pad;
         }
-        // Middle: list and details.
-        let top = y0 + row + pad;
+        // Middle: Install all updates when it is there, then list and details.
+        let mut top = y0 + row + pad;
+        if IsWindowVisible(item(h, ID_UPDATE_ALL)) != 0 {
+            mv(ID_UPDATE_ALL, pad, top, (w - 2 * pad).min(320), row);
+            top += row + pad;
+        }
         let bottom = ht - pad - row - pad - row - pad;
         let list_w = w - 3 * pad - detail_w;
         mv(ID_LIST, pad, top, list_w, bottom - top);
@@ -1266,6 +1332,16 @@ mod ui {
                     ID_REFRESH,
                     font,
                 );
+                let all = control(
+                    h,
+                    "BUTTON",
+                    "",
+                    WS_TABSTOP | BS_PUSHBUTTON as u32,
+                    0,
+                    ID_UPDATE_ALL,
+                    font,
+                );
+                ShowWindow(all, SW_HIDE);
                 let lv = control(
                     h,
                     "SysListView32",
@@ -1560,6 +1636,11 @@ mod ui {
                             }
                         }
                     }
+                    (ID_UPDATE_ALL, BN_CLICKED) => {
+                        keep_focus(h, item(h, ID_UPDATE_ALL));
+                        EnableWindow(item(h, ID_UPDATE_ALL), 0);
+                        install_updates();
+                    }
                     (ID_GITHUB, BN_CLICKED) => {
                         let url = wide(mdm_ui_core::about::PROJECT_URL);
                         let open = wide("open");
@@ -1819,5 +1900,40 @@ mod tests {
         }
         assert_eq!(page_text(50, 20, 70), "51–70 of 70");
         assert_eq!(page_text(0, 0, 0), "");
+    }
+
+    #[test]
+    fn install_all_updates_shows_only_with_a_count() {
+        mdm_ui_core::i18n::set_language("en");
+        let page = |n: Option<u32>| StorePage {
+            policy_updates: n,
+            ..Default::default()
+        };
+        let all = StoreFilter::All;
+        // An older agent sends no count, and none waits at 0.
+        assert_eq!(update_all_label(Some(&page(None)), all, None, false), None);
+        assert_eq!(
+            update_all_label(Some(&page(Some(0))), all, None, false),
+            None
+        );
+        assert_eq!(update_all_label(None, all, None, false), None);
+        assert_eq!(
+            update_all_label(Some(&page(Some(2))), all, None, false).as_deref(),
+            Some("Install all updates (2)")
+        );
+        assert_eq!(
+            update_all_label(Some(&page(Some(1))), StoreFilter::Updates, None, false).as_deref(),
+            Some("Install all updates (1)")
+        );
+        // Only on All apps and Updates.
+        let two = page(Some(2));
+        for f in [StoreFilter::Installed, StoreFilter::Available] {
+            assert_eq!(update_all_label(Some(&two), f, None, false), None);
+        }
+        assert_eq!(
+            update_all_label(Some(&two), all, Some("Tools"), false),
+            None
+        );
+        assert_eq!(update_all_label(Some(&two), all, None, true), None);
     }
 }

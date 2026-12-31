@@ -32,7 +32,7 @@ import urllib.request
 import zipfile
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
-KEY = os.path.join(os.environ.get("LAB_MAIN", "F:/Development/mydm"), ".lab", "vm_ed25519")
+KEY = os.path.join(os.environ.get("LAB_MAIN", "E:/Development/mydm"), ".lab", "vm_ed25519")
 LAB = os.environ.get("LAB", "archive")
 PORT = int(re.search(r"^API_PORT=(\d+)", open(os.path.join(ROOT, "server", "deploy", "labs", LAB + ".env")).read(), re.M)[1])
 API = f"http://127.0.0.1:{PORT}/api/v1"

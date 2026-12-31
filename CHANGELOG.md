@@ -29,7 +29,37 @@ a newer version, and when someone removes it. Windows refuses what a revoked cer
 signed, and MyDM can sign programs with RSA as well as ECDSA. MyDM lists the ports on which Windows and
 Linux computers wait for other machines and can close those nobody uses, and approved container images
 replace the running containers. Large fleets come back sooner after a server outage, a slow server no
-longer looks like one that is down, and the download service needs far less memory.
+longer looks like one that is down, and the download service needs far less memory. Since the first
+build of this day: Install all updates in the App Store, MyDM as the network's time server, About MyDM
+in the Windows App Store, and automatic agent releases that need only your switch.
+
+**Agent updates**
+
+- **Automatic agent releases need only your switch.** Agents now carry MyDM's publisher key, so
+  **Release new versions automatically** under Settings, Agent updates can be turned on without
+  signing the publisher's key into your key manifest offline. Your offline trust root is still
+  needed for root CA and key manifest changes and can turn the key off. Devices need this agent
+  version once, signed by you. ([guide](https://github.com/yplo/mydm/blob/main/docs/UPDATES.md#release-new-versions-automatically))
+
+**App Store on devices**
+
+- **About MyDM in the Windows App Store** is now at the foot of its navigation, as in the MyDM window,
+  and opens a box with the version, copyright, licence and a link to the source code. It used to be a
+  few lines under the list of apps.
+- **Install all updates** in the App Store on Windows, Linux and Android asks for every update your
+  organization's policy leaves to the person in one press. Optional apps, drivers and firmware keep
+  their own **Update** button. Devices need the new agent. ([guide](https://github.com/yplo/mydm/blob/main/docs/APP-STORE.md))
+- **Android:** an app the policy installs whose update waits for the person shows **Update** instead
+  of **Open**.
+
+**Time**
+
+- **MyDM can be the network's time server.** With `MDM_NTP_LISTEN` set it answers NTP from the
+  server's clock, also on networks without internet. The new setting **Names that lead to MyDM** makes
+  `time.windows.com`, `pool.ntp.org` and other names lead to MyDM on Windows and Linux devices, and keeps
+  following MyDM's address. ([guide](https://github.com/yplo/mydm/blob/main/docs/WINDOWS-LINUX.md#time-from-mydm))
+- **Wrong clocks on the home page:** devices whose clock is more than 5 minutes off are counted there,
+  and the number opens the list of them. The limit is the setting **Clock off by more than**.
 
 Upgrading from 26.12.29 runs by itself, with 6 database migrations. Make new install commands under
 **Enrollment**: commands copied before stop working once the server offers the new agent packages, as after

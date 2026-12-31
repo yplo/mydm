@@ -919,6 +919,7 @@ pub const CAPABILITIES: &[&str] = &[
     mdm_core::api::CAP_UNENROLL_KEEP_SETTINGS,
     mdm_core::api::CAP_UPDATE_AGENT_COMMAND,
     mdm_core::api::CAP_PUBLISHER_RELEASES,
+    mdm_core::api::CAP_BUILTIN_PUBLISHER,
     mdm_core::api::CAP_ACCOUNT_EXISTING,
     mdm_core::app_control::CAP_APP_CONTROL,
     mdm_core::app_control::CAP_TRAIN,

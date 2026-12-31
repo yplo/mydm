@@ -8,6 +8,8 @@
 # agent reports: queued, downloading 48.6 MB over -DownloadSecs, checking, installing, installed.
 #
 # The drivers are those of VMware Tools 13.1.5, by the names, versions and classes in their INF files.
+# GIMP is an app the policy installs whose update waits for the person (`policy_update`, counted in
+# `policy_updates`): install_updates asks for it once (`asked` 1, then 0) and it installs in 10 s.
 # With -IconPack (a file of ui/assets/icon-packs) it also answers store_icon.
 #
 #   powershell -ExecutionPolicy Bypass -File tray-fake-agent.ps1 [-Pipe MyDM.Fake] [-DownloadSecs 40] [-AutoInstallSecs 0] [-IconPack windows11.mdmicons] [-RoundError unreachable] [-Changes 3]
@@ -24,6 +26,7 @@ $ErrorActionPreference = 'Stop'
 $started = Get-Date
 $installAt = $null
 $asked = $false
+$updatesAt = $null
 $total = 48600000
 
 function Now { (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') }
@@ -40,6 +43,18 @@ function App-State {
     elseif ($t -lt 4 + $DownloadSecs) { $a.state = 'installing'; $a.progress = [ordered]@{ phase = 'verifying'; done_bytes = $total; total_bytes = $total } }
     elseif ($t -lt 8 + $DownloadSecs) { $a.state = 'installing'; $a.progress = [ordered]@{ phase = 'installing'; done_bytes = $total; total_bytes = $total } }
     else { $a.state = 'installed'; $a.installed_version = '1.0.0' }
+    return $a
+}
+
+# The policy's app whose update waits for the person, until install_updates asked for it.
+function Policy-App {
+    $a = [ordered]@{ id = 'gimp'; name = 'GIMP'; publisher = 'The GIMP Team'; category = 'Graphics'; version = '3.0.8'; installed_version = '3.0.6'; state = 'update_available'; policy_update = $true }
+    if ($null -eq $script:updatesAt) { return $a }
+    $a.Remove('policy_update')
+    $a.required = $true
+    if (((Get-Date) - $script:updatesAt).TotalSeconds -lt 10) {
+        $a.state = 'installing'; $a.progress = [ordered]@{ phase = 'installing' }
+    } else { $a.state = 'installed'; $a.installed_version = '3.0.8' }
     return $a
 }
 
@@ -150,14 +165,20 @@ function Answer($line) {
             if ($req.id -eq 'mydm-lab-app' -and $null -eq $script:installAt) { $script:installAt = Get-Date; $r.install = [ordered]@{ queued = $true } }
             else { $r.error = [ordered]@{ code = 'not_offered'; message = "this app isn't offered on this device" } }
         }
+        'install_updates' {
+            $n = 0
+            if ($null -eq $script:updatesAt) { $script:updatesAt = Get-Date; $n = 1 }
+            $r.asked = $n
+        }
         'store_list' {
-            $apps = @((App-State), [ordered]@{ id = '7zip'; name = '7-Zip'; publisher = 'Igor Pavlov'; category = 'Tools'; version = '26.6.0'; installed_version = '26.6.0'; state = 'installed' },
+            $apps = @((App-State), (Policy-App), [ordered]@{ id = '7zip'; name = '7-Zip'; publisher = 'Igor Pavlov'; category = 'Tools'; version = '26.6.0'; installed_version = '26.6.0'; state = 'installed' },
                 [ordered]@{ id = 'npp'; name = 'Notepad++'; category = 'Editors'; version = '8.9'; installed_version = '8.8'; state = 'update_available' },
                 [ordered]@{ id = 'driver:vmxnet3'; name = 'vmxnet3 Ethernet Adapter'; publisher = 'Broadcom Inc.'; kind = 'driver'; has_icon = $true; version = '1.9.21.0'; installed_version = '1.9.14.0'; state = 'update_available' })
             # As the real agent: below the apps, in this order.
             $updates = @(Windows-Updates)
             $apps += $updates
-            $r.store = [ordered]@{ apps = $apps; total = $apps.Count; offset = 0; counts = [ordered]@{ all = $apps.Count; installed = 5; available = 3; updates = 4 }; categories = @([ordered]@{ name = 'Windows updates'; count = $updates.Count }); unapproved_allowed = $true }
+            $waiting = if ($null -eq $script:updatesAt) { 1 } else { 0 }
+            $r.store = [ordered]@{ apps = $apps; total = $apps.Count; offset = 0; counts = [ordered]@{ all = $apps.Count; installed = 6; available = 3; updates = 4 + $waiting }; categories = @([ordered]@{ name = 'Windows updates'; count = $updates.Count }); unapproved_allowed = $true; policy_updates = $waiting }
         }
         'store_history' {
             $all = @(Store-History | Where-Object { -not $req.query -or $_.name -like "*$($req.query)*" })

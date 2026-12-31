@@ -11,7 +11,9 @@
 //! device's status, never a secret. `sync_now` wakes the sync loop like an MQTT nudge (at most once
 //! every 10 seconds). `install_app` asks for an app the held, verified policy offers in the app
 //! store (`crate::appstore`); the agent installs it in its next round from the content store, as it
-//! does required apps. Nothing here changes a setting or installs anything the policy doesn't offer.
+//! does required apps. `install_updates` does the same for every update the policy leaves to the
+//! person, through the same checks (docs/design/store-update-all.md). Nothing here changes a
+//! setting or installs anything the policy doesn't offer.
 //!
 //! Temporary admin rights (`admin_status`, `admin_request`, `admin_end`; docs/contracts/v1.md §18)
 //! act for the **calling** user only, named by the connection: the Unix peer uid
@@ -469,6 +471,14 @@ impl Local {
                 },
                 Err(e) => Response::error(v, "not_offered", e),
             },
+            Op::InstallUpdates => match self.install_updates(caller) {
+                Ok(n) => Response {
+                    v,
+                    asked: Some(n),
+                    ..Default::default()
+                },
+                Err(e) => Response::error(v, "not_offered", e),
+            },
             Op::RestartNow => {
                 match crate::store_restart::restart_now(
                     &self.dir,
@@ -741,6 +751,33 @@ impl Local {
         })
     }
 
+    /// `install_updates`: ask for every update the policy leaves to the person, each as
+    /// `install_app` would (docs/design/store-update-all.md). The agent decides which count, over
+    /// the whole list ([`mdm_core::store::waits_for_person`]); one that stopped waiting in between
+    /// is skipped, not an error. Answers how many were asked for.
+    fn install_updates(&self, caller: &str) -> Result<u32, &'static str> {
+        let (st, merged) = self.held()?;
+        if !ui_options(&merged).show_app_store {
+            return Err("the app store is turned off on this device");
+        }
+        let mut asked = 0;
+        for a in self
+            .store_apps(&st, &merged)
+            .iter()
+            .filter(|a| mdm_core::store::waits_for_person(a))
+        {
+            // The same check as `install_app`: only what the held policy lets people ask for.
+            if crate::appstore::request(&self.dir, &merged, &a.id, caller) == Ok(true) {
+                tracing::info!(app = %a.id, by = caller, "app store update requested");
+                asked += 1;
+            }
+        }
+        if asked > 0 {
+            self.nudge_soon();
+        }
+        Ok(asked)
+    }
+
     /// The held policy, when enrolled.
     fn held(&self) -> Result<(State, mdm_core::policy::MergedPolicy), &'static str> {
         let Ok(Some(st)) = Store::new(self.dir.clone()).load() else {
@@ -982,6 +1019,19 @@ impl Local {
         }
     }
 
+    /// Every app, driver, firmware and update the store lists, before paging.
+    fn store_apps(
+        &self,
+        st: &State,
+        merged: &mdm_core::policy::MergedPolicy,
+    ) -> Vec<mdm_core::local::StoreApp> {
+        let mut apps = crate::appstore::list(st, merged, &crate::appstore::load(&self.dir));
+        apps.extend(crate::appstore::list_required(st, merged, &self.dir));
+        crate::store_details::fill(&mut apps, &crate::store_details::load(&self.dir));
+        apps.extend(crate::store_updates::list(st, merged));
+        apps
+    }
+
     /// `store_list`: one page of what the policy offers (crate::appstore, mdm_core::store).
     fn store_list(&self, req: &Request) -> Result<mdm_core::store::StorePage, &'static str> {
         let (st, merged) = self.held()?;
@@ -989,12 +1039,8 @@ impl Local {
         if !ui.show_app_store {
             return Err("the app store is turned off on this device");
         }
-        let mut apps = crate::appstore::list(&st, &merged, &crate::appstore::load(&self.dir));
-        apps.extend(crate::appstore::list_required(&st, &merged, &self.dir));
-        crate::store_details::fill(&mut apps, &crate::store_details::load(&self.dir));
-        apps.extend(crate::store_updates::list(&st, &merged));
         let mut p = mdm_core::store::page(
-            apps,
+            self.store_apps(&st, &merged),
             req.query.as_deref().unwrap_or_default(),
             req.category.as_deref(),
             req.filter.unwrap_or_default(),
@@ -2341,6 +2387,72 @@ mod tests {
         store.save(&st).unwrap();
         let off = l.sync_now();
         assert_eq!((off.refused, off.round), (Some(SyncRefused::Off), None));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn install_updates_asks_for_what_the_policy_leaves_to_people() {
+        use serde_json::json;
+        let dir = std::env::temp_dir().join(format!("mdm-updates-{}", uuid::Uuid::new_v4()));
+        let store = Store::new(dir.clone());
+        let mut st = State::default_for_tests();
+        let id = uuid::Uuid::nil();
+        st.group_manifests.insert(
+            id,
+            serde_json::from_value(json!({
+                "format": "group_manifest@1", "tenant_id": id, "group_id": id, "revision": 1,
+                "issued_at": "2026-12-29T00:00:00Z",
+                "policies": [{"policy_id": id, "version": 1, "priority": 1, "sha256": ""}]
+            }))
+            .unwrap(),
+        );
+        st.policies.insert(
+            format!("{id}@1"),
+            serde_json::from_value(json!({
+                "format": "policy@1", "tenant_id": id, "policy_id": id, "version": 1, "name": "p",
+                "published_at": "2026-12-29T00:00:00Z",
+                "settings": [
+                    {"type": "desktop.applications@1", "id": "zip",
+                     "value": {"name": "7-Zip", "format": "msi", "action": "install",
+                               "version": "2.0", "when_older": "offer"}},
+                    {"type": "desktop.applications@1", "id": "git",
+                     "value": {"name": "Git", "format": "msi", "action": "install",
+                               "version": "2.0"}},
+                    {"type": "desktop.store_app@1", "id": "notes",
+                     "value": {"name": "Notes", "format": "msi", "version": "2.0"}}
+                ]
+            }))
+            .unwrap(),
+        );
+        for key in [
+            "desktop.applications#zip",
+            "desktop.applications#git",
+            "desktop.store_app#notes",
+        ] {
+            st.applied
+                .insert(key.into(), json!({ "installed_version": "1.0" }));
+        }
+        store.save(&st).unwrap();
+        let l = Local::new(
+            dir.clone(),
+            Arc::new(Notify::new()),
+            Arc::new(crate::sys::FakeSys::new(mdm_core::Platform::Windows)),
+        );
+        let ask = || {
+            let r = l.answer(r#"{"v":1,"op":"install_updates"}"#);
+            assert!(r.error.is_none(), "{:?}", r.error);
+            r.asked
+        };
+        let page = l.answer(r#"{"v":1,"op":"store_list"}"#).store.unwrap();
+        assert_eq!(page.policy_updates, Some(1));
+        assert_eq!(ask(), Some(1));
+        // Only the policy's app, never the optional one.
+        let asked = crate::appstore::load(&dir);
+        assert_eq!(asked.keys().collect::<Vec<_>>(), ["zip"]);
+        // It installs now: nothing is left to ask for, which is no error.
+        assert_eq!(ask(), Some(0));
+        let page = l.answer(r#"{"v":1,"op":"store_list"}"#).store.unwrap();
+        assert_eq!(page.policy_updates, Some(0));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

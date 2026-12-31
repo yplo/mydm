@@ -178,6 +178,26 @@ pub fn install(id: &str) -> Result<(), String> {
     call(r).map(|_| ())
 }
 
+/// The words of the **Install all updates** button over this page, when it shows: on All and
+/// Updates only (not on a category, since it asks for more than the category), and only while the
+/// agent counts at least one update the policy leaves to the person (`policy_updates`, over the
+/// whole list; absent from older agents, which then get no button). Contract §85,
+/// docs/design/store-update-all.md.
+pub fn update_all(p: &StorePage, view: &View) -> Option<String> {
+    let n = p.policy_updates.filter(|n| *n >= 1)?;
+    let here = matches!(view.filter, None | Some(StoreFilter::Updates)) && view.category.is_none();
+    here.then(|| trf("Install all updates ({n})", &[("n", &n)]))
+}
+
+fn install_updates_request() -> Request {
+    request(Op::InstallUpdates)
+}
+
+/// Ask for every update the button covers; how many the agent asked for.
+pub fn install_updates() -> Result<u32, String> {
+    call(install_updates_request()).map(|a| a.asked.unwrap_or_default())
+}
+
 /// Restart the computer for an app that waits for it. `true`: not done, because somebody else is
 /// signed in too; ask the person again, then send `others_ok`.
 pub fn restart(others_ok: bool) -> Result<bool, String> {
@@ -632,6 +652,52 @@ mod tests {
         );
         a.required = true;
         assert_eq!(action(&a), None);
+    }
+
+    #[test]
+    fn install_all_updates_button() {
+        mdm_ui_core::i18n::set_language("en");
+        let page = |n: Option<u32>| StorePage {
+            policy_updates: n,
+            ..Default::default()
+        };
+        let two = page(Some(2));
+        let on = |filter: Option<StoreFilter>, category: Option<&str>| View {
+            filter,
+            category: category.map(String::from),
+            ..Default::default()
+        };
+        // An older agent, or nothing to ask for: no button.
+        assert_eq!(update_all(&page(None), &on(None, None)), None);
+        assert_eq!(
+            update_all(&page(Some(0)), &on(Some(StoreFilter::Updates), None)),
+            None
+        );
+        let words = Some("Install all updates (2)".to_string());
+        assert_eq!(update_all(&two, &on(None, None)), words);
+        assert_eq!(
+            update_all(&two, &on(Some(StoreFilter::Updates), None)),
+            words
+        );
+        assert_eq!(
+            update_all(&two, &on(Some(StoreFilter::Installed), None)),
+            None
+        );
+        assert_eq!(
+            update_all(&two, &on(Some(StoreFilter::Available), None)),
+            None
+        );
+        assert_eq!(update_all(&two, &on(None, Some("games"))), None);
+    }
+
+    #[test]
+    fn install_all_updates_request() {
+        let mut r = install_updates_request();
+        r.desktop = None;
+        assert_eq!(
+            serde_json::to_value(&r).unwrap(),
+            serde_json::json!({"v": 1, "op": "install_updates"})
+        );
     }
 
     #[test]

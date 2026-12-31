@@ -26,6 +26,7 @@ namespace MyDMStore
         std::wstring Where() const;
         void Go(std::wstring const& tag);
         winrt::Microsoft::UI::Xaml::UIElement About();
+        winrt::fire_and_forget ShowAbout();
         void Banner(std::wstring const& text, bool bad);
         void HideBanner();
         void LookAgain(bool soon);
@@ -64,6 +65,9 @@ namespace MyDMStore
         UIElement HistoryRow(JsonObject const& entry, std::wstring const& time);
         double Narrowest() const { return showHistory ? 0 : CardWidth(view); }
         winrt::fire_and_forget Install(std::wstring id, winrt::Microsoft::UI::Xaml::Controls::Button b);
+        // **Install all updates**: every update the policy leaves to the person (`install_updates`).
+        winrt::fire_and_forget InstallUpdates();
+        void ShowUpdateAll(JsonObject const* store);
         winrt::fire_and_forget Restart(winrt::Microsoft::UI::Xaml::Controls::Button b);
         winrt::fire_and_forget Ask(JsonObject item);
 
@@ -72,6 +76,9 @@ namespace MyDMStore
         winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox search;
         winrt::Microsoft::UI::Xaml::Controls::NavigationView nav{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::InfoBar banner;
+        // At the top of All apps and Updates while the agent counts updates that wait for the
+        // person (`store.policy_updates`, docs/design/store-update-all.md); older agents: never.
+        winrt::Microsoft::UI::Xaml::Controls::Button updateAll;
         winrt::Microsoft::UI::Xaml::Controls::TextBlock section;
         winrt::Microsoft::UI::Xaml::Controls::TextBlock note;
         winrt::Microsoft::UI::Xaml::Controls::Grid list;

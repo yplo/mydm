@@ -87,7 +87,10 @@ fn setting_icon(setting_type: &str) -> &'static str {
         | "desktop.ransomware_protection"
         | "windows.security_policy"
         | "mdm.agent_protection" => "shield",
-        "desktop.network" | "mdm.network_recovery" | "windows.mapped_drives" => "network",
+        "desktop.network"
+        | "mdm.network_recovery"
+        | "windows.mapped_drives"
+        | "desktop.hosts_entries" => "network",
         "mdm.server_access" | "mdm.content_sources" => "server",
         "desktop.time" | "mdm.signed_time" | "mdm.update_schedule" | "mdm.agent_config" => "clock",
         "desktop.branding" => "picture",
@@ -636,7 +639,8 @@ fn setting_group(setting_type: &str) -> &'static str {
         | "mdm.network_recovery"
         | "mdm.server_access"
         | "mdm.content_sources"
-        | "mdm.contact_loss" => "network",
+        | "mdm.contact_loss"
+        | "desktop.hosts_entries" => "network",
         "desktop.credential_rotation"
         | "desktop.temporary_admin"
         | "desktop.user_signin"

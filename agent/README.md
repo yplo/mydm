@@ -337,6 +337,10 @@ left alone (no reinstall if the user removes one); a newer offered version shows
 Older agents have no plugin for the type and report it `unsupported`, which keeps them compliant;
 an older agent answers `install_app` with `unsupported` and an empty store, so a newer tray just
 shows no store.
+`install_updates` (contract §85, docs/design/store-update-all.md) asks, as `install_app` would and
+through the same checks, for every update the policy leaves to the person (`when_older: offer`, marked
+`policy_update` in `store_list`, which counts them in `policy_updates`); optional apps, drivers and
+firmware are left out. It answers `{"asked": n}`; `0` is no error.
 `MDM_AGENT_SOCKET` moves the socket or pipe (tests, lab).
 
 The client checks the server before trusting it: on Linux the socket's directory must be root's

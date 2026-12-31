@@ -24,3 +24,27 @@ Offline networks can't reach public time servers, and certificates, logs and sch
 - **Time zone (optional):** the same setting can set the device time zone (Windows `tzutil`, Linux `timedatectl`, Android device-owner API).
 - **Monitoring:** each device reports its clock offset and sync source; "clock within N seconds" can be a compliance condition (default 5 minutes), and large offsets raise an alert.
 - **Configurable:** time servers, NTS on/off, poll interval, maximum allowed offset, whether Android automatic time is turned off, time zone.
+
+## What is built (owner approved the spec on 30 Dec 2026)
+
+- **Server:** `mdm-device` answers NTP in server mode (RFC 5905) when `MDM_NTP_LISTEN` names where to
+  listen (`mdm-device/src/ntp.rs`). It serves the server's own clock at stratum 3 with reference ID
+  `MYDM`, which the host keeps in sync. ntpd-rs was the plan, but it serves nothing until it has
+  synchronized with an upstream source, and an offline MyDM often has none; NTS can still come from it
+  later. Only client requests (mode 3) are answered, with one packet no larger than the request:
+  control and private queries (modes 6 and 7) are dropped, so the service can't be used to amplify.
+- **Devices:** `desktop.time@1` already names any time servers, MyDM's address included.
+- **Time server names** (owner, 30 Dec 2026: point `pool.ntp.org` and `time.windows.com` at MyDM where
+  needed): `desktop.hosts_entries@1` writes those names into the hosts file of Windows and Linux devices
+  with MyDM's current address. Hosts files hold only addresses, not aliases, so the agent looks MyDM's
+  address up every round (`net::resolve_blocking`, the way it reaches the server) and rewrites its block
+  only when it differs. Offline, the block stays. MyDM's own server name can never be an entry.
+  Machines without the agent use the same names in the network's own DNS; MyDM runs no DNS server (one
+  container, AGENTS.md).
+- **Wrong clocks in the console:** each agent already reports its offset from MyDM's signed time and
+  its time source (`os.clock`, contract §33). `mdm_db::dashboard::clock_sql` sorts Windows, Linux and
+  FreeBSD devices into `off`, `right` and `not_reported` against the setting `devices.clock_off_secs`
+  (default 300): the home page's `clocks` and the device list's `?clock=` use it alike, so a tile's
+  number is the list's total. No offset (older agents, none checked yet) is `not_reported`, never
+  `off`.
+- **Still to build:** NTS; Android stays on signed time.

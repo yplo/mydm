@@ -82,6 +82,25 @@ async fn device(
     id
 }
 
+/// The device's `os` section, with a clock that was `skew` seconds off (`None`: an agent that
+/// sends no clock).
+async fn clock(pool: &PgPool, dev: Uuid, skew: Option<i64>) {
+    let data = match skew {
+        Some(s) => json!({"name": "x", "clock": {"skew_seconds": s, "time_source": "ntp"}}),
+        None => json!({"name": "x"}),
+    };
+    sqlx::query(
+        "INSERT INTO device_inventory (device_id, section, data, sha256, observed_at)
+         VALUES ($1, 'os', $2, $3, now())",
+    )
+    .bind(dev)
+    .bind(data)
+    .bind("cd".repeat(32))
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
 async fn profile_result(pool: &PgPool, dev: Uuid, state: &str) {
     sqlx::query(
         "INSERT INTO device_compliance (device_id, tenant_id, setting_id, profile_id, profile_version,
@@ -475,6 +494,9 @@ fn tiles(d: &Value) -> Vec<(String, i64)> {
             .map_or(0, |c| n(&c["devices"]));
         out.push((format!("&compliance={state}"), count));
     }
+    for state in mdm_db::dashboard::CLOCKS {
+        out.push((format!("&clock={state}"), n(&d["clocks"][*state])));
+    }
     for p in dev["by_platform"].as_array().unwrap() {
         out.push((
             format!("&platform={}", p["key"].as_str().unwrap()),
@@ -503,15 +525,23 @@ async fn each_home_page_number_opens_a_list_with_that_many_devices(
         let lab = group(&pool, "Lab").await;
         // Every state and every way of being seen, in both groups, plus retired devices that
         // must never count, whatever they reported.
+        // Clocks: right (exactly at the limit too), off ahead and behind, none reported; a
+        // phone and a retired device far off never count.
         for g in [office, lab] {
-            device(&pool, "windows", g, Some("1 hour"), Some("compliant")).await;
-            device(&pool, "windows", g, Some("30 days"), Some("non_compliant")).await;
-            device(&pool, "linux", g, Some("2 hours"), Some("pending")).await;
+            let d = device(&pool, "windows", g, Some("1 hour"), Some("compliant")).await;
+            clock(&pool, d, Some(300)).await;
+            let d = device(&pool, "windows", g, Some("30 days"), Some("non_compliant")).await;
+            clock(&pool, d, Some(-900)).await;
+            let d = device(&pool, "linux", g, Some("2 hours"), Some("pending")).await;
+            clock(&pool, d, None).await;
             device(&pool, "linux", g, Some("3 hours"), None).await;
-            device(&pool, "android", g, None, None).await;
-            device(&pool, "freebsd", g, Some("9 days"), Some("compliant")).await;
+            let d = device(&pool, "android", g, None, None).await;
+            clock(&pool, d, Some(9999)).await;
+            let d = device(&pool, "freebsd", g, Some("9 days"), Some("compliant")).await;
+            clock(&pool, d, Some(301)).await;
             for (seen, state) in [(Some("1 hour"), Some("compliant")), (None, None)] {
                 let gone = device(&pool, "windows", g, seen, state).await;
+                clock(&pool, gone, Some(9999)).await;
                 sqlx::query("UPDATE devices SET status = 'retired' WHERE id = $1")
                     .bind(gone)
                     .execute(&pool)
@@ -617,8 +647,22 @@ async fn each_home_page_number_opens_a_list_with_that_many_devices(
     // compliant, pending and not reporting (seen hours ago) in each group, and the Office phone.
     assert_eq!(v["counts"]["total"], 7, "{v}");
 
+    // Clocks in both groups: the FreeBSD one ahead and the old Windows one behind are off; the
+    // Windows one exactly at the limit is right; both Linux ones say nothing about their clock.
+    let (_, d) = call(&api, Method::GET, "/api/v1/dashboard", ADMIN, None).await;
+    assert_eq!(
+        d["clocks"],
+        json!({"off_secs": 300, "off": 4, "right": 2, "not_reported": 4}),
+        "{d}"
+    );
+
     // Unknown values are refused, not ignored.
-    for q in ["compliance=failed", "seen=yesterday", "compliance="] {
+    for q in [
+        "compliance=failed",
+        "seen=yesterday",
+        "compliance=",
+        "clock=slow",
+    ] {
         let (s, v) = call(
             &api,
             Method::GET,

@@ -21,6 +21,7 @@ Every program takes the same arguments: `--store [--search <text>]`, `--info [ta
 ## How they work
 
 - They run as the person and hold no secret. The store asks the agent over its local socket (`mdm_core::local`, `mdm-ui-core`). The MyDM window reads its tabs from `mydm-tray --info-json` and runs its buttons and switches with `mydm-tray --info-action`, so the tray must be installed beside them.
+- **Install all updates** (contract §85, `docs/design/store-update-all.md`): a button at the top of All and Updates, with the number the agent counts in `policy_updates`, shown only when that is 1 or more (never on a category, the history or unapproved apps; older agents leave the count out and get no button). Pressing it sends `install_updates` and reloads. Whether it shows, its words and the request are `common::update_all` and `common::install_updates`, so the three apps only draw it.
 - Every word comes from `mdm-ui-core`'s catalogs. A new string needs all of its translations.
 - KDE: the windows are QML (`kde/qml`). `kde/cpp/window.cpp` starts Qt and carries JSON between the QML and Rust, and `kde/src/api.rs` answers it. There is no other C++.
 - Xfce: icons are drawn from `mdm_ui_core::info_icons`, because GTK 4.22 leaves several icons of Xfce's own theme blank. Colours for good and bad are ours (`xfce/src/look.rs`), because the theme gives the usual style classes a background.

@@ -251,6 +251,10 @@ pub enum Op {
     SyncNow,
     /// Install (or update) an app the policy offers in the app store; `id` names it.
     InstallApp,
+    /// Ask for every update the policy leaves to the person (`StoreApp::policy_update`), as
+    /// `install_app` would one by one; answers `asked` (added 31 Dec 2026,
+    /// docs/design/store-update-all.md). Older services answer `unsupported`.
+    InstallUpdates,
     /// Restart the computer now, while an app of the store waits for it (`StoreApp::restart`;
     /// `others_ok` once the person was told that others are signed in). Added 25 Dec 2026.
     RestartNow,
@@ -409,6 +413,9 @@ pub struct Response {
     /// `store_list`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub store: Option<crate::store::StorePage>,
+    /// `install_updates`: how many updates were asked for (0 when none waited).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked: Option<u32>,
     /// `store_history`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history: Option<crate::store::HistoryPage>,
@@ -737,6 +744,12 @@ pub struct StoreApp {
     /// installed its state is `available`, or `installing` with the progress.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub required: bool,
+    /// The policy installs this app by itself and leaves its update to the person
+    /// (`when_older: offer`): what **Install all updates** asks for while the state is
+    /// `update_available` ([`crate::store::waits_for_person`]). Added 31 Dec 2026, only in
+    /// `store_list`; optional apps, drivers and firmware never have it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub policy_update: bool,
 }
 
 /// What a restart does for an app of the store.
@@ -1336,6 +1349,7 @@ pub fn setting_title(setting_type: &str) -> String {
         "desktop.ca_certificates" => "Trusted certificates",
         "desktop.network" => "Wi-Fi and network",
         "desktop.time" => "Time and time zone",
+        "desktop.hosts_entries" => "Names that lead to MyDM",
         "desktop.applications" => "Managed apps",
         "desktop.store_app" => "App store",
         "desktop.startup_install" => "Restarts for App Store installs",

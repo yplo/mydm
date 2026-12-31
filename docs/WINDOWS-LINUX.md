@@ -38,6 +38,7 @@ Linux), hand changes are put back, and enforcement continues offline.
   - [Guest tools on Windows](#guest-tools-on-windows)
   - [Serial console](#serial-console)
 - [Network drives and shortcuts](#network-drives-and-shortcuts)
+- [Time from MyDM](#time-from-mydm)
 - [Business hours and update timing](#business-hours-and-update-timing)
   - [Ask before updates and restarts](#ask-before-updates-and-restarts)
 - [Managing](#managing)
@@ -1026,6 +1027,38 @@ Two settings for Windows replace what a domain's Group Policy Preferences do. Ad
 A shortcut that was changed or deleted is put back. One of the same name that MyDM didn't make is never replaced: the setting then shows **Failed**, and you choose another name. Removing the setting deletes only the shortcuts MyDM made.
 
 Unenrolling a PC removes both. Older agents report the settings as unsupported, which counts as compliant.
+
+## Time from MyDM
+
+MyDM can be your network's time server, also where public time servers can't be reached. Turn it on
+with `MDM_NTP_LISTEN` (for example `0.0.0.0:1123`, published as `123:1123/udp`; [ports](PORTS.md)). It
+answers NTP from the server's own clock, so keep the host's clock in sync with a source you trust.
+
+Then point devices at it, in one of two ways:
+
+- **Time and time zone** (`desktop.time@1`): put MyDM's address in **Time servers**. Windows Time,
+  chrony or systemd-timesyncd then ask MyDM.
+- **Names that lead to MyDM** (`desktop.hosts_entries@1`): add the names the devices ask by
+  themselves, such as `time.windows.com` (Windows) and `pool.ntp.org` or `ntp.ubuntu.com` (Linux), with
+  **Leads to** left at `mydm`. The agent writes them into the hosts file with MyDM's current address,
+  looks the address up every round and changes the entries only when it moves, so they behave like an
+  alias. Hosts files can hold only addresses, not aliases (CNAME). While MyDM can't be looked up, the
+  entries stay as they were; removing the setting takes them out, and nothing else in the file changes.
+
+**Machines without the agent** (printers, cameras, door controllers) ask the network's DNS. Point the
+same names at MyDM there: in your router's or DNS server's local records, add `time.windows.com`,
+`pool.ntp.org` and the names your devices use, with MyDM's address. MyDM doesn't run a DNS server of its
+own.
+
+Android keeps its own network time; a badly wrong clock is corrected from MyDM's signed time
+([wrong device clocks](../FEATURES.md#wrong-device-clocks)).
+
+**Which clocks are wrong:** each Windows, Linux and FreeBSD agent reports how far its clock was from
+MyDM's signed time and which time source it uses (a device's **Operating system** part). The home
+page shows **Clock off by more than 5 minutes** when any are, and its number opens the device list
+with exactly those devices (`#/devices?clock=off`). The 5 minutes are the setting **Clock off by more
+than** (`devices.clock_off_secs`, Settings → Enrollment). An agent that doesn't report its clock, or
+hasn't checked a signed time yet, counts as **Clock not reported**, never as wrong.
 
 ## Business hours and update timing
 

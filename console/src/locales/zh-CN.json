@@ -6700,5 +6700,14 @@
   "Block a revoked CA": "阻止已吊销的 CA",
   "Windows devices refuse what it signed. Sign the files that policies use again first.": "Windows 设备会拒绝由它签名的内容。请先重新签名策略使用的文件。",
   "A certificate authority": "证书颁发机构",
-  "in a draft or an older version: change that policy by hand": "位于草稿或旧版本中：请手动更改该策略"
+  "in a draft or an older version: change that policy by hand": "位于草稿或旧版本中：请手动更改该策略",
+  "Clock off": "时钟偏差",
+  "Clock right": "时钟准确",
+  "Clock not reported": "未报告时钟",
+  "Clock off by more than {n} minute": [
+    "时钟偏差超过 {n} 分钟"
+  ],
+  "Clock off by more than {n} second": [
+    "时钟偏差超过 {n} 秒"
+  ]
 }

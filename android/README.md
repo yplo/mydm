@@ -124,6 +124,7 @@ the API 35 emulator against the lab container, 3 Dec 2026.
 Also: an app store screen (status screen and kiosk) lists AVAILABLE apps from the signed policy and
 installs them on request with the same hash/package/signer checks; the kiosk comes back locked after a
 reboot (checked on the emulator). `scripts/ui.sh` has tap-by-text helpers for lab scripts.
+**Install all updates ({n})** at the top of All apps and Updates asks for every update the policy leaves to the person (`when_older: offer`), one after the other as each Update button would; optional apps keep their own button (`core/StoreList.waitsForPerson`, contract §85).
 
 Also: inventory (hardware, OS, apps, security, network, and security tools: security apps from
 `schema/inventory/security-tools.json` matched by package, `core/SecurityTools.java`) sent when it changes; offline unlock screen

@@ -6700,5 +6700,14 @@
   "Block a revoked CA": "Blokir CA yang dicabut",
   "Windows devices refuse what it signed. Sign the files that policies use again first.": "Perangkat Windows menolak yang ditandatanganinya. Tandatangani ulang dulu file yang digunakan kebijakan.",
   "A certificate authority": "Otoritas sertifikat",
-  "in a draft or an older version: change that policy by hand": "dalam draf atau versi lama: ubah kebijakan itu secara manual"
+  "in a draft or an older version: change that policy by hand": "dalam draf atau versi lama: ubah kebijakan itu secara manual",
+  "Clock off": "Jam salah",
+  "Clock right": "Jam tepat",
+  "Clock not reported": "Jam tidak dilaporkan",
+  "Clock off by more than {n} minute": [
+    "Jam meleset lebih dari {n} menit"
+  ],
+  "Clock off by more than {n} second": [
+    "Jam meleset lebih dari {n} detik"
+  ]
 }

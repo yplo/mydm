@@ -37,7 +37,7 @@ import urllib.error
 import urllib.request
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
-MAIN = os.environ.get("LAB_MAIN", "F:/Development/mydm")
+MAIN = os.environ.get("LAB_MAIN", "E:/Development/mydm")
 KEY = os.path.join(MAIN, ".lab", "vm_ed25519")
 PACKAGES = os.path.join(MAIN, ".lab", "test-packages")
 API = "http://127.0.0.1:23740/api/v1"

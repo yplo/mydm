@@ -317,6 +317,41 @@ function appAction(a) {
   return null;
 }
 
+/**
+ * **Install all updates (n)** at the top of All apps and Updates, only while the agent counts
+ * updates that wait for the person (`store.policy_updates`; older agents send none: no button).
+ * No question first: each of them could be asked for with one press already.
+ */
+let askingAll = false;
+
+function drawUpdateAll(s) {
+  const box = $("update-all-box");
+  const n = s && typeof s.policy_updates === "number" ? s.policy_updates : 0;
+  const here = !view.unapproved && !view.history && !view.category && (view.filter === "all" || view.filter === "updates");
+  box.hidden = !(here && n >= 1);
+  if (box.hidden) return;
+  const label = t("Install all updates ({n})", { n });
+  const b = iconButton("primary", label, "update");
+  b.id = "update-all";
+  b.onclick = async () => {
+    b.disabled = true;
+    askingAll = true;
+    banner(null);
+    try {
+      const r = await api("install_updates", {});
+      if (r.error) banner(t("Failed: {reason}", { reason: r.error.message }), true);
+    } catch (e) {
+      banner(t("The store can't reach the MyDM agent."), true);
+    }
+    askingAll = false;
+    load();
+  };
+  // Not drawn anew while it waits for its answer, nor when nothing changed (keeps the keyboard).
+  const old = $("update-all");
+  if (askingAll || (old && !old.disabled && old.textContent === label)) return;
+  box.replaceChildren(b);
+}
+
 // The person says yes first, and once more when somebody else is signed in too.
 async function restart() {
   const head = t("Restart the computer now?") + "\n\n";
@@ -571,6 +606,7 @@ async function load(quiet = false) {
   if (p.error) {
     banner(p.error.code === "unavailable" && /turned off/.test(p.error.message) ? t("The app store is turned off on this device.") : p.error.message, true);
     drawSide(null);
+    drawUpdateAll(null);
     return;
   }
   // Shortly while something installs, so the bars move, else now and then: an install can also
@@ -592,6 +628,7 @@ async function load(quiet = false) {
     return load();
   }
   drawSide(p.store);
+  drawUpdateAll(p.store);
   const apps = $("apps");
   const empty = $("empty");
   if (view.history) return loadHistory();

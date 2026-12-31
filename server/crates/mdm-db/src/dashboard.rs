@@ -45,6 +45,50 @@ pub fn seen_sql(days: &str) -> String {
 /// Every value [`seen_sql`] gives.
 pub const SEEN: &[&str] = &["recent", "not_seen", "never"];
 
+/// How far a device's clock was off when it last reported (inventory `os.clock.skew_seconds`:
+/// system clock minus MyDM's signed time, docs/contracts/v1.md §33), against the setting
+/// `devices.clock_off_secs` bound as `limit` (a SQL parameter such as `$33`): `off`, `right` or
+/// `not_reported`. An agent that sends no clock, or no checked offset yet, is `not_reported`,
+/// never `off` (AGENTS.md rule 5). Shared with the device list's `?clock=` filter like
+/// [`STATE_SQL`], so the list opened from the tile counts what the tile counted
+/// (docs/design/time-synchronization-optional.md, "What is built").
+pub fn clock_sql(limit: &str) -> String {
+    let skew = "(SELECT (c.data #>> '{clock,skew_seconds}')::bigint FROM device_inventory c
+                  WHERE c.device_id = devices.id AND c.section = 'os'
+                    AND jsonb_typeof(c.data #> '{clock,skew_seconds}') = 'number')";
+    // Ahead or behind both count; NULL (nothing checked) never reaches the comparison.
+    format!(
+        "CASE WHEN {skew} IS NULL THEN 'not_reported'
+              WHEN abs({skew}) > {limit} THEN 'off'
+              ELSE 'right' END"
+    )
+}
+
+/// Every value [`clock_sql`] gives.
+pub const CLOCKS: &[&str] = &["off", "right", "not_reported"];
+
+/// Live Windows, Linux and FreeBSD devices by [`clock_sql`] (Android keeps its own signed time).
+pub async fn clock_counts(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    groups: Option<&[Uuid]>,
+    limit_secs: i64,
+) -> sqlx::Result<Vec<(String, i64)>> {
+    sqlx::query_as(&format!(
+        "SELECT {} AS clock, count(*)
+           FROM devices
+          WHERE tenant_id = $1 AND status <> 'retired' AND platform <> 'android'
+            AND ($2::uuid[] IS NULL OR device_group_id = ANY($2))
+          GROUP BY 1",
+        clock_sql("$3")
+    ))
+    .bind(tenant_id)
+    .bind(groups)
+    .bind(limit_secs)
+    .fetch_all(pool)
+    .await
+}
+
 pub async fn device_counts(
     pool: &PgPool,
     tenant_id: Uuid,

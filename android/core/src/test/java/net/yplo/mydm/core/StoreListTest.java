@@ -94,4 +94,37 @@ public class StoreListTest {
         p = StoreList.page(apps, "pub vlc", null, StoreList.Filter.INSTALLED, 0, 50);
         assertEquals(1, p.total);
     }
+
+    @Test
+    public void installAllUpdatesCountsOnlyPolicyAppsWaitingForThePerson() {
+        List<StoreList.Item> apps = new ArrayList<>();
+        // The policy installs it and leaves the update to people: counted.
+        apps.add(app("Zeta", null, true, true).policyUpdate(true));
+        apps.add(app("Alpha", "Tools", true, true).policyUpdate(true));
+        // Optional app with an update: it keeps its own button.
+        apps.add(app("Optional", null, true, true));
+        // Being installed now.
+        StoreList.Item busy = app("Busy", null, true, true).policyUpdate(true);
+        busy.busy = true;
+        apps.add(busy);
+        // Installed by the organization by itself, no update waiting.
+        apps.add(app("Managed", null, true, false).required(true));
+        // Marked, but the organization installs it (force now): never counted.
+        apps.add(app("Forced", null, true, true).required(true).policyUpdate(true));
+        StoreList.Page p = StoreList.page(apps, "", null, StoreList.Filter.ALL, 0, 50);
+        assertEquals(2, p.policyUpdates);
+        // Over the whole list, not the search, the category or the page.
+        p = StoreList.page(apps, "optional", "Tools", StoreList.Filter.INSTALLED, 0, 1);
+        assertEquals(2, p.policyUpdates);
+        List<StoreList.Item> asked = StoreList.policyUpdates(apps);
+        assertEquals(2, asked.size());
+        assertEquals("Alpha", asked.get(0).name);
+        assertEquals("Zeta", asked.get(1).name);
+        // A second press while they install asks for nothing.
+        for (StoreList.Item it : asked) it.busy = true;
+        assertEquals(0, StoreList.policyUpdates(apps).size());
+        assertEquals(0, StoreList.page(apps, "", null, StoreList.Filter.UPDATES, 0, 50).policyUpdates);
+        // No such app: no button.
+        assertEquals(0, StoreList.page(new ArrayList<>(), "", null, StoreList.Filter.ALL, 0, 50).policyUpdates);
+    }
 }

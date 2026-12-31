@@ -34,6 +34,13 @@ public final class StoreList {
         public final Object data;
         /** The organization installs it by itself: nobody can install it here. */
         public boolean required;
+        /**
+         * The policy installs it by itself and leaves its update to the person ({@code when_older:
+         * offer}, contract §81): {@code StoreApp.policy_update} of contract §85.
+         */
+        public boolean policyUpdate;
+        /** Being installed now: Install all updates no longer counts it. */
+        public boolean busy;
 
         public Item(String id, String name, String category, boolean installed, boolean update, Object data, String... searchable) {
             this.id = id;
@@ -47,6 +54,11 @@ public final class StoreList {
 
         public Item required(boolean required) {
             this.required = required;
+            return this;
+        }
+
+        public Item policyUpdate(boolean policyUpdate) {
+            this.policyUpdate = policyUpdate;
             return this;
         }
 
@@ -64,6 +76,33 @@ public final class StoreList {
         public final Map<String, Integer> categories = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         /** Matching apps without a category; -1 when every app has one or none has: nothing to tell apart. */
         public int uncategorized = -1;
+        /**
+         * How many updates Install all updates asks for, over the whole list, not the page or the
+         * search ({@code StorePage.policy_updates}, contract §85).
+         */
+        public int policyUpdates;
+    }
+
+    /**
+     * An update Install all updates asks for, the twin of {@code mdm_core::store::waits_for_person}
+     * (docs/design/store-update-all.md): an app the policy installs by itself whose update waits for
+     * the person, not being installed. Optional apps never count: people chose them.
+     */
+    public static boolean waitsForPerson(Item it) {
+        return it.policyUpdate && !it.required && it.update && !it.busy;
+    }
+
+    /** The updates Install all updates asks for, sorted like the list. */
+    public static List<Item> policyUpdates(List<Item> all) {
+        List<Item> out = new ArrayList<>();
+        for (Item it : all) if (waitsForPerson(it)) out.add(it);
+        out.sort(StoreList::byName);
+        return out;
+    }
+
+    private static int byName(Item a, Item b) {
+        int c = a.name.compareToIgnoreCase(b.name);
+        return c != 0 ? c : a.id.compareTo(b.id);
     }
 
     public static boolean matches(String query, Item it) {
@@ -109,6 +148,7 @@ public final class StoreList {
 
     public static Page page(List<Item> all, String query, String category, Filter filter, int offset, int limit) {
         Page p = new Page();
+        for (Item it : all) if (waitsForPerson(it)) p.policyUpdates++;
         List<Item> hits = new ArrayList<>();
         for (Item it : all) if (matches(query, it)) hits.add(it);
         for (Item it : hits) if (it.category != null) p.categories.merge(it.category, 1, Integer::sum);
@@ -140,10 +180,7 @@ public final class StoreList {
         }
         List<Item> shown = new ArrayList<>();
         for (Item it : hits) if (passes(it, filter)) shown.add(it);
-        shown.sort((a, b) -> {
-            int c = a.name.compareToIgnoreCase(b.name);
-            return c != 0 ? c : a.id.compareTo(b.id);
-        });
+        shown.sort(StoreList::byName);
         p.total = shown.size();
         for (int i = Math.max(0, offset); i < shown.size() && p.items.size() < Math.max(1, limit); i++) p.items.add(shown.get(i));
         return p;

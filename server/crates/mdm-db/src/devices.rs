@@ -159,6 +159,12 @@ pub struct DeviceFilter<'a> {
     pub installed: Installed<'a>,
     /// Only active devices whose agent has this version ([`crate::agent_updates::version_counts`]).
     pub agent_version: Option<&'a str>,
+    /// Only live Windows, Linux and FreeBSD devices whose clock is like this
+    /// ([`crate::dashboard::clock_sql`]): `off`, `right` or `not_reported`, against
+    /// `clock_off_secs`.
+    pub clock: Option<&'a str>,
+    /// The setting `devices.clock_off_secs`, read only with `clock`.
+    pub clock_off_secs: i64,
 }
 
 /// An installed app of the device list's filter: what a version with a number of devices on an
@@ -224,7 +230,7 @@ pub async fn installed_name(
 /// never reported one is `not_reported`, never out of sync.
 pub const POLICY_HOLD: &[&str] = &["in_sync", "not_yet_applied", "not_reported"];
 
-/// The filter of [`list`] and [`counts`]: `$2`–`$32` bound by [`bind_filter`] (`$5` cursor,
+/// The filter of [`list`] and [`counts`]: `$2`–`$34` bound by [`bind_filter`] (`$5` cursor,
 /// `$6` limit and `$12` offset are used by `list` only). The state and last-contact filters are
 /// the home page's own expressions, so a list opened from a tile counts what the tile counted.
 static FILTER: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
@@ -262,7 +268,8 @@ static FILTER: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
                  SELECT 1 FROM device_security_tools t
                   WHERE t.device_id = devices.id AND t.product_key = $30
                     AND ($31 IS NULL OR coalesce(t.version, '') = $31))))
-            AND ($32::text IS NULL OR (status = 'active' AND agent_version = $32))",
+            AND ($32::text IS NULL OR (status = 'active' AND agent_version = $32))
+            AND ($33::text IS NULL OR (status <> 'retired' AND platform <> 'android' AND {} = $33))",
         crate::dashboard::STATE_SQL,
         crate::dashboard::seen_sql("$15"),
         crate::compliance::NO_RESULTS_SQL,
@@ -270,6 +277,7 @@ static FILTER: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
         crate::security_tools::device_filter_sql("$19", "$20"),
         crate::reconnect::WAITING_SQL,
         crate::replacements::WAITING_SQL,
+        crate::dashboard::clock_sql("$34"),
     )
 });
 
@@ -327,6 +335,8 @@ fn bind_filter<'q, O>(
         .bind(f.installed.security_product)
         .bind(f.installed.version)
         .bind(f.agent_version)
+        .bind(f.clock)
+        .bind(f.clock_off_secs)
 }
 
 pub async fn list(

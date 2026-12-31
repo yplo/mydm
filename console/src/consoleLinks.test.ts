@@ -5,7 +5,7 @@
 // unknown page and Settings to its first section, so a stale link would otherwise go unnoticed.
 import { describe, expect, it } from "vitest";
 import { NAV, navPath, objectHref, type NavNode, type Openable } from "./navTree";
-import { devicesHref, parseDeviceFilter, POLICY, securityValues, SERVICES, type DeviceFilter } from "./deviceFilters";
+import { CLOCKS, devicesHref, parseDeviceFilter, POLICY, securityValues, SERVICES, type DeviceFilter } from "./deviceFilters";
 import { parseResultFilter, resultsHref, type ResultFilter } from "./compliance";
 import { auditTargetHref } from "./access";
 import { settingsRedirect, TREE } from "./settingsTree";
@@ -57,6 +57,7 @@ describe("links in the console", () => {
       { noProfileResults: true },
       { group: "00000000-0000-0000-0000-000000000001", compliance: "non_compliant" },
       ...SERVICES.map((services) => ({ services })),
+      ...CLOCKS.map((clock) => ({ clock })),
       ...securityValues().map((security) => ({ platform: "linux", security })),
       { security: "stale", staleDays: 14 },
       ...POLICY.map((policy) => ({ group: "00000000-0000-0000-0000-000000000001", platform: "windows", policy })),

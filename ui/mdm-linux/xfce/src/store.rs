@@ -58,6 +58,8 @@ struct Store {
     /// While the code itself changes the sidebar.
     filling: Cell<bool>,
     note: gtk::Label,
+    /// **Install all updates**, over All and Updates while the agent counts some.
+    update_all: gtk::Button,
     /// What went wrong or was done, below the list.
     said: gtk::Label,
     saying: gtk::Revealer,
@@ -119,6 +121,14 @@ pub fn open(app: &gtk::Application, query: &str) {
         l.set_margin_start(12);
         l.set_margin_end(12);
     }
+    let update_all = gtk::Button::builder()
+        .css_classes(["suggested-action"])
+        .halign(gtk::Align::Start)
+        .margin_top(6)
+        .margin_bottom(6)
+        .margin_start(12)
+        .visible(false)
+        .build();
     let list = gtk::ListBox::builder()
         .selection_mode(gtk::SelectionMode::None)
         .show_separators(true)
@@ -146,6 +156,7 @@ pub fn open(app: &gtk::Application, query: &str) {
     let right = gtk::Box::new(gtk::Orientation::Vertical, 0);
     right.append(&checked);
     right.append(&note);
+    right.append(&update_all);
     right.append(&content);
     right.append(&saying);
 
@@ -177,6 +188,7 @@ pub fn open(app: &gtk::Application, query: &str) {
         place: RefCell::new(Place::Filter(0)),
         filling: Cell::new(false),
         note,
+        update_all,
         said,
         saying,
         list,
@@ -244,6 +256,12 @@ pub fn open(app: &gtk::Application, query: &str) {
     check_button(&refresh, &checked, move || {
         if let Some(s) = weak.upgrade() {
             s.reload();
+        }
+    });
+    let weak = Rc::downgrade(&s);
+    s.update_all.connect_clicked(move |_| {
+        if let Some(s) = weak.upgrade() {
+            s.install_updates();
         }
     });
     let weak = Rc::downgrade(&s);
@@ -324,6 +342,10 @@ impl Store {
     fn reload(self: &Rc<Self>) {
         let history = self.in_history();
         self.note.set_visible(history || self.unapproved());
+        // Only over the store's own lists; their answer shows it again.
+        if history || self.unapproved() {
+            self.update_all.set_visible(false);
+        }
         if history {
             self.note.set_label(&common::history_note());
             self.load_history(PAGE);
@@ -355,6 +377,7 @@ impl Store {
             let p = match got {
                 Ok(p) => p,
                 Err(e) => {
+                    s.update_all.set_visible(false);
                     s.clear();
                     s.show_empty(&e);
                     // The agent may just be starting again.
@@ -363,6 +386,13 @@ impl Store {
                 }
             };
             *s.icon_set.borrow_mut() = p.icon_set.clone();
+            match common::update_all(&p, &asked) {
+                Some(words) => {
+                    s.update_all.set_label(&words);
+                    s.update_all.set_visible(true);
+                }
+                None => s.update_all.set_visible(false),
+            }
             if common::category_gone(&p, asked.category.as_deref()) {
                 *s.place.borrow_mut() = Place::Filter(0);
                 s.fill_side(&p);
@@ -720,6 +750,21 @@ impl Store {
                 s.say(&trf("Failed: {reason}", &[("reason", &e)]));
             }
             button.set_sensitive(true);
+            if !s.unapproved() && !s.in_history() {
+                s.load(s.loaded.get().max(PAGE));
+            }
+        });
+    }
+
+    /// Ask for every update the policy leaves to the person; the rows then show them installing.
+    fn install_updates(self: &Rc<Self>) {
+        self.update_all.set_sensitive(false);
+        let s = self.clone();
+        glib::spawn_future_local(async move {
+            if let Some(Err(e)) = off(common::install_updates).await {
+                s.say(&trf("Failed: {reason}", &[("reason", &e)]));
+            }
+            s.update_all.set_sensitive(true);
             if !s.unapproved() && !s.in_history() {
                 s.load(s.loaded.get().max(PAGE));
             }

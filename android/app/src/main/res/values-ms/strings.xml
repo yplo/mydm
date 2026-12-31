@@ -198,6 +198,7 @@
     <string name="store_load_more">Muat lagi</string>
     <string name="store_from_source">Daripada %1$s</string>
     <string name="store_update">Kemas kini</string>
+    <string name="store_install_all_updates">Pasang semua kemas kini (%1$d)</string>
     <string name="store_note_from_it">Nota daripada IT: %1$s</string>
     <string name="store_catalog_failed">Aplikasi yang belum diluluskan tidak dapat disenaraikan sekarang: %1$s</string>
     <string name="store_update_available">Kemas kini tersedia</string>

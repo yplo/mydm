@@ -369,6 +369,9 @@ mod tests {
 
     #[test]
     fn follows_the_round() {
+        let _g = crate::text::tests::LANG_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         crate::i18n::set_language("en");
         let c = Check::new(&started(Some(8)), None, t(0)).unwrap();
         // The round before it doesn't count, whatever it says.
@@ -409,6 +412,9 @@ mod tests {
 
     #[test]
     fn a_failure_says_why() {
+        let _g = crate::text::tests::LANG_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         crate::i18n::set_language("en");
         let c = Check::new(&started(Some(8)), None, t(0)).unwrap();
         for (e, words) in [
@@ -442,6 +448,9 @@ mod tests {
 
     #[test]
     fn one_that_runs_already_is_followed() {
+        let _g = crate::text::tests::LANG_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         crate::i18n::set_language("en");
         let a = SyncAccepted {
             round: Some(8),
@@ -472,6 +481,9 @@ mod tests {
 
     #[test]
     fn refused_with_the_reason() {
+        let _g = crate::text::tests::LANG_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         crate::i18n::set_language("en");
         let no = |refused, detail: Option<&str>| {
             let a = SyncAccepted {
@@ -497,6 +509,9 @@ mod tests {
 
     #[test]
     fn an_older_agent_gets_a_neutral_sign() {
+        let _g = crate::text::tests::LANG_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         crate::i18n::set_language("en");
         let mut s = Status {
             enrolled: true,

@@ -688,5 +688,8 @@
   "{n} change.": ["{n} 项更改。"],
   "Checked {ago}. {n} change.": ["已检查：{ago}。{n} 项更改。"],
   "Checked {ago}.": "已检查：{ago}。",
-  "MyDM looks again as soon as it has finished installing.": "安装完成后，MyDM 会再次检查。"
+  "MyDM looks again as soon as it has finished installing.": "安装完成后，MyDM 会再次检查。",
+  "Names that lead to MyDM": "指向 MyDM 的名称",
+  "Install all updates": "安装所有更新",
+  "Install all updates ({n})": "安装所有更新 ({n})"
 }

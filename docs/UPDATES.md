@@ -116,36 +116,28 @@ The first time, you also need a release key: make it offline with `mydmctl keyto
 
 ### Release new versions automatically
 
-With **Settings → Agent updates → Release new versions automatically** (Owner only, off by default), new agent versions go out without a release signed by you. Devices then check the signature MyDM's release run on GitHub makes on the publisher's index. You allow that once, by signing the publisher's key into your key manifest with the offline trust root. The server can't do this by itself, and no private key is added anywhere.
+With **Settings → Agent updates → Release new versions automatically** (Owner only, off by default), new agent versions go out without a release signed by you. Devices then check the signature MyDM's release run on GitHub makes on the publisher's index, with MyDM's publisher key that every agent since 26.12.31 carries. Turning the setting on is the only step: no offline signing, and no private key is added anywhere. Your offline trust root is still needed for root CA and key manifest changes, and it can turn the built-in key off at any time (below).
 
 **What you give up:** your signature on each version is the last check that no one else can pass. With this option, whoever takes over MyDM's GitHub repository and its index key could run software with full rights on all your devices. The wait gives you time to press **Halt**, and a trial group limits who gets a version first. The automatic halt notices agents that fail, not a harmful one that works.
 
 **Turn it on**
 
-1. Update the server and send your devices one more agent version signed by you: the first one that knows this option. **Agent releases** on the Updates page says how many devices still need it.
-2. **Settings → Signing keys → Add the publisher's key**, then **Download draft manifest**.
-3. On the offline machine, sign the draft and name the key as it is printed here, not as the draft shows it:
-
-   ```sh
-   mydmctl keytool manifest-show --in draft.json
-   mydmctl keytool manifest-sign --key root-1.json --in draft.json \
-     --allow-publisher index-1:qGbmCcsVCRl6n3nFc4AFNnZqDm1fhc3khoPTca6geGk --out signed.json
-   ```
-
-   Without `--allow-publisher`, or with another key in the draft, it refuses to sign. A server someone broke into could otherwise slip in a key of their own. Later manifests need the option too, for as long as they list the key.
-4. **Upload signed manifest**, then turn on the setting. It stays off with the reason while something is missing.
+1. Update the server and send your devices one more agent version signed by you, 26.12.31 or later: the first one that carries MyDM's publisher key. **Agent releases** on the Updates page says how many devices still need it.
+2. Turn on the setting. It stays off with the reason while something is missing (the server hasn't read the publisher's index yet, or your releases need your own ML-DSA-65 signature).
 
    ![Release new versions automatically under Settings, Agent updates](images/console-auto-release-setting.png)
+
+Agents older than 26.12.31 take automatic versions only when your key manifest lists the publisher's key: **Settings → Signing keys → Add the publisher's key**, download the draft, sign it offline with `mydmctl keytool manifest-sign --key root-1.json --in draft.json --allow-publisher index-1:qGbmCcsVCRl6n3nFc4AFNnZqDm1fhc3khoPTca6geGk --out signed.json` and upload it. That step is no longer needed once they run 26.12.31.
 
 **What happens then:** the server queues the newest version of the index, downloads its packages and waits (**Wait before an automatic release**, 24 hours, counted from when the server found the version). Then it follows the rules below: groups, pins, trial, stages, **Update now** and **Halt**. If the publisher replaces the packages during the wait, the wait starts again; if they take the version back, it is halted. An index without all desktop add-ons is not released.
 
 ![An agent version released automatically, waiting to start, with Halt](images/console-auto-release.png)
 
-**Turn it off:** switch the setting off, and automatic versions are offered to no one from then on. To make devices refuse them whatever the server says, revoke the publisher's key under **Signing keys** and publish a new manifest.
+**Turn it off:** switch the setting off, and automatic versions are offered to no one from then on. To make devices refuse them whatever the server says, add the publisher's key under **Signing keys** if it isn't there, revoke it, and sign and publish the new manifest offline: devices then refuse that key also where it is built into them.
 
 **With a publisher key pinned under Publisher keys (ML-DSA)**, or built into the image, an automatic version needs both signatures of the index. An index the server read before that key was pinned counts only once **Check now** has read it again with its second signature; until then the versions taken from it stop. Your devices check the first signature, the server checks both.
 
-**With two admins for key operations**, a second Owner approves adding the publisher's key and the manifest that lists it.
+**With two admins for key operations**, a second Owner approves adding the publisher's key and the manifest that lists it (only needed for agents older than 26.12.31).
 
 **Not possible** while agent releases need your own ML-DSA-65 signature on this server: an automatic release doesn't have one. Android devices get their agent another way and aren't affected.
 

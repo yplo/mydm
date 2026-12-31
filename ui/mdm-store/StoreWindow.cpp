@@ -201,6 +201,19 @@ namespace MyDMStore
         frame.bar.Content(SearchBox());
         nav.Content(Build());
         DrawSide(nullptr);
+        // About MyDM at the foot of the navigation, where Windows' apps and the MyDM window have it
+        // (owner, 30 Dec 2026). It opens a box and never becomes the selected page.
+        NavigationViewItem aboutItem;
+        aboutItem.Content(box_value(T[L"About MyDM"]));
+        aboutItem.Icon(Icon(L"info"));
+        aboutItem.Tag(box_value(hstring(L"about")));
+        aboutItem.SelectsOnInvoked(false);
+        nav.FooterMenuItems().Append(aboutItem);
+        nav.ItemInvoked([this](auto&&, NavigationViewItemInvokedEventArgs const& e) {
+            if (auto c = e.InvokedItemContainer())
+                if (auto tag = c.Tag().try_as<hstring>(); tag && *tag == L"about")
+                    ShowAbout();
+        });
         nav.SelectionChanged([this](auto&&, NavigationViewSelectionChangedEventArgs const& e) {
             auto item = e.SelectedItem().try_as<NavigationViewItem>();
             if (item && !drawing)
@@ -307,6 +320,10 @@ namespace MyDMStore
         banner.IsClosable(true);
         banner.IsOpen(false);
         main.Children().Append(banner);
+        updateAll.Style(Application::Current().Resources().Lookup(box_value(L"AccentButtonStyle")).as<Microsoft::UI::Xaml::Style>());
+        updateAll.Visibility(Visibility::Collapsed);
+        updateAll.Click([this](auto&&, auto&&) { InstallUpdates(); });
+        main.Children().Append(updateAll);
         list.SizeChanged([this](auto&&, SizeChangedEventArgs const& e) {
             if (e.NewSize().Width != e.PreviousSize().Width)
                 Reflow(list, Narrowest());
@@ -340,7 +357,6 @@ namespace MyDMStore
         pager.Children().Append(next);
         pager.Visibility(Visibility::Collapsed);
         main.Children().Append(pager);
-        main.Children().Append(About());
         details.Padding(ThicknessHelper::FromLengths(36, 24, 36, 36));
         details.Spacing(16);
         details.MaxWidth(900);
@@ -369,6 +385,18 @@ namespace MyDMStore
         return scroll;
     }
 
+    // The About MyDM box, opened from the foot of the navigation.
+    fire_and_forget StoreWindow::ShowAbout()
+    {
+        ContentDialog dlg;
+        dlg.Title(box_value(T[L"About MyDM"]));
+        dlg.Content(About());
+        dlg.CloseButtonText(T[L"Close"]);
+        dlg.DefaultButton(ContentDialogButton::Close);
+        dlg.XamlRoot(window.Content().XamlRoot());
+        co_await dlg.ShowAsync();
+    }
+
     // About MyDM: version, copyright, licence and the project's home, from the tray
     // (mdm_ui_core::about). NOTICE's section 7(b) terms ask legal notices to name MyDM with its
     // link. An older tray without the about.* facts gets the defaults.
@@ -382,9 +410,8 @@ namespace MyDMStore
         if (url.rfind(L"https://", 0) != 0)
             url = L"https://github.com/yplo/mydm";
         StackPanel about;
-        about.Spacing(2);
-        about.Margin(ThicknessHelper::FromLengths(0, 32, 0, 0));
-        about.Children().Append(Words(T[L"About MyDM"], L"MyStrong"));
+        about.Spacing(6);
+        about.Children().Append(Words(L"MyDM Device Management", L"MyStrong"));
         auto version = fact(L"about.version", L"");
         about.Children().Append(Words(Join({ version.empty() ? L"" : T.F(L"Version {version}", { { L"version", version } }),
                                              fact(L"about.copyright", L"\u00A9 MyDM contributors"),
@@ -579,11 +606,13 @@ namespace MyDMStore
             else
                 Banner(err->message, true);
             DrawSide(nullptr);
+            ShowUpdateAll(nullptr);
             list.Children().Clear();
             pager.Visibility(Visibility::Collapsed);
             co_return;
         }
         JsonObject store = Obj(page, L"store");
+        ShowUpdateAll(&store);
         std::wstring now(req.Stringify() + store.Stringify());
         if (quiet && now == seen && !showUnapproved && !showHistory)
         {
@@ -1377,6 +1406,48 @@ namespace MyDMStore
         JsonObject req;
         req.SetNamedValue(L"op", JsonValue::CreateStringValue(L"install_app"));
         req.SetNamedValue(L"id", JsonValue::CreateStringValue(id));
+        std::optional<AgentError> err;
+        co_await resume_background();
+        try
+        {
+            Call(req);
+        }
+        catch (AgentError const& e)
+        {
+            err = e;
+        }
+        co_await ui;
+        if (err)
+            Banner(T.F(L"Failed: {reason}", { { L"reason", err->message } }), true);
+        Load();
+    }
+
+    // Only on All apps and Updates, and only while the agent counts at least one update that waits
+    // for the person: an older agent sends no count, and then there is no button.
+    void StoreWindow::ShowUpdateAll(JsonObject const* store)
+    {
+        int64_t n = store && *store ? Num(*store, L"policy_updates") : 0;
+        bool here = !showUnapproved && !showHistory && category.empty() && (filter == L"all" || filter == L"updates");
+        if (!here || n < 1)
+        {
+            updateAll.Visibility(Visibility::Collapsed);
+            return;
+        }
+        updateAll.Content(box_value(T.F(L"Install all updates ({n})", { { L"n", std::to_wstring(n) } })));
+        Automation::AutomationProperties::SetName(updateAll, T.F(L"Install all updates ({n})", { { L"n", std::to_wstring(n) } }));
+        updateAll.IsEnabled(true);
+        updateAll.Visibility(Visibility::Visible);
+    }
+
+    // No question first: each of these updates could be asked for with one press already. The
+    // agent decides which ones count and asks for each as `install_app` would.
+    fire_and_forget StoreWindow::InstallUpdates()
+    {
+        apartment_context ui;
+        updateAll.IsEnabled(false);
+        HideBanner();
+        JsonObject req;
+        req.SetNamedValue(L"op", JsonValue::CreateStringValue(L"install_updates"));
         std::optional<AgentError> err;
         co_await resume_background();
         try

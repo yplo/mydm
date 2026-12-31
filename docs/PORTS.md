@@ -26,6 +26,7 @@ Ports of the MyDM server container:
 | 8443 | TCP (HTTPS, client certificates) | Devices, branch edges and remote staging machines | The same services as 8081 over TLS from your own root CA: enrollment, sync, app downloads, reports, recovery | Unless devices come [through a reverse proxy on 443](REVERSE-PROXY.md#devices-on-443) |
 | 8883 | TCP (MQTT over TLS, client certificates) | Devices | Push, so changes arrive in seconds | No: without it devices ask every 5 minutes |
 | 69 | UDP (TFTP) | Machines that boot from the network | The boot loader and the first menu | Only for [network boot](NETBOOT.md) (`MDM_NETBOOT_TFTP_LISTEN`) |
+| 123 | UDP (NTP) | Devices and other machines on the network that take their time from MyDM | The time | Only with the time service (`MDM_NTP_LISTEN`); off by default |
 | 67 and 4011 | UDP (proxyDHCP) | Machines that boot from the network | Which boot loader fits the machine. Never an address | No: only if [MyDM answers instead of the router](NETBOOT.md#letting-mydm-answer-proxydhcp) (`MDM_NETBOOT_PROXYDHCP_LISTEN`) |
 | 8444 (example) | TCP (HTTPS, client certificates) | Browsers on managed devices | [Silent sign-in to web apps](WEB-ADMIN.md) | Only with `MDM_SSO_DEVICE_LISTEN`; you choose the port |
 
@@ -157,6 +158,7 @@ When only the outside port changes, change the left side of the mapping (`9443:8
 | Device HTTPS, 8443 | `MDM_DEVICE_TLS_LISTEN` | `MDM_PUBLIC_URL`, e.g. `https://mdm.example.org:9443`, and `MDM_PKI_URL` if you set it |
 | Push, 8883 | `MDM_BROKER_LISTEN` | The setting **Push port (MQTT)** (Settings → Enrollment and check-in → Agent timing, also per device group) |
 | TFTP, 69/udp | `MDM_NETBOOT_TFTP_LISTEN` | Nowhere: it must stay 69 outside, because PXE firmware always asks there. Inside, use a port above 1024, e.g. `69:1069/udp` |
+| NTP, 123/udp | `MDM_NTP_LISTEN` | Devices with the agent use whatever address the policy names; other machines usually ask 123. Inside, use a port above 1024, e.g. `123:1123/udp` |
 | ProxyDHCP, 67/udp and 4011/udp | `MDM_NETBOOT_PROXYDHCP_LISTEN` (67; 4011 follows by itself) | Nowhere: both numbers are fixed outside. Another port inside works only behind a DHCP relay |
 | Silent sign-in | `MDM_SSO_DEVICE_LISTEN` | `MDM_SSO_DEVICE_URL` |
 | Branch edge, 8081 | `MDM_EDGE_LISTEN` | The edge's address on the console's **Sites** page |

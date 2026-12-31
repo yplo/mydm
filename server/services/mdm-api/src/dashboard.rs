@@ -87,6 +87,21 @@ pub struct Dashboard {
     /// with `setting.view`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub log_forwarding_failing_since: Option<chrono::DateTime<chrono::Utc>>,
+    /// Live Windows, Linux and FreeBSD devices by their clock (`mdm_db::dashboard::clock_sql`):
+    /// what `GET /api/v1/devices?clock=` lists (added 30 Dec 2026).
+    pub clocks: Clocks,
+}
+
+/// Device clocks against the setting `devices.clock_off_secs`.
+#[derive(Debug, Serialize, Default)]
+pub struct Clocks {
+    /// Setting `devices.clock_off_secs`.
+    pub off_secs: i64,
+    /// More than `off_secs` from MyDM's signed time when last reported.
+    pub off: i64,
+    pub right: i64,
+    /// The agent sends no clock (older agents) or checked none yet: left out of the count.
+    pub not_reported: i64,
 }
 
 /// Commands devices ran or refused within `days` that failed (`failed`, `rejected`).
@@ -213,6 +228,18 @@ pub async fn get(State(st): State<AppState>) -> ApiResult<Json<Dashboard>> {
     let approvals = (!approvals.is_empty()).then_some(approvals);
     let failed_days = v.int("devices.failed_commands_days");
     let by_type = db::failed_by_type(&st.pool, st.tenant_id, groups, days_i32(failed_days)).await?;
+    let off_secs = v.int("devices.clock_off_secs");
+    let mut clocks = Clocks {
+        off_secs,
+        ..Clocks::default()
+    };
+    for (state, n) in db::clock_counts(&st.pool, st.tenant_id, groups, off_secs).await? {
+        match state.as_str() {
+            "off" => clocks.off += n,
+            "right" => clocks.right += n,
+            _ => clocks.not_reported += n,
+        }
+    }
     Ok(Json(Dashboard {
         not_seen_days,
         devices: sum_devices(&rows),
@@ -221,6 +248,7 @@ pub async fn get(State(st): State<AppState>) -> ApiResult<Json<Dashboard>> {
             by_group,
             not_reporting,
         },
+        clocks,
         certificates,
         approvals,
         failed_commands: Some(FailedCommands {

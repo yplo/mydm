@@ -129,6 +129,10 @@ async fn main() -> anyhow::Result<()> {
         tracing::info!(%base, "network boot enabled");
         state = state.with_boot(cfg);
     }
+    // MyDM's time service for the network's devices (docs/design/time-synchronization-optional.md).
+    if let Some(listen) = env("MDM_NTP_LISTEN") {
+        mdm_device::ntp::spawn(&listen).await?;
+    }
     // Reports taken while busy are applied here, on at most a quarter of the connections.
     mdm_device::ingest::spawn(&state, connections / 4);
     // Devices through a reverse proxy on 443 (docs/design/device-api-behind-a-reverse-proxy.md).

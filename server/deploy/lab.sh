@@ -32,7 +32,7 @@
 #
 # up, down and drop note the lab's server in ../mydm-lab/labs/<topic>/server.txt (worktree, branch,
 # commit, container, ports), next to STATUS.md, where the lab's thread writes what it is doing
-# (F:\Development\mydm-lab\AGENTS.md). Never secrets.
+# (E:\Development\mydm-lab\AGENTS.md). Never secrets.
 #
 # MYDM_WSL: the WSL distribution with Podman and mdm-db (default podman-machine-default). MYDM_DB_PORT: its
 # PostgreSQL port (5432). MDM_BUILD_JOBS: rustc processes at once (4). IMAGE: run this ready
@@ -60,7 +60,7 @@ vm() {
 quoted() { for a; do printf " '%s'" "$(printf '%s' "$a" | sed "s/'/'\\\\''/g")"; done; }
 pod() { if [ "$WHERE" = vm ]; then vm "sudo podman$(quoted "$@")"; else in_machine "$@"; fi; }
 psql_c() { pod exec "$MYDM_DB_CONTAINER" psql -U mdm -d mdm -tAc "$1" | tr -d '\r'; }
-# F:/Development/mydm -> /mnt/f/Development/mydm
+# E:/Development/mydm -> /mnt/e/Development/mydm
 in_wsl() { (cd "$1" && { pwd -W 2>/dev/null || pwd; }) | sed -E 's#^([A-Za-z]):#/mnt/\L\1#'; }
 answers() { curl -s -o /dev/null --max-time 5 "http://$ADDR:$1/"; case $? in 7 | 28) return 1 ;; esac; }
 

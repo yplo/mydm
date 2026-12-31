@@ -198,6 +198,7 @@
     <string name="store_load_more">さらに読み込む</string>
     <string name="store_from_source">提供元: %1$s</string>
     <string name="store_update">更新</string>
+    <string name="store_install_all_updates">すべての更新をインストール (%1$d)</string>
     <string name="store_note_from_it">IT からのメモ: %1$s</string>
     <string name="store_catalog_failed">未承認のアプリを今は一覧表示できません: %1$s</string>
     <string name="store_update_available">更新があります</string>

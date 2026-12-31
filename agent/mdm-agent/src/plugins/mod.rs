@@ -30,6 +30,7 @@ pub mod firmware_updates;
 pub mod freebsd;
 pub mod group_policy;
 pub mod helm_release;
+pub mod hosts_entries;
 pub mod k3s;
 pub mod kiosk;
 pub mod mapped_drives;
@@ -160,6 +161,7 @@ pub fn all() -> Vec<Box<dyn Plugin>> {
         Box::new(msix_apps::MsixApps),
         Box::new(driver_packages::DriverPackages),
         Box::new(time::Time),
+        Box::new(hosts_entries::HostsEntries),
         Box::new(network::Network),
         Box::new(group_policy::GroupPolicy),
         Box::new(admin_templates::AdminTemplates),

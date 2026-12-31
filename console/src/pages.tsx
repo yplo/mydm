@@ -252,7 +252,7 @@ export function Devices({ go, route = "devices" }: { go: Go; route?: string }) {
     return () => clearTimeout(t);
   }, [q]);
   // Server pages; the tiles count every device the filter matches, not just this page.
-  const paged = useServerPage<Device, { items: Device[]; counts?: DeviceCounts; not_seen_days?: number; app_name?: string }>(
+  const paged = useServerPage<Device, { items: Device[]; counts?: DeviceCounts; not_seen_days?: number; app_name?: string; clock_off_secs?: number }>(
     `/devices?hide_retired=true&counts=true${search ? `&q=${encodeURIComponent(search)}` : ""}${deviceFilterQuery(filter)}`,
     "devices",
     (p) => p.counts?.total,
@@ -263,7 +263,7 @@ export function Devices({ go, route = "devices" }: { go: Go; route?: string }) {
   const [groups] = useLoad<Group[]>("/device-groups");
   const gname = (id?: string) => groups?.find((g) => g.id === id)?.name ?? "—";
   const count = (k: keyof DeviceCounts) => (counts ? counts[k] : "…");
-  const chips = filterChips(filter, days, (id) => groups?.find((g) => g.id === id)?.name, paged.data?.app_name);
+  const chips = filterChips(filter, days, (id) => groups?.find((g) => g.id === id)?.name, paged.data?.app_name, paged.data?.clock_off_secs);
   const pick = (k: "platform" | "compliance" | "seen") => (e: { target: { value: string } }) => setFilter({ ...filter, [k]: e.target.value || undefined });
   return (
     <>

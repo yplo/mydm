@@ -60,6 +60,8 @@ fn ask(q: &Value) -> Result<Value, String> {
                 "gone": common::category_gone(&p, view.category.as_deref()),
                 "unapproved": p.unapproved_allowed,
                 "icons": p.icon_set,
+                // The words of **Install all updates**, or null: no button.
+                "update_all": common::update_all(&p, &view),
             })
         }
         "catalog" => {
@@ -96,6 +98,11 @@ fn ask(q: &Value) -> Result<Value, String> {
         "install" => {
             common::install(text("id")).map_err(|e| trf("Failed: {reason}", &[("reason", &e)]))?;
             json!({})
+        }
+        "install_updates" => {
+            let asked = common::install_updates()
+                .map_err(|e| trf("Failed: {reason}", &[("reason", &e)]))?;
+            json!({ "asked": asked })
         }
         "request" => {
             let c: CatalogApp = serde_json::from_str(text("package")).map_err(|e| e.to_string())?;

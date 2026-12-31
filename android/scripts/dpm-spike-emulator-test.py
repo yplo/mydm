@@ -14,7 +14,7 @@ PIN, makes the agent device owner and enrolls it over HTTPS with the lab root pi
   (clearDeviceOwnerApp), the app and the person's data still there, the device retired.
 
     sh server/deploy/lab.sh up dpmspike   # with IMAGE=localhost/mydm/mdm:lab
-    python android/scripts/dpm-spike-emulator-test.py --image <system image folder, e.g. F:/Development/mydm-lab/android-images/android-36/x86_64> \
+    python android/scripts/dpm-spike-emulator-test.py --image <system image folder, e.g. E:/Development/mydm-lab/android-images/android-36/x86_64> \
         [--lab .lab-dpmspike] [--api http://127.0.0.1:20140] [--device-url https://10.0.2.2:20143] [--apk ...]
 
 Always targets emulator-5554: a real phone may be attached too.

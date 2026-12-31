@@ -122,7 +122,9 @@ impl AutoReleaseState {
     fn why(self) -> &'static str {
         match self {
             Self::Ready => "ready",
-            Self::NoKey => "allow the publisher's key first, under Settings, Signing keys",
+            Self::NoKey => {
+                "the publisher's agent index isn't signed with MyDM's key that agents carry: allow the publisher's key under Settings, Signing keys"
+            }
             Self::NotInManifest => {
                 "publish a key manifest that lists the publisher's key first, under Settings, Signing keys"
             }
@@ -342,12 +344,16 @@ pub async fn overview(State(st): State<AppState>) -> ApiResult<Json<AgentUpdates
             auto_release: v.bool(AUTO_RELEASE),
             auto_release_wait_hours: v.int(AUTO_RELEASE_WAIT),
         },
-        auto_release: AutoReleaseView {
-            state: match trusted_index(&st).await? {
-                Ok(_) => AutoReleaseState::Ready,
-                Err(state) => state,
-            },
-            devices_need_signed: db::need_signed_release(&st.pool, st.tenant_id).await?,
+        auto_release: {
+            let trusted = trusted_index(&st).await?;
+            let cap = publisher_capability(trusted.as_ref().ok());
+            AutoReleaseView {
+                state: match trusted {
+                    Ok(_) => AutoReleaseState::Ready,
+                    Err(state) => state,
+                },
+                devices_need_signed: db::need_signed_release(&st.pool, st.tenant_id, cap).await?,
+            }
         },
         releases,
         groups: db::group_rules(&st.pool, st.tenant_id).await?,
@@ -543,6 +549,12 @@ pub async fn update_now(
         }
     }
     let actor = crate::rbac::actor();
+    // Before the transaction: one connection per request.
+    let publisher_cap = if rel.from_publisher() {
+        publisher_capability(trusted_index(&st).await?.as_ref().ok())
+    } else {
+        mdm_core::api::CAP_PUBLISHER_RELEASES
+    };
     let mut tx = st.pool.begin().await?;
     for id in &b.device_ids {
         db::add_target(&mut tx, st.tenant_id, &b.version, Some(*id), None, &actor).await?;
@@ -583,9 +595,7 @@ pub async fn update_now(
             .find(|r| r.section == "mdm")
             .map(|r| r.data)
             .unwrap_or(Value::Null);
-        if rel.from_publisher()
-            && !mdm_core::api::has_capability(&mdm, mdm_core::api::CAP_PUBLISHER_RELEASES)
-        {
+        if rel.from_publisher() && !mdm_core::api::has_capability(&mdm, publisher_cap) {
             // Its agent takes only releases the tenant signed.
             skipped += 1;
             continue;
@@ -1389,13 +1399,30 @@ fn first_delay(
 }
 
 /// The held index, checked as a device will check it: with the publisher key of the published key
-/// manifest, never the one pinned in the settings. On top of that comes the ML-DSA key pinned in
-/// the settings, which devices don't know.
+/// manifest, else with MyDM's publisher key built into agents (`updates::BUILTIN_PUBLISHER_KEYS`,
+/// which the manifest can still turn off), never the one pinned in the settings. On top of that
+/// comes the ML-DSA key pinned in the settings, which devices don't know.
 struct TrustedIndex {
     index: AgentIndex,
     published: db::IndexText,
-    /// The key manifest's kid of the publisher key.
+    /// The key manifest's kid of the publisher key, or `builtin:<kid>`.
     kid: String,
+}
+
+impl TrustedIndex {
+    /// Only agents with the built-in key take it: older ones need the key in their manifest.
+    fn through_builtin_key(&self) -> bool {
+        self.kid.starts_with(updates::BUILTIN_KID_PREFIX)
+    }
+}
+
+/// The capability an agent needs to take the publisher's versions as the index is trusted now.
+fn publisher_capability(trusted: Option<&TrustedIndex>) -> &'static str {
+    if trusted.is_some_and(TrustedIndex::through_builtin_key) {
+        mdm_core::api::CAP_BUILTIN_PUBLISHER
+    } else {
+        mdm_core::api::CAP_PUBLISHER_RELEASES
+    }
 }
 
 async fn trusted_index(st: &AppState) -> ApiResult<Result<TrustedIndex, AutoReleaseState>> {
@@ -1406,9 +1433,6 @@ async fn trusted_index(st: &AppState) -> ApiResult<Result<TrustedIndex, AutoRele
             .into_iter()
             .map(|k| k.kid)
             .collect();
-    if registered.is_empty() {
-        return Ok(Err(AutoReleaseState::NoKey));
-    }
     let Some(published) = db::source_text(&st.pool, st.tenant_id).await? else {
         return Ok(Err(AutoReleaseState::NoIndex));
     };
@@ -1428,20 +1452,32 @@ async fn trusted_index(st: &AppState) -> ApiResult<Result<TrustedIndex, AutoRele
     let Ok(parsed) = serde_json::from_value::<IndexSignature>(published.sig.clone()) else {
         return Ok(Err(AutoReleaseState::BadIndex));
     };
-    Ok(
-        match updates::open_index_trusted(&trust, published.text.as_bytes(), &parsed, Utc::now()) {
-            // Retired or revoked here since that manifest: no longer used either.
-            Ok((_, kid)) if !registered.contains(&kid) => Err(AutoReleaseState::NotInManifest),
-            Ok((index, kid)) => Ok(TrustedIndex {
-                index,
-                published,
-                kid,
-            }),
-            Err(updates::IndexError::NotTrusted) => Err(AutoReleaseState::NotInManifest),
-            Err(updates::IndexError::DualSigning) => Err(AutoReleaseState::DualSigning),
-            Err(_) => Err(AutoReleaseState::BadIndex),
-        },
-    )
+    let now = Utc::now();
+    let bytes = published.text.as_bytes();
+    let opened = match updates::open_index_trusted(&trust, bytes, &parsed, now) {
+        // Retired or revoked here since that manifest: no longer used either.
+        Ok((_, kid)) if !registered.contains(&kid) => Err(updates::IndexError::NotTrusted),
+        other => other,
+    };
+    let opened = match opened {
+        Err(updates::IndexError::NotTrusted) => {
+            updates::open_index_builtin(&trust, bytes, &parsed, now)
+        }
+        other => other,
+    };
+    Ok(match opened {
+        Ok((index, kid)) => Ok(TrustedIndex {
+            index,
+            published,
+            kid,
+        }),
+        Err(updates::IndexError::NotTrusted) if registered.is_empty() => {
+            Err(AutoReleaseState::NoKey)
+        }
+        Err(updates::IndexError::NotTrusted) => Err(AutoReleaseState::NotInManifest),
+        Err(updates::IndexError::DualSigning) => Err(AutoReleaseState::DualSigning),
+        Err(_) => Err(AutoReleaseState::BadIndex),
+    })
 }
 
 /// Turning automatic releases on needs a publisher key devices already trust, so the switch never

@@ -499,6 +499,10 @@ pub struct DeviceQuery {
     /// Only active devices whose MyDM agent has this version.
     #[serde(default)]
     agent_version: Option<String>,
+    /// Only live Windows, Linux and FreeBSD devices whose clock was `off` by more than the
+    /// setting `devices.clock_off_secs`, `right`, or `not_reported` (added 30 Dec 2026).
+    #[serde(default)]
+    clock: Option<String>,
 }
 
 /// One of `allowed`, or a 400 naming them.
@@ -530,6 +534,9 @@ pub struct DevicePage {
     /// With `counts` and a filter by an installed app or a security product: its name.
     #[serde(skip_serializing_if = "Option::is_none")]
     app_name: Option<String>,
+    /// With `clock`: the setting `devices.clock_off_secs` that `clock=off` uses.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    clock_off_secs: Option<i64>,
 }
 
 pub async fn list_devices(
@@ -570,11 +577,15 @@ pub async fn list_devices(
                     .clamp(1, 365),
             )
     });
-    let setting = if seen.is_some() || q.counts {
+    let clock = one_of("clock", q.clock.as_deref(), mdm_db::dashboard::CLOCKS)?;
+    let (setting, clock_off_secs) = if seen.is_some() || clock.is_some() || q.counts {
         let v = st.settings.get(&st.pool, st.tenant_id).await?;
-        Some(v.int("devices.not_seen_days"))
+        (
+            Some(v.int("devices.not_seen_days")),
+            clock.map(|_| v.int("devices.clock_off_secs")),
+        )
     } else {
-        None
+        (None, None)
     };
     let not_seen_days = setting.map_or(0, crate::dashboard::days_i32);
     // A caller limited to device groups sees only theirs (auth middleware checks a named group).
@@ -642,6 +653,8 @@ pub async fn list_devices(
         policy_own: (&own_ids, &own_shas),
         installed,
         agent_version: q.agent_version.as_deref(),
+        clock,
+        clock_off_secs: clock_off_secs.unwrap_or(300),
     };
     let items = devices::list(&st.pool, st.tenant_id, &filter).await?;
     let counts = if q.counts {
@@ -666,6 +679,7 @@ pub async fn list_devices(
         .flatten();
     Ok(Json(DevicePage {
         app_name,
+        clock_off_secs,
         items,
         next_cursor,
         not_seen_days: counts.is_some().then_some(setting).flatten(),

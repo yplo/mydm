@@ -102,6 +102,21 @@ pub struct StorePage {
     /// 2026, absent from older agents): stores draw apps without an icon from it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon_set: Option<String>,
+    /// How many updates **Install all updates** would ask for now, over the whole list, not the
+    /// page or the search ([`waits_for_person`]; added 31 Dec 2026, absent from older agents,
+    /// whose stores then show no such button).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy_updates: Option<u32>,
+}
+
+/// An update **Install all updates** asks for (docs/design/store-update-all.md): an app the policy
+/// installs by itself whose update waits for the person, not being installed or waiting for a
+/// restart. Optional apps, drivers, firmware and Windows updates never count.
+pub fn waits_for_person(a: &crate::local::StoreApp) -> bool {
+    a.policy_update
+        && !a.required
+        && a.state == crate::local::StoreState::UpdateAvailable
+        && a.restart.is_none()
 }
 
 /// A request's state, as the device sees it.
@@ -364,6 +379,7 @@ pub fn page(
     offset: u32,
     limit: u32,
 ) -> StorePage {
+    let policy_updates = apps.iter().filter(|a| waits_for_person(a)).count() as u32;
     let q = clean_query(query);
     let none_chosen = category == Some(NO_CATEGORY);
     let category = category.and_then(clean_category);
@@ -451,6 +467,7 @@ pub fn page(
         uncategorized,
         unapproved_allowed: false,
         icon_set: None,
+        policy_updates: Some(policy_updates),
     }
 }
 

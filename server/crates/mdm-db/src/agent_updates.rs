@@ -668,8 +668,14 @@ pub async fn forget_replaced(
 }
 
 /// Active desktop devices whose agent doesn't take versions from the publisher's index yet: they
-/// wait for a release signed by the tenant.
-pub async fn need_signed_release(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<i64> {
+/// wait for a release signed by the tenant. `capability` is the one their agent needs as the index
+/// is trusted now: `CAP_PUBLISHER_RELEASES` through the key manifest, `CAP_BUILTIN_PUBLISHER`
+/// through MyDM's key built into agents.
+pub async fn need_signed_release(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    capability: &str,
+) -> sqlx::Result<i64> {
     sqlx::query_scalar(
         "SELECT count(*) FROM devices d
           WHERE d.tenant_id = $1 AND d.status = 'active' AND d.platform IN ('windows', 'linux', 'freebsd')
@@ -678,7 +684,7 @@ pub async fn need_signed_release(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result
                                AND i.data->'capabilities' ? $2)",
     )
     .bind(tenant_id)
-    .bind(mdm_core::api::CAP_PUBLISHER_RELEASES)
+    .bind(capability)
     .fetch_one(pool)
     .await
 }

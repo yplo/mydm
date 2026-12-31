@@ -546,6 +546,78 @@ pub fn open_index_trusted(
     Ok((read_index(bytes, None, now)?, key.kid.clone()))
 }
 
+/// MyDM's own agent index keys, built into every agent (`kid:<base64url Ed25519>`, current and
+/// next separated by commas): the public halves of the key GitHub's release run signs
+/// `agent-index.json` with (repository variable `MDM_AGENT_INDEX_KEYS`). An agent takes versions
+/// from an index one of them signed once the tenant's Owner turned automatic releases on, without
+/// the publisher's key in the key manifest (owner, 31 Dec 2026: "only require signing key for root
+/// ca changes"; docs/design/automatic-agent-releases.md "Built-in publisher key"). A new key is
+/// added here a release before GitHub signs with it.
+pub const BUILTIN_PUBLISHER_KEYS: &str = "index-1:qGbmCcsVCRl6n3nFc4AFNnZqDm1fhc3khoPTca6geGk";
+
+/// The kid a device names for a version taken through a built-in key: `builtin:<kid>`, so it
+/// never passes for a key of the tenant's manifest.
+pub const BUILTIN_KID_PREFIX: &str = "builtin:";
+
+/// [`open_index_trusted`] with MyDM's built-in publisher keys ([`BUILTIN_PUBLISHER_KEYS`]) instead
+/// of the manifest's. The tenant's trust root still decides: a key manifest that revokes the
+/// built-in key (its kid in `revoked`, or a `publisher` key with the same public key that is
+/// revoked or retired) turns it off, and so does the tenant's ML-DSA-65 requirement on releases.
+/// Returns the index and `builtin:<kid>`.
+pub fn open_index_builtin(
+    trust: &crate::envelope::TrustStore,
+    bytes: &[u8],
+    sig: &IndexSignature,
+    now: DateTime<Utc>,
+) -> Result<(AgentIndex, String), IndexError> {
+    let keys = parse_publisher_keys(BUILTIN_PUBLISHER_KEYS).map_err(|_| IndexError::NotTrusted)?;
+    open_index_with(trust, bytes, sig, &keys, now)
+}
+
+/// See [`open_index_builtin`]; `keys` are the built-in ones (tests pass their own).
+pub fn open_index_with(
+    trust: &crate::envelope::TrustStore,
+    bytes: &[u8],
+    sig: &IndexSignature,
+    keys: &[(String, VerifyingKey)],
+    now: DateTime<Utc>,
+) -> Result<(AgentIndex, String), IndexError> {
+    use crate::envelope::PRIMARY_ALG;
+    use crate::keys::{KeyRole, KeyStatus};
+    let mut turned_off: Vec<String> = vec![];
+    if let Some(m) = trust.manifest.as_ref() {
+        let usable =
+            |k: &&crate::envelope::ManifestKey| k.status.verifies() && !m.revoked.contains(&k.kid);
+        if m.require_algs.iter().any(|a| a != PRIMARY_ALG)
+            || m.keys.iter().filter(usable).any(|k| {
+                k.role == KeyRole::Release && k.alg != PRIMARY_ALG && k.status == KeyStatus::Active
+            })
+        {
+            return Err(IndexError::DualSigning);
+        }
+        turned_off.extend(m.revoked.iter().cloned());
+        turned_off.extend(
+            m.keys
+                .iter()
+                .filter(|k| k.role == KeyRole::Publisher && !k.status.verifies())
+                .map(|k| k.public_key.clone()),
+        );
+    }
+    let raw = crate::envelope::unb64(&sig.sig).ok_or(IndexError::Signature)?;
+    let s = Signature::from_slice(&raw).map_err(|_| IndexError::Signature)?;
+    let (kid, _) = keys
+        .iter()
+        .filter(|(kid, vk)| {
+            !turned_off.contains(kid) && !turned_off.contains(&crate::envelope::b64(vk.as_bytes()))
+        })
+        .find(|(_, vk)| vk.verify_strict(bytes, &s).is_ok())
+        .ok_or(IndexError::NotTrusted)?;
+    Ok((
+        read_index(bytes, None, now)?,
+        format!("{BUILTIN_KID_PREFIX}{kid}"),
+    ))
+}
+
 /// A version of a trusted index as the release a device installs: the same packages, limits and
 /// expiry checks as one the tenant signed.
 pub fn index_release(
@@ -1712,6 +1784,58 @@ mod tests {
         (k.role, k.status, k.alg) = (KeyRole::Release, KeyStatus::Active, crate::pq::ALG.into());
         m.keys.push(k);
         assert_eq!(refused(&pq, &bytes, &sig, now), IndexError::DualSigning);
+    }
+
+    /// A device also takes the index from a key built into it, without any manifest entry; the
+    /// tenant's manifest can still turn that key off, by kid or by public key.
+    #[test]
+    fn index_trusted_through_a_built_in_key() {
+        use crate::keys::{KeyRole, KeyStatus};
+        let now = Utc::now();
+        let key = ed25519_dalek::SigningKey::from_bytes(&[5; 32]);
+        let other = ed25519_dalek::SigningKey::from_bytes(&[6; 32]);
+        let built_in = vec![("index-1".to_string(), key.verifying_key())];
+        let bytes = serde_json::to_vec(&one_version("2.0.0", 'a', now)).unwrap();
+        let sig = sign_index(&bytes, "index-1", &key);
+        let open = |t: &crate::envelope::TrustStore, s: &IndexSignature| {
+            open_index_with(t, &bytes, s, &built_in, now)
+        };
+        // No manifest at all, or one that knows nothing of the publisher.
+        let none = crate::envelope::TrustStore::new(Uuid::nil(), vec![]);
+        let (idx, kid) = open(&none, &sig).unwrap();
+        assert_eq!(kid, "builtin:index-1");
+        assert!(index_release(&idx, "2.0.0", Uuid::nil()).is_some());
+        let unrelated = trust(KeyRole::Command, KeyStatus::Active, &other, now);
+        assert!(open(&unrelated, &sig).is_ok());
+        // Another key, a changed index.
+        let forged = sign_index(&bytes, "index-1", &other);
+        assert_eq!(open(&none, &forged).unwrap_err(), IndexError::NotTrusted);
+        let changed = serde_json::to_vec(&one_version("2.0.0", 'b', now)).unwrap();
+        assert_eq!(
+            open_index_with(&none, &changed, &sig, &built_in, now).unwrap_err(),
+            IndexError::NotTrusted
+        );
+        // The tenant turns the built-in key off: revoked by kid, or listed revoked or retired.
+        let mut by_kid = unrelated.clone();
+        by_kid.manifest.as_mut().unwrap().revoked = vec!["index-1".into()];
+        assert_eq!(open(&by_kid, &sig).unwrap_err(), IndexError::NotTrusted);
+        for status in [KeyStatus::Revoked, KeyStatus::Retired] {
+            let t = trust(KeyRole::Publisher, status, &key, now);
+            assert_eq!(open(&t, &sig).unwrap_err(), IndexError::NotTrusted);
+        }
+        // Releases that need ML-DSA too.
+        let mut pq = unrelated;
+        pq.manifest.as_mut().unwrap().require_algs = vec![crate::pq::ALG.into()];
+        assert_eq!(open(&pq, &sig).unwrap_err(), IndexError::DualSigning);
+        // The real built-in keys parse.
+        assert!(!parse_publisher_keys(BUILTIN_PUBLISHER_KEYS)
+            .unwrap()
+            .is_empty());
+        // Nothing MyDM's key didn't sign passes through the real list.
+        assert_eq!(
+            open_index_builtin(&none, &bytes, &sig, now).unwrap_err(),
+            IndexError::NotTrusted
+        );
     }
 
     #[test]

@@ -34,6 +34,7 @@ mod install_plans;
 mod locations;
 mod network_certs;
 mod network_reports;
+pub mod ntp;
 pub mod pacing;
 pub mod pass_through;
 pub mod password_resets;

@@ -231,6 +231,7 @@
     <string name="store_load_more">Load more</string>
     <string name="store_from_source">From %1$s</string>
     <string name="store_update">Update</string>
+    <string name="store_install_all_updates">Install all updates (%1$d)</string>
     <string name="store_note_from_it">Note from IT: %1$s</string>
     <string name="store_catalog_failed">Unapproved apps can\'t be listed right now: %1$s</string>
     <string name="store_update_available">Update available</string>

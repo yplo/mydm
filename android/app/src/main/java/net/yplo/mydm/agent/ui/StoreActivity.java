@@ -109,6 +109,8 @@ public final class StoreActivity extends AgentActivity {
     private android.view.MenuItem refreshItem;
     private TextView empty;
     private MaterialButton more;
+    /** Install all updates (contract §85), over the list on All apps and Updates. */
+    private MaterialButton updateAll;
     private GridView grid;
     private Adapter adapter;
     private List<StoreList.Item> all = new ArrayList<>();
@@ -157,6 +159,13 @@ public final class StoreActivity extends AgentActivity {
         note = findViewById(R.id.note);
         check = new CheckLine(this, this::checked);
         ((LinearLayout) note.getParent()).addView(check, ((LinearLayout) note.getParent()).indexOfChild(note));
+        LinearLayout top = (LinearLayout) note.getParent();
+        updateAll = Ui.button(this, "", Ui.ButtonStyle.FILLED, R.drawable.ic_download);
+        updateAll.setVisibility(View.GONE);
+        updateAll.setOnClickListener(v -> installAllUpdates());
+        LinearLayout.LayoutParams up = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        up.topMargin = Ui.dp(this, 4);
+        top.addView(updateAll, top.indexOfChild(note) + 1, up);
         empty = findViewById(R.id.empty);
         more = findViewById(R.id.more);
         more.setOnClickListener(v -> loadCatalog(false));
@@ -334,8 +343,10 @@ public final class StoreActivity extends AgentActivity {
             String category = mdm == null ? null : mdm.optString("category", null);
             AppDetails about = about(v);
             if (category == null || category.trim().isEmpty()) category = about.category;
+            // Its update waits for the person: Install all updates asks for it (contract §85).
+            boolean policyUpdate = !fromPlay && update && net.yplo.mydm.core.AppChoices.policyUpdate(v, have, required(v));
             out.add(new StoreList.Item(pkg, AppInstaller.displayName(this, v).toString(), category, installed, update, d,
-                    pkg, about.publisher, about.description).required(managed));
+                    pkg, about.publisher, about.description).required(managed).policyUpdate(policyUpdate));
         }
         return out;
     }
@@ -374,6 +385,7 @@ public final class StoreActivity extends AgentActivity {
 
     private void refresh() {
         String q = search.getText().toString();
+        for (StoreList.Item it : all) it.busy = installing.contains(it.id) || InstallNotifications.step(it.id) != null;
         StoreList.Page p = StoreList.page(all, q, category, filter, 0, Integer.MAX_VALUE);
         if (StoreList.gone(p, category)) {
             category = null;
@@ -381,6 +393,10 @@ public final class StoreActivity extends AgentActivity {
         }
         drawFilters(p);
         drawCategories(p);
+        boolean listed = !showHistory && !showUnapproved
+                && (filter == StoreList.Filter.ALL || filter == StoreList.Filter.UPDATES);
+        updateAll.setVisibility(listed && p.policyUpdates >= 1 ? View.VISIBLE : View.GONE);
+        if (p.policyUpdates >= 1) updateAll.setText(getString(R.string.store_install_all_updates, p.policyUpdates));
         if (showHistory) {
             drawHistory(q);
             return;
@@ -772,7 +788,8 @@ public final class StoreActivity extends AgentActivity {
         JSONObject v = (JSONObject) it.data;
         String pkg = it.id;
         boolean fromPlay = v.optBoolean(FROM_PLAY, false);
-        boolean required = required(v);
+        // A policy app whose update waits for the person is listed as optional (it.required false).
+        boolean required = it.required;
         Intent launch = getPackageManager().getLaunchIntentForPackage(pkg);
         MaterialButton act = null;
         if (installing.contains(pkg) || InstallNotifications.step(pkg) != null) {
@@ -936,21 +953,12 @@ public final class StoreActivity extends AgentActivity {
     }
 
     private void install(JSONObject v, String pkg, MaterialButton act) {
-        AgentStore store = AgentStore.get(this);
         installing.add(pkg);
         act.setEnabled(false);
         act.setText(stepWord(pkg));
         steps.put(act, pkg);
         new Thread(() -> {
-            String err = null;
-            try {
-                DevicePolicyManager dpm = getSystemService(DevicePolicyManager.class);
-                new AppInstaller(this, dpm, AdminReceiver.component(this), http()).installAvailable(v);
-                store.queueEvent("app.install_requested", java.time.Instant.now(), new JSONObject().put("package", pkg));
-            } catch (Exception e) {
-                err = net.yplo.mydm.core.DeviceAddress.shownIn(e.getMessage());
-            }
-            String e2 = err;
+            String e2 = askFor(v, pkg);
             runOnUiThread(() -> {
                 installing.remove(pkg);
                 if (e2 != null) {
@@ -962,6 +970,53 @@ public final class StoreActivity extends AgentActivity {
                     all = available();
                     refresh();
                 }
+            });
+        }).start();
+    }
+
+    /**
+     * Installs an app a person asked for, on a worker thread: the one path of Install, Update and
+     * Install all updates. Null when it went, else why not.
+     */
+    private String askFor(JSONObject v, String pkg) {
+        try {
+            DevicePolicyManager dpm = getSystemService(DevicePolicyManager.class);
+            new AppInstaller(this, dpm, AdminReceiver.component(this), http()).installAvailable(v);
+            AgentStore.get(this).queueEvent("app.install_requested", java.time.Instant.now(), new JSONObject().put("package", pkg));
+            return null;
+        } catch (Exception e) {
+            return net.yplo.mydm.core.DeviceAddress.shownIn(e.getMessage());
+        }
+    }
+
+    /**
+     * Install all updates (docs/design/store-update-all.md): asks for every update the policy leaves
+     * to the person, one after the other, each as its own Update button would. Optional apps keep
+     * their own button. An app that stopped waiting in between is skipped.
+     */
+    private void installAllUpdates() {
+        List<StoreList.Item> asked = StoreList.policyUpdates(all);
+        if (asked.isEmpty()) return;
+        updateAll.setEnabled(false);
+        for (StoreList.Item it : asked) installing.add(it.id);
+        refresh();
+        new Thread(() -> {
+            String failed = null;
+            for (StoreList.Item it : asked) {
+                String err = askFor((JSONObject) it.data, it.id);
+                if (err != null && failed == null) failed = err;
+                runOnUiThread(() -> {
+                    installing.remove(it.id);
+                    all = available();
+                    refresh();
+                });
+            }
+            String why = failed;
+            runOnUiThread(() -> {
+                updateAll.setEnabled(true);
+                all = available();
+                refresh();
+                if (why != null) Snackbar.make(grid, notInstalled(why), Snackbar.LENGTH_LONG).show();
             });
         }).start();
     }

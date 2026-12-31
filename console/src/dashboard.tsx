@@ -13,12 +13,12 @@
 // to the devices they count (deviceFilters.ts; the server filters with the same SQL), and profile rows
 // to that profile on the Compliance page.
 import type { LucideIcon } from "lucide-react";
-import { AppWindow, ArrowLeftRight, BadgeCheck, CircleAlert, CircleCheck, CircleSlash, Clock, FileCog, KeyRound, LayoutDashboard, MonitorSmartphone, RotateCcw, ScrollText, Send, ShieldAlert, ShieldBan, ShieldCheck, ShieldQuestion, SquareTerminal, UserCog } from "lucide-react";
+import { AlarmClock, AppWindow, ArrowLeftRight, BadgeCheck, CircleAlert, CircleCheck, CircleSlash, Clock, FileCog, KeyRound, LayoutDashboard, MonitorSmartphone, RotateCcw, ScrollText, Send, ShieldAlert, ShieldBan, ShieldCheck, ShieldQuestion, SquareTerminal, UserCog } from "lucide-react";
 import { useLoad } from "./pages";
 import { Empty, InnerLink, PlatformIcon, platformLabel, LinkRow, LinkStat, Note, Section, Status } from "./ui";
 import { fmtDateTime, t, tn } from "./i18n";
 import { profileHref, rate } from "./compliance";
-import { devicesHref, stateLabel } from "./deviceFilters";
+import { clockLabel, devicesHref, stateLabel } from "./deviceFilters";
 
 export interface Count {
   key: string;
@@ -78,6 +78,8 @@ export interface Dashboard {
   /** Only the kinds the caller may see; absent when none. */
   approvals?: Waiting[];
   failed_commands?: FailedCommands;
+  /** Windows, Linux and FreeBSD clocks (`?clock=`); absent from servers before 30 Dec 2026. */
+  clocks?: { off_secs: number; off: number; right: number; not_reported: number };
   /** Since when the audit log doesn't reach the log server, once that has lasted an hour. */
   log_forwarding_failing_since?: string;
 }
@@ -192,6 +194,7 @@ export function DashboardView({ d, go }: { d: Dashboard; go: (to: string) => voi
           />
         )}
         {d.devices.never_seen > 0 && <LinkStat href={devicesHref({ seen: "never" })} icon={CircleSlash} label={t("Never seen")} value={d.devices.never_seen} />}
+        {!!d.clocks?.off && <LinkStat href={devicesHref({ clock: "off" })} icon={AlarmClock} label={clockLabel("off", d.clocks.off_secs)} value={d.clocks.off} tone="warn" />}
       </div>
       <Attention d={d} />
       <Section title={t("Devices")} icon={LayoutDashboard}>

@@ -6984,5 +6984,16 @@
   "Block a revoked CA": "Eine widerrufene CA sperren",
   "Windows devices refuse what it signed. Sign the files that policies use again first.": "Windows-Geräte lehnen ab, was sie signiert hat. Signieren Sie zuerst die Dateien neu, die Richtlinien verwenden.",
   "A certificate authority": "Eine Zertifizierungsstelle",
-  "in a draft or an older version: change that policy by hand": "in einem Entwurf oder einer älteren Version: ändern Sie diese Richtlinie von Hand"
+  "in a draft or an older version: change that policy by hand": "in einem Entwurf oder einer älteren Version: ändern Sie diese Richtlinie von Hand",
+  "Clock off": "Uhr falsch",
+  "Clock right": "Uhr richtig",
+  "Clock not reported": "Uhr nicht gemeldet",
+  "Clock off by more than {n} minute": [
+    "Uhr um mehr als {n} Minute falsch",
+    "Uhr um mehr als {n} Minuten falsch"
+  ],
+  "Clock off by more than {n} second": [
+    "Uhr um mehr als {n} Sekunde falsch",
+    "Uhr um mehr als {n} Sekunden falsch"
+  ]
 }

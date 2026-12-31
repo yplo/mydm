@@ -212,6 +212,7 @@
     <string name="store_load_more">Mehr laden</string>
     <string name="store_from_source">Aus %1$s</string>
     <string name="store_update">Aktualisieren</string>
+    <string name="store_install_all_updates">Alle Updates installieren (%1$d)</string>
     <string name="store_note_from_it">Hinweis der IT: %1$s</string>
     <string name="store_catalog_failed">Nicht freigegebene Apps können gerade nicht angezeigt werden: %1$s</string>
     <string name="store_update_available">Update verfügbar</string>

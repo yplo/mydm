@@ -42,6 +42,16 @@ public final class AppChoices {
         return !"update".equals(older) && available(v) && !hiddenWhenMissing(v);
     }
 
+    /**
+     * An app the policy installs by itself ({@code installsByItself}) whose version {@code have}
+     * waits for the person to update it: listed as an optional app with an update and counted by
+     * Install all updates ({@code StoreApp.policy_update}, contract §85). Not installed ({@code have}
+     * below 0): nothing to update.
+     */
+    public static boolean policyUpdate(JSONObject v, long have, boolean installsByItself) {
+        return installsByItself && have >= 0 && step(v, have) == Step.PEOPLE_UPDATE;
+    }
+
     /** Only with an admin's confirmation that the app's data is deleted. */
     public static boolean goesBack(JSONObject v) {
         JSONObject mdm = v.optJSONObject("mdm");

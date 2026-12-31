@@ -688,5 +688,8 @@
   "{n} change.": ["{n} 件の変更があります。"],
   "Checked {ago}. {n} change.": ["確認: {ago}。{n} 件の変更があります。"],
   "Checked {ago}.": "確認: {ago}。",
-  "MyDM looks again as soon as it has finished installing.": "インストールが終わり次第、MyDM がもう一度確認します。"
+  "MyDM looks again as soon as it has finished installing.": "インストールが終わり次第、MyDM がもう一度確認します。",
+  "Names that lead to MyDM": "MyDM につながる名前",
+  "Install all updates": "すべての更新をインストール",
+  "Install all updates ({n})": "すべての更新をインストール ({n})"
 }

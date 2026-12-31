@@ -15,6 +15,8 @@ use serde_json::{Map, Value};
 pub fn strings() -> Map<String, Value> {
     let pairs = [
         ("App Store", tr("App Store")),
+        ("Install all updates", tr("Install all updates")),
+        ("Install all updates ({n})", tr("Install all updates ({n})")),
         ("Search apps", tr("Search apps")),
         ("All", tr("All")),
         ("Installed", tr("Installed")),
@@ -133,6 +135,7 @@ pub fn strings() -> Map<String, Value> {
         ("Website", tr("Website")),
         ("Back", tr("Back")),
         ("About MyDM", tr("About MyDM")),
+        ("Close", tr("Close")),
         (
             "Source code and license on GitHub",
             tr("Source code and license on GitHub"),

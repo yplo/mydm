@@ -688,5 +688,8 @@
   "{n} change.": ["{n} perubahan."],
   "Checked {ago}. {n} change.": ["Diperiksa {ago}. {n} perubahan."],
   "Checked {ago}.": "Diperiksa {ago}.",
-  "MyDM looks again as soon as it has finished installing.": "MyDM akan memeriksa lagi setelah selesai menginstal."
+  "MyDM looks again as soon as it has finished installing.": "MyDM akan memeriksa lagi setelah selesai menginstal.",
+  "Names that lead to MyDM": "Nama yang mengarah ke MyDM",
+  "Install all updates": "Instal semua pembaruan",
+  "Install all updates ({n})": "Instal semua pembaruan ({n})"
 }

@@ -701,5 +701,8 @@
   "{n} change.": ["{n} Änderung.", "{n} Änderungen."],
   "Checked {ago}. {n} change.": ["Geprüft: {ago}. {n} Änderung.", "Geprüft: {ago}. {n} Änderungen."],
   "Checked {ago}.": "Geprüft: {ago}.",
-  "MyDM looks again as soon as it has finished installing.": "MyDM sieht erneut nach, sobald die Installation fertig ist."
+  "MyDM looks again as soon as it has finished installing.": "MyDM sieht erneut nach, sobald die Installation fertig ist.",
+  "Names that lead to MyDM": "Namen, die zu MyDM führen",
+  "Install all updates": "Alle Updates installieren",
+  "Install all updates ({n})": "Alle Updates installieren ({n})"
 }

@@ -762,6 +762,8 @@ stateDiagram-v2
   note right of available: shown as Waiting to be installed
 ```
 
+**Install all updates.** While updates of apps the policy installs wait for people (**People update it**), the store shows **Install all updates** with their number at the top of **All** and **Updates**. One press asks for every one of them, as if its own **Update** had been pressed: they install in the next rounds, under the same business hours, install plans and questions before updates and restarts, and the list shows them **Installing**. There is no question first. Apps people chose from the store themselves keep their own **Update** button and are left out, and so are drivers, firmware and Windows updates. Devices with an older agent show no such button.
+
 Click or tap an app, or press Enter on its name, to see its details: the whole description, who makes it, its
 category, version and website, with the same button as in the list. **Esc** (on Android, Back) goes back. MyDM fills in the publisher,
 category and description from the app's page in the catalog, else from the same app in another feed, for apps you

@@ -67,6 +67,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `main.rs` | Binary entry point: reads the environment and starts the program. |
 | `network_certs.rs` | Network certificates (docs/contracts/v1.md §54): a phone whose policy has a company Wi-Fi with EAP-TLS gets a certificate from the `network` CA for a key it made itself. |
 | `network_reports.rs` | `POST /device/v1/network-reports` (docs/design/network-troubleshooter.md): what the network troubleshooter found and relaxed while the device couldn't reach MyDM. |
+| `ntp.rs` | MyDM's time service: an NTP server (RFC 5905, server mode) for the network's devices (docs/design/time-synchronization-optional.md; owner approved 30 Dec 2026). |
 | `pacing.rs` | Download pacing (docs/design/scalability-device-side-decisions-queues-and-server-pools.md, "Build spec: download pacing per group"; docs/contracts/v1.md §37.1): how many package downloads this process serves at once, in all and per device … |
 | `pass_through.rs` | Pass-through downloads on the device API (PLAN.md, "Pass-through downloads (proxy instead of storing)"): a blob that lives upstream (`content_blobs.location = 'upstream'`) is fetched through staging's fetch endpoint … |
 | `password_resets.rs` | Device side of the remote password reset (docs/contracts/v1.md §40): the answer to `reset_password` moves the reset to `set` or `failed`, and `POST /device/v1/password-resets/report` says what became of the temporary password. |

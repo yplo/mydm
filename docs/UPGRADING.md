@@ -30,6 +30,16 @@ Nothing yet.
 
 ## 26.12.31
 
+- **MyDM's time service and time server names** ([guide](WINDOWS-LINUX.md#time-from-mydm), contract §84). New variable `MDM_NTP_LISTEN` (off when unset) and setting type `desktop.hosts_entries@1`. No migration.
+  - **Runs by itself:** nothing; the time service stays off.
+  - **By hand, to use it:** set `MDM_NTP_LISTEN` (for example `0.0.0.0:1123`) and publish UDP `123:1123` in your compose file; then point devices at MyDM with **Time and time zone** or **Names that lead to MyDM**. Keep the host's own clock in sync.
+  - **Older agents:** report the new setting `unsupported` and keep their time settings.
+  - **Rolling back:** remove **Names that lead to MyDM** first (it takes its hosts entries out); an older agent leaves the entries in place.
+- **Automatic agent releases without the offline manifest step** ([guide](UPDATES.md#release-new-versions-automatically), contract §14.1). Agents carry MyDM's publisher key. No migration, no new variable.
+  - **Runs by itself:** nothing; **Release new versions automatically** stays as you set it.
+  - **By hand, to use it:** sign this agent version once and release it; then turn the setting on. A publisher key you already signed into your manifest keeps working.
+  - **Older agents:** take automatic versions only through the manifest's publisher key, as before; the Updates page counts them.
+  - **Rolling back:** turn the setting off. To make devices refuse the built-in key whatever the server says, revoke the publisher's key in a key manifest signed offline.
 - **Four questions for every app in a policy** ([guide](WEB-ADMIN.md#what-happens-with-an-app-on-devices), contract §81). **Upgrade where installed**, **Install everywhere** and **Offer in the app store** are now the answers **Do nothing**, **Install it automatically** and **Offer it in the app store** to "When a device doesn't have the app". New beside them: what happens with an older version, with a newer version, and when someone uninstalls the app. The same questions hold for Windows, Linux, FreeBSD and Android. Migration `20270108000100_app_version_choices` adds one column.
   - **Runs by itself:** the migration. **Policies you have keep doing exactly what they do now**: nothing is signed again, and an app without a choice follows its first answer as before. For example an app that was installed everywhere is still updated automatically, put back to the approved version on Windows and Linux, and installed again when someone removes it.
   - **By hand:** nothing. Choose on the policy's page, for one app or several at once, if you want something else.

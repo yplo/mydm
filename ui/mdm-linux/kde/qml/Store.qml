@@ -17,6 +17,9 @@ Kirigami.ApplicationWindow {
     property string query: startWith
     property bool unapproved: false
     property bool unapprovedAllowed: false
+    // The words of Install all updates, while it shows (All and Updates only).
+    property string updateAll: ""
+    property bool updating: false
     property bool history: false
     property var categories: []
     property var counts: ({})
@@ -60,6 +63,9 @@ Kirigami.ApplicationWindow {
     }
 
     function reload() {
+        // Only over the store's own lists; their answer shows it again.
+        if (unapproved || history)
+            updateAll = ""
         if (unapproved) {
             apps.clear()
             loadCatalog(0)
@@ -103,6 +109,7 @@ Kirigami.ApplicationWindow {
                 return
             loading = false
             again.interval = 5000
+            updateAll = a.update_all ?? ""
             if (a.error) {
                 apps.clear()
                 empty = a.error
@@ -182,6 +189,17 @@ Kirigami.ApplicationWindow {
             return
         }
         agent.ask({ op: "install", id: a.id }, r => {
+            if (r.error)
+                showPassiveNotification(r.error, "long")
+            reloadInPlace()
+        })
+    }
+
+    // Ask for every update the policy leaves to the person; the cards then show them installing.
+    function installUpdates() {
+        updating = true
+        agent.ask({ op: "install_updates" }, r => {
+            updating = false
             if (r.error)
                 showPassiveNotification(r.error, "long")
             reloadInPlace()
@@ -347,6 +365,15 @@ Kirigami.ApplicationWindow {
                     ? agent.tr("What was installed, updated and removed on this device in the last year.")
                     : agent.tr("These apps aren't approved for this device. You can ask IT for one.")
                 Layout.fillWidth: true
+            }
+            QQC2.Button {
+                visible: !root.unapproved && !root.history && root.updateAll !== ""
+                text: root.updateAll
+                icon.name: "system-software-update"
+                highlighted: true
+                enabled: !root.updating
+                onClicked: root.installUpdates()
+                Layout.margins: Kirigami.Units.smallSpacing
             }
         }
 

@@ -6700,5 +6700,14 @@
   "Block a revoked CA": "폐기된 CA 차단",
   "Windows devices refuse what it signed. Sign the files that policies use again first.": "Windows 장치가 이 CA로 서명된 것을 거부합니다. 먼저 정책이 사용하는 파일에 다시 서명하세요.",
   "A certificate authority": "인증 기관인 경우",
-  "in a draft or an older version: change that policy by hand": "초안 또는 이전 버전에 있습니다. 해당 정책을 직접 변경하세요"
+  "in a draft or an older version: change that policy by hand": "초안 또는 이전 버전에 있습니다. 해당 정책을 직접 변경하세요",
+  "Clock off": "시계 오차",
+  "Clock right": "시계 정확",
+  "Clock not reported": "시계 보고 없음",
+  "Clock off by more than {n} minute": [
+    "시계가 {n}분 넘게 어긋남"
+  ],
+  "Clock off by more than {n} second": [
+    "시계가 {n}초 넘게 어긋남"
+  ]
 }

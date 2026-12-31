@@ -198,6 +198,7 @@
     <string name="store_load_more">Muat lebih banyak</string>
     <string name="store_from_source">Dari %1$s</string>
     <string name="store_update">Perbarui</string>
+    <string name="store_install_all_updates">Instal semua pembaruan (%1$d)</string>
     <string name="store_note_from_it">Catatan dari TI: %1$s</string>
     <string name="store_catalog_failed">Aplikasi yang belum disetujui tidak dapat ditampilkan saat ini: %1$s</string>
     <string name="store_update_available">Pembaruan tersedia</string>

@@ -11,6 +11,7 @@ Design of one part of MyDM. The admin's guide is
 - [Before this](#before-this)
 - [The options](#the-options)
 - [How it works](#how-it-works)
+- [Built-in publisher key](#built-in-publisher-key)
 - [What it doesn't protect against](#what-it-doesnt-protect-against)
 - [GitHub's build attestations](#githubs-build-attestations)
 - [Tests](#tests)
@@ -91,6 +92,36 @@ sequenceDiagram
 - **Old agents.** They read the role as `unknown`, which covers nothing, and are never offered these
   versions; the console counts them. An agent that took the manifest before its own update kept
   the role as `unknown`, so the first round of a new agent version fetches that manifest again.
+
+## Built-in publisher key
+
+The owner, 31 Dec 2026: "make new agent releases able to load without manual operations - just an
+approval to release new versions automatically is sufficient", "sign it at the github release
+level, then automatically approve signed github releases" and "only require signing key for root
+ca changes". So the step with the offline trust root (signing the publisher's key into the
+manifest) is gone for agents of 26.12.31 (the same-day replacement) and later:
+
+- **Every agent carries MyDM's publisher keys** (`mdm_core::updates::BUILTIN_PUBLISHER_KEYS`,
+  current and next): the public halves of the key GitHub's release run signs `agent-index.json`
+  with. They come with the agent package, which the tenant signed or installed, never from the
+  server.
+- **The Owner's switch is the approval.** The server offers versions from the index only while
+  `agent_updates.auto_release` is on, and it can be turned on as soon as the held index verifies
+  with the manifest's key or a built-in one (`trusted_index`). The wait, trial group, stages and
+  **Halt** work as before.
+- **The device checks** (`update::verified`): the manifest's publisher key first, else a built-in
+  key (`open_index_builtin`), with the same expiry and ML-DSA-65 refusal, then version, OS and hash.
+- **The trust root still rules.** A key manifest that revokes the built-in key, by kid or as a
+  `publisher` key with the same public key that is revoked or retired, turns it off on every
+  device that holds it. Root CA and key manifest changes still need the offline trust root.
+- **What a broken-into server can do:** switch the option on. It still can't install anything MyDM's
+  GitHub release didn't sign, so the rule of the table above holds. What it gives up is the same as
+  option A: whoever controls MyDM's GitHub release and its index key.
+- **A new MyDM index key** goes into `BUILTIN_PUBLISHER_KEYS` one release before GitHub signs with
+  it, so agents carry it before they need it.
+- **Older agents** don't know the built-in key: they report no `publisher_releases_builtin`, are
+  counted as needing a signed release, and **Update now** skips them. One release signed by hand
+  brings them to a version that has it.
 
 ## What it doesn't protect against
 

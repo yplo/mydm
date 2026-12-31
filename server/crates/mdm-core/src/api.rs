@@ -212,6 +212,9 @@ pub const CAP_UPDATE_AGENT_COMMAND: &str = "update_agent_command";
 /// Takes agent versions from the publisher's index itself, when the key manifest lists the
 /// publisher's key (docs/contracts/v1.md §14.1).
 pub const CAP_PUBLISHER_RELEASES: &str = "publisher_releases";
+/// Also takes them through MyDM's publisher key built into it, without that key in the key
+/// manifest (`updates::BUILTIN_PUBLISHER_KEYS`, docs/contracts/v1.md §14.1).
+pub const CAP_BUILTIN_PUBLISHER: &str = "publisher_releases_builtin";
 
 /// Capability: the agent knows `existing` and `disable_builtin` in `desktop.credential_rotation@1`.
 /// Older agents ignore both, so they would take over an account of the name that is already there

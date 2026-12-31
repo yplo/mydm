@@ -77,6 +77,7 @@ What MyDM does today: everything below is built and on `main`. What is planned, 
   - [Certificates and mutual TLS](#certificates-and-mutual-tls)
   - [Code signing](#code-signing)
   - [Wrong device clocks](#wrong-device-clocks)
+  - [Time service](#time-service)
   - [Devices out of contact](#devices-out-of-contact)
   - [Credential vault](#credential-vault)
   - [Remote password reset](#remote-password-reset)
@@ -123,7 +124,7 @@ Each name links to its description below.
 | [Network boot](#network-boot) | [Network boot installs](#network-boot-installs) · [Reinstall and recovery](#reinstall-and-recovery) · [Device names](#device-names) · [Replace device](#replace-device) · [Boot menu with IPv4 and IPv6](#boot-menu-with-ipv4-and-ipv6) |
 | [Policies and hardening](#policies-and-hardening) | [Policies and groups](#policies-and-groups) · [Windows and Linux settings](#windows-and-linux-settings) · [Network drives and shortcuts](#network-drives-and-shortcuts) · [Android settings and commands](#android-settings-and-commands) · [Setting types by platform](#setting-types-by-platform) · [Policy templates](#policy-templates) · [CIS hardening templates](#cis-hardening-templates) · [Administrative Templates](#administrative-templates) · [Compare and merge policies](#compare-and-merge-policies) · [Effective policy](#effective-policy) · [Policy drafts](#policy-drafts) · [Stacked policies](#stacked-policies) · [Untrusted device template](#untrusted-device-template) · [Network troubleshooter](#network-troubleshooter) · [Install plans](#install-plans) · [Readiness report](#readiness-report) · [Automatic setup](#automatic-setup) · [Virtual machines](#virtual-machines) · [Branding images](#branding-images) · [Icon styles](#icon-styles) |
 | [Apps and updates](#apps-and-updates) | [App store and install progress](#app-store-and-install-progress) · [Remove installed apps](#remove-installed-apps) · [Desktop applications](#desktop-applications) · [Upstream app updates](#upstream-app-updates) · [Application templates](#application-templates) · [Package browser](#package-browser) · [F-Droid and Google Play apps](#f-droid-and-google-play-apps) · [Windows updates from the offline catalog](#windows-updates-from-the-offline-catalog) · [Built-in WSUS endpoint](#built-in-wsus-endpoint) · [Driver updates](#driver-updates) · [Business hours and update timing](#business-hours-and-update-timing) · [Ask before updates and restarts](#ask-before-updates-and-restarts) · [Roaming, metered networks and pauses](#roaming-metered-networks-and-pauses) · [Nightly cleanup](#nightly-cleanup) · [Storage budget](#storage-budget) |
-| [Security](#security) | [Signing and key rotation](#signing-and-key-rotation) · [Certificates and mutual TLS](#certificates-and-mutual-tls) · [Wrong device clocks](#wrong-device-clocks) · [Devices out of contact](#devices-out-of-contact) · [Credential vault](#credential-vault) · [Remote password reset](#remote-password-reset) · [BitLocker recovery keys](#bitlocker-recovery-keys) · [Disk encryption and startup PIN](#disk-encryption-and-startup-pin) · [Offline codes and break-glass codes](#offline-codes-and-break-glass-codes) · [Settings sync](#settings-sync) · [Temporary admin rights](#temporary-admin-rights) · [App allow and block lists](#app-allow-and-block-lists) · [USB device control](#usb-device-control) · [Ransomware protection](#ransomware-protection) · [Windows service hardening](#windows-service-hardening) · [Access control and sign-in](#access-control-and-sign-in) · [Audit log](#audit-log) · [Quiet to strangers and bans](#quiet-to-strangers-and-bans) · [Log forwarding](#log-forwarding) |
+| [Security](#security) | [Signing and key rotation](#signing-and-key-rotation) · [Certificates and mutual TLS](#certificates-and-mutual-tls) · [Wrong device clocks](#wrong-device-clocks) · [Time service](#time-service) · [Devices out of contact](#devices-out-of-contact) · [Credential vault](#credential-vault) · [Remote password reset](#remote-password-reset) · [BitLocker recovery keys](#bitlocker-recovery-keys) · [Disk encryption and startup PIN](#disk-encryption-and-startup-pin) · [Offline codes and break-glass codes](#offline-codes-and-break-glass-codes) · [Settings sync](#settings-sync) · [Temporary admin rights](#temporary-admin-rights) · [App allow and block lists](#app-allow-and-block-lists) · [USB device control](#usb-device-control) · [Ransomware protection](#ransomware-protection) · [Windows service hardening](#windows-service-hardening) · [Access control and sign-in](#access-control-and-sign-in) · [Audit log](#audit-log) · [Quiet to strangers and bans](#quiet-to-strangers-and-bans) · [Log forwarding](#log-forwarding) |
 | [Inventory and compliance](#inventory-and-compliance) | [Device inventory](#device-inventory) · [Security tools inventory](#security-tools-inventory) · [Container inventory](#container-inventory) · [Games inventory](#games-inventory) · [Compliance profiles](#compliance-profiles) |
 | [Admin tools](#admin-tools) | [Web console](#web-console) · [Admin command line](#admin-command-line) · [Scripts and commands](#scripts-and-commands) · [Settings page](#settings-page) · [System status page](#system-status-page) · [Device users](#device-users) · [Desktop tray app](#desktop-tray-app) |
 
@@ -954,6 +955,18 @@ A device whose clock reset (dead battery, a VM restored from an old snapshot) or
 
 **Setting types:** `mdm.signed_time@1`
 <!-- os:wrong-device-clocks:end -->
+
+### Time service
+
+MyDM can be the network's time server, also where no public time server is reachable: with `MDM_NTP_LISTEN` set, it answers NTP on port 123 from the server's own clock. Policies point devices at it in two ways: **Time and time zone** names MyDM as the time server, or **Names that lead to MyDM** makes the names Windows and Linux ask by default, such as `time.windows.com` and `pool.ntp.org`, lead to MyDM's address on the device. That entry follows MyDM's address by itself, looked up every round, because hosts files hold addresses only. Machines without the agent (printers, cameras) reach it through the same names in the network's own DNS. Android keeps its own time and is corrected by signed server time.
+
+<!-- os:time-service:begin -->
+| Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
+| :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — |
+
+**Guide:** [Windows and Linux devices](docs/WINDOWS-LINUX.md) · **Setting types:** `desktop.time@1`, `desktop.hosts_entries@1`
+<!-- os:time-service:end -->
 
 ### Devices out of contact
 

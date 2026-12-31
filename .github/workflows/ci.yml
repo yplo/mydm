@@ -81,7 +81,9 @@ jobs:
 
   agent-windows:
     # The Windows agent built natively with MSVC for x64, x86 and arm64 (the exes the release MSIs
-    # are made from); unit tests on x64, which is what the runner is.
+    # are made from). Its unit tests are the job agent-windows-tests, beside this one, so the
+    # packages don't wait for them (owner, 30 Dec 2026: jobs in parallel); a failed test still
+    # fails the run, and release.yml publishes only after a run that passed.
     runs-on: windows-2022
     strategy:
       matrix:
@@ -112,9 +114,6 @@ jobs:
         with:
           workspaces: server
           key: ${{ matrix.target }}
-      - if: matrix.arch == 'x86_64'
-        run: cargo test -p mdm-agent -p mdm-ui-core -p mdm-tray -p mdm-user-sync -p mdm-credprov --lib --bins --locked
-        working-directory: server
       - run: cargo build --release -p mdm-agent -p mdm-tray -p mdm-user-sync -p mdm-credprov --locked --target ${{ matrix.target }}
         working-directory: server
       # The WinUI 3 App Store (C++/WinRT, self-contained); build-msi.sh puts it in as store\.
@@ -128,6 +127,20 @@ jobs:
             server/target/${{ matrix.target }}/release/mdm-sync.exe
             server/target/${{ matrix.target }}/release/mdm_credprov.dll
             server/target/${{ matrix.target }}/release/store/
+
+  agent-windows-tests:
+    # The Windows agent's unit tests on x64, which is what the runner is (moved out of
+    # agent-windows, so the release build doesn't wait for them).
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server
+          key: windows-tests
+      - run: cargo test -p mdm-agent -p mdm-ui-core -p mdm-tray -p mdm-user-sync -p mdm-credprov --lib --bins --locked
+        working-directory: server
 
   agent-windows7:
     # The agent for Windows 7 SP1, 8 and 8.1 (agent/packaging/build-win7.ps1): Rust's tier-3

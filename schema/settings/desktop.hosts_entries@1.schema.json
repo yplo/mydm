@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/desktop.hosts_entries@1",
+  "title": "Names that lead to MyDM (Windows and Linux)",
+  "description": "Entries in the device's hosts file, so that programs asking for a name such as time.windows.com or pool.ntp.org reach MyDM, or another address you name. An entry for MyDM follows MyDM's address by itself: the agent looks it up every round and changes the entry when it moves. Hosts files hold addresses only, not aliases. The agent writes one marked block and leaves the rest of the file alone.",
+  "x-user-groups": false,
+  "x-category": "Network",
+  "x-platforms": [
+    "windows",
+    "linux"
+  ],
+  "x-impact": "Programs on the device that look up these names reach the address given, whatever the network's DNS says, as long as the setting is in place. Use it for MyDM's time service: Windows Time asks time.windows.com, many Linux systems a pool.ntp.org name. While MyDM's address can't be looked up (offline), the entries stay as they were. MyDM's own server address can't be named here. Removing the setting takes the block out.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android"
+  },
+  "type": "object",
+  "required": [
+    "entries"
+  ],
+  "properties": {
+    "entries": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 50,
+      "title": "Names",
+      "items": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253,
+            "pattern": "^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$",
+            "title": "Name",
+            "description": "For example time.windows.com, pool.ntp.org or 0.ubuntu.pool.ntp.org."
+          },
+          "address": {
+            "type": "string",
+            "default": "mydm",
+            "maxLength": 45,
+            "title": "Leads to",
+            "description": "mydm: MyDM's own address, kept up to date by the agent. Or an IPv4 or IPv6 address."
+          }
+        }
+      }
+    }
+  }
+}

@@ -12,7 +12,7 @@
 //! a small page on a loopback port, opened as an app window of Edge or Chromium (`--app`), or in
 //! the default browser, or on Linux without one in a window of its own (`open_page.rs`). The page never talks to the agent: it calls this server, which turns
 //! each call into one `agent_local@1` request of a fixed shape (`store_list`, `store_icon`,
-//! `store_history`, `install_app`, `store_catalog`, `store_request`), so the page can do nothing the tray can't.
+//! `store_history`, `install_app`, `install_updates`, `store_catalog`, `store_request`), so the page can do nothing the tray can't.
 //!
 //! Who may use the server: only the browser the tray opened. The tray mints a launch token per
 //! opening (single use, valid for two minutes), the page's first load trades it for a session
@@ -630,72 +630,14 @@ impl Server {
     /// One call from the page, as one agent request of a fixed shape. The answer is the agent's
     /// (`{"error": {...}}` when it refused).
     fn api(&self, op: &str, b: &Value) -> Value {
-        let text = |k: &str, max: usize| {
-            b[k].as_str().map(|s| {
-                s.chars()
-                    .filter(|c| !c.is_control())
-                    .take(max)
-                    .collect::<String>()
-            })
+        let Some(req) = shape(op, b) else {
+            return json!({"error": {"code": "bad_request", "message": "unknown call"}});
         };
-        let num = |k: &str| b[k].as_u64().map(|n| n.min(u32::MAX as u64) as u32);
-        let req = match op {
-            "list" => {
-                let mut r = request(Op::StoreList);
-                r.query = text("query", mdm_core::store::MAX_QUERY);
-                r.category = if b["category"] == mdm_core::store::NO_CATEGORY {
-                    Some(mdm_core::store::NO_CATEGORY.into())
-                } else {
-                    text("category", 60).filter(|c| !c.is_empty())
-                };
-                r.filter = serde_json::from_value::<StoreFilter>(b["filter"].clone()).ok();
-                r.offset = num("offset");
-                r.limit = num("limit");
-                r
-            }
-            "history" => {
-                let mut r = request(Op::StoreHistory);
-                r.query = text("query", mdm_core::store::MAX_QUERY);
-                r.offset = num("offset");
-                r.limit = num("limit");
-                r
-            }
-            "catalog" => {
-                let mut r = request(Op::StoreCatalog);
-                r.query = text("query", mdm_core::store::MAX_QUERY);
-                r.offset = num("offset");
-                r.limit = num("limit");
-                r
-            }
-            "install" => {
-                let mut r = request(Op::InstallApp);
-                r.id = text("id", 200);
-                r
-            }
-            "restart" => {
-                let mut r = request(Op::RestartNow);
-                r.others_ok = b["others_ok"].as_bool().unwrap_or(false);
-                r
-            }
-            "request" => {
-                let mut r = request(Op::StoreRequest);
-                r.package = b["feed_id"]
-                    .as_str()
-                    .and_then(|f| f.parse().ok())
-                    .zip(text("package_id", 200))
-                    .map(|(feed_id, package_id)| PackageRef {
-                        feed_id,
-                        package_id,
-                    });
-                r.reason = text("reason", mdm_core::store::MAX_REASON);
-                r
-            }
-            _ => return json!({"error": {"code": "bad_request", "message": "unknown call"}}),
-        };
-        let installing = op == "install";
+        // Both start installs: the tray shows that something installs.
+        let installing = matches!(req.op, Op::InstallApp | Op::InstallUpdates);
         match call(req) {
             Ok(a) => {
-                if installing && a.error.is_none() {
+                if installing && a.error.is_none() && a.asked != Some(0) {
                     if let Some(t) = self.cmds.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
                         let _ = t.send(Cmd::Installing);
                     }
@@ -715,6 +657,77 @@ impl Server {
                 "message": mdm_ui_core::i18n::tr("The store can't reach the MyDM agent.")}}),
         }
     }
+}
+
+/// The agent request for one call of the page, `None` for a call this server doesn't know. Only
+/// these shapes: whatever else the page sends is dropped, so it can ask for nothing the tray can't.
+fn shape(op: &str, b: &Value) -> Option<mdm_core::local::Request> {
+    let text = |k: &str, max: usize| {
+        b[k].as_str().map(|s| {
+            s.chars()
+                .filter(|c| !c.is_control())
+                .take(max)
+                .collect::<String>()
+        })
+    };
+    let num = |k: &str| b[k].as_u64().map(|n| n.min(u32::MAX as u64) as u32);
+    let req = match op {
+        "list" => {
+            let mut r = request(Op::StoreList);
+            r.query = text("query", mdm_core::store::MAX_QUERY);
+            r.category = if b["category"] == mdm_core::store::NO_CATEGORY {
+                Some(mdm_core::store::NO_CATEGORY.into())
+            } else {
+                text("category", 60).filter(|c| !c.is_empty())
+            };
+            r.filter = serde_json::from_value::<StoreFilter>(b["filter"].clone()).ok();
+            r.offset = num("offset");
+            r.limit = num("limit");
+            r
+        }
+        "history" => {
+            let mut r = request(Op::StoreHistory);
+            r.query = text("query", mdm_core::store::MAX_QUERY);
+            r.offset = num("offset");
+            r.limit = num("limit");
+            r
+        }
+        "catalog" => {
+            let mut r = request(Op::StoreCatalog);
+            r.query = text("query", mdm_core::store::MAX_QUERY);
+            r.offset = num("offset");
+            r.limit = num("limit");
+            r
+        }
+        "install" => {
+            let mut r = request(Op::InstallApp);
+            r.id = text("id", 200);
+            r
+        }
+        // Install all updates: nothing from the page goes with it; the agent decides which
+        // updates count (docs/design/store-update-all.md).
+        "install_updates" => request(Op::InstallUpdates),
+        "restart" => {
+            let mut r = request(Op::RestartNow);
+            r.others_ok = b["others_ok"].as_bool().unwrap_or(false);
+            r
+        }
+        "request" => {
+            let mut r = request(Op::StoreRequest);
+            r.package = b["feed_id"]
+                .as_str()
+                .and_then(|f| f.parse().ok())
+                .zip(text("package_id", 200))
+                .map(|(feed_id, package_id)| PackageRef {
+                    feed_id,
+                    package_id,
+                });
+            r.reason = text("reason", mdm_core::store::MAX_REASON);
+            r
+        }
+        _ => return None,
+    };
+    Some(req)
 }
 
 /// An icon by kind: the group's own picture when the policy has one (`store_icon` with id
@@ -770,5 +783,37 @@ mod tests {
         assert_eq!(percent_decode("a%20b+c"), "a b c");
         assert_eq!(percent_decode("100%"), "100%");
         assert_eq!(query_param("x=1&id=7zip", "id").as_deref(), Some("7zip"));
+    }
+
+    #[test]
+    fn calls_have_a_fixed_shape() {
+        // Install all updates takes nothing from the page: an id, a filter or a package it sends
+        // along is dropped.
+        let r = shape(
+            "install_updates",
+            &json!({"id": "7zip", "filter": "all", "feed_id": "1", "package_id": "x", "others_ok": true}),
+        )
+        .expect("a known call");
+        assert_eq!(r.op, Op::InstallUpdates);
+        assert_eq!(r.id, None);
+        assert_eq!(r.filter, None);
+        assert_eq!(r.package, None);
+        assert!(!r.others_ok);
+        assert_eq!(
+            serde_json::to_value(&r).unwrap(),
+            serde_json::to_value(request(Op::InstallUpdates)).unwrap()
+        );
+        let r = shape("install", &json!({"id": "7zip"})).expect("a known call");
+        assert_eq!((r.op, r.id.as_deref()), (Op::InstallApp, Some("7zip")));
+        // Anything else is not a call.
+        for op in [
+            "install_updates ",
+            "InstallUpdates",
+            "sync_now",
+            "restart_now",
+            "",
+        ] {
+            assert!(shape(op, &json!({})).is_none(), "{op}");
+        }
     }
 }

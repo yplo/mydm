@@ -41,7 +41,7 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
-MAIN = os.environ.get("LAB_MAIN", "F:/Development/mydm")
+MAIN = os.environ.get("LAB_MAIN", "E:/Development/mydm")
 KEY = os.path.join(MAIN, ".lab", "vm_ed25519")
 API, DEVICE_PORT = "http://127.0.0.1:24640/api/v1", 24641
 ADMIN = open(os.path.join(ROOT, ".lab-storerestart", "admin.txt")).read().strip()

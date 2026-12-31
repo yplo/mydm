@@ -751,6 +751,7 @@ Every setting type (one schema in `schema/settings/`), the agent code that appli
 | `desktop.device_sso@1` | Windows, Linux | Rust agent `plugins/device_sso.rs` (`DeviceSso`) | schema validation only |
 | `desktop.driver_package@1` | Linux, Freebsd | Rust agent `plugins/driver_packages.rs` (`DriverPackages`) | `driver_packages`, `drivers` |
 | `desktop.firewall@1` | Windows, Linux | Rust agent `plugins/firewall.rs` (`Firewall`) | `setup` |
+| `desktop.hosts_entries@1` | Windows, Linux | Rust agent `plugins/hosts_entries.rs` (`HostsEntries`) | schema validation only |
 | `desktop.network@1` | Windows, Linux | Rust agent `plugins/network.rs` (`Network`) | schema validation only |
 | `desktop.password@1` | Windows, Linux, Freebsd | Rust agent `plugins/password.rs` (`Password`) | `setup` |
 | `desktop.port_exceptions@1` | Windows, Linux | Rust agent `plugins/port_exceptions.rs` (`PortExceptions`) | `policy`, `ports` |

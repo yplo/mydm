@@ -27,7 +27,9 @@
 //! 2026: "apps in policy should still be listed"), so people see every app they get from their
 //! organization in one place. Nobody can ask for those, except to update one whose updates the
 //! policy leaves to people (`when_older: offer`, docs/design/app-version-choices.md): that one is
-//! listed like an offer while its update waits, so every client shows its Update button.
+//! listed like an offer while its update waits, so every client shows its Update button. It is
+//! marked `policy_update`, and **Install all updates** asks for all of them at once
+//! (`mdm_core::store::waits_for_person`, docs/design/store-update-all.md).
 
 use crate::plugins::applications::choice;
 use crate::state::State;
@@ -807,6 +809,8 @@ pub fn list_required(st: &State, merged: &MergedPolicy, dir: &Path) -> Vec<Store
                 publisher: short(&v["publisher"], 100),
                 app_id: app_id_of(v).map(|a| a.chars().take(64).collect()),
                 required: !waits,
+                // What Install all updates asks for (docs/design/store-update-all.md).
+                policy_update: waits,
                 ..Default::default()
             }
         })
@@ -926,6 +930,7 @@ fn list_apps(st: &State, merged: &MergedPolicy, requests: &Requests) -> Vec<Stor
                     .and_then(Value::as_str)
                     .map(|s| s.chars().take(64).collect()),
                 required: false,
+                policy_update: false,
             }
         })
         .collect()
@@ -1549,6 +1554,114 @@ mod tests {
         assert_ne!(own, kind);
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(required_icon(&dir, &st, &m, "up-gone", "windows11").is_none());
+    }
+
+    #[test]
+    fn only_updates_the_policy_leaves_to_people_are_policy_updates() {
+        // docs/design/store-update-all.md "Which updates".
+        let _d = crate::drivers::TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let _f = crate::fwupd::TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::drivers::set_last_read(Some(mdm_core::drivers::PnpDevices {
+            devices: vec![mdm_core::drivers::PnpDevice {
+                instance_id: "PCI\\VEN_15AD&DEV_07B0\\1".into(),
+                hardware_ids: vec!["PCI\\VEN_15AD&DEV_07B0".into()],
+                driver: Some(mdm_core::drivers::DriverInUse {
+                    version: Some("1.9.14.0".into()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+        }));
+        let g = "2082b5e0-7a64-478a-b1b2-e3404fab6dad";
+        crate::fwupd::set_last_read(Some(
+            mdm_core::fwupd::parse_devices(
+                &json!({"Devices": [{"Name": "Dock", "Guid": [g], "Version": "1.2.3",
+                    "VersionFormat": "triplet", "Flags": ["updatable"],
+                    "Protocols": ["com.dell.dock"]}]})
+                .to_string(),
+            )
+            .unwrap(),
+        ));
+        let tmp = std::env::temp_dir().join(format!("mdm-appstore-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let dir = TmpDir(tmp);
+        let firmware = format!("{}@1", mdm_core::fwupd::TYPE_NAME);
+        let m = merged(&[
+            (
+                "desktop.applications@1",
+                "zip",
+                json!({"name": "7-Zip", "format": "msi", "action": "install", "version": "2.0",
+                       "when_older": "offer"}),
+            ),
+            (
+                "desktop.applications@1",
+                "git",
+                json!({"name": "Git", "format": "msi", "action": "install", "version": "2.0"}),
+            ),
+            (
+                TYPE,
+                "notes",
+                json!({"name": "Notes", "format": "msi", "version": "2.0"}),
+            ),
+            (
+                "windows.driver_updates@1",
+                "default",
+                json!({"drivers": [{"update_id": "11111111-aaaa-4bbb-8ccc-000000000001",
+                    "title": "vmxnet3 Ethernet Adapter", "version": "1.9.21.0", "action": "optional",
+                    "class": "Net", "hardware_ids": ["PCI\\VEN_15AD&DEV_07B0"], "sha256": "ab".repeat(32)}]}),
+            ),
+            (
+                firmware.as_str(),
+                "default",
+                json!({"firmware": [{"release_id": "dock-1", "name": "Dock", "guids": [g],
+                    "version": "1.2.4", "version_format": "triplet", "action": "optional",
+                    "approval": "a1", "sha256": "ab".repeat(32), "size": 10}]}),
+            ),
+        ]);
+        let mut st = State::default_for_tests();
+        for key in [
+            "desktop.applications#zip",
+            "desktop.applications#git",
+            "desktop.store_app#notes",
+        ] {
+            st.applied
+                .insert(key.into(), json!({ "installed_version": "1.0" }));
+        }
+        let mut all = list(&st, &m, &load(dir.path()));
+        all.extend(list_required(&st, &m, dir.path()));
+        crate::drivers::set_last_read(None);
+        crate::fwupd::set_last_read(None);
+        let updates: Vec<_> = all
+            .iter()
+            .filter(|a| a.state == StoreState::UpdateAvailable)
+            .map(|a| (a.id.as_str(), a.policy_update))
+            .collect();
+        assert_eq!(
+            updates,
+            [
+                ("notes", false),
+                ("driver:11111111-aaaa-4bbb-8ccc-000000000001", false),
+                ("firmware:dock-1", false),
+                ("zip", true),
+                ("git", false),
+            ]
+        );
+        let p = mdm_core::store::page(all.clone(), "", None, Default::default(), 0, 1);
+        assert_eq!(
+            p.policy_updates,
+            Some(1),
+            "over the whole list, not the page"
+        );
+        // Asked for: installing, and no longer counted.
+        assert_eq!(request(dir.path(), &m, "zip", "uid:1000"), Ok(true));
+        let again = list_required(&st, &m, dir.path());
+        let zip = again.iter().find(|a| a.id == "zip").unwrap();
+        assert_eq!(zip.state, StoreState::Installing);
+        assert!(!mdm_core::store::waits_for_person(zip));
     }
 
     #[test]

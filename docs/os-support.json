@@ -796,6 +796,22 @@
           "notes": "Linux: chrony or systemd-timesyncd; the time zone needs `timedatectl` (systemd); FreeBSD: ntpd and `tzsetup`"
         },
         {
+          "type": "desktop.hosts_entries@1",
+          "title": "names that lead to MyDM",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "✓",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "✓",
+            "yocto": "✓",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "A marked block in the hosts file; an entry for MyDM follows its address, looked up every round (hosts files hold addresses only)"
+        },
+        {
           "type": "desktop.serial_console@1",
           "title": "serial console",
           "support": {
@@ -2578,6 +2594,16 @@
       "section": "Wrong device clocks",
       "types": [
         "mdm.signed_time@1"
+      ]
+    },
+    {
+      "section": "Time service",
+      "types": [
+        "desktop.time@1",
+        "desktop.hosts_entries@1"
+      ],
+      "guides": [
+        "docs/WINDOWS-LINUX.md"
       ]
     },
     {

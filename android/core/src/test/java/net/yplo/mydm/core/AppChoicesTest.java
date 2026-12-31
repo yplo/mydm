@@ -60,4 +60,19 @@ public class AppChoicesTest {
         // The policy accepts nothing older than 6: going back to 5 can't be meant.
         assertEquals(Step.KEEP, AppChoices.step(yes.put("minimumVersionCode", 6), 6));
     }
+
+    @Test
+    public void installAllUpdatesTakesOnlyPolicyAppsWhoseUpdateWaits() {
+        JSONObject offer = app("FORCE_INSTALLED", ",\"when_older\":\"offer\"");
+        assertTrue(AppChoices.policyUpdate(offer, 4, true));
+        // Not installed, the right version, or a newer one: nothing waits.
+        assertFalse(AppChoices.policyUpdate(offer, -1, true));
+        assertFalse(AppChoices.policyUpdate(offer, 5, true));
+        assertFalse(AppChoices.policyUpdate(offer, 6, true));
+        // Updated by itself, or forced now.
+        assertFalse(AppChoices.policyUpdate(app("FORCE_INSTALLED", ""), 4, true));
+        assertFalse(AppChoices.policyUpdate(app("FORCE_INSTALLED", ",\"when_older\":\"offer\",\"critical\":true"), 4, true));
+        // An optional app people chose keeps its own Update button.
+        assertFalse(AppChoices.policyUpdate(app("AVAILABLE", ""), 4, false));
+    }
 }

@@ -198,6 +198,7 @@
     <string name="store_load_more">載入更多</string>
     <string name="store_from_source">來自 %1$s</string>
     <string name="store_update">更新</string>
+    <string name="store_install_all_updates">安裝所有更新 (%1$d)</string>
     <string name="store_note_from_it">IT 的備註：%1$s</string>
     <string name="store_catalog_failed">目前無法列出未核准的應用程式：%1$s</string>
     <string name="store_update_available">有可用更新</string>

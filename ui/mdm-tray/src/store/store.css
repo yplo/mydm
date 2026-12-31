@@ -96,6 +96,7 @@ button.primary { background: var(--accent); color: var(--accent-text); font-weig
 button.primary:disabled { opacity: .55; cursor: default; }
 button.ghost { background: transparent; color: var(--text); border-color: var(--line); }
 button.ghost:disabled { opacity: .45; cursor: default; }
+.update-all { margin: 0 0 16px; }
 .chip { display: inline-block; background: var(--chip); color: var(--muted); border-radius: 999px; padding: 1px 8px; font-size: 12px; }
 .apps.changes { display: block; max-width: 900px; }
 .day { font-weight: 600; margin: 22px 0 8px; }

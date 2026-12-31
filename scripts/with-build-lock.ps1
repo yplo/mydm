@@ -42,11 +42,27 @@
 # MDM_AGENT_VERSION set, with a RUSTC_WRAPPER or CARGO_INCREMENTAL=1 of the caller's own, and behind
 # another lock file; the scripts that make packages turn it off themselves. Containers never see it.
 # The job goes on without the cache when its server doesn't start, and when the server dies on the way.
+# The main checkout may be reached through a junction: since MyDM's folders moved to E: (docs/LAB-SETUP.md
+# "Folders on E:"), F:\Development\mydm is a junction to E:\Development\mydm. The lock goes beside the
+# folder the checkout really is, so a worktree and the main checkout find the same lock whichever path
+# they were started from, and the lock never depends on the drive the junction is on.
+function Resolve-Real([string]$path) {
+    $parts = @($path -split '[\\/]' | Where-Object { $_ })
+    $real = $parts[0]
+    foreach ($part in $parts | Select-Object -Skip 1) {
+        $real = Join-Path $real $part
+        $item = Get-Item -LiteralPath $real -Force -ErrorAction SilentlyContinue
+        if ($item -and ($item.LinkType -eq 'Junction' -or $item.LinkType -eq 'SymbolicLink') -and $item.Target) {
+            $real = @($item.Target)[0]
+        }
+    }
+    $real
+}
 $lock = $env:MDM_BUILD_LOCK
 if (-not $lock) {
     $git = git -C $PSScriptRoot rev-parse --path-format=absolute --git-common-dir
     if (-not $git) { Write-Output 'no git checkout around this script: set MDM_BUILD_LOCK'; exit 2 }
-    $lock = Join-Path (Split-Path (Split-Path $git)) '.mydm-build.lock'
+    $lock = Join-Path (Resolve-Real (Split-Path (Split-Path $git))) '.mydm-build.lock'
 }
 if ($args.Count -eq 0) { Write-Output 'usage: with-build-lock.ps1 <command> [arguments]'; exit 2 }
 if (-not (Test-Path -LiteralPath (Split-Path $lock))) { Write-Output "no folder for $lock"; exit 2 }

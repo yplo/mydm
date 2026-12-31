@@ -23,6 +23,7 @@ One file per part of MyDM: what it does, how it works, its rules and decisions. 
 | [Linux firmware updates (fwupd)](linux-firmware-updates-fwupd.md) | Planned (8 Dec 2026): firmware from the LVFS approved per group and installed with `fwupdmgr`; building approved by the owner 24 Dec 2026, built on `feature/linux-firmware` |
 | [App lifecycle and internal app store](app-lifecycle-and-internal-app-store.md) | — |
 | [What a policy does with an app's versions](app-version-choices.md) | Built on `feature/app-version-choices` (29 Dec 2026), asked for by the owner: four questions per app, the same on every platform |
+| [Install all updates in the App Store](store-update-all.md) | Asked for by the owner 31 Dec 2026, built on `feature/store-update-all` (contract §85): one button for every update the policy leaves to the person, optional apps left out |
 | [Leave copies installed by hand alone](leave-manual-copies.md) | Built on `feature/leave-manual-copies` (25 Dec 2026), approved by the owner on 26 Dec 2026: a choice for apps in a policy, off by default |
 | [Apps installed for everyone or for one person](install-scope-mismatch.md) | Built on `feature/scope-mismatch` (25 Dec 2026), approved, lab run left: tells whom a Windows app is installed for and removes people's own copies |
 | [Apps from archives and script packages](archive-apps-and-script-packages.md) | Spec of 24 Dec 2026, awaiting the owner's approval: zip files and single programs from Chocolatey and winget unpacked by the agent, scripts only of the organization's own |

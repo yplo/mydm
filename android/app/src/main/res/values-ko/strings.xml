@@ -198,6 +198,7 @@
     <string name="store_load_more">더 보기</string>
     <string name="store_from_source">출처: %1$s</string>
     <string name="store_update">업데이트</string>
+    <string name="store_install_all_updates">모든 업데이트 설치(%1$d)</string>
     <string name="store_note_from_it">IT 메모: %1$s</string>
     <string name="store_catalog_failed">지금은 승인되지 않은 앱을 표시할 수 없습니다: %1$s</string>
     <string name="store_update_available">업데이트 있음</string>

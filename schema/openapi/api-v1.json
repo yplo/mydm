@@ -11578,6 +11578,15 @@
       "schema": {
        "type": "string"
       }
+     },
+     {
+      "name": "clock",
+      "in": "query",
+      "required": false,
+      "description": "Only live Windows, Linux and FreeBSD devices whose clock was `off` by more than the setting `devices.clock_off_secs`, `right`, or `not_reported` (added 30 Dec 2026).",
+      "schema": {
+       "type": "string"
+      }
      }
     ],
     "responses": {
@@ -42312,6 +42321,33 @@
      "follow"
     ]
    },
+   "api.dashboard.Clocks": {
+    "description": "Device clocks against the setting `devices.clock_off_secs`.",
+    "type": "object",
+    "properties": {
+     "off_secs": {
+      "type": "integer",
+      "description": "Setting `devices.clock_off_secs`."
+     },
+     "off": {
+      "type": "integer",
+      "description": "More than `off_secs` from MyDM's signed time when last reported."
+     },
+     "right": {
+      "type": "integer"
+     },
+     "not_reported": {
+      "type": "integer",
+      "description": "The agent sends no clock (older agents) or checked none yet: left out of the count."
+     }
+    },
+    "required": [
+     "off_secs",
+     "off",
+     "right",
+     "not_reported"
+    ]
+   },
    "api.dashboard.Compliance": {
     "description": "The compliance profile tiles: rate per profile and platform, per device group, and the desktop devices that report no profile result at all.",
     "type": "object",
@@ -42409,12 +42445,17 @@
       ],
       "format": "date-time",
       "description": "Since when the audit log doesn't reach the log server, once that has lasted an hour."
+     },
+     "clocks": {
+      "$ref": "#/components/schemas/api.dashboard.Clocks",
+      "description": "Live Windows, Linux and FreeBSD devices by their clock (`mdm_db::dashboard::clock_sql`): what `GET /api/v1/devices?clock=` lists (added 30 Dec 2026)."
      }
     },
     "required": [
      "not_seen_days",
      "devices",
-     "compliance"
+     "compliance",
+     "clocks"
     ]
    },
    "api.dashboard.Devices": {
@@ -44940,6 +44981,13 @@
        "null"
       ],
       "description": "With `counts` and a filter by an installed app or a security product: its name."
+     },
+     "clock_off_secs": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "With `clock`: the setting `devices.clock_off_secs` that `clock=off` uses."
      }
     },
     "required": [

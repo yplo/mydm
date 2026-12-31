@@ -889,8 +889,10 @@ impl Spec {
             }
             "string" => match s["format"].as_str() {
                 Some("uuid") => json!(ids.get(id_for(name))),
-                Some("date-time") => json!("2027-01-01T00:00:00Z"),
-                Some("date") => json!("2027-01-01"),
+                // Far ahead, so a date the server only takes up to a day ahead (ransomware
+                // incidents' `at`) stays refused: 2027-01-01 came within a day on 31 Dec 2026.
+                Some("date-time") => json!("2099-01-01T00:00:00Z"),
+                Some("date") => json!("2099-01-01"),
                 _ if name.contains("sha256") => json!(ids.get("blob_sha")),
                 _ => json!("probe"),
             },

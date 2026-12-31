@@ -125,6 +125,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `plugins/freebsd.rs` | FreeBSD settings (docs/design/freebsd-agent.md): `freebsd.sysctl@1`, `freebsd.rc_conf@1`, `freebsd.pf@1` and `freebsd.updates@1`, and the FreeBSD side of the reused `desktop.` types (`desktop.password@1` through `login.conf` and … |
 | `plugins/group_policy.rs` | `windows.group_policy@1`: local group policy without a domain (PLAN.md, "Windows group policy without a domain"): the agent writes the local `Registry.pol` (machine, or the one for all users) natively, bumps `gpt.ini` so Windows sees a new … |
 | `plugins/helm_release.rs` | `linux.helm_release@1`: upgrades a Helm app somebody installed on this device's cluster to the approved chart and keeps its settings (docs/design/helm-and-container-updates.md, "Helm apps"). |
+| `plugins/hosts_entries.rs` | `desktop.hosts_entries@1`: names the device looks up in its hosts file first (docs/design/time-synchronization-optional.md, "Time server names"; owner approved 30 Dec 2026), so that programs which ask for `time.windows.com` or … |
 | `plugins/k3s.rs` | `linux.k3s@1` and `linux.k3s_app@1`: a single-node Kubernetes (k3s) on a Linux device and Helm charts on it (docs/design/container-hosts-and-build-runners.md). |
 | `plugins/kiosk.rs` | `windows.kiosk@1` and `linux.kiosk@1` (PLAN.md, "User sign-in on enrolled devices and kiosk hardening": kiosk hardening and templates). |
 | `plugins/mapped_drives.rs` | `windows.mapped_drives@1` (docs/design/windows-group-policy-without-a-domain.md, contract §74). |
