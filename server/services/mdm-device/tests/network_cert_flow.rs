@@ -460,3 +460,61 @@ async fn phones_get_and_lose_network_certificates(opts: PgPoolOptions, connect: 
     let of = |k: &str| health.iter().find(|h| h.kind == k).map(|h| h.valid);
     assert_eq!((of("device"), of("network")), (Some(1), Some(1)));
 }
+
+/// The network CA is replaced, then the old one leaks: phones move to the new one, and only a
+/// phone that hadn't moved has to ask again.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn the_network_ca_is_replaced(opts: PgPoolOptions, connect: PgConnectOptions) {
+    let l = Lab::new(opts, connect).await;
+    let (old, old_ca) = l.intermediate("network").await;
+    let (radius, _) = mdm_pki::new_root("RADIUS CA", 5).unwrap();
+    let policy = l
+        .created("/api/v1/policies", json!({"name": "Office Wi-Fi"}))
+        .await;
+    let group = l
+        .created("/api/v1/device-groups", json!({"name": "Phones"}))
+        .await;
+    let (s, v) = l.publish(&policy, office(&radius)).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    l.assign(
+        &group,
+        json!([{"policy_id": policy, "version": 1, "priority": 10}]),
+    )
+    .await;
+    let issuer =
+        |v: &Value| mdm_pki::pem_to_der(v["certificate_chain"][1].as_str().unwrap()).unwrap();
+    let (early, late) = (l.enroll(&group, "P-1").await, l.enroll(&group, "P-2").await);
+    for p in [&early, &late] {
+        let (s, v) = l.ask(p).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        assert_eq!(issuer(&v), old_ca);
+    }
+
+    let (_, new_ca) = l.intermediate("network").await;
+    let (s, moved) = l.ask(&early).await;
+    assert_eq!(s, StatusCode::OK, "{moved}");
+    assert_eq!(issuer(&moved), new_ca);
+    // Replaced, not leaked: nobody loses the network.
+    assert_eq!(l.ended(&early).await, [None, None]);
+    assert_eq!(l.ended(&late).await, [None]);
+
+    // Both phones hold a certificate of it, and the admin has to confirm that number.
+    let uri = format!("/api/v1/pki/intermediates/{old}/withdraw");
+    let ask = json!({"compromised": true});
+    let (s, v) = l.admin(Method::POST, &uri, Some(ask)).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    let confirmed = json!({"compromised": true, "confirm_devices": 2});
+    let (s, v) = l.admin(Method::POST, &uri, Some(confirmed)).await;
+    assert_eq!((s, v["status"].as_str()), (StatusCode::OK, Some("revoked")));
+    let leaked = Some("ca_compromised".to_string());
+    assert_eq!(l.ended(&early).await, [leaked.clone(), None]);
+    assert_eq!(l.ended(&late).await, [leaked]);
+    let held = l.current(&early).await;
+    assert_eq!(held["certificate_sha256"], moved["sha256"]);
+    // The server tells the other phone that it holds none any more, and it gets a new one.
+    let held = l.current(&late).await;
+    assert_eq!(held["certificate_sha256"], Value::Null);
+    let (s, v) = l.ask(&late).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(issuer(&v), new_ca);
+}

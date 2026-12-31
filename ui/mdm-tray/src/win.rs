@@ -1171,7 +1171,7 @@ unsafe fn request_dialog(hwnd: HWND, d: RequestDialog) -> Option<(u32, Option<St
 // ---- "Run as administrator (ask IT)": ask, wait up to a minute, else queue ----
 
 /// Quote one argument for a Windows command line (CommandLineToArgvW rules).
-fn quote_arg(a: &str) -> String {
+pub fn quote_arg(a: &str) -> String {
     if !a.is_empty() && !a.contains([' ', '\t', '"']) {
         return a.to_string();
     }

@@ -1,6 +1,6 @@
 {
   "category": "Security",
-  "description": "Microsoft's security baseline for Windows Server 2025 v2602, as published in the Security Compliance Toolkit (Windows Server 2025 Security Baseline - 2602: MSFT Windows Server 2025 v2602 - Domain Controller, MSFT Windows Server 2025 v2602 - Domain Security, MSFT Windows Server 2025 v2602 - Defender Antivirus, MSFT Windows Server 2025 v2602 - Domain Controller Virtualization Based Security). 235 settings are tested and reported on the Compliance page: 234 enforced by the settings of this policy, 1 report-only (MyDM has no setting for them; set them by hand or with your own tools). Rule titles and checks are MyDM's own; each rule names the baseline release and the setting it comes from. Not published or endorsed by Microsoft. A baseline can lock people or services out: assign it to a test group first, and turn rules off with tailoring where your site needs them. To follow a newer release before MyDM updates this template, import Microsoft's baseline on the Compliance page.",
+  "description": "Microsoft's security baseline for Windows Server 2025 v2602, as published in the Security Compliance Toolkit (Windows Server 2025 Security Baseline - 2602: MSFT Windows Server 2025 v2602 - Domain Controller, MSFT Windows Server 2025 v2602 - Domain Security, MSFT Windows Server 2025 v2602 - Defender Antivirus, MSFT Windows Server 2025 v2602 - Domain Controller Virtualization Based Security). 235 settings are tested and reported on the Compliance page: 235 enforced by the settings of this policy, 0 report-only (MyDM has no setting for them; set them by hand or with your own tools). Rule titles and checks are MyDM's own; each rule names the baseline release and the setting it comes from. Not published or endorsed by Microsoft. A baseline can lock people or services out: assign it to a test group first, and turn rules off with tailoring where your site needs them. To follow a newer release before MyDM updates this template, import Microsoft's baseline on the Compliance page.",
   "id": "ms-baseline-windows-server-dc",
   "name": "Microsoft security baseline: Windows Server 2025 domain controller",
   "platforms": [
@@ -8,7 +8,7 @@
   ],
   "settings": [
     {
-      "id": "ms-security",
+      "id": "ms-security-windows-server-dc",
       "type": "windows.security_policy@1",
       "value": {
         "account": {
@@ -475,7 +475,7 @@
       }
     },
     {
-      "id": "ms-admin-templates",
+      "id": "ms-admin-templates-windows-server-dc",
       "type": "windows.group_policy@1",
       "value": {
         "values": [
@@ -1328,7 +1328,15 @@
       }
     },
     {
-      "id": "ms-baseline",
+      "id": "appidsvc",
+      "type": "windows.service@1",
+      "value": {
+        "name": "AppIDSvc",
+        "startup": "automatic"
+      }
+    },
+    {
+      "id": "ms-baseline-windows-server-dc",
       "platforms": [
         "windows"
       ],
@@ -1336,6 +1344,13 @@
       "value": {
         "mode": "audit",
         "profile": {
+          "applies_to": {
+            "windows": {
+              "kind": "server",
+              "max_build": 26100,
+              "min_build": 26100
+            }
+          },
           "benchmark": {
             "title": "Microsoft security baseline",
             "version": "Windows Server 2025 v2602"

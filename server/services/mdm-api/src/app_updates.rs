@@ -1353,6 +1353,18 @@ pub(crate) async fn approve_in(
             "{ver} has no converted package: upload one by hand under Apps instead"
         )));
     }
+    // Every device would refuse it: approving can't help (Sysinternals Suite, 31 Dec 2026).
+    if let Some(s) = v
+        .setting
+        .as_ref()
+        .filter(|s| crate::archive_apps::is_archive(s))
+    {
+        if let Err(e) = mdm_core::archive_app::Spec::parse(s) {
+            return Err(ApiError::Conflict(format!(
+                "{ver} can't be installed on any device: {e}"
+            )));
+        }
+    }
     let rule = format!(
         "approved by an admin{}",
         reason.map(|r| format!(": {r}")).unwrap_or_default()

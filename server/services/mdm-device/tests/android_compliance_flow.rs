@@ -234,6 +234,7 @@ fn report(results: Value, pass: u32, fail: u32) -> Value {
 #[sqlx::test(migrator = "mdm_db::MIGRATOR")]
 async fn phones_report_compliance(opts: PgPoolOptions, connect: PgConnectOptions) {
     let l = Lab::new(opts, connect).await;
+    let rules_of_policy = rules();
 
     // What can't be published: a fact no phone has, a pattern (Java and Rust read them
     // differently), and a fix that isn't a valid setting.
@@ -276,8 +277,8 @@ async fn phones_report_compliance(opts: PgPoolOptions, connect: PgConnectOptions
         |id: &str, outcome: &str, actual: Value| (id.to_string(), outcome.to_string(), actual);
 
     // A company phone: kept as sent.
-    let (company, credential) = l.enroll("fully_managed", "C-1").await;
-    l.send_results(&credential, &report(results.clone(), 2, 1))
+    let (company, company_credential) = l.enroll("fully_managed", "C-1").await;
+    l.send_results(&company_credential, &report(results.clone(), 2, 1))
         .await;
     let (state, score, rules) = l.result(&company).await;
     assert_eq!((state, score), (json!("non_compliant"), json!(66)));
@@ -301,6 +302,39 @@ async fn phones_report_compliance(opts: PgPoolOptions, connect: PgConnectOptions
         );
     }
     assert!(rules.contains(&told("patch", "pass", json!("30"))));
+
+    // Audit mode only tests: the same failure is "test only", also when the agent, of an earlier
+    // release, still reports the setting as failed.
+    let mut audit = setting(rules_of_policy);
+    audit[0]["value"]["mode"] = json!("audit");
+    let (s, v) = l.publish(audit).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let (s, v) = l
+        .admin(
+            Method::PUT,
+            &format!("/api/v1/device-groups/{}/policies", l.group),
+            Some(json!({"assignments": [{"policy_id": l.policy, "version": 2, "priority": 10}]})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    l.send_results(&company_credential, &report(results.clone(), 2, 1))
+        .await;
+    assert_eq!(l.result(&company).await.0, json!("test_only"));
+    let (s, v) = send(
+        &l.dev,
+        Method::POST,
+        "/device/v1/reports",
+        Some(&company_credential),
+        Some(
+            json!({"settings": [{"type": TYPE, "id": "checks", "scope": "device",
+            "state": "failed", "detail": "score 66%, 1 rule failing"}]}),
+        ),
+    )
+    .await;
+    assert!(s.is_success(), "{s} {v}");
+    let d = l.get(&format!("/api/v1/devices/{company}")).await;
+    assert_eq!(d["compliance"], "compliant", "{d}");
+    assert_eq!(l.result(&company).await.0, json!("test_only"));
 
     // An agent of an earlier release: the setting is unsupported, which counts as compliant, and
     // the phone isn't among the results.

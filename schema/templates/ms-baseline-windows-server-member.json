@@ -8,7 +8,7 @@
   ],
   "settings": [
     {
-      "id": "ms-security",
+      "id": "ms-security-windows-server-member",
       "type": "windows.security_policy@1",
       "value": {
         "account": {
@@ -443,7 +443,7 @@
       }
     },
     {
-      "id": "ms-admin-templates",
+      "id": "ms-admin-templates-windows-server-member",
       "type": "windows.group_policy@1",
       "value": {
         "values": [
@@ -1272,7 +1272,7 @@
       }
     },
     {
-      "id": "ms-baseline",
+      "id": "ms-baseline-windows-server-member",
       "platforms": [
         "windows"
       ],
@@ -1280,6 +1280,13 @@
       "value": {
         "mode": "audit",
         "profile": {
+          "applies_to": {
+            "windows": {
+              "kind": "server",
+              "max_build": 26100,
+              "min_build": 26100
+            }
+          },
           "benchmark": {
             "title": "Microsoft security baseline",
             "version": "Windows Server 2025 v2602"

@@ -45,6 +45,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `app_control/linux.rs` | App control on Linux (PLAN.md, "Application allow and block lists (app control)", "Linux enforcement with eBPF"): |
 | `app_control/mod.rs` | App control on Windows and Linux (PLAN.md, "Application allow and block lists (app control)"; setting `desktop.app_control@1`, rules in `mdm_core::app_control`). |
 | `app_control/windows.rs` | App control on Windows (PLAN.md, "Application allow and block lists (app control)"): |
+| `app_elevation.rs` | `windows.app_elevation@1` on the device (docs/design/app-elevation.md, contract §87; owner approved 30 Dec 2026, risk accepted). |
 | `app_files.rs` | The programs in an app's own folders on Windows (docs/design/app-provenance-tracing.md, "Changed and new files"; security path). |
 | `app_icons.rs` | Icons of installed apps (docs/contracts/v1.md §62): each app of the inventory's app list that has an icon gets its SHA-256, and the pictures the server asks for are sent. |
 | `app_origin.rs` | Which installed apps this agent installed itself, and for which catalog app (docs/design/app-provenance-tracing.md, "Step 1: install-origin trust in app control"). |

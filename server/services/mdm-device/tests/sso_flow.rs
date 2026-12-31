@@ -1055,3 +1055,297 @@ async fn sso_provider(opts: PgPoolOptions, connect: PgConnectOptions) {
     let r = send(&api, Method::GET, "/sso/jwks", &[], None).await;
     assert_eq!(r.status, StatusCode::NOT_FOUND);
 }
+
+/// An identity provider of its own for a tenant, with one app: the API, client ID and secret.
+async fn provider(pool: &sqlx::PgPool, tenant: Uuid, spec: &str) -> (Router, String, String) {
+    let api = mdm_api::router(
+        mdm_api::AppState::new(pool.clone(), tenant, &[ADMIN.to_string()])
+            .with_kek(mdm_signer::Kek::parse(spec).unwrap())
+            .with_console_url(CONSOLE)
+            .unwrap(),
+    );
+    let on = json!({"values": {"sso.mode": "mydm"}});
+    let r = admin(&api, Method::PATCH, "/api/v1/settings", Some(on)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    let a = admin(
+        &api,
+        Method::POST,
+        "/api/v1/sso/apps",
+        Some(json!({"name": "Wiki", "client_type": "confidential",
+            "auth_method": "client_secret_basic", "redirect_uris": [RP],
+            "scopes": ["openid", "profile", "email", "groups", "offline_access"],
+            "allow_everyone": true})),
+    )
+    .await;
+    assert_eq!(a.status, StatusCode::OK, "{}", a.text);
+    let a = a.json();
+    let text = |k: &str| a[k].as_str().unwrap().to_string();
+    (api, text("client_id"), text("client_secret"))
+}
+
+/// Two tenants, each an identity provider: people, apps, sessions, codes and tokens of one mean
+/// nothing to the other, and trying them there doesn't use them up.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn another_tenants_sign_in_is_unknown(opts: PgPoolOptions, connect: PgConnectOptions) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let spec = mdm_signer::Kek::generate_spec("kek-1");
+    let second = Uuid::now_v7();
+    sqlx::query("INSERT INTO tenants (id, name) VALUES ($1, 'second')")
+        .bind(second)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (a, a_app, a_secret) = provider(&pool, DEFAULT_TENANT_ID, &spec).await;
+    let (b, b_app, b_secret) = provider(&pool, second, &spec).await;
+    let (a_auth, b_auth) = (basic(&a_app, &a_secret), basic(&b_app, &b_secret));
+    let ana = json!({"username": "ana", "display_name": "Ana Tan", "email": "ana@example.com"});
+    let u = admin(&a, Method::POST, "/api/v1/end-users", Some(ana)).await;
+    assert_eq!(u.status, StatusCode::CREATED, "{}", u.text);
+    let r = admin(
+        &a,
+        Method::POST,
+        &format!(
+            "/api/v1/end-users/{}/password",
+            u.json()["id"].as_str().unwrap()
+        ),
+        Some(json!({"password": PASSWORD, "must_change": false})),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+
+    // A's app and A's person at B.
+    let (verifier, challenge) = pkce();
+    let r = browse(&b, &Jar::default(), &authorize_url(&a_app, &challenge, "")).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.text);
+    assert!(r.location().is_empty());
+    let signin = |flow: String| {
+        [
+            ("flow", flow),
+            ("action", "password".to_string()),
+            ("username", "ana".to_string()),
+            ("password", PASSWORD.to_string()),
+        ]
+    };
+    let at = |api: Router, client: String, challenge: String| async move {
+        let jar = Jar::default();
+        let r = browse(&api, &jar, &authorize_url(&client, &challenge, "")).await;
+        let form = signin(flow_of(&r.location()));
+        let form: Vec<(&str, &str)> = form.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let r = post_form(&api, &jar, "/sso/signin", &form).await;
+        (jar, r)
+    };
+    let (_, r) = at(b.clone(), b_app.clone(), challenge.clone()).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{}", r.text);
+    let (jar, r) = at(a.clone(), a_app.clone(), challenge.clone()).await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.text);
+    let code = param(&r.location(), "code").unwrap();
+
+    // A's browser session at B: nobody is signed in there. (A copy of the cookies: B clears what
+    // it doesn't know.)
+    let copy = Jar(Arc::new(Mutex::new(jar.0.lock().unwrap().clone())));
+    let r = browse(
+        &b,
+        &copy,
+        &authorize_url(&b_app, &challenge, "&prompt=none"),
+    )
+    .await;
+    assert_eq!(
+        param(&r.location(), "error").as_deref(),
+        Some("login_required")
+    );
+    let r = browse(&b, &copy, "/sso/account").await;
+    assert!(!r.text.contains("Ana Tan"), "{}", r.text);
+
+    // A's code: neither with A's app at B, nor with B's own, and it still works at A.
+    let form = [
+        ("grant_type", "authorization_code"),
+        ("code", code.as_str()),
+        ("redirect_uri", RP),
+        ("code_verifier", verifier.as_str()),
+    ];
+    let r = token(&b, Some(a_auth.clone()), &form).await;
+    assert_eq!(r.json()["error"], "invalid_client", "{}", r.text);
+    let r = token(&b, Some(b_auth.clone()), &form).await;
+    assert_eq!(r.json()["error"], "invalid_grant", "{}", r.text);
+    let r = token(&a, Some(a_auth.clone()), &form).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    let t = r.json();
+    let access = format!("Bearer {}", t["access_token"].as_str().unwrap());
+    let refresh = t["refresh_token"].as_str().unwrap();
+
+    // A's tokens at B: not read, not refreshed, not revoked.
+    let info = |api: Router| {
+        let h = [("authorization", access.clone())];
+        async move {
+            send(&api, Method::GET, "/sso/userinfo", &h, None)
+                .await
+                .status
+        }
+    };
+    assert_eq!(info(b.clone()).await, StatusCode::UNAUTHORIZED);
+    let form = [("grant_type", "refresh_token"), ("refresh_token", refresh)];
+    let r = token(&b, Some(b_auth.clone()), &form).await;
+    assert_eq!(r.json()["error"], "invalid_grant", "{}", r.text);
+    let r = send(
+        &b,
+        Method::POST,
+        "/sso/revoke",
+        &[("authorization", b_auth)],
+        Some((
+            "application/x-www-form-urlencoded",
+            format!("token={}", urlencode(refresh)),
+        )),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    assert_eq!(info(a.clone()).await, StatusCode::OK);
+    let r = token(&a, Some(a_auth), &form).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+}
+
+/// The routine switch of the token signing key, and of an app's client secret: old and new work
+/// side by side until the old one is taken away.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn signing_key_and_client_secret_roll(opts: PgPoolOptions, connect: PgConnectOptions) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let spec = mdm_signer::Kek::generate_spec("kek-1");
+    let (api, client, secret) = provider(&pool, DEFAULT_TENANT_ID, &spec).await;
+    let ana = json!({"username": "ana", "display_name": "Ana Tan", "email": "ana@example.com"});
+    let u = admin(&api, Method::POST, "/api/v1/end-users", Some(ana)).await;
+    assert_eq!(u.status, StatusCode::CREATED, "{}", u.text);
+    let path = format!(
+        "/api/v1/end-users/{}/password",
+        u.json()["id"].as_str().unwrap()
+    );
+    let body = json!({"password": PASSWORD, "must_change": false});
+    let r = admin(&api, Method::POST, &path, Some(body)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+
+    // One sign-in; every later ID token comes from its session.
+    let jar = Jar::default();
+    let (_, challenge) = pkce();
+    let r = browse(&api, &jar, &authorize_url(&client, &challenge, "")).await;
+    let flow = flow_of(&r.location());
+    let form = [
+        ("flow", flow.as_str()),
+        ("action", "password"),
+        ("username", "ana"),
+        ("password", PASSWORD),
+    ];
+    let r = post_form(&api, &jar, "/sso/signin", &form).await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.text);
+    let exchange = |secret: String| {
+        let (api, jar, client) = (&api, &jar, &client);
+        async move {
+            let (verifier, challenge) = pkce();
+            let r = browse(api, jar, &authorize_url(client, &challenge, "")).await;
+            let code = param(&r.location(), "code").unwrap();
+            let form = [
+                ("grant_type", "authorization_code"),
+                ("code", code.as_str()),
+                ("redirect_uri", RP),
+                ("code_verifier", verifier.as_str()),
+            ];
+            token(api, Some(basic(client, &secret)), &form).await
+        }
+    };
+    let id_token = |r: Resp| {
+        assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+        let t = r.json()["id_token"].as_str().unwrap().to_string();
+        let h = jsonwebtoken::decode_header(&t).unwrap();
+        (t, h.kid.unwrap(), format!("{:?}", h.alg))
+    };
+    let key = |kid: String, what: &'static str| {
+        let api = &api;
+        async move {
+            let uri = format!("/api/v1/sso/keys/{kid}/{what}");
+            admin(api, Method::POST, &uri, None).await
+        }
+    };
+
+    // The next key is published at once and signs nothing for 7 days.
+    let (old_token, old, alg) = id_token(exchange(secret.clone()).await);
+    let r = key(alg, "next").await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    let next = r.json()["kid"].as_str().unwrap().to_string();
+    assert_eq!(
+        key(next.clone(), "activate").await.status,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(id_token(exchange(secret.clone()).await).1, old);
+    let later = |sql: &'static str, kid: String| {
+        let pool = &pool;
+        async move {
+            let r = sqlx::query(sql).bind(kid).execute(pool).await.unwrap();
+            assert_eq!(r.rows_affected(), 1);
+        }
+    };
+    later(
+        "UPDATE secret_keys SET sign_from = now() - interval '1 minute' WHERE kid = $1",
+        next.clone(),
+    )
+    .await;
+    let r = key(next.clone(), "activate").await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+
+    // It signs now, and apps can still check what the old key signed.
+    let (new_token, kid, _) = id_token(exchange(secret.clone()).await);
+    assert_eq!(kid, next);
+    for t in [&old_token, &new_token] {
+        verify_id_token(&api, t, &client).await;
+    }
+    // The old key goes only once its tokens have run out.
+    assert_eq!(
+        key(old.clone(), "retire").await.status,
+        StatusCode::CONFLICT
+    );
+    later(
+        "UPDATE secret_keys SET retired_at = now() - interval '25 hours' WHERE kid = $1",
+        old.clone(),
+    )
+    .await;
+    let r = key(old.clone(), "retire").await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    let jwks = send(&api, Method::GET, "/sso/jwks", &[], None).await.text;
+    assert!(!jwks.contains(&old) && jwks.contains(&next), "{jwks}");
+    verify_id_token(&api, &new_token, &client).await;
+
+    // The client secret: two at a time, then the old one ends.
+    let apps = admin(&api, Method::GET, "/api/v1/sso/apps", None)
+        .await
+        .json();
+    let id = apps["items"][0]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{apps}"));
+    let secrets = format!("/api/v1/sso/apps/{id}/secrets");
+    let r = admin(&api, Method::POST, &secrets, None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    let second = r.json()["client_secret"].as_str().unwrap().to_string();
+    let first = r.json()["secrets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .min_by_key(|s| s["created_at"].as_str().unwrap().to_string())
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    for s in [&secret, &second] {
+        id_token(exchange(s.clone()).await);
+    }
+    let third = admin(&api, Method::POST, &secrets, None).await;
+    assert_eq!(third.status, StatusCode::CONFLICT, "{}", third.text);
+    let r = admin(&api, Method::DELETE, &format!("{secrets}/{first}"), None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    let r = exchange(secret).await;
+    assert_eq!(r.json()["error"], "invalid_client", "{}", r.text);
+    id_token(exchange(second).await);
+}

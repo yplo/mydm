@@ -71,6 +71,7 @@ describe("compliance profile editor", () => {
     const e = retypedExpect(profile.rules[0].check.expect as never, "16");
     expect(e).toEqual({ op: "at_least", value: 16 });
     expect(retypedExpect(profile.rules[0].check.expect as never, "sixteen")).toBeNull();
+    expect(retypedExpect({ op: "set_equals", values: ["*S-1-5-113"] }, " ")).toEqual({ op: "set_equals", values: [] });
     const p = setTailoring(profile, "pw-len", { expect: e!, reason: "company standard" });
     expect(effectiveExpect(p, p.rules[0])).toEqual({ op: "at_least", value: 16 });
     expect(expectText(effectiveExpect(p, p.rules[0]))).toBe("16");

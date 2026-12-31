@@ -736,6 +736,7 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
     let offline_events = crate::kiosk_unlock::pending_events(&store.dir);
     let prompt_events = crate::install_prompts::pending_events(&store.dir);
     let driver_events = crate::driver_store::pending_events(&store.dir);
+    let elevation_events = crate::app_elevation::pending_events(&store.dir);
     let report = ComplianceReport {
         observed_at: Some(now),
         merged_policy_sha256: st.merged_sha256.clone(),
@@ -752,11 +753,13 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
             .chain(offline_events.iter().cloned())
             .chain(prompt_events.iter().cloned())
             .chain(driver_events.iter().cloned())
+            .chain(elevation_events.iter().cloned())
             .collect(),
     };
     client.post("/device/v1/reports", &report).await?.ok()?;
     crate::install_prompts::events_sent(&store.dir, &prompt_events);
     crate::driver_store::events_sent(&store.dir, &driver_events);
+    crate::app_elevation::events_sent(&store.dir, &elevation_events);
     if let Err(e) = crate::kiosk_unlock::events_sent(&store.dir, offline_events.len()) {
         out.problems.push(format!("offline code events: {e:#}"));
     }

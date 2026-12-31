@@ -9,6 +9,7 @@
 use crate::{FeedError, Result};
 use mdm_core::archive_app::{self, Command, Kind, Shortcut};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 /// What a feed says about an archive. Paths are from the top of the file, with `/`.
@@ -119,35 +120,85 @@ pub fn settle(plan: &ArchivePlan, files: &[String]) -> std::result::Result<Settl
                 name: stem(f).to_string(),
             });
         }
-        // Everything in a folder on PATH can be started by name; the list is for what is shown
-        // and for names two apps would share.
-        if out.commands.len() > archive_app::MAX_COMMANDS {
-            let rest = out.commands.split_off(archive_app::MAX_COMMANDS);
-            let known: Vec<&str> = out
-                .commands
-                .iter()
-                .map(|c| archive_app::parent(&c.path))
-                .collect();
-            if let Some(c) = rest
-                .iter()
-                .find(|c| !known.contains(&archive_app::parent(&c.path)))
-            {
-                return Err(format!(
-                    "more than {} programs in several folders ({} is one)",
-                    archive_app::MAX_COMMANDS,
-                    c.path
-                ));
-            }
-            out.dropped.push(format!(
-                "{} more programs lie in the same folder and can be started by name too",
-                rest.len()
-            ));
-        }
     }
+    free_names(&mut out, files);
+    at_most(&mut out)?;
     if out.commands.is_empty() && out.shortcuts.is_empty() {
         return Err("no program to start was found in the archive".into());
     }
     Ok(out)
+}
+
+/// A command's name may be another file of the archive: Sysinternals Suite has `procexp.exe` beside
+/// `procexp64.exe`, which winget calls `procexp`. No link can take that file's place, so the
+/// program keeps the name it has.
+fn free_names(out: &mut Settled, files: &[String]) {
+    let there: BTreeSet<String> = files
+        .iter()
+        .filter_map(|f| archive_app::below(f, &out.root))
+        .map(str::to_lowercase)
+        .collect();
+    let mut kept = 0;
+    for c in &mut out.commands {
+        let link = c.link().to_lowercase();
+        if link != c.path.to_lowercase() && there.contains(&link) {
+            c.name = stem(&c.path).to_string();
+            kept += 1;
+        }
+    }
+    if kept > 0 {
+        let mut seen = BTreeSet::new();
+        out.commands
+            .retain(|c| seen.insert((c.path.to_lowercase(), c.name.to_lowercase())));
+        out.dropped.push(format!(
+            "{kept} programs keep their own names: the archive has another file with the name the feed gives them"
+        ));
+    }
+}
+
+/// At most [`archive_app::MAX_COMMANDS`] commands, which every agent checks. Everything in a folder
+/// on `PATH` can be started by its file's name anyway; the list is for other names, for what is
+/// shown and for names two apps would share. So one program of each folder and those with another
+/// name than their file go first.
+fn at_most(out: &mut Settled) -> std::result::Result<(), String> {
+    let max = archive_app::MAX_COMMANDS;
+    if out.commands.len() <= max {
+        return Ok(());
+    }
+    let mut folders = BTreeSet::new();
+    let rank: Vec<u8> = out
+        .commands
+        .iter()
+        .map(|c| {
+            if folders.insert(archive_app::parent(&c.path).to_lowercase()) {
+                0
+            } else if c.link().to_lowercase() != c.path.to_lowercase() {
+                1
+            } else {
+                2
+            }
+        })
+        .collect();
+    if folders.len() > archive_app::MAX_PATH_FOLDERS {
+        return Err(format!(
+            "more than {max} programs in more than {} folders",
+            archive_app::MAX_PATH_FOLDERS
+        ));
+    }
+    let mut order: Vec<usize> = (0..rank.len()).collect();
+    order.sort_by_key(|i| rank[*i]);
+    let keep: BTreeSet<usize> = order.into_iter().take(max).collect();
+    let mut i = 0;
+    let all = out.commands.len();
+    out.commands.retain(|_| {
+        i += 1;
+        keep.contains(&(i - 1))
+    });
+    out.dropped.push(format!(
+        "{} more programs lie in the same folder and can be started by their files' names too",
+        all - max
+    ));
+    Ok(())
 }
 
 /// The files of a zip, after the check every archive passes.
@@ -203,6 +254,75 @@ mod tests {
         assert_eq!(s.root, "rg-15");
         assert_eq!(s.commands, [command("rg.exe", "rg")]);
         assert!(settle(&p, &files(&["rg-16/rg.exe"])).is_err());
+    }
+
+    /// Sysinternals Suite (winget, 2026-12-15): 76 commands, most of them named like the 32-bit
+    /// program that lies beside the 64-bit one. No agent takes more than 32 commands or a link in
+    /// a file's place, so the suite could be approved but never installed.
+    #[test]
+    fn a_suite_of_many_programs_fits_every_agent() {
+        let mut have = vec!["readme.txt".to_string()];
+        let mut plan = ArchivePlan::default();
+        for i in 0..72 {
+            have.push(format!("Tool{i}.exe"));
+            have.push(format!("tool{i}64.exe"));
+            plan.commands
+                .push(command(&format!("tool{i}64.exe"), &format!("tool{i}")));
+        }
+        have.push("RDC-x64.exe".into());
+        plan.commands.push(command("RDC-x64.exe", "RDCMan"));
+        let s = settle(&plan, &have).unwrap();
+        assert_eq!(s.commands.len(), archive_app::MAX_COMMANDS);
+        assert_eq!(s.commands[0], command("tool064.exe", "tool064"));
+        assert!(s.commands.contains(&command("RDC-x64.exe", "RDCMan")));
+        assert_eq!(s.dropped.len(), 2, "{:?}", s.dropped);
+        let spec = archive_app::Spec::parse(&serde_json::json!({
+            "name": "Suite", "version": "2026-12-15", "folder": "suite", "kind": "zip",
+            "root": s.root, "commands": s.commands,
+        }))
+        .unwrap();
+        spec.check_against(&have.into_iter().collect()).unwrap();
+        // Programs in more folders than `PATH` takes stay in review.
+        let many: Vec<String> = (0..40).map(|i| format!("d{}/p{i}.exe", i % 5)).collect();
+        let all = ArchivePlan {
+            every_program: true,
+            ..Default::default()
+        };
+        assert!(settle(&all, &many).is_err());
+    }
+
+    /// The real package: `MDM_SYSINTERNALS_ZIP=<SysinternalsSuite.zip>` and its winget manifest in
+    /// `MDM_SYSINTERNALS_YAML`.
+    #[test]
+    #[ignore = "needs the downloaded package"]
+    fn the_real_sysinternals_suite() {
+        let var = |n: &str| std::env::var(n).unwrap();
+        let have = super::files(Path::new(&var("MDM_SYSINTERNALS_ZIP"))).unwrap();
+        let yaml = std::fs::read_to_string(var("MDM_SYSINTERNALS_YAML")).unwrap();
+        let m = crate::winget::parse_yaml(&yaml).unwrap();
+        let mut review = vec![];
+        let p = crate::winget::plan(
+            &crate::winget::installers(&m),
+            &Default::default(),
+            &mut review,
+        )
+        .unwrap();
+        let s = settle(&p.archive.unwrap(), &have).unwrap();
+        let v = serde_json::json!({
+            "name": "Sysinternals Suite", "version": "2026-12-15", "action": "install",
+            "folder": "microsoft-sysinternals-suite", "kind": "zip",
+            "root": s.root, "commands": s.commands, "shortcuts": s.shortcuts,
+        });
+        println!("{v:#}\n{:?}\n{review:?}", s.dropped);
+        let spec = archive_app::Spec::parse(&v).unwrap();
+        // As the agent unpacks and checks it.
+        let f = std::io::BufReader::new(std::fs::File::open(var("MDM_SYSINTERNALS_ZIP")).unwrap());
+        let written =
+            archive_app::unpack(f, &spec.root, None, &mut |_| Ok(Box::new(std::io::sink())))
+                .unwrap();
+        assert_eq!(written.len(), have.len());
+        spec.check_against(&written.into_iter().map(|w| w.path).collect())
+            .unwrap();
     }
 
     #[test]

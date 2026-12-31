@@ -351,7 +351,7 @@ Routes per service and path area. Every route with its methods, handler and perm
 | `mdm-api` | `/api/v1/app-templates` | 6 | `app_templates`, `own_app_templates` |
 | `mdm-api` | `/api/v1/app-updates` | 28 | `app_discovery`, `app_updates`, `app_dependencies`, `app_family` |
 | `mdm-api` | `/api/v1/approval-rules` | 2 | `update_approvals` |
-| `mdm-api` | `/api/v1/apps` | 24 | `apps`, `app_bulk`, `archive_apps`, `play`, `app_outcomes`, `provenance`, `app_paths`, `allowed_files`, `app_family`, `app_block`, `app_force`, `app_approve` |
+| `mdm-api` | `/api/v1/apps` | 25 | `apps`, `app_bulk`, `archive_apps`, `play`, `app_outcomes`, `provenance`, `app_paths`, `allowed_files`, `app_elevation`, `app_family`, `app_block`, `app_force`, `app_approve` |
 | `mdm-api` | `/api/v1/audit` | 1 | `tokens` |
 | `mdm-api` | `/api/v1/auth` | 10 | `oidc`, `saml`, `cli_signin`, `accounts`, `settings` |
 | `mdm-api` | `/api/v1/backups` | 2 | `backups` |
@@ -362,7 +362,7 @@ Routes per service and path area. Every route with its methods, handler and perm
 | `mdm-api` | `/api/v1/cleanup` | 3 | `cleanup` |
 | `mdm-api` | `/api/v1/code-signing` | 6 | `codesign`, `codesign_sides` |
 | `mdm-api` | `/api/v1/commands` | 1 | `dashboard` |
-| `mdm-api` | `/api/v1/compliance` | 12 | `compliance`, `compliance_trend`, `baselines`, `evidence`, `compliance_actions` |
+| `mdm-api` | `/api/v1/compliance` | 13 | `compliance`, `compliance_trend`, `baselines`, `evidence`, `compliance_actions` |
 | `mdm-api` | `/api/v1/content` | 6 | `apps`, `branding`, `pass_through`, `codesign` |
 | `mdm-api` | `/api/v1/credential-requests` | 3 | `vault` |
 | `mdm-api` | `/api/v1/dashboard` | 1 | `dashboard` |
@@ -742,8 +742,8 @@ Every setting type (one schema in `schema/settings/`), the agent code that appli
 | `android.wifi@1` | Android | Android `DpcBackend`, `Labels` | `policy` |
 | `android.work_profile@1` | Android | Android `DpcBackend`, `Labels` | schema validation only |
 | `desktop.app_control@1` | Windows, Linux | Rust agent `app_control/mod.rs` (`AppControl`) | `app_control` |
-| `desktop.app_upgrade@1` | Windows, Linux | Rust agent `plugins/applications.rs` (`AppUpgrade`) | `app_arch`, `app_details`, `app_discovery`, `app_removal`, `app_updates`, `store_requests` |
-| `desktop.applications@1` | Windows, Linux | Rust agent `plugins/applications.rs` (`Applications`) | `app_arch`, `app_details`, `app_discovery`, `app_removal`, `app_updates`, `apps`, `store_requests`, `training` |
+| `desktop.app_upgrade@1` | Windows, Linux | Rust agent `plugins/applications.rs` (`AppUpgrade`) | `app_arch`, `app_details`, `app_discovery`, `app_removal`, `app_updates`, `store_requests`, `user_copies` |
+| `desktop.applications@1` | Windows, Linux | Rust agent `plugins/applications.rs` (`Applications`) | `app_arch`, `app_details`, `app_discovery`, `app_elevation`, `app_removal`, `app_updates`, `apps`, `store_requests`, `training`, `user_copies` |
 | `desktop.branding@1` | Windows, Linux | Rust agent `plugins/branding.rs` (`Branding`) | `policy`, `setup` |
 | `desktop.ca_certificates@1` | Windows, Linux, Freebsd | Rust agent `plugins/ca_certificates.rs` (`CaCertificates`) | `cert_names`, `cert_trust`, `default_policies` |
 | `desktop.compliance_profile@1` | Windows, Linux, Freebsd | Rust agent `compliance_profile.rs` (`ComplianceProfile`) | schema validation only |
@@ -807,7 +807,8 @@ Every setting type (one schema in `schema/settings/`), the agent code that appli
 | `mdm.signed_time@1` | Windows, Linux, Freebsd, Android | Rust agent `clock.rs` (`SignedTime`); Android `DpcBackend`, `Labels` | schema validation only |
 | `mdm.update_schedule@1` | Windows, Linux, Freebsd, Android | Rust agent `schedule.rs` (`UpdateSchedulePlugin`); Android `DpcBackend`, `Labels` | `setup` |
 | `windows.admin_templates@1` | Windows | Rust agent `plugins/admin_templates.rs` (`AdminTemplates`) | `admx` |
-| `windows.archive_app@1` | Windows | Rust agent `plugins/archive_apps.rs` (`ArchiveApps`) | `app_arch`, `app_details`, `app_discovery`, `app_removal`, `app_updates`, `policy`, `store_requests`, `training` |
+| `windows.app_elevation@1` | Windows | Rust agent `app_elevation.rs` (`AppElevation`) | `app_elevation` |
+| `windows.archive_app@1` | Windows | Rust agent `plugins/archive_apps.rs` (`ArchiveApps`) | `app_arch`, `app_details`, `app_discovery`, `app_elevation`, `app_removal`, `app_updates`, `policy`, `store_requests`, `training` |
 | `windows.bitlocker@1` | Windows | Rust agent `bitlocker.rs` (`BitLocker`) | schema validation only |
 | `windows.code_signing_trust@1` | Windows | Rust agent `plugins/ca_certificates.rs` (`CodeSigningTrust`) | `agent_settings`, `codesign` |
 | `windows.driver_cleanup@1` | Windows | Rust agent `driver_store.rs` (`DriverCleanup`) | schema validation only |

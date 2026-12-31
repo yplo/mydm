@@ -13,6 +13,11 @@
 //! more than three quarters of the slots are taken, answers on those routes carry
 //! `Mdm-Next-Check-In: devices.busy_retry_secs` ([`NEXT_CHECK_IN`]), the suggested next round.
 //!
+//! A request is turned away before the database is asked whose it is ([`enter`]): finding the
+//! device needs a connection, and in a rush thousands of requests would wait for one only to hear
+//! "come back later". Callers whose credential hasn't been checked yet count towards the limit
+//! while they are looked up, but never hold a slot.
+//!
 //! Inventory, reports and compliance results that arrive above three quarters are written to the
 //! ingest queue instead of being applied in the request ([`crate::ingest`]).
 //!
@@ -24,6 +29,8 @@ use axum::response::{IntoResponse, Response};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static IN_FLIGHT: AtomicU64 = AtomicU64::new(0);
+/// Requests whose device is being looked up ([`enter`]).
+static LOOKING_UP: AtomicU64 = AtomicU64::new(0);
 
 /// Paths under `/device/v1` that wait their turn.
 pub fn deferrable(path: &str) -> bool {
@@ -48,6 +55,23 @@ impl Drop for Slot {
     fn drop(&mut self) {
         IN_FLIGHT.fetch_sub(1, Ordering::Relaxed);
     }
+}
+
+/// A request whose device is being looked up; drop it once the slot is taken or refused.
+pub struct LookingUp(());
+
+impl Drop for LookingUp {
+    fn drop(&mut self) {
+        LOOKING_UP.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// Let a request on to the lookup of its device, or `None` when the slots taken and the lookups
+/// already running reach `max` (0: no limit). It takes no slot: the caller isn't known yet.
+pub fn enter(max: u64) -> Option<LookingUp> {
+    let now = LOOKING_UP.fetch_add(1, Ordering::Relaxed) + 1;
+    let looking = LookingUp(());
+    (max == 0 || in_flight() + now <= max).then_some(looking)
 }
 
 /// Take a slot, or `None` when `max` are taken (`max` 0: no limit).
@@ -109,6 +133,19 @@ mod tests {
         assert_eq!(in_flight(), base);
         assert!(take(0).is_some());
         assert_eq!(in_flight(), base);
+
+        // Lookups count beside the slots, take none, and are given back when refused too.
+        let slot = take(0).unwrap();
+        let first = enter(base + 2).unwrap();
+        assert!(enter(base + 2).is_none());
+        assert!(enter(base + 2).is_none());
+        assert!(enter(0).is_some());
+        assert_eq!(in_flight(), base + 1);
+        drop(first);
+        assert!(enter(base + 2).is_some());
+        assert!(enter(base + 1).is_none());
+        drop(slot);
+        assert!(enter(base + 1).is_some());
     }
 
     #[test]

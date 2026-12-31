@@ -1121,6 +1121,22 @@
           "notes": "Windows 10 version 1809 and later. Installed for everyone by Windows itself; the package must be signed with a certificate the PC trusts. From winget or your own upload"
         },
         {
+          "type": "windows.app_elevation@1",
+          "title": "apps started as administrator without asking",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "—",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Windows 10 and 11: chosen programs of an app MyDM installed for everyone start with an administrator token for standard users, while program, folder and signature are exactly those of the install. Windows 7 to 8.1 report `unsupported`"
+        },
+        {
           "type": "windows.vm_guest_app@1",
           "title": "virtual machine guest tools (Windows)",
           "support": {
@@ -2413,6 +2429,7 @@
         "desktop.applications@1",
         "windows.archive_app@1",
         "windows.msix_app@1",
+        "windows.app_elevation@1",
         "desktop.runtime@1",
         "linux.apk_package@1",
         "freebsd.pkg_package@1"

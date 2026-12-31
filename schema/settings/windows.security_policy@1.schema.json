@@ -167,7 +167,7 @@
       "type": "array",
       "maxItems": 60,
       "title": "User rights assignment",
-      "description": "Each right is given to exactly the listed accounts and groups, replacing the PC's list. Use SIDs: *S-1-5-32-544 Administrators, *S-1-5-32-545 Users, *S-1-5-32-546 Guests, *S-1-5-32-555 Remote Desktop Users, *S-1-5-19 Local Service, *S-1-5-20 Network Service, *S-1-1-0 Everyone, *S-1-5-113 Local account.",
+      "description": "Each right is given to exactly the listed accounts and groups, replacing the PC's list. They are stored as SIDs, which are the same on every PC for Windows' own accounts and groups; a local account's SID is different on each PC.",
       "items": {
         "type": "object",
         "required": [
@@ -277,8 +277,9 @@
             "type": "array",
             "maxItems": 64,
             "uniqueItems": true,
-            "title": "Granted to (SIDs)",
-            "description": "Empty: nobody.",
+            "title": "Granted to",
+            "description": "Pick accounts and groups by name, or type a SID (*S-1-5-21-…) for one that isn't in the list. Empty: nobody.",
+            "x-pick": "windows_sid",
             "items": {
               "type": "string",
               "minLength": 7,

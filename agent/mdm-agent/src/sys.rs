@@ -292,6 +292,23 @@ pub trait Sys: Send + Sync {
     fn admins_only(&self, _program: &str, _entry: &str) -> Result<(), String> {
         Err("this can only be checked on Windows".into())
     }
+    /// Whether only administrators can change a program and every folder above it
+    /// (crate::uninstall_guard::path_check); for programs that start as administrator.
+    fn path_admins_only(&self, _program: &str) -> Result<(), String> {
+        Err("this can only be checked on Windows".into())
+    }
+    /// Start `program` as the account `user_sid` on the desktop of `session` with an
+    /// administrator token, fewer privileges, no child programs, no arguments and a short
+    /// environment (crate::elevate::start_as_admin; docs/design/app-elevation.md). Only
+    /// crate::app_elevation calls it, after every check held.
+    fn start_elevated_app(
+        &self,
+        _user_sid: &str,
+        _session: u32,
+        _program: &str,
+    ) -> io::Result<u32> {
+        Err(io::Error::other("only on Windows"))
+    }
     /// Start a program's uninstaller directly and wait until it ended and `gone` says its entry is
     /// away, or its time is up; everything it started ends with it (crate::uninstall_guard).
     fn run_uninstaller(
@@ -943,6 +960,14 @@ impl Sys for OsSys {
     #[cfg(windows)]
     fn admins_only(&self, program: &str, entry: &str) -> Result<(), String> {
         crate::uninstall_guard::check(program, entry)
+    }
+    #[cfg(windows)]
+    fn path_admins_only(&self, program: &str) -> Result<(), String> {
+        crate::uninstall_guard::path_check(program)
+    }
+    #[cfg(windows)]
+    fn start_elevated_app(&self, user_sid: &str, session: u32, program: &str) -> io::Result<u32> {
+        crate::elevate::start_as_admin(user_sid, session, program)
     }
     #[cfg(windows)]
     fn run_uninstaller(

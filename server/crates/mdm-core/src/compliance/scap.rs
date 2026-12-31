@@ -81,6 +81,7 @@ impl Imported {
             benchmark: Some(self.benchmark),
             rules: self.rules,
             tailoring: Vec::new(),
+            applies_to: None,
         }
     }
 }

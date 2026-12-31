@@ -13,6 +13,7 @@ pub mod api;
 pub mod apk_pkg;
 pub mod app_choices;
 pub mod app_control;
+pub mod app_elevation;
 pub mod app_icon;
 pub mod arch;
 pub mod archive_app;

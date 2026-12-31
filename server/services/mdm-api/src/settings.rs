@@ -420,6 +420,10 @@ pub async fn change(
     let windows_update = plan.iter().any(|(d, _)| {
         crate::windows_update::is_key(d.key) || crate::codesign::delivered_key(d.key)
     });
+    // Turned on: the policies it changes get a new version (crate::user_copies).
+    let user_copies = plan.iter().any(|(d, v)| {
+        d.key == crate::user_copies::KEY && matches!(v, Change::Value(Value::Bool(true)))
+    });
     if let Err(key) = write(st, &mut tx, &current, plan, versions, &actor, &json!({})).await? {
         return Err(stale(key));
     }
@@ -429,6 +433,15 @@ pub async fn change(
         crate::agent_settings::sync_all(st, &actor).await?;
     } else if windows_update {
         crate::windows_update::changed(st, &actor).await;
+    }
+    if user_copies {
+        match crate::user_copies::republish(st, &actor).await {
+            Ok(list) => tracing::info!(
+                policies = list.len(),
+                "people's own copies: policies published"
+            ),
+            Err(e) => tracing::warn!(error = ?e, "people's own copies: policies not published"),
+        }
     }
     Ok(Outcome::Applied)
 }

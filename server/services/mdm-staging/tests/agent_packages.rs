@@ -132,7 +132,7 @@ async fn index_needs_the_ml_dsa_signature_once_its_key_is_pinned(pool: PgPool) {
     .await;
 
     let now = chrono::Utc::now();
-    let publish = |serial: u64, second: Option<&mdm_core::pq::MlDsaKey>| {
+    let publish_as = |serial: u64, second: Option<(&str, &mdm_core::pq::MlDsaKey)>| {
         let bytes = serde_json::to_vec(&serde_json::json!({
             "format": "agent_index@1", "serial": serial,
             "published_at": now, "expires_at": now + chrono::Duration::days(30),
@@ -146,13 +146,16 @@ async fn index_needs_the_ml_dsa_signature_once_its_key_is_pinned(pool: PgPool) {
             "/agent-index.json.sig".into(),
             serde_json::to_vec(&sign_index(&bytes, "index-1", &ed)).unwrap(),
         );
-        if let Some(k) = second {
+        if let Some((kid, k)) = second {
             m.files.insert(
                 "/agent-index.json.pq.sig".into(),
-                serde_json::to_vec(&sign_index_pq(&bytes, "index-pq-1", k)).unwrap(),
+                serde_json::to_vec(&sign_index_pq(&bytes, kid, k)).unwrap(),
             );
         }
         m.files.insert("/agent-index.json".into(), bytes);
+    };
+    let publish = |serial: u64, second: Option<&mdm_core::pq::MlDsaKey>| {
+        publish_as(serial, second.map(|k| ("index-pq-1", k)))
     };
     let staging = mdm_staging::Staging {
         pool: common::staging_role_pool(&pool).await,
@@ -204,4 +207,21 @@ async fn index_needs_the_ml_dsa_signature_once_its_key_is_pinned(pool: PgPool) {
     assert!(error.contains("bad ML-DSA signature"), "{error}");
     publish(4, Some(&pq));
     assert_eq!(check(4).await, (true, Some(4), String::new()));
+
+    // The key is replaced: both pinned while the publisher changes over, then the new one alone.
+    let next = mdm_core::pq::MlDsaKey::from_seed(&[17; 32]);
+    let pin = |kid: &str, k: &mdm_core::pq::MlDsaKey| format!("{kid}:{}", b64(&k.public_key()));
+    let both = format!("{},{}", pin("index-pq-1", &pq), pin("index-pq-2", &next));
+    set("agent_source.pq_keys", both).await;
+    publish(5, Some(&pq));
+    assert_eq!(check(5).await, (true, Some(5), String::new()));
+    publish_as(6, Some(("index-pq-2", &next)));
+    assert_eq!(check(6).await, (true, Some(6), String::new()));
+    set("agent_source.pq_keys", pin("index-pq-2", &next)).await;
+    publish(7, Some(&pq));
+    let (ok, serial, error) = check(7).await;
+    assert!(!ok && serial == Some(6), "{serial:?}");
+    assert!(error.contains("index-pq-1 is not pinned"), "{error}");
+    publish_as(8, Some(("index-pq-2", &next)));
+    assert_eq!(check(8).await, (true, Some(8), String::new()));
 }

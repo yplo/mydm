@@ -20,9 +20,10 @@ use http_body_util::BodyExt;
 use mdm_core::{
     api::{EnrollResponse, SyncResponse},
     envelope::{b64, unb64, Envelope, KeyManifest, TrustStore, VerifyError, PRIMARY_ALG},
-    keys::PayloadType,
+    keys::{signing_kid, KeyRole, PayloadType},
     policy::{Command, CommandType, GroupManifest, GroupMembership, PolicyRef, PolicyVersion},
     pq::{MlDsaKey, ALG},
+    release::{AgentRelease, ReleasePackage, RELEASE_FORMAT},
     unlock, vault, DEFAULT_TENANT_ID,
 };
 use mdm_db::sealed::{self, SEALED};
@@ -1518,4 +1519,215 @@ async fn a_key_encryption_key_that_is_still_needed(opts: PgPoolOptions, connect:
     let (s, v) = adm(&l.admin, Method::GET, "/api/v1/upgrade", None).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     assert!(v.to_string().contains("MDM_KEK lacks a key"), "{v}");
+}
+
+/// An offline release key and its ML-DSA partner, registered as `next`.
+struct ReleaseKey {
+    key: SigningKey,
+    kid: String,
+    pq: MlDsaKey,
+    pq_kid: String,
+}
+
+impl ReleaseKey {
+    /// `version` is the first half's; both halves count in one row of versions.
+    async fn register(l: &Lab, seed: u8, version: i32) -> ReleaseKey {
+        let key = SigningKey::from_bytes(&[seed; 32]);
+        let pq = MlDsaKey::from_seed(&[seed; 32]);
+        let mut kids = vec![];
+        for (n, public, alg) in [
+            (0, key.verifying_key().as_bytes().to_vec(), PRIMARY_ALG),
+            (1, pq.public_key(), ALG),
+        ] {
+            let kid = signing_kid(KeyRole::Release, version + n, &public);
+            let (s, v) = adm(
+                &l.admin,
+                Method::POST,
+                "/api/v1/key-manifests/offline-keys",
+                Some(json!({"role": "release", "public_key": b64(&public), "kid": kid, "algorithm": alg})),
+            )
+            .await;
+            assert_eq!(s, StatusCode::CREATED, "{v}");
+            kids.push(kid);
+        }
+        ReleaseKey {
+            key,
+            kid: kids[0].clone(),
+            pq,
+            pq_kid: kids[1].clone(),
+        }
+    }
+
+    fn sign(&self, version: &str) -> Envelope {
+        let mut env = self.sign_primary(version);
+        env.add_mldsa(&self.pq_kid, &self.pq).unwrap();
+        env
+    }
+
+    fn sign_primary(&self, version: &str) -> Envelope {
+        let now = Utc::now();
+        let release = AgentRelease {
+            format: RELEASE_FORMAT.into(),
+            tenant_id: DEFAULT_TENANT_ID,
+            version: version.into(),
+            issued_at: now,
+            expires_at: now + chrono::Duration::days(90),
+            packages: vec![ReleasePackage {
+                flavour: "deb-x86_64".into(),
+                sha256: "a".repeat(64),
+                size: 1,
+                os: vec![],
+            }],
+            notes: None,
+        };
+        Envelope::sign(PayloadType::AgentRelease, &self.kid, &self.key, &release).unwrap()
+    }
+}
+
+/// What the server says to a signed release. Its package was never uploaded, so one signed with a
+/// key the server takes is refused for the package.
+async fn offer(l: &Lab, env: &Envelope) -> String {
+    let (s, v) = adm(
+        &l.admin,
+        Method::POST,
+        "/api/v1/agent-releases/signed",
+        Some(json!({"envelope": env})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    v["error"]["message"].as_str().unwrap().to_string()
+}
+
+/// The offline release key and its ML-DSA partner: replaced by a second pair, then a third in a
+/// hurry. A device takes releases of the old pair during the overlap and none afterwards.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn release_keys_roll(opts: PgPoolOptions, connect: PgConnectOptions) {
+    const TAKEN: &str = "neither uploaded";
+    let pool = guarded(opts, connect).await;
+    let l = setup(&pool, &Kek::generate_spec("kek-1")).await;
+    let first = ReleaseKey::register(&l, 41, 1).await;
+    publish_manifest(&l).await;
+    for kid in [&first.kid, &first.pq_kid] {
+        step(&l.admin, kid, "activate").await;
+    }
+    publish_manifest(&l).await;
+    let mut agent = enroll(&l).await;
+    let old = first.sign("27.1.1");
+    let opens = |a: &Agent, e: &Envelope| a.trust.open::<AgentRelease>(e, Utc::now());
+    assert_eq!(opens(&agent, &old).unwrap().version, "27.1.1");
+    assert!(offer(&l, &old).await.contains(TAKEN));
+    // The partner is in use, so its signature is not optional.
+    assert!(matches!(
+        opens(&agent, &first.sign_primary("27.1.1")),
+        Err(VerifyError::MissingSignature(_))
+    ));
+
+    // Routine: announced, switched, both good during the overlap, then the old pair is retired.
+    let second = ReleaseKey::register(&l, 42, 3).await;
+    let new = second.sign("27.2.1");
+    assert!(offer(&l, &new).await.contains("activate it"));
+    publish_manifest(&l).await;
+    for kid in [&second.kid, &second.pq_kid] {
+        step(&l.admin, kid, "activate").await;
+    }
+    publish_manifest(&l).await;
+    sync(&l, &mut agent).await;
+    for e in [&old, &new] {
+        opens(&agent, e).unwrap();
+        assert!(offer(&l, e).await.contains(TAKEN));
+    }
+    for kid in [&first.kid, &first.pq_kid] {
+        step(&l.admin, kid, "retire").await;
+    }
+    publish_manifest(&l).await;
+    sync(&l, &mut agent).await;
+    assert!(opens(&agent, &old).is_err());
+    assert!(offer(&l, &old).await.contains("is retired"));
+    opens(&agent, &new).unwrap();
+
+    // Leaked: revoked in one step with its replacement.
+    let third = ReleaseKey::register(&l, 43, 5).await;
+    publish_manifest(&l).await;
+    revoke(&l.admin, &second.kid, &third.kid).await;
+    revoke(&l.admin, &second.pq_kid, &third.pq_kid).await;
+    publish_manifest(&l).await;
+    sync(&l, &mut agent).await;
+    assert!(matches!(opens(&agent, &new), Err(VerifyError::Revoked(_))));
+    assert!(offer(&l, &new).await.contains("is revoked"));
+    let last = third.sign("27.2.2");
+    assert_eq!(opens(&agent, &last).unwrap().version, "27.2.2");
+    assert!(offer(&l, &last).await.contains(TAKEN));
+    audit_chain_holds(&pool).await;
+}
+
+/// The publisher's index key that automatic agent releases rest on: a second one is pinned beside
+/// it and listed by the next key manifest, then the first one is revoked.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn publisher_keys_roll(opts: PgPoolOptions, connect: PgConnectOptions) {
+    use mdm_core::updates::{open_index_trusted, sign_index};
+    let pool = guarded(opts, connect).await;
+    let l = setup(&pool, &Kek::generate_spec("kek-1")).await;
+    let (first, second) = (
+        SigningKey::from_bytes(&[51; 32]),
+        SigningKey::from_bytes(&[52; 32]),
+    );
+    let pin = |name: &str, k: &SigningKey| format!("{name}:{}", b64(k.verifying_key().as_bytes()));
+    // Pins `keys` and registers those the server doesn't have yet.
+    let register = |keys: String| {
+        let admin = &l.admin;
+        async move {
+            let body = json!({"values": {"agent_source.keys": keys}});
+            let (s, v) = adm(admin, Method::PATCH, "/api/v1/settings", Some(body)).await;
+            assert_eq!(s, StatusCode::OK, "{v}");
+            let uri = "/api/v1/key-manifests/publisher-keys";
+            let (s, v) = adm(admin, Method::POST, uri, None).await;
+            assert_eq!(s, StatusCode::CREATED, "{v}");
+            let added = v["added"].as_array().unwrap().clone();
+            assert_eq!(added.len(), 1, "{v}");
+            added[0]["kid"].as_str().unwrap().to_string()
+        }
+    };
+    let now = Utc::now();
+    let index = serde_json::to_vec(&json!({
+        "format": "agent_index@1", "serial": 1,
+        "published_at": now, "expires_at": now + chrono::Duration::days(30),
+        "agents": [{"version": "99.0.0", "packages": [
+            {"flavour": "deb-x86_64", "sha256": "a".repeat(64), "size": 1, "url": "a.deb"},
+        ]}],
+    }))
+    .unwrap();
+    // The manifest's name of the key that made the device believe the index, if any.
+    let believed = |a: &Agent, name: &str, k: &SigningKey| {
+        open_index_trusted(&a.trust, &index, &sign_index(&index, name, k), Utc::now())
+            .ok()
+            .map(|(_, kid)| kid)
+    };
+
+    let old = register(pin("index-1", &first)).await;
+    publish_manifest(&l).await;
+    let mut agent = enroll(&l).await;
+    assert_eq!(believed(&agent, "index-1", &first), Some(old.clone()));
+    assert_eq!(believed(&agent, "index-2", &second), None);
+
+    // Registered, the second key counts only once the trust root signed a manifest with it.
+    let both = format!("{},{}", pin("index-1", &first), pin("index-2", &second));
+    let new = register(both).await;
+    assert_ne!(old, new);
+    sync(&l, &mut agent).await;
+    assert_eq!(believed(&agent, "index-2", &second), None);
+    publish_manifest(&l).await;
+    sync(&l, &mut agent).await;
+    assert_eq!(believed(&agent, "index-1", &first), Some(old.clone()));
+    assert_eq!(believed(&agent, "index-2", &second), Some(new.clone()));
+
+    // The first one is over.
+    let uri = format!("/api/v1/keys/{old}/revoke");
+    let body = json!({"reason": "drill"});
+    let (s, v) = adm(&l.admin, Method::POST, &uri, Some(body)).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    publish_manifest(&l).await;
+    sync(&l, &mut agent).await;
+    assert_eq!(believed(&agent, "index-1", &first), None);
+    assert_eq!(believed(&agent, "index-2", &second), Some(new));
+    audit_chain_holds(&pool).await;
 }

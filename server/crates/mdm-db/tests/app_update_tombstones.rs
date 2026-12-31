@@ -155,4 +155,28 @@ async fn prune_keeps_tombstones_and_approved_files_stay(pool: PgPool) {
         .unwrap();
         assert_eq!(ok, want, "{v} {sha}");
     }
+
+    // A zip with more commands than devices take is read again once, approved or not.
+    let commands: Vec<_> = (0..40)
+        .map(|i| json!({"path": format!("p{i}.exe"), "name": format!("p{i}")}))
+        .collect();
+    let set = |n: usize, reader: i64| {
+        sqlx::query("UPDATE app_upstream_versions SET setting = $2, resolved = $3, converted_at = now(), convert_error = NULL WHERE source_id = $1 AND version = '4'")
+            .bind(src)
+            .bind(json!({"kind": "zip", "commands": commands[..n]}))
+            .bind(json!({"reader": reader}))
+    };
+    let waits = || async {
+        db::unconverted(&pool, T, src)
+            .await
+            .unwrap()
+            .iter()
+            .any(|u| u.version == "4" && u.status == "approved")
+    };
+    set(32, 4).execute(&pool).await.unwrap();
+    assert!(!waits().await, "it can be installed");
+    set(40, 4).execute(&pool).await.unwrap();
+    assert!(waits().await);
+    db::read_in_vain(&mut conn, T, src, "4").await.unwrap();
+    assert!(!waits().await);
 }

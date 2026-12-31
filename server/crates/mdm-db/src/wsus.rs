@@ -20,7 +20,9 @@ pub struct ClientDevice {
 
 /// Find the active Windows device whose agent reported this Windows Update client ID
 /// (`windows_update_client_id` in the `os` inventory section). Older agents don't report it:
-/// their PCs get nothing from the endpoint and keep using the agent path.
+/// their PCs get nothing from the endpoint and keep using the agent path. So does a client whose
+/// ID devices of two tenants report: the ID is all that names the client, so one of them could
+/// otherwise put its approvals on the other's PC.
 pub async fn device_for_client(
     pool: &PgPool,
     client_id: &str,
@@ -34,11 +36,21 @@ pub async fn device_for_client(
            FROM device_inventory i JOIN devices d ON d.id = i.device_id
           WHERE i.section = 'os' AND lower(i.data ->> 'windows_update_client_id') = lower($1)
             AND d.platform = 'windows' AND d.status = 'active'
-          ORDER BY i.updated_at DESC LIMIT 1",
+          ORDER BY i.updated_at DESC",
     )
     .bind(client_id)
-    .fetch_optional(pool)
+    .fetch_all(pool)
     .await
+    .map(one_tenants)
+}
+
+/// The newest report, unless the devices that sent them belong to several tenants.
+fn one_tenants(found: Vec<ClientDevice>) -> Option<ClientDevice> {
+    let first = found.first()?;
+    if found.iter().any(|d| d.tenant_id != first.tenant_id) {
+        return None;
+    }
+    found.into_iter().next()
 }
 
 pub struct Registration<'a> {

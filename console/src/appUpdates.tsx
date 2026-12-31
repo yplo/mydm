@@ -141,6 +141,10 @@ export interface Source {
   approved_version?: string;
   /** Its versions are a zip file or a single program, without an installer. */
   portable?: boolean;
+  /** The version in use is an MSIX package: like a portable app, it can only be added to install. */
+  msix?: boolean;
+  /** The newest waiting version can't be downloaded from the feed: why (staging tries again every hour). */
+  download_error?: string | null;
   pending: number;
   /** Approved versions the nightly cleanup keeps besides the current one; null = server setting. */
   keep_previous_approved?: number | null;
@@ -289,6 +293,11 @@ export const feedPlatform = (kind: string) => ({ fdroid: "android", freebsd: "fr
 
 /** Feeds whose packages only go into policies to install: no app store and no upgrade-only setting. */
 export const installOnlyKind = (kind?: string) => kind === "alpine" || kind === "freebsd";
+/** Apps that only `mode: install` takes (`app_discovery::check_mode`): Alpine and FreeBSD packages, zip files, single programs and MSIX packages. */
+/** A waiting version whose package never downloaded: the feed's link fails (TechPowerUp.GPU-Z 2.72.0 answered 404). */
+export const broken = (v: { status: string; convert_error?: string; setting?: unknown }) =>
+  !!v.convert_error && !v.setting && ["quarantined", "ready", "needs_review"].includes(v.status);
+export const installOnlySource = (src?: Pick<Source, "feed_kind" | "portable" | "msix">) => installOnlyKind(src?.feed_kind) || !!src?.portable || !!src?.msix;
 
 /** The release and processor a new FreeBSD feed starts with. */
 export const FREEBSD_ABI = "FreeBSD:14:amd64"; // i18n-ignore
@@ -971,7 +980,11 @@ function VersionRow({ sid, v, needs, onDone, kind }: { sid: string; v: Upstream;
           {v.baseline && <div className="muted small-text">{t("current when tracking began")}</div>}
         </td>
         <td>
-          <Status value={v.status === "quarantined" ? "pending" : v.status === "needs_review" ? "unsupported" : v.status === "withdrawn" ? "failed" : v.status} label={STATUS_LABEL[v.status] ?? v.status} />
+          {broken(v) ? (
+            <Status value="failed" label={t("Download failing")} />
+          ) : (
+            <Status value={v.status === "quarantined" ? "pending" : v.status === "needs_review" ? "unsupported" : v.status === "withdrawn" ? "failed" : v.status} label={STATUS_LABEL[v.status] ?? v.status} />
+          )}
           {v.status_reason && <div className="small-text muted">{v.status_reason}</div>}
           {v.approval_rule && <div className="small-text muted">{v.approval_rule}</div>}
         </td>
@@ -1287,6 +1300,9 @@ export function AppUpdateDetail({ id, embedded, go }: { id: string; embedded?: b
           </p>
         </div>
       </header>
+      )}
+      {s.download_error && (
+        <Note tone="bad">{t("The newest version can't be downloaded from the feed: {error}. MyDM tries again every hour; it can't be approved before it downloads.", { error: s.download_error })}</Note>
       )}
       {!s.halted_reason && (
         <div className="row">

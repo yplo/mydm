@@ -234,7 +234,7 @@ function App() {
       body = <PolicyCompare args={route.split("/").slice(1)} go={go} />;
       break;
     case "policy":
-      body = <PolicyEditor id={arg} canPublish={can(me, "policy.publish")} canApprove={can(me, "app.update.approve")} />;
+      body = <PolicyEditor id={arg} canPublish={can(me, "policy.publish")} canApprove={can(me, "app.update.approve")} canElevate={can(me, "policy.app_elevation")} />;
       break;
     case "templates":
       body = <AdminTemplates />;

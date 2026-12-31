@@ -69,6 +69,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `app_details.rs` | App details owned by the app (docs/design/app-lifecycle-and-internal-app-store.md, "App details"): at publish, every app setting that names a catalog app in `mdm.app_id` takes the app's name, category, publisher and description, and its … |
 | `app_discovery.rs` | Apps found on devices, linked to Chocolatey, NuGet or winget packages so they become tracked apps (PLAN.md, "Installed apps linked to feed packages"). |
 | `app_downloads.rs` | Installers fetched by their address (docs/design/app-lifecycle-and-internal-app-store.md, "Apps from an address"). |
+| `app_elevation.rs` | `windows.app_elevation@1` at publish (docs/design/app-elevation.md, contract §87; owner approved 30 Dec 2026, risk accepted). |
 | `app_family.rs` | One app, several platforms (docs/design/app-lifecycle-and-internal-app-store.md, "One app, several platforms"): which catalog apps and feed packages are the same app, so Firefox from winget, Debian and F-Droid is one entry. |
 | `app_force.rs` | Force an Android app's install now (docs/contracts/v1.md §45.2, "force now"). |
 | `app_icon_publish.rs` | New app icons on their way to the App Stores (docs/design/console-look-and-feel-icons-and- layout.md, "Build spec: icon queue, sizes and refresh"): an icon is read after the policy that offers or installs the app was published, and changes … |
@@ -204,6 +205,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `updates.rs` | Windows update deferral at publish (docs/contracts/v1.md §17): every approved update in a `windows.updates@1` install list gets `approved_at`, kept from the policy's previous version when the same update was approved there, so republishing … |
 | `upgrade.rs` | The upgrade wizard's API (docs/design/key-setup-and-upgrade-wizards.md, "Part 2: the upgrade wizard"): which version this server ran before, the upgrade checks it fails, and the sections of `docs/UPGRADING.md` between the two versions. |
 | `usb_control.rs` | USB control on Windows and Linux in the admin API (docs/contracts/v1.md §59, docs/design/usb-device-control.md "Build spec: USB control on Windows and Linux"). |
+| `user_copies.rs` | The server setting `updates.remove_user_copies` (owner, 31 Dec 2026: "add a global configuration to also set remove people's own copies"; docs/design/install-scope-mismatch.md, "For every app at once"). |
 | `user_groups.rs` | `/api/v1/user-groups` (docs/design/user-groups.md): groups of device users, their members and mappings, and the rules of the policies attached to them. |
 | `user_sync.rs` | `/api/v1/user-sync`: settings sync as admins see it (docs/design/user-settings-sync.md, "Policy, server, API and RBAC"; contract docs/contracts/v1.md §36). |
 | `user_sync_apps.rs` | `/api/v1/user-sync/apps`: settings sync app definitions (docs/design/user-settings-sync.md, "Adding apps: definitions uploaded by admins"; contract docs/contracts/v1.md §36). |
@@ -585,6 +587,7 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/apps/{id}/provenance/paths/{key}/devices` | GET | `app_paths` | `device.view` |
 | `/api/v1/apps/{id}/usual-origin` | GET | `provenance` | `device.view` |
 | `/api/v1/apps/{id}/files` | GET | `allowed_files` | `device.view` |
+| `/api/v1/apps/{id}/elevation-programs` | GET | `app_elevation` | `device.view` |
 | `/api/v1/devices/{id}/app-provenance` | GET | `provenance` | `device.view` |
 | `/api/v1/apps/{id}/family` | PUT | `app_family` | `app.upload` |
 | `/api/v1/app-updates/matches` | GET | `app_family` | `app.view` |
@@ -606,6 +609,7 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/compliance/summary` | GET | `compliance` | `device.view` |
 | `/api/v1/compliance/trend` | GET | `compliance_trend` | `device.view` |
 | `/api/v1/compliance/results` | GET | `compliance` | `device.view` |
+| `/api/v1/compliance/history` | GET | `compliance` | `device.view` |
 | `/api/v1/compliance/failing-rules` | GET | `compliance` | `device.view` |
 | `/api/v1/compliance/failing-rules/devices` | GET | `compliance` | `device.view` |
 | `/api/v1/compliance/baselines/import` | POST | `baselines` | `policy.edit` |

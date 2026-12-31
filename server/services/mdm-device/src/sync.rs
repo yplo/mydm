@@ -290,6 +290,8 @@ fn audited(e: &mdm_core::api::DeviceEvent) -> bool {
     e.event_type.starts_with("offline_unlock")
         || e.event_type.starts_with("security.")
         || e.event_type.starts_with("drivers.")
+        // Apps started as administrator without asking, and refused starts (docs/design/app-elevation.md).
+        || e.event_type.starts_with("app_elevation.")
 }
 
 pub async fn reports(
@@ -297,7 +299,15 @@ pub async fn reports(
     AuthedDevice(dev): AuthedDevice,
     Json(r): Json<ComplianceReport>,
 ) -> ApiResult<Json<ReportResponse>> {
-    let r = crate::without_nul(r)?;
+    let mut r = crate::without_nul(r)?;
+    // Audit-mode compliance profiles never fail a device, also from older agents (crate::audit_only).
+    if r.settings
+        .iter()
+        .any(|s| s.state == SettingState::Failed && crate::audit_only::is_profile(&s.setting_type))
+    {
+        let audit = crate::audit_only::of_device(&st, &dev).await?;
+        crate::audit_only::soften(&mut r, &audit);
+    }
     if r.settings.len() > 1000 || r.events.len() > 1000 {
         return Err(ApiError::BadRequest(
             "at most 1000 settings and 1000 events per report".into(),
@@ -370,6 +380,9 @@ pub async fn apply_report(
         compliance,
     )
     .await?;
+    if current {
+        crate::audit_only::settle(conn, device_id, r, received_at).await?;
+    }
     let actor = format!("device:{device_id}");
     // Security-relevant device events (offline unlock, tamper) go into the audit log too.
     for e in r.events.iter().filter(|e| audited(e)) {

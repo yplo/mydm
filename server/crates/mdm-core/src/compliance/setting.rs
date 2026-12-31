@@ -114,11 +114,26 @@ impl ComplianceSetting {
     }
 }
 
+/// The start of a compliance profile's report detail when it runs in audit mode and rules fail:
+/// the device stays compliant, the results are only reported (owner, 31 Dec 2026).
+pub const AUDIT_PREFIX: &str = "test only: ";
+
+/// The start of the detail of a profile that doesn't apply to the device (contract §89).
+pub const NOT_HERE_PREFIX: &str = "not applicable on this device: ";
+
+/// The stored state of a profile in audit mode whose rules fail: listed as such, never counted as
+/// non-compliant and never acted on.
+pub const TEST_ONLY: &str = "test_only";
+
 /// `POST /device/v1/compliance/results`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ResultsRequest {
     pub setting_id: String,
     pub report: Report,
+    /// Set by the server from the device's policy (whatever an agent sends is replaced): the profile
+    /// runs in audit mode.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub test_only: bool,
 }
 
 /// Answer to [`ResultsRequest`].

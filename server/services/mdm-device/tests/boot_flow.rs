@@ -1736,3 +1736,122 @@ async fn images_from_the_servers_folder(opts: PgPoolOptions, connect: PgConnectO
     );
     std::fs::remove_dir_all(dir).ok();
 }
+
+/// A boot address belongs to one tenant: at another tenant's address nothing of the first one
+/// works, although both use the same database and content store.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn another_tenants_boot_address_knows_nothing(
+    opts: PgPoolOptions,
+    connect: PgConnectOptions,
+) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let lab = lab(&pool).await;
+    let second = uuid::Uuid::now_v7();
+    sqlx::query("INSERT INTO tenants (id, name) VALUES ($1, 'second')")
+        .bind(second)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let theirs = mdm_device::router(
+        mdm_device::AppState::new(mdm_db::roles::as_device(&pool))
+            .with_content(mdm_content::ContentStore::new(&lab._dir))
+            .with_boot(mdm_device::boot::BootConfig {
+                base_url: BASE.into(),
+                base_url6: None,
+                tenant_id: second,
+                upstream: false,
+                bootstrap_url: BASE.into(),
+                server_url: "https://second.lan:8443".into(),
+                ca_sha256: Some("cd".repeat(32)),
+                loader_dir: None,
+            }),
+    );
+    let (s, c) = admin_call(
+        &lab,
+        "/api/v1/boot/codes",
+        json!({"profile_id": lab.profile_id, "max_uses": 1}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{c}");
+    let code = c["code"].as_str().unwrap().to_string();
+    let (s, h) = admin_call(
+        &lab,
+        "/api/v1/boot/hosts",
+        json!({"macs": ["00:0C:29:AA:BB:07"], "profile_id": lab.profile_id}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{h}");
+
+    // Hardware registered here is an unknown machine there; the code isn't valid there.
+    let menu = menu_uri("00-0c-29-aa-bb-07", "SER-ISO-0007");
+    let (s, t) = send(&theirs, Method::GET, &menu, PC, None, None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(
+        !t.contains("kernel ") && !t.contains("Ubuntu desktop"),
+        "{t}"
+    );
+    let their_host = between(&t, "/boot/v1/pair?host=", &['&']);
+    let form = |host: &str| {
+        Some((
+            "application/x-www-form-urlencoded",
+            format!("host={host}&code={code}"),
+        ))
+    };
+    let post = |body| send(&theirs, Method::POST, "/boot/v1/code", PC, None, body);
+    let (_, t) = post(form(&their_host)).await;
+    assert!(t.contains("not valid"), "{t}");
+    // A machine recorded here can't be named there.
+    let ours = get(&lab, &menu_uri("00-0c-29-aa-bb-08", "SER-ISO-0008"), PC).await;
+    let our_host = between(&ours, "/boot/v1/pair?host=", &['&']);
+    assert_ne!(our_host, their_host);
+    let (s, _) = post(form(&our_host)).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let pair = format!("/boot/v1/pair?host={our_host}&kind=new");
+    let (s, _) = send(&theirs, Method::GET, &pair, PC, None, None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let waiting = get(&lab, &pair, PC).await;
+    let key = between(&waiting, "/boot/v1/pair/", &['\n', ' ', '?', '/']);
+    let poll = format!("/boot/v1/pair/{key}");
+    let (_, t) = send(&theirs, Method::GET, &poll, PC, None, None).await;
+    assert!(t.contains("unknown pairing"), "{t}");
+    assert!(!get(&lab, &poll, PC).await.contains("unknown pairing"));
+
+    // The code still works here, and what it starts can't be read there: not the answer file,
+    // not its events, not the image.
+    let (_, script) = send(
+        &lab.device,
+        Method::POST,
+        "/boot/v1/code",
+        PC,
+        None,
+        form(&our_host),
+    )
+    .await;
+    let key = between(&script, "/boot/v1/s/", &['/']);
+    let image = format!("/boot/v1/images/{}/casper/vmlinuz", lab.image_id);
+    for uri in [
+        format!("/boot/v1/s/{key}/user-data"),
+        format!("/boot/v1/s/{key}/meta-data"),
+        format!("/boot/v1/s/{key}/ping"),
+        image.clone(),
+    ] {
+        let (s, t) = send(&theirs, Method::GET, &uri, PC, None, None).await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "{uri}: {t}");
+    }
+    let event = json!({"event_type": "finish", "name": "subiquity/Install", "result": "SUCCESS"});
+    let (s, _) = send(
+        &theirs,
+        Method::POST,
+        &format!("/boot/v1/s/{key}/events"),
+        PC,
+        None,
+        Some(("application/json", event.to_string())),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    assert_eq!(get(&lab, &image, PC).await, "KERNEL");
+    install_and_enroll(&lab, &script, PC, "SER-ISO-0008").await;
+}

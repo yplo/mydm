@@ -62,6 +62,10 @@ pub struct Request {
     /// `install_app`: the setting id of the offered app; `message_shown`: the message id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
+    /// `start_elevated`: the program's full path, as Windows handed it to the launcher. Nothing
+    /// else of the request decides who asks or what may start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
     /// `admin_request`: minutes asked for (default: the policy's `default_minutes`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub minutes: Option<u32>,
@@ -191,6 +195,7 @@ impl Request {
             v,
             op,
             id: None,
+            program: None,
             minutes: None,
             reason: None,
             command: None,
@@ -376,6 +381,12 @@ pub enum Op {
     /// that ask first. Runs in the service's loop; `Status::network_check` shows it running and
     /// then its report. Rate limited like `sync_now`.
     NetworkCheck,
+    /// Start `program` with administrator rights without Windows' prompt, for the calling
+    /// standard user, when a `windows.app_elevation@1` setting names it and every check holds
+    /// (docs/design/app-elevation.md, contract §87; added 31 Dec 2026). Answers `started` (the
+    /// process id) or the error `refused` with the reason; older services answer `unsupported`.
+    /// Sent by MyDM's launcher, which Windows starts instead of the program.
+    StartElevated,
     #[serde(other)]
     Unknown,
 }
@@ -416,6 +427,9 @@ pub struct Response {
     /// `install_updates`: how many updates were asked for (0 when none waited).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asked: Option<u32>,
+    /// `start_elevated`: the started program's process id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started: Option<u32>,
     /// `store_history`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history: Option<crate::store::HistoryPage>,
@@ -1394,6 +1408,7 @@ pub fn setting_title(setting_type: &str) -> String {
         "desktop.ransomware_protection" => "Ransomware protection",
         "windows.code_signing_trust" => "Trust in files MyDM signs",
         "windows.untrusted_certificates" => "Blocked certificate authorities",
+        "windows.app_elevation" => "Apps that start as administrator",
         "mdm.agent_storage" => "Agent logs and storage budget",
         "mdm.device_setup" => "Automatic setup of what settings need",
         "mdm.content_sources" => "Content sources (branch edges)",

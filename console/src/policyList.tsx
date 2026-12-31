@@ -8,10 +8,11 @@ import { useEffect, useState, type ReactNode } from "react";
 import { AppWindow, Check, ChevronDown, ExternalLink, Hourglass, Pause, Play, Plus, SlidersHorizontal, Trash2, Undo2, Users, Zap } from "lucide-react";
 import { api, type Setting } from "./api";
 import { AppIcon } from "./appIcon";
+import { ElevationChoice, elevationOf, ElevationMark, isElevation, withElevation } from "./appElevation";
 import { asked, ChoiceField, choicesFor, choicesOf, choiceTitle, instead, madeChoices, unconfirmed, withChoices, type AppChoices, type ChoiceKey } from "./appChoices";
 import type { CatalogApp } from "./apps";
 import { ruleLine } from "./approvalFollow";
-import { installOnlyKind } from "./appUpdates";
+import { installOnlySource } from "./appUpdates";
 import { PackageName } from "./feedPackage";
 import { t, tn } from "./i18n";
 import { useKeptFlag } from "./place";
@@ -189,7 +190,7 @@ const ChangeButton = ({ open, name, toggle }: { open: boolean; name: string; tog
 );
 
 /** An app of the policy: what happens with it on devices, in a few words, and the form to change it. */
-function AppRow({ s, app, platforms, state, version, tick, menu, onChange, children }: { s: Setting; app: CatalogApp; platforms: string[]; state: EntryState; version?: number | null; tick?: ReactNode; menu: MenuItem[]; onChange: (s: Setting) => void; children: ReactNode }) {
+function AppRow({ s, app, platforms, state, version, tick, menu, onChange, children, elevation, canElevate, onElevation }: { s: Setting; app: CatalogApp; platforms: string[]; state: EntryState; version?: number | null; tick?: ReactNode; menu: MenuItem[]; onChange: (s: Setting) => void; children: ReactNode; elevation?: Setting; canElevate?: boolean; onElevation?: (s: Setting | null) => void }) {
   const [open, setOpen] = useState(false);
   const mode = choiceMode(s);
   const src = app.sources?.[0];
@@ -199,7 +200,9 @@ function AppRow({ s, app, platforms, state, version, tick, menu, onChange, child
       <div className="policy-app-row">
         {tick}
         <AppName app={app} detail={[v || src?.approved_version || app.latest_version_code, !src && t("Uploaded: no feed"), (src?.pending ?? 0) > 0 && tn(src!.pending, "{n} version waiting", "{n} versions waiting")].filter(Boolean).join(" · ")} />
-        <span className="policy-app-does">{mode ? shortSummary(s) : appModeLabel(s.type)}</span>
+        <span className="policy-app-does">
+          {mode ? shortSummary(s) : appModeLabel(s.type)} <ElevationMark s={elevation} />
+        </span>
         <span className="policy-app-state">
           <EntryStatus state={state} version={version} />
           {src?.halted_reason && <Status value="failed" label={t("Rollout paused")} />}
@@ -213,6 +216,9 @@ function AppRow({ s, app, platforms, state, version, tick, menu, onChange, child
         <div className="mode-details">
           {src && <p className="hint">{ruleLine(src)}</p>}
           {mode && <SettingChoice s={s} platforms={platforms} onChange={onChange} />}
+          {onElevation && app.platform === "windows" && mode === "install" && (s.type === "desktop.applications@1" || s.type === "windows.archive_app@1") && (
+            <ElevationChoice app={app} current={elevation} canChange={!!canElevate} onChange={onElevation} />
+          )}
           <details open={!mode}>
             <summary>{t("Advanced")}</summary>
             {children}
@@ -233,7 +239,7 @@ function WaitingRow({ app, add, tick, approve, save, remove }: { app: CatalogApp
   const w = waitingState(app, add);
   // Nothing to approve here: the app's page says what to do.
   const review = !approve;
-  const only = installOnlyKind(app.sources?.[0]?.feed_kind);
+  const only = installOnlySource(app.sources?.[0]);
   const android = app.platform === "android";
   const type = asSetting(app, add).type;
   return (
@@ -336,6 +342,7 @@ export function PolicyList({
   apps: withApps,
   canPublish,
   canApprove,
+  canElevate,
   unsaved,
   only,
   clean,
@@ -362,6 +369,8 @@ export function PolicyList({
   apps: boolean;
   canPublish: boolean;
   canApprove: boolean;
+  /** May change which apps start as administrator without asking (policy.app_elevation). */
+  canElevate?: boolean;
   /** The editor holds unpublished changes, which a new version made meanwhile would clash with. */
   unsaved: boolean;
   /** One platform's entries only. */
@@ -385,7 +394,8 @@ export function PolicyList({
   const [changing, setChanging] = useState(false);
   const [open, setOpen] = useKeptFlag("policy.unpublished");
   const all = catalog ?? [];
-  const rows = shown.map((e) => ({ ...e, app: appOfSetting(e.s, all), state: entryState(e.s, published, all, clean) }));
+  // An app's administrator rights are shown in its own row (crate docs/design/app-elevation.md).
+  const rows = shown.filter((e) => !isElevation(e.s)).map((e) => ({ ...e, app: appOfSetting(e.s, all), state: entryState(e.s, published, all, clean) }));
   const waiting = withApps ? waitingApps(policyId, all, settings).filter((w) => !only || w.app.platform === only) : [];
   const gone = removedEntries(settings, published, all);
   const count = (x: EntryState) => settings.filter((s) => entryState(s, published, all, clean) === x).length;
@@ -573,7 +583,19 @@ export function PolicyList({
         )}
         {apps.map((e) => (
           <div key={`${e.app!.id}#${e.i}`} id={e.anchor} className="setting anchor">
-            <AppRow s={e.s} app={e.app!} platforms={e.platforms} state={e.state} version={version} tick={tick(`${e.app!.id}#${e.i}`, e.app!.name)} menu={menu(e.app!, e.i)} onChange={(next) => edit(settings.map((x, j) => (j === e.i ? next : x)))}>
+            <AppRow
+              s={e.s}
+              app={e.app!}
+              platforms={e.platforms}
+              state={e.state}
+              version={version}
+              tick={tick(`${e.app!.id}#${e.i}`, e.app!.name)}
+              menu={menu(e.app!, e.i)}
+              onChange={(next) => edit(settings.map((x, j) => (j === e.i ? next : x)))}
+              elevation={elevationOf(settings, e.app!.id)}
+              canElevate={canElevate}
+              onElevation={(next) => edit(withElevation(settings, e.app!.id, next))}
+            >
               {form(e)}
             </AppRow>
           </div>

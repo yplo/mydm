@@ -20,10 +20,25 @@ import { Empty, Note, Section, Status } from "./ui";
 import { t, tn } from "./i18n";
 import { Paged } from "./readable";
 import { saveSheets, type Sheet } from "./sheet";
+import { withSidNames } from "./sids";
 
 type Go = (route: string) => void;
 
 const RELEASE_EXAMPLE = "Windows 11 25H2"; // i18n-ignore
+
+/** The release a Security Compliance Toolkit zip names in its file name: "Windows 11 v25H2 Security
+ * Baseline.zip" is "Windows 11 v25H2". Empty when the name says nothing usable. */
+export function releaseFromFile(name: string): string {
+  return name
+    .replace(/\.zip$/i, "")
+    .replace(/[_]+/g, " ")
+    .replace(/(?<=\w)-(?=\w)/g, " ")
+    .replace(/\b(microsoft|security|baseline|baselines|final|gpo|backup)\b/gi, " ")
+    .replace(/\s*[-–]\s*$/, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 100);
+}
 
 export interface FrameworkSummary {
   framework: string;
@@ -153,7 +168,7 @@ function Controls({ f }: { f: FrameworkSummary }) {
                     <div className="muted">{c.title}</div>
                   )}
                 </td>
-                <td className="mono">{expectation(c.expected)}</td>
+                <td className="mono">{withSidNames(expectation(c.expected))}</td>
                 <td>
                   <Status value="non_compliant" label={String(c.failing)} />
                 </td>
@@ -343,6 +358,8 @@ interface BaselinePreview {
 export function BaselineImport({ go }: { go: Go }) {
   const [file, setFile] = useState<File | null>(null);
   const [release, setRelease] = useState("");
+  // The release last filled in from a file name: replaced by the next file, never what was typed.
+  const [named, setNamed] = useState("");
   const [chosen, setChosen] = useState<string[] | null>(null);
   const [p, setP] = useState<BaselinePreview | null>(null);
   const [msg, setMsg] = useState<Flash>(null);
@@ -403,9 +420,15 @@ export function BaselineImport({ go }: { go: Go }) {
           type="file"
           accept=".zip"
           onChange={(e) => {
-            setFile(e.target.files?.[0] ?? null);
+            const f = e.target.files?.[0] ?? null;
+            setFile(f);
             setP(null);
             setChosen(null);
+            if (f && (!release.trim() || release === named)) {
+              const r = releaseFromFile(f.name);
+              setRelease(r);
+              setNamed(r);
+            }
           }}
         />
       </label>

@@ -101,6 +101,7 @@ impl Role {
                 "policy.view",
                 "policy.edit",
                 "policy.publish",
+                "policy.app_elevation",
                 "app.view",
                 "app.upload",
                 "app.feed.manage",
@@ -295,9 +296,11 @@ impl CallerRole {
 /// everything that is Owner-only (`role.manage`, `token.manage`, with which an account could be
 /// made an Owner, `key.manage`, `setting.edit_security`, `server.update`, and any later one) stays
 /// with Owners, and no custom role can equal Owner. Signing in as another account is for Owners and
-/// Admins only: a custom role holding it could borrow permissions it was not given.
+/// Admins only: a custom role holding it could borrow permissions it was not given. So is starting
+/// apps as administrator without asking (docs/design/app-elevation.md): it hands out admin rights.
 pub fn assignable(perm: &str) -> bool {
     perm != "user.impersonate"
+        && perm != mdm_core::app_elevation::PERMISSION
         && Role::ALL
             .into_iter()
             .any(|r| r != Role::Owner && r.permissions().contains(&perm))
@@ -437,6 +440,7 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         | "/api/v1/apps/{id}/provenance/paths/{key}/devices"
         | "/api/v1/apps/{id}/usual-origin"
         | "/api/v1/apps/{id}/files"
+        | "/api/v1/apps/{id}/elevation-programs"
         | "/api/v1/devices/{id}/reports"
         | "/api/v1/devices/{id}/effective-policy"
         | "/api/v1/devices/{id}/install-plan"
@@ -922,6 +926,7 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         | "/api/v1/compliance/summary"
         | "/api/v1/compliance/trend"
         | "/api/v1/compliance/results"
+        | "/api/v1/compliance/history"
         | "/api/v1/compliance/failing-rules"
         | "/api/v1/compliance/failing-rules/devices"
         | "/api/v1/compliance/frameworks"

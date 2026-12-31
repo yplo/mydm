@@ -608,6 +608,7 @@ pub const REGISTRY: &[Def] = &[
     def("updates.approval", "updates", "Approval", "How new versions of tracked apps are approved. A change reaches every app that follows this setting; an app can have its own rule on its page (Rules, Approval of new versions).", Kind::Choice(APPROVAL), Default::Str("manual"), Edit::Admin),
     def("updates.quarantine_days", "updates", "Quarantine", "Days a new upstream version waits before it can be approved automatically.", int(0, 90, "days"), Default::Int(7), Edit::Admin),
     def("updates.min_watch_hours", "updates", "Watch at least", "Hours a version must stay published upstream (not withdrawn) before it is used.", int(0, 720, "hours"), Default::Int(24), Edit::Admin),
+    def("updates.remove_user_copies", "updates", "Remove people's own copies of every app", "On: every Windows MSI or EXE app a policy installs or upgrades also removes the copies people installed only for themselves (Remove people's own copies), except apps set to leave copies installed by hand alone. Turning it on publishes a new version of each policy it changes. Off: each app keeps its own choice.", Kind::Boolean, Default::Bool(false), Edit::Admin),
     def("updates.keep_previous_approved", "updates", "Approved versions kept besides the current one", "For each app, how many earlier approved versions stay approved (so groups can roll back to them); older ones are retired by the nightly cleanup. 0 keeps only the current version. Each app can override it. Versions pinned for a group are always kept.", int(0, 50, "versions"), Default::Int(1), Edit::Admin),
     // Windows Update server (docs/design/windows-updates-from-the-wsus-catalog.md)
     def("windows_update.source", "windows_update", "Windows updates come from", "MyDM's built-in WSUS function offers PCs only the updates you approve in MyDM: import the Windows update catalog and approve updates first, or PCs get none. With your own WSUS server you approve updates there, and MyDM only points PCs at it. Not managed puts each PC's previous Windows Update settings back.", Kind::Choice(WINDOWS_UPDATE_SOURCES), Default::Str("unmanaged"), Edit::Admin),
@@ -1102,10 +1103,8 @@ impl Cache {
         ex: impl sqlx::PgExecutor<'_>,
         tenant_id: Uuid,
     ) -> sqlx::Result<Arc<Values>> {
-        if let Some((at, v)) = self.0.lock().expect("settings cache").get(&tenant_id) {
-            if at.elapsed() < CACHE_TTL {
-                return Ok(v.clone());
-            }
+        if let Some(v) = self.held(tenant_id) {
+            return Ok(v);
         }
         let v = Arc::new(load(ex, tenant_id).await?);
         self.0
@@ -1113,6 +1112,20 @@ impl Cache {
             .expect("settings cache")
             .insert(tenant_id, (Instant::now(), v.clone()));
         Ok(v)
+    }
+
+    /// The copy held for the tenant, or `None` when the caller has to read the settings. Only one
+    /// caller is told so when a copy gets too old: the others keep using it meanwhile, or every
+    /// request of a rush would wait for a connection to read the same rows. A reader that fails
+    /// or is cancelled leaves the old copy for one more [`CACHE_TTL`].
+    fn held(&self, tenant_id: Uuid) -> Option<Arc<Values>> {
+        let mut entries = self.0.lock().expect("settings cache");
+        let (at, v) = entries.get_mut(&tenant_id)?;
+        if at.elapsed() < CACHE_TTL {
+            return Some(v.clone());
+        }
+        *at = Instant::now();
+        None
     }
 
     pub fn invalidate(&self, tenant_id: Uuid) {
@@ -1565,6 +1578,22 @@ pub async fn history(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A copy that got too old is read again by one caller; the others keep it meanwhile.
+    #[test]
+    fn one_caller_reads_old_settings_again() {
+        let cache = Cache::default();
+        let tenant = Uuid::new_v4();
+        assert!(cache.held(tenant).is_none());
+        assert!(cache.held(tenant).is_none(), "nothing held: everyone reads");
+        let old = Instant::now() - CACHE_TTL;
+        let copy = Arc::new(Values::from_rows(vec![]));
+        cache.0.lock().unwrap().insert(tenant, (old, copy));
+        assert!(cache.held(tenant).is_none());
+        assert!(cache.held(tenant).is_some());
+        cache.invalidate(tenant);
+        assert!(cache.held(tenant).is_none());
+    }
 
     /// Settings that name a group or a time zone tell the console what to list, and nothing else
     /// about them changes: the value is still checked and stored as text.

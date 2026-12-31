@@ -8,6 +8,7 @@ is in [`docs/UPGRADING.md`](docs/UPGRADING.md); the full list of features is in
 <!-- toc:begin -->
 **Contents**
 
+- [27.1.1](#2711)
 - [26.12.31](#261231)
 - [26.12.29](#261229)
 - [26.12.28](#261228)
@@ -21,6 +22,97 @@ is in [`docs/UPGRADING.md`](docs/UPGRADING.md); the full list of features is in
 - [26.12.16](#261216)
 - [26.12.15](#261215)
 <!-- toc:end -->
+
+## 27.1.1
+
+Compliance now says only what matters: just profiles you enforce can make a device non-compliant, a
+profile tests only the Windows or app it is for, and each profile is listed once per device. Chosen apps
+can start as administrator without a prompt, Sysinternals Suite can be installed, and one switch removes
+people's own copies of every app.
+
+Upgrading from 26.12.31 runs by itself, without database migrations. Make new install commands under
+**Enrollment**: commands copied before stop working once the server offers the new agent packages, as after
+every agent update. The details are in
+[`docs/UPGRADING.md`](https://github.com/yplo/mydm/blob/main/docs/UPGRADING.md#2711).
+
+**If you rely on compliance profiles in audit mode to act on devices:** they no longer do. Audit mode only
+tests and reports. Set a profile's mode to **enforce** if failing it should make a device non-compliant.
+
+**If you imported Microsoft security baselines before:** import them again to get their own setting ids,
+the services they turn off, and the check of which devices they are for.
+
+**Compliance**
+
+- A compliance profile in audit mode (test and report) never makes a device non-compliant;
+  only enforce mode does. Its results still show on the Compliance page, and the device's report says
+  "test only". This also holds for agents of earlier releases.
+- Each profile is listed and counted once per device, also when two policies carry it, with
+  its latest result. Open a profile on a device's Compliance card for its **History**. Results of profiles
+  a device no longer has go away at its next report. Before, they stayed on the card as duplicates and could
+  keep the device quarantined.
+- Results of a profile in audit mode show as **Test only**, never as not compliant, and never
+  start a compliance action such as a quarantine.
+- Microsoft security baselines you import now also turn off the services they want off (the
+  Xbox services in Windows 10 and 11). Before, they were only tested, so those rules always failed.
+- Microsoft security baselines you import get setting ids of their own, so several baselines
+  (Windows 11, Edge, Microsoft 365 Apps) can be assigned to the same group without replacing each other's
+  settings.
+- A compliance profile tests only the devices it applies to. Microsoft security baselines
+  you import now name their Windows (Windows 10, 11 or Server and the builds) or their app (Edge, Microsoft
+  365 Apps): a Windows Server baseline no longer fails on a Windows 11 PC, and the Microsoft 365 Apps
+  baseline no longer on a PC without Office. Those devices show "not applicable" and stay out of the counts.
+- Importing a Microsoft security baseline fills in its release from the name of the zip file.
+
+**Apps**
+
+- Chosen apps start as administrator without Windows' prompt for people who are standard users,
+  such as CPU-Z and HWMonitor: **Administrator rights → Start without asking** in the app's row of a policy
+  (Owners and Admins, with a reason). Only for apps MyDM installed for everyone on Windows 10 and 11, and
+  only while the program, its folder and its signature are exactly those of the install; every start is in
+  the audit log.
+- Packages built only for Arm PCs, such as the Visual C++ 2022 Redistributable (Arm64), can be
+  added to a policy: staging takes their Arm64 installer, and only Arm PCs install it. Before, they
+  stayed in review with "no installer for architectures". Zip files, single programs (Sysinternals
+  Suite) and MSIX packages are offered only for **Install** when you add them to a policy from the
+  catalog, from several apps at once or from a policy's list. Before, those dialogs also offered
+  **Upgrade** and **Offer in the App Store**, which the server then refused.
+- Sysinternals Suite can be installed. It has 76 programs, more than the 32 commands a device
+  takes for one app (that limit stays at 32), and winget names most of its 64-bit programs like the
+  32-bit ones beside them, so every policy with it was refused. MyDM now lists 32 commands and leaves the programs their own names;
+  all of them lie in one folder on `PATH` and can be started by name, for example `procexp64`. A version
+  approved before is read again by itself after the update and stays approved. MyDM no longer lets
+  anyone approve a zip file that no device could install.
+- A tracked app whose newest version can't be downloaded from its feed is marked
+  **Download failing** in the catalog, on its page and in its list of versions, with the reason,
+  instead of looking like a version in quarantine. MyDM keeps trying every hour. TechPowerUp GPU-Z
+  2.72.0 is such a case: the address in winget's manifest answers 404 at TechPowerUp.
+- A server setting removes people's own copies of every app at once: **Remove people's own copies
+  of every app** under Settings → Updates. Turned on, every Windows MSI or EXE app a policy installs or
+  upgrades also removes the copies people installed only for themselves, as the app's own **Remove people's
+  own copies** does, except apps set to leave copies installed by hand alone. Turning it on publishes the
+  policies it changes.
+
+**App Store on devices**
+
+- An app whose update is installing stays under **Updates** on Windows and Linux, and so
+  does one whose update failed, so it can be tried again there. Before, it dropped out of the tab as
+  soon as the update started.
+
+**Policies**
+
+- **Security settings (Windows)** shows the accounts and groups of a user right by name
+  (Administrators, Remote Desktop Users, LOCAL SERVICE) instead of as SIDs, and you pick them from a
+  list. The list of unsaved changes and the compliance pages show the names too. An account that
+  belongs to one PC or domain still shows its SID. Policies keep storing SIDs, so nothing changes on
+  devices.
+
+**Server**
+
+- A full server tells devices to come back later at once. Before, they waited up to 28 seconds for that
+  answer.
+- Windows Update from MyDM serves neither of two organizations whose active devices report the same
+  Windows Update ID. Before, it served the one that reported last. Those PCs still get their updates
+  through the agent.
 
 ## 26.12.31
 

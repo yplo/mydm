@@ -361,9 +361,19 @@ fn passes(a: &crate::local::StoreApp, f: StoreFilter) -> bool {
         StoreFilter::Installed => installed(a),
         StoreFilter::Available => available(a),
         StoreFilter::Updates => {
-            a.state == StoreState::UpdateAvailable || is_windows_update(a) && !installed(a)
+            a.state == StoreState::UpdateAvailable
+                || updating(a)
+                || is_windows_update(a) && !installed(a)
         }
     }
+}
+
+/// An installed app whose update is under way or failed: it stays under Updates while it
+/// updates, and a failed update can be tried again there (owner, 31 Dec 2026: updating apps were
+/// missing from Updates). A first install that waits or failed is not an update.
+fn updating(a: &crate::local::StoreApp) -> bool {
+    use crate::local::StoreState::*;
+    matches!(a.state, Installing | Failed) && a.installed_version.is_some() && !is_windows_update(a)
 }
 
 /// One page of the store from every app it offers: those matching `query` (name, publisher,
@@ -709,6 +719,24 @@ mod tests {
         );
         // One that waits is an update.
         assert_eq!(names(StoreFilter::Updates), ["Git", "2026-12"]);
+    }
+
+    #[test]
+    fn an_app_that_is_updating_stays_under_updates() {
+        let with = |name: &str, state: StoreState, installed: Option<&str>| StoreApp {
+            installed_version: installed.map(String::from),
+            ..app(name, None, state)
+        };
+        let apps = vec![
+            with("Git", StoreState::Installing, Some("2.55")),
+            with("Zed", StoreState::Failed, Some("1.0")),
+            with("New", StoreState::Installing, None),
+            with("Broken", StoreState::Failed, None),
+        ];
+        let p = page(apps, "", None, StoreFilter::Updates, 0, 50);
+        let names: Vec<_> = p.apps.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["Git", "Zed"]);
+        assert_eq!(p.counts.updates, 2);
     }
 
     #[test]

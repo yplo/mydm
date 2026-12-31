@@ -25,7 +25,7 @@ import { fmtDateTime, t, tj, tn } from "./i18n";
 import { appCategoryKey, appCategoryLabel, categoryCounts } from "./packageCategories";
 import { usePaged } from "./readable";
 import { ArchiveUpload } from "./archiveUpload";
-import { AppUpdateDetail, ImportList, installOnlyKind, PausedRollouts, WaitingVersions, type Feed, type Source } from "./appUpdates";
+import { AppUpdateDetail, ImportList, installOnlySource, PausedRollouts, WaitingVersions, type Feed, type Source } from "./appUpdates";
 import { ruleOf } from "./approvalFollow";
 import { BulkAddDialog, BulkRemoveDialog, BulkRuleDialog, BulkUrgentDialog } from "./bulkDialogs";
 import { daysLeft, isWorkload, tickedEntries, versionNews, type OpenVersion } from "./bulkApps";
@@ -299,6 +299,7 @@ function VersionCell({ apps, open, outdated }: { apps: CatalogApp[]; open: OpenV
   const list = (v: OpenVersion[]) => [...new Set(v.map((x) => x.version))];
   const days = daysLeft(news.quarantined?.ready_at);
   const groups = new Set(news.behind.map((b) => b.group_id)).size;
+  const failing = apps.map((a) => a.sources?.[0]?.download_error).find((e) => e);
   return (
     <div className="version-cell">
       {approved.length > 0 && (
@@ -311,6 +312,11 @@ function VersionCell({ apps, open, outdated }: { apps: CatalogApp[]; open: OpenV
       {news.halted && (
         <div title={news.halted}>
           <Status value="failed" label={t("Rollout paused")} />
+        </div>
+      )}
+      {failing && (
+        <div title={failing}>
+          <Status value="failed" label={t("Download failing")} />
         </div>
       )}
       {news.review.length > 0 && <Status value="unsupported" label={t("{version} needs review", { version: list(news.review).slice(0, 2).join(", ") })} />}
@@ -863,7 +869,7 @@ function Err({ msg }: { msg: string | null }) {
 export function AddToPolicyDialog({ app, go, onClose, onDone }: { app: CatalogApp; go: Go; onClose: () => void; onDone: () => void }) {
   const [policies] = useLoad<{ id: string; name: string; managed_group_id?: string | null }[]>("/policies");
   const src = app.sources?.[0];
-  const installOnly = installOnlyKind(src?.feed_kind);
+  const installOnly = installOnlySource(src);
   const android = app.platform === "android";
   const [policy, setPolicy] = useState("");
   const guest = !installOnly && !android && isGuestTools(app.name, src?.package_id);

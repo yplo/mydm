@@ -154,9 +154,8 @@ async fn signed_discovery_and_busy_answers(pool: PgPool) {
         mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
             .with_kek(kek.clone()),
     );
-    let device = mdm_device::router(
-        mdm_device::AppState::new(mdm_db::roles::as_device(&pool)).with_kek(kek),
-    );
+    let device_pool = mdm_db::roles::as_device(&pool);
+    let device = mdm_device::router(mdm_device::AppState::new(device_pool.clone()).with_kek(kek));
     let discover = |cred: Option<String>| {
         let device = device.clone();
         async move {
@@ -230,6 +229,26 @@ async fn signed_discovery_and_busy_answers(pool: PgPool) {
     assert_eq!(v["error"]["code"], "busy");
     let secs: u64 = retry.unwrap().parse().unwrap();
     assert!((100..=120).contains(&secs), "{secs}");
+    // Said without asking the database who it is: with every connection taken the answer still
+    // comes at once, and a wrong credential isn't looked up either.
+    {
+        let mut taken = Vec::new();
+        for _ in 0..device_pool.options().get_max_connections() {
+            taken.push(device_pool.acquire().await.unwrap());
+        }
+        for c in [cred.as_str(), "mdmdev_wrong"] {
+            let answer = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                call(&device, Method::GET, "/device/v1/sync", Some(c), None, None),
+            )
+            .await
+            .expect("an answer without a database connection");
+            assert_eq!(answer.0, StatusCode::SERVICE_UNAVAILABLE, "{}", answer.2);
+        }
+    }
+    // A caller without a credential stays unrecognised, full or not.
+    let (s, _, _) = call(&device, Method::GET, "/device/v1/sync", None, None, None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
     // Enrollment is never turned away.
     let (_, cred2) = enroll(&admin, &device, "SN-TWO").await;
     assert!(!cred2.is_empty());
@@ -247,4 +266,15 @@ async fn signed_discovery_and_busy_answers(pool: PgPool) {
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(next.as_deref(), Some("100"));
     assert_eq!(mdm_device::busy::in_flight(), 0);
+    // With room again a wrong credential is refused as ever.
+    let (s, _, _) = call(
+        &device,
+        Method::GET,
+        "/device/v1/sync",
+        Some("mdmdev_wrong"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
 }

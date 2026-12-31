@@ -222,7 +222,24 @@ fn nested_files(i: &Value) -> Vec<(String, Option<String>)> {
 /// way round where [`Prefs::installer`] asks for it), then machine scope before none given. A
 /// portable program is taken only where no installer fits the same processor, unless `portable`
 /// is asked for; an installer for every processor (`neutral`) fits as well.
+///
+/// With the default processors (no choice of the admin's), a package built only for Arm PCs (the
+/// Visual C++ runtime for Arm64) takes its `arm64` installer: the setting then carries
+/// `mdm.architectures` and only Arm PCs install it. A list the admin chose is kept as it is.
 fn choose<'a>(installers: &'a [Value], prefs: &Prefs) -> Option<&'a Value> {
+    choose_in(installers, prefs).or_else(|| {
+        if prefs.architectures != default_arch() {
+            return None;
+        }
+        let arm = Prefs {
+            architectures: vec!["arm64".into()],
+            ..prefs.clone()
+        };
+        choose_in(installers, &arm)
+    })
+}
+
+fn choose_in<'a>(installers: &'a [Value], prefs: &Prefs) -> Option<&'a Value> {
     let scope_ok = |i: &Value| match s(&i["Scope"]).as_deref() {
         // Without an installer the agent decides where it goes: Program Files, for everyone. A
         // package is added for everyone whatever the manifest says.
@@ -955,6 +972,34 @@ ManifestVersion: 1.6.0
         };
         let r = resolve_manifests("Microsoft.PowerToys", "0.86.0", &m, &locale, &arm);
         assert!(r.installer.unwrap().url.unwrap().contains("arm64"));
+    }
+
+    /// The Visual C++ runtime for Arm64 (`Microsoft.VCRedist.2015+.arm64`) has only an arm64
+    /// installer: taken with the default processors, for Arm PCs only; never where the admin
+    /// chose the processors, and never in place of an installer for the default ones.
+    #[test]
+    fn a_package_only_for_arm_pcs_takes_its_arm64_installer() {
+        let m = parse_yaml("Installers:\n- Architecture: arm64\n  InstallerType: burn\n  Scope: machine\n  InstallerUrl: https://x/vc_redist.arm64.exe\n  InstallerSha256: AA\n").unwrap();
+        let list = m["Installers"].as_array().unwrap();
+        let mut review = vec![];
+        let p = plan(list, &Prefs::default(), &mut review).expect("arm64 installer taken");
+        assert_eq!(p.architecture.as_deref(), Some("arm64"));
+        assert!(review.is_empty(), "{review:?}");
+        let chosen = Prefs {
+            architectures: vec!["x64".into()],
+            ..Prefs::default()
+        };
+        assert!(plan(list, &chosen, &mut review).is_none());
+        assert!(review[0].starts_with("no installer for architectures"));
+        // Both kinds: the default processors win, as before.
+        let both = parse_yaml("Installers:\n- Architecture: arm64\n  InstallerType: burn\n  InstallerUrl: https://x/a.exe\n  InstallerSha256: AA\n- Architecture: x64\n  InstallerType: burn\n  InstallerUrl: https://x/b.exe\n  InstallerSha256: BB\n").unwrap();
+        let p = plan(
+            both["Installers"].as_array().unwrap(),
+            &Prefs::default(),
+            &mut vec![],
+        )
+        .unwrap();
+        assert_eq!(p.architecture.as_deref(), Some("x64"));
     }
 
     /// Notepad++ has an EXE and an MSI for x64, and only an EXE for x86.

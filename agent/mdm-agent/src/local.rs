@@ -328,6 +328,42 @@ impl Local {
             | Op::UsersyncSetAccountPicture => {
                 Response::error(v, "unsupported", "needs the server connection")
             }
+            Op::StartElevated => {
+                // Who asks comes from the connection: its session and its account. The request
+                // names only the program (docs/design/app-elevation.md).
+                let session = caller
+                    .strip_prefix("session:")
+                    .and_then(|s| s.parse::<u32>().ok());
+                let (Some(session), Some(who)) = (session, who()) else {
+                    return Response::error(
+                        v,
+                        "refused",
+                        "only a person signed in to Windows can ask",
+                    );
+                };
+                let Some(program) = req.program.as_deref().filter(|p| p.len() <= 1024) else {
+                    return Response::error(v, "bad", "`program` names the program's full path");
+                };
+                let Some(st) = Store::new(self.dir.clone()).load().ok().flatten() else {
+                    return Response::error(v, "refused", "this device isn't enrolled");
+                };
+                let merged = crate::agent::held_merged(&st, self.sys.platform());
+                match crate::app_elevation::start(
+                    self.sys.as_ref(),
+                    &self.dir,
+                    &merged,
+                    session,
+                    &who,
+                    program,
+                ) {
+                    Ok(pid) => Response {
+                        v,
+                        started: Some(pid),
+                        ..Default::default()
+                    },
+                    Err(m) => Response::error(v, "refused", m),
+                }
+            }
             Op::NetworkCheck => Response {
                 v,
                 network_check: Some(self.network_check(req.recover)),

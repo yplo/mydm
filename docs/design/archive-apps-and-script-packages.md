@@ -115,6 +115,7 @@ A `.7z` or `.tar.gz` stays in review; staging doesn't repack files, because the 
 
 - **Chocolatey** (`choco.rs`): `Install-ChocolateyZipPackage` with the checks for `Install-ChocolateyPackage`, `Get-ChocolateyUnzip` of a file in the package, and packages without a script that carry programs. `<program>.exe.ignore` means no command and `<program>.exe.gui` means a shortcut, as in Chocolatey. `Install-ChocolateyShortcut`, `Install-BinFile` and `Install-ChocolateyPath` with values the parser can read become shortcuts and commands. Anything else still goes to review with its reason.
 - **winget** (`winget.rs`): `portable` with `Commands` or `PortableCommandAlias`; `zip` with `NestedInstallerType: portable` and `NestedInstallerFiles`.
+- **Many programs, taken names** (Sysinternals Suite: 76 commands, 69 of them named like a 32-bit program beside the 64-bit one): a program whose name is another file of the archive keeps its own file name. Of more than 32 commands the list keeps one of each folder and those with another name than their file; the others lie in the same folders on `PATH` and start by their files' names. Agents check the limit of 32, so it stays. Versions read before that are read again (`READER` 5), approved ones too, with the same file.
 - By hand: **Apps → Upload** takes a zip and asks for the root folder, commands and shortcuts, filled in from the archive.
 
 ### Elsewhere in MyDM

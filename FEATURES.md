@@ -705,7 +705,7 @@ Required applications on Windows and Linux (MSI, silent EXE, .deb, .rpm) from th
 | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ◐ | ✓ | — |
 
-**Guide:** [App store management](docs/APP-STORE.md) · **Setting types:** `desktop.applications@1`, `windows.archive_app@1`, `windows.msix_app@1`, `desktop.runtime@1`, `linux.apk_package@1`, `freebsd.pkg_package@1`
+**Guide:** [App store management](docs/APP-STORE.md) · **Setting types:** `desktop.applications@1`, `windows.archive_app@1`, `windows.msix_app@1`, `windows.app_elevation@1`, `desktop.runtime@1`, `linux.apk_package@1`, `freebsd.pkg_package@1`
 
 ![Desktop applications](docs/images/console-apps.png)
 <!-- os:desktop-applications:end -->

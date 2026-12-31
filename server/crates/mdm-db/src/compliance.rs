@@ -9,7 +9,8 @@
 //! as "not reporting", never as failing (AGENTS.md rule 5).
 
 use chrono::{DateTime, Utc};
-use mdm_core::compliance::Report;
+use mdm_core::compliance::setting::TEST_ONLY;
+use mdm_core::compliance::{ProfileState, Report};
 use serde::Serialize;
 use sqlx::{FromRow, PgConnection, PgPool};
 use uuid::Uuid;
@@ -29,6 +30,7 @@ pub async fn store_report(
     setting_id: &str,
     report: &Report,
     results_sha256: &str,
+    test_only: bool,
 ) -> sqlx::Result<bool> {
     let previous: Option<String> = sqlx::query_scalar(
         "SELECT results_sha256 FROM device_compliance WHERE device_id = $1 AND setting_id = $2",
@@ -53,7 +55,11 @@ pub async fn store_report(
     .bind(setting_id)
     .bind(&report.profile_id)
     .bind(report.profile_version as i64)
-    .bind(as_str(report.state))
+    .bind(if test_only && report.state == ProfileState::NonCompliant {
+        TEST_ONLY.to_string()
+    } else {
+        as_str(report.state)
+    })
     .bind(report.score.map(|s| s as i16))
     .bind(serde_json::to_value(report.counts).unwrap_or_default())
     .bind(results_sha256)
@@ -89,9 +95,50 @@ pub async fn store_report(
     Ok(true)
 }
 
-/// A profile result that is neither compliant nor non-compliant (an error, not applicable): the
+/// Brings the stored results in line with a device's report, which lists every setting it has:
+/// results of profiles not in `listed` (no longer assigned, or not applicable here) go away, and
+/// those of `test_only` profiles stop counting as non-compliant. Results stored after the report
+/// arrived are left alone. The per-rule history stays.
+pub async fn settle(
+    conn: &mut PgConnection,
+    device_id: Uuid,
+    listed: &[&str],
+    test_only: &[&str],
+    received_at: DateTime<Utc>,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "DELETE FROM device_compliance
+          WHERE device_id = $1 AND setting_id <> ALL($2) AND received_at <= $3",
+    )
+    .bind(device_id)
+    .bind(listed)
+    .bind(received_at)
+    .execute(&mut *conn)
+    .await?;
+    if !test_only.is_empty() {
+        sqlx::query(
+            "UPDATE device_compliance SET state = $3
+              WHERE device_id = $1 AND setting_id = ANY($2) AND state = 'non_compliant'",
+        )
+        .bind(device_id)
+        .bind(test_only)
+        .bind(TEST_ONLY)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
+
+/// `c` is the one result a device shows and counts for its profile, when several of its settings
+/// carry the same profile: the newest (owner, 1 Jan 2027). [`history`] has the others.
+pub const ONE_PER_PROFILE: &str = "NOT EXISTS (SELECT 1 FROM device_compliance o
+          WHERE o.device_id = c.device_id AND o.profile_id = c.profile_id
+            AND (o.checked_at, o.received_at, o.setting_id)
+              > (c.checked_at, c.received_at, c.setting_id))";
+
+/// A profile result that is neither compliant, non-compliant nor test only (an error): the
 /// summary's `unknown` and the results list's `state=unknown`, so a number opens its own list.
-pub const UNKNOWN_SQL: &str = "c.state NOT IN ('compliant', 'non_compliant')";
+pub const UNKNOWN_SQL: &str = "c.state NOT IN ('compliant', 'non_compliant', 'test_only')";
 
 /// A live Windows, Linux or FreeBSD device without any compliance profile result (older agents, no
 /// profile assigned): the summary's `not_reporting` and the device list's `profile_results=none`.
@@ -109,7 +156,7 @@ const RESULTS_FILTER: &str = "c.tenant_id = $1
             AND ($3::uuid IS NOT NULL OR d.status <> 'retired')
             AND ($4::text IS NULL OR c.profile_id = $4)
             AND ($5::text IS NULL OR c.state = $5
-                 OR ($5 = 'unknown' AND c.state NOT IN ('compliant', 'non_compliant')))
+                 OR ($5 = 'unknown' AND c.state NOT IN ('compliant', 'non_compliant', 'test_only')))
             AND ($6::text IS NULL OR d.platform = $6)";
 
 /// What [`devices`] and [`count_devices`] match.
@@ -119,6 +166,8 @@ pub struct ResultsFilter<'a> {
     pub profile_id: Option<&'a str>,
     pub state: Option<&'a str>,
     pub platform: Option<&'a str>,
+    /// Lists every setting's result, also when several carry the same profile.
+    pub every_setting: bool,
 }
 
 /// One profile across the fleet.
@@ -129,13 +178,15 @@ pub struct ProfileSummary {
     pub devices: i64,
     pub compliant: i64,
     pub non_compliant: i64,
+    /// Failing rules of a profile in audit mode: reported, not non-compliant.
+    pub test_only: i64,
     pub unknown: i64,
     pub average_score: Option<f64>,
     pub last_checked_at: Option<DateTime<Utc>>,
 }
 
 /// Compliance rate per profile and platform over the tenant's live devices, optionally limited
-/// to device groups (scope) or one group.
+/// to device groups (scope) or one group. A device counts once per profile ([`ONE_PER_PROFILE`]).
 pub async fn summary(
     pool: &PgPool,
     tenant_id: Uuid,
@@ -146,10 +197,11 @@ pub async fn summary(
         "SELECT c.profile_id, d.platform, count(*) AS devices,
                 count(*) FILTER (WHERE c.state = 'compliant') AS compliant,
                 count(*) FILTER (WHERE c.state = 'non_compliant') AS non_compliant,
+                count(*) FILTER (WHERE c.state = 'test_only') AS test_only,
                 count(*) FILTER (WHERE {UNKNOWN_SQL}) AS unknown,
                 avg(c.score)::float8 AS average_score, max(c.checked_at) AS last_checked_at
            FROM device_compliance c JOIN devices d ON d.id = c.device_id
-          WHERE c.tenant_id = $1 AND d.status <> 'retired'
+          WHERE c.tenant_id = $1 AND d.status <> 'retired' AND {ONE_PER_PROFILE}
             AND ($2::uuid[] IS NULL OR d.device_group_id = ANY($2))
             AND ($3::uuid IS NULL OR d.device_group_id = $3)
           GROUP BY 1, 2 ORDER BY 1, 2"
@@ -200,8 +252,8 @@ pub struct DeviceCompliance {
     pub platform: Option<String>,
 }
 
-/// Latest results per device and setting (in scope), newest first; retired devices only when
-/// `device_id` names one.
+/// Latest results per device and profile ([`ONE_PER_PROFILE`]; with `f.every_setting` every setting's),
+/// in scope, newest first; retired devices only when `device_id` names one.
 pub async fn devices(
     pool: &PgPool,
     tenant_id: Uuid,
@@ -213,8 +265,8 @@ pub async fn devices(
         "SELECT c.device_id, c.setting_id, c.profile_id, c.profile_version, c.state, c.score,
                 c.counts, c.checked_at, c.received_at, d.hostname, d.platform
            FROM device_compliance c JOIN devices d ON d.id = c.device_id
-          WHERE {RESULTS_FILTER}
-          ORDER BY c.checked_at DESC LIMIT $7"
+          WHERE {RESULTS_FILTER} AND ($7 OR {ONE_PER_PROFILE})
+          ORDER BY c.checked_at DESC LIMIT $8"
     ))
     .bind(tenant_id)
     .bind(groups)
@@ -222,6 +274,7 @@ pub async fn devices(
     .bind(f.profile_id)
     .bind(f.state)
     .bind(f.platform)
+    .bind(f.every_setting)
     .bind(limit)
     .fetch_all(pool)
     .await
@@ -236,7 +289,7 @@ pub async fn count_devices(
 ) -> sqlx::Result<i64> {
     sqlx::query_scalar(&format!(
         "SELECT count(*) FROM device_compliance c JOIN devices d ON d.id = c.device_id
-          WHERE {RESULTS_FILTER}"
+          WHERE {RESULTS_FILTER} AND ($7 OR {ONE_PER_PROFILE})"
     ))
     .bind(tenant_id)
     .bind(groups)
@@ -244,6 +297,7 @@ pub async fn count_devices(
     .bind(f.profile_id)
     .bind(f.state)
     .bind(f.platform)
+    .bind(f.every_setting)
     .fetch_one(pool)
     .await
 }
@@ -279,6 +333,48 @@ pub async fn rules(
     .bind(device_id)
     .bind(setting_id)
     .bind(outcome)
+    .fetch_all(pool)
+    .await
+}
+
+/// An earlier or current test of a profile on a device, from the per-rule results. Results are
+/// written only when they changed, so each entry is a change.
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct HistoryEntry {
+    /// The policy setting that carried the profile then.
+    pub setting_id: String,
+    pub profile_version: i64,
+    pub checked_at: DateTime<Utc>,
+    pub pass: i64,
+    pub fail: i64,
+    /// The rules that failed.
+    pub failing: Vec<String>,
+}
+
+/// A profile's results on one device over time, newest first, whichever settings carried it. The
+/// caller checks the device is in scope.
+pub async fn history(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    device_id: Uuid,
+    profile_id: &str,
+    limit: i64,
+) -> sqlx::Result<Vec<HistoryEntry>> {
+    sqlx::query_as(
+        "SELECT setting_id, profile_version, checked_at,
+                count(*) FILTER (WHERE outcome = 'pass') AS pass,
+                count(*) FILTER (WHERE outcome = 'fail') AS fail,
+                coalesce(array_agg(rule_id ORDER BY rule_id) FILTER (WHERE outcome = 'fail'),
+                         '{}') AS failing
+           FROM compliance_results
+          WHERE tenant_id = $1 AND device_id = $2 AND profile_id = $3
+          GROUP BY setting_id, profile_version, checked_at
+          ORDER BY checked_at DESC, setting_id LIMIT $4",
+    )
+    .bind(tenant_id)
+    .bind(device_id)
+    .bind(profile_id)
+    .bind(limit)
     .fetch_all(pool)
     .await
 }

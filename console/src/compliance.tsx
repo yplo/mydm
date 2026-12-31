@@ -20,6 +20,7 @@ import { Evidence } from "./evidence";
 import { ComplianceActions } from "./complianceActions";
 import { FailingRulesReport } from "./failingRules";
 import { ComplianceTrend } from "./complianceTrend";
+import { withSidNames } from "./sids";
 
 type Go = (route: string) => void;
 
@@ -31,6 +32,8 @@ interface ProfileSummary {
   devices: number;
   compliant: number;
   non_compliant: number;
+  /** Failing in audit mode (added 1 Jan 2027); missing from older servers. */
+  test_only?: number;
   unknown: number;
   average_score?: number | null;
   last_checked_at?: string | null;
@@ -289,7 +292,7 @@ export interface ResultFilter {
   state?: string;
 }
 
-const RESULT_STATES = ["compliant", "non_compliant", "unknown"];
+const RESULT_STATES = ["compliant", "non_compliant", "test_only", "unknown"];
 const RESULT_PLATFORMS = ["windows", "linux", "freebsd", "android"];
 
 /** The address of the Profiles page with its results list filtered. */
@@ -316,7 +319,7 @@ export function parseResultFilter(query?: string): ResultFilter {
 }
 
 function resultStateLabel(s: string): string {
-  return s === "compliant" ? t("Compliant") : s === "non_compliant" ? t("Not compliant") : t("Could not check");
+  return s === "compliant" ? t("Compliant") : s === "non_compliant" ? t("Not compliant") : s === "test_only" ? t("Test only") : t("Could not check");
 }
 
 function profileKey(profileId: string, platform: string): string {
@@ -380,6 +383,7 @@ function Profiles({ go, opened, filter = {} }: { go: Go; opened?: string; filter
                 <th>{t("Platform")}</th>
                 <th>{t("Compliant")}</th>
                 <th>{t("Not compliant")}</th>
+                <th>{t("Test only")}</th>
                 <th>{t("Could not check")}</th>
                 <th>{t("Average score")}</th>
                 <th>{t("Last test")}</th>
@@ -397,13 +401,14 @@ function Profiles({ go, opened, filter = {} }: { go: Go; opened?: string; filter
                       </td>
                       <td>{cell(p, "compliant", rate(p.compliant, p.devices))}</td>
                       <td>{cell(p, "non_compliant", p.non_compliant ? <Status value="non_compliant" label={String(p.non_compliant)} /> : 0)}</td>
+                      <td>{cell(p, "test_only", p.test_only ?? 0)}</td>
                       <td>{cell(p, "unknown", p.unknown)}</td>
                       <td>{p.average_score === null || p.average_score === undefined ? "—" : `${Math.floor(p.average_score)} %`}</td>
                       <td>{when(p.last_checked_at)}</td>
                     </tr>
                     {open === key && (
                       <tr>
-                        <td colSpan={7}>
+                        <td colSpan={8}>
                           <FailingRules profileId={p.profile_id} />
                         </td>
                       </tr>
@@ -515,7 +520,7 @@ function Rules({ deviceId, settingId }: { deviceId: string; settingId: string })
                 <td>
                   <Status value={x.outcome} label={outcomeLabel(x.outcome)} />
                 </td>
-                <td className="mono">{x.actual ?? "—"}</td>
+                <td className="mono" title={x.actual ?? undefined}>{withSidNames(x.actual ?? "—")}</td>
                 <td>{x.detail ?? ""}</td>
               </tr>
             ))}
@@ -525,6 +530,65 @@ function Rules({ deviceId, settingId }: { deviceId: string; settingId: string })
 </Paged>
       )}
     </>
+  );
+}
+
+interface HistoryEntry {
+  setting_id: string;
+  profile_version: number;
+  checked_at: string;
+  pass: number;
+  fail: number;
+  failing: string[];
+}
+
+/** A profile's earlier results on a device, loaded when opened. An entry is a result that changed. */
+function History({ deviceId, profileId }: { deviceId: string; profileId: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>{t("History")}</summary>
+      {open && <HistoryRows deviceId={deviceId} profileId={profileId} />}
+    </details>
+  );
+}
+
+function HistoryRows({ deviceId, profileId }: { deviceId: string; profileId: string }) {
+  const [r, err] = useLoad<{ items: HistoryEntry[] }>(`/compliance/history?${new URLSearchParams({ device_id: deviceId, profile_id: profileId, limit: "200" })}`);
+  if (err) return <Note tone="bad">{err}</Note>;
+  if (!r) return null;
+  return (
+    <Paged rows={r.items} list="complianceHistory">
+      {(page) => (
+        <table>
+          <thead>
+            <tr>
+              <th>{t("Test")}</th>
+              <th>{t("Pass / fail")}</th>
+              <th>{t("Setting")}</th>
+              <th>{t("Failing rules")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {page.map((x) => (
+              <tr key={`${x.setting_id}|${x.checked_at}`}>
+                <td>{when(x.checked_at)}</td>
+                <td>
+                  {x.pass} / {x.fail}
+                </td>
+                <td>
+                  <span className="mono">{x.setting_id}</span> <span className="muted small-text">v{x.profile_version}</span>
+                </td>
+                <td className="mono">
+                  {x.failing.slice(0, 5).join(", ")}
+                  {x.failing.length > 5 && ` +${x.failing.length - 5}`}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </Paged>
   );
 }
 
@@ -580,7 +644,7 @@ export function DeviceCompliance({ deviceId }: { deviceId: string }) {
                     <span className="mono">{x.profile_id}</span> <span className="muted small-text">v{x.profile_version}</span>
                   </td>
                   <td>
-                    <Status value={x.state} />
+                    <Status value={x.state} label={x.state === "test_only" ? t("Test only") : undefined} />
                   </td>
                   <td>{x.score === null || x.score === undefined ? "—" : <span className={`status status-${scoreTone(x.score)}`}>{x.score} %</span>}</td>
                   <td>
@@ -593,6 +657,7 @@ export function DeviceCompliance({ deviceId }: { deviceId: string }) {
                   <tr>
                     <td colSpan={5}>
                       <Rules deviceId={deviceId} settingId={x.setting_id} />
+                      <History deviceId={deviceId} profileId={x.profile_id} />
                     </td>
                   </tr>
                 )}

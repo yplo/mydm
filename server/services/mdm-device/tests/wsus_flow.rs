@@ -918,3 +918,70 @@ async fn rollback_approvals_offer_removal_where_possible(
     );
     assert_eq!(uninstallable().await, Some(true));
 }
+
+/// The endpoint tells tenants apart by the client ID alone. A PC of another tenant gets nothing of
+/// the approvals here; and when two tenants' PCs report the same ID, neither is served, so nobody
+/// can put their own approvals on another tenant's PC by reporting its ID.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn another_tenants_pc_gets_and_changes_nothing(
+    opts: PgPoolOptions,
+    connect: PgConnectOptions,
+) {
+    const OTHER: &str = "11111111-2222-4333-8444-555555555555";
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let l = setup(&pool).await;
+    enrolled_device(&l, &pool, true).await;
+    let (second, pc) = (uuid::Uuid::now_v7(), uuid::Uuid::now_v7());
+    sqlx::query("INSERT INTO tenants (id, name) VALUES ($1, 'second')")
+        .bind(second)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO devices (id, tenant_id, platform, hostname, serial) VALUES ($1, $2, 'windows', 'other-pc', 'SN-2')")
+        .bind(pc)
+        .bind(second)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let reports = |id: &'static str| {
+        sqlx::query(
+            "INSERT INTO device_inventory (device_id, section, data, sha256, observed_at)
+             VALUES ($1, 'os', jsonb_build_object('windows_update_client_id', $2::text), 'x', now())
+             ON CONFLICT (device_id, section) DO UPDATE SET data = EXCLUDED.data, updated_at = now()",
+        )
+        .bind(pc)
+        .bind(id)
+        .execute(&pool)
+    };
+    // What a client is offered in its first round, and whose PC it was registered as.
+    let offers = |id: &'static str| {
+        let (l, pool) = (&l, &pool);
+        async move {
+            let cookie = session(l, id).await;
+            let body = sync(&cookie, &[], &[]);
+            let (_, r) = soap(&l.device, "/ClientWebService/client.asmx", &body).await;
+            let whose: Option<uuid::Uuid> =
+                sqlx::query_scalar("SELECT tenant_id FROM wsus_clients WHERE client_id = $1")
+                    .bind(id)
+                    .fetch_optional(pool)
+                    .await
+                    .unwrap();
+            (offered(&r), whose)
+        }
+    };
+    reports(OTHER).await.unwrap();
+    assert_eq!(offers(OTHER).await, (vec![], Some(second)));
+    assert_eq!(offers(CLIENT_ID).await, (vec![5], Some(DEFAULT_TENANT_ID)));
+
+    reports(CLIENT_ID).await.unwrap();
+    assert_eq!(offers(CLIENT_ID).await, (vec![], Some(DEFAULT_TENANT_ID)));
+    sqlx::query("UPDATE devices SET status = 'retired' WHERE id = $1")
+        .bind(pc)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(offers(CLIENT_ID).await, (vec![5], Some(DEFAULT_TENANT_ID)));
+}

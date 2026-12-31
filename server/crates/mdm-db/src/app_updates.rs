@@ -216,6 +216,13 @@ pub struct Source {
     /// The version in use (the newest approved one, else the newest) is a zip file or a single
     /// program, without an installer.
     pub portable: bool,
+    /// The version in use is an MSIX or APPX package. Like `portable`, it can only be added to
+    /// install (`app_discovery::check_mode`).
+    pub msix: bool,
+    /// Why the newest version still waiting has no package: its download keeps failing (the feed's
+    /// link answers 404, the file changed), so nothing can be approved until it downloads.
+    /// Staging tries again every hour; `None` once a version has its package.
+    pub download_error: Option<String>,
 }
 
 const SRC_SELECT: &str = concat!(
@@ -232,7 +239,15 @@ const SRC_SELECT: &str = concat!(
     COALESCE((SELECT v.setting ? 'folder' AND v.setting ? 'kind' FROM app_upstream_versions v
        WHERE v.tenant_id = s.tenant_id AND v.source_id = s.id AND jsonb_typeof(v.setting) = 'object'
          AND v.status IN ('quarantined', 'ready', 'needs_review', 'approved')
-       ORDER BY v.status = 'approved' DESC, v.approved_at DESC NULLS LAST, v.first_seen_at DESC LIMIT 1), false) AS portable
+       ORDER BY v.status = 'approved' DESC, v.approved_at DESC NULLS LAST, v.first_seen_at DESC LIMIT 1), false) AS portable,
+    COALESCE((SELECT v.setting ? 'package_family_name' FROM app_upstream_versions v
+       WHERE v.tenant_id = s.tenant_id AND v.source_id = s.id AND jsonb_typeof(v.setting) = 'object'
+         AND v.status IN ('quarantined', 'ready', 'needs_review', 'approved')
+       ORDER BY v.status = 'approved' DESC, v.approved_at DESC NULLS LAST, v.first_seen_at DESC LIMIT 1), false) AS msix,
+    (SELECT v.convert_error FROM app_upstream_versions v
+       WHERE v.tenant_id = s.tenant_id AND v.source_id = s.id
+         AND v.status IN ('quarantined', 'ready', 'needs_review') AND v.setting IS NULL
+       ORDER BY v.first_seen_at DESC LIMIT 1) AS download_error
     FROM app_sources s JOIN app_feeds f ON f.tenant_id = s.tenant_id AND f.id = s.feed_id
     JOIN apps a ON a.tenant_id = s.tenant_id AND a.id = s.app_id"
 );
@@ -961,8 +976,9 @@ pub async fn set_converted(
 
 /// What staging can read of a package. A version left in review without a setting by a staging
 /// that read less is read once more. 2: zip files and single programs; 3: MSIX
-/// packages.
-pub const READER: i64 = 3;
+/// packages; 4: winget packages only for Arm PCs (the Visual C++ runtime for Arm64);
+/// 5: zip files with more programs than a device takes as commands (Sysinternals Suite).
+pub const READER: i64 = 5;
 
 /// Says that a version in review can be installed after all. It stays in review: only a person
 /// approves it.
@@ -987,7 +1003,9 @@ pub async fn readable_now(
 }
 
 /// Versions still waiting on conversion (new, a failed download to retry, or one in review that
-/// an older staging couldn't read).
+/// an older staging couldn't read). Also zip files an older staging gave more commands than any
+/// device takes, approved ones too: they could never be installed, and `set_converted` keeps an
+/// approved version's file.
 pub async fn unconverted(
     pool: &PgPool,
     tenant_id: Uuid,
@@ -1002,14 +1020,40 @@ pub async fn unconverted(
               OR (status = 'needs_review' AND setting IS NULL
                   AND ((jsonb_typeof(resolved) = 'object'
                         AND coalesce((resolved->>'reader')::bigint, 1) < $3)
-                       OR (convert_error IS NOT NULL AND converted_at < now() - interval '1 hour'))))
+                       OR (convert_error IS NOT NULL AND converted_at < now() - interval '1 hour')))
+              OR (status IN ('quarantined', 'ready', 'needs_review', 'approved')
+                  AND jsonb_typeof(setting->'commands') = 'array'
+                  AND jsonb_array_length(setting->'commands') > $4
+                  AND coalesce((resolved->>'reader')::bigint, 1) < $3))
           ORDER BY first_seen_at"
     ))
     .bind(tenant_id)
     .bind(source_id)
     .bind(READER)
+    .bind(mdm_core::archive_app::MAX_COMMANDS as i32)
     .fetch_all(pool)
     .await
+}
+
+/// Marks a version as read by this staging without a new result: its feed has another file by now.
+pub async fn read_in_vain(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    source_id: Uuid,
+    version: &str,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE app_upstream_versions SET resolved = jsonb_set(resolved, '{reader}', to_jsonb($4::bigint))
+          WHERE tenant_id = $1 AND source_id = $2 AND version = $3 AND status = 'approved'
+            AND jsonb_typeof(resolved) = 'object'",
+    )
+    .bind(tenant_id)
+    .bind(source_id)
+    .bind(version)
+    .bind(READER)
+    .execute(conn)
+    .await?;
+    Ok(())
 }
 
 /// Versions the engine looks at: open ones and approved ones.

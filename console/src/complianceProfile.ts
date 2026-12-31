@@ -8,6 +8,7 @@
 // checks every tailoring entry at publish.
 
 import { t } from "./i18n";
+import { withSidNames } from "./sids";
 
 export interface Expect {
   op: string;
@@ -72,7 +73,7 @@ export const TAILORABLE = ["registry", "sysctl", "security_policy", "android"];
 /** The comparison of an expectation, in words with the value: "at least 14". */
 export function describeExpect(e: Expect | undefined): string {
   if (!e || typeof e !== "object") return "";
-  const list = (xs?: (string | number)[]) => (xs ?? []).join(", ");
+  const list = (xs?: (string | number)[]) => withSidNames((xs ?? []).join(", "));
   switch (e.op) {
     case "exists":
       return t("exists");
@@ -199,7 +200,7 @@ export function filterRules(p: Profile, f: RuleFilter): Rule[] {
     if (f.state === "off" && t?.enabled !== false) return false;
     if (f.state === "changed" && !t) return false;
     if (!words.length) return true;
-    const text = [r.id, r.title, r.reference ?? "", describeCheck(r.check), ...(r.references ?? []).map((x) => `${x.framework} ${x.id}`)].join(" ").toLowerCase();
+    const text = [r.id, r.title, r.reference ?? "", describeCheck(r.check), ...((r.check.expect as Expect | undefined)?.values ?? []), ...(r.references ?? []).map((x) => `${x.framework} ${x.id}`)].join(" ").toLowerCase();
     return words.every((w) => text.includes(w));
   });
 }
@@ -207,6 +208,8 @@ export function filterRules(p: Profile, f: RuleFilter): Rule[] {
 /** Parse what an admin typed as a new expected value, keeping the rule's comparison. */
 export function retypedExpect(old: Expect | undefined, typed: string): Expect | null {
   const s = typed.trim();
+  // Nobody is a list too: a user right given to no account.
+  if (old?.op === "set_equals" && !s) return { op: "set_equals", values: [] };
   if (!old || !s) return null;
   const n = Number(s);
   const num = s !== "" && Number.isInteger(n);

@@ -54,6 +54,12 @@ fn validators() -> &'static BTreeMap<&'static str, jsonschema::Validator> {
     })
 }
 
+/// Prepare the setting schemas in the background. It takes a moment, and the first policy that
+/// is published would otherwise hold a request thread for it.
+pub fn prepare_schemas() {
+    std::mem::drop(tokio::task::spawn_blocking(|| validators().len()));
+}
+
 /// Setting type names and their majors, for discovery and the console.
 pub fn setting_types() -> BTreeMap<String, Vec<u32>> {
     let mut m: BTreeMap<String, Vec<u32>> = BTreeMap::new();
@@ -780,6 +786,7 @@ pub async fn check_settings(
     crate::app_control::expand(st, id, &mut settings).await?;
     crate::updates::stamp_approvals(st, id, &mut settings).await?;
     crate::app_details::stamp(st, &mut settings).await?;
+    crate::user_copies::stamp(st, &mut settings).await?;
     // After the version code is filled in from the stored file.
     crate::app_force::settle(&mut settings);
     crate::app_arch::stamp(st, &mut settings).await?;
@@ -790,6 +797,7 @@ pub async fn check_settings(
     crate::user_sync_apps::stamp(st, &mut settings).await?;
     crate::ports::stamp(id, &mut settings);
     let mut problems = crate::cert_names::stamp(&mut settings);
+    problems.extend(crate::app_elevation::stamp(st, id, &mut settings).await?);
     problems.extend(crate::removal_tools::stamp(st, &mut settings).await?);
     problems.extend(crate::sso::device::stamp(st, &mut settings));
     problems.extend(helm);
@@ -921,11 +929,16 @@ async fn check_and_sign(
     actor: &str,
 ) -> ApiResult<PublishedVersion> {
     signer(st)?;
+    let held = crate::app_elevation::held(st, id).await?;
     let (settings, problems) = check_settings(st, id, settings).await?;
     if let Some(p) = problems.into_iter().next() {
         return Err(ApiError::BadRequest(p));
     }
-    sign_settings(st, tx, id, settings, actor).await
+    let signed = settings.clone();
+    let published = sign_settings(st, tx, id, settings, actor).await?;
+    // Apps that start as administrator without asking: who changed it and why.
+    crate::app_elevation::audit(st, tx, id, published.version, &held, &signed, actor).await?;
+    Ok(published)
 }
 
 /// The signing half of [`sign_policy_version`]: `settings` are signed exactly as given, without

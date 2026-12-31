@@ -1092,6 +1092,7 @@
   "Copyright": "著作権",
   "Copyright and attribution notice (NOTICE)": "著作権および帰属表示 (NOTICE)",
   "Core services": "コアサービス",
+  "Test only": "テストのみ",
   "Could not check": "検査できず",
   "Counted only": "カウントのみ",
   "Counter-based (HOTP)": "カウンター ベース (HOTP)",
@@ -6709,5 +6710,22 @@
   ],
   "Clock off by more than {n} second": [
     "時計が {n} 秒以上ずれている"
+  ],
+  "Download failing": "ダウンロード失敗",
+  "The newest version can't be downloaded from the feed: {error}. MyDM tries again every hour; it can't be approved before it downloads.": "最新バージョンをフィードからダウンロードできません: {error}。MyDM は 1 時間ごとに再試行します。ダウンロードされるまで承認できません。",
+  "Starts as administrator without asking: {files}": "確認なしで管理者として起動: {files}",
+  "Starts as administrator without asking": "確認なしで管理者として起動",
+  "Administrator rights": "管理者権限",
+  "Ask as usual": "通常どおり確認する",
+  "Start without asking": "確認なしで起動",
+  "Only Owners and Admins can change this (permission policy.app_elevation).": "変更できるのは Owner と Admin だけです (権限 policy.app_elevation)。",
+  "Reason: {reason}": "理由: {reason}",
+  "Start {name} as administrator without asking": "{name} を確認なしで管理者として起動",
+  "People who can use the app's Save or Open windows can replace system files and become administrator of the PC. Switch it on only for people you would trust with that. Windows' prompt stays for everything else.": "アプリの保存や開くウィンドウを使える人は、システム ファイルを置き換えて PC の管理者になれます。それを任せられる人にだけオンにしてください。それ以外には Windows の確認が残ります。",
+  "No device has reported signed programs of this app installed by MyDM yet. Install it on one device first.": "MyDM がインストールしたこのアプリの署名付きプログラムを報告したデバイスはまだありません。まず 1 台にインストールしてください。",
+  "Why this app starts as administrator, e.g. sensor readings for the hardware team": "このアプリを管理者として起動する理由 (例: ハードウェア チームのセンサー値)",
+  "I understand the risk of the app's file windows": "アプリのファイル ウィンドウの危険を理解しました",
+  "on {n} device": [
+    "{n} 台のデバイス"
   ]
 }

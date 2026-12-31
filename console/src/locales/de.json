@@ -1183,6 +1183,7 @@
   "Copyright": "Urheberrecht",
   "Copyright and attribution notice (NOTICE)": "Urheberrechts- und Namensnennungshinweis (NOTICE)",
   "Core services": "Kerndienste",
+  "Test only": "Nur Test",
   "Could not check": "Nicht prüfbar",
   "Counted only": "Nur gezählt",
   "Counter-based (HOTP)": "Zählerbasiert (HOTP)",
@@ -6995,5 +6996,23 @@
   "Clock off by more than {n} second": [
     "Uhr um mehr als {n} Sekunde falsch",
     "Uhr um mehr als {n} Sekunden falsch"
+  ],
+  "Download failing": "Download schlägt fehl",
+  "The newest version can't be downloaded from the feed: {error}. MyDM tries again every hour; it can't be approved before it downloads.": "Die neueste Version lässt sich nicht aus dem Feed herunterladen: {error}. MyDM versucht es jede Stunde erneut; vor dem Download kann sie nicht freigegeben werden.",
+  "Starts as administrator without asking: {files}": "Startet ohne Nachfrage als Administrator: {files}",
+  "Starts as administrator without asking": "Startet ohne Nachfrage als Administrator",
+  "Administrator rights": "Administratorrechte",
+  "Ask as usual": "Wie üblich nachfragen",
+  "Start without asking": "Ohne Nachfrage starten",
+  "Only Owners and Admins can change this (permission policy.app_elevation).": "Nur Owner und Admins können das ändern (Berechtigung policy.app_elevation).",
+  "Reason: {reason}": "Grund: {reason}",
+  "Start {name} as administrator without asking": "{name} ohne Nachfrage als Administrator starten",
+  "People who can use the app's Save or Open windows can replace system files and become administrator of the PC. Switch it on only for people you would trust with that. Windows' prompt stays for everything else.": "Wer die Fenster zum Speichern oder Öffnen der App nutzen kann, kann Systemdateien ersetzen und Administrator des PCs werden. Schalten Sie es nur für Personen ein, denen Sie das anvertrauen würden. Für alles andere bleibt die Nachfrage von Windows.",
+  "No device has reported signed programs of this app installed by MyDM yet. Install it on one device first.": "Noch kein Gerät hat signierte Programme dieser App gemeldet, die MyDM installiert hat. Installieren Sie sie zuerst auf einem Gerät.",
+  "Why this app starts as administrator, e.g. sensor readings for the hardware team": "Warum diese App als Administrator startet, z. B. Sensorwerte für das Hardware-Team",
+  "I understand the risk of the app's file windows": "Ich verstehe das Risiko der Dateifenster der App",
+  "on {n} device": [
+    "auf {n} Gerät",
+    "auf {n} Geräten"
   ]
 }

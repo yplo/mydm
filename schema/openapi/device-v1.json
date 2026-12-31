@@ -4882,6 +4882,10 @@
      },
      "report": {
       "$ref": "#/components/schemas/core.compliance.eval.Report"
+     },
+     "test_only": {
+      "type": "boolean",
+      "description": "Set by the server from the device's policy (whatever an agent sends is replaced): the profile runs in audit mode."
      }
     },
     "required": [

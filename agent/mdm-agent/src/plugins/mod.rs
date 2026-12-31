@@ -162,6 +162,7 @@ pub fn all() -> Vec<Box<dyn Plugin>> {
         Box::new(driver_packages::DriverPackages),
         Box::new(time::Time),
         Box::new(hosts_entries::HostsEntries),
+        Box::new(crate::app_elevation::AppElevation),
         Box::new(network::Network),
         Box::new(group_policy::GroupPolicy),
         Box::new(admin_templates::AdminTemplates),

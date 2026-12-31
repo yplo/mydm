@@ -1565,7 +1565,11 @@ picked it from), choose Enabled or Disabled, the computer or users where the pol
 as the template defines them (check boxes, numbers with their allowed range, drop-down lists, lists).
 **Show registry values** previews what the PC will get. Removing a policy from the list returns it to
 Not configured. Security Settings (password and lockout policy, user rights, audit policy, security
-options) are the setting **Security settings (Windows)**.
+options) are the setting **Security settings (Windows)**. For a user right, pick the accounts and
+groups under **Granted to** by name; the names are Windows' English ones, whatever language a PC uses.
+MyDM stores their SIDs, which are the same on every PC for Windows' own accounts and groups. For
+another account or a domain group, type its SID (`*S-1-5-21-…`). A local account has a different SID
+on each PC, so a right given to it that way only works on that one PC.
 
 ![Admin Templates](images/console-admx-templates.png)
 ![Administrative Templates in a policy](images/console-admx-policy.png)

@@ -31,6 +31,7 @@ and what users see on each platform while an app installs.
   - [One app on several platforms](#one-app-on-several-platforms)
   - [What an app needs](#what-an-app-needs)
   - [Installed for everyone or for one person](#installed-for-everyone-or-for-one-person)
+  - [Starting an app as administrator without asking](#starting-an-app-as-administrator-without-asking)
   - [Apps without an installer](#apps-without-an-installer)
   - [Windows app packages (MSIX)](#windows-app-packages-msix)
   - [Untracking an app](#untracking-an-app)
@@ -508,6 +509,28 @@ uninstalls copies of the same or an older version:
 
 A newer copy stays, and so does one whose uninstaller can't run without a window; the report says
 why. Turn the setting off for an app that people may install for themselves as well.
+
+### Starting an app as administrator without asking
+
+Hardware tools such as CPU-Z and HWMonitor ask for administrator rights every time they start, because
+they load a driver to read the sensors. For an app MyDM installs for everyone on Windows 10 and 11, a
+policy can let them start with administrator rights for people who are standard users, without Windows'
+prompt ([design](design/app-elevation.md)).
+
+1. In the policy, open the app's row with **Change**.
+2. Under **Administrator rights**, choose **Start without asking**. Only Owners and Admins can.
+3. Tick the program files (devices that have the app report them, with their signature), read the
+   warning, tick that you understand it, and write the reason. **Publish** the policy.
+
+The row then carries a shield. People open the app as always. MyDM's agent checks, at every start, that
+the program and every program in its folder are exactly those it installed, that the signature is the one
+you saw, and that only administrators can change them; otherwise Windows' prompt appears as before. Each
+start and each refusal is in the audit log. The person stays a standard user, and only that program gets
+the rights: it can't start other programs.
+
+**The risk:** anyone who can use the app's Save or Open windows can replace files anywhere, also Windows'
+own, and so become administrator of that PC. Switch it on only for people you would trust with that.
+Command prompts, installers, browsers, editors, file managers and remote control tools can't be chosen.
 
 ### Apps without an installer
 

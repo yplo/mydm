@@ -221,7 +221,7 @@ pub struct ComplianceResults {
     total: Option<i64>,
 }
 
-/// `GET /api/v1/compliance/results`: latest result per device and setting; with `device_id` and
+/// `GET /api/v1/compliance/results`: latest result per device and profile; with `device_id` and
 /// `setting_id` also every rule's result (optionally one `outcome`).
 pub async fn results(
     State(st): State<AppState>,
@@ -243,6 +243,7 @@ pub async fn results(
         profile_id: q.profile_id.as_deref(),
         state: q.state.as_deref(),
         platform,
+        every_setting: q.setting_id.is_some(),
     };
     let items = db::devices(&st.pool, st.tenant_id, groups.as_deref(), filter, limit).await?;
     let total = match q.device_id {
@@ -273,6 +274,36 @@ pub async fn results(
         rules,
         total,
     }))
+}
+
+#[derive(Deserialize)]
+pub struct HistoryQuery {
+    device_id: Uuid,
+    profile_id: String,
+    /// At most this many entries, newest first (default 20, at most 200).
+    #[serde(default)]
+    limit: Option<i64>,
+}
+
+/// `GET /api/v1/compliance/history`: one profile's results on one device over time, newest first.
+/// An entry is written when a result changes, so equal tests in between aren't listed.
+pub async fn history(
+    State(st): State<AppState>,
+    Query(q): Query<HistoryQuery>,
+) -> ApiResult<Json<Items<db::HistoryEntry>>> {
+    check_len("profile_id", Some(&q.profile_id), 200)?;
+    let device = mdm_db::devices::get(&st.pool, st.tenant_id, q.device_id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    // A device outside the caller's groups is not there for them.
+    if let Some(groups) = caller_groups() {
+        if !device.device_group_id.is_some_and(|g| groups.contains(&g)) {
+            return Err(ApiError::NotFound);
+        }
+    }
+    let limit = q.limit.unwrap_or(20).clamp(1, 200);
+    let items = db::history(&st.pool, st.tenant_id, q.device_id, &q.profile_id, limit).await?;
+    Ok(Json(Items { items }))
 }
 
 #[derive(Deserialize)]

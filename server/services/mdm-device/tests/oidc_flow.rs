@@ -54,6 +54,8 @@ struct Idp {
     no_client_tokens: Arc<Mutex<bool>>,
     /// What the discovery document says about signing algorithms, if anything.
     signing_algs: Arc<Mutex<Option<Value>>>,
+    /// The client secrets the app registration has; several while one replaces another.
+    secrets: Arc<Mutex<Vec<String>>>,
     /// `jti` of every assertion seen, and the assertions themselves.
     seen: Arc<Mutex<Vec<(String, String)>>>,
 }
@@ -128,6 +130,11 @@ fn refused(why: &str) -> (StatusCode, Json<Value>) {
     )
 }
 
+fn secret_ok(idp: &Idp, f: &HashMap<String, String>) -> bool {
+    let known = idp.secrets.lock().unwrap();
+    f.get("client_secret").is_some_and(|s| known.contains(s))
+}
+
 async fn token_endpoint(
     State(idp): State<Idp>,
     Form(f): Form<HashMap<String, String>>,
@@ -150,7 +157,7 @@ async fn token_endpoint(
     if client_token {
         // Client credentials for Microsoft Graph: secret and Graph scope required.
         let ok = f.get("client_id").map(String::as_str) == Some("mydm-console")
-            && (certificate || f.get("client_secret").map(String::as_str) == Some("s3cret"))
+            && (certificate || secret_ok(&idp, &f))
             && (f.get("scope") == Some(&format!("{}/graph/.default", idp.issuer))
                 || (certificate && !*idp.entra.lock().unwrap()));
         return if ok {
@@ -176,8 +183,11 @@ async fn token_endpoint(
     );
     if got != challenge
         || f["client_id"] != "mydm-console"
-        || f.get("client_secret").map(String::as_str)
-            != (!certificate && !*idp.public_client.lock().unwrap()).then_some("s3cret")
+        || if certificate || *idp.public_client.lock().unwrap() {
+            f.contains_key("client_secret")
+        } else {
+            !secret_ok(&idp, &f)
+        }
     {
         return (
             StatusCode::BAD_REQUEST,
@@ -271,6 +281,7 @@ async fn start_idp() -> Idp {
         entra: Arc::default(),
         no_client_tokens: Arc::default(),
         signing_algs: Arc::default(),
+        secrets: Arc::new(Mutex::new(vec!["s3cret".into()])),
         seen: Arc::default(),
     };
     let i2 = idp.clone();
@@ -1165,4 +1176,52 @@ async fn a_waiting_switch_keeps_to_its_tested_key(opts: PgPoolOptions, connect: 
     let (s, v) = approve(&v["request"]).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(auth().await, "private_key_jwt");
+}
+
+/// The client secret rolls the way providers do it: a second secret there, then here, then the
+/// first one is deleted. Saving other fields keeps the stored one.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn the_client_secret_is_replaced(opts: PgPoolOptions, connect: PgConnectOptions) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let idp = start_idp().await;
+    *idp.groups.lock().unwrap() = vec!["mdm-admins".into()];
+    let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
+    let app = mdm_api::router(
+        mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()]).with_kek(kek),
+    );
+    let save = |secret: Option<&'static str>| {
+        let mut body = json!({"issuer": idp.issuer, "client_id": "mydm-console",
+            "redirect_uri": "https://mdm.lan/api/v1/auth/oidc/callback",
+            "role_mappings": [{"group": "mdm-admins", "role": "admin"}]});
+        if let Some(s) = secret {
+            body["client_secret"] = s.into();
+        }
+        let app = &app;
+        async move {
+            let (s, v, _) = call(app, Method::PUT, "/api/v1/oidc", Some(ADMIN), Some(body)).await;
+            assert_eq!(s, StatusCode::OK, "{v}");
+        }
+    };
+    let signed_in = || async {
+        let back = sign_in(&app, &idp).await;
+        back.starts_with("/#/auth/")
+    };
+    save(Some("s3cret")).await;
+    assert!(signed_in().await);
+    idp.secrets.lock().unwrap().push("s3cret-2".into());
+    assert!(signed_in().await);
+    save(Some("s3cret-2")).await;
+    idp.secrets.lock().unwrap().remove(0);
+    assert!(signed_in().await);
+    save(None).await;
+    assert!(signed_in().await);
+    // Deleted before the server knew the next one: nobody gets in, until it does.
+    *idp.secrets.lock().unwrap() = vec!["s3cret-3".into()];
+    assert!(!signed_in().await);
+    save(Some("s3cret-3")).await;
+    assert!(signed_in().await);
 }

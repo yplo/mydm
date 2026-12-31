@@ -30,7 +30,7 @@ pub const POLICY_REPORT: &str = "";
 ///   has a result somewhere in the tenant (an Android phone never counts against a Windows
 ///   profile).
 pub async fn record(pool: &PgPool, tenant_id: Uuid, day: NaiveDate) -> sqlx::Result<u64> {
-    let r = sqlx::query(
+    let r = sqlx::query(&format!(
         "WITH live AS (
              SELECT id, device_group_id AS g, platform, compliance FROM devices
               WHERE tenant_id = $1 AND status <> 'retired'),
@@ -44,7 +44,7 @@ pub async fn record(pool: &PgPool, tenant_id: Uuid, day: NaiveDate) -> sqlx::Res
          results AS (
              SELECT c.device_id, c.profile_id, c.state, l.platform
                FROM device_compliance c JOIN live l ON l.id = c.device_id
-              WHERE c.tenant_id = $1),
+              WHERE c.tenant_id = $1 AND {one}),
          profiles AS (SELECT DISTINCT platform, profile_id FROM results),
          per_profile AS (
              SELECT l.g, l.platform, p.profile_id,
@@ -60,7 +60,8 @@ pub async fn record(pool: &PgPool, tenant_id: Uuid, day: NaiveDate) -> sqlx::Res
          SELECT $1, $2, g, platform, profile_id, devices, compliant, non_compliant, not_reporting
            FROM (SELECT * FROM policy UNION ALL SELECT * FROM per_profile) x
          ON CONFLICT DO NOTHING",
-    )
+        one = crate::compliance::ONE_PER_PROFILE
+    ))
     .bind(tenant_id)
     .bind(day)
     .execute(pool)

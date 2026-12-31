@@ -409,21 +409,21 @@ Every key class of the inventory with the automated test that rotates it while d
 | `role:policy/ml-dsa-65` | Policy key, ML-DSA partner | Routine and emergency | `server/services/mdm-device/tests/key_drill_flow.rs::signing_keys_roll_past_an_offline_device`, `server/services/mdm-device/tests/key_drill_flow.rs::leaked_signing_keys_are_replaced_at_once`; first introduction: `server/services/mdm-device/tests/dual_signing_flow.rs::dual_signed_policies_reach_the_device` |
 | `role:command` | Command key | Routine and emergency, with open commands and forged ones | `server/services/mdm-device/tests/key_drill_flow.rs::signing_keys_roll_past_an_offline_device`, `server/services/mdm-device/tests/key_drill_flow.rs::leaked_signing_keys_are_replaced_at_once`, `server/services/mdm-device/tests/key_drill_flow.rs::forged_rows_are_not_signed_again` |
 | `role:command/ml-dsa-65` | Command key, ML-DSA partner | Routine and emergency | `server/services/mdm-device/tests/key_drill_flow.rs::signing_keys_roll_past_an_offline_device`, `server/services/mdm-device/tests/key_drill_flow.rs::leaked_signing_keys_are_replaced_at_once` |
-| `role:publisher` | Publisher key in the key manifest (automatic agent releases) | Registered, revoked and refused, not yet replaced by a second one | No test yet |
-| `role:release` | Release key (offline) | Releases are checked with one key only | No test yet |
-| `role:release/ml-dsa-65` | Release key, ML-DSA partner | | No test yet |
+| `role:publisher` | Publisher key in the key manifest (automatic agent releases) | A second one beside the first, then the first revoked | `server/services/mdm-device/tests/key_drill_flow.rs::publisher_keys_roll` |
+| `role:release` | Release key (offline) | Routine with an overlap, then an emergency; the server and the device refuse releases of the old key | `server/services/mdm-device/tests/key_drill_flow.rs::release_keys_roll` |
+| `role:release/ml-dsa-65` | Release key, ML-DSA partner | Together with the Ed25519 key | `server/services/mdm-device/tests/key_drill_flow.rs::release_keys_roll` |
 | `role:vault` | Credential vault key (X25519) | Stored passwords re-sealed; an offline device seals to the old key until it is retired | `server/services/mdm-device/tests/key_drill_flow.rs::vault_key_rolls_and_versions_are_resealed` |
 | `secret_keys:kek` | Key-encryption key (`MDM_KEK`) | Old and new side by side, new keys under the new one; one item of every kind moves to the new one, then the old one is removed; damaged items, a second instance, a concurrent change, a key removed too early | `server/services/mdm-device/tests/key_drill_flow.rs::key_encryption_keys_work_side_by_side`, `server/services/mdm-device/tests/key_drill_flow.rs::the_old_key_encryption_key_can_be_removed`, `server/services/mdm-device/tests/key_drill_flow.rs::a_key_encryption_key_that_is_still_needed`, `server/crates/mdm-db/tests/sealed_columns.rs::every_sealed_column_is_listed`, `server/services/mdm-device/tests/settings_flow.rs::server_settings`, `server/crates/mdm-signer/src/lib.rs::kek_roundtrip_and_roll` |
 | `secret_keys:data` | Versioned data keys | Planned; secrets are sealed under the KEK itself | No test yet |
 | `secret_keys:saml_sp` | SAML service provider key | Next, activate, retire | `server/services/mdm-device/tests/saml_flow.rs::saml_sign_in` |
-| `secret_keys:sso_oidc` | SSO token signing keys | Next key published but not usable early, emergency replacement; the routine switch after 7 days: no test yet | `server/services/mdm-device/tests/sso_flow.rs::sso_provider` |
+| `secret_keys:sso_oidc` | SSO token signing keys | The next key published 7 days before it signs, old tokens still checked, the old key retired; emergency replacement | `server/services/mdm-device/tests/sso_flow.rs::signing_key_and_client_secret_roll`, `server/services/mdm-device/tests/sso_flow.rs::sso_provider` |
 | `secret_keys:oidc_client` | Client key at the OpenID Connect provider | Next, activate, retire | `server/services/mdm-device/tests/oidc_flow.rs::client_certificate_sign_in` |
 | `signing_certs:code_signing` | Code-signing certificate for uploads | Renewed, the old one revoked | `server/services/mdm-device/tests/codesign_flow.rs::unsigned_uploads_are_signed_and_time_stamped` |
 | `signing_certs:timestamping` | Time-stamping certificate | Replaced by hand, then with its CA | `server/services/mdm-device/tests/ca_rotation_flow.rs::the_code_signing_ca_is_replaced` |
 | `ca:root` | Root CA | Two rotations with an agent that was offline, one after a leak | `agent/mdm-agent/tests/root_rotation.rs::a_root_is_replaced_without_losing_a_device`, `server/services/mdm-device/tests/pki_flow.rs::a_second_admin_switches_the_root` |
 | `ca:device_identity` | Device identity CA | Replaced, then the old one revoked | `server/services/mdm-device/tests/pki_flow.rs::withdrawing_a_ca` |
 | `ca:server_tls` | Server TLS CA | Replaced and revoked; agents refuse the leaked one | `agent/mdm-agent/tests/root_rotation.rs::a_leaked_server_intermediate_is_refused` |
-| `ca:network` | Network (802.1X) CA | | No test yet |
+| `ca:network` | Network (802.1X) CA | Replaced, then the old one revoked as leaked, with a phone that hadn't renewed | `server/services/mdm-device/tests/network_cert_flow.rs::the_network_ca_is_replaced` |
 | `ca:edge` | Edge CA | Replaced, then the old one revoked as leaked, with an edge that hadn't renewed | `server/services/mdm-device/tests/ca_rotation_flow.rs::the_edge_ca_is_replaced` |
 | `ca:staging` | Staging CA | The same for staging machines | `server/services/mdm-device/tests/ca_rotation_flow.rs::the_staging_ca_is_replaced` |
 | `ca:code_signing` | Code-signing CA | Replaced, then the old one revoked as leaked | `server/services/mdm-device/tests/ca_rotation_flow.rs::the_code_signing_ca_is_replaced`, `server/services/mdm-device/tests/ca_rotation_flow.rs::a_revoked_code_signing_ca_leaves_the_devices` |
@@ -438,14 +438,14 @@ Every key class of the inventory with the automated test that rotates it while d
 | `other:feed_credential` | App feed credentials and the feed-credential key | | `server/services/mdm-staging/tests/app_updates_flow.rs::feed_quarantine_approval_and_rollout` |
 | `other:virustotal_key` | VirusTotal API key | | `server/crates/mdm-feeds/tests/scan.rs::virustotal_lookups_roll_keys_and_submit_urls` |
 | `other:agent_index_key` | Publisher's agent index key | Two pinned at once | `server/crates/mdm-core/src/updates.rs::two_pinned_keys_while_the_publisher_key_rolls` |
-| `other:agent_index_key/ml-dsa-65` | Its ML-DSA-65 partner | Second signature mandatory once pinned; a rotation of the key: no test yet | `server/crates/mdm-core/src/updates.rs::pinned_ml_dsa_key_makes_the_second_signature_mandatory` |
+| `other:agent_index_key/ml-dsa-65` | Its ML-DSA-65 partner | Two pinned at once, then the new one alone | `server/services/mdm-staging/tests/agent_packages.rs::index_needs_the_ml_dsa_signature_once_its_key_is_pinned` |
 | `other:proxy_key` | Reverse proxy key | Two valid at once | `server/crates/mdm-http/src/proxy_cert.rs::believed_only_from_the_proxy_with_a_key` |
 | `other:backup_key` | Backup encryption key | Two recipients at once | `server/crates/mdm-backup/src/lib.rs::writes_checks_and_restores_a_backup` |
 | `other:admin_token` | Bootstrap admin token | Two valid at once | `server/services/mdm-device/tests/flow.rs::admin_token_rolls_with_overlap` |
 | `other:emergency_password` | Emergency account password | | `server/services/mdm-device/tests/break_glass_flow.rs::emergency_account` |
-| `other:diagnostics_key` | Diagnostics keys | Used with one key only | No test yet |
-| `other:sso_client_secret` | Client secrets of SSO apps | | No test yet |
-| `other:oidc_client_secret` | Client secret at the identity provider | | No test yet |
+| `other:diagnostics_key` | Diagnostics keys | Two valid at once | `server/services/mdm-device/tests/quiet_flow.rs::diagnostics_keys_roll` |
+| `other:sso_client_secret` | Client secrets of SSO apps | Two valid at once, then the old one revoked | `server/services/mdm-device/tests/sso_flow.rs::signing_key_and_client_secret_roll` |
+| `other:oidc_client_secret` | Client secret at the identity provider | Replaced while the provider takes both; a secret deleted there too early | `server/services/mdm-device/tests/oidc_flow.rs::the_client_secret_is_replaced` |
 <!-- key-drill:end -->
 
 ### Gaps the drill found

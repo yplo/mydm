@@ -74,7 +74,7 @@ Security reviews the owner still owes on code already on main (flagged in commit
 | User sign-in and kiosks | on main | Linux multi-app kiosk (needs a MyDM launcher), `remove_on_unassign`; kiosk fields the agent doesn't act on yet (`docs/KIOSK.md` "What is not done yet"): `idle_reset_minutes`, the Windows restrictions one by one (only `removable_storage`), the Linux restrictions other than removable media and SysRq, a MyDM-made Windows kiosk account without automatic sign-in, a fallback shell on Windows Home |
 | Agent UI and temporary admin: deferred hardening | on main | A report of admin changes made during a grant (agent side), per-caller socket rate limits |
 | Built-in WSUS endpoint (phase 14) | on main | Removing updates without an uninstall behaviour through the agent with DISM, optional updates on a real client, published apps (publishing certificate), MS-WSUSSS, `mdm-updates` as its own service |
-| Releases on GitHub | `v26.12.31` (31 Dec 2026) | **The release MSIs are unsigned**: signing through Azure Artifact Signing or SignPath is on main; the owner opens an account with one of them and adds its variables and secret (docs/design/key-inventory-and-rotation.md "Signing the Windows agent"). Until then the setting **Allow an unsigned Windows agent** lets enrollment go on. Not yet tried: the host updater `deploy/mdm-host-update.sh` against a real image digest |
+| Releases on GitHub | `v27.1.1` (1 Jan 2027) | **The release MSIs are unsigned**: signing through Azure Artifact Signing or SignPath is on main; the owner opens an account with one of them and adds its variables and secret (docs/design/key-inventory-and-rotation.md "Signing the Windows agent"). Until then the setting **Allow an unsigned Windows agent** lets enrollment go on. Not yet tried: the host updater `deploy/mdm-host-update.sh` against a real image digest |
 | Windows GitLab runner (job `store-windows`) | working since 3 Dec 2026 | Check that the next main pipeline's `agent-packages-windows` MSIs contain the `store` folder; the owner updates GitLab Runner on the VM from 18.10.0 to 19.0.x; set `WINDOWS_RUNNER` to `0` if the runner goes offline for long |
 | Time service and wrong clocks (contract §84) | on main: `mdm-device` answers NTP with `MDM_NTP_LISTEN`, `desktop.hosts_entries@1`, the clock tile on the home page and the `clock` filter of the device list | A lab run on a Windows and a Linux VM: time from MyDM, the hosts entries following MyDM's address, and a device with a wrong clock counted on the home page |
 | Install all updates in the App Store (contract §85, 31 Dec 2026) | on main in every store; lab runs passed 31 Dec 2026 with the real agents: Windows 11 (`server/deploy/lab-win-store-update-all-test.py`, MSI 26.12.31, the WinUI 3 store; finished by hand after the script's start of the store failed, since fixed) and the Android emulator 10/10 (`android/scripts/store-update-all-emulator-test.py`) | A Linux run (GNOME, KDE, Xfce), the WinUI 3 picture in dark mode, a full scripted Windows run, the web store tried in a browser, and the owner's review of the local socket and web store calls. Android: Refresh says "Nothing new" right above a waiting update the round before brought |
@@ -151,10 +151,8 @@ The open work items of each phase of [`PLAN.md`](PLAN.md); remove one when it is
 - [ ] AI-run security review, every finding reviewed by a person: signing and keys, mTLS and pinning, the recovery endpoint, RBAC and approvals, tenant isolation, offline codes, secret storage, the supervisor and service sockets, eBPF programs, USB and compliance engines, upgrade bundles
 - [ ] External penetration test; all high findings fixed
 - [ ] Drills left: the key drill on a real installation, backup and point-in-time restore with `mark-restored` and an agent that holds newer numbers, an agent two releases old falling back to older API versions, expired-certificate recovery
-- [ ] Rotation tests for the key classes marked "No test yet" in the drill table of `docs/design/key-inventory-and-rotation.md` (release key, network CA and others)
 - [ ] Agents walk down to a lower device API version on 404, 410 or 426 (`mdm_core::versions::fallback_order` isn't used by them yet); must be in released agents before a device API v2
 - [ ] Load test on a three-node pool, once phase 10 has one (one node: every limit met with 20,000 devices, 29 Dec 2026, [figures](docs/design/scalability-device-side-decisions-queues-and-server-pools.md#build-spec-load-test-with-simulated-devices); a run holds the build lock for 60 to 90 minutes)
-- [ ] Device API in a rush: `device_gate` asks the database who the device is before it checks for a free slot, so requests that will be turned away wait up to 28 s for a pool connection (load test, 28 Dec 2026). Turn them away first (security path: the device API's sign-in)
 - [ ] Real-hardware check of everything the emulator and VMs can't prove (list in Working rules)
 - [ ] Full pilot: 10–20 devices across all platforms and modes for 2 weeks
 
@@ -174,7 +172,6 @@ The open work items of each phase of [`PLAN.md`](PLAN.md); remove one when it is
 - [ ] Per-tenant OIDC, LDAP, branding, enrollment addresses, MQTT prefixes, Headscale instances and RADIUS realms
 - [ ] Shared catalogs, templates, update catalog and mirrors with per-tenant approvals
 - [ ] Quotas, per-tenant job queues, usage reporting API
-- [ ] Cross-tenant isolation tests for `/staging/v1`, `/edge/v1`, `/sso`, the built-in WSUS endpoint and network boot, which the OpenAPI documents don't list
 - [ ] Exit test: two tenants each enroll devices, push apps and publish policies; every cross-tenant test fails as it should; deleting one tenant leaves the other untouched.
 
 ### Phase 12 — File sync (about 3 weeks; after go-live, or before it if SMB shares aren't an option)
@@ -445,7 +442,6 @@ Design: [`docs/design/identity-sso-and-sign-in-security.md`](docs/design/identit
 ### Server
 
 - [ ] Requests that hold a database connection or transaction while they ask the pool for another (AGENTS.md "One connection per request"): fixed 26 Dec 2026 for the console's reads and the device sync; the ones left are changes made one at a time by an admin (`app_discovery.rs` `add_app_setting`, `apps.rs` `add_to_policy`, `app_removal.rs`, `pki.rs`, `password_resets.rs`, `vault.rs`), background rounds, `plan_rollout`, and on the device API `vault.rs` escrow, `admin_access.rs` report, `sso.rs` factor and `boot.rs`. Consider a check in CI that finds new ones.
-- [ ] Prepare the setting schemas at the server's start: today the first policy publish does it on a request thread (`validators()` in `mdm-api/src/policy.rs`; 0.1 to 0.4 s in a release build, over 2 s in a debug build, when the health check fails for a moment; found 28 Dec 2026)
 - [ ] Mandatory mTLS
 - [ ] Two-admin approval of key operations: a console screenshot for the guide, and SSO, SAML and code-signing keys, which it doesn't cover
 - [ ] Other four-eyes approvals
@@ -467,7 +463,9 @@ Design: [`docs/design/identity-sso-and-sign-in-security.md`](docs/design/identit
 
 ## 6. Asked for, not started
 
-Nothing waiting: a new ask goes here as a checkbox until it gets a phase, a backlog line or a branch.
+A new ask goes here as a checkbox until it gets a phase, a backlog line or a branch.
+
+- [ ] Policies that set up network printers on devices (owner, 1 Jan 2027). Nothing sets up printers today; the preference replacement for printers under Phase 5 (Windows group policy without a domain) is the Windows part of it. Spec first: which platforms, how a printer is named (address, print server share, IPP), and where its driver comes from
 
 ## 7. Merge hazards
 

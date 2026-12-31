@@ -14,6 +14,7 @@ use mdm_core::android_privacy;
 use mdm_core::compliance::setting::{
     is_profile_setting, trim_report, ComplianceSetting, ResultsRequest, ResultsResponse, MAX_RULES,
 };
+use mdm_core::compliance::ProfileState;
 use mdm_db::devices;
 use mdm_http::{ApiError, ApiResult};
 use sha2::{Digest, Sha256};
@@ -52,6 +53,10 @@ pub async fn results(
     }
     trim_report(&mut r.report);
     strip_personal(&st, &dev, &mut r).await?;
+    r.test_only = r.report.state == ProfileState::NonCompliant
+        && crate::audit_only::of_device(&st, &dev)
+            .await?
+            .contains(&r.setting_id);
     let kind = mdm_db::ingest::Kind::ComplianceResults;
     if let ingest::Admit::Now(mut tx) =
         ingest::admit(&st, &dev, kind, Some(&r.setting_id), &r, false).await?
@@ -115,6 +120,7 @@ pub async fn apply_results(
         &r.setting_id,
         &r.report,
         &digest,
+        r.test_only,
     )
     .await?;
     Ok(())

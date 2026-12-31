@@ -969,3 +969,45 @@ async fn injected_proxy_headers_get_the_quiet_answer(
     assert_eq!(r.status, StatusCode::NOT_FOUND);
     assert_eq!(r.headers["mdm-quiet"], "drop");
 }
+
+/// A diagnostics key rolls through a restart with both keys, then one with the new key only.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn diagnostics_keys_roll(opts: PgPoolOptions, connect: PgConnectOptions) {
+    const NEXT: &str = "diagnostics-key-next-0123456789abcdef0123456789";
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    // Whether each key turns the bare 404 into the normal 401.
+    let works = |keys: &'static [&'static str]| {
+        let pool = pool.clone();
+        async move {
+            let app = mdm_api::router(
+                mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+                    .with_shield(
+                        Shield::new(pool, DEFAULT_TENANT_ID)
+                            .with_diagnostic_keys(keys)
+                            .with_trusted(mdm_http::guard::TrustedProxies::default()),
+                    ),
+            );
+            let mut out = vec![];
+            for key in [DIAG, NEXT] {
+                let r = send(
+                    &app,
+                    Method::GET,
+                    "/api/v1/devices",
+                    Some("127.0.0.1:9"),
+                    &[(DIAGNOSTICS_HEADER, key)],
+                    None,
+                )
+                .await;
+                assert!(r.is_bare_404() || r.status == StatusCode::UNAUTHORIZED);
+                out.push(!r.is_bare_404());
+            }
+            out
+        }
+    };
+    assert_eq!(works(&[DIAG]).await, [true, false]);
+    assert_eq!(works(&[DIAG, NEXT]).await, [true, true]);
+    assert_eq!(works(&[NEXT]).await, [false, true]);
+}

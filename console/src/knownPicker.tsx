@@ -9,7 +9,8 @@ import { useEffect, useMemo, useState } from "react";
 import { api, type Device } from "./api";
 import { feedPackage } from "./feedPackage";
 import { t, tn } from "./i18n";
-import { MultiPicker, Picker, type Choice } from "./picker";
+import { choiceOf, MultiPicker, Picker, type Choice } from "./picker";
+import { isSid, sidChoices, sidName } from "./sids";
 
 export type PickSource =
   | "device_group"
@@ -22,7 +23,8 @@ export type PickSource =
   | "windows_program"
   | "windows_product"
   | "sync_app"
-  | "compliance_profile";
+  | "compliance_profile"
+  | "windows_sid";
 
 interface Source {
   load: (q: string) => Promise<Choice[]>;
@@ -32,6 +34,10 @@ interface Source {
   other?: boolean;
   /** A value outside the list that is right all the same (an older name of a time zone). */
   valid?: (v: string) => boolean;
+  /** What a typed value outside the list must look like, where not any text will do. */
+  accepts?: (v: string) => boolean;
+  /** What a stored value outside the list is called, if that can be told from the value. */
+  named?: (v: string) => string | undefined;
 }
 
 interface Named {
@@ -46,6 +52,16 @@ const byLabel = (a: Choice, b: Choice) => a.label.localeCompare(b.label);
 export function once(choices: Choice[]): Choice[] {
   const seen = new Set<string>();
   return choices.filter((c) => c.value !== "" && !seen.has(c.value) && seen.add(c.value));
+}
+
+/** The choices, with one for every stored value outside the list that has a name of its own. */
+export function withNamed(choices: Choice[] | null, value: string[], named?: (v: string) => string | undefined): Choice[] | null {
+  if (!choices || !named) return choices;
+  const more = value.flatMap((v) => {
+    const label = choiceOf(choices, v) ? undefined : named(v);
+    return label ? [{ value: v, label }] : [];
+  });
+  return [...choices, ...more];
 }
 
 /** "GMT+8" for a zone now, or null when the browser doesn't know the zone. */
@@ -129,6 +145,8 @@ const SOURCES: Record<PickSource, Source> = {
     other: true,
     load: async () => once((await api.get<{ profiles: { profile_id: string; platform?: string }[] }>("/compliance/summary")).profiles.map((p) => ({ value: p.profile_id, label: p.profile_id, platform: p.platform }))),
   },
+  // Accounts and groups of Windows user rights: stored as SIDs, shown by name.
+  windows_sid: { load: async () => sidChoices(), other: true, accepts: isSid, named: sidName },
 };
 
 export const isPickSource = (s: unknown): s is PickSource => typeof s === "string" && s in SOURCES;
@@ -155,7 +173,7 @@ function useChoices(name: PickSource) {
       clearTimeout(timer);
     };
   }, [source, asked]);
-  return { choices, failed, onSearch: source.search ? setQ : undefined, other: source.other || failed, valid: source.valid };
+  return { choices, failed, onSearch: source.search ? setQ : undefined, other: source.other || failed, valid: source.valid, accepts: source.accepts, named: source.named };
 }
 
 interface Props {
@@ -168,14 +186,14 @@ interface Props {
 }
 
 export function KnownPicker({ source, value, onChange, ...rest }: Props & { value: string; onChange: (v: string, label?: string) => void }) {
-  const { valid, failed, choices, ...known } = useChoices(source);
+  const { valid, failed, choices, accepts: _, named: __, ...known } = useChoices(source);
   const all = useMemo(() => (choices && value && valid?.(value) && !choices.some((c) => c.value === value) ? [{ value, label: value }, ...choices] : choices), [choices, value, valid]);
   return <Picker {...rest} {...known} choices={all} value={value} onChange={onChange} />;
 }
 
 export function KnownMultiPicker({ source, value, onChange, ...rest }: Props & { value: string[]; onChange: (v: string[]) => void }) {
-  const { valid: _, failed: __, ...known } = useChoices(source);
-  return <MultiPicker {...rest} {...known} value={value} onChange={onChange} />;
+  const { valid: _, failed: __, named, choices, ...known } = useChoices(source);
+  return <MultiPicker {...rest} {...known} choices={withNamed(choices, value, named)} value={value} onChange={onChange} />;
 }
 
 /** An account on one device: those it reports, or any other name (a domain account that never signed in). */

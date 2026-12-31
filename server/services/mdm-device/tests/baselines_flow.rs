@@ -203,7 +203,11 @@ async fn baseline_import_to_policy(opts: PgPoolOptions, connect: PgConnectOption
         .as_array()
         .unwrap()
         .iter()
-        .find(|s| s["id"] == "ms-admin-templates")
+        .find(|s| {
+            s["id"]
+                .as_str()
+                .is_some_and(|i| i.starts_with("ms-admin-templates-"))
+        })
         .unwrap()
         .clone();
     assert_eq!(

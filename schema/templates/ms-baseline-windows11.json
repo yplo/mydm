@@ -1,6 +1,6 @@
 {
   "category": "Security",
-  "description": "Microsoft's security baseline for Windows 11 26H2, as published in the Security Compliance Toolkit (Windows 11 v26H2 Security Baseline v2: MSFT Windows 11 26H2 - Computer, MSFT Windows 11 26H2 - User, MSFT Windows 11 26H2 - Domain Security, MSFT Windows 11 26H2 - Defender Antivirus, MSFT Windows 11 26H2 - Credential Guard, DeltaForNonDomainJoined (PCs that are not domain members)). 278 settings are tested and reported on the Compliance page: 274 enforced by the settings of this policy, 4 report-only (MyDM has no setting for them; set them by hand or with your own tools); 2 per-user values are enforced without a test. 1 item of the baseline can't be set or tested by MyDM and is left out. Rule titles and checks are MyDM's own; each rule names the baseline release and the setting it comes from. Not published or endorsed by Microsoft. A baseline can lock people or services out: assign it to a test group first, and turn rules off with tailoring where your site needs them. To follow a newer release before MyDM updates this template, import Microsoft's baseline on the Compliance page.",
+  "description": "Microsoft's security baseline for Windows 11 26H2, as published in the Security Compliance Toolkit (Windows 11 v26H2 Security Baseline v2: MSFT Windows 11 26H2 - Computer, MSFT Windows 11 26H2 - User, MSFT Windows 11 26H2 - Domain Security, MSFT Windows 11 26H2 - Defender Antivirus, MSFT Windows 11 26H2 - Credential Guard, DeltaForNonDomainJoined (PCs that are not domain members)). 278 settings are tested and reported on the Compliance page: 278 enforced by the settings of this policy, 0 report-only (MyDM has no setting for them; set them by hand or with your own tools); 2 per-user values are enforced without a test. 1 item of the baseline can't be set or tested by MyDM and is left out. Rule titles and checks are MyDM's own; each rule names the baseline release and the setting it comes from. Not published or endorsed by Microsoft. A baseline can lock people or services out: assign it to a test group first, and turn rules off with tailoring where your site needs them. To follow a newer release before MyDM updates this template, import Microsoft's baseline on the Compliance page.",
   "id": "ms-baseline-windows11",
   "name": "Microsoft security baseline: Windows 11 26H2",
   "platforms": [
@@ -8,7 +8,7 @@
   ],
   "settings": [
     {
-      "id": "ms-security",
+      "id": "ms-security-windows11",
       "type": "windows.security_policy@1",
       "value": {
         "account": {
@@ -440,7 +440,7 @@
       }
     },
     {
-      "id": "ms-admin-templates",
+      "id": "ms-admin-templates-windows11",
       "type": "windows.group_policy@1",
       "value": {
         "values": [
@@ -1571,7 +1571,7 @@
       }
     },
     {
-      "id": "ms-user",
+      "id": "ms-user-windows11",
       "type": "windows.group_policy@1",
       "value": {
         "scope": "users",
@@ -1592,7 +1592,43 @@
       }
     },
     {
-      "id": "ms-baseline",
+      "id": "xblauthmanager",
+      "type": "windows.service@1",
+      "value": {
+        "name": "XblAuthManager",
+        "startup": "disabled",
+        "state": "stopped"
+      }
+    },
+    {
+      "id": "xblgamesave",
+      "type": "windows.service@1",
+      "value": {
+        "name": "XblGameSave",
+        "startup": "disabled",
+        "state": "stopped"
+      }
+    },
+    {
+      "id": "xboxgipsvc",
+      "type": "windows.service@1",
+      "value": {
+        "name": "XboxGipSvc",
+        "startup": "disabled",
+        "state": "stopped"
+      }
+    },
+    {
+      "id": "xboxnetapisvc",
+      "type": "windows.service@1",
+      "value": {
+        "name": "XboxNetApiSvc",
+        "startup": "disabled",
+        "state": "stopped"
+      }
+    },
+    {
+      "id": "ms-baseline-windows11",
       "platforms": [
         "windows"
       ],
@@ -1600,6 +1636,12 @@
       "value": {
         "mode": "audit",
         "profile": {
+          "applies_to": {
+            "windows": {
+              "kind": "client",
+              "min_build": 22000
+            }
+          },
           "benchmark": {
             "title": "Microsoft security baseline",
             "version": "Windows 11 26H2"

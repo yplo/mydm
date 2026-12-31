@@ -383,6 +383,18 @@ pub struct Baseline {
     pub skipped: Vec<Skipped>,
 }
 
+/// A setting id of one imported baseline: `prefix` with the baseline's own part of its template id
+/// (`ms-baseline-windows-11-v25h2` gives `ms-admin-templates-windows-11-v25h2`), at most 100
+/// characters.
+pub fn setting_id(prefix: &str, template_id: &str) -> String {
+    let own = template_id
+        .strip_prefix("ms-baseline-")
+        .unwrap_or(template_id);
+    let mut id = format!("{prefix}-{own}");
+    id.truncate(100);
+    id.trim_end_matches('-').to_string()
+}
+
 /// Names the import: template id and name, and the release the rules cite.
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -396,6 +408,8 @@ struct Builder {
     release: String,
     rules: Vec<Value>,
     rule_ids: BTreeMap<String, usize>,
+    /// `windows.service@1` values by setting id.
+    services: BTreeMap<String, Value>,
     machine: BTreeMap<(String, String), Value>,
     user: BTreeMap<(String, String), Value>,
     account: Map<String, Value>,
@@ -758,15 +772,34 @@ impl Builder {
         }
         // Disabled may also mean "not installed" (a baseline lists services some editions lack).
         let check = json!({"type": "service", "name": name, "expect": {"start": mode, "absent_ok": mode == "disabled"}});
-        // Setting Start on a service that isn't installed would create a stray key, so only
-        // checked; the start type is enforced through windows.registry@1 when the admin adds it.
+        // The service's own setting carries it out and leaves a service that isn't installed alone. It
+        // can't be a remediation: those are merged per setting type, and this is one per service.
+        let id = name.to_ascii_lowercase();
+        let mut value = json!({"name": name, "startup": mode});
+        if mode == "disabled" {
+            value["state"] = json!("stopped");
+        }
+        // Not one the server would refuse or ask about at publish (a critical service).
+        let enforce = mdm_core::services::check_setting(&id, &value).is_ok_and(|w| w.is_empty());
+        let rule = format!("service:{id}");
+        let known = self.rule_ids.contains_key(&rule);
         self.rule(
-            format!("service:{name}").to_ascii_lowercase(),
+            rule,
             format!("Service {name} start type {mode}"),
             &path,
             check,
             None,
         );
+        // Counted once as enforced, though the rule itself has no remediation.
+        if known && self.services.remove(&id).is_some() {
+            self.count(true, -1);
+            self.count(false, 1);
+        }
+        if enforce {
+            self.services.insert(id, value);
+            self.count(false, -1);
+            self.count(true, 1);
+        }
     }
 
     fn audit_csv(&mut self, gpo: &str, bytes: &[u8]) {
@@ -847,6 +880,7 @@ pub fn convert(gpos: &[Gpo], opts: &Options) -> Result<Baseline, String> {
         release: opts.release.clone(),
         rules: vec![],
         rule_ids: BTreeMap::new(),
+        services: BTreeMap::new(),
         machine: BTreeMap::new(),
         user: BTreeMap::new(),
         account: Map::new(),
@@ -901,13 +935,18 @@ pub fn convert(gpos: &[Gpo], opts: &Options) -> Result<Baseline, String> {
         }
         sp.insert("security_options".into(), Value::Array(v));
     }
+    // Each baseline's own setting ids, so that several baselines can be assigned to one group:
+    // settings of the same type and id would replace each other in the merge (owner, 31 Dec 2026).
+    let own = |prefix: &str| setting_id(prefix, &opts.id);
     if !sp.is_empty() {
-        settings
-            .push(json!({"type": "windows.security_policy@1", "id": "ms-security", "value": sp}));
+        settings.push(
+            json!({"type": "windows.security_policy@1", "id": own("ms-security"), "value": sp}),
+        );
     }
+    let (machine_id, user_id) = (own("ms-admin-templates"), own("ms-user"));
     for (scope, values, prefix) in [
-        ("machine", &b.machine, "ms-admin-templates"),
-        ("users", &b.user, "ms-user"),
+        ("machine", &b.machine, machine_id.as_str()),
+        ("users", &b.user, user_id.as_str()),
     ] {
         let all: Vec<Value> = values.values().cloned().collect();
         for (i, chunk) in all.chunks(CHUNK).enumerate() {
@@ -922,6 +961,9 @@ pub fn convert(gpos: &[Gpo], opts: &Options) -> Result<Baseline, String> {
             }
             settings.push(json!({"type": "windows.group_policy@1", "id": id, "value": v}));
         }
+    }
+    for (id, value) in &b.services {
+        settings.push(json!({"type": mdm_core::services::SETTING_TYPE, "id": id, "value": value}));
     }
     // A rule's remediation must be keyed to a setting type the template has once; group policy
     // split into several settings (or the per-user one beside the machine one) can't be.
@@ -941,12 +983,14 @@ pub fn convert(gpos: &[Gpo], opts: &Options) -> Result<Baseline, String> {
             "name": opts.name,
             "benchmark": {"title": "Microsoft security baseline", "version": opts.release},
             "rules": b.rules,
+            // Only the Windows (or the app) this baseline is for is tested (contract §89).
+            "applies_to": mdm_core::compliance::applies::for_ms_baseline(&format!("{} {}", opts.release, opts.name)),
         }
     });
     if rules > 0 {
         settings.push(
             // The type also runs on Linux and FreeBSD; a Windows baseline doesn't.
-            json!({"type": "desktop.compliance_profile@1", "id": "ms-baseline", "platforms": ["windows"], "value": profile}),
+            json!({"type": "desktop.compliance_profile@1", "id": own("ms-baseline"), "platforms": ["windows"], "value": profile}),
         );
     }
     let names: Vec<String> = gpos.iter().map(|g| g.name.clone()).collect();
@@ -1080,6 +1124,23 @@ mod tests {
     }
 
     #[test]
+    fn baselines_have_setting_ids_of_their_own() {
+        assert_eq!(
+            setting_id(
+                "ms-baseline",
+                "ms-baseline-microsoft-edge-v151-security-baseline"
+            ),
+            "ms-baseline-microsoft-edge-v151-security-baseline"
+        );
+        assert_eq!(
+            setting_id("ms-admin-templates", "ms-baseline-windows-11-v26h2"),
+            "ms-admin-templates-windows-11-v26h2"
+        );
+        assert_eq!(setting_id("ms-user", "custom"), "ms-user-custom");
+        assert!(setting_id("ms-admin-templates", &"x".repeat(200)).len() <= 100);
+    }
+
+    #[test]
     fn parses_inf_and_audit_csv() {
         let rows = parse_inf(INF);
         assert!(rows.contains(&(
@@ -1120,11 +1181,12 @@ mod tests {
         let b = convert(&gpos, &opts()).unwrap();
         let t = &b.template;
         let setting = |id: &str| {
+            let id = setting_id(id, &opts().id);
             t["settings"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .find(|s| s["id"] == id)
+                .find(|s| s["id"] == id.as_str())
                 .cloned()
                 .unwrap_or(Value::Null)
         };
@@ -1182,7 +1244,18 @@ mod tests {
         assert!(rule("secedit:system access:requirelogontochangepassword")
             .get("remediation")
             .is_none());
-        // Services: checked only.
+        // Services: one setting each, under the service's own name, and the rule only checks.
+        let service = t["settings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["type"] == "windows.service@1")
+            .unwrap();
+        assert_eq!(service["id"], "xboxgipsvc");
+        assert_eq!(
+            service["value"],
+            json!({"name": "XboxGipSvc", "startup": "disabled", "state": "stopped"})
+        );
         let s = rule("service:xboxgipsvc");
         assert_eq!(
             s["check"]["expect"],
@@ -1241,7 +1314,7 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .find(|s| s["id"] == "ms-admin-templates")
+            .find(|s| s["id"] == setting_id("ms-admin-templates", &opts().id).as_str())
             .unwrap()
             .clone();
         assert!(gp["value"]["values"].as_array().unwrap().contains(&json!({"key": r"Software\Policies\Microsoft\Windows\Personalization", "name": "NoLockScreenCamera", "type": "dword", "data": 0})));
@@ -1249,7 +1322,7 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .find(|s| s["id"] == "ms-baseline")
+            .find(|s| s["id"] == setting_id("ms-baseline", &opts().id).as_str())
             .unwrap()["value"]["profile"]["rules"]
             .as_array()
             .unwrap()

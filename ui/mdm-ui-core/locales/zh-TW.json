@@ -13,6 +13,7 @@
   "Installed games": "已安裝的遊戲",
   "Your organization can see which games are installed on this device.": "您的組織可以看到此裝置上安裝了哪些遊戲。",
   "Blocked certificate authorities": "已封鎖的憑證授權單位",
+  "Apps that start as administrator": "以系統管理員身分啟動的應用程式",
   "Trust in files MyDM signs": "信任 MyDM 簽署的檔案",
   "Ransomware protection": "勒索軟體防護",
   "Automatic setup of what settings need": "自動設定所需元件",

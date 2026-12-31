@@ -1759,7 +1759,7 @@ function openEntry(anchor: string) {
   setTimeout(() => scrollToId(anchor), 30);
 }
 
-export function PolicyEditor({ id, canPublish = true, canApprove = false }: { id: string; canPublish?: boolean; canApprove?: boolean }) {
+export function PolicyEditor({ id, canPublish = true, canApprove = false, canElevate = false }: { id: string; canPublish?: boolean; canApprove?: boolean; canElevate?: boolean }) {
   // Which settings are catalog apps, and what waits to go in (needs app.view; without it, none).
   const [catalog, catalogErr, reloadCatalog] = useLoad<CatalogApp[]>("/apps");
   const [detail, err, reload] = useLoad<Policy & { versions: { version: number; published_at: string; published_by: string }[] }>(`/policies/${id}`);
@@ -2216,6 +2216,7 @@ export function PolicyEditor({ id, canPublish = true, canApprove = false }: { id
             apps={!detail.managed_group_id}
             canPublish={canPublish && !detail.deleted_at}
             canApprove={canApprove && !detail.deleted_at}
+            canElevate={canElevate && canPublish && !detail.deleted_at}
             unsaved={pending}
             only={only}
             clean={(s) => clean([s])[0]}

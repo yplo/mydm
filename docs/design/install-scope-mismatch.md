@@ -8,6 +8,7 @@ Asked for by the owner on 25 Dec 2026: detect whether an app is installed for al
 - [Why](#why)
 - [How the agent tells them apart](#how-the-agent-tells-them-apart)
 - [What the agent does](#what-the-agent-does)
+- [For every app at once](#for-every-app-at-once)
 - [Rules for the removal](#rules-for-the-removal)
 - [What is reported](#what-is-reported)
 - [Limits](#limits)
@@ -64,6 +65,16 @@ flowchart TD
 - **A person's copy** is removed only where the setting **Remove people's own copies** (`remove_user_copies` of both setting types) is on. It is off in published policies, so an agent update removes nothing by itself. Apps added to a policy from the console from now on have it on.
 - **Order:** the app is there for everyone first. A failed install never costs the person their copy.
 - **The app's state** stays compliant while a copy waits or can't be removed. The detail says so without naming the person.
+
+## For every app at once
+
+The server setting **Remove people's own copies of every app** (`updates.remove_user_copies`, Settings →
+Updates; Admin; off by default; owner, 31 Dec 2026) sets `remove_user_copies` on every Windows MSI or EXE
+app a policy installs or upgrades (`desktop.applications@1`, `desktop.app_upgrade@1`), except one that
+leaves copies installed by hand alone (`leave_manual_copies`). It is applied at every publish
+(`mdm-api/src/user_copies.rs` `stamp`), and turning it on publishes a new version of each policy it
+changes (`republish`, through `policy::sign_policy_version`, so drafts are carried; stacked policies follow
+their layers). Turning it off changes nothing that was published: each app keeps its own choice.
 
 ## Rules for the removal
 

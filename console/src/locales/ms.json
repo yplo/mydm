@@ -1092,6 +1092,7 @@
   "Copyright": "Hak cipta",
   "Copyright and attribution notice (NOTICE)": "Notis hak cipta dan atribusi (NOTICE)",
   "Core services": "Perkhidmatan teras",
+  "Test only": "Ujian sahaja",
   "Could not check": "Tidak dapat disemak",
   "Counted only": "Dikira sahaja",
   "Counter-based (HOTP)": "Berasaskan pembilang (HOTP)",
@@ -6709,5 +6710,22 @@
   ],
   "Clock off by more than {n} second": [
     "Jam lari lebih daripada {n} saat"
+  ],
+  "Download failing": "Muat turun gagal",
+  "The newest version can't be downloaded from the feed: {error}. MyDM tries again every hour; it can't be approved before it downloads.": "Versi terbaharu tidak dapat dimuat turun daripada suapan: {error}. MyDM mencuba lagi setiap jam; versi ini tidak boleh diluluskan sebelum dimuat turun.",
+  "Starts as administrator without asking: {files}": "Bermula sebagai pentadbir tanpa bertanya: {files}",
+  "Starts as administrator without asking": "Bermula sebagai pentadbir tanpa bertanya",
+  "Administrator rights": "Hak pentadbir",
+  "Ask as usual": "Tanya seperti biasa",
+  "Start without asking": "Mula tanpa bertanya",
+  "Only Owners and Admins can change this (permission policy.app_elevation).": "Hanya Owner dan Admin boleh mengubahnya (kebenaran policy.app_elevation).",
+  "Reason: {reason}": "Sebab: {reason}",
+  "Start {name} as administrator without asking": "Mulakan {name} sebagai pentadbir tanpa bertanya",
+  "People who can use the app's Save or Open windows can replace system files and become administrator of the PC. Switch it on only for people you would trust with that. Windows' prompt stays for everything else.": "Orang yang boleh menggunakan tetingkap Simpan atau Buka aplikasi boleh menggantikan fail sistem dan menjadi pentadbir PC. Hidupkan hanya untuk orang yang anda percayai untuk itu. Gesaan Windows kekal untuk perkara lain.",
+  "No device has reported signed programs of this app installed by MyDM yet. Install it on one device first.": "Belum ada peranti yang melaporkan program bertandatangan aplikasi ini yang dipasang oleh MyDM. Pasangkannya pada satu peranti dahulu.",
+  "Why this app starts as administrator, e.g. sensor readings for the hardware team": "Mengapa aplikasi ini bermula sebagai pentadbir, cth. bacaan penderia untuk pasukan perkakasan",
+  "I understand the risk of the app's file windows": "Saya faham risiko tetingkap fail aplikasi",
+  "on {n} device": [
+    "pada {n} peranti"
   ]
 }

@@ -1092,6 +1092,7 @@
   "Copyright": "版权",
   "Copyright and attribution notice (NOTICE)": "版权和署名声明 (NOTICE)",
   "Core services": "核心服务",
+  "Test only": "仅测试",
   "Could not check": "无法检查",
   "Counted only": "仅计数",
   "Counter-based (HOTP)": "基于计数器（HOTP）",
@@ -6709,5 +6710,22 @@
   ],
   "Clock off by more than {n} second": [
     "时钟偏差超过 {n} 秒"
+  ],
+  "Download failing": "下载失败",
+  "The newest version can't be downloaded from the feed: {error}. MyDM tries again every hour; it can't be approved before it downloads.": "无法从源下载最新版本：{error}。MyDM 每小时重试一次；下载完成前无法批准。",
+  "Starts as administrator without asking: {files}": "不询问即以管理员身份启动：{files}",
+  "Starts as administrator without asking": "不询问即以管理员身份启动",
+  "Administrator rights": "管理员权限",
+  "Ask as usual": "照常询问",
+  "Start without asking": "不询问直接启动",
+  "Only Owners and Admins can change this (permission policy.app_elevation).": "只有 Owner 和 Admin 可以更改（权限 policy.app_elevation）。",
+  "Reason: {reason}": "原因：{reason}",
+  "Start {name} as administrator without asking": "不询问即以管理员身份启动 {name}",
+  "People who can use the app's Save or Open windows can replace system files and become administrator of the PC. Switch it on only for people you would trust with that. Windows' prompt stays for everything else.": "能使用该应用“保存”或“打开”窗口的人可以替换系统文件并成为这台电脑的管理员。只为你愿意如此信任的人开启。其他一切仍保留 Windows 的提示。",
+  "No device has reported signed programs of this app installed by MyDM yet. Install it on one device first.": "还没有设备报告过 MyDM 安装的此应用的已签名程序。请先在一台设备上安装。",
+  "Why this app starts as administrator, e.g. sensor readings for the hardware team": "此应用以管理员身份启动的原因，例如供硬件团队读取传感器数据",
+  "I understand the risk of the app's file windows": "我了解该应用文件窗口的风险",
+  "on {n} device": [
+    "{n} 台设备上"
   ]
 }

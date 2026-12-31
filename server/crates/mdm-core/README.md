@@ -39,12 +39,14 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `apk_pkg.rs` | Alpine packages as apk-tools reads them (docs/design/app-dependencies.md "Alpine"): the order of versions, one dependency (`so:libz.so.1`, `name>=1.2`, `name~1.2`), and the list of what is installed (`/lib/apk/db/installed`). |
 | `app_choices.rs` | What a policy does with an app's older version, newer version and uninstalled copy (docs/design/app-version-choices.md): the values, which mode and setting type has which choice, and the default of each. |
 | `app_control.rs` | Application allow and block lists (PLAN.md, "Application allow and block lists (app control)"). |
+| `app_elevation.rs` | `windows.app_elevation@1` (docs/design/app-elevation.md, contract §87): chosen programs of an app that MyDM installed start with administrator rights for a standard user, without Windows' prompt. |
 | `app_icon.rs` | Icons of installed apps (docs/contracts/v1.md, "Icons of installed apps"): the limits the agents and the server share. |
 | `arch.rs` | Which processor architectures an app package runs on (PLAN.md, "App catalog": packages for another CPU). |
 | `archive_app.rs` | `windows.archive_app@1` (docs/design/archive-apps-and-script-packages.md): apps that come as a zip file or a single program. |
 | `backoff.rs` | Shared backoff for every agent (docs/design/scalability-device-side-decisions-queues-and-server-pools.md, "Everything is queued"; docs/contracts/v1.md §37). |
 | `canonical.rs` | RFC 8785 JSON Canonicalization Scheme (docs/contracts/v1.md §2). |
 | `company_admin.rs` | The local administrator named after the company, and sign-in with a MyDM username, in each platform's default policy (docs/design/company-admin-and-default-sign-in.md). |
+| `compliance/applies.rs` | Where a compliance profile applies (owner, 31 Dec 2026: "improve compliance checks so that it only checks if applicable"; docs/design/compliance-applicability.md, contract §89). |
 | `compliance/eval.rs` | Evaluation of a profile against one device, and the remediation plan for enforce mode (PLAN.md, Compliance configuration: "Two modes per assignment"). |
 | `compliance/mod.rs` | Compliance engine core: the rule model, tailoring, exceptions, evaluation against a device and the remediation plan for enforce mode (PLAN.md, Compliance configuration; README phase 6). |
 | `compliance/scap.rs` | XCCDF/OVAL import (stub): converts the rules of an XCCDF benchmark whose OVAL checks map one-to-one onto MDM check types, and flags everything else for manual review (PLAN.md, Compliance configuration: "Imported XCCDF/OVAL content is … |

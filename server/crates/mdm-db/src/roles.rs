@@ -200,7 +200,7 @@ const DEVICE: &[(&str, &str)] = &[
     ("deployment_rollouts", "S"),
     ("device_apps", "SIUD"),
     ("device_commands", "SU"),
-    ("device_compliance", "SIU"),
+    ("device_compliance", "SIUD"),
     ("device_credentials", "SIU"),
     ("device_erases", "SIU"),
     ("device_groups", "S"),

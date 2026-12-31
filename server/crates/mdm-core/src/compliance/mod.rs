@@ -20,6 +20,7 @@
 //! denies unknown fields, so an older agent reads a newer profile and reports
 //! rules with a check type it doesn't know as `unsupported`, never as a failure.
 
+pub mod applies;
 mod eval;
 #[cfg(feature = "scap")]
 pub mod scap;
@@ -54,6 +55,10 @@ pub struct Profile {
     /// Admin deviations from the benchmark, each with a reason.
     #[serde(default)]
     pub tailoring: Vec<Tailoring>,
+    /// Where the profile applies (contract §89, added 31 Dec 2026); absent: wherever its platform
+    /// does. Older agents ignore it and test every device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applies_to: Option<applies::AppliesTo>,
 }
 
 /// The benchmark a profile was built from, so auditors can trace every rule.

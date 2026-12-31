@@ -29,6 +29,7 @@ pub mod app_descriptions;
 pub mod app_details;
 pub mod app_discovery;
 pub mod app_downloads;
+pub mod app_elevation;
 pub mod app_family;
 pub mod app_force;
 pub mod app_icon_publish;
@@ -157,6 +158,7 @@ pub mod update_approvals;
 pub mod updates;
 pub mod upgrade;
 pub mod usb_control;
+pub mod user_copies;
 pub mod user_groups;
 pub mod user_sync;
 pub mod user_sync_apps;
@@ -1301,6 +1303,10 @@ fn v1(state: AppState) -> Router<AppState> {
         )
         .route("/apps/{id}/usual-origin", get(provenance::usual_origin))
         .route("/apps/{id}/files", get(allowed_files::app))
+        .route(
+            "/apps/{id}/elevation-programs",
+            get(app_elevation::programs),
+        )
         .route("/devices/{id}/app-provenance", get(provenance::device))
         .route("/apps/{id}/family", put(app_family::set))
         .route("/app-updates/matches", get(app_family::matches))
@@ -1340,6 +1346,7 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/compliance/summary", get(compliance::summary))
         .route("/compliance/trend", get(compliance_trend::get))
         .route("/compliance/results", get(compliance::results))
+        .route("/compliance/history", get(compliance::history))
         .route("/compliance/failing-rules", get(compliance::failing_rules))
         .route(
             "/compliance/failing-rules/devices",

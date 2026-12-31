@@ -891,6 +891,14 @@ impl Staging {
                     let msg = format!("{e:#}");
                     tracing::warn!(package = %src.package_id, version = %u.version, error = %msg, "conversion failed");
                     let mut conn = self.pool.acquire().await?;
+                    // An approved version is only read again: it stays as it is, and where the
+                    // feed has another file by now it isn't downloaded once more.
+                    if u.status == "approved" {
+                        if msg.contains("checksum mismatch") || msg.contains("not replaced") {
+                            db::read_in_vain(&mut conn, self.tenant_id, src.id, &u.version).await?;
+                        }
+                        continue;
+                    }
                     // A checksum mismatch is permanent: review, not retry.
                     let (review, error) = if msg.contains("checksum mismatch") {
                         (json!([msg]), None)

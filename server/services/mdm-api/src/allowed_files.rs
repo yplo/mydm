@@ -327,6 +327,38 @@ async fn merged(
     Ok(out)
 }
 
+/// The signed programs (`.exe`) MyDM's own installs of an app hold, over the devices the caller
+/// may see: (path, publisher, product, devices). For `crate::app_elevation`'s choice of programs.
+pub(crate) async fn signed_programs(
+    st: &AppState,
+    id: Uuid,
+) -> sqlx::Result<Vec<(String, String, String, u32)>> {
+    let m = merged(st, "windows", &[id])
+        .await?
+        .remove(&id)
+        .unwrap_or_default();
+    let mut out = vec![];
+    for (path, builds) in m.files.values() {
+        if !path.to_lowercase().ends_with(".exe") {
+            continue;
+        }
+        for b in builds.values() {
+            if b.later || b.channel != Channel::Mdm {
+                continue;
+            }
+            if let Some(Signed {
+                publisher: Some(p),
+                product: Some(q),
+            }) = &b.signed
+            {
+                out.push((path.clone(), p.clone(), q.clone(), b.devices));
+            }
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
 fn deviations(files: &[AppFile]) -> usize {
     files
         .iter()

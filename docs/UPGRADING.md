@@ -9,6 +9,7 @@ image to the one that carries the agent packages, see
 **Contents**
 
 - [Next release (not released yet)](#next-release-not-released-yet)
+- [27.1.1](#2711)
 - [26.12.31](#261231)
 - [26.12.29](#261229)
 - [26.12.28](#261228)
@@ -27,6 +28,42 @@ image to the one that carries the agent packages, see
 ## Next release (not released yet)
 
 Nothing yet.
+
+## 27.1.1
+
+- **Sysinternals Suite** and other zip files with more than 32 programs: nothing to do. The staging server reads
+  the approved version again at its next check of the feed (it downloads the package once more, 378 MB for
+  Sysinternals) and it stays approved. Then add it to a policy with **Install it automatically**. Its 64-bit
+  programs start by their own names, for example `procexp64`; `procexp` is the 32-bit one.
+- **New server setting `updates.remove_user_copies`** (Settings → Updates, *Remove people's own copies of
+  every app*; off). Nothing changes until an Admin turns it on; then every policy with a Windows MSI or EXE
+  app gets a new version that removes the copies people installed only for themselves (not for apps set to
+  leave copies installed by hand alone). Runs by itself: nothing to do by hand. Roll back: turn it off and
+  untick **Remove people's own copies** on the apps that should keep them; copies already removed don't
+  come back.
+- **New setting type `windows.app_elevation@1` and permission `policy.app_elevation`** (Owner and Admin;
+  custom roles can't hold it). Nothing changes until an Admin switches an app to **Start without asking**.
+  Older agents report the setting `unsupported` and people see Windows' prompt as before. Runs by itself:
+  nothing to do by hand. Roll back: switch the apps back to **Ask as usual**; the agent removes its
+  redirects in its next round.
+- **Microsoft security baselines get setting ids of their own** (`ms-admin-templates-<baseline>`,
+  `ms-baseline-<baseline>` and so on). Before, every imported baseline used the same ids, so two baselines
+  assigned to one group replaced each other's settings. Baselines imported before keep the old ids: import
+  them again, or give their settings new ids, before assigning more than one to a group.
+- **Compliance profiles in audit mode no longer make a device non-compliant.** Their results still show on
+  the Compliance page; a failing one shows `test only: …` in the device's report. Nothing to do by hand.
+- **Results of profiles a device no longer has are dropped** at its next report, so the Compliance card and
+  page no longer list a profile twice. The per-rule history stays.
+- **Microsoft baselines turn services off** (the Xbox services in Windows 10 and 11), with one
+  `windows.service@1` setting per service. Baselines imported before only test them: import them again, or
+  add the settings.
+- **Compliance profiles say where they apply** (`applies_to`). Microsoft security baselines imported from
+  now on test only the Windows or app they are for. Baselines imported before keep testing every Windows
+  device: import them again to get it. Nothing to do otherwise.
+- **A full server says so at once** (fix). Devices turned away in a rush waited up to 28 seconds for that answer, because the server looked them up first.
+  - **Runs by itself:** with the server's update; every agent benefits.
+  - **By hand:** nothing.
+  - **Rolling back:** the older server answers late again.
 
 ## 26.12.31
 

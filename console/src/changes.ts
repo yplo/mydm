@@ -9,6 +9,7 @@ import { t } from "./i18n";
 import { canonical, diffSettings } from "./policyMerge";
 import { enumLabel, humanize } from "./schemaForm";
 import type { SchemaLookup } from "./settingPlatforms";
+import { sidName } from "./sids";
 import { platformLabel } from "./ui";
 
 /** One changed field. `from` or `to` missing: there was, or will be, no value. */
@@ -41,6 +42,7 @@ const isEmpty = (v: unknown) => v === undefined || v === null || v === "" || (Ar
 /** One value as the list shows it, or undefined when there is none. */
 function valueText(v: unknown, schema?: JsonSchema): string | undefined {
   if (isEmpty(v)) return undefined;
+  if (schema?.["x-pick"] === "windows_sid" && Array.isArray(v)) return v.map((x) => sidName(String(x)) ?? String(x)).join(", ");
   if (typeof v === "boolean") return v ? t("Yes") : t("No");
   if (Array.isArray(v)) return v.map((x) => valueText(x, { ...schema?.items, "x-enum-descriptions": schema?.["x-enum-descriptions"] ?? schema?.items?.["x-enum-descriptions"] }) ?? "").join(", ");
   if (isObj(v)) return JSON.stringify(v);

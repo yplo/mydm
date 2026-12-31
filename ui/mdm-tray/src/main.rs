@@ -38,6 +38,8 @@ mod crisp;
 #[cfg(any(windows, test))]
 mod drives;
 #[cfg(windows)]
+mod elevated_start;
+#[cfg(windows)]
 mod info_win;
 #[cfg(unix)]
 mod linux;
@@ -223,6 +225,14 @@ fn main() -> std::process::ExitCode {
         println!("lock screen: {}", lockscreen::sync());
         println!("wallpaper: {}", wallpaper::sync());
         return std::process::ExitCode::SUCCESS;
+    }
+    // MyDM's launcher for apps the policy lets start as administrator (docs/design/app-elevation.md).
+    #[cfg(windows)]
+    if let Some(i) = args
+        .iter()
+        .position(|a| a == mdm_core::app_elevation::LAUNCHER_ARG)
+    {
+        return elevated_start::run(args[i + 1..].to_vec());
     }
     // The right-click entry "Run as administrator (ask IT)": ask, wait, open or queue.
     #[cfg(windows)]

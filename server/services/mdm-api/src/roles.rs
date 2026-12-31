@@ -289,6 +289,11 @@ pub const PERMISSIONS: &[(&str, &str, &str)] = &[
         "Owner and Admin only",
         "Sign in as another console account",
     ),
+    (
+        "policy.app_elevation",
+        "Owner and Admin only",
+        "Let chosen apps start as administrator without asking",
+    ),
 ];
 
 fn built_in_name(r: Role) -> &'static str {

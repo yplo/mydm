@@ -128,6 +128,7 @@ pub fn pending_uploads(applied: &BTreeMap<String, Value>) -> Vec<(String, Result
                 ResultsRequest {
                     setting_id: id.to_string(),
                     report,
+                    test_only: false,
                 },
             ))
         })
@@ -204,6 +205,61 @@ fn summary(report: &Report) -> String {
         parts.push(format!("{} could not be checked", report.counts.error));
     }
     parts.join(", ")
+}
+
+/// How the detail of a failing audit-mode profile starts (the server softens older agents' reports
+/// the same way: mdm-device `audit_only`).
+pub const AUDIT_PREFIX: &str = mdm_core::compliance::setting::AUDIT_PREFIX;
+
+/// Why a profile doesn't apply to this device; `None` when it does (mdm_core::compliance::applies).
+fn not_here(sys: &dyn Sys, a: &mdm_core::compliance::applies::AppliesTo) -> Option<String> {
+    use crate::sys::RegValue;
+    use mdm_core::compliance::applies::{check, DeviceFacts, Presence};
+    let windows = sys.platform() == Platform::Windows;
+    let server = if windows {
+        match sys.reg_get(
+            r"HKLM\SYSTEM\CurrentControlSet\Control\ProductOptions",
+            "ProductType",
+        ) {
+            Ok(Some(RegValue::String(t))) => Some(!t.eq_ignore_ascii_case("WinNT")),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    let facts = DeviceFacts {
+        windows_build: crate::winver::build(sys),
+        windows_server: server,
+    };
+    let present = |p: &Presence| match (&p.key, &p.file) {
+        (Some(k), _) => sys.reg_key_exists(k).unwrap_or(false),
+        (None, Some(f)) => std::path::Path::new(&expand_env(f)).exists(),
+        (None, None) => true,
+    };
+    check(a, &facts, &present).err()
+}
+
+/// `%NAME%` replaced by the service's environment (Program Files and the like).
+fn expand_env(s: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(i) = rest.find('%') {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 1..];
+        match after.find('%') {
+            Some(j) => {
+                let name = &after[..j];
+                out.push_str(&std::env::var(name).unwrap_or_else(|_| format!("%{name}%")));
+                rest = &after[j + 1..];
+            }
+            None => {
+                out.push('%');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 impl ComplianceProfile {
@@ -391,6 +447,27 @@ impl Plugin for ComplianceProfile {
                 record: serde_json::to_value(&rec).ok(),
             };
         }
+        // A profile for another Windows, or for an app that isn't here, isn't tested (contract §89).
+        if let Some(why) = setting
+            .profile
+            .applies_to
+            .as_ref()
+            .and_then(|a| not_here(sys, a))
+        {
+            let detail = format!("{}{why}", mdm_core::compliance::setting::NOT_HERE_PREFIX);
+            rec.value_sha256 = hash;
+            rec.last_run = Some(now);
+            rec.state = Some(SettingState::Compliant);
+            rec.detail = Some(detail.clone());
+            rec.report = None;
+            rec.uploaded = true;
+            rec.force = false;
+            return Applied {
+                state: SettingState::Compliant,
+                detail: Some(detail),
+                record: serde_json::to_value(&rec).ok(),
+            };
+        }
         let device_id = value.get(DEVICE).and_then(Value::as_str).unwrap_or("");
         let policy_types: BTreeSet<String> = value
             .get(POLICY_TYPES)
@@ -418,13 +495,21 @@ impl Plugin for ComplianceProfile {
             report = run(sys);
         }
         trim_report(&mut report);
+        // Audit mode tests and reports; only enforce mode makes the device non-compliant (owner,
+        // 31 Dec 2026: "test and report mode should not cause non-compliance"). The rules' results
+        // still go to the Compliance page.
+        let audit = setting.mode != Mode::Enforce;
         let state = match report.state {
             ProfileState::Compliant if changed => SettingState::Applied,
             ProfileState::Compliant => SettingState::Compliant,
+            ProfileState::NonCompliant if audit => SettingState::Compliant,
             ProfileState::NonCompliant => SettingState::Failed,
             ProfileState::Unknown => SettingState::Unknown,
         };
         let mut detail = summary(&report);
+        if audit && report.state == ProfileState::NonCompliant {
+            detail = format!("{AUDIT_PREFIX}{detail}");
+        }
         if !notes.is_empty() {
             detail = format!("{detail}; {}", notes.join("; "));
         }
@@ -515,8 +600,12 @@ mod tests {
             &with_marks(value("audit"), "dev-2", &[], false),
             None,
         );
-        assert_eq!(a.state, SettingState::Failed);
-        assert_eq!(a.detail.as_deref(), Some("score 0%, 2 rules failing"));
+        // Test only: reported, never non-compliant.
+        assert_eq!(a.state, SettingState::Compliant);
+        assert_eq!(
+            a.detail.as_deref(),
+            Some("test only: score 0%, 2 rules failing")
+        );
         let rec = a.record.unwrap();
         let r: Record = serde_json::from_value(rec.clone()).unwrap();
         assert!(!r.uploaded && r.report.is_some() && r.remediation.is_empty());
@@ -534,7 +623,7 @@ mod tests {
             &with_marks(value("audit"), "dev-2", &[], false),
             Some(&rec),
         );
-        assert_eq!(b.state, SettingState::Failed);
+        assert_eq!(b.state, SettingState::Compliant);
         assert_eq!(sys.ran().len(), ran);
         // Forced: tests again.
         let c = p.apply(
@@ -544,7 +633,7 @@ mod tests {
             Some(&rec),
         );
         assert!(sys.ran().len() > ran);
-        assert_eq!(c.state, SettingState::Failed);
+        assert_eq!(c.state, SettingState::Compliant);
     }
 
     #[test]

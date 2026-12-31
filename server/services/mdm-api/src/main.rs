@@ -280,6 +280,7 @@ async fn serve() -> anyhow::Result<()> {
     {
         mdm_db::report_host_update(true);
     }
+    mdm_api::policy::prepare_schemas();
     // Demo steps that wait for signing keys (the kiosk policies) are retried every minute.
     mdm_api::setup::spawn_pending(state.clone());
     mdm_api::setup::spawn_boot_downloads(state.clone());

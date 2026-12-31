@@ -129,7 +129,7 @@ pub async fn compliance_by_group(
     tenant_id: Uuid,
     groups: Option<&[Uuid]>,
 ) -> sqlx::Result<Vec<GroupCompliance>> {
-    sqlx::query_as(
+    sqlx::query_as(&format!(
         "SELECT d.device_group_id AS group_id, g.name AS group_name, count(*) AS results,
                 count(*) FILTER (WHERE c.state = 'compliant') AS compliant,
                 count(*) FILTER (WHERE c.state = 'non_compliant') AS non_compliant,
@@ -138,10 +138,11 @@ pub async fn compliance_by_group(
            FROM device_compliance c
            JOIN devices d ON d.id = c.device_id
            LEFT JOIN device_groups g ON g.id = d.device_group_id
-          WHERE c.tenant_id = $1 AND d.status <> 'retired'
+          WHERE c.tenant_id = $1 AND d.status <> 'retired' AND {one}
             AND ($2::uuid[] IS NULL OR d.device_group_id = ANY($2))
           GROUP BY 1, 2 ORDER BY count(*) FILTER (WHERE c.state = 'non_compliant') DESC, 2",
-    )
+        one = crate::compliance::ONE_PER_PROFILE
+    ))
     .bind(tenant_id)
     .bind(groups)
     .fetch_all(pool)

@@ -2038,3 +2038,170 @@ async fn a_device_reports_only_on_its_own_commands(opts: PgPoolOptions, connect:
     assert_eq!(state().await, ("done".into(), "succeeded".into()));
     let _ = std::fs::remove_dir_all(&w.dir);
 }
+
+/// A staging machine or an edge that joined in one tenant: its credential.
+async fn joined(w: &World, app: &Router, admin: &str, name: &str, kind: &str) -> String {
+    let created = if kind == "staging" {
+        api(
+            app,
+            admin,
+            "POST",
+            "/staging-machines",
+            json!({"name": name}),
+        )
+        .await
+    } else {
+        let site = api(app, admin, "POST", "/sites", json!({"name": name})).await;
+        assert!(site.status.is_success(), "{}", site.text);
+        let path = format!("/sites/{}/edges", site.json()["id"].as_str().unwrap());
+        let body = json!({"name": name, "url": "https://edge.example.org:8443"});
+        api(app, admin, "POST", &path, body).await
+    };
+    assert!(created.status.is_success(), "{}", created.text);
+    let mut body = json!({"token": created.json()["join_token"]});
+    if kind == "staging" {
+        let key = SigningKey::from_bytes(&[3; 32]);
+        body["bundle_key"] =
+            json!({"kid": name, "public_key": hex::encode(key.verifying_key().as_bytes())});
+    }
+    let c = site_call("POST", &format!("/{kind}/v1/join"), Some(body));
+    let r = send(&w.device, "", &c).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.text);
+    r.json()["credential"].as_str().unwrap().to_string()
+}
+
+fn site_call(method: &str, uri: &str, body: Option<Value>) -> Call {
+    Call {
+        method: method.into(),
+        uri: uri.into(),
+        body: body.map(|b| ("application/json".into(), b.to_string().into())),
+    }
+}
+
+/// `/staging/v1` and `/edge/v1`, which the OpenAPI documents don't list: what tenant A's staging
+/// machine and edge can do with A's upload, key and files, tenant B's can't, and none of their
+/// credentials is good for the other interface or for a device's.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn staging_machines_and_edges_reach_only_their_tenant(
+    opts: PgPoolOptions,
+    connect: PgConnectOptions,
+) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let mut w = world(pool).await;
+    let a_staging = joined(&w, &w.a, A_ADMIN, "zq7tenanta-staging", "staging").await;
+    let a_edge = joined(&w, &w.a, A_ADMIN, "zq7tenanta-edge", "edge").await;
+    let b_staging = joined(&w, &w.b, B_ADMIN, "second-staging", "staging").await;
+    let b_edge = joined(&w, &w.b, B_ADMIN, "second-edge", "edge").await;
+
+    // An upload and a second key of A's machine, which only that machine may go on with.
+    let start = site_call(
+        "POST",
+        "/staging/v1/results/uploads",
+        Some(json!({"size": 5})),
+    );
+    let up = send(&w.device, &a_staging, &start).await;
+    assert_eq!(up.status, StatusCode::CREATED, "{}", up.text);
+    let upload = up.json()["id"].as_str().unwrap().to_string();
+    let public = SigningKey::from_bytes(&[4; 32]);
+    let public = hex::encode(public.verifying_key().as_bytes());
+    let key = json!({"kid": "zq7tenanta-next", "public_key": public});
+    let r = send(
+        &w.device,
+        &a_staging,
+        &site_call("POST", "/staging/v1/keys", Some(key)),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.text);
+    let uploads = format!("/staging/v1/results/uploads/{upload}");
+    let part = Call {
+        method: "PUT".into(),
+        uri: format!("{uploads}/parts/0"),
+        body: Some(("application/octet-stream".into(), b"01234".to_vec())),
+    };
+    let blob = format!("/edge/v1/content/{}", w.ids["blob_sha"]);
+    // What names an object of A, in an order in which A can do all of it.
+    let named = [
+        (&b_staging, &a_staging, part),
+        (
+            &b_staging,
+            &a_staging,
+            site_call("POST", "/staging/v1/keys/zq7tenanta-next/activate", None),
+        ),
+        (&b_staging, &a_staging, site_call("DELETE", &uploads, None)),
+        (&b_edge, &a_edge, site_call("GET", &blob, None)),
+    ];
+
+    w.prepare_digest().await;
+    w.a_ids.push(upload.clone());
+    let before = w.digest().await;
+    let complete = site_call("POST", &format!("{uploads}/complete"), None);
+    let refused = named
+        .iter()
+        .map(|(b, _, c)| (*b, c))
+        .chain([(&b_staging, &complete)]);
+    for (who, c) in refused {
+        let r = send(&w.device, who, c).await;
+        if r.status != StatusCode::NOT_FOUND || w.leak(&c.uri, &r).is_some() {
+            w.problems
+                .push(format!("B: {} {}: {}", c.method, c.uri, r.short()));
+        }
+    }
+    // What names nothing says nothing of A.
+    for (who, uri) in [
+        (&b_staging, "/staging/v1/status"),
+        (&b_staging, "/staging/v1/work"),
+        (&b_staging, "/staging/v1/results/uploads"),
+        (&b_edge, "/edge/v1/wanted"),
+    ] {
+        let r = send(&w.device, who, &site_call("GET", uri, None)).await;
+        if !r.status.is_success() || w.leak(uri, &r).is_some() {
+            w.problems.push(format!("B: GET {uri}: {}", r.short()));
+        }
+    }
+    // Each credential opens its own interface only.
+    for (what, who) in [
+        ("staging machine", &a_staging),
+        ("edge", &a_edge),
+        ("device", &w.a_device.clone()),
+        ("console token", &A_ADMIN.to_string()),
+    ] {
+        for (owner, uri) in [
+            ("staging machine", "/staging/v1/status"),
+            ("edge", "/edge/v1/wanted"),
+            ("device", "/device/v1/key-manifests"),
+        ] {
+            let r = send(&w.device, who, &site_call("GET", uri, None)).await;
+            if (r.status == StatusCode::UNAUTHORIZED) == (what == owner) {
+                w.problems
+                    .push(format!("a {what}'s credential on {uri}: {}", r.short()));
+            }
+        }
+    }
+    let after = w.digest().await;
+    let changed: Vec<&String> = after
+        .iter()
+        .filter(|(t, h)| before.get(*t) != Some(h))
+        .map(|(t, _)| t)
+        // The calls with A's own credentials note when it was last seen.
+        .filter(|t| !["staging_machines", "edges", "devices"].contains(&t.as_str()))
+        .collect();
+    assert!(changed.is_empty(), "rows of A changed in {changed:?}");
+    // The refusals mean something: A may do every one of them.
+    for (_, who, c) in &named {
+        let r = send(&w.device, who, c).await;
+        if !r.status.is_success() {
+            w.problems
+                .push(format!("A: {} {}: {}", c.method, c.uri, r.short()));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&w.dir);
+    assert!(
+        w.problems.is_empty(),
+        "{} problems:\n  - {}\n",
+        w.problems.len(),
+        w.problems.join("\n  - ")
+    );
+}

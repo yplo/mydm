@@ -6361,6 +6361,61 @@
     "x-mydm-permission": "policy.publish"
    }
   },
+  "/api/v1/apps/{id}/elevation-programs": {
+   "get": {
+    "operationId": "app_elevation.programs",
+    "summary": "The signed programs MyDM's installs of the app hold, to choose which start as administrator without asking.",
+    "tags": [
+     "/api/v1/apps"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "description": "A whole list, without paging.",
+         "type": "object",
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/api.app_elevation.Candidate"
+           }
+          }
+         },
+         "required": [
+          "items"
+         ]
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.view"
+   }
+  },
   "/api/v1/apps/{id}/family": {
    "put": {
     "operationId": "app_family.set",
@@ -9846,6 +9901,78 @@
     "x-mydm-permission": "device.view"
    }
   },
+  "/api/v1/compliance/history": {
+   "get": {
+    "operationId": "compliance.history",
+    "summary": "One profile's results on one device over time, newest first.",
+    "tags": [
+     "/api/v1/compliance"
+    ],
+    "parameters": [
+     {
+      "name": "device_id",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "profile_id",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "At most this many entries, newest first (default 20, at most 200).",
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "description": "A whole list, without paging.",
+         "type": "object",
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/db.compliance.HistoryEntry"
+           }
+          }
+         },
+         "required": [
+          "items"
+         ]
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.view"
+   }
+  },
   "/api/v1/compliance/import": {
    "post": {
     "operationId": "compliance.import",
@@ -9891,7 +10018,7 @@
   "/api/v1/compliance/results": {
    "get": {
     "operationId": "compliance.results",
-    "summary": "Latest result per device and setting; with `device_id` and `setting_id` also every rule's result (optionally one `outcome`).",
+    "summary": "Latest result per device and profile; with `device_id` and `setting_id` also every rule's result (optionally one `outcome`).",
     "tags": [
      "/api/v1/compliance"
     ],
@@ -35651,6 +35778,42 @@
      "url"
     ]
    },
+   "api.app_elevation.Candidate": {
+    "description": "A program of the app that may be chosen, as devices reported it.",
+    "type": "object",
+    "properties": {
+     "file": {
+      "type": "string"
+     },
+     "path": {
+      "type": "string"
+     },
+     "publisher": {
+      "type": "string"
+     },
+     "product": {
+      "type": "string"
+     },
+     "devices": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "refused": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Why it can never start as administrator; absent: it can, after the warning."
+     }
+    },
+    "required": [
+     "file",
+     "path",
+     "publisher",
+     "product",
+     "devices"
+    ]
+   },
    "api.app_family.Family": {
     "description": "The group an app is in, as `GET /api/v1/apps` shows it.",
     "type": "object",
@@ -56651,6 +56814,17 @@
        "$ref": "#/components/schemas/core.compliance.Tailoring"
       },
       "description": "Admin deviations from the benchmark, each with a reason."
+     },
+     "applies_to": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/core.compliance.applies.AppliesTo"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Where the profile applies (contract §89, added 31 Dec 2026); absent: wherever its platform does."
      }
     },
     "required": [
@@ -56905,6 +57079,97 @@
      "remediation_value",
      "reason"
     ]
+   },
+   "core.compliance.applies.AppliesTo": {
+    "type": "object",
+    "properties": {
+     "windows": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/core.compliance.applies.WindowsTarget"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "installed": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/core.compliance.applies.Presence"
+      },
+      "description": "Any one of these must be present (an app's key or program); empty: no condition."
+     },
+     "label": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "For people: what it is for (\"Microsoft 365 Apps\")."
+     }
+    }
+   },
+   "core.compliance.applies.Presence": {
+    "description": "A registry key (`HKLM\\…`) or a file path that shows something is installed.",
+    "type": "object",
+    "properties": {
+     "key": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "file": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    }
+   },
+   "core.compliance.applies.WindowsKind": {
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "client",
+       "server"
+      ]
+     },
+     {
+      "type": "string"
+     }
+    ]
+   },
+   "core.compliance.applies.WindowsTarget": {
+    "type": "object",
+    "properties": {
+     "kind": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/core.compliance.applies.WindowsKind"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "`client`, `server` or absent for both."
+     },
+     "min_build": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 0
+     },
+     "max_build": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 0
+     }
+    }
    },
    "core.compliance.scap.ManualReview": {
     "description": "A selected rule that could not be converted, with the reason.",
@@ -62073,6 +62338,17 @@
      "portable": {
       "type": "boolean",
       "description": "The version in use (the newest approved one, else the newest) is a zip file or a single program, without an installer."
+     },
+     "msix": {
+      "type": "boolean",
+      "description": "The version in use is an MSIX or APPX package."
+     },
+     "download_error": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Why the newest version still waiting has no package: its download keeps failing (the feed's link answers 404, the file changed), so nothing can be approved until it downloads."
      }
     },
     "required": [
@@ -62115,7 +62391,9 @@
      "track_dependencies",
      "ignored_dependencies",
      "dependency_of",
-     "portable"
+     "portable",
+     "msix",
+     "download_error"
     ]
    },
    "db.app_updates.Untracked": {
@@ -64081,6 +64359,44 @@
      "reporting"
     ]
    },
+   "db.compliance.HistoryEntry": {
+    "description": "An earlier or current test of a profile on a device, from the per-rule results.",
+    "type": "object",
+    "properties": {
+     "setting_id": {
+      "type": "string",
+      "description": "The policy setting that carried the profile then."
+     },
+     "profile_version": {
+      "type": "integer"
+     },
+     "checked_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "pass": {
+      "type": "integer"
+     },
+     "fail": {
+      "type": "integer"
+     },
+     "failing": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "The rules that failed."
+     }
+    },
+    "required": [
+     "setting_id",
+     "profile_version",
+     "checked_at",
+     "pass",
+     "fail",
+     "failing"
+    ]
+   },
    "db.compliance.ProfileSummary": {
     "description": "One profile across the fleet.",
     "type": "object",
@@ -64099,6 +64415,10 @@
      },
      "non_compliant": {
       "type": "integer"
+     },
+     "test_only": {
+      "type": "integer",
+      "description": "Failing rules of a profile in audit mode: reported, not non-compliant."
      },
      "unknown": {
       "type": "integer"
@@ -64123,6 +64443,7 @@
      "devices",
      "compliant",
      "non_compliant",
+     "test_only",
      "unknown",
      "average_score",
      "last_checked_at"

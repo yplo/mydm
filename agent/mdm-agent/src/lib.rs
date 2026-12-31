@@ -21,6 +21,7 @@ pub mod admin_access;
 pub mod aero;
 pub mod agent;
 pub mod app_control;
+pub mod app_elevation;
 pub mod app_files;
 pub mod app_icons;
 pub mod app_origin;

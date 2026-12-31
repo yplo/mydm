@@ -1399,6 +1399,14 @@ h3 .platforms {
 .policy-app-does {
   flex: 1 1 11rem;
 }
+.elevation-mark {
+  color: var(--warn);
+  vertical-align: middle;
+}
+.elevation-choice {
+  margin-top: 8px;
+}
+
 .mode-details {
   max-width: 860px;
 }

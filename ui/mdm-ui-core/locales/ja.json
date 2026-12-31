@@ -13,6 +13,7 @@
   "Installed games": "インストール済みのゲーム",
   "Your organization can see which games are installed on this device.": "組織はこのデバイスにインストールされているゲームを確認できます。",
   "Blocked certificate authorities": "ブロックされた認証局",
+  "Apps that start as administrator": "管理者として起動するアプリ",
   "Trust in files MyDM signs": "MyDM が署名したファイルの信頼",
   "Ransomware protection": "ランサムウェア対策",
   "Automatic setup of what settings need": "設定に必要なものの自動セットアップ",

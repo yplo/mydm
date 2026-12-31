@@ -486,6 +486,16 @@ fn read_traces(dir: &Path) -> BTreeMap<Uuid, AppTrace> {
         .unwrap_or_default()
 }
 
+/// The agent's own install record of a catalog app (docs/design/app-elevation.md).
+pub fn installed_of(dir: &Path, app: Uuid) -> Option<Installed> {
+    read(dir).remove(&app)
+}
+
+/// The trace of that install: its programs by path and hash, their signatures, the folder now.
+pub fn trace_of(dir: &Path, app: Uuid) -> Option<AppTrace> {
+    read_traces(dir).remove(&app)
+}
+
 fn read_former(dir: &Path) -> BTreeMap<Uuid, Former> {
     std::fs::read(dir.join(FORMER))
         .ok()

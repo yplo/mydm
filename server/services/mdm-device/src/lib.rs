@@ -18,6 +18,7 @@
 mod admin_access;
 mod app_control;
 mod app_icons;
+pub mod audit_only;
 pub mod boot;
 pub mod busy;
 mod byod;
@@ -310,6 +311,24 @@ async fn device_gate(
     // Owned before any await: a request body isn't `Sync`.
     let credential = bearer(req.headers()).map(str::to_string);
     let diag = mdm_http::guard::diagnostics(&req);
+    // Full: say so before the database is asked who this is (busy.rs). The limit is the process's,
+    // so it comes from the default tenant, like the shield's; nobody is known yet. A caller
+    // without any credential still gets the bare 404 below, which asks nothing of the database.
+    let looking_up = if busy::deferrable(&path) && (cert.is_some() || credential.is_some()) {
+        let values = match st.settings.get(&st.pool, mdm_core::DEFAULT_TENANT_ID).await {
+            Ok(v) => v,
+            Err(e) => return ApiError::from(e).into_response(),
+        };
+        match busy::enter(values.int("devices.max_concurrent").max(0) as u64) {
+            Some(l) => Some(l),
+            None => {
+                let retry = values.int("devices.busy_retry_secs").max(1) as u64;
+                return busy::busy_response(retry, rand::random::<f64>());
+            }
+        }
+    } else {
+        None
+    };
     let found = async {
         if let Some(c) = &cert {
             if let Some(d) = certs::device_by_cert(&st, &c.0).await? {
@@ -355,6 +374,7 @@ async fn device_gate(
             } else {
                 None
             };
+            drop(looking_up);
             req.extensions_mut().insert(GatedDevice(d));
             let mut resp = mdm_db::tenant_scope::scope(tenant, next.run(req)).await;
             if let Some(secs) = next_check_in {

@@ -27,6 +27,16 @@ pub struct Command {
     pub name: String,
 }
 
+impl Command {
+    /// The file people start it by, beside the program: the program itself, or a link to it.
+    pub fn link(&self) -> String {
+        match parent(&self.path) {
+            "" => format!("{}.exe", self.name),
+            dir => format!("{dir}/{}.exe", self.name),
+        }
+    }
+}
+
 /// A Start menu entry for all users.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Shortcut {
@@ -316,12 +326,7 @@ impl Spec {
         self.commands
             .iter()
             .filter_map(|c| {
-                let dir = parent(&c.path);
-                let link = if dir.is_empty() {
-                    format!("{}.exe", c.name)
-                } else {
-                    format!("{dir}/{}.exe", c.name)
-                };
+                let link = c.link();
                 (link.to_lowercase() != c.path.to_lowercase()).then(|| (link, c.path.clone()))
             })
             .collect()

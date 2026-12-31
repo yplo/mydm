@@ -49,6 +49,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `admin_access.rs` | Device side of temporary admin rights: `POST /device/v1/admin-access/report` (PLAN.md, "Temporary admin rights"; docs/contracts/v1.md §18). |
 | `app_control.rs` | Device side of app control (PLAN.md, "Application allow and block lists (app control)"): |
 | `app_icons.rs` | Icons of installed apps (docs/contracts/v1.md, "Icons of installed apps"): which ones the server wants from a device, and the route that takes them. |
+| `audit_only.rs` | Compliance profiles in audit mode never make a device non-compliant (owner, 31 Dec 2026: "test and report mode should not cause non-compliance.. only enforce mode should lead to non-compliance"). |
 | `boot.rs` | `/boot/v1`: the network boot API that PXE clients reach through netboot.xyz (PLAN.md, Network boot installs and recovery (PXE)). |
 | `busy.rs` | Back-pressure for the device API (docs/design/scalability-device-side-decisions-queues-and-server-pools.md, "Everything is queued"; docs/contracts/v1.md §37). |
 | `byod.rs` | Personal phone enrollment page (docs/design/android-management-modes.md, "Build spec: work profiles"; contract §31): `GET /mdm/byod` explains what the organisation can and can't see and hands the enrollment details from the link's fragment … |

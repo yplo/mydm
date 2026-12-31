@@ -85,9 +85,9 @@ async fn signing(app: &Router) {
     }
 }
 
-fn profile(rules: Value) -> Value {
+fn profile(mode: &str, rules: Value) -> Value {
     json!({"type": "desktop.compliance_profile@1", "id": "cis", "value": {
-        "mode": "audit",
+        "mode": mode,
         "profile": {"id": "cis-linux-l1", "version": 3, "name": "CIS Linux L1", "rules": rules}
     }})
 }
@@ -179,7 +179,7 @@ async fn compliance_profile_end_to_end(opts: PgPoolOptions, connect: PgConnectOp
         &api,
         Method::POST,
         &format!("/api/v1/policies/{pid}/versions"),
-        Some(json!({"settings": [profile(dup)]})),
+        Some(json!({"settings": [profile("audit", dup)]})),
     )
     .await;
     assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
@@ -189,7 +189,7 @@ async fn compliance_profile_end_to_end(opts: PgPoolOptions, connect: PgConnectOp
         &api,
         Method::POST,
         &format!("/api/v1/policies/{pid}/versions"),
-        Some(json!({"settings": [profile(rules)]})),
+        Some(json!({"settings": [profile("audit", rules.clone())]})),
     )
     .await;
     assert_eq!(s, StatusCode::CREATED, "{v}");
@@ -209,8 +209,12 @@ async fn compliance_profile_end_to_end(opts: PgPoolOptions, connect: PgConnectOp
         .iter()
         .find(|s| s.setting_type == "desktop.compliance_profile@1")
         .unwrap();
-    assert_eq!(s.state, SettingState::Failed, "{:?}", s.detail);
-    assert_eq!(s.detail.as_deref(), Some("score 50%, 1 rule failing"));
+    // Audit mode reports what fails; the device stays compliant.
+    assert_eq!(s.state, SettingState::Compliant, "{:?}", s.detail);
+    assert_eq!(
+        s.detail.as_deref(),
+        Some("test only: score 50%, 1 rule failing")
+    );
     // Audit mode changed nothing.
     assert_eq!(
         sys.file("/proc/sys/net/ipv4/ip_forward").as_deref(),
@@ -225,7 +229,7 @@ async fn compliance_profile_end_to_end(opts: PgPoolOptions, connect: PgConnectOp
         None,
     )
     .await;
-    assert_eq!(res["items"][0]["state"], "non_compliant", "{res}");
+    assert_eq!(res["items"][0]["state"], "test_only", "{res}");
     assert_eq!(res["items"][0]["score"], 50);
     assert_eq!(res["items"][0]["profile_id"], "cis-linux-l1");
     let rules_out = res["rules"].as_array().unwrap();
@@ -281,7 +285,8 @@ async fn compliance_profile_end_to_end(opts: PgPoolOptions, connect: PgConnectOp
     assert_eq!(behind["items"][0]["device_id"], dev.to_string());
     assert_eq!(behind["items"][0]["platform"], "linux");
     let (_, sum) = admin(&api, Method::GET, "/api/v1/compliance/summary", None).await;
-    assert_eq!(sum["profiles"][0]["non_compliant"], 1, "{sum}");
+    assert_eq!(sum["profiles"][0]["test_only"], 1, "{sum}");
+    assert_eq!(sum["profiles"][0]["non_compliant"], 0, "{sum}");
     assert_eq!(sum["not_reporting"], json!([]));
 
     // Fixed by hand; the next round doesn't test again until due...
@@ -293,8 +298,8 @@ async fn compliance_profile_end_to_end(opts: PgPoolOptions, connect: PgConnectOp
         .find(|s| s.setting_type == "desktop.compliance_profile@1")
         .unwrap();
     assert_eq!(
-        s.state,
-        SettingState::Failed,
+        s.detail.as_deref(),
+        Some("test only: score 50%, 1 rule failing"),
         "the last result until the next test"
     );
 
@@ -331,6 +336,39 @@ async fn compliance_profile_end_to_end(opts: PgPoolOptions, connect: PgConnectOp
         .await
         .unwrap();
     assert_eq!(n, 2);
+
+    // The same failing rule in enforce mode makes the device non-compliant.
+    sys.put("/proc/sys/net/ipv4/ip_forward", "1\n");
+    let (s, v) = admin(
+        &api,
+        Method::POST,
+        &format!("/api/v1/policies/{pid}/versions"),
+        Some(json!({"settings": [profile("enforce", rules)]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    admin(
+        &api,
+        Method::PUT,
+        &format!("/api/v1/device-groups/{gid}/policies"),
+        Some(json!({"assignments": [{"policy_id": pid, "version": 2, "priority": 10}]})),
+    )
+    .await;
+    let r = agent::round(&store, &sys, &plugins).await.unwrap();
+    assert!(r.problems.is_empty(), "{:?}", r.problems);
+    let s = r
+        .settings
+        .iter()
+        .find(|s| s.setting_type == "desktop.compliance_profile@1")
+        .unwrap();
+    assert_eq!(s.state, SettingState::Failed, "{:?}", s.detail);
+    assert_eq!(
+        s.detail.as_deref(),
+        Some("score 50%, 1 rule failing; 1 failing rule without an automatic fix")
+    );
+    let (_, sum) = admin(&api, Method::GET, "/api/v1/compliance/summary", None).await;
+    assert_eq!(sum["profiles"][0]["non_compliant"], 1, "{sum}");
+    assert_eq!(sum["profiles"][0]["test_only"], 0, "{sum}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

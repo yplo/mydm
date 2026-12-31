@@ -43,15 +43,17 @@ export function choiceOf(choices: Choice[], value: string): Choice | undefined {
   return choices.find((c) => c.value === value) ?? choices.find((c) => c.same?.includes(value));
 }
 
-/** Typed text as values: a listed choice as it is, else split at commas and new lines (pasted lists). */
+/** Typed text as values: a listed choice as it is, else split at commas and new lines (pasted lists), each part a listed choice where it names one. */
 export function typedValues(text: string, choices: Choice[]): string[] {
   const s = text.trim();
-  const listed = choices.find((c) => flat(c.label) === flat(s) || flat(c.value) === flat(s));
-  if (listed) return [listed.value];
+  const listed = (x: string) => choices.find((c) => [c.label, c.value, ...(c.same ?? [])].some((v) => flat(v) === flat(x)))?.value;
+  const whole = listed(s);
+  if (whole !== undefined) return [whole];
   return s
     .split(/[,\n]/)
     .map((x) => x.trim())
-    .filter(Boolean);
+    .filter(Boolean)
+    .map((x) => listed(x) ?? x);
 }
 
 /** `value` with `more` at the end, each once. */
@@ -323,12 +325,15 @@ export function MultiPicker({
   other,
   onSearch,
   none,
+  accepts,
   ...box
 }: Common & {
   value: string[];
   onChange: (v: string[]) => void;
   /** What an empty list means ("Every group"). */
   none?: string;
+  /** With `other`: whether a typed value outside the list will do; left out, any text does. */
+  accepts?: (v: string) => boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setText] = useState<string | null>(null);
@@ -343,15 +348,17 @@ export function MultiPicker({
     onChange(v === undefined ? [...value, c.value] : value.filter((x) => x !== v));
     if (query) setQuery("");
   };
+  const typed = typedValues(query ?? "", listed);
+  const fits = !accepts || typed.every((v) => accepts(v));
   const add = () => {
-    if (!other || !query?.trim()) return;
-    onChange(withValues(value, typedValues(query, listed)));
+    if (!other || !typed.length || !fits) return;
+    onChange(withValues(value, typed.filter((v) => !listed.some((c) => c.value === v && stored(c) !== undefined))));
     setQuery(null);
   };
   const found = onSearch ? listed : matching(listed, query ?? "");
   const rows: Row[] = found.slice(0, SHOWN).map((c) => ({ key: c.value, choice: c, text: c.label, on: stored(c) !== undefined, run: () => toggle(c) }));
   const text = query?.trim() ?? "";
-  if (other && text && !listed.some((c) => c.value === text || c.label === text)) {
+  if (other && text && fits && !listed.some((c) => c.value === text || c.label === text)) {
     const row = { key: "\n", text: t("Add “{text}”", { text }), on: false, run: add };
     if (text.includes("*") || rows.length === 0) rows.unshift(row);
     else rows.push(row);

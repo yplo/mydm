@@ -7,7 +7,7 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { FileMinus, Plus, Send, ShieldCheck, Zap } from "lucide-react";
 import { api } from "./api";
-import { installOnlyKind } from "./appUpdates";
+import { installOnlySource } from "./appUpdates";
 import type { CatalogApp } from "./apps";
 import { chosenApps, isWorkload, policyPlatforms, proposed, whereLive, type Choice, type Ticked } from "./bulkApps";
 import { packageText } from "./feedPackage";
@@ -48,9 +48,9 @@ const names = (list: { name: string }[]) => [...new Set(list.map((a) => a.name))
 const packageLabel = (a: CatalogApp) => [packageText(a), a.sources?.length && !a.sources[0].approved_version && t("No approved version yet")].filter(Boolean).join(" · ");
 
 /** Whether an app can only be installed: its packages have no upgrade or App Store setting. */
-const installOnly = (a: CatalogApp) => installOnlyKind(a.sources?.[0]?.feed_kind);
+const installOnly = (a: CatalogApp) => installOnlySource(a.sources?.[0]);
 
-/** The mode one app gets: Alpine and FreeBSD packages can only be installed. */
+/** The mode one app gets: Alpine and FreeBSD packages, zip files, single programs and MSIX packages can only be installed. */
 export function modeFor(a: CatalogApp, mode: string): string {
   return installOnly(a) ? "install" : mode;
 }

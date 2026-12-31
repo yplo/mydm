@@ -486,9 +486,35 @@ for the old rules (measured: 905 s, 1,822 s and 430), and all back after about 9
 
 Only new agents follow the new rules ([contract §37](../contracts/v1.md#37-back-pressure-shared-backoff-and-signed-discovery-additive-in-v1-6-dec-2026-phase-1-device-api-security-review-approved-by-the-owner-6-dec-2026)).
 
-The long answers have another cause: `device_gate` looks the device up in the database before it checks
-for a free slot, so in a rush thousands of requests wait for the pool's 20 connections (80,816 warnings
-in the log, up to 28 s). That doesn't decide when the fleet is back, and is an item in `TODO.md`.
+The long answers had another cause: `device_gate` looked the device up in the database before it checked
+for a free slot, so in a rush thousands of requests waited for the pool's 20 connections (80,816 warnings
+in the log, up to 28 s). That didn't decide when the fleet was back.
+
+**Turned away before the lookup** (branch `fix/busy-before-database`; security path: the device API's
+sign-in). A scheduled request is now refused before the database is asked whose it is:
+
+```mermaid
+flowchart TD
+  A[Scheduled request] --> B{Credential or certificate sent?}
+  B -- no --> C[Bare 404, no database]
+  B -- yes --> D{Slots taken plus lookups running below the limit?}
+  D -- no --> E[503 busy with Retry-After, no database]
+  D -- yes --> F[Look the device up]
+  F -- unknown --> G[401, counted as a probe]
+  F -- known --> H{Slot free?}
+  H -- no --> E
+  H -- yes --> I[Serve it]
+```
+
+- **A caller nobody has checked yet never holds a slot.** Lookups are counted beside the slots
+  (`busy::enter`), so made-up credentials can't keep known devices out for longer than their lookup takes,
+  and each wrong one still counts towards a ban.
+- **While the process is full, a wrong credential gets `503` too**, since nothing is looked up. It says no
+  more than before: that something answers there. The `401` comes once there is room.
+- **The limit is the default tenant's** at this point, because no tenant is known; the device's own tenant's
+  limit still applies after the lookup.
+- **One request reads settings again** when the copy of 10 seconds gets old (`mdm_db::settings::Cache`);
+  the others go on with the copy they have, or all of them would wait for a connection after all.
 
 **Not covered:** real networks, several nodes, content downloads, signed time, install plans, compliance
 results, the MQTT connections, and an outage of the server itself (it isn't stopped; the devices come

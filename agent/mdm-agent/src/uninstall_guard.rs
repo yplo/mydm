@@ -114,7 +114,7 @@ pub const RUNS: Duration = Duration::from_secs(30 * 60);
 pub const ENTRY_STAYS: Duration = Duration::from_secs(5 * 60);
 
 #[cfg(windows)]
-pub use win::{check, run};
+pub use win::{check, path_check, run};
 
 #[cfg(windows)]
 mod win {
@@ -261,6 +261,19 @@ mod win {
             .map_err(|e| format!("its uninstall entry can't be checked: {e}"))?;
         if !admins_only(&a, Kind::Entry) {
             return Err("ordinary users can change its uninstall entry".into());
+        }
+        path_check(program)
+    }
+
+    /// Whether only administrators can change the program and every folder above it, none of
+    /// them a link elsewhere, on a fixed drive (also for `crate::app_elevation`).
+    pub fn path_check(program: &str) -> Result<(), String> {
+        if program.len() < 4 {
+            return Err("not a full path".into());
+        }
+        // SAFETY: a NUL-ended string.
+        if unsafe { GetDriveTypeW(wide(&program[..3]).as_ptr()) } != DRIVE_FIXED {
+            return Err("it isn't on a drive of this PC".into());
         }
         for (path, kind) in chain(program) {
             let unreadable = |e: io::Error| format!("{path} can't be checked: {e}");

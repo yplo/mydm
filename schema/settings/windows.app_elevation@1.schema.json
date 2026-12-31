@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/windows.app_elevation@1",
+  "title": "Start an app as administrator without asking",
+  "description": "Chosen programs of an app that MyDM installed for everyone start with administrator rights for a standard user, without Windows' prompt. Only while the program, every program in its folder and its signature are exactly those of MyDM's install, and only administrators can change them. Off unless a policy has this setting. For Windows 10 and 11.",
+  "x-category": "Apps",
+  "x-platforms": [
+    "windows"
+  ],
+  "x-impact": "The person opens the app as always and it starts with administrator rights, without the prompt; they stay a standard user and every start goes into the audit log. Anyone who can use the app's Save or Open windows can replace system files and become administrator of that PC: switch it on only for people you would trust with that. Command prompts, installers, browsers, editors, file managers and remote control tools are refused. Agents too old for this setting report \"unsupported\" and people see Windows' prompt as before.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android"
+  },
+  "x-user-groups": false,
+  "type": "object",
+  "required": [
+    "mdm",
+    "programs",
+    "reason"
+  ],
+  "properties": {
+    "app": {
+      "type": "string",
+      "maxLength": 200,
+      "title": "App",
+      "description": "Filled in from the catalog when the policy is published.",
+      "x-from-app": true
+    },
+    "mdm": {
+      "type": "object",
+      "title": "Catalog app",
+      "required": [
+        "app_id"
+      ],
+      "properties": {
+        "app_id": {
+          "type": "string",
+          "format": "uuid",
+          "title": "Catalog app",
+          "description": "The app in the catalog. The same policy must install it for everyone."
+        }
+      }
+    },
+    "programs": {
+      "type": "array",
+      "title": "Programs",
+      "description": "The app's program files that start as administrator, with the signature each must carry.",
+      "minItems": 1,
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "required": [
+          "file",
+          "publisher",
+          "product"
+        ],
+        "properties": {
+          "file": {
+            "type": "string",
+            "minLength": 5,
+            "maxLength": 100,
+            "pattern": "^[^\\\\/:*?\"<>|]+\\.[eE][xX][eE]$",
+            "title": "Program file",
+            "description": "Its name in the app's folder, e.g. cpuz.exe."
+          },
+          "publisher": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "title": "Publisher",
+            "description": "Who signed it, as its signature says."
+          },
+          "product": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "title": "Product",
+            "description": "The product name in its version information."
+          }
+        }
+      }
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500,
+      "title": "Reason",
+      "description": "Why the app starts as administrator; shown in the console and the audit log."
+    }
+  }
+}

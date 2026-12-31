@@ -91,5 +91,12 @@ filter every query already has:
 - **Credentials:** B's bootstrap token, session and API token get `401` on every operation of A's
   console, and so do a device's credential there and an admin's on the device API.
 - **MQTT:** `mdm-broker`'s `tests/broker.rs` (`another_tenants_topics_are_closed`).
-- **Not covered:** interfaces the OpenAPI documents don't list: `/staging/v1`, `/edge/v1`, `/sso`,
-  the built-in WSUS endpoint and network boot.
+- **Interfaces the OpenAPI documents don't list** have a test each: `/staging/v1` and `/edge/v1`
+  (`tenant_isolation_flow.rs`, `staging_machines_and_edges_reach_only_their_tenant`), `/sso`
+  (`sso_flow.rs`, `another_tenants_sign_in_is_unknown`), the built-in WSUS endpoint
+  (`wsus_flow.rs`, `another_tenants_pc_gets_and_changes_nothing`) and network boot
+  (`boot_flow.rs`, `another_tenants_boot_address_knows_nothing`). A new route there needs its line
+  in the test by hand.
+- **Windows Update clients** are told apart by the client ID they send, nothing else. An ID that
+  PCs of two tenants report is served to neither (`mdm_db::wsus::device_for_client`); those PCs
+  get their updates from the agent.

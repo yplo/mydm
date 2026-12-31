@@ -698,3 +698,95 @@ async fn load(pool: PgPool) {
         assert_eq!(n, DEVICES as i64);
     }
 }
+
+/// One profile carried by two settings is listed and counted once; results of a setting the device
+/// no longer has, or that doesn't apply to it, go away with its next report; audit mode is test only.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn results_follow_what_the_device_reports(pool: PgPool) {
+    let _one = ONE.lock().await;
+    let lab = Lab::new(pool, 50_000).await;
+    let (dev, cred) = lab.enroll(&lab.admin, "SN-1").await;
+    let with_id = |id: &str, passed: bool| {
+        let mut r = results(passed);
+        r["setting_id"] = json!(id);
+        // A device can't make its own failure count as a test.
+        r["test_only"] = json!(true);
+        r
+    };
+    for (id, passed) in [("old-id", false), ("new-id", true), ("office", false)] {
+        let (s, v) = lab
+            .post(&cred, "compliance/results", with_id(id, passed))
+            .await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+    }
+    let list = format!("compliance/results?device_id={dev}");
+    let (_, v) = lab.admin(Method::GET, &list).await;
+    assert_eq!(v["items"].as_array().unwrap().len(), 1, "{v}");
+    assert_eq!(v["items"][0]["setting_id"], "office", "the newest");
+    let (_, v) = lab.admin(Method::GET, "compliance/summary").await;
+    assert_eq!(v["profiles"][0]["devices"], 1, "{v}");
+    assert_eq!(v["profiles"][0]["non_compliant"], 1, "{v}");
+    // A named setting still gives its own rules.
+    let (_, v) = lab
+        .admin(Method::GET, &format!("{list}&setting_id=new-id"))
+        .await;
+    assert_eq!(v["rules"].as_array().unwrap().len(), 1, "{v}");
+
+    let profile = |id: &str, detail: &str| json!({"type": "desktop.compliance_profile@1", "id": id, "state": "compliant", "detail": detail});
+    let (s, v) = lab
+        .post(
+            &cred,
+            "reports",
+            json!({"settings": [
+                profile("new-id", "score 100%"),
+                profile("office", "not applicable on this device: Microsoft 365 Apps is not installed"),
+            ]}),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (_, v) = lab.admin(Method::GET, &list).await;
+    assert_eq!(v["items"].as_array().unwrap().len(), 1, "{v}");
+    assert_eq!(v["items"][0]["setting_id"], "new-id");
+    assert_eq!(v["items"][0]["state"], "compliant");
+
+    // Stored before the server knew the mode: the report says it is a test.
+    lab.post(&cred, "compliance/results", with_id("new-id", false))
+        .await;
+    lab.post(
+        &cred,
+        "reports",
+        json!({"settings": [profile("new-id", "test only: score 0%, 1 rules failing")]}),
+    )
+    .await;
+    let (_, v) = lab.admin(Method::GET, "compliance/summary").await;
+    let p = &v["profiles"][0];
+    assert_eq!(
+        (&p["test_only"], &p["non_compliant"], &p["unknown"]),
+        (&json!(1), &json!(0), &json!(0)),
+        "{v}"
+    );
+    // Every earlier result is still in the profile's history, also of settings long gone.
+    let (_, v) = lab
+        .admin(
+            Method::GET,
+            &format!("compliance/history?device_id={dev}&profile_id=p"),
+        )
+        .await;
+    let past = v["items"].as_array().unwrap();
+    let ids: Vec<&str> = past
+        .iter()
+        .map(|x| x["setting_id"].as_str().unwrap())
+        .collect();
+    for id in ["old-id", "new-id", "office"] {
+        assert!(ids.contains(&id), "{v}");
+    }
+    let old = past.iter().find(|x| x["setting_id"] == "old-id").unwrap();
+    assert_eq!(
+        (&old["pass"], &old["fail"], &old["failing"]),
+        (&json!(0), &json!(1), &json!(["r1"]))
+    );
+    // A report without settings says nothing about them.
+    lab.post(&cred, "reports", json!({"settings": []})).await;
+    let (_, v) = lab.admin(Method::GET, &list).await;
+    assert_eq!(v["items"].as_array().unwrap().len(), 1, "{v}");
+}
