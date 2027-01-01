@@ -147,11 +147,13 @@ export function mermaidSource(p: Process, me: Caller, roles: RoleRights[]): stri
               ? t("Not for accounts limited to some groups")
               : t("Only {roles}", { roles: shortList(rolesFor(x.who, roles)) });
       const text = `"<b>${escapeLabel(x.label)}</b><br/>${escapeLabel(who)}"`;
-      out.push(`n_${x.id}${a === "auto" ? `([${text}])` : `[${text}]`}:::${a}`);
+      out.push(`n_${x.id}[${text}]:::${a}`);
     }
     for (const f of s.forks ?? []) out.push(`n_${f.id}{{"${escapeLabel(f.question)}"}}:::fork`);
     out.push("end");
   });
+  // One stage under the other, also where no arrow leads from one to the next: an invisible link keeps their order.
+  for (let i = 1; i < p.stages.length; i++) out.push(`stage${i - 1} ~~~ stage${i}`);
   for (const [from, to, words] of p.arrows) out.push(`n_${from} -->${words ? `|"${escapeLabel(words)}"|` : ""} n_${to}`);
   return out.join("\n");
 }

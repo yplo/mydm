@@ -4,7 +4,7 @@
 // "How this works": the info icon beside a page's title and the dialog it opens, with the page's process
 // as a Mermaid flowchart (processes.ts) and the same steps as a list, which screen readers and phones
 // read instead. Mermaid is large, so it loads only when a diagram is first opened.
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Bot, Check, Info, Lock, X } from "lucide-react";
 import { api } from "./api";
 import { t } from "./i18n";
@@ -20,11 +20,15 @@ function Chart({ source, label }: { source: string; label: string }) {
   const id = `process${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
   const [svg, setSvg] = useState("");
   const [failed, setFailed] = useState(false);
+  const place = useRef<HTMLParagraphElement>(null);
+  const width = useRef(0);
   useEffect(() => {
     let current = true;
+    // Inside the frame's border and padding (.process-chart).
+    if (place.current) width.current = place.current.clientWidth - 18;
     setFailed(false);
     import("./processDraw")
-      .then((d) => d.draw(id, source))
+      .then((d) => d.draw(id, source, width.current))
       .then((r) => current && setSvg(r))
       .catch(() => current && setFailed(true));
     return () => {
@@ -32,7 +36,7 @@ function Chart({ source, label }: { source: string; label: string }) {
     };
   }, [id, source]);
   if (failed) return <Note>{t("The diagram could not be drawn. The steps are listed below.")}</Note>;
-  if (!svg) return <p className="muted">{t("Loading…")}</p>;
+  if (!svg) return <p ref={place} className="muted">{t("Loading…")}</p>;
   // Mermaid's own output, sanitised by it (securityLevel strict); every word in it is ours or escaped.
   return <div className="process-chart" ref={centre} role="img" aria-label={label} dangerouslySetInnerHTML={{ __html: svg }} />;
 }

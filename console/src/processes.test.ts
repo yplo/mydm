@@ -50,6 +50,16 @@ describe("process diagrams", () => {
     }
   });
 
+  it("gives every chart the same look: one kind of box for steps, the stages one under the other", () => {
+    for (const p of PROCESSES) {
+      const lines = mermaidSource(p, manager, roles).split("\n");
+      const boxes = lines.filter((l) => /:::(can|cannot|auto)$/.test(l));
+      expect(boxes.length, p.id).toBe(p.stages.flatMap((s) => s.steps).length);
+      expect(boxes.filter((l) => !/^n_[^[({]+\["/.test(l)), p.id).toEqual([]);
+      expect(lines.filter((l) => l.includes("~~~")), p.id).toEqual(p.stages.slice(1).map((_, i) => `stage${i} ~~~ stage${i + 1}`));
+    }
+  });
+
   it("opens the page's own process, the most specific one", () => {
     expect(processFor("apps")?.id).toBe("apps");
     expect(processFor("apps/waiting")?.id).toBe("apps");
@@ -81,7 +91,7 @@ describe("process diagrams", () => {
     const src = mermaidSource(PROCESSES[0], manager, roles);
     expect(src).toContain("Store #34;crew#34;");
     // `end` and other words Mermaid reads as its own never stand alone as an id.
-    for (const x of PROCESSES) expect(mermaidSource(x, owner, []), x.id).not.toMatch(/^(?!n_|subgraph stage\d|end$|flowchart TB$)/m);
+    for (const x of PROCESSES) expect(mermaidSource(x, owner, []), x.id).not.toMatch(/^(?!n_|subgraph stage\d|stage\d ~~~ stage\d$|end$|flowchart TB$)/m);
     expect(src).not.toContain('Store "crew"');
     expect(shortList(["a", "b", "c", "d", "e"])).toBe("a, b, c +2");
   });

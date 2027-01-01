@@ -8,15 +8,44 @@ import { flowchart } from "@mermaid-js/diagram-flowchart";
 
 const ready = mermaid.registerPlugins([flowchart]);
 
-/** Colours of the current theme for the drawing (style.css). */
-function themeVariables(): Record<string, string> {
-  const css = getComputedStyle(document.documentElement);
-  const v = (name: string) => css.getPropertyValue(name).trim();
-  return { fontFamily: v("--sans"), fontSize: "14px", textColor: v("--text"), lineColor: v("--muted"), clusterBkg: v("--surface-2"), clusterBorder: v("--line"), edgeLabelBackground: v("--surface"), titleColor: v("--text-2") };
+/** Space around the stages, and between a stage's frame and its title. */
+const EDGE = 8;
+const TITLE = 14;
+/** Kept free at both sides, so an arrow that goes around a stage never runs along its frame. */
+const ROOM = 16;
+/** Below this width the chart keeps its size and scrolls (style.css, max-width: 700px). */
+const PHONE = 640;
+
+/** One look for every process: the stages are bands of the same width, the width of the place the chart is in
+ *  or of the chart when that is wider, with their titles at the left. Mermaid alone fits a frame to its boxes. */
+function band(svg: string, place: number): string {
+  const doc = new DOMParser().parseFromString(svg, "image/svg+xml"); // i18n-ignore
+  const root = doc.documentElement;
+  const [x, y, w, h] = (root.getAttribute("viewBox") ?? "").split(" ").map(Number);
+  if (!(w > 0 && h > 0)) return svg;
+  const width = Math.max(w + 2 * ROOM, Math.floor(place));
+  const left = x - (width - w) / 2;
+  // A phone shows the middle of the chart first (`centre` in processView.tsx), so the titles stand there.
+  const middle = place < PHONE;
+  root.setAttribute("viewBox", [left, y, width, h].join(" "));
+  root.setAttribute("width", String(width));
+  for (const g of root.querySelectorAll(".cluster")) {
+    g.querySelector("rect")?.setAttribute("x", String(left + EDGE));
+    g.querySelector("rect")?.setAttribute("width", String(width - 2 * EDGE));
+    const title = g.querySelector("text");
+    title?.setAttribute("text-anchor", middle ? "middle" : "start");
+    for (const e of title ? [title, ...title.querySelectorAll("tspan[x]")] : []) e.setAttribute("x", String(middle ? left + width / 2 : left + EDGE + TITLE));
+    // Last, so above the arrows: its outline in the stage's colour keeps it readable where one passes.
+    if (title) root.append(title);
+  }
+  return new XMLSerializer().serializeToString(root);
 }
 
-export async function draw(id: string, source: string): Promise<string> {
+/** Draws a chart for a place of `width` pixels. The colours are in style.css (`.process-chart`), so an open
+ *  chart follows the theme; only the sizes are set here. */
+export async function draw(id: string, source: string, width: number): Promise<string> {
   await ready;
-  mermaid.initialize({ securityLevel: "strict", theme: "base", themeVariables: themeVariables(), flowchart: { curve: "basis", nodeSpacing: 24, rankSpacing: 28, wrappingWidth: 230, useMaxWidth: false } });
-  return (await mermaid.render(id, source)).svg;
+  const themeVariables = { fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--sans").trim(), fontSize: "14px" };
+  mermaid.initialize({ securityLevel: "strict", theme: "base", themeVariables, flowchart: { curve: "basis", diagramPadding: EDGE, nodeSpacing: 20, rankSpacing: 28, padding: 10, minNodeWidth: 180, wrappingWidth: 180, groupTitlePosition: "top-left", useMaxWidth: false } });
+  return band((await mermaid.render(id, source)).svg, width);
 }

@@ -4784,6 +4784,8 @@ td.feed-address {
   color: var(--accent);
 }
 .process-modal {
+  /* Arrows and the frame of a step nobody does: 3:1 or more on every ground, in both themes. */
+  --process-line: var(--muted);
   width: min(1080px, calc(100vw - 32px));
 }
 .process-legend {
@@ -4812,14 +4814,22 @@ td.feed-address {
 .process-legend .auto {
   color: var(--text-2);
   background: var(--neutral-soft);
-  border-color: var(--line-strong);
+  border-color: var(--process-line);
   border-radius: 999px;
 }
 .process-chart {
+  /* Mermaid's own colours. Set here and not in the drawing, so an open chart follows a change of theme. */
+  --mermaid-nodeTextColor: var(--text);
+  --mermaid-flowchartEdgeLabelColor: var(--text);
+  --mermaid-flowchartEdgeLabelBackground: var(--surface);
+  --mermaid-lineColor: var(--process-line);
+  --mermaid-clusterBkg: var(--surface-2);
+  --mermaid-clusterBorder: var(--line-strong);
+  --mermaid-titleColor: var(--text);
   overflow: auto;
   text-align: center;
   padding: 8px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   border-radius: 10px;
 }
 .process-chart svg {
@@ -4835,24 +4845,42 @@ td.feed-address {
     max-width: none;
   }
 }
+.process-chart .cluster rect {
+  rx: 10px;
+}
+.process-chart .cluster-label {
+  font-weight: 600;
+  paint-order: stroke;
+  stroke: var(--surface-2);
+  stroke-width: 8px;
+  stroke-linejoin: round;
+}
+.process-chart .edge path:not(.marker) {
+  stroke-width: 1.5px;
+}
 .process-chart .node.can :is(rect, path) {
+  rx: 6px;
   fill: var(--ok-soft) !important;
   stroke: var(--ok) !important;
   stroke-width: 1.5px !important;
 }
 .process-chart .node.cannot :is(rect, path) {
+  rx: 6px;
   fill: var(--bad-soft) !important;
   stroke: var(--bad) !important;
   stroke-width: 1.5px !important;
   stroke-dasharray: 5 4;
 }
 .process-chart .node.auto :is(rect, path) {
+  rx: 20px;
   fill: var(--neutral-soft) !important;
-  stroke: var(--line-strong) !important;
+  stroke: var(--process-line) !important;
+  stroke-width: 1.5px !important;
 }
 .process-chart .node.fork :is(polygon, path) {
   fill: var(--accent-soft) !important;
   stroke: var(--accent) !important;
+  stroke-width: 1.5px !important;
 }
 .process-steps {
   display: grid;
@@ -4866,11 +4894,15 @@ td.feed-address {
   display: flex;
   gap: 10px;
   padding: 10px 12px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   border-radius: 10px;
 }
 .process-step p {
   margin: 2px 0 0;
+}
+.process-modal > .muted,
+.process-step .hint {
+  color: var(--text-2);
 }
 .process-mark {
   flex: none;
