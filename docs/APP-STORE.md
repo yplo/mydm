@@ -26,6 +26,7 @@ and what users see on each platform while an app installs.
   - [Searching F-Droid](#searching-f-droid)
   - [Adding Google Play apps](#adding-google-play-apps)
   - [Pasting a list](#pasting-a-list)
+  - [winget or Chocolatey](#winget-or-chocolatey)
   - [MSI or EXE](#msi-or-exe)
 - [Tracking, approving and offering](#tracking-approving-and-offering)
   - [One app on several platforms](#one-app-on-several-platforms)
@@ -391,6 +392,60 @@ required app can't install silently; the phone asks the user to install it.
 **Import a list of packages** takes one package ID per line for one feed. The output of
 `choco list`, `winget export`, `apt list` and `dnf list installed` works as it is, so you can copy
 the apps of a reference PC.
+
+### winget or Chocolatey
+
+Stay on winget, the default, unless an app is only on Chocolatey or its winget package doesn't fit. MyDM
+runs neither tool on your devices: staging reads the package, and the agent installs the file inside it.
+So the limits below are MyDM's own, and can differ from those of `winget install` or `choco install`.
+
+| | winget | Chocolatey |
+| --- | --- | --- |
+| What MyDM reads | A list of installers with their type, processor, scope and SHA-256 | An install script. MyDM reads it and never runs it, so only simple scripts convert |
+| MSI and EXE | Yes. An EXE of no known installer kind needs its silent switches in the package, or it waits in review | Yes, if the script runs one installer. Other steps, such as registry changes, are left out and listed on the version |
+| Zip file, single program | Yes | Yes, but any step MyDM can't copy sends the version to review |
+| MSIX | Yes | No, waits in review |
+| Installer inside a zip | Yes, if there is exactly one | No |
+| Installs for one person only | Skipped, because the package says so | **Not noticed.** The package doesn't say so, and an EXE of this kind then fails on the device |
+| Processor | 64-bit, then 32-bit. Arm only if the package has nothing else, or you choose it | 64-bit, or 32-bit if the package has nothing else |
+| Start menu entry for a zip app | None | If the script makes one in a way MyDM can read |
+| Commands for a zip app | Those the package names | Every program in the package, except those it hides |
+| Checksum | SHA-256 | Some packages have only MD5 or SHA-1, or none; those wait in review |
+
+A version in review can still be approved by a person who gives a reason, as long as MyDM could fetch a
+file from it. Otherwise upload the maker's installer yourself.
+
+**Which variant to pick**
+
+| Variant | How to recognise it | In the App Store | By policy | Good to know |
+| --- | --- | --- | --- | --- |
+| Installer for everyone | winget: scope `machine` or none given. Chocolatey: `<name>.install` | Yes | Yes | The best choice. With no scope given, MyDM can't tell in advance whether it installs for one person |
+| Installer for one person | winget: scope `user` | Not by default | Not by default | The agent runs as the system account, so an EXE would put the app in that account's profile, where nobody can open it. See below |
+| Portable or zip | winget: type `portable`, or `zip` with a portable program. Chocolatey: `<name>.portable` and some without an ending | No | Yes | Goes to `C:\Program Files\MyDM Apps`. From winget it has a command but no Start menu entry. See [Apps without an installer](#apps-without-an-installer) |
+| MSIX | winget: type `msix` or `appx` | No | Yes | Windows 10 version 1809 and later. See [Windows app packages (MSIX)](#windows-app-packages-msix) |
+| Meta package | Chocolatey: `<name>` beside `<name>.install` | No | No | Holds nothing itself. Track the `.install` package |
+
+Where a winget package has several variants, MyDM takes the processor first, then the installer, and the
+portable one last. So an app whose only installers are for one person ends up as portable, if it has a
+portable version, and otherwise waits in review.
+
+**Installers for one person.** MyDM's API can allow them for a tracked app (`allow_user_scope` in its
+`prefs`). What happens then depends on the type:
+
+- **MSI:** the agent installs it for everyone instead.
+- **EXE:** it works only if the installer can install for everyone although winget says otherwise. If it
+  can't, the agent doesn't find the app among those installed for everyone and reports the setting as
+  failed. Try it on one PC first.
+
+**Two examples** (winget's Telegram 6.3.4, Chocolatey's telegram.install 7.3.2 and sysinternals
+2026.10.15, read on 1 Jan 2027):
+
+| App | From winget | From Chocolatey |
+| --- | --- | --- |
+| Telegram Desktop | Both an installer and a zip, but the installer is for one person. MyDM takes the zip: by policy only, no Start menu entry | Can't be approved: MyDM can't read which file the script installs. It is the same installer for one person, so it wouldn't help either |
+| Sysinternals Suite | A zip: by policy only | The same zip, so also by policy only. It waits in review, because the script has steps of its own, such as accepting the licence |
+
+Changing the feed doesn't make either app available in the App Store.
 
 ### MSI or EXE
 
